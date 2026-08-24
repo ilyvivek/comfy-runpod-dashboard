@@ -13,6 +13,9 @@ if not exist "venv\Scripts\python.exe" (
     exit /b 1
 )
 
+REM Close a running instance - Windows cannot overwrite a running exe.
+taskkill /F /IM ComfyRunPodDashboard.exe >nul 2>&1
+
 REM Generate the app icon if it does not exist yet.
 if not exist "assets\icon.ico" (
     echo [INFO] Generating assets\icon.ico ...

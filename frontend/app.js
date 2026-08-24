@@ -348,6 +348,51 @@ async function init() {
         }
     });
 
+    // ---- AI assistant drawer ----
+    const drawer = $("assistant-drawer");
+    const assistantHistory = [];
+    $("assistant-fab").addEventListener("click", () => drawer.classList.toggle("open"));
+    $("assistant-close").addEventListener("click", () => drawer.classList.remove("open"));
+
+    async function sendAssistantMessage() {
+        const input = $("assistant-input");
+        const text = input.value.trim();
+        if (!text) return;
+        input.value = "";
+
+        const box = $("assistant-messages");
+        const userMsg = document.createElement("div");
+        userMsg.className = "msg msg-user";
+        userMsg.textContent = text;
+        box.appendChild(userMsg);
+        box.scrollTop = box.scrollHeight;
+
+        const thinking = document.createElement("div");
+        thinking.className = "msg msg-ai";
+        thinking.textContent = "Thinking...";
+        box.appendChild(thinking);
+        box.scrollTop = box.scrollHeight;
+
+        console.log(`[Dashboard] Assistant asked: ${text}`);
+        try {
+            const res = await api("/api/assistant/chat", {
+                method: "POST",
+                body: JSON.stringify({ message: text, history: assistantHistory }),
+            });
+            thinking.textContent = res.reply;
+            assistantHistory.push({ role: "user", content: text });
+            assistantHistory.push({ role: "assistant", content: res.reply });
+            console.log(`[Dashboard] Assistant replied (${res.reply.length} chars).`);
+        } catch (err) {
+            thinking.className = "msg msg-err";
+            thinking.textContent = `Assistant error: ${err.message}`;
+            console.warn(`[Dashboard] Assistant failed: ${err.message}`);
+        }
+        box.scrollTop = box.scrollHeight;
+    }
+    $("assistant-send").addEventListener("click", sendAssistantMessage);
+    $("assistant-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendAssistantMessage(); });
+
     connectProgressWs();
     await pollStatus();
     setInterval(pollStatus, 5000);

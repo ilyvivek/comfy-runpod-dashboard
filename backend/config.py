@@ -36,6 +36,11 @@ APP_PORT: int = int(os.getenv("APP_PORT", "8777"))
 # 0 disables the watchdog (NOT recommended — risks leaving a pod billing).
 IDLE_TERMINATE_MINUTES: int = int(os.getenv("IDLE_TERMINATE_MINUTES", "15"))
 
+# --- Built-in AI assistant (OpenRouter) ---
+# Get a key at https://openrouter.ai/keys — many models have free tiers.
+OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "").strip()
+OPENROUTER_MODEL: str = os.getenv("OPENROUTER_MODEL", "google/gemini-2.0-flash-001").strip()
+
 # Ensure output directory exists at import time.
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 

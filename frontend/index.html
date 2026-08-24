@@ -118,6 +118,23 @@
     </main>
 
     <div class="toast" id="toast"></div>
+
+    <!-- AI Assistant -->
+    <button class="assistant-fab" id="assistant-fab" title="Open the AI assistant">✦</button>
+    <div class="assistant-drawer glass" id="assistant-drawer">
+        <div class="assistant-header">
+            <h2 class="card-title" style="margin:0"><span class="title-accent"></span>AI Assistant</h2>
+            <button class="btn btn-ghost btn-small" id="assistant-close">✕</button>
+        </div>
+        <div class="assistant-messages" id="assistant-messages">
+            <div class="msg msg-ai">Hi! I can see what the app is doing right now. Ask me anything — GPUs, models, prompts, settings, or costs.</div>
+        </div>
+        <div class="assistant-input-row">
+            <input class="input" id="assistant-input" placeholder="Ask the assistant...">
+            <button class="btn btn-primary" id="assistant-send">Send</button>
+        </div>
+    </div>
+
     <script src="/static/app.js"></script>
 </body>
 </html>

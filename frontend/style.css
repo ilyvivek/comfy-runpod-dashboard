@@ -300,6 +300,60 @@ textarea.input { resize: vertical; min-height: 38px; }
 .toast.error { border-color: rgba(248, 113, 113, 0.5); color: var(--danger); }
 .toast.success { border-color: rgba(52, 211, 153, 0.5); color: var(--accent); }
 
+/* ---------- AI Assistant ---------- */
+.assistant-fab {
+    position: fixed;
+    bottom: 26px; right: 26px;
+    width: 54px; height: 54px;
+    border-radius: 50%;
+    border: 1px solid rgba(52, 211, 153, 0.4);
+    background: linear-gradient(135deg, rgba(52, 211, 153, 0.25), rgba(14, 165, 233, 0.2));
+    backdrop-filter: blur(16px);
+    color: var(--accent);
+    font-size: 22px;
+    cursor: pointer;
+    z-index: 50;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.assistant-fab:hover { transform: scale(1.08); box-shadow: 0 8px 32px rgba(52, 211, 153, 0.3); }
+
+.assistant-drawer {
+    position: fixed;
+    bottom: 92px; right: 26px;
+    width: 380px;
+    max-height: 560px;
+    display: none;
+    flex-direction: column;
+    padding: 16px;
+    z-index: 60;
+}
+.assistant-drawer.open { display: flex; }
+.assistant-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.assistant-messages {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 4px 2px;
+    min-height: 260px;
+}
+.msg {
+    max-width: 88%;
+    padding: 9px 13px;
+    border-radius: 14px;
+    font-size: 13px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.msg-ai { align-self: flex-start; background: rgba(255, 255, 255, 0.07); border: 1px solid var(--border); }
+.msg-user { align-self: flex-end; background: var(--accent-dim); border: 1px solid rgba(52, 211, 153, 0.35); }
+.msg-err { align-self: flex-start; background: var(--danger-dim); border: 1px solid rgba(248, 113, 113, 0.4); color: var(--danger); }
+.assistant-input-row { display: flex; gap: 8px; margin-top: 10px; }
+.assistant-input-row .input { flex: 1; }
+
 /* ---------- Scrollbars ---------- */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-track { background: transparent; }

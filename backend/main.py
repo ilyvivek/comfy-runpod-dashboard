@@ -237,6 +237,25 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
 
 # ------------------------------------------------------------------ Progress WebSocket
 
+class AssistantChatRequest(BaseModel):
+    message: str
+    history: list[dict[str, str]] = []
+
+
+@app.post("/api/assistant/chat")
+async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
+    """One turn with the built-in AI assistant (OpenRouter-backed)."""
+    from backend.assistant import chat as assistant_reply
+
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="Message is empty.")
+    try:
+        reply = await assistant_reply(req.message.strip(), req.history)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+    return {"reply": reply}
+
+
 @app.websocket("/api/ws/progress")
 async def ws_progress(ws: WebSocket) -> None:
     await ws.accept()
