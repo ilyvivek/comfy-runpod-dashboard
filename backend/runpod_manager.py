@@ -134,6 +134,21 @@ class RunPodManager:
             logger.warning("[PodManager] Could not fetch live GPU types (%s) — using fallback catalog with %d entries.", exc, len(FALLBACK_GPU_CATALOG))
             return FALLBACK_GPU_CATALOG
 
+    async def get_account(self) -> dict[str, Any]:
+        """Fetch account info (credit balance) so the dashboard can show it."""
+        query = """
+        query {
+          myself {
+            balance
+          }
+        }
+        """
+        data = await self._graphql(query)
+        me = data.get("myself") or {}
+        balance = me.get("balance")
+        logger.info("[PodManager] Account balance fetched: $%.2f.", balance if balance is not None else -1)
+        return {"balance": balance}
+
     # ------------------------------------------------------------------ Bootstrap script
 
     def generate_bootstrap_script(

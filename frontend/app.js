@@ -87,6 +87,25 @@ async function pollStatus() {
     }
 }
 
+/* ---------------- Account balance ---------------- */
+
+async function refreshBalance() {
+    try {
+        const acct = await api("/api/account");
+        const el = $("cost-balance");
+        if (acct.balance === null || acct.balance === undefined) {
+            el.textContent = "—";
+            console.warn(`[Dashboard] Balance unavailable: ${acct.error || "no data"}`);
+        } else {
+            el.textContent = `$${acct.balance.toFixed(2)}`;
+            el.classList.toggle("billing", acct.balance < 1);
+            console.log(`[Dashboard] RunPod balance: $${acct.balance.toFixed(2)}`);
+        }
+    } catch (err) {
+        console.warn(`[Dashboard] Balance fetch failed: ${err.message}`);
+    }
+}
+
 /* ---------------- WebSocket progress ---------------- */
 
 function connectProgressWs() {
@@ -321,6 +340,8 @@ async function init() {
     connectProgressWs();
     await pollStatus();
     setInterval(pollStatus, 5000);
+    await refreshBalance();
+    setInterval(refreshBalance, 30000);
     await refreshGallery();
     log("Dashboard ready.", "ok");
 }

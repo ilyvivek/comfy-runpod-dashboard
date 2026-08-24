@@ -131,6 +131,16 @@ async def pod_status() -> dict[str, Any]:
     return runpod_manager.state.to_dict()
 
 
+@app.get("/api/account")
+async def get_account() -> dict[str, Any]:
+    """RunPod account credit balance, shown in the dashboard top bar."""
+    try:
+        return await runpod_manager.get_account()
+    except Exception as exc:
+        logger.warning("[Server] Could not fetch account balance: %s", exc)
+        return {"balance": None, "error": str(exc)}
+
+
 @app.post("/api/pod/start")
 async def pod_start(req: PodStartRequest) -> dict[str, Any]:
     missing = missing_secrets()
