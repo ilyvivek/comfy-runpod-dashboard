@@ -13,6 +13,7 @@ All log messages are prefixed with [Assistant] and written in plain English.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -211,22 +212,39 @@ async def chat(message: str, history: list[dict[str, str]]) -> dict[str, Any]:
     payload = {"model": OPENROUTER_MODEL, "messages": messages}
     logger.info("[Assistant] Sending chat to OpenRouter (model=%s, %d turns of history, user message: %.80s).", OPENROUTER_MODEL, len(history), message)
 
+    # OpenRouter sometimes returns HTTP 200 with an error BODY instead of a
+    # completion (e.g. free models report "upstream overloaded" this way).
+    # Retry those transient failures a couple of times, then surface a
+    # plain-English message.
+    last_error = "unknown error"
     async with httpx.AsyncClient(timeout=90.0) as client:
-        resp = await client.post(
-            OPENROUTER_URL,
-            json=payload,
-            headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
-        )
-        if resp.status_code != 200:
-            logger.error("[Assistant] OpenRouter returned HTTP %d (expected 200). Body: %s", resp.status_code, resp.text[:800])
-            raise RuntimeError(f"OpenRouter error {resp.status_code}: {resp.text[:300]}")
-        data = resp.json()
-        try:
-            reply = data["choices"][0]["message"]["content"]
-        except (KeyError, IndexError):
-            logger.error("[Assistant] Unexpected OpenRouter response shape: %s", str(data)[:500])
-            raise RuntimeError("OpenRouter returned an unexpected response.")
+        for attempt in range(1, 4):
+            resp = await client.post(
+                OPENROUTER_URL,
+                json=payload,
+                headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
+            )
+            if resp.status_code != 200:
+                logger.error("[Assistant] OpenRouter returned HTTP %d (expected 200). Body: %s", resp.status_code, resp.text[:800])
+                raise RuntimeError(f"OpenRouter error {resp.status_code}: {resp.text[:300]}")
+            data = resp.json()
+            if "error" in data:
+                err = data.get("error") or {}
+                last_error = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+                logger.warning("[Assistant] OpenRouter attempt %d/3 reports an error: %s", attempt, last_error)
+                if attempt < 3:
+                    await asyncio.sleep(2 * attempt)
+                continue
+            try:
+                reply = data["choices"][0]["message"]["content"]
+            except (KeyError, IndexError):
+                logger.error("[Assistant] Unexpected OpenRouter response shape: %s", str(data)[:500])
+                raise RuntimeError("OpenRouter returned an unexpected response.")
+            clean_reply, actions = _extract_actions(reply)
+            logger.info("[Assistant] Reply received (%d characters, %d proposed action(s)) on attempt %d.", len(clean_reply), len(actions), attempt)
+            return {"reply": clean_reply, "actions": actions}
 
-    clean_reply, actions = _extract_actions(reply)
-    logger.info("[Assistant] Reply received (%d characters, %d proposed action(s)).", len(clean_reply), len(actions))
-    return {"reply": clean_reply, "actions": actions}
+    raise RuntimeError(
+        f"The AI model ({OPENROUTER_MODEL}) is overloaded or unavailable right now ({last_error}). "
+        "Try again in a moment, or set OPENROUTER_MODEL in .env to a different model."
+    )
