@@ -1,0 +1,99 @@
+# Plan: Ephemeral RunPod & ComfyUI Orchestration Dashboard
+
+## Confirmed Decisions
+- **Frontend:** HTML5 + Tailwind CDN + Vanilla JS served by FastAPI static files.
+- **App shell:** pywebview — launches as a native Windows window titled "Comfy RunPod Dashboard".
+- **Packaging:** PyInstaller standalone `.exe` built from day one (`build_exe.bat` → `dist/ComfyRunPodDashboard.exe`).
+- **Shortcuts:** Script creates `.lnk` shortcuts with custom icon on Desktop and Start Menu (taskbar-pinnable).
+
+## Core Constraint
+$0.00 idle cost — 100% ephemeral pods, no network volumes, terminate on session end, models downloaded at pod startup via `aria2c`.
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+    UI[Frontend Dashboard] -->|REST + WS| API[FastAPI Backend]
+    API -->|GraphQL podFindAndDeployOnDemand| RP[RunPod API]
+    API -->|POST /prompt + /ws| C[ComfyUI on Pod :8188]
+    RP -->|creates| P[Ephemeral GPU Pod]
+    P -->|startup script aria2c| M[Models: HF / Civitai]
+    C -->|/view outputs| D[Local ./outputs/YYYY-MM-DD]
+    API -->|podTerminate| RP
+```
+
+## Execution Steps
+
+### Step 0 — Virtual Environment (Windows 11)
+- Run `python -m venv venv` in project root.
+- All subsequent installs use `.\venv\Scripts\python.exe -m pip install ...` (never global pip).
+
+### Step 1 — Scaffold Project Structure
+```
+comfy-runpod-dashboard/
+├── backend/
+│   ├── __init__.py
+│   ├── main.py            # FastAPI app, REST + WebSocket endpoints, static mount
+│   ├── runpod_manager.py  # Pod lifecycle + dynamic bootstrap script generation
+│   ├── comfy_client.py    # ComfyUI HTTP + WebSocket client, asset downloader
+│   └── config.py          # .env loading (RUNPOD_API_KEY, CIVITAI_API_KEY, HF_TOKEN, OUTPUT_DIR)
+├── frontend/
+│   ├── index.html         # Dashboard: pod control, generation form, progress, gallery
+│   ├── app.js             # Vanilla JS logic, WebSocket client for live progress
+│   └── style.css          # Tailwind CDN or custom CSS
+├── workflows/
+│   └── example_workflow.json  # ComfyUI API-format workflow template
+├── outputs/               # Local asset storage (YYYY-MM-DD subfolders)
+├── requirements.txt
+├── .env.example
+├── .gitignore             # venv/, outputs/, .env
+└── venv/
+```
+
+**requirements.txt**
+- fastapi
+- uvicorn[standard]
+- httpx
+- websockets
+- python-dotenv
+- pydantic
+
+### Step 2 — RunPod Orchestrator (`backend/runpod_manager.py`)
+- `generate_bootstrap_script(models, loras, custom_nodes)` → bash script:
+  - Install ComfyUI deps, `aria2c` multi-connection downloads (`-x16 -s16`) from HuggingFace (with `HF_TOKEN` header) and Civitai (with `CIVITAI_API_KEY` header).
+  - Clone custom nodes into `custom_nodes/`, install their requirements.
+  - Launch ComfyUI listening on `0.0.0.0:8188`.
+- `create_pod(gpu_id, ...)` → GraphQL `podFindAndDeployOnDemand`, cloud type secure/community, on-demand (NOT spot), no network volume.
+- `poll_until_running(pod_id)` → poll `pod` status until `RUNNING`, then TCP health-check port 8188 until ComfyUI responds.
+- `terminate_pod(pod_id)` → GraphQL `podTerminate`, verify billing stops.
+- Optional idle watchdog: auto-terminate after N minutes without generation activity.
+
+### Step 3 — ComfyUI Client (`backend/comfy_client.py`)
+- `submit_workflow(workflow_json, params)` → inject prompt/negative/seed/steps/sampler/LoRA triggers into API-format JSON nodes → `POST http://<pod-ip>:8188/prompt`.
+- `listen_progress(prompt_id)` → WebSocket `/ws?clientId=...`, stream node execution + step/K-step progress events to frontend via backend WS relay.
+- `fetch_outputs(history)` → parse `/history/<prompt_id>`, download images/videos from `/view` → save to `./outputs/YYYY-MM-DD/`.
+
+### Step 4 — FastAPI Server (`backend/main.py`)
+- `POST /api/pod/start` — body: gpu tier + model selection → provisions pod, returns pod id.
+- `GET  /api/pod/status` — current pod state + elapsed runtime + estimated cost.
+- `POST /api/pod/terminate` — kill pod immediately.
+- `GET  /api/gpus` — list available GPU tiers.
+- `GET  /api/workflows` — list workflow JSONs in `workflows/`.
+- `WS   /api/ws/progress` — relays ComfyUI generation progress to dashboard.
+- `GET  /api/outputs` — list local generated assets; static mount of `outputs/`.
+- Serves `frontend/` as static files.
+
+### Step 5 — Frontend Dashboard
+- **Pod Control panel:** GPU selector, model/LoRA/custom-node checkboxes, Start/Terminate buttons, prominent red/green RUNNING badge + live cost ticker to prevent accidental idle billing.
+- **Generation form:** workflow picker, prompts, seed, steps, sampler, LoRA trigger.
+- **Live progress:** WebSocket-driven progress bar + node status log.
+- **Output gallery:** grid of local assets grouped by date, click-to-open.
+
+## Safety Design Notes
+- Pod state kept in a single backend singleton; terminate is idempotent and also fired on server shutdown (atexit) as a failsafe.
+- No persistent volumes ever requested in the deploy mutation.
+- Idle timer default suggestion: auto-terminate after configurable inactivity window.
+
+## Open Decisions (to confirm with user)
+1. Frontend stack: Tailwind CDN + Vanilla JS (zero build step) vs React/Vite.
+2. RunPod integration: official `runpod` SDK vs direct GraphQL via `httpx`.
