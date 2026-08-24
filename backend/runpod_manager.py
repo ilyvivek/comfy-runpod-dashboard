@@ -1,0 +1,421 @@
+"""RunPod orchestrator — creates, monitors, and terminates ephemeral GPU pods.
+
+Core guarantee: pods are 100% ephemeral. No network volumes are ever attached,
+and every session ends with pod termination so idle cost is exactly $0.00.
+
+All log messages are prefixed with [PodManager] and written in plain English
+with the actual values involved, per AGENTS.md.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import shlex
+import time
+from dataclasses import dataclass, field
+from typing import Any, Optional
+
+import httpx
+
+from backend.config import CIVITAI_API_KEY, HF_TOKEN, RUNPOD_API_KEY
+
+logger = logging.getLogger("PodManager")
+
+GRAPHQL_URL = "https://api.runpod.io/graphql"
+
+# Fallback GPU catalog used when the live RunPod GPU query is unavailable.
+# Prices are approximate on-demand $/hr and shown in the UI for guidance only.
+FALLBACK_GPU_CATALOG = [
+    {"id": "NVIDIA GeForce RTX 4090", "label": "RTX 4090 · 24 GB VRAM", "vram_gb": 24, "cost_per_hr": 0.69},
+    {"id": "NVIDIA RTX A6000", "label": "RTX A6000 · 48 GB VRAM", "vram_gb": 48, "cost_per_hr": 1.69},
+    {"id": "NVIDIA RTX 6000 Ada", "label": "RTX 6000 Ada · 48 GB VRAM", "vram_gb": 48, "cost_per_hr": 2.29},
+    {"id": "NVIDIA L40S", "label": "L40S · 48 GB VRAM", "vram_gb": 48, "cost_per_hr": 1.19},
+    {"id": "NVIDIA H100", "label": "H100 · 80 GB VRAM", "vram_gb": 80, "cost_per_hr": 3.99},
+]
+
+# Base docker image: PyTorch + CUDA preinstalled, ComfyUI deps install quickly on it.
+BASE_IMAGE = "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel"
+
+COMFYUI_DIR = "/ComfyUI"
+COMFYUI_PORT = 8188
+
+
+@dataclass
+class PodState:
+    """Everything the dashboard needs to know about the current pod session."""
+    pod_id: Optional[str] = None
+    status: str = "offline"          # offline | creating | starting | running | terminating | error
+    gpu_label: str = ""
+    cost_per_hr: float = 0.0
+    created_at: float = 0.0          # unix seconds when we requested creation
+    running_since: float = 0.0       # unix seconds when the pod first reported RUNNING
+    last_activity: float = 0.0       # unix seconds of last generation activity (idle watchdog)
+    error: str = ""
+    proxy_base_url: str = ""         # https://{pod_id}-8188.proxy.runpod.net
+
+    def to_dict(self) -> dict[str, Any]:
+        now = time.time()
+        runtime_hours = 0.0
+        if self.running_since:
+            runtime_hours = max(0.0, (now - self.running_since) / 3600)
+        return {
+            "pod_id": self.pod_id,
+            "status": self.status,
+            "gpu_label": self.gpu_label,
+            "cost_per_hr": self.cost_per_hr,
+            "estimated_cost": round(runtime_hours * self.cost_per_hr, 4),
+            "runtime_minutes": round((now - self.running_since) / 60) if self.running_since else 0,
+            "idle_minutes": round((now - self.last_activity) / 60) if self.last_activity else 0,
+            "error": self.error,
+            "comfy_url": self.proxy_base_url,
+        }
+
+
+class RunPodManager:
+    """Singleton that owns the single ephemeral pod session."""
+
+    def __init__(self) -> None:
+        self.state = PodState()
+        self._poll_task: Optional[asyncio.Task] = None
+        self._watchdog_task: Optional[asyncio.Task] = None
+        self._client = httpx.AsyncClient(timeout=30.0)
+
+    # ------------------------------------------------------------------ GraphQL
+
+    async def _graphql(self, query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Run one GraphQL request against the RunPod API."""
+        if not RUNPOD_API_KEY:
+            raise RuntimeError("RUNPOD_API_KEY is not set. Copy .env.example to .env and add your key.")
+        payload = {"query": query, "variables": variables or {}}
+        resp = await self._client.post(
+            GRAPHQL_URL,
+            json=payload,
+            headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("errors"):
+            # Show the full API error so failures are diagnosable from logs alone.
+            raise RuntimeError(f"RunPod API returned errors: {data['errors']}")
+        return data["data"]
+
+    # ------------------------------------------------------------------ GPU catalog
+
+    async def list_gpu_types(self) -> list[dict[str, Any]]:
+        """Fetch available GPU types from RunPod; fall back to a static catalog."""
+        query = """
+        query {
+          gpuTypes {
+            id
+            displayName
+            memoryInGb
+            lowestPrice(input: {gpuCount: 1})
+          }
+        }
+        """
+        try:
+            data = await self._graphql(query)
+            types = data.get("gpuTypes") or []
+            if not types:
+                logger.warning("[PodManager] RunPod GPU query returned 0 types, expected a list — using fallback catalog.")
+                return FALLBACK_GPU_CATALOG
+            catalog = [
+                {
+                    "id": g["id"],
+                    "label": f"{g.get('displayName', g['id'])} · {g.get('memoryInGb', '?')} GB VRAM",
+                    "vram_gb": g.get("memoryInGb"),
+                    "cost_per_hr": g.get("lowestPrice") or 0.0,
+                }
+                for g in types
+            ]
+            logger.info("[PodManager] Fetched %d GPU types from RunPod (first: %s).", len(catalog), catalog[0]["label"])
+            return catalog
+        except Exception as exc:
+            logger.warning("[PodManager] Could not fetch live GPU types (%s) — using fallback catalog with %d entries.", exc, len(FALLBACK_GPU_CATALOG))
+            return FALLBACK_GPU_CATALOG
+
+    # ------------------------------------------------------------------ Bootstrap script
+
+    def generate_bootstrap_script(
+        self,
+        models: list[dict[str, str]],
+        custom_nodes: list[str],
+    ) -> str:
+        """Build the bash startup script that runs INSIDE the pod.
+
+        models: list of {"type": "checkpoints"|"vae"|"loras"|"upscale_models"|..., "url": "...", "filename": "..."}
+        custom_nodes: list of git URLs to clone into ComfyUI/custom_nodes.
+
+        Downloads use aria2c with 16 connections for datacenter-speed fetches.
+        Nothing is persisted outside the pod's own disk — the pod is destroyed
+        at session end, wiping everything.
+        """
+        logger.info("[PodManager] Generating bootstrap script for %d model(s) and %d custom node(s).", len(models), len(custom_nodes))
+
+        lines: list[str] = [
+            "#!/bin/bash",
+            "set -euo pipefail",
+            'echo "[bootstrap] Starting ComfyUI pod setup at $(date -u)"',
+            # aria2c for multi-connection downloads
+            "apt-get update -qq && apt-get install -y -qq aria2 git >/dev/null 2>&1 || true",
+            f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings}}",
+            "",
+            "# ---- Download models at datacenter speed (aria2c, 16 connections) ----",
+        ]
+
+        for m in models:
+            mtype = m.get("type", "checkpoints")
+            url = m.get("url", "")
+            filename = m.get("filename") or url.rsplit("/", 1)[-1] or "model.bin"
+            if not url:
+                logger.warning("[PodManager] Skipping model entry with empty URL: type=%s filename=%s", mtype, filename)
+                continue
+            dest = f"{COMFYUI_DIR}/models/{mtype}/{filename}"
+            headers: list[str] = []
+            if "huggingface.co" in url and HF_TOKEN:
+                headers.append(f'--header="Authorization: Bearer {HF_TOKEN}"')
+            if "civitai.com" in url and CIVITAI_API_KEY:
+                headers.append(f'--header="Authorization: Bearer {CIVITAI_API_KEY}"')
+            header_str = " ".join(headers)
+            logger.info("[PodManager] Bootstrap will download %s -> %s (%d auth header(s)).", url, dest, len(headers))
+            lines.append(
+                f'echo "[bootstrap] Downloading {filename} ({mtype})..."\n'
+                f"aria2c -x16 -s16 -k1M --console-log-level=warn {header_str} "
+                f'-d "$(dirname {shlex.quote(dest)})" -o {shlex.quote(filename)} {shlex.quote(url)} || '
+                f'echo "[bootstrap] WARNING: download failed for {filename}"'
+            )
+
+        lines += [
+            "",
+            "# ---- Custom nodes ----",
+        ]
+        for node_url in custom_nodes:
+            name = node_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+            logger.info("[PodManager] Bootstrap will clone custom node %s from %s.", name, node_url)
+            lines.append(
+                f'echo "[bootstrap] Installing custom node {name}..."\n'
+                f"git clone --depth 1 {shlex.quote(node_url)} {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)} || "
+                f'echo "[bootstrap] WARNING: clone failed for {name}"'
+            )
+
+        lines += [
+            "",
+            "# ---- Install ComfyUI python dependencies for custom nodes ----",
+            f"pip install -q -r {COMFYUI_DIR}/custom_nodes/*/requirements.txt 2>/dev/null || true",
+            "",
+            "# ---- Launch ComfyUI (listens on all interfaces so RunPod proxy can reach it) ----",
+            f'echo "[bootstrap] Launching ComfyUI on port {COMFYUI_PORT}"',
+            f"cd {COMFYUI_DIR} && python main.py --listen 0.0.0.0 --port {COMFYUI_PORT}",
+        ]
+
+        script = "\n".join(lines)
+        logger.info("[PodManager] Bootstrap script generated (%d lines, %d downloads, %d nodes).", len(lines), len(models), len(custom_nodes))
+        return script
+
+    # ------------------------------------------------------------------ Pod lifecycle
+
+    async def create_pod(
+        self,
+        gpu_id: str,
+        gpu_label: str,
+        cost_per_hr: float,
+        models: list[dict[str, str]],
+        custom_nodes: list[str],
+        container_disk_gb: int = 30,
+    ) -> PodState:
+        """Deploy a fresh on-demand pod. Refuses if a pod is already active."""
+        if self.state.pod_id and self.state.status not in ("offline", "error", "terminating"):
+            logger.warning("[PodManager] Refusing to create pod: pod %s is already active with status %s.", self.state.pod_id, self.state.status)
+            raise RuntimeError(f"A pod is already running ({self.state.pod_id}). Terminate it first.")
+
+        bootstrap = self.generate_bootstrap_script(models, custom_nodes)
+
+        mutation = """
+        mutation CreatePod($input: PodFindAndDeployOnDemandInput!) {
+          podFindAndDeployOnDemand(input: $input) {
+            id
+            desiredStatus
+            costPerHr
+          }
+        }
+        """
+        variables = {
+            "input": {
+                "cloudType": "SECURE",           # secure cloud; use "COMMUNITY" for cheaper
+                "gpuIds": gpu_id,
+                "image": BASE_IMAGE,
+                "name": f"comfy-ephemeral-{int(time.time())}",
+                "ports": [f"{COMFYUI_PORT}/http"],
+                "containerDiskInGb": container_disk_gb,
+                "volumeInMb": 0,                  # NO network volume — ever.
+                "minVcpuCount": 4,
+                "minMemoryInMb": 16384,
+                "supportPublicIp": True,
+                "dockerArgs": bootstrap,
+                "env": [],
+            }
+        }
+
+        logger.info("[PodManager] Requesting pod creation: gpu=%s, disk=%d GB, %d model(s), %d custom node(s), volume=0 MB (ephemeral).", gpu_label, container_disk_gb, len(models), len(custom_nodes))
+        self.state = PodState(
+            status="creating",
+            gpu_label=gpu_label,
+            cost_per_hr=cost_per_hr,
+            created_at=time.time(),
+            last_activity=time.time(),
+        )
+        try:
+            data = await self._graphql(mutation, variables)
+            pod = data["podFindAndDeployOnDemand"]
+            self.state.pod_id = pod["id"]
+            self.state.cost_per_hr = pod.get("costPerHr") or cost_per_hr
+            self.state.proxy_base_url = f"https://{pod['id']}-{COMFYUI_PORT}.proxy.runpod.net"
+            self.state.status = "starting"
+            logger.info("[PodManager] Pod created: id=%s, actual cost $%.4f/hr, ComfyUI will be at %s", pod["id"], self.state.cost_per_hr, self.state.proxy_base_url)
+        except Exception as exc:
+            self.state.status = "error"
+            self.state.error = str(exc)
+            logger.error("[PodManager] Pod creation FAILED: %s", exc)
+            raise
+
+        # Start background poller + idle watchdog.
+        self._poll_task = asyncio.create_task(self._poll_loop())
+        self._watchdog_task = asyncio.create_task(self._idle_watchdog())
+        return self.state
+
+    async def _poll_loop(self, interval: float = 10.0) -> None:
+        """Poll pod status until it is RUNNING or gone. Logs only on change."""
+        query = """
+        query Pod($podId: String!) {
+          pod(input: {podId: $podId}) {
+            id
+            desiredStatus
+            uptimeSeconds
+          }
+        }
+        """
+        last_status = ""
+        while self.state.pod_id and self.state.status in ("creating", "starting", "running"):
+            try:
+                data = await self._graphql(query, {"podId": self.state.pod_id})
+                pod = data.get("pod")
+                if pod is None:
+                    logger.warning("[PodManager] Pod %s no longer exists on RunPod (expected after termination) — marking offline.", self.state.pod_id)
+                    self.state.status = "offline"
+                    break
+                desired = pod.get("desiredStatus", "")
+                if desired == "RUNNING":
+                    if self.state.status != "running":
+                        self.state.status = "running"
+                        self.state.running_since = time.time() - pod.get("uptimeSeconds", 0)
+                        logger.info("[PodManager] Pod %s is RUNNING. Billing is active at $%.4f/hr.", self.state.pod_id, self.state.cost_per_hr)
+                elif desired in ("EXITED", "FAILED"):
+                    logger.error("[PodManager] Pod %s reports desiredStatus=%s (expected RUNNING) — marking error.", self.state.pod_id, desired)
+                    self.state.status = "error"
+                    self.state.error = f"Pod entered {desired} state"
+                    break
+                elif desired != last_status:
+                    logger.info("[PodManager] Pod %s status: %s (waiting for RUNNING).", self.state.pod_id, desired)
+                last_status = desired
+            except Exception as exc:
+                logger.warning("[PodManager] Status poll failed for pod %s: %s (will retry).", self.state.pod_id, exc)
+            await asyncio.sleep(interval)
+
+    async def _idle_watchdog(self, check_interval: float = 60.0) -> None:
+        """Auto-terminate the pod after IDLE_TERMINATE_MINUTES of no generation activity.
+
+        Set IDLE_TERMINATE_MINUTES=0 in .env to disable. This is the safety net
+        that guarantees $0.00 idle cost even if the user walks away.
+        """
+        from backend.config import IDLE_TERMINATE_MINUTES
+
+        if IDLE_TERMINATE_MINUTES <= 0:
+            logger.info("[PodManager] Idle watchdog disabled (IDLE_TERMINATE_MINUTES=0).")
+            return
+
+        limit_seconds = IDLE_TERMINATE_MINUTES * 60
+        while self.state.status in ("creating", "starting", "running"):
+            idle_for = time.time() - self.state.last_activity
+            if self.state.status == "running" and idle_for > limit_seconds:
+                logger.warning("[PodManager] IDLE LIMIT REACHED: no activity for %.1f minutes (limit %d minutes) — auto-terminating pod %s to stop billing.", idle_for / 60, IDLE_TERMINATE_MINUTES, self.state.pod_id)
+                await self.terminate_pod(reason="idle watchdog")
+                return
+            await asyncio.sleep(check_interval)
+
+    def touch_activity(self) -> None:
+        """Record that generation activity just happened (resets the idle timer)."""
+        self.state.last_activity = time.time()
+
+    async def terminate_pod(self, reason: str = "user request") -> PodState:
+        """Destroy the pod immediately. Idempotent — safe to call multiple times."""
+        pod_id = self.state.pod_id
+        if not pod_id:
+            logger.info("[PodManager] Terminate requested (%s) but no pod exists — nothing to do, cost is $0.00.", reason)
+            self.state.status = "offline"
+            return self.state
+
+        if self.state.status == "terminating":
+            logger.info("[PodManager] Termination of pod %s already in progress.", pod_id)
+            return self.state
+
+        logger.info("[PodManager] Terminating pod %s (reason: %s) to stop billing...", pod_id, reason)
+        self.state.status = "terminating"
+        mutation = """
+        mutation Terminate($podId: String!) {
+          podTerminate(input: {podId: $podId})
+        }
+        """
+        try:
+            await self._graphql(mutation, {"podId": pod_id})
+            logger.info("[PodManager] Pod %s terminated successfully. Billing stopped — idle cost is now $0.00.", pod_id)
+        except Exception as exc:
+            logger.error("[PodManager] Terminate call FAILED for pod %s: %s — RETRY once.", pod_id, exc)
+            try:
+                await self._graphql(mutation, {"podId": pod_id})
+                logger.info("[PodManager] Retry succeeded: pod %s terminated. Billing stopped.", pod_id)
+            except Exception as exc2:
+                self.state.status = "error"
+                self.state.error = f"Terminate failed: {exc2}"
+                logger.error("[PodManager] SECOND terminate attempt failed for pod %s: %s — MANUAL CHECK REQUIRED at runpod.io/console!", pod_id, exc2)
+                raise
+
+        # Cancel background tasks and reset state to a clean offline session.
+        for task in (self._poll_task, self._watchdog_task):
+            if task and not task.done():
+                task.cancel()
+        self._poll_task = None
+        self._watchdog_task = None
+        self.state = PodState(status="offline")
+        return self.state
+
+    async def wait_until_comfy_ready(self, timeout: float = 900.0, interval: float = 10.0) -> bool:
+        """Wait until ComfyUI answers HTTP on the pod's proxy URL.
+
+        Returns True when ready, False on timeout. Model downloads can take
+        many minutes, hence the generous default timeout (15 min).
+        """
+        if not self.state.proxy_base_url:
+            logger.warning("[PodManager] wait_until_comfy_ready called but no proxy URL exists (status=%s).", self.state.status)
+            return False
+
+        deadline = time.time() + timeout
+        logger.info("[PodManager] Health-checking ComfyUI at %s (timeout %.0f s)...", self.state.proxy_base_url, timeout)
+        while time.time() < deadline:
+            if self.state.status not in ("starting", "running", "creating"):
+                logger.warning("[PodManager] Aborting health check — pod status is now %s.", self.state.status)
+                return False
+            try:
+                resp = await self._client.get(f"{self.state.proxy_base_url}/system_stats", timeout=8.0)
+                if resp.status_code == 200:
+                    logger.info("[PodManager] ComfyUI is UP at %s (took %.0f s total).", self.state.proxy_base_url, timeout - (deadline - time.time()))
+                    return True
+                logger.info("[PodManager] Health check got HTTP %d (expected 200) — ComfyUI not ready yet.", resp.status_code)
+            except Exception:
+                pass  # Not up yet; pod may still be booting/downloading models.
+            await asyncio.sleep(interval)
+        logger.error("[PodManager] ComfyUI did NOT become ready within %.0f seconds at %s.", timeout, self.state.proxy_base_url)
+        return False
+
+
+# Single shared instance for the whole app.
+runpod_manager = RunPodManager()

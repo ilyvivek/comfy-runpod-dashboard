@@ -24,6 +24,11 @@ OUTPUT_DIR: Path = _raw_output_dir if _raw_output_dir.is_absolute() else (BASE_D
 APP_HOST: str = os.getenv("APP_HOST", "127.0.0.1")
 APP_PORT: int = int(os.getenv("APP_PORT", "8777"))
 
+# --- Idle safety watchdog ---
+# Auto-terminate the pod after this many minutes with no generation activity.
+# 0 disables the watchdog (NOT recommended — risks leaving a pod billing).
+IDLE_TERMINATE_MINUTES: int = int(os.getenv("IDLE_TERMINATE_MINUTES", "15"))
+
 # Ensure output directory exists at import time.
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
