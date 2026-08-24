@@ -84,6 +84,9 @@ comfy-runpod-dashboard/
 - Serves `frontend/` as static files.
 
 ### Step 5 — Frontend Dashboard
+
+**Design language (user-mandated):** prestinely designed, modern, minimalistic **glassmorphic dark theme** — frosted-glass panels (`backdrop-filter: blur` + translucent backgrounds), subtle borders, soft shadows, refined spacing/typography, restrained accent color. Extremely aesthetically pleasing and well organized.
+
 - **Pod Control panel:** GPU selector, model/LoRA/custom-node checkboxes, Start/Terminate buttons, prominent red/green RUNNING badge + live cost ticker to prevent accidental idle billing.
 - **Generation form:** workflow picker, prompts, seed, steps, sampler, LoRA trigger.
 - **Live progress:** WebSocket-driven progress bar + node status log.
