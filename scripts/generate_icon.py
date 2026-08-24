@@ -1,4 +1,5 @@
-"""Generates assets/icon.ico — a simple GPU-chip style app icon.
+"""Generates assets/icon.ico — the app's brand icon: a green diamond in a
+rounded dark box, matching the in-app logo in the top bar.
 
 Requires Pillow (installed via requirements.txt). Safe to re-run at any time;
 scripts/build_exe.bat calls this automatically when the icon is missing.
@@ -17,22 +18,22 @@ def build_icon() -> Image.Image:
     img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
 
-    # Rounded dark background
-    d.rounded_rectangle([8, 8, SIZE - 8, SIZE - 8], radius=48, fill=(16, 18, 27, 255))
+    # Rounded dark background (same style as the in-app brand box)
+    d.rounded_rectangle([8, 8, SIZE - 8, SIZE - 8], radius=52, fill=(16, 18, 27, 255))
+    # Subtle inner border
+    d.rounded_rectangle([8, 8, SIZE - 8, SIZE - 8], radius=52, outline=(52, 211, 153, 70), width=3)
 
-    # Green accent bar (evokes "running / zero idle cost")
-    d.rounded_rectangle([8, 8, SIZE - 8, 56], radius=24, fill=(34, 197, 94, 255))
+    cx, cy = SIZE // 2, SIZE // 2
 
-    # Chip body
-    chip = [56, 88, 200, 196]
-    d.rounded_rectangle(chip, radius=20, outline=(148, 163, 184, 255), width=6)
-    d.rounded_rectangle([84, 116, 172, 168], radius=10, fill=(59, 130, 246, 255))
+    # Outer diamond (outline) — the ◈ mark
+    r_out = 78
+    outer = [(cx, cy - r_out), (cx + r_out, cy), (cx, cy + r_out), (cx - r_out, cy)]
+    d.polygon(outer, outline=(52, 211, 153, 255), width=10)
 
-    # Chip pins
-    for i in range(4):
-        x = 76 + i * 32
-        d.line([(x, 68), (x, 88)], fill=(148, 163, 184, 255), width=6)   # top pins
-        d.line([(x, 196), (x, 216)], fill=(148, 163, 184, 255), width=6)  # bottom pins
+    # Inner filled diamond — the ◆ core
+    r_in = 34
+    inner = [(cx, cy - r_in), (cx + r_in, cy), (cx, cy + r_in), (cx - r_in, cy)]
+    d.polygon(inner, fill=(52, 211, 153, 255))
 
     return img
 

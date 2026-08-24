@@ -1,46 +1,124 @@
 """Built-in AI assistant powered by OpenRouter.
 
 The assistant receives a snapshot of the app's current state (pod status, GPU
-catalog, workflows, outputs) so it can give relevant help. API keys are NEVER
-included in the snapshot — only "configured: yes/no" flags, per AGENTS.md.
+catalog, workflows, outputs) plus the knowledge file, so it can give relevant
+help. API keys are NEVER included in the snapshot — only "configured: yes/no"
+flags, per AGENTS.md.
+
+The assistant can PROPOSE app actions (fill fields, launch/terminate, edit its
+own knowledge file). Proposals are returned as structured JSON; the frontend
+shows them as red/green diffs and NOTHING is applied until the user approves.
 
 All log messages are prefixed with [Assistant] and written in plain English.
 """
 from __future__ import annotations
 
+import json
 import logging
+import re
+import sys
+from pathlib import Path
 from typing import Any
 
 import httpx
 
-from backend.config import HF_TOKEN, OPENROUTER_API_KEY, OPENROUTER_MODEL, CIVITAI_API_KEY
-from backend.comfy_client import ComfyClient
+from backend.config import CIVITAI_API_KEY, HF_TOKEN, OPENROUTER_API_KEY, OPENROUTER_MODEL
 from backend.runpod_manager import runpod_manager
 
 logger = logging.getLogger("Assistant")
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
+KNOWLEDGE_FILENAME = "assistant_knowledge.md"
+
+ACTION_INSTRUCTIONS = """
+## How to propose changes (CRITICAL)
+
+You can PROPOSE changes to the app. You can NEVER apply them yourself and you
+must never claim you applied something — the user sees a diff and approves or
+rejects each proposal in the UI.
+
+To propose, end your reply with exactly one fenced block:
+
+```app-actions
+{"actions": [ ... ]}
+```
+
+Available action types:
+- {"type": "set_prompt", "value": "..."}            — fill the prompt box
+- {"type": "set_negative_prompt", "value": "..."}   — fill the negative prompt
+- {"type": "set_seed", "value": 123}                — set the seed number
+- {"type": "set_steps", "value": 30}                — set steps (1-150)
+- {"type": "set_cfg", "value": 7.0}                 — set CFG
+- {"type": "set_lora_trigger", "value": "..."}      — set LoRA trigger words
+- {"type": "set_workflow", "value": "name.json"}    — switch the workflow dropdown
+- {"type": "add_model", "model_type": "checkpoints|vae|loras|upscale_models|controlnet|embeddings", "url": "https://..."}
+- {"type": "clear_models"}                          — remove all model rows
+- {"type": "launch_pod"}                            — same as the Launch Pod button (bills money!)
+- {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
+- {"type": "generate"}                              — same as the Generate button
+- {"type": "edit_knowledge", "find": "exact existing text", "replace": "new text", "reason": "why"}
+
+Rules for edit_knowledge: "find" must be an EXACT substring of the knowledge
+file (copied verbatim). Keep edits small and surgical. Always include a short
+"reason". Never edit the Money rules section to allow spending.
+
+Only propose actions the user asked for or clearly needs. For launch_pod /
+terminate_pod / generate, first explain what will happen (launching costs
+money; terminating stops billing).
+"""
+
+
+def _knowledge_path() -> Path:
+    """Locate the knowledge file in source and frozen (PyInstaller) modes."""
+    if getattr(sys, "frozen", False):
+        candidate = Path(getattr(sys, "_MEIPASS", "")) / "backend" / KNOWLEDGE_FILENAME
+        if candidate.exists():
+            return candidate
+    return Path(__file__).resolve().parent / KNOWLEDGE_FILENAME
+
+
+def load_knowledge() -> str:
+    path = _knowledge_path()
+    if not path.exists():
+        logger.error("[Assistant] Knowledge file NOT FOUND at %s (expected the reference manual).", path)
+        return "(knowledge file missing)"
+    return path.read_text(encoding="utf-8")
+
+
+def apply_knowledge_edit(find: str, replace: str) -> dict[str, Any]:
+    """Apply one approved find/replace edit to the knowledge file.
+
+    Called ONLY after the user approved the diff in the UI.
+    """
+    path = _knowledge_path()
+    content = path.read_text(encoding="utf-8")
+    count = content.count(find)
+    if count == 0:
+        logger.warning("[Assistant] Knowledge edit REJECTED: search text not found (searched: %.80s)", find)
+        return {"ok": False, "error": "The search text was not found in the knowledge file (it may have changed). No changes made."}
+    if count > 1:
+        logger.warning("[Assistant] Knowledge edit REJECTED: search text found %d times (expected exactly 1).", count)
+        return {"ok": False, "error": f"The search text appears {count} times — edit rejected to avoid changing the wrong spot."}
+    new_content = content.replace(find, replace, 1)
+    path.write_text(new_content, encoding="utf-8")
+    logger.info("[Assistant] Knowledge edit APPLIED (user-approved): replaced %d chars with %d chars.", len(find), len(replace))
+    return {"ok": True, "message": "Knowledge file updated."}
+
+
 SYSTEM_PROMPT = """You are the friendly built-in assistant of the "Comfy RunPod Dashboard", a Windows app \
 that rents ephemeral RunPod GPU pods, runs ComfyUI on them, generates images, and saves them locally.
 
-How the app works (explain this to the user when relevant):
-1. The user picks a GPU and optional model download links, then clicks "Launch Pod". A fresh pod is created; \
-models download inside it at datacenter speed; ComfyUI starts. First boot can take 5-15 minutes.
-2. When the status pill turns green (RUNNING), the user types a prompt and clicks "Generate". \
-Progress streams into the Live Progress panel.
-3. Finished images/videos are saved to the local outputs folder and appear in the Gallery. \
-Clicking an image opens it full size.
-4. "Terminate" destroys the pod instantly and billing stops. Closing the app also terminates the pod. \
-An idle watchdog auto-terminates after inactivity. Cost is $0.00 whenever no pod is running.
+Use the reference manual below as ground truth for how everything works, and the live app-state snapshot \
+as ground truth about the current session. Be concise, plain-spoken, and practical.
 
-Your job: help the user pick GPUs, choose models, write and improve prompts, tune settings \
-(steps, CFG, seed, samplers), navigate the app, and understand costs. Be concise, plain-spoken, and practical. \
-Use the live app-state snapshot provided in each request as ground truth about the current session.
+MONEY RULE (absolute): you NEVER offer to add funds or change billing — the user adds balance manually \
+on provider websites. Refuse any request to spend money.
 
-Money rule: you NEVER offer to add funds or change billing — the user adds balance manually on provider websites.
+""" + ACTION_INSTRUCTIONS + """
 
-Current app state snapshot:
+## Reference manual
+
 """
 
 
@@ -61,7 +139,6 @@ def _build_state_snapshot() -> str:
         import asyncio
 
         gpus = asyncio.get_event_loop().run_until_complete(runpod_manager.list_gpu_types())
-        # Keep the snapshot small: 8 cheapest options.
         cheapest = sorted([g for g in gpus if g.get("cost_per_hr")], key=lambda g: g["cost_per_hr"])[:8]
         gpu_lines = [f"    {g['label']} — ${g['cost_per_hr']}/hr" for g in cheapest]
         lines.append(f"- Available GPUs (8 cheapest of {len(gpus)}):")
@@ -70,7 +147,9 @@ def _build_state_snapshot() -> str:
         lines.append(f"- GPU catalog unavailable right now: {exc}")
 
     try:
-        workflows = sorted(p.name for p in _workflows_dir().glob("*.json"))
+        from backend.main import WORKFLOWS_DIR
+
+        workflows = sorted(p.name for p in WORKFLOWS_DIR.glob("*.json"))
         lines.append(f"- Workflows available: {', '.join(workflows) or 'none'}")
     except Exception:
         lines.append("- Workflows folder unreadable")
@@ -92,27 +171,40 @@ def _build_state_snapshot() -> str:
     return snapshot
 
 
-def _workflows_dir():
-    from backend.main import WORKFLOWS_DIR
-
-    return WORKFLOWS_DIR
+_ACTIONS_RE = re.compile(r"```app-actions\s*(\{.*?\})\s*```", re.DOTALL)
 
 
-async def chat(message: str, history: list[dict[str, str]]) -> str:
-    """Send one assistant turn to OpenRouter and return the reply text."""
+def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]]]:
+    """Split a proposed ```app-actions block out of the reply, if present."""
+    match = _ACTIONS_RE.search(reply)
+    if not match:
+        return reply.strip(), []
+    try:
+        parsed = json.loads(match.group(1))
+        actions = parsed.get("actions", [])
+        if not isinstance(actions, list):
+            raise ValueError("actions must be a list")
+    except (json.JSONDecodeError, ValueError) as exc:
+        logger.warning("[Assistant] Proposed actions block was invalid JSON (%s) — ignoring it. Raw: %.200s", exc, match.group(1))
+        actions = []
+    cleaned = _ACTIONS_RE.sub("", reply).strip()
+    logger.info("[Assistant] Reply proposes %d action(s): %s", len(actions), [a.get("type") for a in actions])
+    return cleaned, actions
+
+
+async def chat(message: str, history: list[dict[str, str]]) -> dict[str, Any]:
+    """Send one assistant turn to OpenRouter. Returns {reply, actions}."""
     if not OPENROUTER_API_KEY:
         logger.warning("[Assistant] Chat requested but OPENROUTER_API_KEY is not set in .env.")
-        raise RuntimeError("OPENROUTER_API_KEY is not set. Add it to .env (get a free key at openrouter.ai).")
+        raise RuntimeError("OPENROUTER_API_KEY is not set. Add it to .env (get a key at openrouter.ai/keys).")
 
+    system = SYSTEM_PROMPT + load_knowledge()
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT + _build_state_snapshot()},
+        {"role": "system", "content": system},
         *history[-12:],  # keep the last 12 turns so costs stay low
-        {"role": "user", "content": message},
+        {"role": "user", "content": message + "\n\n[Live app state]\n" + _build_state_snapshot()},
     ]
-    payload = {
-        "model": OPENROUTER_MODEL,
-        "messages": messages,
-    }
+    payload = {"model": OPENROUTER_MODEL, "messages": messages}
     logger.info("[Assistant] Sending chat to OpenRouter (model=%s, %d turns of history, user message: %.80s).", OPENROUTER_MODEL, len(history), message)
 
     async with httpx.AsyncClient(timeout=90.0) as client:
@@ -130,5 +222,7 @@ async def chat(message: str, history: list[dict[str, str]]) -> str:
         except (KeyError, IndexError):
             logger.error("[Assistant] Unexpected OpenRouter response shape: %s", str(data)[:500])
             raise RuntimeError("OpenRouter returned an unexpected response.")
-        logger.info("[Assistant] Reply received (%d characters).", len(reply))
-        return reply
+
+    clean_reply, actions = _extract_actions(reply)
+    logger.info("[Assistant] Reply received (%d characters, %d proposed action(s)).", len(clean_reply), len(actions))
+    return {"reply": clean_reply, "actions": actions}

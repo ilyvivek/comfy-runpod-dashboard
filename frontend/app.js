@@ -348,11 +348,132 @@ async function init() {
         }
     });
 
-    // ---- AI assistant drawer ----
-    const drawer = $("assistant-drawer");
+    // ---- AI assistant panel (right-edge notch, full height) ----
+    const panel = $("assistant-panel");
     const assistantHistory = [];
-    $("assistant-fab").addEventListener("click", () => drawer.classList.toggle("open"));
-    $("assistant-close").addEventListener("click", () => drawer.classList.remove("open"));
+    $("assistant-tab").addEventListener("click", () => panel.classList.toggle("open"));
+    $("assistant-close").addEventListener("click", () => panel.classList.remove("open"));
+
+    /* Render one proposed action as an approval card with a red/green diff. */
+    function renderActionCard(action) {
+        const card = document.createElement("div");
+        card.className = "action-card";
+        const title = document.createElement("div");
+        title.className = "action-title";
+        title.textContent = `Proposed: ${action.type}`;
+        card.appendChild(title);
+
+        const diff = document.createElement("div");
+        diff.className = "diff-box";
+        const addLine = (cls, text) => {
+            const line = document.createElement("span");
+            line.className = cls;
+            line.textContent = text;
+            diff.appendChild(line);
+        };
+
+        const fieldMap = {
+            set_prompt: ["Prompt", "prompt-input"],
+            set_negative_prompt: ["Negative prompt", "negative-input"],
+            set_seed: ["Seed", "seed-input"],
+            set_steps: ["Steps", "steps-input"],
+            set_cfg: ["CFG", "cfg-input"],
+            set_lora_trigger: ["LoRA trigger", "trigger-input"],
+        };
+
+        if (fieldMap[action.type]) {
+            const [label, inputId] = fieldMap[action.type];
+            addLine("diff-del", `- ${label}: ${$(inputId).value || "(empty)"}`);
+            addLine("diff-add", `+ ${label}: ${action.value}`);
+        } else if (action.type === "set_workflow") {
+            addLine("diff-del", `- Workflow: ${$("workflow-select").value}`);
+            addLine("diff-add", `+ Workflow: ${action.value}`);
+        } else if (action.type === "add_model") {
+            addLine("diff-add", `+ Add model (${action.model_type}): ${action.url}`);
+        } else if (action.type === "clear_models") {
+            addLine("diff-del", `- Remove all ${$("model-rows").children.length} model row(s)`);
+        } else if (action.type === "launch_pod") {
+            addLine("diff-add", "+ Launch a new pod (STARTS BILLING)");
+        } else if (action.type === "terminate_pod") {
+            addLine("diff-del", "- Terminate the pod (stops billing)");
+        } else if (action.type === "generate") {
+            addLine("diff-add", "+ Start a generation now");
+        } else if (action.type === "edit_knowledge") {
+            if (action.reason) addLine("diff-del", `  reason: ${action.reason}`);
+            for (const line of String(action.find).split("\n")) addLine("diff-del", `- ${line}`);
+            for (const line of String(action.replace).split("\n")) addLine("diff-add", `+ ${line}`);
+        } else {
+            addLine("diff-add", `+ ${JSON.stringify(action)}`);
+        }
+        card.appendChild(diff);
+
+        const buttons = document.createElement("div");
+        buttons.className = "action-buttons";
+        const approve = document.createElement("button");
+        approve.className = "btn btn-primary";
+        approve.textContent = "Approve";
+        const deny = document.createElement("button");
+        deny.className = "btn btn-ghost";
+        deny.textContent = "Deny";
+        const note = document.createElement("div");
+        note.className = "action-note";
+
+        approve.addEventListener("click", async () => {
+            approve.disabled = true;
+            deny.disabled = true;
+            note.textContent = "Applying...";
+            try {
+                const result = await applyAction(action);
+                note.textContent = result || "Done.";
+                log(`Assistant action approved and applied: ${action.type}`, "ok");
+            } catch (err) {
+                note.textContent = `Failed: ${err.message}`;
+                log(`Assistant action FAILED: ${action.type} — ${err.message}`, "err");
+            }
+        });
+        deny.addEventListener("click", () => {
+            card.remove();
+            log(`Assistant action denied by user: ${action.type}`);
+        });
+
+        buttons.appendChild(approve);
+        buttons.appendChild(deny);
+        card.appendChild(buttons);
+        card.appendChild(note);
+        return card;
+    }
+
+    /* Execute one approved action. Returns a human-readable result. */
+    async function applyAction(action) {
+        switch (action.type) {
+            case "set_prompt": $("prompt-input").value = action.value; return "Prompt updated.";
+            case "set_negative_prompt": $("negative-input").value = action.value; return "Negative prompt updated.";
+            case "set_seed": $("seed-input").value = action.value; return "Seed updated.";
+            case "set_steps": $("steps-input").value = action.value; return "Steps updated.";
+            case "set_cfg": $("cfg-input").value = action.value; return "CFG updated.";
+            case "set_lora_trigger": $("trigger-input").value = action.value; return "LoRA trigger updated.";
+            case "set_workflow": {
+                const opt = [...$("workflow-select").options].find((o) => o.value === action.value);
+                if (!opt) throw new Error(`Workflow '${action.value}' not found`);
+                $("workflow-select").value = action.value;
+                return "Workflow switched.";
+            }
+            case "add_model": addModelRow(action.model_type || "checkpoints", action.url || ""); return "Model row added.";
+            case "clear_models": $("model-rows").replaceChildren(); return "Model list cleared.";
+            case "launch_pod": await startPod(); return "Pod launch started.";
+            case "terminate_pod": await terminatePod(); return "Pod terminated.";
+            case "generate": await generate(); return "Generation started.";
+            case "edit_knowledge": {
+                const res = await api("/api/assistant/knowledge/apply", {
+                    method: "POST",
+                    body: JSON.stringify({ find: action.find, replace: action.replace }),
+                });
+                if (!res.ok) throw new Error(res.error || "Edit rejected");
+                return res.message || "Knowledge updated.";
+            }
+            default: throw new Error(`Unknown action type: ${action.type}`);
+        }
+    }
 
     async function sendAssistantMessage() {
         const input = $("assistant-input");
@@ -382,7 +503,10 @@ async function init() {
             thinking.textContent = res.reply;
             assistantHistory.push({ role: "user", content: text });
             assistantHistory.push({ role: "assistant", content: res.reply });
-            console.log(`[Dashboard] Assistant replied (${res.reply.length} chars).`);
+            console.log(`[Dashboard] Assistant replied (${res.reply.length} chars, ${res.actions.length} proposed action(s)).`);
+            for (const action of res.actions) {
+                box.appendChild(renderActionCard(action));
+            }
         } catch (err) {
             thinking.className = "msg msg-err";
             thinking.textContent = `Assistant error: ${err.message}`;

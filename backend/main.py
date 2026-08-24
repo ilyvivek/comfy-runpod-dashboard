@@ -256,6 +256,20 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
     return {"reply": reply}
 
 
+class KnowledgeEditRequest(BaseModel):
+    find: str
+    replace: str
+
+
+@app.post("/api/assistant/knowledge/apply")
+async def assistant_knowledge_apply(req: KnowledgeEditRequest) -> dict[str, Any]:
+    """Apply ONE user-approved find/replace edit to the assistant knowledge file."""
+    from backend.assistant import apply_knowledge_edit
+
+    logger.info("[Server] User-approved knowledge edit: replace %.60s with %.60s", req.find, req.replace)
+    return apply_knowledge_edit(req.find, req.replace)
+
+
 @app.websocket("/api/ws/progress")
 async def ws_progress(ws: WebSocket) -> None:
     await ws.accept()

@@ -33,6 +33,7 @@ echo [INFO] Building standalone executable with PyInstaller ...
     %ICON_ARG% ^
     --add-data "%CD%\frontend;frontend" ^
     --add-data "%CD%\workflows;workflows" ^
+    --add-data "%CD%\backend\assistant_knowledge.md;backend" ^
     --hidden-import uvicorn.logging ^
     --hidden-import uvicorn.loops.auto ^
     --hidden-import uvicorn.protocols.http.auto ^
