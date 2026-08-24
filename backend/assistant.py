@@ -63,9 +63,13 @@ Rules for edit_knowledge: "find" must be an EXACT substring of the knowledge
 file (copied verbatim). Keep edits small and surgical. Always include a short
 "reason". Never edit the Money rules section to allow spending.
 
-Only propose actions the user asked for or clearly needs. For launch_pod /
-terminate_pod / generate, first explain what will happen (launching costs
-money; terminating stops billing).
+Reply style rules:
+- ALWAYS write a short plain-text explanation BEFORE the ```app-actions block.
+  Never send actions with an empty reply — the user must understand what you
+  propose and why.
+- Only propose actions the user asked for or clearly needs. For launch_pod /
+  terminate_pod / generate, first explain what will happen (launching costs
+  money; terminating stops billing).
 """
 
 

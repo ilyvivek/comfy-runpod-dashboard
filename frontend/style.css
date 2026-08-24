@@ -39,7 +39,9 @@ body {
     color: var(--text-0);
     min-height: 100vh;
     overflow-x: hidden;
-    padding: 20px 24px 64px;
+    /* Right padding leaves room for the AI notch (20px gap, notch ~30px wide,
+       matching the panel spacing). */
+    padding: 20px 74px 64px 24px;
 }
 
 /* ---------- Ambient background glows ---------- */
@@ -135,9 +137,11 @@ body {
     transition: margin-right 0.35s cubic-bezier(0.25, 0.9, 0.3, 1);
 }
 
-/* When the AI panel is open, shift the app content so nothing overlaps. */
+/* When the AI panel is open, shift the app content so the gap between the
+   panels and the AI panel equals the standard 20px panel gap:
+   margin = panel width (430) + gap (20) - body right padding (74). */
 body.panel-open .layout,
-body.panel-open .topbar { margin-right: 452px; }
+body.panel-open .topbar { margin-right: 376px; }
 .column { display: flex; flex-direction: column; gap: 20px; }
 
 .card { padding: 22px; }

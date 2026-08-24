@@ -84,7 +84,16 @@ If any check fails, the returned data should be sufficient to diagnose without a
 
 When handing the user a command to run (browser console, PowerShell, terminal), the command MUST print identifying context at the very start of its output so a pasted log is self-describing: what machine/process/frame it ran in, a timestamp, and the specific things being checked (expected vs. found on both sides). Commands are always delivered in the chat, never in a file. Do not include DevTools basics ("press F12") — state only which window/tab and any prerequisites.
 
-## 10. Logging — annoyingly thorough, plain English
+## 10. UI design consistency
+
+- Any newly introduced UI element (panels, buttons, badges, drawers, cards, icons) MUST match the existing glassmorphic dark aesthetic seamlessly: frosted-glass surfaces, the established spacing rhythm (20px panel gaps), the accent palette, border/radius tokens, and typography of [`frontend/style.css`](frontend/style.css). A new element that looks bolted-on is an incomplete task.
+
+## 10a. Log file hygiene
+
+- When diagnosing app issues, AUTOMATICALLY read `dist\dashboard.log` (source mode: `dashboard.log` in the project root) BEFORE asking the user for evidence — it usually contains the answer.
+- Conservatively clear/rotate the log when it is no longer needed (e.g., after a confirmed fix or at a clearly labeled milestone). When in doubt, keep it — better safe than sorry. Never delete a log that documents an unresolved problem.
+
+## 10b. Logging — annoyingly thorough, plain English
 
 Backend and frontend code must log extensively so failures are diagnosable from logs alone:
 

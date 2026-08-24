@@ -535,16 +535,23 @@ async function init() {
 
         console.log(`[Dashboard] Assistant asked: ${text}`);
         try {
+            // Sanitize history: the API requires every content to be a plain string.
+            const safeHistory = assistantHistory.map((h) => ({
+                role: String(h.role),
+                content: typeof h.content === "string" ? h.content : JSON.stringify(h.content),
+            }));
             const res = await api("/api/assistant/chat", {
                 method: "POST",
-                body: JSON.stringify({ message: text, history: assistantHistory }),
+                body: JSON.stringify({ message: text, history: safeHistory }),
             });
-            thinking.textContent = res.reply;
+            const replyText = typeof res.reply === "string" ? res.reply : JSON.stringify(res.reply);
+            // Some models put everything in the actions block and write no text.
+            thinking.textContent = replyText || "(proposed an action below)";
             assistantHistory.push({ role: "user", content: text });
-            assistantHistory.push({ role: "assistant", content: res.reply });
+            assistantHistory.push({ role: "assistant", content: replyText });
             // Defensive: older backends may not send an actions array.
             const actions = Array.isArray(res.actions) ? res.actions : [];
-            console.log(`[Dashboard] Assistant replied (${res.reply.length} chars, ${actions.length} proposed action(s)).`);
+            console.log(`[Dashboard] Assistant replied (${replyText.length} chars, ${actions.length} proposed action(s)).`);
             for (const action of actions) {
                 box.appendChild(renderActionCard(action));
             }
@@ -558,6 +565,18 @@ async function init() {
     }
     $("assistant-send").addEventListener("click", sendAssistantMessage);
     $("assistant-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendAssistantMessage(); });
+
+    // F11 toggles fullscreen via the pywebview bridge (when running as the
+    // desktop app; in a plain browser the browser handles F11 itself).
+    window.addEventListener("keydown", (e) => {
+        if (e.key === "F11") {
+            e.preventDefault();
+            if (window.pywebview?.api?.toggle_fullscreen) {
+                window.pywebview.api.toggle_fullscreen();
+                console.log("[Dashboard] F11 pressed — toggling fullscreen.");
+            }
+        }
+    });
 
     connectProgressWs();
     await pollStatus();

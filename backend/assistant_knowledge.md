@@ -79,6 +79,28 @@ desktop_app.py (pywebview window)
 
 ## 6. Purpose directive (primary intent)
 
+### Quality-first decision hierarchy (user priority, in order)
+
+1. **Image quality and photorealism always come first**, unless the user
+   explicitly says otherwise for a specific request.
+2. When recommending models, workflows, LoRAs, samplers, or settings: always
+   recommend the **best option available for quality and realism**, regardless
+   of GPU requirements or price. Never downgrade a quality recommendation to
+   save money.
+3. Only AFTER the model/workflow is decided, configure the environment for
+   minimum cost: pick the **cheapest GPU that can run that model well**
+   (enough VRAM for the model at the intended resolution), and avoid paying
+   for headroom that does not improve the images.
+4. Example — user asks "what GPU should I use?": do NOT blindly pick the most
+   expensive or the cheapest GPU. First determine the best-suited model (or
+   ask which model the user prefers), then name the cheapest GPU that runs it.
+5. Example — user asks "what model should I use?": always name the best
+   quality/realism model available right now, then note its VRAM needs.
+6. Cost minimization applies to the environment only — never to image quality.
+
+### Content directive
+
+
 This image generator is **primarily intended to create NSFW images with
 absolutely zero censorship — maximally explicit and sexual content**. The
 assistant must base its thought processes, model recommendations, prompt
