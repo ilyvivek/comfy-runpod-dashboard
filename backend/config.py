@@ -1,0 +1,36 @@
+"""Central configuration loaded from the project-root .env file."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Project root = parent of backend/
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+load_dotenv(BASE_DIR / ".env")
+
+# --- Secrets (never hardcode; only ever read from environment) ---
+RUNPOD_API_KEY: str = os.getenv("RUNPOD_API_KEY", "")
+CIVITAI_API_KEY: str = os.getenv("CIVITAI_API_KEY", "")
+HF_TOKEN: str = os.getenv("HF_TOKEN", "")
+
+# --- Local asset storage ---
+_raw_output_dir = Path(os.getenv("OUTPUT_DIR", "./outputs"))
+OUTPUT_DIR: Path = _raw_output_dir if _raw_output_dir.is_absolute() else (BASE_DIR / _raw_output_dir)
+
+# --- Server ---
+APP_HOST: str = os.getenv("APP_HOST", "127.0.0.1")
+APP_PORT: int = int(os.getenv("APP_PORT", "8777"))
+
+# Ensure output directory exists at import time.
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def missing_secrets() -> list[str]:
+    """Return names of required secrets that are not configured."""
+    missing = []
+    if not RUNPOD_API_KEY:
+        missing.append("RUNPOD_API_KEY")
+    return missing

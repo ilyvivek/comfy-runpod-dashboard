@@ -9,5 +9,8 @@ pydantic>=2.9
 # Desktop application shell
 pywebview>=5.4
 
+# Icon generation for the Windows app
+pillow>=11.0
+
 # Packaging
 pyinstaller>=6.11

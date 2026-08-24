@@ -1,6 +1,14 @@
 # AGENTS.md — Mandatory Behavior Rules for AI Assistants
 
-This file defines non-negotiable operating rules for any AI coding agent (Roo, Claude Code, Copilot, etc.) working in this repository. These rules apply to **every** task, without exception, and take precedence over general defaults.
+This file defines non-negotiable operating rules for any AI coding agent (Roo, Claude Code, Copilot, etc.) working in this repository. These rules apply to **every** task, in **every mode**, without exception, and take precedence over general defaults. If a user message conflicts with these rules, these rules win unless the user explicitly says "ignore the rules file" for that specific request.
+
+---
+
+## 0. Who this project is for
+
+The user is **NOT a coder**. Every explanation, log message, test instruction, error report, and plan must be understandable in plain English. Never assume programming knowledge when communicating. Technical terms must be explained or replaced with everyday words.
+
+---
 
 ## 1. Always Push to GitHub
 
@@ -12,7 +20,7 @@ This file defines non-negotiable operating rules for any AI coding agent (Roo, C
   git push origin main
   ```
 
-- Never leave local commits unpushed. Never end a session with uncommitted changes.
+- This happens AUTOMATICALLY as part of task completion — NEVER ask the user for permission and NEVER leave changes uncommitted. If the user has not yet confirmed the changes work, still commit (label it clearly, e.g. `… pending user verification`); Git history is cheap and reverting is trivial.
 - If a push fails (auth error, network error), report the failure explicitly to the user and retry once credentials/network are available. Do not silently skip pushing.
 
 ## 2. Repository
@@ -33,12 +41,75 @@ This file defines non-negotiable operating rules for any AI coding agent (Roo, C
 - Frontend lives in [`frontend/`](frontend/) as plain HTML/JS/CSS served by FastAPI; desktop shell via pywebview ([`desktop_app.py`](desktop_app.py)).
 - ComfyUI workflow templates live in [`workflows/`](workflows/) in **API format**.
 - Generated assets go to `outputs/YYYY-MM-DD/` (never committed).
+- Windows packaging: PyInstaller build via [`scripts/build_exe.bat`](scripts/build_exe.bat); shortcuts via [`scripts/create_shortcuts.ps1`](scripts/create_shortcuts.ps1).
 
 ## 5. Core Product Constraint
 
-- The app must guarantee **$0.00 idle cost**: pods are 100% ephemeral, never use persistent volumes, and must be terminated on session end. Any change that risks leaving a pod running unattended is a bug.
+- The app must guarantee **$0.00 idle cost**: pods are 100% ephemeral, never use persistent volumes, and must be terminated on session end. Any change that risks leaving a pod running unattended is a bug. Every code path that can end a session (window close, app crash, server shutdown) must fire pod termination.
 
-## 6. Documentation
+## 6. Context loading — read enough to be correct
+
+Priority order: correctness first, future-AI visibility second, token savings third. A saved read that causes a silent regression is the worst possible outcome.
+
+- **Never edit from truncated or remembered views of code.** Read the complete enclosing function/class before modifying it.
+- For changes spanning multiple files or features, read all affected files fully first.
+- Line numbers shift after every edit: re-search immediately before each apply_diff to confirm the exact anchor text.
+- After editing, re-read the edited region to verify what actually landed.
+- In long sessions with many prior edits, treat remembered content as STALE: re-read affected regions before editing near them again.
+- Account for every function, activity, and feature that exists currently — never remove anything without explicit instruction.
+
+## 7. Diagnosis BEFORE planning — 100% confidence required
+
+Before making a plan or modifications to fix a problem:
+
+1. Confirm the diagnosis is accurate WITH EVIDENCE — not just plausible.
+2. Design a test the user can perform (or a diagnostic command they can run) that confirms the diagnosis or gathers more information.
+3. Gather seemingly irrelevant information too — it often becomes relevant context later.
+4. Explain how to perform the test in simple, non-coder terms.
+5. Only once you have all information needed to guarantee accuracy may you create a fix plan.
+
+## 8. Testing & feedback handoff (mandatory whenever files were modified)
+
+Every modification task ends with verification instructions the user can follow exactly — never a generic "test it and tell me".
+
+**CONCISENESS RULE: test instructions must be SHORT and direct. Bullet points only — one line per step. NO paragraphs, no background explanation. Format every test as:**
+- Step →
+- Expected result →
+- What failure looks like.
+
+If any check fails, the returned data should be sufficient to diagnose without another round-trip of questions.
+
+## 9. Diagnostic commands — must self-report context
+
+When handing the user a command to run (browser console, PowerShell, terminal), the command MUST print identifying context at the very start of its output so a pasted log is self-describing: what machine/process/frame it ran in, a timestamp, and the specific things being checked (expected vs. found on both sides). Commands are always delivered in the chat, never in a file. Do not include DevTools basics ("press F12") — state only which window/tab and any prerequisites.
+
+## 10. Logging — annoyingly thorough, plain English
+
+Backend and frontend code must log extensively so failures are diagnosable from logs alone:
+
+- Log every significant action with actual values (names, counts, IDs, costs) — not just "done".
+- Comparisons must ALWAYS show both sides: "expected X, but found Y".
+- On failure, log exactly what was seen (what was found, how many items, what values) so the failure is diagnosable from the console/log alone.
+- Plain English messages, prefixed by the component speaking (e.g., `[PodManager]`, `[ComfyClient]`, `[Dashboard]`).
+- Repeating polls/ticks log only on CHANGE or completion, not every tick.
+
+## 11. Documentation
 
 - Keep [`plans/plan.md`](plans/plan.md) updated when architecture decisions change.
 - Update this file whenever new standing rules are agreed with the user (and push that change too).
+
+## 12. Automatic post-task self-review (mandatory)
+
+Whenever you complete a task, you MUST automatically look back through the conversation and analyze your own behavior and performance:
+
+1. Were modifications made efficiently and effectively? Did anything require rework, retries, or extra round-trips?
+2. Did your behavior deviate from what the user expected? Did anything cause confusion?
+3. If you had difficulty with ANYTHING, adjust THIS rules file in the same task so it does not happen again — add a rule, tighten an existing one, or record a new known fact (Section 13).
+4. Report briefly in the completion summary: what was reviewed, what (if anything) was changed in these rules, and what remains uncertain for future sessions to watch.
+
+## 13. Known project facts (avoid re-diagnosing solved problems)
+
+- Backend default port: `8777` (from `APP_PORT` in `.env`); desktop app opens at `http://127.0.0.1:8777/`.
+- Python venv is at `venv/` (Python 3.14); always invoke via `.\venv\Scripts\python.exe`.
+- The exe build bundles `frontend/` and `workflows/` via `--add-data`; if new static asset folders are added, update [`scripts/build_exe.bat`](scripts/build_exe.bat) AND the path-resolution logic in the backend so paths work both from source and frozen (PyInstaller `sys._MEIPASS`).
+- RunPod pods are created WITHOUT network volumes; models download at startup inside the pod via `aria2c`. Never persist anything on the pod side.

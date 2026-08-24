@@ -1,0 +1,50 @@
+@echo off
+REM ============================================================
+REM  Comfy RunPod Dashboard - standalone .exe build script
+REM  Produces: dist\ComfyRunPodDashboard.exe
+REM ============================================================
+setlocal
+cd /d "%~dp0.."
+
+if not exist "venv\Scripts\python.exe" (
+    echo [ERROR] venv not found. Create it first:
+    echo     python -m venv venv
+    echo     .\venv\Scripts\python.exe -m pip install -r requirements.txt
+    exit /b 1
+)
+
+REM Generate the app icon if it does not exist yet.
+if not exist "assets\icon.ico" (
+    echo [INFO] Generating assets\icon.ico ...
+    .\venv\Scripts\python.exe scripts\generate_icon.py || (
+        echo [WARN] Icon generation failed - building without custom icon.
+    )
+)
+
+set ICON_ARG=
+if exist "assets\icon.ico" set ICON_ARG=--icon assets\icon.ico
+
+echo [INFO] Building standalone executable with PyInstaller ...
+.\venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed ^
+    --name ComfyRunPodDashboard ^
+    %ICON_ARG% ^
+    --add-data "%CD%\frontend;frontend" ^
+    --add-data "%CD%\workflows;workflows" ^
+    --hidden-import uvicorn.logging ^
+    --hidden-import uvicorn.loops.auto ^
+    --hidden-import uvicorn.protocols.http.auto ^
+    --hidden-import uvicorn.protocols.http.h11_impl ^
+    --hidden-import uvicorn.protocols.websockets.auto ^
+    --hidden-import uvicorn.protocols.websockets.wsproto_impl ^
+    --hidden-import uvicorn.lifespan.on ^
+    desktop_app.py
+
+if errorlevel 1 (
+    echo [ERROR] Build failed.
+    exit /b 1
+)
+
+echo.
+echo [OK] Build complete: dist\ComfyRunPodDashboard.exe
+echo      Run scripts\create_shortcuts.ps1 to create Desktop / Start Menu shortcuts.
+endlocal
