@@ -1,0 +1,260 @@
+"""ComfyUI API client — submits workflows, streams progress, downloads outputs.
+
+Talks to the ComfyUI instance running inside the ephemeral pod through the
+pod's public proxy URL (https://{pod_id}-8188.proxy.runpod.net).
+
+All log messages are prefixed with [ComfyClient] and written in plain English
+with actual values, per AGENTS.md.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+import httpx
+import websockets
+
+from backend.config import OUTPUT_DIR
+
+logger = logging.getLogger("ComfyClient")
+
+
+class ComfyClient:
+    """One client instance per generation session, bound to the pod's proxy URL."""
+
+    def __init__(self, base_url: str) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.client_id = str(uuid.uuid4())
+        self._http = httpx.AsyncClient(timeout=60.0)
+        logger.info("[ComfyClient] Created client for %s (browser session id %s).", self.base_url, self.client_id)
+
+    # ------------------------------------------------------------------ Workflow injection
+
+    @staticmethod
+    def inject_parameters(
+        workflow: dict[str, Any],
+        params: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Fill user parameters into an API-format workflow.
+
+        Recognized params (applied wherever a matching node input exists):
+          - prompt / negative_prompt  -> the CLIPTextEncode nodes wired into the
+            sampler's "positive" / "negative" inputs (traced through the graph,
+            so the right text always lands in the right node)
+          - seed                      -> any node input named "seed" or "noise_seed"
+          - steps                     -> KSampler "steps"
+          - cfg                       -> KSampler "cfg"
+          - sampler_name, scheduler   -> KSampler fields
+          - lora triggers             -> appended to the positive prompt text
+
+        Unknown params are logged and ignored (never crash a generation).
+        """
+        injected: list[str] = []
+        wf = json.loads(json.dumps(workflow))  # deep copy so the template stays pristine
+
+        # --- Trace which text-encode node is positive vs negative via the sampler wiring.
+        positive_node_id = negative_node_id = None
+        for node_id, node in wf.items():
+            inputs = node.get("inputs", {})
+            pos_ref, neg_ref = inputs.get("positive"), inputs.get("negative")
+            if isinstance(pos_ref, list) and pos_ref:
+                positive_node_id = str(pos_ref[0])
+            if isinstance(neg_ref, list) and neg_ref:
+                negative_node_id = str(neg_ref[0])
+            if positive_node_id and negative_node_id:
+                break
+        logger.info("[ComfyClient] Graph trace: positive prompt node=%s, negative prompt node=%s.", positive_node_id, negative_node_id)
+
+        prompt_text = params.get("prompt")
+        if prompt_text is not None:
+            if positive_node_id and positive_node_id in wf:
+                wf[positive_node_id].setdefault("inputs", {})["text"] = prompt_text
+                injected.append(f"prompt -> node {positive_node_id}")
+            else:
+                logger.warning("[ComfyClient] Could not trace a positive prompt node (expected a sampler 'positive' link) — prompt not injected.")
+
+        negative_text = params.get("negative_prompt")
+        if negative_text is not None:
+            if negative_node_id and negative_node_id in wf:
+                wf[negative_node_id].setdefault("inputs", {})["text"] = negative_text
+                injected.append(f"negative_prompt -> node {negative_node_id}")
+            else:
+                logger.warning("[ComfyClient] Could not trace a negative prompt node (expected a sampler 'negative' link) — negative prompt not injected.")
+
+        simple_fields = {
+            "seed": ("seed", "noise_seed"),
+            "steps": ("steps",),
+            "cfg": ("cfg",),
+            "sampler_name": ("sampler_name",),
+            "scheduler": ("scheduler",),
+            "denoise": ("denoise",),
+        }
+        for param, candidate_inputs in simple_fields.items():
+            value = params.get(param)
+            if value is None:
+                continue
+            hits = 0
+            for node in wf.values():
+                inputs = node.get("inputs", {})
+                for field_name in candidate_inputs:
+                    if field_name in inputs:
+                        inputs[field_name] = value
+                        hits += 1
+            if hits:
+                injected.append(f"{param}={value} -> {hits} node(s)")
+            else:
+                logger.warning("[ComfyClient] Parameter %s=%s had no matching node input (expected one of %s) — workflow left unchanged for it.", param, value, list(candidate_inputs))
+
+        # LoRA trigger words appended to the positive prompt, if provided.
+        trigger = params.get("lora_trigger")
+        if trigger and positive_node_id and positive_node_id in wf:
+            inputs = wf[positive_node_id].setdefault("inputs", {})
+            text = str(inputs.get("text", ""))
+            if trigger not in text:
+                inputs["text"] = f"{text}, {trigger}".strip(", ")
+                injected.append(f"lora_trigger '{trigger}' appended to node {positive_node_id}")
+
+        logger.info("[ComfyClient] Parameter injection complete: %s (%d total).", "; ".join(injected) or "nothing to inject", len(injected))
+        return wf
+
+    # ------------------------------------------------------------------ Submit
+
+    async def submit_workflow(self, workflow: dict[str, Any]) -> str:
+        """POST the workflow to /prompt and return the prompt_id."""
+        payload = {"prompt": workflow, "client_id": self.client_id}
+        resp = await self._http.post(f"{self.base_url}/prompt", json=payload)
+        if resp.status_code != 200:
+            # ComfyUI returns validation errors in the body — log them fully.
+            logger.error("[ComfyClient] /prompt returned HTTP %d (expected 200). Body: %s", resp.status_code, resp.text[:2000])
+            resp.raise_for_status()
+        data = resp.json()
+        prompt_id = data.get("prompt_id")
+        if not prompt_id:
+            logger.error("[ComfyClient] /prompt response had no prompt_id. Full response: %s", data)
+            raise RuntimeError("ComfyUI did not return a prompt_id")
+        logger.info("[ComfyClient] Workflow submitted. prompt_id=%s, %d node(s) in graph.", prompt_id, len(workflow))
+        return prompt_id
+
+    # ------------------------------------------------------------------ Progress streaming
+
+    async def listen_progress(
+        self,
+        prompt_id: str,
+        on_event: Optional[Callable[[dict[str, Any]], None]] = None,
+        timeout: float = 3600.0,
+    ) -> list[dict[str, Any]]:
+        """Connect to ComfyUI's WebSocket and stream progress until this prompt finishes.
+
+        on_event is called with each normalized event dict (for relaying to the
+        dashboard). Returns the list of collected events. Logs only on change.
+        """
+        ws_url = f"{self.base_url.replace('https://', 'wss://').replace('http://', 'ws://')}/ws?clientId={self.client_id}"
+        events: list[dict[str, Any]] = []
+        logger.info("[ComfyClient] Connecting to progress stream at %s ...", ws_url)
+
+        try:
+            async with websockets.connect(ws_url, max_size=50 * 1024 * 1024) as ws:
+                logger.info("[ComfyClient] Progress stream connected. Waiting for events for prompt %s ...", prompt_id)
+                deadline = asyncio.get_event_loop().time() + timeout
+                last_step = -1
+
+                while True:
+                    remaining = deadline - asyncio.get_event_loop().time()
+                    if remaining <= 0:
+                        logger.error("[ComfyClient] Generation timed out after %.0f s for prompt %s.", timeout, prompt_id)
+                        break
+                    try:
+                        raw = await asyncio.wait_for(ws.recv(), timeout=min(remaining, 30.0))
+                    except asyncio.TimeoutError:
+                        continue  # no news yet; keep waiting within the deadline
+
+                    if isinstance(raw, bytes):
+                        continue  # binary frames are preview JPEGs; we track JSON events only
+
+                    msg = json.loads(raw)
+                    mtype = msg.get("type")
+                    data = msg.get("data", {})
+                    event: dict[str, Any] = {"type": mtype, "data": data}
+
+                    if mtype == "progress" and data.get("prompt_id") in (None, prompt_id):
+                        step, max_step = data.get("step", 0), data.get("max_step", 0)
+                        if step != last_step:  # log only on change, not every tick
+                            pct = round(100 * step / max_step) if max_step else 0
+                            logger.info("[ComfyClient] Progress: step %d of %d (%d%%).", step, max_step, pct)
+                            last_step = step
+                    elif mtype == "executing" and data.get("prompt_id") == prompt_id:
+                        node = data.get("node")
+                        if node is None:
+                            logger.info("[ComfyClient] All nodes finished for prompt %s.", prompt_id)
+                            events.append(event)
+                            if on_event:
+                                on_event(event)
+                            break
+                        logger.info("[ComfyClient] Executing node %s ...", node)
+                    elif mtype == "execution_error" and data.get("prompt_id") == prompt_id:
+                        logger.error("[ComfyClient] EXECUTION ERROR on node %s: %s — %s", data.get("node_id"), data.get("exception_type"), data.get("exception_message"))
+                        events.append(event)
+                        if on_event:
+                            on_event(event)
+                        raise RuntimeError(f"ComfyUI execution error: {data.get('exception_type')}: {data.get('exception_message')}")
+                    elif mtype == "execution_success" and data.get("prompt_id") == prompt_id:
+                        logger.info("[ComfyClient] Execution succeeded for prompt %s.", prompt_id)
+                        events.append(event)
+                        if on_event:
+                            on_event(event)
+                        break
+
+                    events.append(event)
+                    if on_event:
+                        on_event(event)
+        except websockets.exceptions.ConnectionClosed:
+            logger.warning("[ComfyClient] Progress stream closed by the pod before completion for prompt %s.", prompt_id)
+
+        logger.info("[ComfyClient] Progress stream ended. %d event(s) collected for prompt %s.", len(events), prompt_id)
+        return events
+
+    # ------------------------------------------------------------------ Output download
+
+    async def download_outputs(self, prompt_id: str) -> list[Path]:
+        """Fetch /history for the prompt, download every image/video to ./outputs/YYYY-MM-DD/."""
+        resp = await self._http.get(f"{self.base_url}/history/{prompt_id}")
+        resp.raise_for_status()
+        history = resp.json().get(prompt_id, {})
+        outputs = history.get("outputs", {})
+        if not outputs:
+            logger.warning("[ComfyClient] History for prompt %s contained 0 outputs (expected at least one). Full history keys: %s", prompt_id, list(history.keys()))
+            return []
+
+        day_dir = OUTPUT_DIR / datetime.now().strftime("%Y-%m-%d")
+        day_dir.mkdir(parents=True, exist_ok=True)
+
+        saved: list[Path] = []
+        for node_id, node_output in outputs.items():
+            for kind in ("images", "gifs", "videos"):
+                for item in node_output.get(kind, []):
+                    filename = item.get("filename", "")
+                    subfolder = item.get("subfolder", "")
+                    folder_type = item.get("type", "output")
+                    if not filename:
+                        logger.warning("[ComfyClient] Node %s had a %s entry with no filename: %s", node_id, kind, item)
+                        continue
+                    params = {"filename": filename, "subfolder": subfolder, "type": folder_type}
+                    file_resp = await self._http.get(f"{self.base_url}/view", params=params)
+                    if file_resp.status_code != 200:
+                        logger.error("[ComfyClient] /view returned HTTP %d (expected 200) for %s — skipping.", file_resp.status_code, filename)
+                        continue
+                    dest = day_dir / filename
+                    dest.write_bytes(file_resp.content)
+                    saved.append(dest)
+                    logger.info("[ComfyClient] Saved %s (%.1f KB) from node %s.", dest, len(file_resp.content) / 1024, node_id)
+
+        logger.info("[ComfyClient] Download complete: %d file(s) saved to %s.", len(saved), day_dir)
+        return saved
+
+    async def close(self) -> None:
+        await self._http.aclose()
