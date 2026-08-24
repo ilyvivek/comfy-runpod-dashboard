@@ -18,9 +18,10 @@ else:
 load_dotenv(BASE_DIR / ".env")
 
 # --- Secrets (never hardcode; only ever read from environment) ---
-RUNPOD_API_KEY: str = os.getenv("RUNPOD_API_KEY", "")
-CIVITAI_API_KEY: str = os.getenv("CIVITAI_API_KEY", "")
-HF_TOKEN: str = os.getenv("HF_TOKEN", "")
+# .strip() removes accidental spaces/newlines from copy-pasting keys.
+RUNPOD_API_KEY: str = os.getenv("RUNPOD_API_KEY", "").strip()
+CIVITAI_API_KEY: str = os.getenv("CIVITAI_API_KEY", "").strip()
+HF_TOKEN: str = os.getenv("HF_TOKEN", "").strip()
 
 # --- Local asset storage ---
 _raw_output_dir = Path(os.getenv("OUTPUT_DIR", "./outputs"))

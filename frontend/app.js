@@ -93,13 +93,19 @@ async function refreshBalance() {
     try {
         const acct = await api("/api/account");
         const el = $("cost-balance");
-        if (acct.balance === null || acct.balance === undefined) {
-            el.textContent = "—";
-            console.warn(`[Dashboard] Balance unavailable: ${acct.error || "no data"}`);
-        } else {
+        if (acct.balance !== null && acct.balance !== undefined) {
             el.textContent = `$${acct.balance.toFixed(2)}`;
             el.classList.toggle("billing", acct.balance < 1);
             console.log(`[Dashboard] RunPod balance: $${acct.balance.toFixed(2)}`);
+        } else if (acct.email) {
+            // RunPod does not expose the balance to API keys — offer the billing page.
+            el.textContent = "runpod.io ↗";
+            el.style.cursor = "pointer";
+            el.title = "RunPod does not show your balance to API keys — click to open their billing page";
+            console.log(`[Dashboard] Account linked (${acct.email}); balance viewable only on the RunPod website.`);
+        } else {
+            el.textContent = "—";
+            console.warn(`[Dashboard] Account unavailable: ${acct.error || "no data"}`);
         }
     } catch (err) {
         console.warn(`[Dashboard] Balance fetch failed: ${err.message}`);
@@ -336,6 +342,11 @@ async function init() {
     $("btn-generate").addEventListener("click", generate);
     $("btn-add-model").addEventListener("click", () => addModelRow());
     $("btn-refresh-gallery").addEventListener("click", refreshGallery);
+    $("cost-balance").addEventListener("click", () => {
+        if ($("cost-balance").textContent.includes("runpod.io")) {
+            window.open("https://www.runpod.io/console/billing", "_blank");
+        }
+    });
 
     connectProgressWs();
     await pollStatus();

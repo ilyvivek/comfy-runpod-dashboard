@@ -83,7 +83,11 @@ class RunPodManager:
     # ------------------------------------------------------------------ GraphQL
 
     async def _graphql(self, query: str, variables: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Run one GraphQL request against the RunPod API."""
+        """Run one GraphQL request against the RunPod API.
+
+        Auth is the Bearer header ONLY. Adding the apiKey URL parameter as well
+        makes user queries (myself) silently return null — verified live.
+        """
         if not RUNPOD_API_KEY:
             raise RuntimeError("RUNPOD_API_KEY is not set. Copy .env.example to .env and add your key.")
         payload = {"query": query, "variables": variables or {}}
@@ -92,7 +96,10 @@ class RunPodManager:
             json=payload,
             headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
         )
-        resp.raise_for_status()
+        if resp.status_code != 200:
+            # Include the API's own error text so failures are diagnosable from logs alone.
+            logger.error("[PodManager] RunPod API returned HTTP %d (expected 200). Response body: %s", resp.status_code, resp.text[:1000])
+            resp.raise_for_status()
         data = resp.json()
         if data.get("errors"):
             # Show the full API error so failures are diagnosable from logs alone.
@@ -109,7 +116,8 @@ class RunPodManager:
             id
             displayName
             memoryInGb
-            lowestPrice(input: {gpuCount: 1})
+            securePrice
+            communityPrice
           }
         }
         """
@@ -124,7 +132,8 @@ class RunPodManager:
                     "id": g["id"],
                     "label": f"{g.get('displayName', g['id'])} · {g.get('memoryInGb', '?')} GB VRAM",
                     "vram_gb": g.get("memoryInGb"),
-                    "cost_per_hr": g.get("lowestPrice") or 0.0,
+                    # Secure cloud price preferred; fall back to community price.
+                    "cost_per_hr": g.get("securePrice") or g.get("communityPrice") or 0.0,
                 }
                 for g in types
             ]
@@ -135,19 +144,36 @@ class RunPodManager:
             return FALLBACK_GPU_CATALOG
 
     async def get_account(self) -> dict[str, Any]:
-        """Fetch account info (credit balance) so the dashboard can show it."""
+        """Verify the API key's account link.
+
+        READ-ONLY by design: this queries account data only. The app has NO
+        code path to add funds, change billing, or touch checkout — the user
+        adds balance manually on the RunPod website (see AGENTS.md).
+
+        KNOWN LIMITATION (verified live against RunPod, 2026-08): RunPod's
+        GraphQL and REST APIs do NOT expose the account credit balance to API
+        keys. The dashboard therefore shows a link to RunPod's billing page
+        instead of a number.
+        """
+        if not RUNPOD_API_KEY:
+            logger.warning("[PodManager] Account check skipped: RUNPOD_API_KEY is empty (expected a key).")
+            return {"balance": None, "email": None, "error": "RUNPOD_API_KEY is not set in .env"}
         query = """
         query {
           myself {
-            balance
+            id
+            email
           }
         }
         """
-        data = await self._graphql(query)
+        try:
+            data = await self._graphql(query)
+        except Exception as exc:
+            logger.error("[PodManager] Account query FAILED: %s (expected a valid API key and network access).", exc)
+            return {"balance": None, "email": None, "error": str(exc)}
         me = data.get("myself") or {}
-        balance = me.get("balance")
-        logger.info("[PodManager] Account balance fetched: $%.2f.", balance if balance is not None else -1)
-        return {"balance": balance}
+        logger.info("[PodManager] Account link verified: %s. Note: RunPod's API does not expose the credit balance — the dashboard links to the billing page instead.", me.get("email"))
+        return {"balance": None, "email": me.get("email"), "error": None}
 
     # ------------------------------------------------------------------ Bootstrap script
 

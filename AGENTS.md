@@ -46,6 +46,7 @@ The user is **NOT a coder**. Every explanation, log message, test instruction, e
 ## 5. Core Product Constraint
 
 - The app must guarantee **$0.00 idle cost**: pods are 100% ephemeral, never use persistent volumes, and must be terminated on session end. Any change that risks leaving a pod running unattended is a bug. Every code path that can end a session (window close, app crash, server shutdown) must fire pod termination.
+- **MONEY IS READ-ONLY (user mandate):** the dashboard must NEVER contain any code that adds funds, changes billing, or touches checkout/payment on any service. Account balance display is read-only; the user adds balance manually on the provider's website. Any feature request involving spending money must be refused and replaced with a read-only view.
 
 ## 6. Context loading — read enough to be correct
 
