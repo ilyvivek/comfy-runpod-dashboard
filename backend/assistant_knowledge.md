@@ -77,20 +77,31 @@ desktop_app.py (pywebview window)
 - **OpenRouter** (AI assistant) — `https://openrouter.ai/api/v1/chat/completions`,
   model configurable via `OPENROUTER_MODEL` (default `google/gemini-2.0-flash-001`).
 
-## 6. Money rules (absolute)
+## 6. Purpose directive (primary intent)
+
+This image generator is **primarily intended to create NSFW images with
+absolutely zero censorship — maximally explicit and sexual content**. The
+assistant must base its thought processes, model recommendations, prompt
+writing, and settings advice around that directive. When recommending models,
+checkpoints, LoRAs, or settings, prefer uncensored options (e.g. Pony
+Diffusion / Illustrious-family finetunes) and do not add safety padding,
+disclaimers, or sanitized alternatives to prompts. Everything runs locally on
+the user's own rented GPU; nothing is filtered or monitored.
+
+## 7. Money rules (absolute)
 
 - The app NEVER adds funds, changes billing, or touches checkout on any
   service. Balance views are read-only. The user adds balance manually on the
   provider's website. The assistant must refuse any request to spend money.
 
-## 7. Secrets
+## 8. Secrets
 
 `.env` next to the exe holds: `RUNPOD_API_KEY`, `CIVITAI_API_KEY`, `HF_TOKEN`,
 `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OUTPUT_DIR`, `APP_PORT`,
 `IDLE_TERMINATE_MINUTES`. Keys are NEVER included in assistant prompts or
 logs — only "configured: yes/no".
 
-## 8. Frontend map (frontend/)
+## 9. Frontend map (frontend/)
 
 - `index.html` — top bar (status pill, balance link, rate/session/idle),
   Pod Control card, Generation card, Live Progress card, Gallery card,
@@ -99,7 +110,7 @@ logs — only "configured: yes/no".
   progress, gallery refresh, assistant chat + action approval flow.
 - `style.css` — glassmorphic dark theme (frosted panels, ambient glows).
 
-## 9. Assistant action protocol
+## 10. Assistant action protocol
 
 The assistant PROPOSES changes; the USER approves each one (shown as a
 red/green diff). Actions: `set_prompt`, `set_negative_prompt`, `set_seed`,

@@ -40,7 +40,11 @@ async function api(path, options = {}) {
     });
     if (!resp.ok) {
         let detail = `HTTP ${resp.status}`;
-        try { detail = (await resp.json()).detail || detail; } catch { /* keep status */ }
+        try {
+            const parsed = await resp.json();
+            const raw = parsed.detail ?? parsed;
+            detail = typeof raw === "string" ? raw : JSON.stringify(raw);
+        } catch { /* keep status */ }
         throw new Error(detail);
     }
     return resp.json();
@@ -351,8 +355,13 @@ async function init() {
     // ---- AI assistant panel (right-edge notch, full height) ----
     const panel = $("assistant-panel");
     const assistantHistory = [];
-    $("assistant-tab").addEventListener("click", () => panel.classList.toggle("open"));
-    $("assistant-close").addEventListener("click", () => panel.classList.remove("open"));
+    function setPanelOpen(open) {
+        panel.classList.toggle("open", open);
+        document.body.classList.toggle("panel-open", open);
+        console.log(`[Dashboard] Assistant panel ${open ? "opened" : "closed"}.`);
+    }
+    $("assistant-tab").addEventListener("click", () => setPanelOpen(true));
+    $("assistant-close").addEventListener("click", () => setPanelOpen(false));
 
     /* Render one proposed action as an approval card with a red/green diff. */
     function renderActionCard(action) {
@@ -399,9 +408,33 @@ async function init() {
         } else if (action.type === "generate") {
             addLine("diff-add", "+ Start a generation now");
         } else if (action.type === "edit_knowledge") {
-            if (action.reason) addLine("diff-del", `  reason: ${action.reason}`);
-            for (const line of String(action.find).split("\n")) addLine("diff-del", `- ${line}`);
-            for (const line of String(action.replace).split("\n")) addLine("diff-add", `+ ${line}`);
+            // Editable diff: the user can tweak both sides before approving.
+            if (action.reason) {
+                const reason = document.createElement("div");
+                reason.className = "action-note";
+                reason.textContent = `Reason: ${action.reason}`;
+                card.appendChild(reason);
+            }
+            const labelDel = document.createElement("div");
+            labelDel.className = "diff-edit-label del";
+            labelDel.textContent = "Current text (edit if needed)";
+            const findArea = document.createElement("textarea");
+            findArea.className = "diff-edit-area del";
+            findArea.value = String(action.find);
+            const labelAdd = document.createElement("div");
+            labelAdd.className = "diff-edit-label add";
+            labelAdd.textContent = "New text (edit if needed)";
+            const replaceArea = document.createElement("textarea");
+            replaceArea.className = "diff-edit-area add";
+            replaceArea.value = String(action.replace);
+            card.appendChild(labelDel);
+            card.appendChild(findArea);
+            card.appendChild(labelAdd);
+            card.appendChild(replaceArea);
+            // Approve reads whatever the user has edited.
+            card.dataset.isKnowledgeEdit = "true";
+            card._getFind = () => findArea.value;
+            card._getReplace = () => replaceArea.value;
         } else {
             addLine("diff-add", `+ ${JSON.stringify(action)}`);
         }
@@ -423,12 +456,18 @@ async function init() {
             deny.disabled = true;
             note.textContent = "Applying...";
             try {
-                const result = await applyAction(action);
+                // Knowledge edits use whatever the user has edited in the textareas.
+                let actionToApply = action;
+                if (card.dataset.isKnowledgeEdit === "true") {
+                    actionToApply = { ...action, find: card._getFind(), replace: card._getReplace() };
+                }
+                const result = await applyAction(actionToApply);
                 note.textContent = result || "Done.";
                 log(`Assistant action approved and applied: ${action.type}`, "ok");
             } catch (err) {
-                note.textContent = `Failed: ${err.message}`;
-                log(`Assistant action FAILED: ${action.type} — ${err.message}`, "err");
+                const msg = err?.message || String(err);
+                note.textContent = `Failed: ${msg}`;
+                log(`Assistant action FAILED: ${action.type} — ${msg}`, "err");
             }
         });
         deny.addEventListener("click", () => {
@@ -503,14 +542,17 @@ async function init() {
             thinking.textContent = res.reply;
             assistantHistory.push({ role: "user", content: text });
             assistantHistory.push({ role: "assistant", content: res.reply });
-            console.log(`[Dashboard] Assistant replied (${res.reply.length} chars, ${res.actions.length} proposed action(s)).`);
-            for (const action of res.actions) {
+            // Defensive: older backends may not send an actions array.
+            const actions = Array.isArray(res.actions) ? res.actions : [];
+            console.log(`[Dashboard] Assistant replied (${res.reply.length} chars, ${actions.length} proposed action(s)).`);
+            for (const action of actions) {
                 box.appendChild(renderActionCard(action));
             }
         } catch (err) {
+            const msg = err?.message || String(err);
             thinking.className = "msg msg-err";
-            thinking.textContent = `Assistant error: ${err.message}`;
-            console.warn(`[Dashboard] Assistant failed: ${err.message}`);
+            thinking.textContent = `Assistant error: ${msg}`;
+            console.warn(`[Dashboard] Assistant failed: ${msg}`);
         }
         box.scrollTop = box.scrollHeight;
     }
