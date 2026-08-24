@@ -4,17 +4,119 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Comfy RunPod Dashboard</title>
-    <style>
-        body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0;
-               display: flex; align-items: center; justify-content: center; height: 100vh; margin: 0; }
-        .card { text-align: center; padding: 2rem 3rem; border-radius: 1rem; background: #1e293b; }
-        h1 { color: #22c55e; }
-    </style>
+    <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-    <div class="card">
-        <h1>Comfy RunPod Dashboard</h1>
-        <p>Backend scaffold is running. Full dashboard UI arrives in Step 5.</p>
-    </div>
+    <!-- Ambient background glows -->
+    <div class="bg-glow bg-glow-1"></div>
+    <div class="bg-glow bg-glow-2"></div>
+    <div class="bg-glow bg-glow-3"></div>
+
+    <header class="topbar glass">
+        <div class="brand">
+            <div class="brand-icon">◈</div>
+            <div>
+                <h1>Comfy RunPod</h1>
+                <p class="brand-sub">Ephemeral GPU Studio</p>
+            </div>
+        </div>
+        <div class="topbar-status">
+            <div class="status-pill" id="status-pill">
+                <span class="status-dot" id="status-dot"></span>
+                <span id="status-text">OFFLINE</span>
+            </div>
+            <div class="cost-block">
+                <div class="cost-line"><span class="cost-label">Rate</span><span id="cost-rate">$0.00/hr</span></div>
+                <div class="cost-line"><span class="cost-label">Session</span><span id="cost-session">$0.0000</span></div>
+                <div class="cost-line"><span class="cost-label">Idle</span><span id="cost-idle">0 min</span></div>
+            </div>
+            <button class="btn btn-danger" id="btn-terminate" disabled>Terminate</button>
+        </div>
+    </header>
+
+    <main class="layout">
+        <!-- LEFT COLUMN -->
+        <section class="column">
+            <div class="glass card">
+                <h2 class="card-title"><span class="title-accent"></span>Pod Control</h2>
+                <label class="field-label" for="gpu-select">GPU tier</label>
+                <select id="gpu-select" class="input"></select>
+
+                <label class="field-label" for="disk-input">Disk size (GB)</label>
+                <input id="disk-input" class="input" type="number" value="30" min="10" max="200">
+
+                <div class="field-label">Models to download at startup</div>
+                <div id="model-rows"></div>
+                <button class="btn btn-ghost btn-small" id="btn-add-model">+ Add model</button>
+
+                <label class="field-label" for="nodes-input">Custom nodes (one git URL per line)</label>
+                <textarea id="nodes-input" class="input" rows="2"
+                    placeholder="https://github.com/ltdrdata/ComfyUI-Manager"></textarea>
+
+                <button class="btn btn-primary btn-block" id="btn-start">Launch Pod</button>
+                <p class="hint" id="pod-hint">Pods are 100% ephemeral — nothing persists, $0.00 when terminated.</p>
+            </div>
+
+            <div class="glass card">
+                <h2 class="card-title"><span class="title-accent"></span>Generation</h2>
+                <label class="field-label" for="workflow-select">Workflow</label>
+                <select id="workflow-select" class="input"></select>
+
+                <label class="field-label" for="prompt-input">Prompt</label>
+                <textarea id="prompt-input" class="input" rows="3" placeholder="A cinematic shot of..."></textarea>
+
+                <label class="field-label" for="negative-input">Negative prompt</label>
+                <textarea id="negative-input" class="input" rows="2" placeholder="blurry, low quality..."></textarea>
+
+                <div class="grid-2">
+                    <div>
+                        <label class="field-label" for="seed-input">Seed</label>
+                        <input id="seed-input" class="input" type="number" value="0">
+                    </div>
+                    <div>
+                        <label class="field-label" for="steps-input">Steps</label>
+                        <input id="steps-input" class="input" type="number" value="25" min="1" max="150">
+                    </div>
+                    <div>
+                        <label class="field-label" for="cfg-input">CFG</label>
+                        <input id="cfg-input" class="input" type="number" step="0.5" value="7">
+                    </div>
+                    <div>
+                        <label class="field-label" for="trigger-input">LoRA trigger</label>
+                        <input id="trigger-input" class="input" placeholder="optional">
+                    </div>
+                </div>
+
+                <button class="btn btn-primary btn-block" id="btn-generate" disabled>Generate</button>
+            </div>
+        </section>
+
+        <!-- RIGHT COLUMN -->
+        <section class="column column-wide">
+            <div class="glass card">
+                <h2 class="card-title"><span class="title-accent"></span>Live Progress</h2>
+                <div class="progress-track">
+                    <div class="progress-fill" id="progress-fill"></div>
+                </div>
+                <div class="progress-meta">
+                    <span id="progress-label">Idle — no generation running</span>
+                    <span id="progress-pct"></span>
+                </div>
+                <div class="log" id="log"></div>
+            </div>
+
+            <div class="glass card">
+                <div class="card-title-row">
+                    <h2 class="card-title"><span class="title-accent"></span>Gallery</h2>
+                    <button class="btn btn-ghost btn-small" id="btn-refresh-gallery">Refresh</button>
+                </div>
+                <div class="gallery" id="gallery"></div>
+                <p class="hint" id="gallery-empty">No outputs yet — generated images and videos will appear here.</p>
+            </div>
+        </section>
+    </main>
+
+    <div class="toast" id="toast"></div>
+    <script src="/static/app.js"></script>
 </body>
 </html>

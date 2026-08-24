@@ -1,0 +1,328 @@
+/* Comfy RunPod Dashboard — frontend logic.
+   Talks to the FastAPI backend over REST + WebSocket.
+   All console logs use the [Dashboard] prefix with actual values, per AGENTS.md. */
+
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+    gpus: [],
+    podStatus: { status: "offline" },
+    generating: false,
+    ws: null,
+};
+
+function log(message, level = "info") {
+    const ts = new Date().toLocaleTimeString();
+    console.log(`[Dashboard ${ts}] ${message}`);
+    const box = $("log");
+    const line = document.createElement("div");
+    line.className = `log-${level}`;
+    line.textContent = `[${ts}] ${message}`;
+    box.appendChild(line);
+    box.scrollTop = box.scrollHeight;
+    // Keep the log from growing without bound.
+    while (box.children.length > 300) box.removeChild(box.firstChild);
+}
+
+function toast(message, kind = "") {
+    const t = $("toast");
+    t.textContent = message;
+    t.className = `toast show ${kind}`;
+    setTimeout(() => { t.className = "toast"; }, 4000);
+}
+
+async function api(path, options = {}) {
+    const resp = await fetch(path, {
+        headers: { "Content-Type": "application/json" },
+        ...options,
+    });
+    if (!resp.ok) {
+        let detail = `HTTP ${resp.status}`;
+        try { detail = (await resp.json()).detail || detail; } catch { /* keep status */ }
+        throw new Error(detail);
+    }
+    return resp.json();
+}
+
+/* ---------------- Pod status polling ---------------- */
+
+const STATUS_LABELS = {
+    offline: "OFFLINE", creating: "CREATING", starting: "STARTING",
+    running: "RUNNING", terminating: "TERMINATING", error: "ERROR",
+};
+
+function updatePodUi(status) {
+    state.podStatus = status;
+    const pill = $("status-pill");
+    const dot = $("status-dot");
+    const text = $("status-text");
+
+    text.textContent = STATUS_LABELS[status.status] || status.status.toUpperCase();
+    pill.className = "status-pill";
+    if (status.status === "running") pill.classList.add("running");
+    else if (["creating", "starting", "terminating"].includes(status.status)) pill.classList.add("busy");
+    else if (status.status === "error") pill.classList.add("error");
+
+    const active = ["creating", "starting", "running"].includes(status.status);
+    $("btn-terminate").disabled = !active;
+    $("btn-start").disabled = active;
+    $("btn-generate").disabled = status.status !== "running" || state.generating;
+
+    $("cost-rate").textContent = `$${(status.cost_per_hr || 0).toFixed(2)}/hr`;
+    const session = $("cost-session");
+    session.textContent = `$${(status.estimated_cost || 0).toFixed(4)}`;
+    session.classList.toggle("billing", status.status === "running");
+    $("cost-idle").textContent = `${status.idle_minutes || 0} min`;
+
+    if (status.error) log(`Pod error: ${status.error}`, "err");
+}
+
+async function pollStatus() {
+    try {
+        updatePodUi(await api("/api/pod/status"));
+    } catch (err) {
+        console.warn(`[Dashboard] Status poll failed: ${err.message}`);
+    }
+}
+
+/* ---------------- WebSocket progress ---------------- */
+
+function connectProgressWs() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    state.ws = new WebSocket(`${proto}://${location.host}/api/ws/progress`);
+    state.ws.onopen = () => log("Connected to live progress stream.", "ok");
+    state.ws.onclose = () => {
+        log("Progress stream closed — reconnecting in 3 s...", "warn");
+        setTimeout(connectProgressWs, 3000);
+    };
+    state.ws.onmessage = (msg) => {
+        let event;
+        try { event = JSON.parse(msg.data); } catch { return; }
+        handleProgressEvent(event);
+    };
+}
+
+function handleProgressEvent(event) {
+    const { type, data } = event;
+    if (type === "progress") {
+        const step = data.step || 0;
+        const max = data.max_step || 0;
+        const pct = max ? Math.round(100 * step / max) : 0;
+        $("progress-fill").style.width = `${pct}%`;
+        $("progress-pct").textContent = `${pct}%`;
+        $("progress-label").textContent = `Generating — step ${step} of ${max}`;
+    } else if (type === "executing" && data.node) {
+        $("progress-label").textContent = `Running node ${data.node}...`;
+    } else if (type === "pod_ready") {
+        if (data.ready) {
+            log("ComfyUI is ready on the pod.", "ok");
+            toast("Pod is ready — you can generate now.", "success");
+        } else {
+            log("Pod started but ComfyUI did not become ready in time.", "err");
+            toast("Pod started, but ComfyUI did not respond in time.", "error");
+        }
+    } else if (type === "generation_done") {
+        state.generating = false;
+        $("progress-fill").style.width = "100%";
+        $("progress-label").textContent = `Done — ${data.files.length} file(s) saved locally`;
+        log(`Generation finished: ${data.files.length} file(s) downloaded.`, "ok");
+        toast(`Done — ${data.files.length} file(s) saved to your outputs folder.`, "success");
+        refreshGallery();
+        pollStatus();
+    } else if (type === "generation_error") {
+        state.generating = false;
+        $("progress-label").textContent = "Generation failed";
+        log(`Generation failed: ${data.error}`, "err");
+        toast(`Generation failed: ${data.error}`, "error");
+        pollStatus();
+    }
+}
+
+/* ---------------- Pod control ---------------- */
+
+function addModelRow(type = "checkpoints", url = "") {
+    const row = document.createElement("div");
+    row.className = "model-row";
+
+    const typeSel = document.createElement("select");
+    typeSel.className = "input";
+    for (const t of ["checkpoints", "vae", "loras", "upscale_models", "controlnet", "embeddings"]) {
+        const opt = document.createElement("option");
+        opt.value = t; opt.textContent = t;
+        if (t === type) opt.selected = true;
+        typeSel.appendChild(opt);
+    }
+    const urlInput = document.createElement("input");
+    urlInput.className = "input";
+    urlInput.placeholder = "https://... (HuggingFace or Civitai URL)";
+    urlInput.value = url;
+
+    row.appendChild(typeSel);
+    row.appendChild(urlInput);
+    $("model-rows").appendChild(row);
+}
+
+function collectModels() {
+    return [...$("model-rows").children]
+        .map((row) => ({
+            type: row.children[0].value,
+            url: row.children[1].value.trim(),
+            filename: "",
+        }))
+        .filter((m) => m.url);
+}
+
+async function startPod() {
+    const gpuSel = $("gpu-select");
+    const chosen = state.gpus[gpuSel.selectedIndex] || {};
+    const payload = {
+        gpu_id: chosen.id || gpuSel.value,
+        gpu_label: chosen.label || gpuSel.value,
+        cost_per_hr: chosen.cost_per_hr || 0,
+        models: collectModels(),
+        custom_nodes: $("nodes-input").value.split("\n").map((s) => s.trim()).filter(Boolean),
+        container_disk_gb: parseInt($("disk-input").value, 10) || 30,
+    };
+    log(`Launching pod: gpu=${payload.gpu_label}, disk=${payload.container_disk_gb} GB, ${payload.models.length} model(s), ${payload.custom_nodes.length} custom node(s).`);
+    $("btn-start").disabled = true;
+    try {
+        await api("/api/pod/start", { method: "POST", body: JSON.stringify(payload) });
+        log("Pod creation accepted — waiting for it to boot and install models (this can take several minutes)...", "ok");
+        toast("Pod launching — watch the status pill.", "success");
+    } catch (err) {
+        log(`Pod launch failed: ${err.message}`, "err");
+        toast(`Pod launch failed: ${err.message}`, "error");
+    }
+    pollStatus();
+}
+
+async function terminatePod() {
+    log("Terminate button pressed — killing the pod to stop billing.");
+    try {
+        await api("/api/pod/terminate", { method: "POST" });
+        log("Pod terminated. Idle cost is now $0.00.", "ok");
+        toast("Pod terminated — billing stopped.", "success");
+    } catch (err) {
+        log(`Terminate failed: ${err.message} — CHECK THE RUNPOD CONSOLE to make sure the pod is gone!`, "err");
+        toast(`Terminate failed: ${err.message}`, "error");
+    }
+    pollStatus();
+}
+
+/* ---------------- Generation ---------------- */
+
+async function generate() {
+    const payload = {
+        workflow: $("workflow-select").value,
+        params: {
+            prompt: $("prompt-input").value.trim(),
+            negative_prompt: $("negative-input").value.trim(),
+            seed: parseInt($("seed-input").value, 10) || 0,
+            steps: parseInt($("steps-input").value, 10) || 25,
+            cfg: parseFloat($("cfg-input").value) || 7,
+            lora_trigger: $("trigger-input").value.trim() || undefined,
+        },
+    };
+    if (!payload.params.prompt) { toast("Enter a prompt first.", "error"); return; }
+
+    state.generating = true;
+    $("btn-generate").disabled = true;
+    $("progress-fill").style.width = "0%";
+    $("progress-pct").textContent = "";
+    $("progress-label").textContent = "Submitting workflow...";
+    log(`Submitting generation: workflow=${payload.workflow}, steps=${payload.params.steps}, cfg=${payload.params.cfg}, seed=${payload.params.seed}.`);
+
+    try {
+        const res = await api("/api/generate", { method: "POST", body: JSON.stringify(payload) });
+        log(`Workflow accepted by ComfyUI (prompt id ${res.prompt_id}). Streaming progress...`, "ok");
+    } catch (err) {
+        state.generating = false;
+        $("progress-label").textContent = "Submission failed";
+        log(`Generation submission failed: ${err.message}`, "err");
+        toast(`Generation failed: ${err.message}`, "error");
+        pollStatus();
+    }
+}
+
+/* ---------------- Gallery ---------------- */
+
+async function refreshGallery() {
+    try {
+        const items = await api("/api/outputs");
+        const gallery = $("gallery");
+        gallery.replaceChildren();
+        $("gallery-empty").classList.toggle("visible", items.length === 0);
+        for (const item of items) {
+            if (/\.(mp4|webm)$/i.test(item.name)) {
+                const vid = document.createElement("video");
+                vid.src = item.url; vid.muted = true;
+                vid.controls = true;
+                vid.title = item.name;
+                gallery.appendChild(vid);
+            } else {
+                const img = document.createElement("img");
+                img.src = item.url;
+                img.alt = item.name;
+                img.loading = "lazy";
+                img.addEventListener("click", () => window.open(item.url, "_blank"));
+                gallery.appendChild(img);
+            }
+        }
+        log(`Gallery refreshed: ${items.length} item(s) shown.`);
+    } catch (err) {
+        log(`Gallery refresh failed: ${err.message}`, "err");
+    }
+}
+
+/* ---------------- Init ---------------- */
+
+async function init() {
+    log("Dashboard starting — loading GPU catalog, workflows, and gallery...");
+
+    try {
+        state.gpus = await api("/api/gpus");
+        const sel = $("gpu-select");
+        sel.replaceChildren();
+        for (const gpu of state.gpus) {
+            const opt = document.createElement("option");
+            opt.value = gpu.id;
+            opt.textContent = gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr` : gpu.label;
+            sel.appendChild(opt);
+        }
+        log(`Loaded ${state.gpus.length} GPU option(s).`);
+    } catch (err) {
+        log(`Could not load GPU catalog: ${err.message}`, "err");
+    }
+
+    try {
+        const workflows = await api("/api/workflows");
+        const sel = $("workflow-select");
+        sel.replaceChildren();
+        for (const wf of workflows) {
+            const opt = document.createElement("option");
+            opt.value = wf; opt.textContent = wf.replace(/\.json$/, "");
+            sel.appendChild(opt);
+        }
+        log(`Loaded ${workflows.length} workflow(s).`);
+    } catch (err) {
+        log(`Could not load workflows: ${err.message}`, "err");
+    }
+
+    addModelRow("checkpoints", "https://huggingface.co/runwayml/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors");
+
+    $("btn-start").addEventListener("click", startPod);
+    $("btn-terminate").addEventListener("click", terminatePod);
+    $("btn-generate").addEventListener("click", generate);
+    $("btn-add-model").addEventListener("click", () => addModelRow());
+    $("btn-refresh-gallery").addEventListener("click", refreshGallery);
+
+    connectProgressWs();
+    await pollStatus();
+    setInterval(pollStatus, 5000);
+    await refreshGallery();
+    log("Dashboard ready.", "ok");
+}
+
+init();
