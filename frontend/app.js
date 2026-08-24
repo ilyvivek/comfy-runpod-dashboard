@@ -566,18 +566,6 @@ async function init() {
     $("assistant-send").addEventListener("click", sendAssistantMessage);
     $("assistant-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendAssistantMessage(); });
 
-    // F11 toggles fullscreen via the pywebview bridge (when running as the
-    // desktop app; in a plain browser the browser handles F11 itself).
-    window.addEventListener("keydown", (e) => {
-        if (e.key === "F11") {
-            e.preventDefault();
-            if (window.pywebview?.api?.toggle_fullscreen) {
-                window.pywebview.api.toggle_fullscreen();
-                console.log("[Dashboard] F11 pressed — toggling fullscreen.");
-            }
-        }
-    });
-
     connectProgressWs();
     await pollStatus();
     setInterval(pollStatus, 5000);

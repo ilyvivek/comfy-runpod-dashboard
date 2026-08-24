@@ -23,7 +23,10 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
-html, body { height: 100%; }
+/* min-height (not fixed height) so the body grows with content and its
+   bottom padding always shows below the last panel. */
+html { height: 100%; }
+body { min-height: 100%; }
 
 html {
     /* Paint the base color on the root element too, so no seam can ever show
@@ -39,9 +42,9 @@ body {
     color: var(--text-0);
     min-height: 100vh;
     overflow-x: hidden;
-    /* Right padding leaves room for the AI notch (20px gap, notch ~30px wide,
-       matching the panel spacing). */
-    padding: 20px 74px 64px 24px;
+    /* Right padding leaves room for the AI notch with the same 20px gap used
+       between panels (notch is ~30px wide). */
+    padding: 20px 50px 64px 24px;
 }
 
 /* ---------- Ambient background glows ---------- */
@@ -139,9 +142,10 @@ body {
 
 /* When the AI panel is open, shift the app content so the gap between the
    panels and the AI panel equals the standard 20px panel gap:
-   margin = panel width (430) + gap (20) - body right padding (74). */
+   margin = panel width (430) + panel right offset (20) + gap (20)
+            - body right padding (50). */
 body.panel-open .layout,
-body.panel-open .topbar { margin-right: 376px; }
+body.panel-open .topbar { margin-right: 420px; }
 .column { display: flex; flex-direction: column; gap: 20px; }
 
 .card { padding: 22px; }
@@ -343,19 +347,19 @@ body.panel-open .assistant-tab { display: none; }
 
 .assistant-panel {
     position: fixed;
-    top: 0; right: -460px;
+    top: 20px; bottom: 20px; right: -470px;
     width: 430px;
-    height: 100vh;
     display: flex;
     flex-direction: column;
     padding: 22px 20px;
-    border-radius: 22px 0 0 22px;
-    border-right: none;
+    border-radius: 22px;
     background: rgba(14, 18, 28, 0.82);
     z-index: 65;
     transition: right 0.35s cubic-bezier(0.25, 0.9, 0.3, 1);
 }
-.assistant-panel.open { right: 0; }
+/* Open: floats 20px from the top, right and bottom edges — the same padding
+   rhythm as the rest of the app. */
+.assistant-panel.open { right: 20px; }
 .assistant-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .assistant-messages {
     flex: 1;

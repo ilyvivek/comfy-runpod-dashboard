@@ -85,25 +85,14 @@ def main() -> None:
         print("ERROR: Backend failed to start within 30 seconds. See dashboard.log", file=sys.stderr)
         sys.exit(1)
 
-    logger.info("[DesktopApp] Backend is up. Opening the native window...")
-
-
-    class AppApi:
-        """Small bridge so the web UI can control the window (e.g. F11 fullscreen)."""
-
-        def toggle_fullscreen(self) -> None:
-            if webview.windows:
-                webview.windows[0].toggle_fullscreen()
-                logger.info("[DesktopApp] Fullscreen toggled.")
-
-
+    logger.info("[DesktopApp] Backend is up. Opening the native window (maximized)...")
     webview.create_window(
         "Comfy RunPod Dashboard",
         f"http://{APP_HOST}:{APP_PORT}/",
         width=1360,
         height=860,
         min_size=(1000, 640),
-        js_api=AppApi(),
+        maximized=True,
     )
     # Blocks until every window is closed.
     webview.start()

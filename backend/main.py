@@ -250,10 +250,11 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Message is empty.")
     try:
-        reply = await assistant_reply(req.message.strip(), req.history)
+        # assistant_reply returns {"reply": str, "actions": [...]} — pass through as-is.
+        result = await assistant_reply(req.message.strip(), req.history)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
-    return {"reply": reply}
+    return result
 
 
 class KnowledgeEditRequest(BaseModel):
