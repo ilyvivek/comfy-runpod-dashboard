@@ -1,0 +1,271 @@
+"""FastAPI server — links the dashboard frontend to the RunPod orchestrator
+and the ComfyUI client. Also serves the frontend and the local outputs gallery.
+
+Works both from source and frozen (PyInstaller): static folders are resolved
+relative to this file, or from sys._MEIPASS when bundled into the exe.
+
+All log messages are prefixed with [Server] and written in plain English,
+per AGENTS.md.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import sys
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from backend.config import APP_HOST, APP_PORT, OUTPUT_DIR, missing_secrets
+from backend.comfy_client import ComfyClient
+from backend.runpod_manager import runpod_manager
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+)
+logger = logging.getLogger("Server")
+
+
+# ------------------------------------------------------------------ Path resolution (source + frozen exe)
+
+def resource_dir(name: str) -> Path:
+    """Resolve a bundled folder whether running from source or a PyInstaller exe."""
+    if getattr(sys, "frozen", False):
+        base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+        candidate = base / name
+    else:
+        candidate = Path(__file__).resolve().parent.parent / name
+    logger.info("[Server] Resolved resource folder '%s' -> %s (exists=%s).", name, candidate, candidate.exists())
+    return candidate
+
+
+FRONTEND_DIR = resource_dir("frontend")
+WORKFLOWS_DIR = resource_dir("workflows")
+
+app = FastAPI(title="Comfy RunPod Dashboard")
+
+# Active generation session (one at a time — the pod is a single session).
+_active_client: ComfyClient | None = None
+_generation_task: asyncio.Task | None = None
+
+# WebSocket broadcast set for live progress events.
+_progress_sockets: set[WebSocket] = set()
+
+
+async def broadcast(event: dict[str, Any]) -> None:
+    """Send one progress event to every connected dashboard."""
+    dead: list[WebSocket] = []
+    payload = json.dumps(event)
+    for ws in _progress_sockets:
+        try:
+            await ws.send_text(payload)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        _progress_sockets.discard(ws)
+    if dead:
+        logger.info("[Server] Removed %d closed dashboard connection(s); %d remain.", len(dead), len(_progress_sockets))
+
+
+# ------------------------------------------------------------------ Models (request bodies)
+
+class ModelDownload(BaseModel):
+    type: str = Field(description="ComfyUI models subfolder, e.g. checkpoints / vae / loras")
+    url: str
+    filename: str = ""
+
+
+class PodStartRequest(BaseModel):
+    gpu_id: str
+    gpu_label: str = ""
+    cost_per_hr: float = 0.0
+    models: list[ModelDownload] = []
+    custom_nodes: list[str] = []
+    container_disk_gb: int = 30
+
+
+class GenerateRequest(BaseModel):
+    workflow: str = Field(description="Filename of a workflow JSON inside workflows/")
+    params: dict[str, Any] = {}
+
+
+# ------------------------------------------------------------------ Lifecycle failsafes
+
+@app.on_event("shutdown")
+async def on_shutdown() -> None:
+    """Server shutting down — kill any live pod so idle cost is $0.00."""
+    logger.info("[Server] Shutdown event: firing pod termination failsafe...")
+    try:
+        await runpod_manager.terminate_pod(reason="server shutdown")
+    except Exception as exc:
+        logger.error("[Server] Shutdown failsafe terminate FAILED: %s — check the RunPod console manually!", exc)
+
+
+# ------------------------------------------------------------------ Static frontend + outputs
+
+@app.get("/")
+async def index() -> FileResponse:
+    return FileResponse(FRONTEND_DIR / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+app.mount("/outputs", StaticFiles(directory=str(OUTPUT_DIR)), name="outputs")
+
+
+# ------------------------------------------------------------------ Pod endpoints
+
+@app.get("/api/gpus")
+async def get_gpus() -> list[dict[str, Any]]:
+    logger.info("[Server] Dashboard requested the GPU catalog.")
+    return await runpod_manager.list_gpu_types()
+
+
+@app.get("/api/pod/status")
+async def pod_status() -> dict[str, Any]:
+    return runpod_manager.state.to_dict()
+
+
+@app.post("/api/pod/start")
+async def pod_start(req: PodStartRequest) -> dict[str, Any]:
+    missing = missing_secrets()
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Missing configuration: {', '.join(missing)}. Copy .env.example to .env and fill it in.")
+    logger.info("[Server] Pod start requested: gpu=%s, %d model(s), %d custom node(s).", req.gpu_label or req.gpu_id, len(req.models), len(req.custom_nodes))
+    try:
+        state = await runpod_manager.create_pod(
+            gpu_id=req.gpu_id,
+            gpu_label=req.gpu_label,
+            cost_per_hr=req.cost_per_hr,
+            models=[m.model_dump() for m in req.models],
+            custom_nodes=req.custom_nodes,
+            container_disk_gb=req.container_disk_gb,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"RunPod pod creation failed: {exc}")
+
+    # Wait for ComfyUI to come up in the background so the UI stays responsive.
+    async def _wait_ready() -> None:
+        ready = await runpod_manager.wait_until_comfy_ready()
+        await broadcast({"type": "pod_ready", "data": {"ready": ready, "comfy_url": runpod_manager.state.proxy_base_url}})
+
+    asyncio.create_task(_wait_ready())
+    return state.to_dict()
+
+
+@app.post("/api/pod/terminate")
+async def pod_terminate() -> dict[str, Any]:
+    logger.info("[Server] Terminate requested from the dashboard (or app exit failsafe).")
+    state = await runpod_manager.terminate_pod(reason="dashboard request")
+    return state.to_dict()
+
+
+# ------------------------------------------------------------------ Workflows & generation
+
+@app.get("/api/workflows")
+async def list_workflows() -> list[str]:
+    files = sorted(p.name for p in WORKFLOWS_DIR.glob("*.json"))
+    logger.info("[Server] Dashboard requested workflow list: %d found (%s).", len(files), ", ".join(files) or "none")
+    return files
+
+
+@app.post("/api/generate")
+async def generate(req: GenerateRequest) -> dict[str, Any]:
+    """Submit a workflow to the pod's ComfyUI and stream progress over /api/ws/progress."""
+    global _active_client, _generation_task
+
+    if runpod_manager.state.status != "running" or not runpod_manager.state.proxy_base_url:
+        raise HTTPException(status_code=409, detail=f"Pod is not running (status: {runpod_manager.state.status}). Start a pod first.")
+
+    workflow_path = WORKFLOWS_DIR / req.workflow
+    if not workflow_path.exists():
+        logger.error("[Server] Workflow file not found: %s (searched in %s).", req.workflow, WORKFLOWS_DIR)
+        raise HTTPException(status_code=404, detail=f"Workflow '{req.workflow}' not found.")
+
+    if _generation_task and not _generation_task.done():
+        raise HTTPException(status_code=409, detail="A generation is already in progress. Wait for it to finish.")
+
+    workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+    injected = ComfyClient.inject_parameters(workflow, req.params)
+
+    _active_client = ComfyClient(runpod_manager.state.proxy_base_url)
+    runpod_manager.touch_activity()
+
+    try:
+        prompt_id = await _active_client.submit_workflow(injected)
+    except Exception as exc:
+        await _active_client.close()
+        _active_client = None
+        logger.error("[Server] Workflow submission failed: %s", exc)
+        raise HTTPException(status_code=502, detail=f"ComfyUI rejected the workflow: {exc}")
+
+    async def _run_generation() -> None:
+        global _active_client
+        assert _active_client is not None
+        try:
+            await _active_client.listen_progress(prompt_id, on_event=lambda e: asyncio.create_task(broadcast(e)))
+            saved = await _active_client.download_outputs(prompt_id)
+            await broadcast({"type": "generation_done", "data": {"prompt_id": prompt_id, "files": [str(p) for p in saved]}})
+            runpod_manager.touch_activity()
+        except Exception as exc:
+            logger.error("[Server] Generation failed for prompt %s: %s", prompt_id, exc)
+            await broadcast({"type": "generation_error", "data": {"prompt_id": prompt_id, "error": str(exc)}})
+        finally:
+            await _active_client.close()
+            _active_client = None
+
+    _generation_task = asyncio.create_task(_run_generation())
+    return {"prompt_id": prompt_id, "status": "submitted"}
+
+
+# ------------------------------------------------------------------ Progress WebSocket
+
+@app.websocket("/api/ws/progress")
+async def ws_progress(ws: WebSocket) -> None:
+    await ws.accept()
+    _progress_sockets.add(ws)
+    logger.info("[Server] Dashboard connected for live progress (%d connection(s) total).", len(_progress_sockets))
+    try:
+        while True:
+            await ws.receive_text()  # keepalive pings from the dashboard; we never act on them
+    except WebSocketDisconnect:
+        pass
+    finally:
+        _progress_sockets.discard(ws)
+        logger.info("[Server] Dashboard disconnected from progress stream (%d remain).", len(_progress_sockets))
+
+
+# ------------------------------------------------------------------ Outputs gallery
+
+@app.get("/api/outputs")
+async def list_outputs() -> list[dict[str, Any]]:
+    """List every generated asset, newest first, with web URLs for the gallery."""
+    results: list[dict[str, Any]] = []
+    extensions = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"}
+    for day_dir in sorted(OUTPUT_DIR.iterdir(), reverse=True):
+        if not day_dir.is_dir():
+            continue
+        for f in sorted(day_dir.iterdir(), reverse=True):
+            if f.suffix.lower() in extensions:
+                results.append({
+                    "name": f.name,
+                    "date": day_dir.name,
+                    "url": f"/outputs/{day_dir.name}/{f.name}",
+                    "size_kb": round(f.stat().st_size / 1024, 1),
+                })
+    logger.info("[Server] Dashboard requested outputs: %d file(s) found across all date folders.", len(results))
+    return results
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    logger.info("[Server] Starting on http://%s:%d/", APP_HOST, APP_PORT)
+    uvicorn.run(app, host=APP_HOST, port=APP_PORT)
