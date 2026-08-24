@@ -78,6 +78,15 @@ clicks Approve. NEVER say "I changed / I added / I updated ..." — say
 "I propose to change ...". If the user asks you to modify the app or the
 reference file, you MUST emit the corresponding action proposal in the SAME
 reply — never promise to do it later and never claim it is already done.
+
+EXAMPLE of a complete reply that proposes a reference-file edit (follow this
+structure exactly):
+
+I propose adding a section about the MI300X GPU to the reference file.
+
+```app-actions
+{"actions": [{"type": "edit_knowledge", "find": "## 8. Secrets", "replace": "## 8. User preferences\n\n- Favorite GPU: MI300X (192 GB VRAM).\n\n## 9. Secrets", "reason": "User asked to record their favorite GPU"}]}
+```
 """
 
 
@@ -231,7 +240,11 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
     messages = [
         {"role": "system", "content": system},
         *history[-12:],  # keep the last 12 turns so costs stay low
-        {"role": "user", "content": message + "\n\n[Live app state]\n" + _build_state_snapshot(ui_state)},
+        {"role": "user", "content": (
+            message
+            + "\n\n[Live app state]\n" + _build_state_snapshot(ui_state)
+            + "\n\n[Reminder] If you propose any changes, the ```app-actions block MUST be in THIS reply."
+        )},
     ]
     payload = {"model": OPENROUTER_MODEL, "messages": messages}
     logger.info("[Assistant] Sending chat to OpenRouter (model=%s, %d turns of history, user message: %.80s).", OPENROUTER_MODEL, len(history), message)

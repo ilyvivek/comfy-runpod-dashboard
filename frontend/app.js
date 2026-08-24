@@ -33,6 +33,44 @@ function toast(message, kind = "") {
     setTimeout(() => { t.className = "toast"; }, 4000);
 }
 
+/* Minimal markdown renderer for assistant replies (headers, bold, italics,
+   inline code, bullet/numbered lists). Input is HTML-escaped first, so the
+   output is safe to insert. */
+function escapeHtml(s) {
+    return String(s).replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">");
+}
+
+function renderMarkdown(text) {
+    const lines = escapeHtml(text).split("\n");
+    const out = [];
+    let list = null;  // "ul" | "ol" | null
+    const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+    const inline = (s) => s
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+    for (const raw of lines) {
+        const line = raw.trimEnd();
+        if (/^###\s+/.test(line)) { closeList(); out.push(`<h4>${inline(line.replace(/^###\s+/, ""))}</h4>`); }
+        else if (/^##\s+/.test(line)) { closeList(); out.push(`<h3>${inline(line.replace(/^##\s+/, ""))}</h3>`); }
+        else if (/^#\s+/.test(line)) { closeList(); out.push(`<h3>${inline(line.replace(/^#\s+/, ""))}</h3>`); }
+        else if (/^[-*]\s+/.test(line)) {
+            if (list !== "ul") { closeList(); out.push("<ul>"); list = "ul"; }
+            out.push(`<li>${inline(line.replace(/^[-*]\s+/, ""))}</li>`);
+        } else if (/^\d+\.\s+/.test(line)) {
+            if (list !== "ol") { closeList(); out.push("<ol>"); list = "ol"; }
+            out.push(`<li>${inline(line.replace(/^\d+\.\s+/, ""))}</li>`);
+        } else if (line.trim() === "") {
+            closeList();
+        } else {
+            closeList();
+            out.push(`<p>${inline(line)}</p>`);
+        }
+    }
+    closeList();
+    return out.join("");
+}
+
 async function api(path, options = {}) {
     const resp = await fetch(path, {
         headers: { "Content-Type": "application/json" },
@@ -363,16 +401,16 @@ async function init() {
     $("assistant-tab").addEventListener("click", () => setPanelOpen(true));
     $("assistant-close").addEventListener("click", () => setPanelOpen(false));
 
-    /* Build one editable red/green diff pair. Returns nothing; appends to card.
+    /* Build one red/green diff pair. The RED side is read-only (it reports what
+       already exists); the GREEN side is editable — Approve applies it.
        `edits` collects getter functions so Approve applies the EDITED values. */
     function addEditableDiff(card, edits, key, currentLabel, currentValue, newLabel, newValue, multiline = true) {
         const labelDel = document.createElement("div");
         labelDel.className = "diff-edit-label del";
-        labelDel.textContent = `${currentLabel} (editable)`;
-        const delArea = document.createElement("textarea");
-        delArea.className = "diff-edit-area del";
-        delArea.value = String(currentValue ?? "");
-        if (!multiline) delArea.rows = 1;
+        labelDel.textContent = `${currentLabel} (current — read only)`;
+        const delBox = document.createElement("div");
+        delBox.className = "diff-edit-area del";
+        delBox.textContent = String(currentValue ?? "(empty)");
         const labelAdd = document.createElement("div");
         labelAdd.className = "diff-edit-label add";
         labelAdd.textContent = `${newLabel} (editable)`;
@@ -381,11 +419,10 @@ async function init() {
         addArea.value = String(newValue ?? "");
         if (!multiline) addArea.rows = 1;
         card.appendChild(labelDel);
-        card.appendChild(delArea);
+        card.appendChild(delBox);
         card.appendChild(labelAdd);
         card.appendChild(addArea);
         edits[key] = () => addArea.value;
-        edits[`__current_${key}`] = () => delArea.value;
     }
 
     /* Render one proposed action as an approval card. EVERY value is shown as
@@ -459,7 +496,7 @@ async function init() {
             info.textContent = "+ Start a generation now";
             card.appendChild(info);
         } else if (action.type === "edit_knowledge") {
-            addEditableDiff(card, edits, "find", "Current text", action.find, "Current text", action.find);
+            addEditableDiff(card, edits, "find", "Text to replace", action.find, "Text to replace", action.find);
             addEditableDiff(card, edits, "replace", "New text", action.replace, "New text", action.replace);
         } else {
             const info = document.createElement("div");
@@ -591,7 +628,7 @@ async function init() {
             });
             const replyText = typeof res.reply === "string" ? res.reply : JSON.stringify(res.reply);
             // Some models put everything in the actions block and write no text.
-            thinking.textContent = replyText || "(proposed an action below)";
+            thinking.innerHTML = renderMarkdown(replyText || "(proposed an action below)");
             assistantHistory.push({ role: "user", content: text });
             assistantHistory.push({ role: "assistant", content: replyText });
             // Defensive: older backends may not send an actions array.
