@@ -71,6 +71,13 @@ Reply style rules:
 - Only propose actions the user asked for or clearly needs. For launch_pod /
   terminate_pod / generate, first explain what will happen (launching costs
   money; terminating stops billing).
+
+CRITICAL honesty rule: you have NO ability to change anything yourself. You
+can only PROPOSE via ```app-actions blocks, and nothing happens until the user
+clicks Approve. NEVER say "I changed / I added / I updated ..." — say
+"I propose to change ...". If the user asks you to modify the app or the
+reference file, you MUST emit the corresponding action proposal in the SAME
+reply — never promise to do it later and never claim it is already done.
 """
 
 
@@ -127,12 +134,17 @@ on provider websites. Refuse any request to spend money.
 """
 
 
-def _build_state_snapshot() -> str:
-    """Collect a compact, secret-free summary of the app's current state."""
+def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
+    """Collect a compact, secret-free summary of the app's current state.
+
+    ui_state comes from the dashboard and reflects what the user has SELECTED
+    in the forms (GPU dropdown, models, prompt, ...) — even before a pod is
+    launched.
+    """
     pod = runpod_manager.state.to_dict()
     lines = [
         f"- Pod status: {pod['status']}",
-        f"- Pod GPU: {pod['gpu_label'] or 'none selected yet'}",
+        f"- Pod GPU (launched): {pod['gpu_label'] or 'no pod launched yet'}",
         f"- Current cost rate: ${pod['cost_per_hr']}/hr; estimated session spend: ${pod['estimated_cost']}",
         f"- Pod runtime: {pod['runtime_minutes']} min; idle for: {pod['idle_minutes']} min",
         f"- ComfyUI URL: {pod['comfy_url'] or 'not available yet'}",
@@ -167,6 +179,18 @@ def _build_state_snapshot() -> str:
     except Exception:
         pass
 
+    if ui_state:
+        lines.append("- User's CURRENT form selections (what is chosen in the UI right now):")
+        lines.append(f"    Selected GPU: {ui_state.get('selected_gpu') or '(nothing selected)'}")
+        lines.append(f"    Disk size: {ui_state.get('disk_gb')} GB")
+        models = ui_state.get("models") or []
+        lines.append(f"    Models queued for download: {len(models)}")
+        for m in models:
+            lines.append(f"      {m.get('type')}: {m.get('url')}")
+        lines.append(f"    Selected workflow: {ui_state.get('workflow') or '(none)'}")
+        lines.append(f"    Prompt box: {ui_state.get('prompt') or '(empty)'}")
+        lines.append(f"    Negative prompt box: {ui_state.get('negative_prompt') or '(empty)'}")
+        lines.append(f"    Seed: {ui_state.get('seed')} | Steps: {ui_state.get('steps')} | CFG: {ui_state.get('cfg')} | LoRA trigger: {ui_state.get('lora_trigger') or '(none)'}")
     lines.append(f"- HuggingFace token configured: {'yes' if HF_TOKEN else 'no'}")
     lines.append(f"- Civitai token configured: {'yes' if CIVITAI_API_KEY else 'no'}")
     lines.append("- (API keys themselves are never shared with the assistant)")
@@ -197,7 +221,7 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]]]:
     return cleaned, actions
 
 
-async def chat(message: str, history: list[dict[str, str]]) -> dict[str, Any]:
+async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
     """Send one assistant turn to OpenRouter. Returns {reply, actions}."""
     if not OPENROUTER_API_KEY:
         logger.warning("[Assistant] Chat requested but OPENROUTER_API_KEY is not set in .env.")
@@ -207,7 +231,7 @@ async def chat(message: str, history: list[dict[str, str]]) -> dict[str, Any]:
     messages = [
         {"role": "system", "content": system},
         *history[-12:],  # keep the last 12 turns so costs stay low
-        {"role": "user", "content": message + "\n\n[Live app state]\n" + _build_state_snapshot()},
+        {"role": "user", "content": message + "\n\n[Live app state]\n" + _build_state_snapshot(ui_state)},
     ]
     payload = {"model": OPENROUTER_MODEL, "messages": messages}
     logger.info("[Assistant] Sending chat to OpenRouter (model=%s, %d turns of history, user message: %.80s).", OPENROUTER_MODEL, len(history), message)

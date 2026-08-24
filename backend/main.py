@@ -240,6 +240,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
 class AssistantChatRequest(BaseModel):
     message: str
     history: list[dict[str, str]] = []
+    ui_state: dict[str, Any] = {}
 
 
 @app.post("/api/assistant/chat")
@@ -251,7 +252,7 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Message is empty.")
     try:
         # assistant_reply returns {"reply": str, "actions": [...]} — pass through as-is.
-        result = await assistant_reply(req.message.strip(), req.history)
+        result = await assistant_reply(req.message.strip(), req.history, req.ui_state)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     return result

@@ -363,7 +363,33 @@ async function init() {
     $("assistant-tab").addEventListener("click", () => setPanelOpen(true));
     $("assistant-close").addEventListener("click", () => setPanelOpen(false));
 
-    /* Render one proposed action as an approval card with a red/green diff. */
+    /* Build one editable red/green diff pair. Returns nothing; appends to card.
+       `edits` collects getter functions so Approve applies the EDITED values. */
+    function addEditableDiff(card, edits, key, currentLabel, currentValue, newLabel, newValue, multiline = true) {
+        const labelDel = document.createElement("div");
+        labelDel.className = "diff-edit-label del";
+        labelDel.textContent = `${currentLabel} (editable)`;
+        const delArea = document.createElement("textarea");
+        delArea.className = "diff-edit-area del";
+        delArea.value = String(currentValue ?? "");
+        if (!multiline) delArea.rows = 1;
+        const labelAdd = document.createElement("div");
+        labelAdd.className = "diff-edit-label add";
+        labelAdd.textContent = `${newLabel} (editable)`;
+        const addArea = document.createElement("textarea");
+        addArea.className = "diff-edit-area add";
+        addArea.value = String(newValue ?? "");
+        if (!multiline) addArea.rows = 1;
+        card.appendChild(labelDel);
+        card.appendChild(delArea);
+        card.appendChild(labelAdd);
+        card.appendChild(addArea);
+        edits[key] = () => addArea.value;
+        edits[`__current_${key}`] = () => delArea.value;
+    }
+
+    /* Render one proposed action as an approval card. EVERY value is shown as
+       an editable red/green pair — Approve applies the edited values. */
     function renderActionCard(action) {
         const card = document.createElement("div");
         card.className = "action-card";
@@ -372,14 +398,14 @@ async function init() {
         title.textContent = `Proposed: ${action.type}`;
         card.appendChild(title);
 
-        const diff = document.createElement("div");
-        diff.className = "diff-box";
-        const addLine = (cls, text) => {
-            const line = document.createElement("span");
-            line.className = cls;
-            line.textContent = text;
-            diff.appendChild(line);
-        };
+        const edits = {};  // key -> getter for the edited "new" value
+
+        if (action.reason) {
+            const reason = document.createElement("div");
+            reason.className = "action-note";
+            reason.textContent = `Reason: ${action.reason}`;
+            card.appendChild(reason);
+        }
 
         const fieldMap = {
             set_prompt: ["Prompt", "prompt-input"],
@@ -392,53 +418,55 @@ async function init() {
 
         if (fieldMap[action.type]) {
             const [label, inputId] = fieldMap[action.type];
-            addLine("diff-del", `- ${label}: ${$(inputId).value || "(empty)"}`);
-            addLine("diff-add", `+ ${label}: ${action.value}`);
+            addEditableDiff(card, edits, "value", label, $(inputId).value, label, action.value, false);
         } else if (action.type === "set_workflow") {
-            addLine("diff-del", `- Workflow: ${$("workflow-select").value}`);
-            addLine("diff-add", `+ Workflow: ${action.value}`);
+            addEditableDiff(card, edits, "value", "Workflow", $("workflow-select").value, "Workflow", action.value, false);
         } else if (action.type === "add_model") {
-            addLine("diff-add", `+ Add model (${action.model_type}): ${action.url}`);
-        } else if (action.type === "clear_models") {
-            addLine("diff-del", `- Remove all ${$("model-rows").children.length} model row(s)`);
-        } else if (action.type === "launch_pod") {
-            addLine("diff-add", "+ Launch a new pod (STARTS BILLING)");
-        } else if (action.type === "terminate_pod") {
-            addLine("diff-del", "- Terminate the pod (stops billing)");
-        } else if (action.type === "generate") {
-            addLine("diff-add", "+ Start a generation now");
-        } else if (action.type === "edit_knowledge") {
-            // Editable diff: the user can tweak both sides before approving.
-            if (action.reason) {
-                const reason = document.createElement("div");
-                reason.className = "action-note";
-                reason.textContent = `Reason: ${action.reason}`;
-                card.appendChild(reason);
+            // Type dropdown + editable URL.
+            const typeLabel = document.createElement("div");
+            typeLabel.className = "diff-edit-label add";
+            typeLabel.textContent = "Model type (editable)";
+            const typeSel = document.createElement("select");
+            typeSel.className = "input";
+            for (const t of ["checkpoints", "vae", "loras", "upscale_models", "controlnet", "embeddings"]) {
+                const opt = document.createElement("option");
+                opt.value = t; opt.textContent = t;
+                if (t === (action.model_type || "checkpoints")) opt.selected = true;
+                typeSel.appendChild(opt);
             }
-            const labelDel = document.createElement("div");
-            labelDel.className = "diff-edit-label del";
-            labelDel.textContent = "Current text (edit if needed)";
-            const findArea = document.createElement("textarea");
-            findArea.className = "diff-edit-area del";
-            findArea.value = String(action.find);
-            const labelAdd = document.createElement("div");
-            labelAdd.className = "diff-edit-label add";
-            labelAdd.textContent = "New text (edit if needed)";
-            const replaceArea = document.createElement("textarea");
-            replaceArea.className = "diff-edit-area add";
-            replaceArea.value = String(action.replace);
-            card.appendChild(labelDel);
-            card.appendChild(findArea);
-            card.appendChild(labelAdd);
-            card.appendChild(replaceArea);
-            // Approve reads whatever the user has edited.
-            card.dataset.isKnowledgeEdit = "true";
-            card._getFind = () => findArea.value;
-            card._getReplace = () => replaceArea.value;
+            card.appendChild(typeLabel);
+            card.appendChild(typeSel);
+            edits.model_type = () => typeSel.value;
+            addEditableDiff(card, edits, "url", "Model URL", "", "Model URL", action.url, false);
+        } else if (action.type === "clear_models") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = `- Remove all ${$("model-rows").children.length} model row(s)`;
+            card.appendChild(info);
+        } else if (action.type === "launch_pod") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = "+ Launch a new pod (STARTS BILLING)";
+            card.appendChild(info);
+        } else if (action.type === "terminate_pod") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = "- Terminate the pod (stops billing)";
+            card.appendChild(info);
+        } else if (action.type === "generate") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = "+ Start a generation now";
+            card.appendChild(info);
+        } else if (action.type === "edit_knowledge") {
+            addEditableDiff(card, edits, "find", "Current text", action.find, "Current text", action.find);
+            addEditableDiff(card, edits, "replace", "New text", action.replace, "New text", action.replace);
         } else {
-            addLine("diff-add", `+ ${JSON.stringify(action)}`);
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = `+ ${JSON.stringify(action)}`;
+            card.appendChild(info);
         }
-        card.appendChild(diff);
 
         const buttons = document.createElement("div");
         buttons.className = "action-buttons";
@@ -456,10 +484,10 @@ async function init() {
             deny.disabled = true;
             note.textContent = "Applying...";
             try {
-                // Knowledge edits use whatever the user has edited in the textareas.
-                let actionToApply = action;
-                if (card.dataset.isKnowledgeEdit === "true") {
-                    actionToApply = { ...action, find: card._getFind(), replace: card._getReplace() };
+                // Apply the EDITED values, falling back to the originals.
+                const actionToApply = { ...action };
+                for (const key of ["value", "url", "model_type", "find", "replace"]) {
+                    if (edits[key]) actionToApply[key] = edits[key]();
                 }
                 const result = await applyAction(actionToApply);
                 note.textContent = result || "Done.";
@@ -468,6 +496,8 @@ async function init() {
                 const msg = err?.message || String(err);
                 note.textContent = `Failed: ${msg}`;
                 log(`Assistant action FAILED: ${action.type} — ${msg}`, "err");
+                approve.disabled = false;
+                deny.disabled = false;
             }
         });
         deny.addEventListener("click", () => {
@@ -540,9 +570,24 @@ async function init() {
                 role: String(h.role),
                 content: typeof h.content === "string" ? h.content : JSON.stringify(h.content),
             }));
+            // Snapshot of what the user has selected in the forms right now,
+            // so the assistant can see e.g. the chosen GPU before launch.
+            const uiState = {
+                selected_gpu: $("gpu-select").selectedOptions[0]?.textContent || "",
+                disk_gb: $("disk-input").value,
+                models: collectModels(),
+                custom_nodes: $("nodes-input").value.split("\n").map((s) => s.trim()).filter(Boolean),
+                workflow: $("workflow-select").value,
+                prompt: $("prompt-input").value,
+                negative_prompt: $("negative-input").value,
+                seed: $("seed-input").value,
+                steps: $("steps-input").value,
+                cfg: $("cfg-input").value,
+                lora_trigger: $("trigger-input").value,
+            };
             const res = await api("/api/assistant/chat", {
                 method: "POST",
-                body: JSON.stringify({ message: text, history: safeHistory }),
+                body: JSON.stringify({ message: text, history: safeHistory, ui_state: uiState }),
             });
             const replyText = typeof res.reply === "string" ? res.reply : JSON.stringify(res.reply);
             // Some models put everything in the actions block and write no text.
