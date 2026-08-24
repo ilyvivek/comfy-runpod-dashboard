@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Project root = parent of backend/
-BASE_DIR = Path(__file__).resolve().parent.parent
+# Project root: next to the .exe when frozen (PyInstaller), else parent of backend/.
+# This makes .env and outputs/ live beside the executable, not in the temp
+# extraction folder that PyInstaller creates at runtime.
+if getattr(sys, "frozen", False):
+    BASE_DIR = Path(sys.executable).resolve().parent
+else:
+    BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / ".env")
 
