@@ -1063,11 +1063,12 @@ async function init() {
         window.addEventListener("mouseup", onUp);
     });
 
-    // Double-click the handle to snap back to the default panel width.
+    // Double-click the handle to snap back to the default panel width
+    // (the default is now MAXIMUM — 900 px, user request 2026-08-25).
     resizeHandle.addEventListener("dblclick", () => {
-        document.documentElement.style.setProperty("--ai-width", "510px");
-        console.log("[Dashboard] Assistant panel width reset to the default 510 px (double-click).");
-        log("Assistant panel width reset to default.");
+        document.documentElement.style.setProperty("--ai-width", "900px");
+        console.log("[Dashboard] Assistant panel width reset to the default 900 px (double-click).");
+        log("Assistant panel width reset to maximum (default).");
     });
 
     // ---- Copy transcript button ----
@@ -1285,6 +1286,19 @@ async function init() {
             info.textContent = "+ Start a generation now";
             card.appendChild(info);
         } else if (action.type === "edit_knowledge" || action.type === "edit_guidelines") {
+            // GUARD (live bug 2026-08-25): a model retry emitted edit actions
+            // with MISSING find/replace fields, which rendered as approvable-
+            // looking diffs saying replace "undefined" with "undefined".
+            // Show a clear skipped-card instead — never an empty diff.
+            if (!String(action.find || "").trim() || !String(action.replace || "").trim()) {
+                const info = document.createElement("div");
+                info.className = "diff-box";
+                info.style.borderColor = "rgba(248, 113, 113, 0.55)";
+                info.textContent = `⚠ Malformed ${action.type} proposal — the find/replace text was missing, so it was skipped. Ask the assistant to re-propose it.`;
+                card.appendChild(info);
+                card._summary = `malformed ${action.type} proposal — skipped (missing find/replace)`;
+                return card;
+            }
             // One pair: red = the text being replaced (read-only), green = the
             // replacement (editable). Approving applies the green side alone.
             const isGuidelines = action.type === "edit_guidelines";
@@ -2150,6 +2164,15 @@ async function init() {
             let plan = [];
             let done = false;
 
+            // SMART AUTO-SCROLL (user report 2026-08-25): only follow the
+            // stream while the user is ALREADY at the bottom. If they scroll
+            // up to read earlier messages during a long response, we must
+            // never yank them back down.
+            const followScroll = () => {
+                const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 90;
+                if (nearBottom) box.scrollTop = box.scrollHeight;
+            };
+
             while (true) {
                 const { value, done: streamDone } = await reader.read();
                 if (streamDone) break;
@@ -2167,17 +2190,17 @@ async function init() {
                     try { evt = JSON.parse(data); } catch { continue; }
                     if (evt.type === "status") {
                         statusEl.textContent = evt.message || "API Request...";
-                        box.scrollTop = box.scrollHeight;
+                        followScroll();
                     } else if (evt.type === "reasoning") {
                         // Show the thinking toggle and stream the reasoning live.
                         thinkingToggle.hidden = false;
                         reasoningText += evt.delta || "";
                         thinkingBody.textContent = reasoningText;
-                        box.scrollTop = box.scrollHeight;
+                        followScroll();
                     } else if (evt.type === "content") {
                         replyText += evt.delta || "";
                         replyEl.innerHTML = renderMarkdown(replyText);
-                        box.scrollTop = box.scrollHeight;
+                        followScroll();
                     } else if (evt.type === "done") {
                         replyText = typeof evt.reply === "string" ? evt.reply : (replyText || "");
                         actions = Array.isArray(evt.actions) ? evt.actions : [];

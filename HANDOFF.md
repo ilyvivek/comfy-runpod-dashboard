@@ -13,6 +13,16 @@ saves outputs locally. Core guarantee: $0.00 idle cost. Full rules in
 ## 2. Current state
 
 - Latest commit: pushed (see git log). Exe in `dist/` REBUILT from it.
+- **AI-panel fixes (2026-08-25, second round):** `.assistant-messages` was
+  missing `min-height: 0`, so once a conversation outgrew the panel the box
+  expanded past it and scrolling died entirely (messages appeared fused).
+  Fixed; auto-scroll now only follows the stream while the user is already
+  near the bottom. Malformed edit_knowledge/edit_guidelines proposals
+  (missing find/replace — seen live from a model JSON-retry) now render a
+  clear "skipped" card instead of "undefined" diffs. The AI panel now opens
+  at MAXIMUM width (900 px) by default, double-click reset updated to match,
+  and the closed-panel offset scales with width (`calc(var(--ai-width) * -1 - 40px)`)
+  so no sliver stays on-screen.
 - This session implemented the **preference guidelines system** (replaces the
   old calibration memory; all Python compiles, episode lifecycle smoke-tested,
   app.js passes `node --check`):

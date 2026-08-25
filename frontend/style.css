@@ -19,7 +19,7 @@
     --warn: #fbbf24;
     --radius: 18px;
     --radius-sm: 12px;
-    --ai-width: 510px;   /* AI assistant panel width (draggable 400–900 px) */
+    --ai-width: 900px;   /* AI assistant panel width — opens at MAXIMUM by default (user request 2026-08-25); draggable 400–900 px */
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -395,8 +395,12 @@ body.panel-open .assistant-tab { display: none; }
 
 .assistant-panel {
     position: fixed;
-    top: 20px; bottom: 20px; right: -550px;
-    width: var(--ai-width, 510px);   /* draggable: 400–900 px */
+    top: 20px; bottom: 20px;
+    /* Closed offset must scale WITH the panel width: a fixed -550px fully
+       hid the old 510px panel but would leave 350px of a 900px panel stuck
+       on-screen (caught when the default width became 900px). */
+    right: calc(var(--ai-width, 900px) * -1 - 40px);
+    width: var(--ai-width, 900px);   /* draggable: 400–900 px; opens at MAX by default */
     display: flex;
     flex-direction: column;
     padding: 22px 20px;
@@ -466,6 +470,12 @@ body.resizing .topbar { transition: none; }
 .assistant-panel, .assistant-panel * { user-select: text; -webkit-user-select: text; }
 .assistant-messages {
     flex: 1;
+    /* CRITICAL FIX (2026-08-25): without min-height:0 a flex child refuses to
+       shrink below its content size, so once the conversation outgrew the
+       panel the box silently expanded past it, overflow-y never engaged, and
+       the chat became UNSCROLLABLE with new messages appearing fused to old
+       ones. min-height:0 lets the box shrink so scrolling works again. */
+    min-height: 0;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
