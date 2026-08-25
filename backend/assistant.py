@@ -1070,3 +1070,139 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
         f"The AI model ({_active_model}) is overloaded or unavailable right now ({last_error}). "
         "Try again in a moment, or pick a different model in the assistant settings."
     )
+
+
+async def chat_stream(
+    message: str,
+    history: list[dict[str, str]],
+    ui_state: dict[str, Any] | None = None,
+) -> Any:
+    """Stream one assistant turn to OpenRouter as Server-Sent Events.
+
+    Yields dicts with a "type" field:
+      - {"type": "status", "message": "..."}  — connection/attempt progress
+      - {"type": "reasoning", "delta": "..."} — live reasoning text as it streams
+      - {"type": "content", "delta": "..."}   — live reply text as it streams
+      - {"type": "done", "reply": str, "actions": [...], "plan": [...], "reasoning": str}
+      - {"type": "error", "message": str}     — a fatal error (no retry)
+    """
+    if not OPENROUTER_API_KEY:
+        logger.warning("[Assistant] Chat requested but OPENROUTER_API_KEY is not set in .env.")
+        yield {"type": "error", "message": "OPENROUTER_API_KEY is not set. Add it to .env (get a key at openrouter.ai/keys)."}
+        return
+
+    system = SYSTEM_PROMPT + load_calibration() + load_knowledge()
+    messages = [
+        {"role": "system", "content": system},
+        *history[-12:],
+        {"role": "user", "content": (
+            message
+            + "\n\n[Live app state]\n" + await _build_state_snapshot(ui_state)
+            + "\n\n[Reminder] If you propose any changes, the ```app-actions block MUST be in THIS reply."
+        )},
+    ]
+    payload = {
+        "model": _active_model,
+        "messages": messages,
+        "stream": True,
+    }
+    logger.info("[Assistant] Streaming chat to OpenRouter (model=%s, %d turns of history, user message: %.80s).", _active_model, len(history), message)
+
+    last_error = "unknown error"
+    retried_invalid_json = False
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        for attempt in range(1, 4):
+            yield {"type": "status", "message": f"API Request... (attempt {attempt}/3)"}
+            try:
+                async with client.stream(
+                    "POST", OPENROUTER_URL, json=payload,
+                    headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
+                ) as resp:
+                    if resp.status_code != 200:
+                        body = (await resp.aread()).decode("utf-8", "replace")
+                        logger.error("[Assistant] OpenRouter returned HTTP %d (expected 200). Body: %s", resp.status_code, body[:800])
+                        raise RuntimeError(f"OpenRouter error {resp.status_code}: {body[:300]}")
+                    reply_parts: list[str] = []
+                    reasoning_parts: list[str] = []
+                    async for line in resp.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data)
+                        except (json.JSONDecodeError, ValueError):
+                            continue
+                        if "error" in chunk:
+                            err = chunk.get("error") or {}
+                            last_error = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+                            logger.warning("[Assistant] OpenRouter stream error: %s", last_error)
+                            break
+                        try:
+                            delta = chunk["choices"][0]["delta"] or {}
+                        except (KeyError, IndexError):
+                            continue
+                        # Reasoning models stream reasoning in delta.reasoning /
+                        # delta.reasoning_content; content streams in delta.content.
+                        r = delta.get("reasoning") or delta.get("reasoning_content")
+                        if r:
+                            r = str(r)
+                            reasoning_parts.append(r)
+                            yield {"type": "reasoning", "delta": r}
+                        c = delta.get("content")
+                        if c:
+                            c = str(c)
+                            reply_parts.append(c)
+                            yield {"type": "content", "delta": c}
+                    reply = "".join(reply_parts)
+                    reasoning = "".join(reasoning_parts).strip()
+                    if not reply and not reasoning:
+                        # Possibly an error body was streamed; retry.
+                        if attempt < 3:
+                            await asyncio.sleep(2 * attempt)
+                            continue
+                        raise RuntimeError(
+                            f"The AI model ({_active_model}) returned an empty response ({last_error}). "
+                            "Try again in a moment, or pick a different model in the assistant settings."
+                        )
+                    clean_reply, actions, invalid_block, json_error, plan = _extract_actions(reply)
+                    logger.info("[Assistant] Streamed reply received (%d characters, %d proposed action(s), %d plan step(s), %d reasoning chars) on attempt %d.", len(clean_reply), len(actions), len(plan), len(reasoning), attempt)
+                    if invalid_block and not retried_invalid_json:
+                        retried_invalid_json = True
+                        logger.warning("[Assistant] Asking the model to resend its actions block (previous one was invalid JSON: %s).", json_error)
+                        messages.append({"role": "assistant", "content": reply})
+                        messages.append({"role": "user", "content": (
+                            "Your previous reply ended with an app-actions block that was NOT valid "
+                            f"JSON (the parser said: {json_error}), so it was dropped. Send your reply again: "
+                            "keep the same explanation and the same proposals, and make sure the "
+                            "app-actions fenced block contains exactly ONE complete JSON object like "
+                            '{"actions": [ ... ]} with no text and no extra braces after the final closing brace.'
+                        )})
+                        continue
+                    if invalid_block:
+                        logger.error("[Assistant] Actions block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
+                    yield {"type": "done", "reply": clean_reply, "actions": actions, "plan": plan, "reasoning": reasoning}
+                    return
+            except httpx.TimeoutException as exc:
+                last_error = f"the AI service timed out (attempt {attempt}/3)"
+                logger.warning("[Assistant] OpenRouter attempt %d/3 timed out: %s", attempt, exc)
+                if attempt < 3:
+                    await asyncio.sleep(2 * attempt)
+                    continue
+                yield {"type": "error", "message": f"The AI model ({_active_model}) is taking too long to respond ({last_error}). Try again in a moment, or pick a different model in the assistant settings."}
+                return
+            except httpx.HTTPError as exc:
+                last_error = f"network error reaching the AI service (attempt {attempt}/3): {exc}"
+                logger.warning("[Assistant] OpenRouter attempt %d/3 network error: %s", attempt, exc)
+                if attempt < 3:
+                    await asyncio.sleep(2 * attempt)
+                    continue
+                yield {"type": "error", "message": f"Could not reach the AI service ({last_error}). Check your internet connection and try again."}
+                return
+            except RuntimeError as exc:
+                # Non-retryable (e.g. HTTP error status) — surface immediately.
+                yield {"type": "error", "message": str(exc)}
+                return
+
+    yield {"type": "error", "message": f"The AI model ({_active_model}) is overloaded or unavailable right now ({last_error}). Try again in a moment, or pick a different model in the assistant settings."}

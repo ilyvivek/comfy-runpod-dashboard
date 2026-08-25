@@ -2020,11 +2020,30 @@ async function init() {
         box.appendChild(userMsg);
         box.scrollTop = box.scrollHeight;
 
-        const thinking = document.createElement("div");
-        thinking.className = "msg msg-ai";
-        thinking.textContent = "Thinking...";
-        box.appendChild(thinking);
+        // Status line: "API Request..." while the connection is being made.
+        const statusEl = document.createElement("div");
+        statusEl.className = "msg msg-ai assistant-status";
+        statusEl.textContent = "API Request...";
+        box.appendChild(statusEl);
         box.scrollTop = box.scrollHeight;
+
+        // Collapsible "Thinking" toggle — hidden until reasoning starts, then
+        // streams the model's live thought process in real time.
+        const thinkingToggle = document.createElement("details");
+        thinkingToggle.className = "assistant-thinking";
+        thinkingToggle.hidden = true;
+        const thinkingSummary = document.createElement("summary");
+        thinkingSummary.textContent = "Thinking";
+        const thinkingBody = document.createElement("div");
+        thinkingBody.className = "assistant-thinking-body";
+        thinkingToggle.appendChild(thinkingSummary);
+        thinkingToggle.appendChild(thinkingBody);
+        box.appendChild(thinkingToggle);
+
+        // The final reply element (streamed live).
+        const replyEl = document.createElement("div");
+        replyEl.className = "msg msg-ai";
+        box.appendChild(replyEl);
 
         console.log(`[Dashboard] Assistant asked: ${text}`);
         try {
@@ -2048,34 +2067,83 @@ async function init() {
                 cfg: $("cfg-input").value,
                 lora_trigger: $("trigger-input").value,
             };
-            const res = await api("/api/assistant/chat", {
+
+            // Consume the SSE stream from the backend.
+            const resp = await fetch("/api/assistant/chat/stream", {
                 method: "POST",
+                headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ message: text, history: safeHistory, ui_state: uiState }),
             });
-            const replyText = typeof res.reply === "string" ? res.reply : JSON.stringify(res.reply);
-            // Some models put everything in the actions block and write no text.
-            thinking.innerHTML = renderMarkdown(replyText || "(proposed an action below)");
-            // Show the model's reasoning/thinking in a collapsible toggle
-            // (initially hidden), like other AI web pages.
-            const reasoning = typeof res.reasoning === "string" ? res.reasoning.trim() : "";
-            if (reasoning) {
-                const toggle = document.createElement("details");
-                toggle.className = "assistant-thinking";
-                const summary = document.createElement("summary");
-                summary.textContent = "Show thinking";
-                const body = document.createElement("div");
-                body.className = "assistant-thinking-body";
-                body.textContent = reasoning;
-                toggle.appendChild(summary);
-                toggle.appendChild(body);
-                box.insertBefore(toggle, thinking);
+            if (!resp.ok || !resp.body) {
+                let detail = `HTTP ${resp.status}`;
+                try { const p = await resp.json(); detail = p.detail ?? detail; } catch { /* keep */ }
+                throw new Error(detail);
             }
+
+            const reader = resp.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = "";
+            let replyText = "";
+            let reasoningText = "";
+            let actions = [];
+            let plan = [];
+            let done = false;
+
+            while (true) {
+                const { value, done: streamDone } = await reader.read();
+                if (streamDone) break;
+                buffer += decoder.decode(value, { stream: true });
+                // SSE events are separated by a blank line.
+                let idx;
+                while ((idx = buffer.indexOf("\n\n")) !== -1) {
+                    const rawEvent = buffer.slice(0, idx);
+                    buffer = buffer.slice(idx + 2);
+                    const dataLine = rawEvent.split("\n").find((l) => l.startsWith("data:"));
+                    if (!dataLine) continue;
+                    const data = dataLine.slice(5).trim();
+                    if (!data) continue;
+                    let evt;
+                    try { evt = JSON.parse(data); } catch { continue; }
+                    if (evt.type === "status") {
+                        statusEl.textContent = evt.message || "API Request...";
+                        box.scrollTop = box.scrollHeight;
+                    } else if (evt.type === "reasoning") {
+                        // Show the thinking toggle and stream the reasoning live.
+                        thinkingToggle.hidden = false;
+                        reasoningText += evt.delta || "";
+                        thinkingBody.textContent = reasoningText;
+                        box.scrollTop = box.scrollHeight;
+                    } else if (evt.type === "content") {
+                        replyText += evt.delta || "";
+                        replyEl.innerHTML = renderMarkdown(replyText);
+                        box.scrollTop = box.scrollHeight;
+                    } else if (evt.type === "done") {
+                        replyText = typeof evt.reply === "string" ? evt.reply : (replyText || "");
+                        actions = Array.isArray(evt.actions) ? evt.actions : [];
+                        plan = Array.isArray(evt.plan) ? evt.plan : [];
+                        reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
+                        done = true;
+                        break;
+                    } else if (evt.type === "error") {
+                        throw new Error(evt.message || "Assistant error");
+                    }
+                }
+                if (done) break;
+            }
+
+            // Finalize the reply element.
+            replyEl.innerHTML = renderMarkdown(replyText || "(proposed an action below)");
+            statusEl.remove();
+            // If reasoning was streamed, keep the toggle (already populated).
+            if (!reasoningText) thinkingToggle.remove();
+
             assistantHistory.push({ role: "user", content: text });
             assistantHistory.push({ role: "assistant", content: replyText });
-            // Defensive: older backends may not send an actions array.
-            const actions = Array.isArray(res.actions) ? res.actions : [];
-            const plan = Array.isArray(res.plan) ? res.plan : [];
-            console.log(`[Dashboard] Assistant replied (${replyText.length} chars, ${actions.length} proposed action(s), ${plan.length} plan step(s)).`);
+            console.log(`[Dashboard] Assistant replied (${replyText.length} chars, ${actions.length} proposed action(s), ${plan.length} plan step(s), ${reasoningText.length} reasoning chars).`);
+            // Include the thinking block in the transcript copy (user request).
+            if (reasoningText) {
+                transcriptLines.push(`   [Thinking]\n${reasoningText}`);
+            }
             transcriptLines.push(`Assistant: ${replyText}`);
             // Agent-mode plan: render as a single approvable checklist card.
             if (plan.length) {
@@ -2116,8 +2184,10 @@ async function init() {
             }
         } catch (err) {
             const msg = err?.message || String(err);
-            thinking.className = "msg msg-err";
-            thinking.textContent = `Assistant error: ${msg}`;
+            statusEl.remove();
+            thinkingToggle.remove();
+            replyEl.className = "msg msg-err";
+            replyEl.textContent = `Assistant error: ${msg}`;
             console.warn(`[Dashboard] Assistant failed: ${msg}`);
         }
         box.scrollTop = box.scrollHeight;

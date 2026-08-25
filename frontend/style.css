@@ -521,6 +521,12 @@ body.resizing .topbar { transition: none; }
 .msg-ai { align-self: flex-start; background: rgba(255, 255, 255, 0.07); border: 1px solid var(--border); }
 .msg-user { align-self: flex-end; background: var(--accent-dim); border: 1px solid rgba(52, 211, 153, 0.35); }
 .msg-err { align-self: flex-start; background: var(--danger-dim); border: 1px solid rgba(248, 113, 113, 0.4); color: var(--danger); }
+/* "API Request..." status line shown while the AI connection is being made */
+.assistant-status {
+    color: var(--text-1);
+    font-style: italic;
+    opacity: 0.85;
+}
 /* Collapsible "Show thinking" toggle for the AI's reasoning (initially hidden) */
 .assistant-thinking {
     align-self: flex-start;

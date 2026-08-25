@@ -477,11 +477,14 @@ status/costs, ComfyUI readiness, GPU catalog, workflows, outputs count, the
 tracking memory, and the last 50 log lines. The same secret-free snapshot is
 available for diagnostics at `GET /api/debug/state`.
 
-**Reasoning display (added 2026-08-25):** when the OpenRouter model returns a
-reasoning/thinking field (`message.reasoning` or `message.reasoning_content`),
-the backend passes it through as `reasoning` in the chat response and the
-frontend shows it in a collapsible "Show thinking" toggle (initially hidden),
-like other AI web pages. If the model returns no reasoning, no toggle appears.
+**Streaming chat + live reasoning (added 2026-08-25):** the assistant chat is
+now STREAMED via Server-Sent Events (`POST /api/assistant/chat/stream`). The
+frontend first shows "API Request..." while the connection is established,
+then streams the model's live reasoning into a collapsible "Thinking" toggle
+in real time (OpenRouter reasoning models stream it in `delta.reasoning` /
+`delta.reasoning_content`), and finally streams the reply text. The thinking
+block is included in the transcript copy. The non-streaming
+`POST /api/assistant/chat` endpoint still exists for compatibility.
 
 ### Live pod setup progress (added 2026-08-25)
 

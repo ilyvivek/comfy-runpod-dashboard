@@ -21,14 +21,15 @@ saves outputs locally. Core guarantee: $0.00 idle cost. Full rules in
     deps) and a global keydown handler in [`frontend/app.js`](frontend/app.js)
     for Ctrl+C/V/X/A/Z/Y with `execCommand` fallback. The transcript copy
     button now uses the bridge.
-  - **AI reasoning display (replaced the status tracker).** The earlier
-    in-flight status tracker + `GET /api/assistant/status` was REMOVED at the
-    user's request. Instead, the backend now captures the model's
-    reasoning/thinking field (`message.reasoning` / `reasoning_content`) from
-    the OpenRouter response and returns it as `reasoning`; the frontend shows
-    it in a collapsible "Show thinking" toggle (initially hidden), like other
-    AI web pages. Backend still catches `httpx` timeouts/network errors and
-    returns a friendly 502 instead of a silent hang.
+  - **Streaming chat + live reasoning (replaced the status tracker).** The
+    earlier in-flight status tracker + `GET /api/assistant/status` was REMOVED
+    at the user's request. The assistant chat is now STREAMED via SSE
+    (`POST /api/assistant/chat/stream`): the frontend shows "API Request..."
+    while connecting, then streams the model's live reasoning into a
+    collapsible "Thinking" toggle in real time, then streams the reply. The
+    thinking block is included in the transcript copy. Backend still catches
+    `httpx` timeouts/network errors and returns a friendly error instead of a
+    silent hang.
   - **Feedback-matching bug fixed.** `record_feedback` now matches by basename
     so feedback attaches to the generation record (it was landing in the
     standalone array with empty model/workflow, so `average_ratings` never saw

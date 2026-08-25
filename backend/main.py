@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -505,6 +505,30 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     return result
+
+
+@app.post("/api/assistant/chat/stream")
+async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
+    """Stream one assistant turn as Server-Sent Events.
+
+    Emits `data: <json>` lines with types: status, reasoning, content, done,
+    error. The frontend shows "API Request..." while connecting, then streams
+    the model's live reasoning and reply in real time.
+    """
+    from backend.assistant import chat_stream
+
+    if not req.message.strip():
+        raise HTTPException(status_code=400, detail="Message is empty.")
+
+    async def event_source():
+        async for evt in chat_stream(req.message.strip(), req.history, req.ui_state):
+            yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_source(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/assistant/models")
