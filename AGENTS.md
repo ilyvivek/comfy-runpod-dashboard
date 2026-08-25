@@ -137,7 +137,13 @@ Whenever you complete a task, you MUST automatically look back through the conve
 
 - Inline `python -c "..."` tests break when the code contains backticks, quotes, or shell metacharacters (this failed twice). Write a temporary test file in `scripts/`, run it, verify, then delete it in the same task.
 
-## 17. Known project facts (avoid re-diagnosing solved problems)
+## 17. Context-window management — automatic handoff
+
+- The AI cannot see an exact token meter or API request latencies, but it CAN detect the symptoms of a filling context window: a very long conversation with many large tool results, its own responses becoming slower or truncated, and repeated re-reads of the same files. When these symptoms appear, the AI must PROACTIVELY suggest starting a new chat — do not wait for the user to notice slowness.
+- The suggestion must always include a written handoff file (e.g., `HANDOFF.md`) containing: project summary, verified facts, exact pending modifications with file locations, and open watch items — everything the next chat needs, EXCLUDING anything already covered by this rules file (the next chat loads it automatically).
+- The suggestion must end with an exact, copy-paste transfer sentence for the user, of the form: "Read HANDOFF.md and AGENTS.md in the project root, then continue with the pending modifications in HANDOFF.md section 3." — adapted to the current handoff file and pending work. The sentence must never include information the rules file already covers (e.g., pushing to GitHub).
+
+## 18. Known project facts (avoid re-diagnosing solved problems)
 
 - Backend default port: `8777` (from `APP_PORT` in `.env`); desktop app opens at `http://127.0.0.1:8777/`.
 - Python venv is at `venv/` (Python 3.14); always invoke via `.\venv\Scripts\python.exe`.
