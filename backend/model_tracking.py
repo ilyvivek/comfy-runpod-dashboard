@@ -40,6 +40,8 @@ FEEDBACK_CRITERIA: list[dict[str, str]] = [
     {"key": "body_proportions", "label": "Body proportions", "description": "Overall anatomy and proportions, not just the chest."},
     {"key": "creativity", "label": "Creativity / uniqueness", "description": "How original, interesting, and unique the image is."},
     {"key": "prompt_adherence", "label": "Prompt adherence", "description": "How well the image matched what you asked for."},
+    {"key": "framing", "label": "Framing", "description": "How the subject is framed and composed within the shot."},
+    {"key": "angles", "label": "Angles", "description": "The camera angles and perspectives used."},
 ]
 
 

@@ -112,8 +112,8 @@ Available action types:
                                                     breast_shape, posing, mood,
                                                     facial_beauty, skin_texture,
                                                     body_proportions, creativity,
-                                                    prompt_adherence. Fill in the ones the
-                                                    user mentioned.
+                                                    prompt_adherence, framing, angles.
+                                                    Fill in the ones the user mentioned.
 - {"type": "collect_feedback", "output": "filename.png"}
                                                     — ask the user for structured feedback
                                                     on a just-generated image. The app opens

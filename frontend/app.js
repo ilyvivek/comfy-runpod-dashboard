@@ -1359,6 +1359,23 @@ async function init() {
         return true;  // don't hard-fail; generation will surface any error
     }
 
+    /* Wait for the user to pick a model combination after a browse_models
+       step. Polls the model rows until at least one model is queued (the
+       "Add this combination" / "Launch pod" buttons call addModelRow). This
+       prevents the plan from launching a pod with a placeholder model. */
+    async function waitForModelSelection(timeoutSec) {
+        const deadline = Date.now() + timeoutSec * 1000;
+        while (Date.now() < deadline) {
+            if (collectModels().length > 0) {
+                log(`[Dashboard] Model selection detected: ${collectModels().length} model(s) queued.`, "ok");
+                return true;
+            }
+            await sleep(2000);
+        }
+        log(`[Dashboard] No model selected within ${timeoutSec}s.`, "err");
+        return false;
+    }
+
     /* Wait for a generation to finish and return the newest output file.
        The backend broadcasts a "generation_done" event over the websocket;
        we also poll /api/outputs as a fallback so the plan executor reliably
@@ -1457,11 +1474,28 @@ async function init() {
                     // queuing models, WAIT for the model probe to confirm
                     // checkpoints exist. This fixes the "generated before
                     // models installed" bug (observed 2026-08-25).
-                    if (action.type === "launch_pod") {
-                        markStatus("ok", "⏳ Waiting for the pod to boot and models to install...");
-                        const ready = await waitForPodReady(900);
-                        if (!ready) throw new Error("The pod did not become ready in time.");
-                        markStatus("ok", "✓ Pod is ready — continuing the plan.");
+                    if (action.type === "browse_models") {
+                        // CRITICAL: after browsing, PAUSE and wait for the user
+                        // to pick a combination (which queues a model). Without
+                        // this, the next step (launch_pod) fires immediately
+                        // with a placeholder "<from step 1 pick>" model and
+                        // wastes money (seen live 2026-08-25).
+                        markStatus("ok", "⏳ Waiting for you to pick a combination above...");
+                        const picked = await waitForModelSelection(600);
+                        if (!picked) throw new Error("No model was selected. Pick a combination to continue the plan.");
+                        markStatus("ok", "✓ Model selected — continuing the plan.");
+                    } else if (action.type === "launch_pod") {
+                        // If the user already launched via "Launch pod with
+                        // this combination", skip the duplicate launch.
+                        const st = await api("/api/pod/status");
+                        if (st && (st.status === "running" || st.status === "creating" || st.status === "starting")) {
+                            markStatus("ok", "✓ Pod is already running — continuing the plan.");
+                        } else {
+                            markStatus("ok", "⏳ Waiting for the pod to boot and models to install...");
+                            const ready = await waitForPodReady(900);
+                            if (!ready) throw new Error("The pod did not become ready in time.");
+                            markStatus("ok", "✓ Pod is ready — continuing the plan.");
+                        }
                     } else if (action.type === "add_model") {
                         // If a pod is already running, wait for the new model
                         // to appear before generating.

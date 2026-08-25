@@ -414,10 +414,10 @@ choices. Endpoints: `GET /api/tracking`, `GET /api/tracking/summary`,
 
 **Feedback criteria (the user rates each image on these, 1–10):** realism,
 cinematic effect, breast shape & size, posing, overall mood, facial beauty,
-skin & texture, body proportions, creativity/uniqueness, prompt adherence.
-The `collect_feedback` action opens the rating form; the user's ratings are
-stored per-image and averaged in the summary so the AI knows what to keep and
-what to change.
+skin & texture, body proportions, creativity/uniqueness, prompt adherence,
+framing, angles. The `collect_feedback` action opens the rating form; the
+user's ratings are stored per-image and averaged in the summary so the AI
+knows what to keep and what to change.
 
 ### Workflow adjustment (added 2026-08-25)
 
