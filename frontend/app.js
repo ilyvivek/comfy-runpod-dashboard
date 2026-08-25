@@ -144,6 +144,20 @@ function updatePodUi(status) {
     // Hide the boot-stage checklist once the session is over (nothing to show).
     if (status.status === "offline") $("boot-stages").hidden = true;
 
+    // SYNC THE GPU DROPDOWN TO THE ACTUAL RUNNING GPU (user report 2026-08-25):
+    // the backend's ladder can start a CHEAPER GPU than the one the plan
+    // proposed (V100 $0.19 suggested → RTX 3070 $0.13 actually started). The
+    // dropdown must reflect reality, not the proposal. Locked while a pod is
+    // active so the selection can't drift from the running pod.
+    if (["running", "creating", "starting"].includes(status.status) && status.gpu_label) {
+        const sel = $("gpu-select");
+        const opt = [...sel.options].find((o) => (o.textContent || "").includes(status.gpu_label));
+        if (opt) sel.value = opt.value;
+        sel.disabled = true;
+    } else {
+        $("gpu-select").disabled = false;
+    }
+
     $("cost-rate").textContent = `$${(status.cost_per_hr || 0).toFixed(2)}/hr`;
     const session = $("cost-session");
     session.textContent = `$${(status.estimated_cost || 0).toFixed(4)}`;
@@ -382,6 +396,16 @@ function addModelRow(type = "checkpoints", url = "", filename = "") {
         opt.value = t; opt.textContent = t;
         if (t === type) opt.selected = true;
         typeSel.appendChild(opt);
+    }
+    // Prevent duplicate model rows (fix 2026-08-25): the live log showed the
+    // same filename queued twice (1945 MB then 8585 MB) because the model list
+    // had duplicate entries — the pod then re-downloaded and wasted time.
+    const dupeCheck = [...$("model-rows").children].some((r) =>
+        (r.dataset.filename || r.children[1].value.trim()) === (filename || url)
+    );
+    if (dupeCheck) {
+        log(`Skipped duplicate model row: ${filename || url}`, "warn");
+        return;
     }
     const urlInput = document.createElement("input");
     urlInput.className = "input";

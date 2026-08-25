@@ -141,6 +141,7 @@ class RunPodManager:
         self._boot_stall_warned = False  # warned the user about a stall already
         self._boot_last_sig = None       # last broadcast progress signature
         self._boot_progress_seen = False # got at least one status response
+        self._boot_active_since: Optional[float] = None  # first time a download showed active
 
     # ------------------------------------------------------------------ GraphQL
 
@@ -274,6 +275,7 @@ class RunPodManager:
 
         # Resolve Civitai download URLs to their final R2 URLs before embedding
         resolved_models = []
+        seen_filenames: set[str] = set()
         for m in models:
             mtype = m.get("type", "checkpoints")
             url = m.get("url", "")
@@ -281,6 +283,16 @@ class RunPodManager:
             if not url:
                 logger.warning("[PodManager] Skipping model entry with empty URL: type=%s filename=%s", mtype, filename)
                 continue
+            # DEDUPLICATE by (type, filename) — the live log (2026-08-25) showed
+            # the SAME filename downloaded twice at different sizes (1945 MB then
+            # 8585 MB) because the model list had duplicate rows (e.g. the user
+            # added the same model in two different browse cards). The second
+            # download then overwrote the first and wasted bandwidth/time.
+            key = (mtype, filename)
+            if key in seen_filenames:
+                logger.warning("[PodManager] Skipping DUPLICATE model %s (%s) — already queued once.", filename, mtype)
+                continue
+            seen_filenames.add(key)
             # Track whether this came from Civitai so the auth header survives
             # even after the URL is pre-resolved to a Cloudflare R2 address
             # (which no longer contains "civitai.com").
@@ -613,6 +625,7 @@ class RunPodManager:
         self._boot_stall_warned = False
         self._boot_last_sig = None
         self._boot_progress_seen = False
+        self._boot_active_since = None
 
         # Start background poller + idle watchdog.
         self._poll_task = asyncio.create_task(self._poll_loop())
@@ -809,11 +822,24 @@ class RunPodManager:
         if downloaded > self._boot_last_bytes + 0.5:
             self._boot_last_bytes = downloaded
             self._boot_last_growth = now
+        # WARM-UP GRACE (fix 2026-08-25, seen live): a fresh download spends
+        # its first ~30-90s in DNS/connect/TLS/first-bytes before any file
+        # grows. The watcher reported "0/0 MB" + stalled=True despite the
+        # download completing seconds later at 9.5 MB/s. Only consider a stall
+        # if the download has been ACTIVE for >90s with no growth. Track the
+        # first time we saw an active file.
+        active_since = self._boot_active_since or now
+        if active and self._boot_active_since is None:
+            self._boot_active_since = now
+            active_since = now
+        elif not active:
+            self._boot_active_since = None
+        active_running_for = now - active_since
         stalled_since = now - self._boot_last_growth
         hb = progress.get("heartbeat")
         heartbeat_stale = isinstance(hb, (int, float)) and (now - hb > 180)
-        stalled = bool(active) and (stalled_since > 60 or heartbeat_stale)
-        terminating = bool(active) and stalled_since > 300
+        stalled = bool(active) and active_running_for > 90 and (stalled_since > 60 or heartbeat_stale)
+        terminating = bool(active) and active_running_for > 90 and stalled_since > 300
 
         event = {
             "stage": progress.get("stage") or "",
