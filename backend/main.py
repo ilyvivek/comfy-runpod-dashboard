@@ -320,6 +320,18 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     if _generation_task and not _generation_task.done():
         raise HTTPException(status_code=409, detail="A generation is already in progress. Wait for it to finish.")
 
+    # READINESS GUARD (fix 2026-08-25, seen live): the plan executor can reach
+    # generate before a freshly-launched pod's ComfyUI is accepting requests —
+    # the log showed an HTTP 404 on /prompt (proxy up, API not). Wait here for
+    # ComfyUI to confirm it is accepting before we even build the workflow.
+    if not runpod_manager.state.comfy_ready:
+        logger.warning("[Server] Generate requested but ComfyUI is not ready yet (status=%s) — waiting before submitting (seen live: 404 on /prompt).", runpod_manager.state.status)
+        from backend.runpod_manager import runpod_manager as rpm
+        ready = await rpm.wait_until_comfy_ready(timeout=900.0)
+        if not ready:
+            raise HTTPException(status_code=409, detail="ComfyUI did not become ready in time — generation cancelled.")
+        logger.info("[Server] ComfyUI became ready — proceeding with generation.")
+
     workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
 
     _active_client = ComfyClient(runpod_manager.state.proxy_base_url)

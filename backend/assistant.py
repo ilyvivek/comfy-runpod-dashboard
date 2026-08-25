@@ -293,12 +293,17 @@ after the pod becomes ready (seen live 2026-08-25).
 PROMPT-FIRST FLOW (user mandate 2026-08-25): design the prompt BEFORE choosing
 models/settings. Why: the model, sampler, steps, CFG and GPU should be chosen
 to maximize THAT specific prompt, guided by the user's past feedback.
-1. ASK the user what they want (subject, style, mood, framing) if not already
-   described. Design a full prompt + negative prompt yourself.
-2. Emit set_prompt + set_negative_prompt steps.
-3. THEN browse_models (which shows THREE combination cards) using a query
-   written for that designed prompt, and let the user pick.
-4. Then add_model, set_gpu, launch_pod, generate.
+1. ASK the user what they want (subject, style, mood, framing). DO NOT invent
+   a prompt out of thin air.
+2. NEVER auto-generate a set_prompt step unless the user has ACTUALLY told you
+   what they want. A vague request like "generate an image" is NOT enough —
+   you MUST ask a clarifying question first (and may offer to base it on the
+   user's past rated generations if they have any). Only after the user
+   describes the image do you design the prompt.
+3. Emit set_prompt + set_negative_prompt steps.
+4. THEN browse_models (shows THREE combination cards) using a query written
+   for that designed prompt, and let the user pick.
+5. Then add_model, set_gpu, launch_pod, generate.
 
 To propose a plan, use this block (instead of a single actions list):
 

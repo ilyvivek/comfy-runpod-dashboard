@@ -1640,9 +1640,24 @@ async function init() {
            generating more images with new prompts without re-checking launch
            requirements. */
         function directPrereqs(action) {
+            if (action.type === "browse_models") {
+                // GATE (user mandate 2026-08-25): browsing needs the user's
+                // actual request so the search query can be analyzed against
+                // their past feedback. A vague "generate an image" is not a
+                // browse request — there is nothing to base the search on.
+                const req = (state.lastUserRequest || "").trim();
+                return req ? [] : ["No user request to browse from — ask what they want first (or use it to guide the search)."];
+            }
             if (action.type === "launch_pod") {
+                // GATE (user mandate 2026-08-25): the GPU must be chosen from
+                // which MODELS are selected (cheapest that can run them). So
+                // the launch needs BOTH a GPU selected AND at least one model
+                // to size the GPU requirement against.
+                const issues = [];
                 const gpuSel = $("gpu-select");
-                return gpuSel.value ? [] : ["No GPU is selected — the launch needs a GPU (set_gpu step or dropdown)."];
+                if (!gpuSel.value) issues.push("No GPU is selected — the launch needs a GPU (set_gpu step or dropdown).");
+                if (collectModels().length === 0) issues.push("No model is queued — the GPU is chosen for the models, so pick a model first (browse_models → add_model).");
+                return issues;
             }
             if (action.type === "generate") {
                 const issues = [];
@@ -1811,6 +1826,10 @@ async function init() {
         const text = input.value.trim();
         if (!text) return;
         input.value = "";
+        // Remember the latest user request — the browse_models prereq gate
+        // checks that there IS a real user request to base the search on
+        // (user mandate 2026-08-25).
+        state.lastUserRequest = text;
         autoGrowInput();  // shrink back to the single-line height after sending
         transcriptLines.push(`You: ${text}`);
 
