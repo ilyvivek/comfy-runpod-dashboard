@@ -258,6 +258,40 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
     return result
 
 
+class ModelVerifyRequest(BaseModel):
+    url: str
+
+
+@app.post("/api/models/verify")
+async def verify_model_url(req: ModelVerifyRequest) -> dict[str, Any]:
+    """Check that a model download URL actually exists before it can waste a pod.
+
+    HEAD first (cheap); some servers reject HEAD, so fall back to a GET.
+    401/403 counts as 'exists but needs your API key' (typical for Civitai).
+    """
+    import httpx
+
+    logger.info("[Server] Verifying model URL: %s", req.url)
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+        try:
+            resp = await client.head(req.url)
+            if resp.status_code in (405, 501, 400):
+                resp = await client.get(req.url)
+            status = resp.status_code
+        except Exception as exc:
+            logger.warning("[Server] URL verification network failure for %s: %s", req.url, exc)
+            return {"ok": False, "status": 0, "note": f"Could not reach the host: {exc}"}
+
+    if status == 200:
+        logger.info("[Server] URL verified OK (HTTP 200): %s", req.url)
+        return {"ok": True, "status": status, "note": "Verified: the file exists and is downloadable."}
+    if status in (401, 403):
+        logger.info("[Server] URL exists but requires an API key (HTTP %d): %s", status, req.url)
+        return {"ok": True, "status": status, "note": "The file exists but needs your API key (normal for Civitai). Make sure the matching key is in .env."}
+    logger.warning("[Server] URL verification FAILED with HTTP %d: %s", status, req.url)
+    return {"ok": False, "status": status, "note": f"The URL returned HTTP {status} — the file probably does not exist at this address."}
+
+
 class KnowledgeEditRequest(BaseModel):
     find: str
     replace: str

@@ -413,7 +413,11 @@ async function init() {
             opt.value = wf; opt.textContent = wf.replace(/\.json$/, "");
             sel.appendChild(opt);
         }
-        log(`Loaded ${workflows.length} workflow(s).`);
+        // Default to the SDXL workflow when available (matches the default
+        // RealVisXL checkpoint and the quality-first standard).
+        const sdxl = workflows.find((w) => w.toLowerCase().includes("sdxl"));
+        if (sdxl) $("workflow-select").value = sdxl;
+        log(`Loaded ${workflows.length} workflow(s)${sdxl ? `; default set to ${sdxl}` : ""}.`);
     } catch (err) {
         log(`Could not load workflows: ${err.message}`, "err");
     }
@@ -436,6 +440,27 @@ async function init() {
     // ---- AI assistant panel (right-edge notch, full height) ----
     const panel = $("assistant-panel");
     const assistantHistory = [];
+    const transcriptLines = [];  // full transcript incl. proposals, for the Copy button
+
+    /* One-line human-readable summary of a proposed action (for transcripts). */
+    function describeAction(action) {
+        switch (action.type) {
+            case "set_prompt": return `set prompt to "${action.value}"`;
+            case "set_negative_prompt": return `set negative prompt to "${action.value}"`;
+            case "set_seed": return `set seed to ${action.value}`;
+            case "set_steps": return `set steps to ${action.value}`;
+            case "set_cfg": return `set CFG to ${action.value}`;
+            case "set_lora_trigger": return `set LoRA trigger to "${action.value}"`;
+            case "set_workflow": return `switch workflow to ${action.value}`;
+            case "add_model": return `add ${action.model_type} model from ${action.url}`;
+            case "clear_models": return "clear the model list";
+            case "launch_pod": return "launch the pod (starts billing)";
+            case "terminate_pod": return "terminate the pod";
+            case "generate": return "start a generation";
+            case "edit_knowledge": return `edit reference file: replace "${String(action.find).slice(0, 60)}..." with "${String(action.replace).slice(0, 60)}..."`;
+            default: return JSON.stringify(action);
+        }
+    }
     function setPanelOpen(open) {
         panel.classList.toggle("open", open);
         document.body.classList.toggle("panel-open", open);
@@ -468,8 +493,7 @@ async function init() {
 
     // ---- Copy transcript button ----
     $("assistant-copy").addEventListener("click", async () => {
-        const lines = assistantHistory.map((h) => (h.role === "user" ? `You: ${h.content}` : `Assistant: ${h.content}`));
-        const transcript = `Comfy RunPod Dashboard — AI assistant transcript (${new Date().toLocaleString()})\n\n${lines.join("\n\n")}\n`;
+        const transcript = `Comfy RunPod Dashboard — AI assistant transcript (${new Date().toLocaleString()})\n\n${transcriptLines.join("\n\n")}\n`;
         try {
             await navigator.clipboard.writeText(transcript);
             toast("Chat transcript copied to the clipboard.", "success");
@@ -494,6 +518,8 @@ async function init() {
     /* Build one red/green diff pair. The RED side is read-only (it reports what
        already exists); the GREEN side is editable — Approve applies it.
        `edits` collects getter functions so Approve applies the EDITED values. */
+    const DIFF_MAX_HEIGHT = 360;  // ~20 lines; beyond this the box scrolls
+
     function addEditableDiff(card, edits, key, currentLabel, currentValue, newLabel, newValue, multiline = true) {
         const labelDel = document.createElement("div");
         labelDel.className = "diff-edit-label del";
@@ -513,6 +539,15 @@ async function init() {
         card.appendChild(labelAdd);
         card.appendChild(addArea);
         edits[key] = () => addArea.value;
+        // Auto-fit BOTH boxes to their content (max ~20 lines, then scroll).
+        requestAnimationFrame(() => {
+            for (const el of [delBox, addArea]) {
+                el.style.height = "auto";
+                const h = Math.min(el.scrollHeight + 2, DIFF_MAX_HEIGHT);
+                el.style.height = `${h}px`;
+                el.style.overflowY = el.scrollHeight > DIFF_MAX_HEIGHT ? "auto" : "hidden";
+            }
+        });
     }
 
     /* Render one proposed action as an approval card. EVERY value is shown as
@@ -545,8 +580,17 @@ async function init() {
 
         if (fieldMap[action.type]) {
             const [label, inputId] = fieldMap[action.type];
+            // No-change proposals are pointless — skip them entirely.
+            if (String(action.value) === String($(inputId).value)) {
+                log(`Skipping no-change proposal: ${action.type} (value already "${action.value}").`);
+                return null;
+            }
             addEditableDiff(card, edits, "value", label, $(inputId).value, label, action.value, false);
         } else if (action.type === "set_workflow") {
+            if (String(action.value) === String($("workflow-select").value)) {
+                log(`Skipping no-change proposal: set_workflow (already "${action.value}").`);
+                return null;
+            }
             addEditableDiff(card, edits, "value", "Workflow", $("workflow-select").value, "Workflow", action.value, false);
         } else if (action.type === "add_model") {
             // Type dropdown + editable URL.
@@ -677,6 +721,7 @@ async function init() {
         if (!text) return;
         input.value = "";
         autoGrowInput();  // shrink back to the single-line height after sending
+        transcriptLines.push(`You: ${text}`);
 
         const box = $("assistant-messages");
         const userMsg = document.createElement("div");
@@ -725,8 +770,30 @@ async function init() {
             // Defensive: older backends may not send an actions array.
             const actions = Array.isArray(res.actions) ? res.actions : [];
             console.log(`[Dashboard] Assistant replied (${replyText.length} chars, ${actions.length} proposed action(s)).`);
+            transcriptLines.push(`Assistant: ${replyText}`);
             for (const action of actions) {
-                box.appendChild(renderActionCard(action));
+                const card = renderActionCard(action);
+                if (!card) continue;  // no-change proposal — skipped
+                box.appendChild(card);
+                transcriptLines.push(`   [Proposed: ${describeAction(action)}]`);
+                // Model URLs are verified automatically so a dead link can
+                // never waste a pod launch.
+                if (action.type === "add_model" && action.url) {
+                    const badge = document.createElement("div");
+                    badge.className = "action-note";
+                    badge.textContent = "Verifying download URL...";
+                    card.appendChild(badge);
+                    api("/api/models/verify", { method: "POST", body: JSON.stringify({ url: action.url }) })
+                        .then((v) => {
+                            badge.textContent = `${v.ok ? "✓" : "⚠"} ${v.note}`;
+                            badge.style.color = v.ok ? "var(--accent)" : "var(--warn)";
+                            log(`Model URL verification: ${action.url} — ${v.note}`);
+                        })
+                        .catch((err) => {
+                            badge.textContent = `⚠ Verification failed: ${err.message}`;
+                            log(`Model URL verification FAILED: ${err.message}`, "err");
+                        });
+                }
             }
         } catch (err) {
             const msg = err?.message || String(err);
