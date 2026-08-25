@@ -1,9 +1,0 @@
-2026-08-25 14:38:54,399 [DesktopApp] INFO: [DesktopApp] ===== Dashboard starting — log file: C:\Users\epicv\Documents\comfy-runpod-dashboard\dashboard.log =====
-2026-08-25 14:38:55,169 [Server] INFO: [Server] Resolved resource folder 'frontend' -> C:\Users\epicv\Documents\comfy-runpod-dashboard\frontend (exists=True).
-2026-08-25 14:38:55,171 [Server] INFO: [Server] Resolved resource folder 'workflows' -> C:\Users\epicv\Documents\comfy-runpod-dashboard\workflows (exists=True).
-2026-08-25 14:38:55,247 [DesktopApp] INFO: [DesktopApp] Launching Comfy RunPod Dashboard...
-2026-08-25 14:38:55,248 [DesktopApp] INFO: [DesktopApp] Starting backend server on http://127.0.0.1:8777/
-2026-08-25 14:38:55,255 [DesktopApp] INFO: [DesktopApp] Backend is up. Opening the native window (maximized)...
-2026-08-25 14:38:55,323 [Server] INFO: [Server] Shutdown event: firing pod termination failsafe...
-2026-08-25 14:38:55,323 [PodManager] INFO: [PodManager] Terminate requested (server shutdown) but no pod exists — nothing to do, cost is $0.00.
-2026-08-25 14:40:31,343 [DesktopApp] WARNING: [DesktopApp] Exit failsafe could not reach the server ([WinError 10061] No connection could be made because the target machine actively refused it) — if a pod was running, verify at runpod.io/console.
