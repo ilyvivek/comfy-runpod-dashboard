@@ -111,3 +111,73 @@ Add new items here whenever you have an idea but want to implement it later.
   - Progress tracking per item
 - **Priority**: Low
 - **Added**: 2026-08-25
+
+---
+
+## 11. Model/Asset Tracking File (user request 2026-08-25)
+- **Idea**: Keep a separate file (e.g. `model_tracking.json`) storing every model/LoRA/workflow tested, with user feedback and quality ratings.
+- **Purpose**: The AI learns over time which models/settings produce the best images for THIS user.
+- **Example entries**:
+  - Model X → tested → user rated "excellent" → store it
+  - Model Y → tested → user rated "terrible" → store it
+  - Settings used, workflow used, prompt, seed, output file, user rating
+- **Future enhancement**: Add a **weighting/temperature/exploration setting** that controls how much the AI deviates from the stored "known-good" models vs. exploring new ones.
+  - Low exploration = stick to proven models
+  - High exploration = try new/unproven models
+- **Priority**: Medium (design first)
+- **Added**: 2026-08-25
+
+---
+
+## 12. AI Agent: Select 3 Model Combinations (user request 2026-08-25)
+- **Idea**: Instead of dumping a huge list of models for the user to pick from, the agent should select **3 curated combinations** (checkpoint + LoRA + settings) it believes will produce the best images.
+- **Why**: The user doesn't know the model ecosystem well and can't choose from dozens of results.
+- **Requirements**:
+  - Agent browses APIs, then proposes 3 distinct "recipes" (model + LoRA + sampler + steps + CFG)
+  - Each recipe shown as a pickable card
+  - User picks one (or none), then the agent proceeds
+- **Priority**: Medium
+- **Added**: 2026-08-25
+
+---
+
+## 13. AI Agent: Stateful Waiting (CRITICAL — observed bug 2026-08-25)
+- **Issue**: The agent plan executed `launch_pod` then `generate` immediately, but the model download (6.6 GB) hadn't finished. Generation failed with "Pod lists 0 checkpoints."
+- **Fix**: The agent must be a **stateful watcher** that:
+  - After `launch_pod`, WAITS for the pod to be RUNNING and ComfyUI ready
+  - After models are queued, WAITS for the model probe to confirm checkpoints exist
+  - Only then proceeds to `generate`
+- **Requirements**:
+  - Agent can poll `/api/pod/status` and `/api/debug/state` between steps
+  - Plan steps can have a "wait for condition" phase
+  - Timeout + error handling if a step never completes
+- **Priority**: High (core agent reliability)
+- **Added**: 2026-08-25
+
+---
+
+## 14. Default Model Handling (question 2026-08-25)
+- **Idea**: Decide whether to keep or remove the pre-configured default model (RealVisXL V4.0).
+- **Options**:
+  - (a) Remove the default entirely — the agent always browses and picks a model
+  - (b) Keep it as a fallback only when the user doesn't want to choose
+  - (c) Let the agent override it with its chosen combination
+- **Open question**: If the agent selects a combination, the default should be overridden. Should the default autofill be removed?
+- **Priority**: Medium (needs user decision)
+- **Added**: 2026-08-25
+
+---
+
+## 15. AI as Master Database Manager / Learning System (long-term vision 2026-08-25)
+- **Idea**: The AI becomes a master database manager that:
+  - Runs generations and tracks the exact settings used
+  - Collects user feedback (liked/disliked images and videos)
+  - Determines how to change settings/workflow to optimize output
+  - Learns the user's preferences over time to produce the best images/videos
+- **Requirements**:
+  - Persistent tracking of every generation (settings, model, workflow, output, rating)
+  - User feedback UI (thumbs up/down on gallery images)
+  - Optimization loop: the AI proposes setting changes based on historical feedback
+  - Workflow optimization over time
+- **Priority**: Low (long-term, needs the tracking library from item 11 first)
+- **Added**: 2026-08-25

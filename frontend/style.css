@@ -323,6 +323,18 @@ textarea.input { resize: vertical; min-height: 38px; }
     background: rgba(0, 0, 0, 0.3);
 }
 .gallery img:hover, .gallery video:hover { transform: scale(1.03); border-color: var(--border-bright); }
+.gallery-item { position: relative; }
+.gallery-feedback {
+    position: absolute;
+    bottom: 6px;
+    right: 6px;
+    display: flex;
+    gap: 4px;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+.gallery-item:hover .gallery-feedback { opacity: 1; }
+.gallery-feedback .btn { padding: 2px 8px; font-size: 12px; background: rgba(0,0,0,0.6); }
 #gallery-empty { display: none; }
 #gallery-empty.visible { display: block; }
 

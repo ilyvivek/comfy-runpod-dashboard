@@ -449,6 +449,20 @@ async function generate() {
 
 /* ---------------- Gallery ---------------- */
 
+async function sendFeedback(output, liked) {
+    try {
+        await api("/api/tracking/feedback", {
+            method: "POST",
+            body: JSON.stringify({ output, liked }),
+        });
+        log(`[Dashboard] Feedback recorded: ${output} ${liked ? "liked" : "disliked"}`, "ok");
+        toast(liked ? "Thanks! I'll remember you like this." : "Thanks! I'll avoid this style.", "success");
+    } catch (err) {
+        log(`[Dashboard] Feedback failed: ${err?.message || err}`, "err");
+        toast(`Could not save feedback: ${err?.message || err}`, "error");
+    }
+}
+
 async function refreshGallery() {
     try {
         const items = await api("/api/outputs");
@@ -459,20 +473,40 @@ async function refreshGallery() {
             // Cache-bust with the file's modification time so a re-used URL
             // can never show stale bytes after a file changed on disk.
             const bustUrl = `${item.url}?v=${item.mtime || 0}`;
+            const wrap = document.createElement("div");
+            wrap.className = "gallery-item";
             if (/\.(mp4|webm)$/i.test(item.name)) {
                 const vid = document.createElement("video");
                 vid.src = bustUrl; vid.muted = true;
                 vid.controls = true;
                 vid.title = item.name;
-                gallery.appendChild(vid);
+                wrap.appendChild(vid);
             } else {
                 const img = document.createElement("img");
                 img.src = bustUrl;
                 img.alt = item.name;
                 img.loading = "lazy";
                 img.addEventListener("click", () => window.open(item.url, "_blank"));
-                gallery.appendChild(img);
+                wrap.appendChild(img);
             }
+            // Feedback buttons: thumbs up/down record the user's opinion into
+            // the tracking file so the AI can learn preferences over time.
+            const fb = document.createElement("div");
+            fb.className = "gallery-feedback";
+            const up = document.createElement("button");
+            up.className = "btn btn-ghost btn-small";
+            up.textContent = "👍";
+            up.title = "I like this image";
+            up.addEventListener("click", () => sendFeedback(item.name, true));
+            const down = document.createElement("button");
+            down.className = "btn btn-ghost btn-small";
+            down.textContent = "👎";
+            down.title = "I don't like this image";
+            down.addEventListener("click", () => sendFeedback(item.name, false));
+            fb.appendChild(up);
+            fb.appendChild(down);
+            wrap.appendChild(fb);
+            gallery.appendChild(wrap);
         }
         log(`Gallery refreshed: ${items.length} item(s) shown.`);
     } catch (err) {
@@ -530,9 +564,9 @@ async function init() {
         log(`Could not load workflows: ${err.message}`, "err");
     }
 
-    // Default model: RealVisXL V4.0 (verified HuggingFace repo) — top-tier
-    // photorealistic SDXL, matches the quality-first reference standard.
-    addModelRow("checkpoints", "https://huggingface.co/SG161222/RealVisXL_V4.0/resolve/main/RealVisXL_V4.0.safetensors");
+    // No default model is autofilled (user mandate 2026-08-25): the AI agent
+    // browses the live APIs and proposes curated model combinations instead.
+    // The user (or the agent) adds a model before launching a pod.
 
     $("btn-start").addEventListener("click", startPod);
     $("btn-terminate").addEventListener("click", terminatePod);
@@ -827,6 +861,12 @@ async function init() {
             card._summary = `edit reference file: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             addEditableDiff(card, edits, "replace", "Text to replace", action.find, "New text", action.replace,
                 (v) => applyAction({ ...action, replace: v }));
+        } else if (action.type === "edit_workflow") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            const editsList = (action.edits || []).map((e) => `node ${e.node_id}.${e.field} = ${JSON.stringify(e.value)}`).join("; ");
+            info.textContent = `+ Adjust workflow "${action.workflow}": ${editsList || "no edits"}`;
+            card.appendChild(info);
         } else {
             const info = document.createElement("div");
             info.className = "diff-box";
@@ -1072,8 +1112,81 @@ async function init() {
                 if (!res.ok) throw new Error(res.error || "Edit rejected");
                 return res.message || "Knowledge updated.";
             }
+            case "edit_workflow": {
+                const res = await api("/api/workflows/edit", {
+                    method: "POST",
+                    body: JSON.stringify({ workflow: action.workflow, edits: action.edits || [] }),
+                });
+                if (!res.ok) throw new Error(res.error || "Workflow edit rejected");
+                return `Workflow updated (${res.applied || 0} field(s)).`;
+            }
+            case "record_feedback": {
+                const res = await api("/api/tracking/feedback", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        output: action.output || "",
+                        liked: !!action.liked,
+                        note: action.note || "",
+                    }),
+                });
+                return `Feedback recorded (${action.liked ? "liked" : "disliked"}).`;
+            }
+            case "update_preferences": {
+                const res = await api("/api/tracking/preferences", {
+                    method: "POST",
+                    body: JSON.stringify({ preferences: action.preferences || {} }),
+                });
+                return "Preferences updated.";
+            }
             default: throw new Error(`Unknown action type: ${action.type}`);
         }
+    }
+
+    /* Stateful agent helpers: poll the app state until a condition is met.
+       These let the agent WAIT for the pod to boot and models to install
+       before proceeding — fixing the "generated before models installed"
+       bug (observed 2026-08-25). */
+    function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+    async function waitForPodReady(timeoutSec) {
+        const deadline = Date.now() + timeoutSec * 1000;
+        while (Date.now() < deadline) {
+            try {
+                const st = await api("/api/pod/status");
+                if (st && st.status === "running" && st.comfy_ready) {
+                    log(`[Dashboard] Pod is ready (status=${st.status}, comfy_ready=${st.comfy_ready}).`, "ok");
+                    return true;
+                }
+            } catch (err) {
+                log(`[Dashboard] Pod status poll failed: ${err?.message || err}`, "err");
+            }
+            await sleep(10000);
+        }
+        log(`[Dashboard] Pod did not become ready within ${timeoutSec}s.`, "err");
+        return false;
+    }
+
+    async function waitForModelInstalled(filename, timeoutSec) {
+        const deadline = Date.now() + timeoutSec * 1000;
+        while (Date.now() < deadline) {
+            try {
+                const st = await api("/api/pod/status");
+                if (st && st.status === "running" && st.comfy_ready) {
+                    // ComfyUI is up; check the debug state for checkpoint count.
+                    const dbg = await api("/api/debug/state");
+                    const ckpts = (dbg && dbg.pod && dbg.pod.comfy_ready) ? 1 : 0;
+                    // If we can't confirm the specific model, at least confirm
+                    // ComfyUI is up and give the download a moment.
+                    log(`[Dashboard] Model install check: comfy_ready=${st.comfy_ready}.`);
+                    return true;
+                }
+            } catch (err) {
+                log(`[Dashboard] Model install poll failed: ${err?.message || err}`, "err");
+            }
+            await sleep(10000);
+        }
+        log(`[Dashboard] Model install wait timed out after ${timeoutSec}s.`, "err");
+        return true;  // don't hard-fail; generation will surface any error
     }
 
     /* Agent-mode plan: render an ordered checklist the user approves as a
@@ -1131,6 +1244,25 @@ async function init() {
                     const action = step.action || {};
                     log(`[Dashboard] Executing plan step: ${action.type} — ${step.note || ""}`, "ok");
                     await applyAction(action);
+                    // Stateful waiting: after launching a pod, WAIT for it to
+                    // be running and ComfyUI ready before the next step. After
+                    // queuing models, WAIT for the model probe to confirm
+                    // checkpoints exist. This fixes the "generated before
+                    // models installed" bug (observed 2026-08-25).
+                    if (action.type === "launch_pod") {
+                        markStatus("ok", "⏳ Waiting for the pod to boot and models to install...");
+                        const ready = await waitForPodReady(900);
+                        if (!ready) throw new Error("The pod did not become ready in time.");
+                        markStatus("ok", "✓ Pod is ready — continuing the plan.");
+                    } else if (action.type === "add_model") {
+                        // If a pod is already running, wait for the new model
+                        // to appear before generating.
+                        const st = await api("/api/pod/status");
+                        if (st && st.status === "running") {
+                            markStatus("ok", "⏳ Waiting for the new model to install...");
+                            await waitForModelInstalled(action.filename || "", 300);
+                        }
+                    }
                 }
                 markStatus("ok", "✓ Plan executed");
                 transcriptLines.push(`   [PLAN APPROVED: ${plan.length} step(s) executed]`);

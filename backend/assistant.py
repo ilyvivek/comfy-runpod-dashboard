@@ -95,6 +95,22 @@ Available action types:
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
 - {"type": "generate"}                              — same as the Generate button
 - {"type": "edit_knowledge", "find": "exact existing text", "replace": "new text", "reason": "why"}
+- {"type": "edit_workflow", "workflow": "sdxl_text2img.json", "edits": [{"node_id": "4", "field": "steps", "value": 30}]}
+                                                    — adjust a workflow's settings (sampler,
+                                                    resolution, steps, CFG, etc.) based on
+                                                    user feedback. Each edit targets a node's
+                                                    input field. Use this to optimize the
+                                                    workflow over time.
+- {"type": "record_feedback", "output": "filename.png", "liked": true, "note": "optional note"}
+                                                    — record the user's feedback on a
+                                                    generated image into the tracking file
+                                                    (the AI's learning memory). Use this when
+                                                    the user says they like/dislike an image.
+- {"type": "update_preferences", "preferences": {"key": "value"}}
+                                                    — merge learned preferences into the
+                                                    tracking file (e.g. "prefers cinematic
+                                                    lighting", "likes Pony-style skin").
+                                                    Use this to remember what the user likes.
 
 Rules for edit_knowledge: "find" must be copied VERBATIM — character-for-
 character — from the reference manual below (which IS the knowledge file).
@@ -160,6 +176,23 @@ PLAN RULES:
   block.
 - If a step fails during execution, the app stops and reports; you can then
   propose a revised plan.
+- The app is STATEFUL: after a launch_pod step it automatically WAITS for the
+  pod to boot and models to install before the next step. Do NOT add a
+  separate "wait" step — the app handles it. Just order the steps correctly
+  (browse → add_model → launch_pod → generate).
+
+## 3-combination model selection (user mandate 2026-08-25)
+
+When the user wants a model (or you need one for a plan), do NOT dump a huge
+list. Instead:
+1. Browse the live APIs (browse_models) to gather candidates.
+2. Propose exactly THREE distinct curated "recipes" — each a combination of
+   checkpoint + LoRA + sampler + steps + CFG that you believe will produce
+   the best images for the user's qualitative requirements.
+3. Present them as three pickable cards (use three add_model actions, or a
+   plan with three clearly-labeled options) and let the user pick one.
+4. Use the tracking memory (what the user liked/disliked before) to bias your
+   three choices toward proven-good models, while still offering variety.
 
 Reply style rules:
 - ALWAYS write a short plain-text explanation BEFORE the ```app-actions block.
@@ -395,6 +428,15 @@ def build_debug_state(ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("[Assistant] Could not read recent generation metadata: %s", exc)
 
+    # Tracking summary — the AI's learned memory of what was tested and how
+    # the user rated it. Lets the assistant guide future model/prompt choices.
+    tracking: dict[str, Any] = {}
+    try:
+        from backend.model_tracking import get_summary
+        tracking = get_summary()
+    except Exception as exc:
+        logger.warning("[Assistant] Could not read tracking summary: %s", exc)
+
     return {
         "pod": pod,
         "comfy_ready": bool(pod.get("comfy_ready")),
@@ -408,6 +450,7 @@ def build_debug_state(ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
         "hf_token_configured": bool(HF_TOKEN),
         "civitai_token_configured": bool(CIVITAI_API_KEY),
         "ui_state": ui_state or {},
+        "tracking": tracking,
     }
 
 
@@ -485,6 +528,29 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
             )
     else:
         lines.append("- Recent generations: no readable PNG metadata yet.")
+
+    # Tracking summary — the AI's learned memory of what was tested and how
+    # the user rated it. This guides model/prompt/workflow recommendations.
+    tracking = snap.get("tracking") or {}
+    if tracking:
+        lines.append(
+            f"- Tracking memory: {tracking.get('generation_count', 0)} generation(s) recorded, "
+            f"{tracking.get('liked_count', 0)} liked, {tracking.get('disliked_count', 0)} disliked."
+        )
+        prefs = tracking.get("preferences") or {}
+        if prefs:
+            lines.append(f"- Learned preferences: {prefs}")
+        recent_tracked = tracking.get("recent_generations") or []
+        if recent_tracked:
+            lines.append("- Recently tracked generations (with user feedback):")
+            for g in recent_tracked[-5:]:
+                fb = g.get("feedback")
+                fb_txt = "not rated" if fb is None else ("liked" if fb.get("liked") else "disliked")
+                lines.append(
+                    f"    {g.get('output') or '?'}: model={g.get('checkpoint') or '?'} "
+                    f"workflow={g.get('workflow') or '?'} steps={g.get('steps')} cfg={g.get('cfg')} "
+                    f"sampler={g.get('sampler') or '?'} — {fb_txt}"
+                )
 
     recent = snap["recent_logs"]
     if recent:

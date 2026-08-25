@@ -238,6 +238,47 @@ async def list_workflows() -> list[str]:
     return files
 
 
+class WorkflowEditRequest(BaseModel):
+    workflow: str
+    # A list of {node_id, field, value} edits to apply to the workflow JSON.
+    edits: list[dict[str, Any]] = []
+
+
+@app.post("/api/workflows/edit")
+async def edit_workflow(req: WorkflowEditRequest) -> dict[str, Any]:
+    """Apply user-approved edits to a workflow JSON file (AI workflow adjustment).
+
+    Each edit is {"node_id": "4", "field": "steps", "value": 30} — the value
+    is written into workflow[node_id].inputs[field]. This lets the AI adjust
+    sampler, resolution, steps, CFG, etc. based on user feedback.
+    """
+    path = WORKFLOWS_DIR / req.workflow
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"Workflow '{req.workflow}' not found.")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        raise HTTPException(status_code=500, detail=f"Could not read workflow: {exc}")
+
+    applied = 0
+    for edit in req.edits:
+        node_id = str(edit.get("node_id", ""))
+        field = edit.get("field", "")
+        value = edit.get("value")
+        node = data.get(node_id)
+        if not node or not field:
+            continue
+        node.setdefault("inputs", {})[field] = value
+        applied += 1
+
+    if applied:
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        logger.info("[Server] Workflow '%s' edited: %d field(s) updated.", req.workflow, applied)
+    else:
+        logger.warning("[Server] Workflow edit for '%s' matched 0 nodes — nothing changed.", req.workflow)
+    return {"ok": True, "applied": applied, "workflow": req.workflow}
+
+
 @app.post("/api/generate")
 async def generate(req: GenerateRequest) -> dict[str, Any]:
     """Submit a workflow to the pod's ComfyUI and stream progress over /api/ws/progress."""
@@ -355,6 +396,25 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             saved = await _active_client.download_outputs(prompt_id)
             await broadcast({"type": "generation_done", "data": {"prompt_id": prompt_id, "files": [str(p) for p in saved]}})
             runpod_manager.touch_activity()
+            # Record this generation's settings + output to the tracking file
+            # so the AI can learn the user's preferences over time.
+            try:
+                from backend.model_tracking import record_generation
+                record_generation({
+                    "checkpoint": params.get("checkpoint") or "",
+                    "workflow": req.workflow,
+                    "prompt": params.get("prompt") or "",
+                    "negative_prompt": params.get("negative_prompt") or "",
+                    "seed": params.get("seed"),
+                    "steps": params.get("steps"),
+                    "cfg": params.get("cfg"),
+                    "sampler": params.get("sampler_name") or "",
+                    "scheduler": params.get("scheduler") or "",
+                    "loras": queued_loras,
+                    "output": str(saved[0]) if saved else "",
+                })
+            except Exception as exc:
+                logger.warning("[Server] Could not record generation to tracking: %s", exc)
         except Exception as exc:
             logger.error("[Server] Generation failed for prompt %s: %s", prompt_id, exc)
             await broadcast({"type": "generation_error", "data": {"prompt_id": prompt_id, "error": str(exc)}})
@@ -840,6 +900,96 @@ async def outputs_metadata(limit: int = 10) -> list[dict[str, Any]]:
     results = recent_generations(limit=min(max(limit, 1), 25))
     logger.info("[Server] Metadata requested for up to %d recent generation(s); returning %d.", limit, len(results))
     return results
+
+
+# ------------------------------------------------------------------ Model tracking (AI learning memory)
+
+class TrackingFeedbackRequest(BaseModel):
+    output: str
+    liked: bool
+    note: str = ""
+    model: str = ""
+    workflow: str = ""
+
+
+class TrackingRecordRequest(BaseModel):
+    checkpoint: str = ""
+    workflow: str = ""
+    prompt: str = ""
+    negative_prompt: str = ""
+    seed: Any = None
+    steps: Any = None
+    cfg: Any = None
+    sampler: str = ""
+    scheduler: str = ""
+    loras: list[str] = []
+    output: str = ""
+
+
+class TrackingPrefsRequest(BaseModel):
+    preferences: dict[str, Any]
+
+
+@app.get("/api/tracking")
+async def tracking_get() -> dict[str, Any]:
+    """Return the full tracking store (generations, feedback, preferences)."""
+    from backend.model_tracking import load_tracking
+
+    data = load_tracking()
+    logger.info("[Server] Tracking requested: %d generation(s), %d feedback item(s).",
+                len(data.get("generations", [])), len(data.get("feedback", [])))
+    return data
+
+
+@app.get("/api/tracking/summary")
+async def tracking_summary() -> dict[str, Any]:
+    """Compact tracking summary for the assistant's state snapshot."""
+    from backend.model_tracking import get_summary
+
+    return get_summary()
+
+
+@app.post("/api/tracking/record")
+async def tracking_record(req: TrackingRecordRequest) -> dict[str, Any]:
+    """Record one generation's settings + output (called after each generation)."""
+    from backend.model_tracking import record_generation
+
+    entry = {
+        "checkpoint": req.checkpoint,
+        "workflow": req.workflow,
+        "prompt": req.prompt,
+        "negative_prompt": req.negative_prompt,
+        "seed": req.seed,
+        "steps": req.steps,
+        "cfg": req.cfg,
+        "sampler": req.sampler,
+        "scheduler": req.scheduler,
+        "loras": req.loras,
+        "output": req.output,
+    }
+    return record_generation(entry)
+
+
+@app.post("/api/tracking/feedback")
+async def tracking_feedback(req: TrackingFeedbackRequest) -> dict[str, Any]:
+    """Record user feedback (liked/disliked + note) for a generated image."""
+    from backend.model_tracking import record_feedback
+
+    return record_feedback(
+        output=req.output,
+        liked=req.liked,
+        note=req.note,
+        model=req.model,
+        workflow=req.workflow,
+    )
+
+
+@app.post("/api/tracking/preferences")
+async def tracking_preferences(req: TrackingPrefsRequest) -> dict[str, Any]:
+    """Merge learned preferences into the tracking store (called by the AI)."""
+    from backend.model_tracking import update_preferences
+
+    return update_preferences(req.preferences)
 
 
 if __name__ == "__main__":

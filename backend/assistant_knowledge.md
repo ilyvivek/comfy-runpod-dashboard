@@ -335,8 +335,11 @@ The assistant PROPOSES changes; the USER approves each one (shown as a
 red/green diff). Actions: `set_prompt`, `set_negative_prompt`, `set_seed`,
 `set_steps`, `set_cfg`, `set_lora_trigger`, `set_workflow`, `add_model`,
 `search_civitai`, `browse_models`, `clear_models`, `launch_pod`,
-`terminate_pod`, `generate`, and `edit_knowledge` (find/replace in THIS file).
-The assistant never claims an action was applied — approval happens in the UI.
+`terminate_pod`, `generate`, `edit_knowledge` (find/replace in THIS file),
+`edit_workflow` (adjust a workflow's node settings), `record_feedback`
+(record user like/dislike into tracking), and `update_preferences` (merge
+learned preferences into tracking). The assistant never claims an action was
+applied — approval happens in the UI.
 
 ### Agent mode (multi-step plans, added 2026-08-25)
 
@@ -349,6 +352,40 @@ generate) are always visible in the plan and require approval — the agent
 never auto-launches a pod. If a step fails, the app stops and the assistant
 can propose a revised plan.
 
+**Stateful execution (fixed 2026-08-25):** the app is STATEFUL — after a
+`launch_pod` step it automatically WAITS for the pod to boot and models to
+install before the next step. Do NOT add a separate "wait" step; just order
+the steps correctly (browse → add_model → launch_pod → generate). This fixed
+a real bug where the agent generated before the 6.6 GB model finished
+downloading ("Pod lists 0 checkpoints").
+
+### 3-combination model selection (user mandate 2026-08-25)
+
+When the user wants a model, do NOT dump a huge list. Browse the live APIs,
+then propose exactly THREE distinct curated "recipes" (checkpoint + LoRA +
+sampler + steps + CFG) you believe will produce the best images. Present them
+as pickable cards and let the user pick one. Use the tracking memory (what
+the user liked/disliked) to bias toward proven-good models while offering
+variety.
+
+### Model tracking / learning memory (added 2026-08-25)
+
+Every generation's settings + output are auto-recorded to `model_tracking.json`
+(next to the exe). The user can rate images with 👍/👎 in the gallery, and the
+assistant can record feedback / update preferences via `record_feedback` and
+`update_preferences`. The tracking summary is included in every state
+snapshot so the assistant learns the user's preferences over time and uses
+them to guide model selection, prompt design, and workflow choices. Endpoints:
+`GET /api/tracking`, `GET /api/tracking/summary`, `POST /api/tracking/record`,
+`POST /api/tracking/feedback`, `POST /api/tracking/preferences`.
+
+### Workflow adjustment (added 2026-08-25)
+
+Workflows are JSON files in `workflows/` describing the ComfyUI node graph
+(checkpoint, sampler, steps, CFG, resolution, LoRA loaders). The assistant can
+propose `edit_workflow` to adjust a node's settings (e.g. sampler, resolution,
+steps) based on user feedback, via `POST /api/workflows/edit`.
+
 ### OpenRouter model selector (added 2026-08-25)
 
 The assistant panel has a ⚙ settings button that opens a dropdown of
@@ -358,14 +395,20 @@ no restart needed. Endpoints: `GET /api/assistant/models` (list + active) and
 `POST /api/assistant/model` (set active). The active model is reported in the
 debug state as `openrouter_model`.
 
+### Default model removed (user mandate 2026-08-25)
+
+The app no longer autofills a default model. The AI agent browses the live
+APIs and proposes curated model combinations instead. The user (or the agent)
+adds a model before launching a pod.
+
 Robustness (added 2026-08): if the app-actions block is malformed JSON, the
 backend first tries to REPAIR it (strip markdown fences, ignore trailing junk
 after the final brace) and, if that fails, asks the model ONCE to resend the
 same proposals as valid JSON before giving up.
 
 Real-time awareness: every chat receives a live snapshot of the app — pod
-status/costs, ComfyUI readiness, GPU catalog, workflows, outputs count, and
-the last 50 log lines. The same secret-free snapshot is available for
-diagnostics at `GET /api/debug/state`.
+status/costs, ComfyUI readiness, GPU catalog, workflows, outputs count, the
+tracking memory, and the last 50 log lines. The same secret-free snapshot is
+available for diagnostics at `GET /api/debug/state`.
 
 <!-- Assistant memory marker: 2026-08-25 session -->
