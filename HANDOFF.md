@@ -1,8 +1,9 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Updated 2026-08-25 (sixth revision) after implementing live boot progress +
-calibration memory. Next chat: read `AGENTS.md` (auto-loaded) plus this file,
-then continue from Section 3.
+Written 2026-08-25 (sixth handoff) at user request ("new chat"). Next chat:
+read `AGENTS.md` (auto-loaded) plus this file, then VERIFY the pending tests
+in Section 3 FIRST — the user explicitly wants the new features tested before
+anything else is built.
 
 ## 1. Project summary
 
@@ -11,101 +12,123 @@ rents ephemeral RunPod GPU pods, runs ComfyUI on them, generates images, and
 saves outputs locally. Core guarantee: $0.00 idle cost. Full rules in
 `AGENTS.md` — do not duplicate them here.
 
-## 2. Current state (all verified working unless noted)
+## 2. Current state
 
-- Latest commit: `9ac342c` (pushed). Exe in `dist/` REBUILT from it.
-- **Structured image feedback (IMPLEMENTED 2026-08-25, needs user verify):**
-  - 12 rating criteria (1–10 sliders each) defined in
-    `backend/model_tracking.py::FEEDBACK_CRITERIA`: realism, cinematic,
-    breast_shape, posing, mood, facial_beauty, skin_texture,
-    body_proportions, creativity, prompt_adherence, framing, angles.
-    Shared via `GET /api/tracking/criteria`.
-  - `POST /api/tracking/feedback` accepts `ratings` dict; averages stored in
-    `get_summary().average_ratings` which the assistant snapshot includes.
-  - Modal (`frontend/index.html` `#feedback-overlay`) auto-opens after every
-    generation and from the gallery "★ Rate" button. Image pane is sized
-    EXACTLY to the image's aspect ratio by JS in `openFeedbackModal`
-    (onload handler); feedback panel has guaranteed width (340–460px).
-    `.feedback-overlay[hidden] { display:none }` MUST stay in style.css or
-    the modal shows on startup (bug seen live).
-  - New assistant action `collect_feedback` opens the form on demand.
-- **Agent plan hardening (IMPLEMENTED 2026-08-25):**
-  - Plans MUST include model selection before launch_pod (instructions +
-    knowledge file).
-  - Plan executor PAUSES after `browse_models` (`waitForModelSelection`)
-    until the user picks a combination; placeholder `add_model` steps
-    (URL like `<from step 1 pick>`) are SKIPPED.
-  - `launch_pod` step checks pod status BEFORE calling startPod and skips
-    duplicate launches.
-- **Double-pod bug FIXED (CRITICAL, 2026-08-25):** two concurrent
-  `startPod()` calls both passed the old guard because state was set after
-  an await. Now `create_pod` sets `_creating=True` and status="creating"
-  BEFORE any await; `terminate_pod` deletes EVERY id in `_all_pod_ids`.
-- **Browse combos:** `browse_models` renders THREE combination cards
-  (checkpoint + LoRA + settings) with "Add this combination" and "Launch pod
-  with this combination"; picking one removes the other cards and shows a
-  summary. Civitai gets a +1000 ranking priority over HuggingFace.
-- **Adaptive readiness timeout:** wait = max(900s, 360s + 150s × est-GB),
-  checkpoints est. 7 GB, loras 0.6 GB (in `main.py::pod_start`). Reason: a
-  6.6 GB checkpoint took >12 min to download on community cloud.
-- **AI log awareness:** instructions tell the agent to READ the "Recent app
-  activity log" section of its snapshot and react to failures from evidence.
-- Model-family names (Pony/Illustrious/Juggernaut/RealVis/AlbedoBase)
-  REMOVED from all AI-facing files (user mandate — AI must pull purely from
-  live APIs).
+- Latest commit: `52d86e6` (pushed). Exe in `dist/` REBUILT from it.
+- This session shipped a LOT (all pushed, most NOT yet user-verified):
+  - **Live boot progress**: pod bootstrap embeds `backend/pod_status_helper.py`
+    (bundled via --add-data), starts a status server on pod port **8189**
+    BEFORE anything else; per-file download progress (bytes/total/speed/ETA
+    measured from file growth via --file-allocation=none); backend polls
+    `https://{pod_id}-8189.proxy.runpod.net/progress.json` during readiness
+    wait and broadcasts `boot_progress` over the websocket; frontend fills the
+    main progress bar. Stall policy: >90 s active with zero growth → warn
+    banner + Terminate button; 5 min zero growth → AUTO-TERMINATE pod.
+    Warm-up grace added because a healthy download showed a false "stalled"
+    during its first ~60 s (DNS/connect phase).
+  - **Calibration memory**: `assistant_calibration.md` seeded NEXT TO THE EXE
+    (code-seeded, NOT bundled), injected into EVERY assistant system prompt as
+    BINDING guidance before the knowledge file. New action `edit_calibration`
+    (verbatim find/replace like edit_knowledge) applied via
+    `POST /api/assistant/calibration/apply`. Snapshot includes
+    `feedback_notes` (written notes + ratings) as evidence. AI-proposed only —
+    every rule change needs user approval (user's explicit choice).
+  - **Civitai auth fix (CRITICAL)**: pre-resolved Civitai URLs are PRESIGNED
+    Cloudflare R2 addresses — they must be downloaded with NO Authorization
+    header (our Bearer header broke S3 signature validation and silently
+    failed every Civitai download). Bearer header attached ONLY when the URL
+    is still civitai.com. Verified live: downloads then succeeded.
+  - **Post-launch model downloads (NEW, NEVER TESTED LIVE)**:
+    `POST /api/models/download` → RunPodManager.download_models_live() →
+    pod helper `/download?type=&name=&url=` runs aria2c in background on the
+    RUNNING pod. Frontend `triggerLiveDownload()` fires when a model is added
+    while a pod is active. This makes model selection NOT a launch prereq.
+    THE /download ROUTE HAS NEVER BEEN EXERCISED AGAINST A REAL POD — test it.
+  - **Retry-aware probes**: `ComfyClient.list_checkpoints()/list_loras()`
+    retry up to 60 s (10 s interval) because ComfyUI's /object_info folder
+    scan lags a just-finished download (live log: 4.2 GB file at "0
+    checkpoints" while complete on disk). Plus queued-filename fallback in
+    main.py generate(): if probe still returns 0 but a checkpoint was queued,
+    use ITS filename instead of the workflow default.
+  - **Prompt-first agent flow**: plan order = set_prompt →
+    set_negative_prompt → browse_models → add_model → set_gpu → launch_pod →
+    generate. HARD RULE: never invent a prompt without the user describing
+    what they want (a vague "generate an image" must trigger a clarifying
+    question; may offer to base it on past rated generations).
+  - **Prerequisite gates (per-step, direct prereq ONLY)**:
+    - browse_models → requires a real user request (state.lastUserRequest).
+    - launch_pod → requires GPU selected AND ≥1 model queued.
+    - generate → requires non-empty prompt box AND ≥1 model queued.
+    - everything else → no gate.
+    Implemented in frontend `directPrereqs()`; documented to the agent as
+    "PREREQUISITE GATES" in ACTION_INSTRUCTIONS.
+  - **GPU handling**: NO default GPU (placeholder "— Select a GPU —",
+    disabled); dropdown sorted cheapest-first (min of community/secure);
+    NEW `set_gpu` action (exact GPU id from snapshot, which lists ids in
+    parentheses); dropdown SYNCED to the ACTUAL running GPU and LOCKED while
+    a pod is active (backend ladder often starts a cheaper GPU than the AI
+    proposed — verified live: V100 $0.19 proposed → RTX 3070 $0.13 started).
+  - **Model dedupe**: frontend skips duplicate model rows (same filename);
+    bootstrap dedupes by (type, filename). Live log showed the same file
+    downloaded twice at different sizes due to duplicate rows.
+  - **Readiness guard**: `/api/generate` waits for comfy_ready (up to 15 min)
+    before submitting — fixes live HTTP 404 on /prompt when the plan reached
+    generate before ComfyUI accepted requests.
+  - **Auto-recovery**: on generation_error the assistant panel automatically
+    sends itself a diagnose-and-fix request (`window.__assistantError`).
+  - **pod_ready websocket event wakes the plan executor instantly** (was a
+    10 s poll gap).
 
-## 3. Pending work — the next chat continues from HERE
+## 3. Pending work — the next chat does THIS FIRST
 
-### A. Verify the newest batch (user has NOT confirmed these yet)
-- LIVE BOOT PROGRESS (implemented 2026-08-25): during pod setup the progress
-  bar shows stage, current file, MB done/total, speed, ETA. Stall >60 s shows
-  an amber warning banner with a Terminate button; 5 min zero growth
-  auto-terminates the pod. Verify on a real launch.
-- CALIBRATION MEMORY (implemented 2026-08-25): assistant_calibration.md is
-  seeded next to the exe, injected into every chat as binding rules. After
-  giving feedback/ratings, the AI should propose edit_calibration rules;
-  approving applies them via POST /api/assistant/calibration/apply.
-- Earlier unverified items: feedback modal sizing; no double pod on
-  combination launch; terminate kills ALL pods; auto-generate after ready;
-  adaptive timeout log line.
+### A. Verify the newest batch with a REAL pod run (user's explicit priority)
+Test checklist (from this session's fixes — confirm each against logs):
+1. GPU dropdown: placeholder selected on startup, cheapest-first order,
+   syncs to actual running GPU + locks during session.
+2. Duplicate models: adding the same model twice keeps one row
+   (log: "Skipped duplicate model row").
+3. Stall grace: big download shows NO false stall banner in first ~90 s;
+   a REAL stall (>90 s active, zero growth) still warns, and 5 min still
+   auto-terminates.
+4. Prompt-first: vague "generate an image" → AI asks what you want, does NOT
+   invent a prompt. After description → plan starts with set_prompt steps.
+5. Prereq gates: approve a plan without GPU → stops at launch listing the
+   missing items only; generate without prompt → blocked with prompt message.
+6. POST-LAUNCH DOWNLOADS (never tested!): launch pod with few/no models →
+   add a model while running → toast "Downloading … on the pod..." → check
+   log for "Queued live download on pod" and that the file lands in
+   /ComfyUI/models/<type>/ and ComfyUI sees it (generate works).
+7. Generate-after-download: fresh download → immediate generate succeeds
+   (probe retries + queued-filename fallback; log shows "using queued
+   filename").
+8. Auto-recovery: force a generation error → assistant panel auto-posts a
+   diagnosis + fix plan.
 
-### B. Resolution control (user asked; awaiting go-ahead)
-SDXL native 1024×1024, usable to ~2048×2048. OFFERED (not approved): a
-resolution control in the Generation panel and/or AI-set via edit_workflow.
-
-### C. Carried-over watch items
-- Free OpenRouter model still occasionally misbehaves/overloaded; discuss a
-  paid fallback model with the user (their OpenRouter key).
-- `dist/dashboard.log` rotation at the next confirmed-good milestone.
-- Custom workflows import + LoRA/checkpoint training ("vibe creating") =
-  future work (design needed; hours-long GPU sessions = real cost).
-- Video generation remains future work — user said NOT yet.
-- If boot progress never appears on a real pod (bar stays at 0% with no
-  speed), suspect port 8189 not exposed or the status server dying inside
-  the pod — check dashboard.log for "Boot-progress reporter is LIVE".
+### B. Carried-over watch items
+- Assistant model (paid deepseek/deepseek-v4-flash-0731) STILL emitted an
+  invalid-JSON plan once this session. If it recurs, revisit a paid fallback
+  or stronger JSON repair.
+- `dist/dashboard.log` rotation at next confirmed-good milestone.
+- Resolution control (SDXL up to ~2048) OFFERED, not approved.
+- Video generation: user said NOT yet. Custom workflow import / LoRA training:
+  future work.
 
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - RunPod deploy MUST use REST (`https://rest.runpod.io/v1/pods`); GraphQL
-  mutation is broken (bogus SUPPLY_CONSTRAINT). Details in AGENTS.md 18.
-- ComfyUI progress frames use `value`/`max`; NOT `step`/`max_step`.
-- ComfyUI embeds the full prompt graph inside every saved PNG ("prompt"
-  tEXt chunk) — parsed by `backend/image_metadata.py`.
-- Every fresh pod restarts ComfyUI output numbering at _00001_ — hence the
-  time-prefixed local filenames.
-- Workflow templates hardcode ckpt_name; `main.py` substitutes whatever the
-  pod actually lists before submitting.
-- Civitai API facts (verified live 2026-08-25) in AGENTS.md Section 18:
-  repeated `types` params, 503 retry, no nsfw query params (filter locally),
-  nsfwLevel bitmask, download links 307→R2, pre-resolve final URL before
-  embedding in bootstrap.
-- HuggingFace search needs `full=true`; split long queries into terms.
-- **Pod race lesson (2026-08-25):** ANY guard on pod creation must be set
-  BEFORE the first await — two async calls can both pass a check that is
-  only validated against state mutated later.
-- **RunPod exposes NO console logs via API** — boot progress inside the pod
-  is invisible; health-check polling is the only signal. Slow boots on
-  community cloud are normal (model download bandwidth varies wildly).
+  mutation broken (bogus SUPPLY_CONSTRAINT). Details in AGENTS.md 18.
+- Presigned Civitai/R2 URLs: NO Authorization header (see AGENTS.md 18).
+- Port 8189/http MUST stay in BOTH template ports AND pod deploy body.
+- aria2c needs `--file-allocation=none` (progress = file growth) and
+  `--summary-interval=2`; its console output is block-buffered when
+  redirected — never rely on parsing it for progress.
+- ComfyUI /object_info lags freshly-written files — probes must retry.
+- GPU ladder verified live walking DOWN on rejection ($0.19 → $0.13).
+- Every fresh pod restarts ComfyUI output numbering at _00001_.
+- HuggingFace search needs `full=true`.
+- Pod race lesson: any guard must be set BEFORE the first await.
+- RunPod exposes NO console logs via API — the port-8189 reporter is the only
+  window into pod setup.
 
 ## 5. Transfer sentence (for the user)
 
