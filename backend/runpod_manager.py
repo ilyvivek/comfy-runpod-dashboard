@@ -59,6 +59,7 @@ COMFYUI_PORT = 8188
 class PodState:
     """Everything the dashboard needs to know about the current pod session."""
     pod_id: Optional[str] = None
+    template_id: Optional[str] = None  # ephemeral template carrying this launch's bootstrap
     status: str = "offline"          # offline | creating | starting | running | terminating | error
     gpu_label: str = ""
     cost_per_hr: float = 0.0
@@ -277,63 +278,36 @@ class RunPodManager:
         logger.info("[PodManager] Bootstrap script generated (%d lines, %d downloads, %d nodes).", len(lines), len(models), len(custom_nodes))
         return script
 
-    async def _ensure_template(self) -> str:
-        """Return the id of our private pod template, creating it once if needed.
+    async def _create_ephemeral_template(self, bootstrap: str, container_disk_gb: int) -> str:
+        """Create a ONE-OFF template carrying THIS launch's bootstrap script.
 
-        The template only carries the docker image and port config; the
-        per-launch bootstrap script is passed at deploy time (dockerArgs).
-        Created via the REST API, whose published schema guarantees the
-        field names.
+        Verified live against RunPod's REST API (2026-08): the current
+        POST /v1/pods schema has NO dockerArgs field, so the per-launch
+        bootstrap script travels inside the template's dockerStartCmd —
+        which is an ARRAY (Docker exec form), e.g. ["bash", "-lc", script].
+        The template is deleted again when the pod terminates (see
+        terminate_pod), so nothing accumulates on the account.
         """
-        # Machine-to-machine call to RunPod's API — NOT a web page; nothing
-        # opens in a browser. Logged explicitly so the log can't be mistaken
-        # for browser navigation.
-        logger.info("[PodManager] Calling RunPod API (machine-to-machine): listing pod templates at %s/templates ...", REST_URL)
+        payload = {
+            "name": f"Comfy Ephemeral {int(time.time())}",
+            "imageName": BASE_IMAGE,
+            "ports": [f"{COMFYUI_PORT}/http"],
+            "containerDiskInGb": container_disk_gb,
+            "volumeInGb": 0,                 # NO network volume — ever.
+            "volumeMountPath": "/ComfyUI",
+            "env": {},
+            "dockerStartCmd": ["bash", "-lc", bootstrap],
+        }
+        logger.info("[PodManager] Calling RunPod API (machine-to-machine): creating ephemeral template at %s/templates (carries the %d-line bootstrap script) ...",
+                    REST_URL, bootstrap.count(chr(10)) + 1)
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(f"{REST_URL}/templates", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
-            resp.raise_for_status()
-            templates = resp.json()
-            logger.info("[PodManager] Template list received: %d template(s) on the account.", len(templates))
-            for tpl in templates:
-                if tpl.get("name") == TEMPLATE_NAME:
-                    # Field name verified live against RunPod's REST API
-                    # (2026-08): the list endpoint returns the id as "id"
-                    # ("templateId" does NOT exist in the response — probing
-                    # it returned None and crashed pod start silently).
-                    template_id = tpl.get("id") or tpl.get("templateId")
-                    if not template_id:
-                        logger.error(
-                            "[PodManager] Found template %r but it has NO usable id "
-                            "(expected 'id' or 'templateId' to be non-empty, found id=%r, "
-                            "templateId=%r, fields=%s) — cannot deploy a pod with this template.",
-                            TEMPLATE_NAME, tpl.get("id"), tpl.get("templateId"), sorted(tpl.keys()),
-                        )
-                        raise RuntimeError(
-                            f"Template '{TEMPLATE_NAME}' exists but has no id — delete it in the "
-                            "RunPod console so the app can recreate it."
-                        )
-                    logger.info("[PodManager] Reusing existing template %s (%s), image %s.", TEMPLATE_NAME, template_id, tpl.get("imageName"))
-                    return template_id
-
-            payload = {
-                "name": TEMPLATE_NAME,
-                "imageName": BASE_IMAGE,
-                "category": "NVIDIA",
-                "ports": [f"{COMFYUI_PORT}/http"],
-                "containerDiskInGb": 30,
-                "volumeInGb": 0,
-                "volumeMountPath": "/ComfyUI",
-                "env": {},
-                "isPublic": False,
-            }
-            logger.info("[PodManager] Calling RunPod API (machine-to-machine): creating private template '%s' with image '%s' ...", TEMPLATE_NAME, BASE_IMAGE)
             resp = await client.post(f"{REST_URL}/templates", json=payload, headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
             if resp.status_code not in (200, 201):
-                logger.error("[PodManager] Template creation FAILED: HTTP %d — %s", resp.status_code, _redact(resp.text[:500]))
+                logger.error("[PodManager] Ephemeral template creation FAILED: HTTP %d — %s", resp.status_code, _redact(resp.text[:500]))
                 resp.raise_for_status()
             # The create response returns the id as "id" (verified live).
-            template_id = resp.json().get("id") or resp.json().get("templateId")
-            logger.info("[PodManager] Private template created: %s (%s).", TEMPLATE_NAME, template_id)
+            template_id = resp.json().get("id")
+            logger.info("[PodManager] Ephemeral template created: %s (deleted automatically when the pod terminates).", template_id)
             return template_id
 
     # ------------------------------------------------------------------ Pod lifecycle
@@ -359,7 +333,7 @@ class RunPodManager:
             raise RuntimeError(f"A pod is already running ({self.state.pod_id}). Terminate it first.")
 
         bootstrap = self.generate_bootstrap_script(models, custom_nodes)
-        template_id = await self._ensure_template()
+        template_id = await self._create_ephemeral_template(bootstrap, container_disk_gb)
 
         # Build the ordered attempt list: the user's pick first, then the
         # cheapest alternatives that still meet the VRAM requirement.
@@ -369,23 +343,17 @@ class RunPodManager:
                 attempts.append(cand)
         logger.info("[PodManager] GPU attempt order: %s", [a["label"] for a in attempts])
 
-        mutation = """
-        mutation CreatePod($input: PodFindAndDeployOnDemandInput!) {
-          podFindAndDeployOnDemand(input: $input) {
-            id
-            desiredStatus
-            costPerHr
-          }
-        }
-        """
-        # Field names verified live against RunPod's API (2026-08): gpuTypeId
-        # (singular string), ports (single string), volumeInGb, minMemoryInGb.
-        # Tokens travel as pod env vars — NEVER inside the script or logs.
-        env_list = []
+        # Field names verified live against RunPod's REST API (2026-08):
+        # gpuTypeIds (ARRAY), ports (ARRAY), env (DICT). The old GraphQL
+        # mutation podFindAndDeployOnDemand rejects EVERY deploy with a bogus
+        # SUPPLY_CONSTRAINT (while the RunPod console deploys fine) — the REST
+        # route POST /v1/pods is the only working deploy path. Tokens travel
+        # as pod env vars — NEVER inside the script or logs.
+        env_map: dict[str, str] = {}
         if HF_TOKEN:
-            env_list.append({"key": "HF_TOKEN", "value": HF_TOKEN})
+            env_map["HF_TOKEN"] = HF_TOKEN
         if CIVITAI_API_KEY:
-            env_list.append({"key": "CIVITAI_API_KEY", "value": CIVITAI_API_KEY})
+            env_map["CIVITAI_API_KEY"] = CIVITAI_API_KEY
 
         # Build a flat, ordered option list: for every GPU (cheapest that
         # meets the VRAM requirement first) COMMUNITY cloud is tried before
@@ -396,35 +364,34 @@ class RunPodManager:
         total_attempts = len(options)
         last_error = "unknown error"
         for attempt_idx, (gpu, cloud_type) in enumerate(options, start=1):
-            variables = {
-                "input": {
-                    "cloudType": cloud_type,
-                    "gpuTypeId": gpu["id"],
-                    "templateId": template_id,
-                    "name": f"comfy-ephemeral-{int(time.time())}",
-                    "ports": f"{COMFYUI_PORT}/http",
-                    "containerDiskInGb": container_disk_gb,
-                    "volumeInGb": 0,             # NO network volume — ever.
-                    "minVcpuCount": 4,
-                    "minMemoryInGb": 16,
-                    "supportPublicIp": True,
-                    "dockerArgs": bootstrap,
-                    "env": env_list,
-                }
+            body = {
+                "name": f"comfy-ephemeral-{int(time.time())}",
+                "templateId": template_id,
+                "gpuTypeIds": [gpu["id"]],
+                "cloudType": cloud_type,
+                "containerDiskInGb": container_disk_gb,
+                "volumeInGb": 0,             # NO network volume — ever.
+                "ports": [f"{COMFYUI_PORT}/http"],
+                "env": env_map,
+                "supportPublicIp": True,
             }
             logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s ($%.2f/hr catalog), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
-                        attempt_idx, total_attempts, cloud_type, gpu["label"], gpu.get("cost_per_hr", 0), container_disk_gb, len(models), len(custom_nodes), len(env_list))
-            logger.info("[PodManager] Calling RunPod API (machine-to-machine): deploying pod via GraphQL at %s — this is an app-to-API call, not a web page.", GRAPHQL_URL)
+                        attempt_idx, total_attempts, cloud_type, gpu["label"], gpu.get("cost_per_hr", 0), container_disk_gb, len(models), len(custom_nodes), len(env_map))
+            logger.info("[PodManager] Calling RunPod API (machine-to-machine): deploying pod via REST at %s/pods — this is an app-to-API call, not a web page.", REST_URL)
             self.state = PodState(
                 status="creating",
                 gpu_label=gpu["label"],
                 cost_per_hr=gpu.get("cost_per_hr", 0),
                 created_at=time.time(),
                 last_activity=time.time(),
+                template_id=template_id,
             )
             try:
-                data = await self._graphql(mutation, variables)
-                pod = data["podFindAndDeployOnDemand"]
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    resp = await client.post(f"{REST_URL}/pods", json=body, headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+                pod = resp.json()
                 self.state.pod_id = pod["id"]
                 self.state.cost_per_hr = pod.get("costPerHr") or gpu.get("cost_per_hr", 0)
                 self.state.proxy_base_url = f"https://{pod['id']}-{COMFYUI_PORT}.proxy.runpod.net"
@@ -437,7 +404,7 @@ class RunPodManager:
                 last_error = str(exc)
                 self.state.status = "error"
                 self.state.error = _redact(last_error)
-                if "SUPPLY_CONSTRAINT" in last_error or "no longer any instances" in last_error:
+                if "no instances currently available" in last_error or "SUPPLY_CONSTRAINT" in last_error:
                     # Log RunPod's RAW rejection so "sold out" claims are always
                     # verifiable from the log alone (user request, 2026-08).
                     logger.warning("[PodManager] Attempt %d/%d rejected (%s cloud, %s). RunPod said: %s — trying the next option.",
@@ -452,22 +419,14 @@ class RunPodManager:
                 raise
 
         if last_error:
-            # Verified live (2026-08): when EVERY GPU tier in BOTH clouds is
-            # rejected with SUPPLY_CONSTRAINT — even with a minimal request and
-            # no template — the cause is account-level (most commonly an empty
-            # balance or missing payment method), not real GPU supply. RunPod's
-            # API exposes no balance field to confirm, so point the user at the
-            # billing page (read-only: the app never touches payments).
             friendly = (
-                f"RunPod rejected all {total_attempts} GPU/cloud option(s) "
-                "(SUPPLY_CONSTRAINT). When EVERY tier fails like this, it usually "
-                "means the ACCOUNT cannot deploy right now — most often an empty "
-                "balance or missing payment method. Check your balance at "
-                "runpod.io (Billing), then try again."
+                f"None of the {total_attempts} GPU/cloud option(s) had capacity "
+                "right now. This is normal at busy times — try again in a few "
+                "minutes, or pick a different GPU tier."
             )
             self.state.status = "error"
             self.state.error = friendly
-            logger.warning("[PodManager] All %d attempts exhausted by supply constraints — likely account-level block (check balance/billing on runpod.io). Raw last error: %s", total_attempts, _redact(last_error))
+            logger.warning("[PodManager] All %d attempts exhausted by availability. Raw last error: %s", total_attempts, _redact(last_error))
             raise RuntimeError(friendly)
 
         # Start background poller + idle watchdog.
@@ -476,30 +435,35 @@ class RunPodManager:
         return self.state
 
     async def _poll_loop(self, interval: float = 10.0) -> None:
-        """Poll pod status until it is RUNNING or gone. Logs only on change."""
-        query = """
-        query Pod($podId: String!) {
-          pod(input: {podId: $podId}) {
-            id
-            desiredStatus
-            uptimeSeconds
-          }
-        }
+        """Poll pod status via REST until RUNNING or gone. Logs only on change.
+
+        GET /v1/pods/{id} verified live (2026-08): returns desiredStatus and
+        lastStartedAt (there is NO uptimeSeconds field on this route).
         """
         last_status = ""
         while self.state.pod_id and self.state.status in ("creating", "starting", "running"):
             try:
-                data = await self._graphql(query, {"podId": self.state.pod_id})
-                pod = data.get("pod")
-                if pod is None:
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    resp = await client.get(f"{REST_URL}/pods/{self.state.pod_id}", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                if resp.status_code == 404:
                     logger.warning("[PodManager] Pod %s no longer exists on RunPod (expected after termination) — marking offline.", self.state.pod_id)
                     self.state.status = "offline"
                     break
+                resp.raise_for_status()
+                pod = resp.json()
                 desired = pod.get("desiredStatus", "")
                 if desired == "RUNNING":
                     if self.state.status != "running":
                         self.state.status = "running"
-                        self.state.running_since = time.time() - pod.get("uptimeSeconds", 0)
+                        started_at = pod.get("lastStartedAt")
+                        running_since = time.time()
+                        if isinstance(started_at, str) and started_at:
+                            # Format verified live: "YYYY-MM-DD HH:MM:SS.ffffff +0000 UTC".
+                            try:
+                                running_since = time.mktime(time.strptime(started_at[:19], "%Y-%m-%d %H:%M:%S")) - time.timezone
+                            except ValueError:
+                                pass
+                        self.state.running_since = running_since
                         logger.info("[PodManager] Pod %s is RUNNING. Billing is active at $%.4f/hr.", self.state.pod_id, self.state.cost_per_hr)
                 elif desired in ("EXITED", "FAILED"):
                     logger.error("[PodManager] Pod %s reports desiredStatus=%s (expected RUNNING) — marking error.", self.state.pod_id, desired)
@@ -552,24 +516,37 @@ class RunPodManager:
 
         logger.info("[PodManager] Terminating pod %s (reason: %s) to stop billing...", pod_id, reason)
         self.state.status = "terminating"
-        mutation = """
-        mutation Terminate($podId: String!) {
-          podTerminate(input: {podId: $podId})
-        }
-        """
+        # DELETE /v1/pods/{id} verified live (2026-08): HTTP 204 on success.
         try:
-            await self._graphql(mutation, {"podId": pod_id})
-            logger.info("[PodManager] Pod %s terminated successfully. Billing stopped — idle cost is now $0.00.", pod_id)
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.delete(f"{REST_URL}/pods/{pod_id}", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+            if resp.status_code not in (200, 202, 204):
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+            logger.info("[PodManager] Pod %s terminated successfully (HTTP %d). Billing stopped — idle cost is now $0.00.", pod_id, resp.status_code)
         except Exception as exc:
             logger.error("[PodManager] Terminate call FAILED for pod %s: %s — RETRY once.", pod_id, exc)
             try:
-                await self._graphql(mutation, {"podId": pod_id})
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    resp = await client.delete(f"{REST_URL}/pods/{pod_id}", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                if resp.status_code not in (200, 202, 204):
+                    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
                 logger.info("[PodManager] Retry succeeded: pod %s terminated. Billing stopped.", pod_id)
             except Exception as exc2:
                 self.state.status = "error"
                 self.state.error = f"Terminate failed: {exc2}"
                 logger.error("[PodManager] SECOND terminate attempt failed for pod %s: %s — MANUAL CHECK REQUIRED at runpod.io/console!", pod_id, exc2)
                 raise
+
+        # Delete this launch's ephemeral template so nothing accumulates.
+        template_id = self.state.template_id
+        if template_id:
+            try:
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    resp = await client.delete(f"{REST_URL}/templates/{template_id}", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                logger.info("[PodManager] Ephemeral template %s deleted (HTTP %d).", template_id, resp.status_code)
+            except Exception as exc:
+                # Non-fatal: a leftover template costs nothing, but log it.
+                logger.warning("[PodManager] Could not delete ephemeral template %s: %s (harmless — templates are free).", template_id, exc)
 
         # Cancel background tasks and reset state to a clean offline session.
         for task in (self._poll_task, self._watchdog_task):
