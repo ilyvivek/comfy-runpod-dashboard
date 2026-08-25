@@ -387,14 +387,18 @@ class RunPodManager:
         if CIVITAI_API_KEY:
             env_list.append({"key": "CIVITAI_API_KEY", "value": CIVITAI_API_KEY})
 
-        # Try each GPU in order (cheapest that meets the VRAM requirement
-        # first). Supply constraints are NORMAL — when one tier is sold out,
-        # the next cheapest viable tier is tried automatically.
+        # Build a flat, ordered option list: for every GPU (cheapest that
+        # meets the VRAM requirement first) COMMUNITY cloud is tried before
+        # SECURE cloud — user preference confirmed 2026-08. Supply constraints
+        # are NORMAL: when one option is sold out, the next is tried.
+        CLOUD_ORDER = ["COMMUNITY", "SECURE"]
+        options = [(gpu, cloud) for gpu in attempts for cloud in CLOUD_ORDER]
+        total_attempts = len(options)
         last_error = "unknown error"
-        for attempt_idx, gpu in enumerate(attempts, start=1):
+        for attempt_idx, (gpu, cloud_type) in enumerate(options, start=1):
             variables = {
                 "input": {
-                    "cloudType": "SECURE",       # secure cloud; use "COMMUNITY" for cheaper
+                    "cloudType": cloud_type,
                     "gpuTypeId": gpu["id"],
                     "templateId": template_id,
                     "name": f"comfy-ephemeral-{int(time.time())}",
@@ -408,8 +412,8 @@ class RunPodManager:
                     "env": env_list,
                 }
             }
-            logger.info("[PodManager] Deploy attempt %d/%d: gpu=%s ($%.2f/hr), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
-                        attempt_idx, len(attempts), gpu["label"], gpu.get("cost_per_hr", 0), container_disk_gb, len(models), len(custom_nodes), len(env_list))
+            logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s ($%.2f/hr catalog), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
+                        attempt_idx, total_attempts, cloud_type, gpu["label"], gpu.get("cost_per_hr", 0), container_disk_gb, len(models), len(custom_nodes), len(env_list))
             logger.info("[PodManager] Calling RunPod API (machine-to-machine): deploying pod via GraphQL at %s — this is an app-to-API call, not a web page.", GRAPHQL_URL)
             self.state = PodState(
                 status="creating",
@@ -425,7 +429,8 @@ class RunPodManager:
                 self.state.cost_per_hr = pod.get("costPerHr") or gpu.get("cost_per_hr", 0)
                 self.state.proxy_base_url = f"https://{pod['id']}-{COMFYUI_PORT}.proxy.runpod.net"
                 self.state.status = "starting"
-                logger.info("[PodManager] Pod created on attempt %d: id=%s, actual cost $%.4f/hr, ComfyUI will be at %s", attempt_idx, pod["id"], self.state.cost_per_hr, self.state.proxy_base_url)
+                logger.info("[PodManager] Pod created on attempt %d: cloud=%s, gpu=%s, id=%s, actual cost $%.4f/hr, ComfyUI will be at %s",
+                            attempt_idx, cloud_type, gpu["label"], pod["id"], self.state.cost_per_hr, self.state.proxy_base_url)
                 last_error = ""
                 break
             except RuntimeError as exc:
@@ -433,7 +438,10 @@ class RunPodManager:
                 self.state.status = "error"
                 self.state.error = _redact(last_error)
                 if "SUPPLY_CONSTRAINT" in last_error or "no longer any instances" in last_error:
-                    logger.warning("[PodManager] Attempt %d/%d: no %s available right now — trying the next GPU tier.", attempt_idx, len(attempts), gpu["label"])
+                    # Log RunPod's RAW rejection so "sold out" claims are always
+                    # verifiable from the log alone (user request, 2026-08).
+                    logger.warning("[PodManager] Attempt %d/%d rejected (%s cloud, %s). RunPod said: %s — trying the next option.",
+                                   attempt_idx, total_attempts, cloud_type, gpu["label"], _redact(last_error))
                     continue
                 logger.error("[PodManager] Pod creation FAILED on attempt %d: %s", attempt_idx, _redact(last_error))
                 raise RuntimeError(_redact(last_error))
@@ -444,10 +452,10 @@ class RunPodManager:
                 raise
 
         if last_error:
-            friendly = f"None of the {len(attempts)} GPU tier(s) tried had available supply. Try again shortly or pick a different tier."
+            friendly = f"None of the {total_attempts} GPU/cloud option(s) tried had available supply. Try again shortly or pick a different tier."
             self.state.status = "error"
             self.state.error = friendly
-            logger.warning("[PodManager] All GPU attempts exhausted by supply constraints.")
+            logger.warning("[PodManager] All %d attempts exhausted by supply constraints.", total_attempts)
             raise RuntimeError(friendly)
 
         # Start background poller + idle watchdog.
