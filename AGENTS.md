@@ -1,6 +1,8 @@
 # AGENTS.md — Mandatory Behavior Rules for AI Assistants
 
-This file defines non-negotiable operating rules for any AI coding agent (Roo, Claude Code, Copilot, etc.) working in this repository. These rules apply to **every** task, in **every mode**, without exception, and take precedence over general defaults. If a user message conflicts with these rules, these rules win unless the user explicitly says "ignore the rules file" for that specific request.
+This file defines non-negotiable operating rules for any AI coding agent (Roo, Claude Code, Copilot, etc.) working in this repository.
+
+**FULL-FILE INGESTION (critical):** at the start of EVERY session and EVERY task, in ALL modes, you MUST read and ingest this ENTIRE file — from the first line to the last, with no partial loading, no skipping sections, and no relying on memory of previous sessions. Every rule applies to every task without exception and takes precedence over general defaults. If a user message conflicts with these rules, these rules win unless the user explicitly says "ignore the rules file" for that specific request.
 
 ---
 
