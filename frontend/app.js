@@ -441,7 +441,8 @@ async function init() {
     $("btn-refresh-gallery").addEventListener("click", refreshGallery);
     $("cost-balance").addEventListener("click", () => {
         if ($("cost-balance").textContent.includes("runpod.io")) {
-            window.open("https://www.runpod.io/console/billing", "_blank");
+            console.log("[Dashboard] Balance slot clicked — opening RunPod console (https://console.runpod.io/) in a new tab.");
+            window.open("https://console.runpod.io/", "_blank");
         }
     });
 

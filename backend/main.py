@@ -29,6 +29,12 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
 )
+# Silence httpx/httpcore's raw "HTTP Request: POST https://rest.runpod.io/..."
+# lines (they mention "mozilla" and look like browser navigation — they are
+# not; they are machine-to-machine API calls). Our own code logs every RunPod
+# API call clearly with a "Calling RunPod API:" prefix instead.
+for _noisy in ("httpx", "httpcore"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 logger = logging.getLogger("Server")
 
 

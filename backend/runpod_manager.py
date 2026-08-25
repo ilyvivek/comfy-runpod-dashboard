@@ -102,9 +102,15 @@ class RunPodManager:
 
         Auth is the Bearer header ONLY. Adding the apiKey URL parameter as well
         makes user queries (myself) silently return null — verified live.
+
+        NOTE: this is a machine-to-machine call to RunPod's programming
+        interface (api.runpod.io), NOT a web page — nothing opens in a browser.
+        Logged at DEBUG so the 10-second status poll doesn't spam the log;
+        callers log their own clear "Calling RunPod API:" lines at INFO.
         """
         if not RUNPOD_API_KEY:
             raise RuntimeError("RUNPOD_API_KEY is not set. Copy .env.example to .env and add your key.")
+        logger.debug("[PodManager] Calling RunPod API (GraphQL, machine-to-machine): %s", GRAPHQL_URL)
         payload = {"query": query, "variables": variables or {}}
         resp = await self._client.post(
             GRAPHQL_URL,
@@ -279,6 +285,10 @@ class RunPodManager:
         Created via the REST API, whose published schema guarantees the
         field names.
         """
+        # Machine-to-machine call to RunPod's API — NOT a web page; nothing
+        # opens in a browser. Logged explicitly so the log can't be mistaken
+        # for browser navigation.
+        logger.info("[PodManager] Calling RunPod API (machine-to-machine): listing pod templates at %s/templates ...", REST_URL)
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.get(f"{REST_URL}/templates", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
             resp.raise_for_status()
@@ -298,6 +308,7 @@ class RunPodManager:
                 "env": {},
                 "isPublic": False,
             }
+            logger.info("[PodManager] Calling RunPod API (machine-to-machine): creating private template '%s' with image '%s' ...", TEMPLATE_NAME, BASE_IMAGE)
             resp = await client.post(f"{REST_URL}/templates", json=payload, headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
             if resp.status_code not in (200, 201):
                 logger.error("[PodManager] Template creation FAILED: HTTP %d — %s", resp.status_code, _redact(resp.text[:500]))
@@ -381,6 +392,7 @@ class RunPodManager:
             }
             logger.info("[PodManager] Deploy attempt %d/%d: gpu=%s ($%.2f/hr), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
                         attempt_idx, len(attempts), gpu["label"], gpu.get("cost_per_hr", 0), container_disk_gb, len(models), len(custom_nodes), len(env_list))
+            logger.info("[PodManager] Calling RunPod API (machine-to-machine): deploying pod via GraphQL at %s — this is an app-to-API call, not a web page.", GRAPHQL_URL)
             self.state = PodState(
                 status="creating",
                 gpu_label=gpu["label"],

@@ -34,6 +34,14 @@ logging.basicConfig(
     handlers=[logging.FileHandler(LOG_PATH, encoding="utf-8"), logging.StreamHandler()],
     force=True,  # override any handlers configured by imported modules
 )
+# The httpx/httpcore libraries print their own raw lines like
+# "HTTP Request: POST https://rest.runpod.io/v1/templates" with a "mozilla"
+# User-Agent mention. Those are NOT web pages opening in a browser — they are
+# the app talking to RunPod's programming interface. They confused the log
+# reader, so they are silenced here; our own code logs every API call clearly
+# with a "Calling RunPod API:" prefix instead (see backend/runpod_manager.py).
+for _noisy in ("httpx", "httpcore"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 logger = logging.getLogger("DesktopApp")
 logger.info("[DesktopApp] ===== Dashboard starting — log file: %s =====", LOG_PATH)
 

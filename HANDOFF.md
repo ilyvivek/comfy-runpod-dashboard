@@ -27,11 +27,14 @@ A native Windows desktop app (pywebview + FastAPI) that rents **ephemeral RunPod
 - **ComfyUI** on the pod: `POST /prompt`, WS `/ws?clientId=...`, `/history/{id}`, `/view`. Proxy URL: `https://{pod_id}-8188.proxy.runpod.net`.
 - **Secrets hygiene**: tokens travel as pod env vars (HF_TOKEN, CIVITAI_API_KEY) and are auto-redacted from logs (`_redact()` in runpod_manager). The old log containing an embedded HF token was cleared; user was advised to rotate that token.
 
-## 3. PENDING MODIFICATIONS (requested, not yet implemented)
+## 3. COMPLETED MODIFICATIONS (implemented 2026-08-25, pending user verification)
 
-1. **Balance link change**: in `frontend/app.js`, the `cost-balance` click handler opens `https://www.runpod.io/console/billing` — change it to **`https://console.runpod.io/`**. (Search for `console/billing`.)
-2. **Clarify the "rest.runpod.io" log confusion**: when launching a pod, the log shows `POST https://rest.runpod.io/v1/templates` — this is the app calling RunPod's **API** (expected, correct), NOT a web page; it's not meant to open in Chrome. The "mozilla" mention is httpx's default User-Agent string — harmless. Requested: make the log lines clearer so they can't be mistaken for browser navigation (e.g., prefix with "Calling RunPod API:"), and explain this to the user.
-3. After implementing, rebuild the exe (`scripts\build_exe.bat`), commit, and push (per AGENTS.md §1).
+1. **Balance link change**: `frontend/app.js` `cost-balance` click handler now opens **`https://console.runpod.io/`** (was `https://www.runpod.io/console/billing`). Also logs the click to the browser console.
+2. **"rest.runpod.io" log confusion fixed**: those raw lines came from the httpx library's own logging (the "mozilla" mention is its default User-Agent — harmless). Changes:
+   - `desktop_app.py` and `backend/main.py`: httpx/httpcore loggers set to WARNING so raw library lines no longer appear.
+   - `backend/runpod_manager.py`: every RunPod call now logs a clear `[PodManager] Calling RunPod API (machine-to-machine): ...` line at INFO; the 10-second status poll logs at DEBUG only so it doesn't spam.
+   - Explanation for the user: these are the app talking to RunPod's programming interface over the network — NOT web pages; nothing is meant to open in Chrome.
+3. Exe rebuilt via `scripts\build_exe.bat`; committed and pushed per AGENTS.md §1.
 
 ## 4. Key file map
 
