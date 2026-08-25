@@ -97,6 +97,25 @@ let users import ComfyUI API-format JSON into `workflows/` via the UI.
 - Custom workflow import via UI.
 - Persistent assistant panel width.
 
+### D. Structured image feedback (IMPLEMENTED 2026-08-25, pending user verify)
+- Replaced the gallery 👍/👎 buttons with a structured rating form: one slider
+  per criterion (realism, cinematic, breast shape & size, posing, overall
+  mood, facial beauty, skin & texture, body proportions, creativity, prompt
+  adherence) plus a free-text note. Ratings are stored per-image in
+  `model_tracking.json` and averaged in the tracking summary the AI reads.
+- The form auto-opens after each generation and from the gallery "★ Rate"
+  button. New `collect_feedback` assistant action opens it on demand.
+- Plan executor now: (1) BLOCKS generating with no model queued, (2) WAITS
+  for the generation to finish and detects the saved output, (3) auto-opens
+  the feedback form. Generation errors surface to the assistant panel so the
+  agent can propose a fix instead of silently stopping.
+- Agent instructions + knowledge file now REQUIRE model selection
+  (browse_models → add_model) before launch_pod in any image-generation plan.
+- New endpoint `GET /api/tracking/criteria`; `POST /api/tracking/feedback`
+  now accepts a `ratings` dict.
+- **Needs user verification** (see completion summary test steps) before
+  marking fully done.
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - RunPod deploy MUST use REST (`https://rest.runpod.io/v1/pods`); GraphQL

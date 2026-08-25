@@ -101,11 +101,27 @@ Available action types:
                                                     user feedback. Each edit targets a node's
                                                     input field. Use this to optimize the
                                                     workflow over time.
-- {"type": "record_feedback", "output": "filename.png", "liked": true, "note": "optional note"}
+- {"type": "record_feedback", "output": "filename.png", "liked": true, "note": "optional note", "ratings": {"realism": 8, "cinematic": 9}}
                                                     — record the user's feedback on a
                                                     generated image into the tracking file
                                                     (the AI's learning memory). Use this when
                                                     the user says they like/dislike an image.
+                                                    "ratings" is OPTIONAL: a dict of
+                                                    criterion-key -> 1..10 score. The
+                                                    criteria are: realism, cinematic,
+                                                    breast_shape, posing, mood,
+                                                    facial_beauty, skin_texture,
+                                                    body_proportions, creativity,
+                                                    prompt_adherence. Fill in the ones the
+                                                    user mentioned.
+- {"type": "collect_feedback", "output": "filename.png"}
+                                                    — ask the user for structured feedback
+                                                    on a just-generated image. The app opens
+                                                    a rating form (one slider per criterion
+                                                    plus a free-text box) and stores the
+                                                    result in the tracking file. Use this
+                                                    AFTER a generation completes so the AI
+                                                    learns what the user liked/disliked.
 - {"type": "update_preferences", "preferences": {"key": "value"}}
                                                     — merge learned preferences into the
                                                     tracking file (e.g. "prefers cinematic
@@ -180,6 +196,16 @@ PLAN RULES:
   pod to boot and models to install before the next step. Do NOT add a
   separate "wait" step — the app handles it. Just order the steps correctly
   (browse → add_model → launch_pod → generate).
+- MODEL SELECTION IS MANDATORY (user mandate 2026-08-25): ANY plan that
+  generates an image MUST include a model-selection step BEFORE launch_pod.
+  A pod launched with 0 models has no checkpoint and ComfyUI rejects every
+  generation ("ckpt_name ... not in []" — seen live). The correct order is:
+  browse_models (find candidates) → add_model (queue the picked model) →
+  launch_pod → generate. NEVER propose a plan that launches a pod or
+  generates with no model queued.
+- AFTER a generate step, the app WAITS for the generation to finish and
+  detects the saved output file. Then propose a collect_feedback step (or
+  ask the user for feedback) so the AI learns what they liked/disliked.
 
 ## 3-combination model selection (user mandate 2026-08-25)
 
@@ -540,16 +566,26 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         prefs = tracking.get("preferences") or {}
         if prefs:
             lines.append(f"- Learned preferences: {prefs}")
+        # Average per-criterion ratings — the AI's memory of WHICH aspects the
+        # user consistently likes or dislikes (not just a thumbs up/down).
+        avg = tracking.get("average_ratings") or {}
+        if avg:
+            lines.append("- Average user ratings (1-10) across rated images:")
+            for k, v in sorted(avg.items()):
+                lines.append(f"    {k}: {v}")
         recent_tracked = tracking.get("recent_generations") or []
         if recent_tracked:
             lines.append("- Recently tracked generations (with user feedback):")
             for g in recent_tracked[-5:]:
                 fb = g.get("feedback")
                 fb_txt = "not rated" if fb is None else ("liked" if fb.get("liked") else "disliked")
+                ratings_txt = ""
+                if fb and fb.get("ratings"):
+                    ratings_txt = " | ratings: " + ", ".join(f"{k}={v}" for k, v in fb["ratings"].items())
                 lines.append(
                     f"    {g.get('output') or '?'}: model={g.get('checkpoint') or '?'} "
                     f"workflow={g.get('workflow') or '?'} steps={g.get('steps')} cfg={g.get('cfg')} "
-                    f"sampler={g.get('sampler') or '?'} — {fb_txt}"
+                    f"sampler={g.get('sampler') or '?'} — {fb_txt}{ratings_txt}"
                 )
 
     recent = snap["recent_logs"]

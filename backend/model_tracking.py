@@ -24,6 +24,29 @@ logger = logging.getLogger("Tracking")
 
 TRACKING_FILENAME = "model_tracking.json"
 
+# The structured feedback criteria the user rates each generated image on.
+# Each entry: key (stored in the tracking file), label (shown in the UI),
+# and a plain-English description of what the rating captures. The assistant
+# reads these so it knows exactly what the user is judging, and the frontend
+# renders one slider per criterion. Ratings are 1..10.
+FEEDBACK_CRITERIA: list[dict[str, str]] = [
+    {"key": "realism", "label": "Realism", "description": "How photorealistic and believable the subject looks."},
+    {"key": "cinematic", "label": "Cinematic effect", "description": "Lighting, depth, composition, and film look."},
+    {"key": "breast_shape", "label": "Breast shape & size", "description": "How well the chest matches your preference."},
+    {"key": "posing", "label": "Posing", "description": "Naturalness, elegance, and expressiveness of the pose."},
+    {"key": "mood", "label": "Overall mood", "description": "The emotional feel and atmosphere of the image."},
+    {"key": "facial_beauty", "label": "Facial beauty", "description": "The face, expression, and facial features."},
+    {"key": "skin_texture", "label": "Skin & texture", "description": "Pores, subsurface scattering, and surface detail."},
+    {"key": "body_proportions", "label": "Body proportions", "description": "Overall anatomy and proportions, not just the chest."},
+    {"key": "creativity", "label": "Creativity / uniqueness", "description": "How original, interesting, and unique the image is."},
+    {"key": "prompt_adherence", "label": "Prompt adherence", "description": "How well the image matched what you asked for."},
+]
+
+
+def get_feedback_criteria() -> list[dict[str, str]]:
+    """Return the shared feedback criteria list (used by the UI and the agent)."""
+    return FEEDBACK_CRITERIA
+
 
 def _tracking_path() -> Path:
     """Locate the tracking file next to the exe (frozen) or in the project root."""
@@ -91,14 +114,35 @@ def record_feedback(
     note: str = "",
     model: str = "",
     workflow: str = "",
+    ratings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Attach user feedback to a generation (matched by output filename)."""
+    """Attach user feedback to a generation (matched by output filename).
+
+    `ratings` is an optional dict of criterion-key -> 1..10 score (the
+    structured feedback the user gives per image). It is stored alongside the
+    liked/disliked flag and free-text note so the AI can learn WHAT the user
+    liked or disliked, not just whether they did.
+    """
     data = load_tracking()
     gens = data.setdefault("generations", [])
     matched = False
+    feedback = {"liked": liked, "note": note, "ts": time.time()}
+    if ratings:
+        # Keep only known criteria keys, coerce to int, clamp to 1..10.
+        known = {c["key"] for c in FEEDBACK_CRITERIA}
+        clean: dict[str, Any] = {}
+        for k, v in ratings.items():
+            if k not in known:
+                continue
+            try:
+                clean[k] = max(1, min(10, int(round(float(v)))))
+            except (TypeError, ValueError):
+                continue
+        if clean:
+            feedback["ratings"] = clean
     for g in gens:
         if g.get("output") == output:
-            g["feedback"] = {"liked": liked, "note": note, "ts": time.time()}
+            g["feedback"] = feedback
             matched = True
             break
     if not matched:
@@ -106,9 +150,14 @@ def record_feedback(
         data.setdefault("feedback", []).append({
             "output": output, "liked": liked, "note": note,
             "model": model, "workflow": workflow, "ts": time.time(),
+            **({"ratings": feedback.get("ratings")} if feedback.get("ratings") else {}),
         })
     save_tracking(data)
-    logger.info("[Tracking] Feedback recorded for %s: %s (%s).", output, "liked" if liked else "disliked", note or "no note")
+    logger.info(
+        "[Tracking] Feedback recorded for %s: %s (%s) ratings=%s.",
+        output, "liked" if liked else "disliked", note or "no note",
+        sorted(feedback.get("ratings", {}).keys()),
+    )
     return {"ok": True, "matched": matched}
 
 
@@ -128,11 +177,25 @@ def get_summary() -> dict[str, Any]:
     feedback = data.get("feedback", [])
     liked = sum(1 for g in gens if (g.get("feedback") or {}).get("liked"))
     disliked = sum(1 for g in gens if (g.get("feedback") or {}).get("liked") is False)
+    # Average rating per criterion across all rated generations — the AI uses
+    # this to know which aspects the user consistently likes or dislikes.
+    rating_sums: dict[str, float] = {}
+    rating_counts: dict[str, int] = {}
+    for g in gens:
+        fb = g.get("feedback") or {}
+        for k, v in (fb.get("ratings") or {}).items():
+            rating_sums[k] = rating_sums.get(k, 0.0) + float(v)
+            rating_counts[k] = rating_counts.get(k, 0) + 1
+    avg_ratings = {
+        k: round(rating_sums[k] / rating_counts[k], 1)
+        for k in rating_counts
+    }
     return {
         "generation_count": len(gens),
         "feedback_count": len(feedback) + liked + disliked,
         "liked_count": liked,
         "disliked_count": disliked,
         "preferences": data.get("preferences", {}),
+        "average_ratings": avg_ratings,
         "recent_generations": gens[-10:],
     }

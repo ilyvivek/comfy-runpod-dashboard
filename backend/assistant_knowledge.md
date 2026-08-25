@@ -337,9 +337,10 @@ red/green diff). Actions: `set_prompt`, `set_negative_prompt`, `set_seed`,
 `search_civitai`, `browse_models`, `clear_models`, `launch_pod`,
 `terminate_pod`, `generate`, `edit_knowledge` (find/replace in THIS file),
 `edit_workflow` (adjust a workflow's node settings), `record_feedback`
-(record user like/dislike into tracking), and `update_preferences` (merge
-learned preferences into tracking). The assistant never claims an action was
-applied — approval happens in the UI.
+(record user like/dislike + per-criterion ratings into tracking),
+`collect_feedback` (open the structured rating form for an image), and
+`update_preferences` (merge learned preferences into tracking). The assistant
+never claims an action was applied — approval happens in the UI.
 
 ### Agent mode (multi-step plans, added 2026-08-25)
 
@@ -359,6 +360,22 @@ the steps correctly (browse → add_model → launch_pod → generate). This fix
 a real bug where the agent generated before the 6.6 GB model finished
 downloading ("Pod lists 0 checkpoints").
 
+**MODEL SELECTION IS MANDATORY (user mandate 2026-08-25):** ANY plan that
+generates an image MUST include a model-selection step BEFORE `launch_pod`. A
+pod launched with 0 models has no checkpoint and ComfyUI rejects every
+generation ("ckpt_name ... not in []" — seen live 2026-08-25). The correct
+order is: `browse_models` (find candidates) → `add_model` (queue the picked
+model) → `launch_pod` → `generate`. NEVER propose a plan that launches a pod
+or generates with no model queued.
+
+**Feedback after generation (user mandate 2026-08-25):** after a `generate`
+step, the app WAITS for the generation to finish and detects the saved output
+file. Then propose a `collect_feedback` step (or ask the user for feedback) so
+the AI learns what they liked/disliked on each criterion. The user rates the
+image on realism, cinematic effect, breast shape & size, posing, overall mood,
+facial beauty, skin & texture, body proportions, creativity, and prompt
+adherence.
+
 ### 3-combination model selection (user mandate 2026-08-25)
 
 When the user wants a model, do NOT dump a huge list. Browse the live APIs,
@@ -371,13 +388,23 @@ variety.
 ### Model tracking / learning memory (added 2026-08-25)
 
 Every generation's settings + output are auto-recorded to `model_tracking.json`
-(next to the exe). The user can rate images with 👍/👎 in the gallery, and the
-assistant can record feedback / update preferences via `record_feedback` and
-`update_preferences`. The tracking summary is included in every state
-snapshot so the assistant learns the user's preferences over time and uses
-them to guide model selection, prompt design, and workflow choices. Endpoints:
-`GET /api/tracking`, `GET /api/tracking/summary`, `POST /api/tracking/record`,
+(next to the exe). The user rates each image on a set of structured criteria
+(1–10 each) plus a free-text note — NOT just a thumbs up/down. The assistant
+can record feedback / update preferences via `record_feedback` and
+`update_preferences`, and can open the rating form via `collect_feedback`.
+The tracking summary (including average per-criterion ratings) is included in
+every state snapshot so the assistant learns WHICH aspects the user likes or
+dislikes and uses them to guide model selection, prompt design, and workflow
+choices. Endpoints: `GET /api/tracking`, `GET /api/tracking/summary`,
+`GET /api/tracking/criteria`, `POST /api/tracking/record`,
 `POST /api/tracking/feedback`, `POST /api/tracking/preferences`.
+
+**Feedback criteria (the user rates each image on these, 1–10):** realism,
+cinematic effect, breast shape & size, posing, overall mood, facial beauty,
+skin & texture, body proportions, creativity/uniqueness, prompt adherence.
+The `collect_feedback` action opens the rating form; the user's ratings are
+stored per-image and averaged in the summary so the AI knows what to keep and
+what to change.
 
 ### Workflow adjustment (added 2026-08-25)
 

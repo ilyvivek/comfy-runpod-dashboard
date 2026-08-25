@@ -133,6 +133,30 @@
         </section>
     </main>
 
+    <!-- Structured feedback modal: one slider per criterion + free text.
+         Opened automatically after each generation and from the gallery. -->
+    <div class="feedback-overlay" id="feedback-overlay" hidden>
+        <div class="feedback-modal glass">
+            <div class="feedback-header">
+                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Rate this image</h2>
+                <button class="btn btn-ghost btn-small" id="feedback-close" title="Close">✕</button>
+            </div>
+            <div class="feedback-image-wrap">
+                <img id="feedback-image" alt="Generated image" />
+            </div>
+            <div class="feedback-body" id="feedback-body">
+                <p class="hint">Rate each aspect from 1 (poor) to 10 (perfect). Your ratings teach the AI what you like.</p>
+                <div id="feedback-sliders"></div>
+                <label class="field-label" for="feedback-note">What did you like or want changed? (optional)</label>
+                <textarea id="feedback-note" class="input" rows="3" placeholder="e.g. I love the lighting but the pose feels stiff — make it more natural and increase the breast size slightly."></textarea>
+                <div class="feedback-actions">
+                    <button class="btn btn-ghost btn-small" id="feedback-dislike" title="I don't like this image">👎 Dislike</button>
+                    <button class="btn btn-primary" id="feedback-submit">Save feedback</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="toast" id="toast"></div>
 
     <!-- AI Assistant: curved notch on the right edge, resizable full-height panel -->

@@ -270,12 +270,24 @@ function handleProgressEvent(event) {
         toast(`Done — ${data.files.length} file(s) saved to your outputs folder.`, "success");
         refreshGallery();
         pollStatus();
+        // Auto-open the structured feedback form so the user can rate the new
+        // image right away (user request 2026-08-25).
+        if (Array.isArray(data.files) && data.files.length) {
+            const first = String(data.files[0]);
+            const name = first.split(/[\\/]/).pop() || "";
+            const url = outputUrlFromPath(first);
+            if (name && url) openFeedbackModal(name, url);
+        }
     } else if (type === "generation_error") {
         state.generating = false;
+        $("progress-fill").style.width = "0%";
         $("progress-label").textContent = "Generation failed";
         log(`Generation failed: ${data.error}`, "err");
         toast(`Generation failed: ${data.error}`, "error");
         pollStatus();
+        // Surface the error to the assistant panel so the agent can propose a
+        // fix (e.g. add a model) instead of the plan silently stopping.
+        if (window.__assistantError) window.__assistantError(String(data.error || "unknown error"));
     }
 }
 
@@ -449,18 +461,100 @@ async function generate() {
 
 /* ---------------- Gallery ---------------- */
 
-async function sendFeedback(output, liked) {
+/* ---------------- Structured feedback modal ---------------- */
+
+let feedbackCriteria = [];  // loaded from /api/tracking/criteria
+
+async function loadFeedbackCriteria() {
+    try {
+        const res = await api("/api/tracking/criteria");
+        feedbackCriteria = Array.isArray(res.criteria) ? res.criteria : [];
+    } catch (err) {
+        log(`[Dashboard] Could not load feedback criteria: ${err?.message || err}`, "err");
+        feedbackCriteria = [];
+    }
+}
+
+/* Open the feedback modal for a given output image. `liked` is optional and
+   only used by the quick Dislike button. */
+function openFeedbackModal(output, url, liked) {
+    const overlay = $("feedback-overlay");
+    const img = $("feedback-image");
+    img.src = url || "";
+    img.alt = output;
+    $("feedback-note").value = "";
+    // Remember which image we're rating.
+    overlay.dataset.output = output;
+    overlay.dataset.liked = liked === undefined ? "" : String(liked);
+
+    // Render one slider per criterion.
+    const sliders = $("feedback-sliders");
+    sliders.replaceChildren();
+    for (const c of feedbackCriteria) {
+        const row = document.createElement("div");
+        row.className = "feedback-slider-row";
+        const head = document.createElement("div");
+        head.className = "feedback-slider-head";
+        const label = document.createElement("span");
+        label.className = "feedback-slider-label";
+        label.textContent = c.label;
+        const value = document.createElement("span");
+        value.className = "feedback-slider-value";
+        value.textContent = "5";
+        head.appendChild(label);
+        head.appendChild(value);
+        const desc = document.createElement("div");
+        desc.className = "feedback-slider-desc";
+        desc.textContent = c.description || "";
+        const input = document.createElement("input");
+        input.type = "range";
+        input.min = 1; input.max = 10; input.step = 1; input.value = 5;
+        input.dataset.key = c.key;
+        input.addEventListener("input", () => { value.textContent = input.value; });
+        row.appendChild(head);
+        row.appendChild(desc);
+        row.appendChild(input);
+        sliders.appendChild(row);
+    }
+
+    overlay.hidden = false;
+    log(`[Dashboard] Feedback form opened for ${output}.`);
+}
+
+function closeFeedbackModal() {
+    $("feedback-overlay").hidden = true;
+}
+
+async function submitFeedback() {
+    const overlay = $("feedback-overlay");
+    const output = overlay.dataset.output || "";
+    const liked = overlay.dataset.liked === "true";
+    const note = $("feedback-note").value.trim();
+    const ratings = {};
+    for (const input of $("feedback-sliders").querySelectorAll("input[type=range]")) {
+        ratings[input.dataset.key] = parseInt(input.value, 10);
+    }
     try {
         await api("/api/tracking/feedback", {
             method: "POST",
-            body: JSON.stringify({ output, liked }),
+            body: JSON.stringify({ output, liked, note, ratings }),
         });
-        log(`[Dashboard] Feedback recorded: ${output} ${liked ? "liked" : "disliked"}`, "ok");
-        toast(liked ? "Thanks! I'll remember you like this." : "Thanks! I'll avoid this style.", "success");
+        log(`[Dashboard] Feedback saved for ${output}: ${Object.keys(ratings).length} rating(s)${note ? `, note: ${note}` : ""}`, "ok");
+        toast("Thanks! Your ratings teach the AI what you like.", "success");
+        closeFeedbackModal();
     } catch (err) {
-        log(`[Dashboard] Feedback failed: ${err?.message || err}`, "err");
+        log(`[Dashboard] Feedback save failed: ${err?.message || err}`, "err");
         toast(`Could not save feedback: ${err?.message || err}`, "error");
     }
+}
+
+/* Convert a local output path (as sent by the backend) into a web URL the
+   gallery can display. The backend sends absolute paths like
+   ".../outputs/2026-08-25/015025_....png"; we map that to /outputs/... */
+function outputUrlFromPath(path) {
+    const m = String(path).match(/outputs[\\/](.+)$/);
+    if (!m) return "";
+    return "/outputs/" + m[1].replace(/\\/g, "/");
 }
 
 async function refreshGallery() {
@@ -489,22 +583,16 @@ async function refreshGallery() {
                 img.addEventListener("click", () => window.open(item.url, "_blank"));
                 wrap.appendChild(img);
             }
-            // Feedback buttons: thumbs up/down record the user's opinion into
-            // the tracking file so the AI can learn preferences over time.
+            // Feedback button: opens the structured rating form (sliders per
+            // criterion + free text) so the AI learns WHAT the user liked.
             const fb = document.createElement("div");
             fb.className = "gallery-feedback";
-            const up = document.createElement("button");
-            up.className = "btn btn-ghost btn-small";
-            up.textContent = "👍";
-            up.title = "I like this image";
-            up.addEventListener("click", () => sendFeedback(item.name, true));
-            const down = document.createElement("button");
-            down.className = "btn btn-ghost btn-small";
-            down.textContent = "👎";
-            down.title = "I don't like this image";
-            down.addEventListener("click", () => sendFeedback(item.name, false));
-            fb.appendChild(up);
-            fb.appendChild(down);
+            const rate = document.createElement("button");
+            rate.className = "btn btn-ghost btn-small";
+            rate.textContent = "★ Rate";
+            rate.title = "Rate this image (teaches the AI your preferences)";
+            rate.addEventListener("click", () => openFeedbackModal(item.name, bustUrl));
+            fb.appendChild(rate);
             wrap.appendChild(fb);
             gallery.appendChild(wrap);
         }
@@ -518,6 +606,7 @@ async function refreshGallery() {
 
 async function init() {
     log("Dashboard starting — loading GPU catalog, workflows, and gallery...");
+    await loadFeedbackCriteria();
 
     try {
         state.gpus = await api("/api/gpus");
@@ -577,6 +666,17 @@ async function init() {
         if (e.key === "Enter") { e.preventDefault(); resolveCivitaiLink(); }
     });
     $("btn-refresh-gallery").addEventListener("click", refreshGallery);
+    // Feedback modal controls.
+    $("feedback-close").addEventListener("click", closeFeedbackModal);
+    $("feedback-submit").addEventListener("click", submitFeedback);
+    $("feedback-dislike").addEventListener("click", () => {
+        const overlay = $("feedback-overlay");
+        overlay.dataset.liked = "false";
+        submitFeedback();
+    });
+    $("feedback-overlay").addEventListener("click", (e) => {
+        if (e.target === $("feedback-overlay")) closeFeedbackModal();
+    });
     $("cost-balance").addEventListener("click", () => {
         if ($("cost-balance").textContent.includes("runpod.io")) {
             console.log("[Dashboard] Balance slot clicked — opening RunPod console (https://console.runpod.io/) in a new tab.");
@@ -606,6 +706,8 @@ async function init() {
             case "terminate_pod": return "terminate the pod";
             case "generate": return "start a generation";
             case "edit_knowledge": return `edit reference file: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
+            case "record_feedback": return `record feedback on ${action.output} (${action.liked ? "liked" : "disliked"})`;
+            case "collect_feedback": return `ask for feedback on ${action.output}`;
             default: return JSON.stringify(action);
         }
     }
@@ -1127,9 +1229,18 @@ async function init() {
                         output: action.output || "",
                         liked: !!action.liked,
                         note: action.note || "",
+                        ratings: action.ratings || {},
                     }),
                 });
                 return `Feedback recorded (${action.liked ? "liked" : "disliked"}).`;
+            }
+            case "collect_feedback": {
+                // Open the structured rating form for the given output image.
+                const output = action.output || "";
+                if (!output) throw new Error("collect_feedback needs an output filename.");
+                const url = outputUrlFromPath(output) || `/outputs/${output}`;
+                openFeedbackModal(output, url);
+                return "Feedback form opened — please rate the image.";
             }
             case "update_preferences": {
                 const res = await api("/api/tracking/preferences", {
@@ -1189,6 +1300,39 @@ async function init() {
         return true;  // don't hard-fail; generation will surface any error
     }
 
+    /* Wait for a generation to finish and return the newest output file.
+       The backend broadcasts a "generation_done" event over the websocket;
+       we also poll /api/outputs as a fallback so the plan executor reliably
+       detects the saved image even if the websocket event is missed. */
+    async function waitForGenerationDone(timeoutSec) {
+        const deadline = Date.now() + timeoutSec * 1000;
+        let lastSeen = null;
+        try {
+            const before = await api("/api/outputs");
+            lastSeen = (Array.isArray(before) && before.length) ? before[0].name : null;
+        } catch (err) {
+            log(`[Dashboard] Could not read outputs before generation: ${err?.message || err}`, "err");
+        }
+        while (Date.now() < deadline) {
+            try {
+                const items = await api("/api/outputs");
+                if (Array.isArray(items) && items.length) {
+                    const newest = items[0];
+                    // A new file appeared (or the newest changed) → generation done.
+                    if (newest.name !== lastSeen) {
+                        log(`[Dashboard] Generation output detected: ${newest.name}`, "ok");
+                        return { name: newest.name, url: newest.url };
+                    }
+                }
+            } catch (err) {
+                log(`[Dashboard] Output poll failed: ${err?.message || err}`, "err");
+            }
+            await sleep(5000);
+        }
+        log(`[Dashboard] No new output detected within ${timeoutSec}s.`, "err");
+        return null;
+    }
+
     /* Agent-mode plan: render an ordered checklist the user approves as a
        whole. Approving executes each step in sequence via applyAction. Steps
        that need a decision (e.g. picking a model from browse results) are
@@ -1243,6 +1387,11 @@ async function init() {
                 for (const step of plan) {
                     const action = step.action || {};
                     log(`[Dashboard] Executing plan step: ${action.type} — ${step.note || ""}`, "ok");
+                    // Guard: never generate with no model queued — a pod with
+                    // 0 checkpoints rejects every generation (seen live).
+                    if (action.type === "generate" && collectModels().length === 0) {
+                        throw new Error("No model is queued. Add a model (browse_models → add_model) before generating — a pod with no checkpoint rejects every image.");
+                    }
                     await applyAction(action);
                     // Stateful waiting: after launching a pod, WAIT for it to
                     // be running and ComfyUI ready before the next step. After
@@ -1261,6 +1410,18 @@ async function init() {
                         if (st && st.status === "running") {
                             markStatus("ok", "⏳ Waiting for the new model to install...");
                             await waitForModelInstalled(action.filename || "", 300);
+                        }
+                    } else if (action.type === "generate") {
+                        // WAIT for the generation to finish and detect the
+                        // saved output, so the plan can then ask for feedback.
+                        markStatus("ok", "⏳ Generating — waiting for the image to finish...");
+                        const output = await waitForGenerationDone(600);
+                        if (output) {
+                            markStatus("ok", `✓ Image saved: ${output.name}`);
+                            // Auto-open the feedback form for the new image.
+                            openFeedbackModal(output.name, output.url);
+                        } else {
+                            throw new Error("The generation did not produce an output in time.");
                         }
                     }
                 }
@@ -1283,6 +1444,19 @@ async function init() {
 
         return card;
     }
+
+    /* Hook for surfacing generation errors into the assistant panel so the
+       agent can propose a fix (e.g. add a model) instead of the plan silently
+       stopping. Called from the generation_error websocket handler. */
+    window.__assistantError = (msg) => {
+        const box = $("assistant-messages");
+        const errMsg = document.createElement("div");
+        errMsg.className = "msg msg-err";
+        errMsg.textContent = `⚠ Generation failed: ${msg}. Ask the assistant to fix it (e.g. add a model) and retry.`;
+        box.appendChild(errMsg);
+        box.scrollTop = box.scrollHeight;
+        log(`[Dashboard] Generation error surfaced to assistant: ${msg}`, "err");
+    };
 
     async function sendAssistantMessage() {
         const input = $("assistant-input");

@@ -910,6 +910,8 @@ class TrackingFeedbackRequest(BaseModel):
     note: str = ""
     model: str = ""
     workflow: str = ""
+    # Structured per-criterion ratings (criterion-key -> 1..10). Optional.
+    ratings: dict[str, Any] = {}
 
 
 class TrackingRecordRequest(BaseModel):
@@ -972,7 +974,7 @@ async def tracking_record(req: TrackingRecordRequest) -> dict[str, Any]:
 
 @app.post("/api/tracking/feedback")
 async def tracking_feedback(req: TrackingFeedbackRequest) -> dict[str, Any]:
-    """Record user feedback (liked/disliked + note) for a generated image."""
+    """Record user feedback (liked/disliked + note + per-criterion ratings)."""
     from backend.model_tracking import record_feedback
 
     return record_feedback(
@@ -981,7 +983,21 @@ async def tracking_feedback(req: TrackingFeedbackRequest) -> dict[str, Any]:
         note=req.note,
         model=req.model,
         workflow=req.workflow,
+        ratings=req.ratings,
     )
+
+
+@app.get("/api/tracking/criteria")
+async def tracking_criteria() -> dict[str, Any]:
+    """The shared list of feedback criteria the user rates each image on.
+
+    The frontend renders one slider per criterion; the assistant reads the
+    same list so it knows exactly what the user is judging. Keeping it in one
+    place means the UI and the AI can never drift apart.
+    """
+    from backend.model_tracking import get_feedback_criteria
+
+    return {"ok": True, "criteria": get_feedback_criteria()}
 
 
 @app.post("/api/tracking/preferences")
