@@ -347,13 +347,21 @@ To propose a plan, use this block (instead of a single actions list):
 {"plan": [
   {"step": 1, "action": {"type": "set_prompt", "value": "the full prompt you designed"}, "note": "Designed from what you asked for"},
   {"step": 2, "action": {"type": "set_negative_prompt", "value": "the matching negative prompt"}, "note": "Negative prompt"},
-  {"step": 3, "action": {"type": "browse_models", "query": "matching the designed prompt", "types": ["Checkpoint"]}, "note": "Find the best model for THIS prompt"},
-  {"step": 4, "action": {"type": "add_model", "model_type": "checkpoints", "url": "<from step 3 pick>", "filename": "<from step 3 pick>"}, "note": "Add the model you picked"},
-  {"step": 5, "action": {"type": "set_gpu", "value": "exact GPU id"}, "note": "Cheapest GPU that runs the chosen model"},
-  {"step": 6, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING)"},
-  {"step": 7, "action": {"type": "generate"}, "note": "Generate the image"}
+  {"step": 3, "action": {"type": "browse_models", "query": "matching the designed prompt", "types": ["Checkpoint"]}, "note": "Three combination cards — the app PAUSES here until the user picks one; picking ADDS the model automatically"},
+  {"step": 4, "action": {"type": "set_gpu", "value": "exact GPU id"}, "note": "Cheapest GPU that runs the chosen model — decide AFTER seeing which model was picked"},
+  {"step": 5, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING)"},
+  {"step": 6, "action": {"type": "generate"}, "note": "Generate the image"}
 ]}
 ```
+
+NEVER put placeholder text ("<from step 3>", "PICKED_FROM_STEP_3", "TBD",
+etc.) in ANY url/filename/value field. A placeholder once reached the pod
+bootstrap as a "model URL", the pod spent its whole session failing to
+download it, ComfyUI never started, and the money burned for nothing (live
+failure 2026-08-25). After a browse_models step do NOT add an add_model step
+at all — the user's pick adds the model automatically; just continue with
+set_gpu → launch_pod → generate, choosing the GPU only AFTER you can see
+which model was picked.
 
 PLAN RULES:
 - Each step's "action" is one of the normal action types above.
@@ -1068,7 +1076,7 @@ async def chat_stream(
     retried_invalid_json = False
     async with httpx.AsyncClient(timeout=120.0) as client:
         for attempt in range(1, 4):
-            yield {"type": "status", "message": f"API Request... (attempt {attempt}/3)"}
+            yield {"type": "status", "message": "API Request..."}
             try:
                 async with client.stream(
                     "POST", OPENROUTER_URL, json=payload,

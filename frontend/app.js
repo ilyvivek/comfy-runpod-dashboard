@@ -1507,7 +1507,16 @@ async function init() {
                 return `GPU selected: ${action.value}.`;
             }
             case "add_model": {
-                addModelRow(action.model_type || "checkpoints", action.url || "", action.filename || "");
+                // PLACEHOLDER GUARD (live failure 2026-08-25): an AI plan once
+                // queued the literal text "PICKED_FROM_STEP_3" as a model URL,
+                // the pod burned its whole session failing to download it, and
+                // ComfyUI never came up. Refuse anything that is not a real
+                // http(s) link — the plan step fails loudly instead.
+                const url = String(action.url || "");
+                if (!/^https?:\/\//i.test(url)) {
+                    throw new Error(`"${url.slice(0, 60) || "(empty)"}" is not a real download link. Pick a model from the browse result cards first — never approve a placeholder.`);
+                }
+                addModelRow(action.model_type || "checkpoints", url, action.filename || "");
                 return "Model row added." + (triggerLiveDownload(action) ? "" : "");
             }
             case "search_civitai": {
@@ -2230,6 +2239,11 @@ async function init() {
                         thinkingToggle.hidden = false;
                         reasoningText += evt.delta || "";
                         thinkingBody.textContent = reasoningText;
+                        // Keep the NEWEST thought visible: pin the thinking
+                        // box's own scrollbar to its bottom while streaming.
+                        // This scrolls ONLY the small thinking pane — the main
+                        // chat and the user's place in it are untouched.
+                        thinkingBody.scrollTop = thinkingBody.scrollHeight;
                         followScroll();
                     } else if (evt.type === "content") {
                         replyText += evt.delta || "";

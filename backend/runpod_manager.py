@@ -352,6 +352,24 @@ class RunPodManager:
             if not url:
                 logger.warning("[PodManager] Skipping model entry with empty URL: type=%s filename=%s", mtype, filename)
                 continue
+            # PLACEHOLDER GUARD (live failure 2026-08-25): an AI plan once
+            # queued the literal text "PICKED_FROM_STEP_3" as a model URL. The
+            # pod then burned its whole session failing to download it — the
+            # UI froze at the previous file's "100%" and ComfyUI never came up.
+            # A pod must NEVER be created with a non-URL in the download list:
+            # fail LOUDLY here, before any money is spent.
+            if not url.lower().startswith(("http://", "https://")):
+                logger.error(
+                    "[PodManager] REFUSING to launch: model entry has a NON-URL value (%.80s) for type=%s filename=%s. "
+                    "Expected an http(s) download link — this usually means an AI plan proposed a placeholder "
+                    "instead of a real pick. Nothing was created and nothing is being billed.",
+                    url, mtype, filename,
+                )
+                raise ValueError(
+                    f"Model '{filename}' has an invalid download link ('{url[:60]}'). "
+                    "This looks like a placeholder from an AI plan instead of a real picked model. "
+                    "Nothing was launched and nothing is billed — pick a model from the browse results and try again."
+                )
             dest = f"{COMFYUI_DIR}/models/{mtype}/{filename}"
             headers: list[str] = []
             # Auth tokens are passed as POD ENVIRONMENT VARIABLES (see create_pod),
@@ -928,7 +946,13 @@ class RunPodManager:
                         logger.warning("[PodManager] Could not confirm models via object_info — continuing anyway.")
                         await _emit(4, "Could not verify models — continuing anyway", "done")
                     return True
-                logger.info("[PodManager] Health check got HTTP %d (expected 200) — ComfyUI not ready yet.", resp.status_code)
+                # THROTTLE (log hygiene 2026-08-25): this fires every ~5 s for
+                # up to 15 minutes — thousands of identical lines that buried
+                # real signals AND flooded the AI's 50-line snapshot with
+                # noise. Log the first failure, then only every 12th (~1/min).
+                self._health_fail_count = getattr(self, "_health_fail_count", 0) + 1
+                if self._health_fail_count == 1 or self._health_fail_count % 12 == 0:
+                    logger.info("[PodManager] Health check got HTTP %d (expected 200) — ComfyUI not ready yet (failure #%d).", resp.status_code, self._health_fail_count)
             except Exception:
                 pass  # Not up yet; pod may still be booting/downloading models.
 

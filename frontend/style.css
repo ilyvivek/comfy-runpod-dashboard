@@ -477,6 +477,11 @@ body.resizing .topbar { transition: none; }
        ones. min-height:0 lets the box shrink so scrolling works again. */
     min-height: 0;
     overflow-y: auto;
+    /* SCROLL CONTAINMENT (user report 2026-08-25): without this, reaching the
+       top/bottom of the chat chained the scroll into the page behind the
+       panel, scrolling the whole app. "contain" keeps the wheel inside the
+       chat box. */
+    overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
     gap: 10px;
