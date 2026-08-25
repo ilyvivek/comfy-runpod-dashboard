@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-25 (ninth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-25 (tenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
@@ -15,42 +15,27 @@ saves outputs locally. Core guarantee: $0.00 idle cost. Full rules in
 - Latest commit: pushed (see git log). Exe in `dist/` REBUILT from it.
 - This session implemented (all code changes verified to compile; PNG metadata
   round-trip tested):
-  - **Clipboard & shortcuts fixed.** WebView2 blocks `navigator.clipboard`, so
-    copy/paste silently failed. Added a `ClipboardApi` js_api bridge in
-    [`desktop_app.py`](desktop_app.py) (Windows clipboard via ctypes, no new
-    deps) and a global keydown handler in [`frontend/app.js`](frontend/app.js)
-    for Ctrl+C/V/X/A/Z/Y with `execCommand` fallback. The transcript copy
-    button now uses the bridge.
-  - **Streaming chat + live reasoning (replaced the status tracker).** The
-    earlier in-flight status tracker + `GET /api/assistant/status` was REMOVED
-    at the user's request. The assistant chat is now STREAMED via SSE
-    (`POST /api/assistant/chat/stream`): the frontend shows "API Request..."
-    while connecting, then streams the model's live reasoning into a
-    collapsible "Thinking" toggle in real time, then streams the reply. The
-    thinking block is included in the transcript copy. Backend still catches
-    `httpx` timeouts/network errors and returns a friendly error instead of a
-    silent hang.
-  - **Feedback-matching bug fixed.** `record_feedback` now matches by basename
-    so feedback attaches to the generation record (it was landing in the
-    standalone array with empty model/workflow, so `average_ratings` never saw
-    it). `get_summary` now also folds standalone feedback into `average_ratings`.
-  - **Recipe → feedback correlations.** Generation records now store the GPU;
-    `get_summary` builds a `correlations` list joining each rated generation's
-    recipe (model, GPU, workflow, LoRA, steps, CFG, sampler) with its feedback
-    outcome, and the assistant state snapshot exposes it so the AI can find
-    which components produce good vs. bad images.
-  - **Feedback embedded in PNG metadata.** `image_metadata.py` gained
-    `write_feedback_metadata` / `read_feedback_metadata` (tEXt/iTXt chunk);
-    `record_feedback` writes it into the PNG; `GET /api/outputs` returns each
-    PNG's embedded feedback.
-  - **Feedback form pre-fills on re-open.** `openFeedbackModal` accepts an
-    existing feedback object and pre-fills sliders + note; the gallery Rate
-    button and `collect_feedback` pass it through.
-  - **collect_feedback URL fixed.** Added `resolveOutputUrl` so the AI-opened
-    rating form finds the correct dated `/outputs/YYYY-MM-DD/` URL (it was
-    building a broken URL from just the filename).
-- Knowledge file [`backend/assistant_knowledge.md`](backend/assistant_knowledge.md)
-  updated with the correlation summary and PNG-metadata facts.
+  - **Generation "Submitting workflow" freeze FIXED.** The backend was waiting
+    up to 60s for ComfyUI's `/object_info` scan even though the queued
+    checkpoint was already on the pod (bootstrap guarantees it — aborts on
+    download failure). Now uses the queued filename IMMEDIATELY and skips the
+    scan. The 60s scan is only used when NO checkpoint was queued (pod launched
+    with 0 models, or model added post-launch). Also guards against a bare
+    Civitai version id (e.g. `1041855`) being mistaken for a filename.
+  - **Live submission status in frontend.** The "Submitting workflow..." label
+    now cycles through "Checking models on the pod...", "Sending to ComfyUI...",
+    "Still working — pod is preparing the image..." so it never looks frozen.
+  - **Duplicate-model-row dedup FIXED.** `addModelRow()` now compares by BOTH
+    URL and resolved filename, so a row added by URL and another by the same
+    resolved filename are caught. The log showed `realiaPhotorealistic_v30NewWay.safetensors`
+    downloaded twice at 1945 MB then 8585 MB — now the second is skipped with
+    "Skipped duplicate model row" log.
+  - **Knowledge file updated.** `backend/assistant_knowledge.md` documents the
+    new checkpoint-resolution behavior.
+  - **Log rotation rule strengthened.** `AGENTS.md` now says: **MUST clear/rotate
+    the log after a confirmed fix or at a clearly labeled milestone** (was
+    "conservatively clear/rotate").
+  - Exe rebuilt and pushed.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
