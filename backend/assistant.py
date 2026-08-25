@@ -309,6 +309,14 @@ PLAN RULES:
   browse_models (find candidates) → add_model (queue the picked model) →
   launch_pod → generate. NEVER propose a plan that launches a pod or
   generates with no model queued.
+- PROMPT BEFORE GENERATE (user mandate 2026-08-25): NEVER propose a generate
+  step unless the prompt box already contains what the user wants (check the
+  snapshot's "Prompt box" line). If the user has not described the image they
+  want, ASK them first — subject, style, mood, framing. Then DESIGN a full
+  prompt yourself (subject, style, lighting, composition, quality tags, plus
+  a matching negative prompt) and include set_prompt AND set_negative_prompt
+  steps BEFORE the generate step. A generation without a designed prompt
+  wastes the user's money on a random image.
 - AFTER a generate step, the app WAITS for the generation to finish and
   detects the saved output file. Then propose a collect_feedback step (or
   ask the user for feedback) so the AI learns what they liked/disliked.

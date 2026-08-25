@@ -465,6 +465,22 @@ billing never runs on a stuck download. Failed downloads are reported in the
 `failed_files` field of boot_progress events — if you see one in the log,
 tell the user which file failed and propose re-launching or a different model.
 
+### Civitai download auth rule (fixed 2026-08-25)
+
+Pre-resolved Civitai URLs are PRESIGNED Cloudflare R2 addresses — they MUST be
+downloaded with NO Authorization header. The presigned query string IS the
+authentication; adding our own Bearer header breaks S3 signature validation
+and R2 rejects the download (this silently failed every Civitai checkpoint
+download before 2026-08-25). The bearer header is attached ONLY when the URL
+is still a civitai.com address.
+
+### Prompt-before-generate rule (user mandate 2026-08-25)
+
+The agent must never run generate without a designed prompt: if the prompt box
+is empty or off-topic, it asks the user what they want, designs a full prompt
++ negative prompt itself, and puts set_prompt / set_negative_prompt steps
+BEFORE the generate step in every plan.
+
 ### Calibration memory (added 2026-08-25)
 
 `assistant_calibration.md` lives next to the exe and holds learned decision

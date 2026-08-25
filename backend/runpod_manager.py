@@ -346,14 +346,22 @@ class RunPodManager:
             # never embedded in the script — so they can never leak into logs.
             if "huggingface.co" in url and HF_TOKEN:
                 headers.append('--header="Authorization: Bearer $HF_TOKEN"')
-            # For Civitai, we now use the pre-resolved final R2 URL which works
-            # without auth for public models. For gated models, the auth header
-            # is still needed — and it must survive even though the final URL
-            # no longer contains "civitai.com" (it is a Cloudflare R2 address).
-            if m.get("is_civitai") and CIVITAI_API_KEY:
+            # CIVITAI AUTH FIX (verified from dashboard.log 2026-08-25): the
+            # pre-resolved final URL is a PRESIGNED Cloudflare R2 address
+            # (X-Amz-Signature=...). It carries its own authentication —
+            # sending OUR "Authorization: Bearer" header on top makes S3
+            # signature validation FAIL and the download is rejected (this
+            # silently killed every Civitai checkpoint download). Only attach
+            # the bearer header when the URL is STILL a civitai.com address
+            # (i.e. resolution failed / gated model served by Civitai itself).
+            if m.get("is_civitai") and CIVITAI_API_KEY and "civitai.com" in url:
                 headers.append('--header="Authorization: Bearer $CIVITAI_API_KEY"')
             header_str = " ".join(headers)
-            logger.info("[PodManager] Bootstrap will download %s -> %s (auth via pod env: %s).", url, dest, "yes" if headers else "no")
+            logger.info(
+                "[PodManager] Bootstrap will download %s -> %s (auth mode: %s).",
+                url[:120], dest,
+                "bearer header (civitai.com URL)" if headers else "none (presigned/plain URL)",
+            )
             # aria2c runs in the BACKGROUND with its summary output captured to
             # a log; the status watcher tails that log every 2 s and reports
             # live bytes/speed/ETA to the dashboard. --summary-interval=2 (and
