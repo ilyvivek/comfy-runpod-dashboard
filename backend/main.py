@@ -171,8 +171,13 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             gpu_candidates=[c.model_dump() for c in req.gpu_candidates],
         )
     except RuntimeError as exc:
+        # Log BEFORE raising so pod-start failures are always diagnosable
+        # from dashboard.log alone (a silent failure here once hid the
+        # template-id bug for an entire session).
+        logger.error("[Server] Pod start FAILED (RuntimeError): %s", exc)
         raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:
+        logger.error("[Server] Pod start FAILED (unexpected %s): %s — expected a successful pod deploy.", type(exc).__name__, exc)
         raise HTTPException(status_code=502, detail=f"RunPod pod creation failed: {exc}")
 
     # Wait for ComfyUI to come up in the background so the UI stays responsive.

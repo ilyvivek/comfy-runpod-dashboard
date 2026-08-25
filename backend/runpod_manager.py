@@ -292,10 +292,28 @@ class RunPodManager:
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.get(f"{REST_URL}/templates", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
             resp.raise_for_status()
-            for tpl in resp.json():
+            templates = resp.json()
+            logger.info("[PodManager] Template list received: %d template(s) on the account.", len(templates))
+            for tpl in templates:
                 if tpl.get("name") == TEMPLATE_NAME:
-                    logger.info("[PodManager] Reusing existing template %s (%s).", TEMPLATE_NAME, tpl.get("templateId"))
-                    return tpl["templateId"]
+                    # Field name verified live against RunPod's REST API
+                    # (2026-08): the list endpoint returns the id as "id"
+                    # ("templateId" does NOT exist in the response — probing
+                    # it returned None and crashed pod start silently).
+                    template_id = tpl.get("id") or tpl.get("templateId")
+                    if not template_id:
+                        logger.error(
+                            "[PodManager] Found template %r but it has NO usable id "
+                            "(expected 'id' or 'templateId' to be non-empty, found id=%r, "
+                            "templateId=%r, fields=%s) — cannot deploy a pod with this template.",
+                            TEMPLATE_NAME, tpl.get("id"), tpl.get("templateId"), sorted(tpl.keys()),
+                        )
+                        raise RuntimeError(
+                            f"Template '{TEMPLATE_NAME}' exists but has no id — delete it in the "
+                            "RunPod console so the app can recreate it."
+                        )
+                    logger.info("[PodManager] Reusing existing template %s (%s), image %s.", TEMPLATE_NAME, template_id, tpl.get("imageName"))
+                    return template_id
 
             payload = {
                 "name": TEMPLATE_NAME,
