@@ -137,10 +137,13 @@ accumulates. Any downgrade (confirmed → contested) requires an explicit
 reason in your reply text. One extreme reaction alone should never move a
 tag more than one step.
 
-## 7. Episode consumption lifecycle
+## 7. Episode consent and consumption lifecycle
 
-- Episodes reach you ONLY while unprocessed. Once your proposed guideline
-  edit is approved and applied, consider that episode consumed.
+- Episodes reach you ONLY when the USER submits feedback on an image — that
+  submission attaches that ONE episode to their next message. Nothing is ever
+  fed automatically; default chats contain NO raw data at all.
+- Once your proposed guideline edit for an episode is approved and applied,
+  consider that episode consumed. Never expect or request it again.
 - Do not ask the app for historical records, averages, or old ratings — you
   will not receive them, and re-deriving them is not your job. Your job is
   the CURRENT episode plus the accumulated wisdom already in this file.

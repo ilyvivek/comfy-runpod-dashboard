@@ -837,6 +837,40 @@ async function submitFeedback() {
         log(`[Dashboard] Feedback saved for ${output}: ${Object.keys(ratings).length} rating(s)${note ? `, note: ${note}` : ""}`, "ok");
         toast("Thanks! Your ratings teach the AI what you like.", "success");
         closeFeedbackModal();
+
+        // CONSENT MODEL (user mandate 2026-08-25): submitting feedback IS the
+        // explicit trigger to share that ONE episode with the AI. Nothing is
+        // ever attached automatically — default chats see guidelines + app
+        // state only. Fetch the episode and hand it over as a single message.
+        try {
+            const ep = await api(`/api/tracking/episode/${encodeURIComponent(output)}`);
+            const parts = [
+                `image: ${ep.output}`,
+                `prompt: ${ep.prompt || "(unknown)"}`,
+                `negative prompt: ${ep.negative_prompt || "(none)"}`,
+                `model: ${ep.checkpoint || "?"}`,
+                `loras: ${(Array.isArray(ep.loras) && ep.loras.length) ? ep.loras.join(", ") : "none"}`,
+                `workflow: ${ep.workflow || "?"} | gpu: ${ep.gpu || "?"}`,
+                `steps: ${ep.steps ?? "?"} | cfg: ${ep.cfg ?? "?"} | sampler: ${ep.sampler || "?"}/${ep.scheduler || "?"} | seed: ${ep.seed ?? "?"}`,
+                `user verdict: ${ep.liked ? "LIKED" : "DISLIKED"}`,
+            ];
+            if (ep.ratings && Object.keys(ep.ratings).length) {
+                parts.push(`ratings: ${Object.entries(ep.ratings).map(([k, v]) => `${k}=${v}/10`).join(", ")}`);
+            }
+            if (ep.note) parts.push(`note: "${ep.note}"`);
+            if (ep.previous_feedback) {
+                const p = ep.previous_feedback;
+                const pRatings = p.ratings ? `, ratings: ${Object.entries(p.ratings).map(([k, v]) => `${k}=${v}/10`).join(", ")}` : "";
+                parts.push(`PREVIOUS feedback (the user CHANGED their mind — weigh the direction of the change): ${p.liked ? "LIKED" : "DISLIKED"}${p.note ? `, note: "${p.note}"` : ""}${pRatings}`);
+            }
+            $("assistant-input").value =
+                "[FEEDBACK EPISODE — attached because you just submitted feedback on this image; that submission is the user's consent to share THIS ONE episode. Process it per the META-GUIDELINES and propose edit_guidelines action(s) in your reply, naming this file in the episodes field.]\n\n" +
+                parts.join("\n");
+            sendAssistantMessage();
+            log(`[Dashboard] Feedback episode for ${output} sent to the assistant (user-triggered).`);
+        } catch (epErr) {
+            log(`[Dashboard] Could not attach feedback episode for ${output}: ${epErr?.message || epErr}`, "err");
+        }
     } catch (err) {
         log(`[Dashboard] Feedback save failed: ${err?.message || err}`, "err");
         toast(`Could not save feedback: ${err?.message || err}`, "error");

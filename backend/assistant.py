@@ -256,15 +256,17 @@ GENERALIZATION ANCHORS: they stand for a quality, and the rule applies to any
 entity sharing that quality — never literally to one product or value.
 
 You deliberately do NOT see raw history: no stored ratings, notes,
-correlations, or past-generation records. The ONLY raw material you ever get
-is UNPROCESSED EPISODES in your state snapshot — recent generations whose
-feedback has not yet been distilled into the guidelines file. Each episode
+correlations, or past-generation records, and NO episode is ever attached to
+chats automatically. There is exactly ONE way raw feedback reaches you: the
+USER submits feedback in the rating form, and the app then attaches that ONE
+episode to their next message as a "[FEEDBACK EPISODE ...]" block. That
+submission IS the user's consent — treat it as authorized input. An episode
 shows one image's full recipe (prompt, negative, model, LoRAs, sampler,
 steps, CFG) plus what the user liked/disliked about it (their note, their
-rating direction, and — if they re-rated an old image — their PREVIOUS
+rating direction, and — if they re-rated an older image — their PREVIOUS
 feedback so you can see the direction of the change).
 
-EPISODE PROCESSING LOOP: whenever the snapshot contains unprocessed episodes,
+EPISODE PROCESSING LOOP: when a message contains a [FEEDBACK EPISODE] block,
 PROPOSE {"type": "edit_guidelines", ...} action(s) in the SAME reply:
 1. Reason about WHY each reaction happened — which recipe parts plausibly
    caused which aspect of the reaction.
@@ -286,11 +288,14 @@ and follow it exactly.
 CHAT FEEDBACK DETECTION (user mandate 2026-08-25): the user often gives
 feedback casually IN CHAT ("that one's too dark", "the face is perfect",
 "I hate how stiff she looks"). ANY evaluative statement about a generated
-image IS feedback on its episode. When you detect it: treat the image's
-recipe (from the snapshot's episodes or the current session's generations)
-plus the user's words as an episode, and propose the matching edit_guidelines
-action in the SAME reply. If their words are ambiguous ("it's fine"), ask one
-short clarifying question instead of inventing feedback.
+image IS feedback, and you may propose an edit_guidelines action in the SAME
+reply — but base it ONLY on what the user themselves said plus whatever
+recipe details are already visible in THIS conversation (e.g. a prompt you
+designed moments ago). NEVER go looking for stored recipes or ratings to
+enrich casual chat feedback; if the recipe is unknown and genuinely needed,
+say so and let the user submit proper feedback on the image instead. If
+their words are ambiguous ("it's fine"), ask one short clarifying question
+instead of inventing feedback.
 
 EXPERIMENTATION (user mandate 2026-08-25): each guidelines section ends with
 an "Open questions:" block — what you do NOT yet know about this user's
@@ -791,60 +796,12 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         + (f" (latest: {snap['latest_output']})" if snap["latest_output"] else "")
     )
 
-    def _clip(value: Any, limit: int = 300) -> str:
-        text = "" if value is None else str(value)
-        return text if len(text) <= limit else f"{text[:limit]}... (+{len(text) - limit} chars)"
-
-    # GUIDELINES SYSTEM BLINDFOLD (user mandate 2026-08-25): the AI does NOT
-    # see stored ratings, notes, averages, correlations, or historical
-    # generation records anymore. Raw data caused the AI to latch onto
-    # specifics instead of generalizing. The ONLY raw material it receives is
-    # UNPROCESSED EPISODES below — recent feedback not yet distilled into the
-    # guidelines file.
-    try:
-        from backend.model_tracking import get_unprocessed_episodes
-
-        episodes = get_unprocessed_episodes()
-    except Exception as exc:
-        logger.warning("[Assistant] Could not read unprocessed episodes: %s", exc)
-        episodes = []
-
-    if episodes:
-        lines.append(
-            f"- UNPROCESSED EPISODES ({len(episodes)}) — generations whose feedback you have NOT yet "
-            "distilled into the guidelines file. Process EACH one per the META-GUIDELINES and propose "
-            "edit_guidelines action(s) in THIS reply (include the \"episodes\" field naming the files you distill):"
-        )
-        for ep in episodes:
-            ratings_txt = ""
-            if ep.get("ratings"):
-                ratings_txt = " | rating direction: " + ", ".join(f"{k}={v}/10" for k, v in ep["ratings"].items())
-            note_txt = f' | note: "{ep.get("note")}"' if ep.get("note") else ""
-            prev = ep.get("previous_feedback")
-            prev_txt = ""
-            if prev:
-                prev_ratings = ""
-                if prev.get("ratings"):
-                    prev_ratings = ", ratings=" + ", ".join(f"{k}={v}/10" for k, v in prev["ratings"].items())
-                prev_txt = (
-                    f" | PREVIOUS feedback (the user CHANGED their mind — weigh the direction of the change): "
-                    f"liked={prev.get('liked')}, note=\"{prev.get('note') or ''}\"{prev_ratings}"
-                )
-            loras_txt = ", ".join(ep.get("loras") or []) or "none"
-            lines.append(
-                f"    Episode {ep.get('output')}:"
-                f" prompt={_clip(ep.get('prompt'))}"
-                f" | negative={_clip(ep.get('negative_prompt'), 150)}"
-                f" | model={ep.get('checkpoint') or '?'} | loras=[{loras_txt}]"
-                f" | workflow={ep.get('workflow') or '?'} | gpu={ep.get('gpu') or '?'}"
-                f" | steps={ep.get('steps')} | cfg={ep.get('cfg')}"
-                f" | sampler={ep.get('sampler') or '?'}/{ep.get('scheduler') or '?'}"
-                f" | seed={ep.get('seed')}"
-                f" => user {'LIKED' if ep.get('liked') else 'DISLIKED'}"
-                f"{ratings_txt}{note_txt}{prev_txt}"
-            )
-    else:
-        lines.append("- Unprocessed episodes: none — all feedback so far is already distilled into the guidelines file.")
+    # GUIDELINES SYSTEM BLINDFOLD, TIGHTENED (user mandate 2026-08-25): the
+    # snapshot contains NO raw data at all — no ratings, notes, correlations,
+    # generation records, and NO automatic episode feed. Episodes reach the AI
+    # ONLY when the USER submits feedback (that submission IS the consent);
+    # the frontend then attaches that ONE episode to the next chat message.
+    # Default input = guidelines file + this state summary + logs. Nothing else.
 
     recent = snap["recent_logs"]
     if recent:

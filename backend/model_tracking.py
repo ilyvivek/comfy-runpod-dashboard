@@ -323,23 +323,26 @@ def _basename(p: Any) -> str:
     return str(p).replace("\\", "/").rsplit("/", 1)[-1]
 
 
-def get_unprocessed_episodes(limit: int = 8) -> list[dict[str, Any]]:
-    """Return the most recent UNPROCESSED episodes (recipe + user reaction).
+def get_episode(output: str) -> dict[str, Any] | None:
+    """Build ONE episode (full recipe + the user's reaction) for an image.
 
-    An episode exists for every generation (or standalone feedback entry)
-    that HAS feedback but has NOT been distilled into the guidelines file.
-    Oldest-first ordering inside the returned list keeps the AI's reading
-    order stable; selection is newest-first so recent feedback wins when
-    there are more than `limit`.
+    CONSENT MODEL (user mandate 2026-08-25, tightening the original design):
+    episodes are NEVER fed automatically. This is called only when the user
+    SUBMITS feedback on an image — that submission is the explicit trigger —
+    and the returned episode is attached to the next chat message exactly
+    once. Works for OLD images too: if no generation record exists (or it
+    lacks fields), the recipe is rebuilt from the PNG's embedded metadata.
+    Returns None when nothing is known about the filename.
     """
     data = load_tracking()
-    gens = data.get("generations", [])
-    episodes: list[dict[str, Any]] = []
+    target = _basename(output)
 
-    def _episode_from_record(g: dict[str, Any]) -> dict[str, Any]:
+    for g in data.get("generations", []):
+        if _basename(g.get("output")) != target:
+            continue
         fb = g.get("feedback") or {}
-        ep = {
-            "output": _basename(g.get("output")),
+        return {
+            "output": target,
             "prompt": g.get("prompt") or "",
             "negative_prompt": g.get("negative_prompt") or "",
             "checkpoint": g.get("checkpoint") or "",
@@ -355,60 +358,33 @@ def get_unprocessed_episodes(limit: int = 8) -> list[dict[str, Any]]:
             "note": fb.get("note") or "",
             "ratings": fb.get("ratings") or {},
             "previous_feedback": fb.get("previous_feedback") or None,
-            "ts": fb.get("ts") or g.get("ts", 0),
         }
-        return ep
 
-    for g in gens:
-        fb = g.get("feedback")
-        if not fb:
-            continue  # unrated — no episode yet
-        if g.get("distilled"):
-            continue  # already distilled into the guidelines file
-        episodes.append(_episode_from_record(g))
-
-    # Standalone feedback entries (image predates its generation record).
-    standalone_fb: dict[str, dict[str, Any]] = {}
-    for fb in data.get("feedback", []):
-        if fb.get("distilled"):
-            continue
-        key = _basename(fb.get("output"))
-        standalone_fb[key] = fb
-
-    covered = {ep["output"] for ep in episodes}
-    for key, fb in standalone_fb.items():
-        if key in covered:
-            continue
-        # Rebuild a minimal episode from PNG-embedded metadata if possible;
-        # fall back to whatever fields the feedback entry itself carries.
-        recipe = _recipe_from_png(key)
-        episodes.append({
-            "output": key,
-            "prompt": recipe.get("positive") or "",
-            "negative_prompt": recipe.get("negative") or "",
-            "checkpoint": recipe.get("checkpoint") or fb.get("model") or "",
-            "loras": [],
-            "workflow": fb.get("workflow") or "",
-            "gpu": "",
-            "steps": recipe.get("steps"),
-            "cfg": recipe.get("cfg"),
-            "sampler": recipe.get("sampler") or "",
-            "scheduler": recipe.get("scheduler") or "",
-            "seed": recipe.get("seed"),
-            "liked": fb.get("liked"),
-            "note": fb.get("note") or "",
-            "ratings": fb.get("ratings") or {},
-            "previous_feedback": None,
-            "ts": fb.get("ts", 0),
-        })
-
-    episodes.sort(key=lambda e: e.get("ts") or 0, reverse=True)
-    selected = episodes[:limit]
-    selected.reverse()  # oldest first — stable reading order for the AI
-    if selected:
-        logger.info("[Tracking] Feeding %d unprocessed episode(s) to the assistant (of %d pending).",
-                    len(selected), len(episodes))
-    return selected
+    # No generation record — rebuild from PNG-embedded metadata plus any
+    # standalone feedback entry (old images from before the tracking fix).
+    fb = next((f for f in data.get("feedback", [])
+               if _basename(f.get("output")) == target), None)
+    recipe = _recipe_from_png(target)
+    if not fb and not recipe:
+        return None
+    return {
+        "output": target,
+        "prompt": recipe.get("positive") or "",
+        "negative_prompt": recipe.get("negative") or "",
+        "checkpoint": recipe.get("checkpoint") or (fb or {}).get("model") or "",
+        "loras": [],
+        "workflow": (fb or {}).get("workflow") or "",
+        "gpu": "",
+        "steps": recipe.get("steps"),
+        "cfg": recipe.get("cfg"),
+        "sampler": recipe.get("sampler") or "",
+        "scheduler": recipe.get("scheduler") or "",
+        "seed": recipe.get("seed"),
+        "liked": (fb or {}).get("liked"),
+        "note": (fb or {}).get("note") or "",
+        "ratings": (fb or {}).get("ratings") or {},
+        "previous_feedback": None,
+    }
 
 
 def _recipe_from_png(filename: str) -> dict[str, Any]:

@@ -1146,6 +1146,24 @@ async def tracking_feedback(req: TrackingFeedbackRequest) -> dict[str, Any]:
     )
 
 
+@app.get("/api/tracking/episode/{filename}")
+async def tracking_episode(filename: str) -> dict[str, Any]:
+    """Return ONE episode (full recipe + the user's reaction) for an image.
+
+    CONSENT MODEL (user mandate 2026-08-25): this is called by the frontend
+    ONLY at the moment the user SUBMITS feedback — that submission is the
+    explicit trigger and consent. The episode is then attached to the next
+    assistant message exactly once. Nothing is ever fed automatically.
+    """
+    from backend.model_tracking import get_episode
+
+    ep = get_episode(filename)
+    if ep is None:
+        raise HTTPException(status_code=404, detail=f"No recipe or feedback found for {filename}.")
+    logger.info("[Server] Episode fetched for %s (user-triggered via feedback submission).", filename)
+    return ep
+
+
 @app.get("/api/tracking/criteria")
 async def tracking_criteria() -> dict[str, Any]:
     """The shared list of feedback criteria the user rates each image on.

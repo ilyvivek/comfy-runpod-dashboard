@@ -542,14 +542,14 @@ and maintains the file.
 
 Key properties (user mandate 2026-08-25):
 
-- **Raw-data blindfold:** the AI NEVER sees stored ratings, notes, averages,
-  correlations, or historical generation records. Raw data made it latch onto
-  specifics instead of generalizing. The ONLY raw material it receives is
-  UNPROCESSED EPISODES in each snapshot: recent generations whose feedback has
-  not yet been distilled (tracked via a `distilled` flag in
-  `model_tracking.json`). Each episode shows one image's full recipe plus the
-  user's reaction — including PREVIOUS feedback when an image was re-rated,
-  so the AI sees the direction of the change.
+- **Raw-data blindfold + episode consent:** the AI NEVER sees stored ratings,
+  notes, averages, correlations, historical generation records — and NO
+  episode is ever attached to a chat automatically. The ONLY path raw
+  feedback takes into the AI is: the USER submits feedback on an image → the
+  frontend fetches `GET /api/tracking/episode/{filename}` once → that ONE
+  episode (full recipe + reaction, including PREVIOUS feedback when an image
+  was re-rated) is attached to the next chat message. The submission IS the
+  consent. Default chats see ONLY the guidelines file + pod/UI/log state.
 - **Guidelines are qualities, never configurations:** no "use model X" or
   "set CFG 7" rules. Named specifics may appear only as GENERALIZATION
   ANCHORS for a quality ("Model X was plasticky → avoid that finish"), and

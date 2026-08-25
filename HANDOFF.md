@@ -34,10 +34,14 @@ saves outputs locally. Core guarantee: $0.00 idle cost. Full rules in
     ratings/notes/averages/correlations/past-generation recipes. The ONLY raw
     material is UNPROCESSED EPISODES (`get_unprocessed_episodes()` in
     `model_tracking.py`, capped at 8, newest-first selection).
-  - **Episode lifecycle:** submitting feedback sets `distilled: False`;
-    re-rating preserves `previous_feedback` (old liked/note/ratings) so the AI
-    sees the direction of change; approving an `edit_guidelines` action that
-    names episodes marks them consumed (`mark_episodes_distilled`).
+  - **Episode lifecycle (CONSENT MODEL, tightened after user review):** NO
+    automatic episode feed exists anymore. Submitting feedback is the ONLY
+    trigger: the frontend fetches `GET /api/tracking/episode/{filename}`
+    (`get_episode()` in model_tracking.py) once and attaches that ONE episode
+    to the next chat message. Re-rating preserves `previous_feedback` so the
+    AI sees the direction of change; approving an `edit_guidelines` action
+    that names episodes marks them consumed (`mark_episodes_distilled`).
+    Default chats = guidelines file + pod/UI/log state ONLY.
   - **`edit_guidelines` action** replaces `edit_calibration`
     (`POST /api/assistant/guidelines/apply`, optional `episodes` list).
     Calibration code removed from assistant.py; endpoint replaced in main.py.
