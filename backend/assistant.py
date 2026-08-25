@@ -357,26 +357,49 @@ PLAN RULES:
 
 Before you propose ANY plan containing a generate step, verify EVERY item
 below IN ORDER. If any item fails, fix it FIRST (add the missing plan step)
-— never propose the plan with a missing item:
+— never propose the plan with a missing item. The app enforces these per-step
+(see the PREREQUISITE GATE list below) — this checklist is your own check so
+your plan is well-formed before the user approves it:
 
-1. MODELS QUEUED? Check the snapshot's "Models queued for download" line.
-   If 0 → the plan MUST start with browse_models (which shows the user THREE
-   combination cards to pick from) followed by add_model.
-2. USER PICKED A COMBINATION? If a browse_models step is in the plan, the app
-   pauses there until the user picks — that is correct, keep it.
-3. PROMPT DESIGNED? The user must have told you what they want (or you asked).
+1. PROMPT DESIGNED? The user must have told you what they want (or you asked).
    The plan MUST include a set_prompt step with YOUR designed prompt.
-4. NEGATIVE PROMPT SET? The plan MUST include a set_negative_prompt step.
-5. POD COVERED? The plan MUST include launch_pod (the app automatically skips
-   it if a pod is already running and waits for readiness either way).
+2. NEGATIVE PROMPT SET? The plan MUST include a set_negative_prompt step.
+3. MODELS QUEUED? Models can be queued BEFORE launch (recommended so the pod
+   boots ready) or added AFTER launch (the app now downloads them live onto a
+   running pod). Either way, browse_models + add_model must appear so the user
+   gets THREE combination cards to pick from.
+4. USER PICKED A COMBINATION? The app pauses at browse_models until the user
+   picks — that is correct, keep it.
+5. POD COVERED? The plan MUST include launch_pod unless a pod is already
+   running (check the snapshot's Pod status line).
 6. ORDER CORRECT? set_prompt → set_negative_prompt → browse_models →
    add_model → set_gpu → launch_pod → generate. Never generate before all
    earlier steps.
 
 State the checklist result briefly in your reply text (e.g. "Checklist:
-models ✓ combos ✓ prompt ✓ negative ✓ pod ✓ order ✓") so the user can see
-you verified it. The app ALSO enforces items 1 and 5 mechanically — a plan
-that violates them is stopped with an error.
+prompt ✓ negative ✓ models ✓ combos ✓ pod ✓ order ✓") so the user can see
+you verified it.
+
+## PREREQUISITE GATES (exactly what the app checks, per step — user mandate 2026-08-25)
+
+The app verifies ONLY each step's DIRECT prerequisite right before that step
+runs. Nothing else blocks a step. This is the full list:
+
+- browse_models → NO gate (runs anytime).
+- add_model → NO gate (a model may be queued pre-launch or added post-launch;
+  if the pod is already running, the app downloads it live in the background).
+- set_gpu → NO gate.
+- launch_pod → GATE: a GPU must be selected in the dropdown (or a set_gpu step
+  must have set it). Models and prompts are NOT checked here — they can come
+  later.
+- generate → GATE: the prompt box must be non-empty AND at least one model
+  must be queued. If the pod was just launched with no models, the user can
+  still add one via add_model (live download) before generate.
+- terminate_pod → NO gate.
+
+If a gate fails, the plan stops with a bullet list of exactly what's missing
+and which step was blocked. This is what lets the user launch a pod first and
+download models afterwards, and keep generating more images later.
 
 ## 3-combination model selection (user mandate 2026-08-25)
 
