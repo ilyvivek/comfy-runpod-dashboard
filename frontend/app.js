@@ -488,7 +488,23 @@ function openFeedbackModal(output, url, liked) {
         img.style.display = "none";
         log(`[Dashboard] Feedback image failed to load: ${url || output}`, "warn");
     };
-    img.onload = () => { img.style.display = ""; };
+    // Size the image EXACTLY to its aspect ratio once loaded: fit the largest
+    // possible rectangle inside the viewport while leaving a fixed-width
+    // feedback panel beside it. The pane then hugs the image with zero empty
+    // space and zero cropping.
+    img.onload = () => {
+        img.style.display = "";
+        const PANEL = 420;                       // feedback panel + margins
+        const maxH = window.innerHeight * 0.80;  // leave room for header/overlay
+        const maxW = Math.max(320, window.innerWidth * 0.96 - PANEL);
+        const ratio = img.naturalWidth / img.naturalHeight;
+        let h = maxH;
+        let w = h * ratio;
+        if (w > maxW) { w = maxW; h = w / ratio; }
+        img.style.width = `${Math.round(w)}px`;
+        img.style.height = `${Math.round(h)}px`;
+        console.log(`[Dashboard] Feedback image sized: ${img.naturalWidth}x${img.naturalHeight} -> ${Math.round(w)}x${Math.round(h)} (ratio ${ratio.toFixed(3)}).`);
+    };
     $("feedback-note").value = "";
     // Remember which image we're rating.
     overlay.dataset.output = output;

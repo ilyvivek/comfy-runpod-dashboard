@@ -214,8 +214,21 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=f"RunPod pod creation failed: {exc}")
 
     # Wait for ComfyUI to come up in the background so the UI stays responsive.
+    # ADAPTIVE TIMEOUT (user request 2026-08-25): a fixed 15-minute wait cut off
+    # big downloads (a 6.6 GB checkpoint on a slow community machine needed
+    # >12 min JUST to download). Estimate ~2.5 min per GB queued plus a 6-minute
+    # base for ComfyUI clone + pip install, never less than the old 15 minutes.
+    est_seconds = 360
+    for m in req.models:
+        t = (m.type or "").lower()
+        est_gb = 7.0 if t == "checkpoints" else 0.6 if t == "loras" else 0.5
+        est_seconds += int(est_gb * 150)
+    est_seconds = max(est_seconds, 900)
+    logger.info("[Server] Readiness wait scaled to queued model(s): %d second(s) (%d model(s), %d checkpoint(s)).",
+                est_seconds, len(req.models), sum(1 for m in req.models if (m.type or "").lower() == "checkpoints"))
+
     async def _wait_ready() -> None:
-        ready = await runpod_manager.wait_until_comfy_ready(on_boot=_on_boot)
+        ready = await runpod_manager.wait_until_comfy_ready(timeout=float(est_seconds), on_boot=_on_boot)
         await broadcast({"type": "pod_ready", "data": {"ready": ready, "comfy_url": runpod_manager.state.proxy_base_url}})
 
     asyncio.create_task(_wait_ready())

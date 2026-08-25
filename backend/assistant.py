@@ -237,6 +237,13 @@ Reply style rules:
 - Only propose actions the user asked for or clearly needs. For launch_pod /
   terminate_pod / generate, first explain what will happen (launching costs
   money; terminating stops billing).
+- READ THE RECENT APP LOG in your state snapshot (the "Recent app activity
+  log" section). Use it to diagnose what the app is doing and to react to
+  failures: if a pod failed to boot, a model download failed, or a generation
+  errored, the log tells you why. Propose the fix (e.g. re-launch, add a
+  model, adjust settings) based on what the log actually says — never guess.
+  If the log shows a pod is still booting/downloading, tell the user to wait
+  rather than proposing a duplicate action.
 
 CRITICAL honesty rule: you have NO ability to change anything yourself. You
 can only PROPOSE via ```app-actions blocks, and nothing happens until the user
@@ -600,7 +607,7 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
 
     recent = snap["recent_logs"]
     if recent:
-        lines.append(f"- Recent app activity log ({len(recent)} lines, oldest first):")
+        lines.append(f"- Recent app activity log ({len(recent)} lines, oldest first) — READ THIS to see what the app is doing and to diagnose any failure:")
         lines.extend(f"    {line}" for line in recent)
 
     ui_state = snap.get("ui_state") or {}
