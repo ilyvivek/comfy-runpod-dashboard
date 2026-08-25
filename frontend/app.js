@@ -2001,32 +2001,6 @@ async function init() {
         }
     };
 
-    /* Poll the backend's in-flight chat status while the assistant is
-       "Thinking..." so the user sees real progress (e.g. "attempt 2/3")
-       instead of a silent wait, and any error surfaces immediately. */
-    function startStatusPoll(thinkingEl) {
-        let stopped = false;
-        const timer = setInterval(async () => {
-            if (stopped) return;
-            try {
-                const st = await api("/api/assistant/status");
-                if (!st || !st.active) { stop(); return; }
-                const msg = st.message || "Thinking...";
-                if (st.attempt > 0) {
-                    thinkingEl.textContent = `${msg} (${st.attempt}/${st.total_attempts})`;
-                } else {
-                    thinkingEl.textContent = msg;
-                }
-                box.scrollTop = box.scrollHeight;
-            } catch (err) {
-                // Status endpoint unavailable — just keep the base label.
-                log(`[Dashboard] Assistant status poll failed: ${err?.message || err}`, "warn");
-            }
-        }, 1500);
-        function stop() { stopped = true; clearInterval(timer); }
-        return stop;
-    }
-
     async function sendAssistantMessage() {
         const input = $("assistant-input");
         const text = input.value.trim();
@@ -2051,7 +2025,6 @@ async function init() {
         thinking.textContent = "Thinking...";
         box.appendChild(thinking);
         box.scrollTop = box.scrollHeight;
-        const stopStatusPoll = startStatusPoll(thinking);
 
         console.log(`[Dashboard] Assistant asked: ${text}`);
         try {
@@ -2080,9 +2053,23 @@ async function init() {
                 body: JSON.stringify({ message: text, history: safeHistory, ui_state: uiState }),
             });
             const replyText = typeof res.reply === "string" ? res.reply : JSON.stringify(res.reply);
-            stopStatusPoll();
             // Some models put everything in the actions block and write no text.
             thinking.innerHTML = renderMarkdown(replyText || "(proposed an action below)");
+            // Show the model's reasoning/thinking in a collapsible toggle
+            // (initially hidden), like other AI web pages.
+            const reasoning = typeof res.reasoning === "string" ? res.reasoning.trim() : "";
+            if (reasoning) {
+                const toggle = document.createElement("details");
+                toggle.className = "assistant-thinking";
+                const summary = document.createElement("summary");
+                summary.textContent = "Show thinking";
+                const body = document.createElement("div");
+                body.className = "assistant-thinking-body";
+                body.textContent = reasoning;
+                toggle.appendChild(summary);
+                toggle.appendChild(body);
+                box.insertBefore(toggle, thinking);
+            }
             assistantHistory.push({ role: "user", content: text });
             assistantHistory.push({ role: "assistant", content: replyText });
             // Defensive: older backends may not send an actions array.
@@ -2128,7 +2115,6 @@ async function init() {
                 }
             }
         } catch (err) {
-            stopStatusPoll();
             const msg = err?.message || String(err);
             thinking.className = "msg msg-err";
             thinking.textContent = `Assistant error: ${msg}`;

@@ -507,18 +507,6 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
     return result
 
 
-@app.get("/api/assistant/status")
-async def assistant_status() -> dict[str, Any]:
-    """Live status of the in-flight assistant chat (for the "Thinking..." UI).
-
-    Lets the frontend show real progress (e.g. "attempt 2/3") instead of a
-    silent wait, and surface errors immediately when the AI service fails.
-    """
-    from backend.assistant import get_chat_status
-
-    return get_chat_status()
-
-
 @app.get("/api/assistant/models")
 async def assistant_models() -> dict[str, Any]:
     """List available OpenRouter models (for the assistant model selector).

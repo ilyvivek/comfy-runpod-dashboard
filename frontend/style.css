@@ -521,6 +521,46 @@ body.resizing .topbar { transition: none; }
 .msg-ai { align-self: flex-start; background: rgba(255, 255, 255, 0.07); border: 1px solid var(--border); }
 .msg-user { align-self: flex-end; background: var(--accent-dim); border: 1px solid rgba(52, 211, 153, 0.35); }
 .msg-err { align-self: flex-start; background: var(--danger-dim); border: 1px solid rgba(248, 113, 113, 0.4); color: var(--danger); }
+/* Collapsible "Show thinking" toggle for the AI's reasoning (initially hidden) */
+.assistant-thinking {
+    align-self: flex-start;
+    max-width: 88%;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: rgba(0, 0, 0, 0.25);
+    overflow: hidden;
+}
+.assistant-thinking summary {
+    cursor: pointer;
+    padding: 8px 12px;
+    font-size: 12px;
+    color: var(--text-1);
+    user-select: none;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.assistant-thinking summary::-webkit-details-marker { display: none; }
+.assistant-thinking summary::before {
+    content: "▸";
+    color: var(--accent);
+    transition: transform 0.15s ease;
+}
+.assistant-thinking[open] summary::before { transform: rotate(90deg); }
+.assistant-thinking summary:hover { color: var(--text-0); }
+.assistant-thinking-body {
+    padding: 0 12px 10px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-1);
+    white-space: pre-wrap;
+    word-break: break-word;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+    max-height: 320px;
+    overflow-y: auto;
+}
 .assistant-actionbar {
     display: flex;
     align-items: center;

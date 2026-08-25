@@ -477,6 +477,12 @@ status/costs, ComfyUI readiness, GPU catalog, workflows, outputs count, the
 tracking memory, and the last 50 log lines. The same secret-free snapshot is
 available for diagnostics at `GET /api/debug/state`.
 
+**Reasoning display (added 2026-08-25):** when the OpenRouter model returns a
+reasoning/thinking field (`message.reasoning` or `message.reasoning_content`),
+the backend passes it through as `reasoning` in the chat response and the
+frontend shows it in a collapsible "Show thinking" toggle (initially hidden),
+like other AI web pages. If the model returns no reasoning, no toggle appears.
+
 ### Live pod setup progress (added 2026-08-25)
 
 The pod's bootstrap starts a tiny status server on port 8189 BEFORE anything
