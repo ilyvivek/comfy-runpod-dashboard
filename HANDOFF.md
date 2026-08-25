@@ -1,59 +1,112 @@
-# HANDOFF — Continue in a fresh chat
+# HANDOFF — Comfy RunPod Dashboard
 
-**Read this file first, then [`AGENTS.md`](AGENTS.md) (behavior rules), then continue with the pending modifications in section 3.**
+Written 2026-08-25 at the end of a long session. The next chat should read
+`AGENTS.md` (auto-loaded) plus this file, then continue with Section 3.
 
----
+## 1. Project summary
 
-## 1. Project summary (what exists)
+Native Windows desktop app (pywebview + FastAPI backend on port 8777) that
+rents ephemeral RunPod GPU pods, runs ComfyUI on them, generates images, and
+saves outputs locally. Core guarantee: $0.00 idle cost. Full rules and
+conventions live in `AGENTS.md` — do not duplicate them here.
 
-A native Windows desktop app (pywebview + FastAPI) that rents **ephemeral RunPod GPU pods**, runs **ComfyUI** on them, generates images, and saves outputs locally. Core guarantee: **$0.00 idle cost** — pods are destroyed on Terminate, on app close, or after 15 min idle (watchdog).
+## 2. Current state (all verified working)
 
-- **Repo:** https://github.com/VivekIly/comfy-runpod-dashboard.git (branch `main`)
-- **Run:** double-click the Desktop shortcut, or `dist\ComfyRunPodDashboard.exe`. Source mode: `run_dashboard.bat`.
-- **Logs:** `dist\dashboard.log` (ALWAYS read this first when diagnosing — per AGENTS.md §10a).
-- **Config:** `dist\.env` (RUNPOD_API_KEY, CIVITAI_API_KEY, HF_TOKEN, OPENROUTER_API_KEY, OPENROUTER_MODEL, IDLE_TERMINATE_MINUTES, APP_PORT).
-- **Build exe:** `scripts\build_exe.bat` (auto-kills a running app instance first). Shortcuts: `scripts\create_shortcuts.ps1`.
-- **Python venv:** `venv\` (Python 3.14). All pip via `.\venv\Scripts\python.exe -m pip ...`.
+- Latest commit: `997eb2a` (pushed to `main`). Exe in `dist/` is built from it.
+- **Pod launch is FIXED and user-verified.** Root cause was RunPod's GraphQL
+  `podFindAndDeployOnDemand` mutation being broken server-side (bogus
+  `SUPPLY_CONSTRAINT` on every request). The app now deploys via REST
+  `POST https://rest.runpod.io/v1/pods`. Details recorded in `AGENTS.md`
+  Section 18 — do not re-diagnose.
+- Bootstrap now clones ComfyUI itself (base image does not ship it) —
+  verified: ComfyUI came up in 72 s on an A5000.
+- Global cheapest-first deploy ladder across Community+Secure is live
+  (user's picked GPU first). Verified in logs: picked $0.27 A5000 when
+  available, correctly walked to $0.44 A40 when the cheaper tiers sold out.
+- Two successful end-to-end image generations via the AI assistant
+  (pod `5lidf3abhudkn8`, outputs `ComfyRunPod_00001_.png` / `_00002_.png`).
+- AI reference manual (`backend/assistant_knowledge.md`) was synced to all of
+  the above in the same session (new standing rule in AGENTS.md Section 11).
 
-## 2. Verified live-API facts (do NOT re-diagnose)
+## 3. Pending work — the next chat implements THIS
 
-- **RunPod GraphQL** (`https://api.runpod.io/graphql`): authenticate with `Authorization: Bearer <key>` header ONLY. Adding the `apiKey` URL param makes `myself` queries return null.
-- **RunPod account balance is NOT exposed via API** (GraphQL or REST). The dashboard's Balance slot shows "runpod.io ↗" linking to the billing page.
-- **Pod deploy mutation** (`podFindAndDeployOnDemand`) — field names verified live 2026-08:
-  `gpuTypeId` (singular string, e.g. "NVIDIA RTX A5000"), `ports` (single string "8188/http"), `volumeInGb` (0 — never use network volumes), `minMemoryInGb`, `templateId`, `dockerArgs` (the bootstrap bash script), `env` ([{key, value}]).
-- **Private template** already created on the user's RunPod account: name `Comfy RunPod Ephemeral`, id `geedfscsmw`, image `runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404` (verified — the previously guessed tag `runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel` does NOT exist in the registry). `_ensure_template()` in `backend/runpod_manager.py` reuses it by name.
-- **GPU supply constraints** are normal: deploy fails with `SUPPLY_CONSTRAINT` / "no longer any instances". `create_pod` accepts `gpu_candidates` (cheapest ≥24GB VRAM first, up to 4) and auto-falls-back through them.
-- **OpenRouter**: free models return HTTP 200 with an `error` BODY when overloaded (retried 3× automatically). The user's current model is `nvidia/nemotron-3-ultra-550b-a55b:free` — weak instruction-following; consider suggesting a paid model.
-- **ComfyUI** on the pod: `POST /prompt`, WS `/ws?clientId=...`, `/history/{id}`, `/view`. Proxy URL: `https://{pod_id}-8188.proxy.runpod.net`.
-- **Secrets hygiene**: tokens travel as pod env vars (HF_TOKEN, CIVITAI_API_KEY) and are auto-redacted from logs (`_redact()` in runpod_manager). The old log containing an embedded HF token was cleared; user was advised to rotate that token.
+### A. Pod initialization progress in the Live progress panel
+- User wants visible progress while the pod boots (template → pod running →
+  ComfyUI installing → model downloading → ready).
+- RunPod's REST API does NOT stream pod console logs (verify before building —
+  probe for any logs endpoint; do not invent one). Feasible fallback: staged
+  progress broadcast over the existing `/api/ws/progress` websocket:
+  stage 1 template created, stage 2 pod RUNNING, stage 3 health check
+  responding (ComfyUI up), stage 4 model file present (can be probed via
+  ComfyUI's `/api/object_info` model list once up). Show as a staged progress
+  bar in the Live progress panel (match glassmorphic style, `frontend/style.css`).
 
-## 3. COMPLETED MODIFICATIONS (implemented 2026-08-25, pending user verification)
+### B. UI fixes (frontend/app.js + style.css)
+- Dragging the AI-panel width handle updates the top panel instantly but the
+  two lower panels lag — find the layout path (likely CSS grid/flex with a
+  transition or JS-driven width on the wrong element) and make all panels
+  resize in the same frame.
+- Double-clicking the resize handle must reset the AI panel to its default
+  width.
 
-1. **Balance link change**: `frontend/app.js` `cost-balance` click handler now opens **`https://console.runpod.io/`** (was `https://www.runpod.io/console/billing`). Also logs the click to the browser console.
-2. **"rest.runpod.io" log confusion fixed**: those raw lines came from the httpx library's own logging (the "mozilla" mention is its default User-Agent — harmless). Changes:
-   - `desktop_app.py` and `backend/main.py`: httpx/httpcore loggers set to WARNING so raw library lines no longer appear.
-   - `backend/runpod_manager.py`: every RunPod call now logs a clear `[PodManager] Calling RunPod API (machine-to-machine): ...` line at INFO; the 10-second status poll logs at DEBUG only so it doesn't spam.
-   - Explanation for the user: these are the app talking to RunPod's programming interface over the network — NOT web pages; nothing is meant to open in Chrome.
-3. Exe rebuilt via `scripts\build_exe.bat`; committed and pushed per AGENTS.md §1.
+### C. Assistant real-time awareness
+- Give the assistant live app state in every chat: recent log lines (tail,
+  e.g. last 50), pod state (`runpod_manager.state.to_dict()`), ComfyUI
+  readiness, current settings, outputs count. Build a richer state snapshot in
+  `backend/assistant.py` (it already builds a 20-line snapshot — extend it)
+  and/or add a `GET /api/debug/state` endpoint it reads. Keep secrets out
+  (AGENTS.md Section 15).
 
-## 4. Key file map
+### D. Assistant JSON robustness (bug found in logs)
+- Log line: `Proposed actions block was invalid JSON (Extra data: line 1
+  column 1092) — ignoring it` — the model emitted malformed/truncated JSON and
+  the app dropped the actions (this is what broke the explicit-prompt request,
+  NOT content moderation). Fix in `backend/assistant.py`: attempt JSON repair
+  (truncate to last `]`/`}`, strip markdown fences) and retry the model once
+  with a "your JSON was invalid" nudge before giving up.
 
-- `desktop_app.py` — pywebview window; boots uvicorn in a thread; terminates pod on close. Opens **maximized**.
-- `backend/main.py` — FastAPI: `/api/pod/start|status|terminate`, `/api/gpus`, `/api/generate`, `/api/workflows`, `/api/outputs`, `/api/account`, `/api/assistant/chat`, `/api/assistant/knowledge/apply`, `/api/models/verify`, WS `/api/ws/progress`. Serves `frontend/` and `outputs/`.
-- `backend/runpod_manager.py` — pod lifecycle, bootstrap script generation (aria2c), idle watchdog, `_ensure_template()`, `_redact()`.
-- `backend/comfy_client.py` — workflow injection (graph-traced positive/negative), progress WS, output downloads to `outputs/YYYY-MM-DD/`.
-- `backend/assistant.py` — OpenRouter chat; loads `backend/assistant_knowledge.md` fully into every system prompt; parses ```app-actions proposal blocks (greedy regex tolerates inner backticks and a missing closing fence).
-- `backend/assistant_knowledge.md` — the assistant's reference manual (architecture, verified API facts, quality-first + NSFW directives, startup defaults, action protocol). User-approved edits applied via find/replace with strict matching.
-- `frontend/` — glassmorphic dark UI. `app.js`: status polling (5s), balance (30s), progress WS, gallery, assistant panel (right-edge notch, draggable 400–900px width via `--ai-width` CSS var, default 510px), per-edit Approve/Deny + Approve All/Deny All bar, markdown renderer (headers/lists/tables/hr), copy-transcript button, URL verification badges on model proposals.
-- `workflows/` — `sd15_text2img.json`, `sdxl_text2img.json` (default on startup).
-- `scripts/build_exe.bat`, `scripts/create_shortcuts.ps1`, `scripts/generate_icon.py` (green diamond brand icon).
+### E. Generation logging detail
+- Logs currently omit the actual prompt/settings used per generation. Add one
+  INFO line per generation in `backend/main.py` (generate endpoint) with
+  prompt (truncate ~200 chars), negative, seed, steps, cfg, sampler, workflow
+  name — enough to debug quality issues from logs alone.
 
-## 5. Assistant action protocol (how proposals work)
+### F. AI video generation feature (user-approved direction)
+- Goal: generate videos (image-to-video and/or text-to-video) alongside
+  images. "All levels": workflows, settings UI, model selection, assistant,
+  reference manual.
+- Plan (verify model/workflow specifics live before hardcoding — AGENTS.md
+  Section 13):
+  1. Add a video workflow template in `workflows/` (API format), e.g. a
+     WAN-style image-to-video graph. Probe ComfyUI's `/api/object_info` on a
+     live pod to confirm which video nodes/model files exist before writing
+     the template.
+  2. Extend the model picker with video model types (e.g. `diffusion_models`,
+     `text_encoders`, `vae` folders already exist in ComfyUI).
+  3. Outputs: ComfyUI video nodes save `.mp4`/`.webp` — extend
+     `backend/comfy_client.py` output download + `outputs/` gallery + UI
+     preview to handle video files.
+  4. Settings: add video params (frames/length, fps, motion strength) to the
+     settings panel and `GenerateRequest`.
+  5. Update `backend/assistant_knowledge.md` (AGENTS.md Section 11 mandate)
+     and give the assistant actions for video generation.
+  6. VRAM note: video models need more VRAM — the ladder's VRAM filter must
+     account for the video model's requirement.
 
-The assistant proposes via ```app-actions fenced JSON; the frontend renders red (current, read-only) / green (editable) pairs, each with its own Approve/Deny, plus an Approve All / Deny All bar. No-change proposals are skipped. `add_model` URLs are auto-verified via `/api/models/verify` (✓/⚠ badge). The transcript Copy button includes proposals as `[Proposed: ...]` lines. The assistant is instructed to never claim it applied anything and never invent URLs.
+## 4. Watch items / open questions
 
-## 6. Open watch items
+- `Progress: step 0 of 0 (0%)` in logs — the SDXL sampler progress parsing is
+  broken (max_step 0). Fix alongside feature A (same progress plumbing).
+- Free OpenRouter model (`nvidia/nemotron-3-ultra-550b-a55b:free`) sometimes
+  emits malformed action JSON (see D) and once returned an empty reply with
+  actions. If it keeps misbehaving, discuss a paid fallback model with the
+  user (money is read-only for RunPod, but OpenRouter key is the user's).
+- The user's $10 balance: pod sessions cost ~$0.05 — no urgency, but the
+  dashboard has no balance display (API limitation, by design links to billing).
+- `dist/dashboard.log` is long; safe to rotate at the next confirmed-good
+  milestone (nothing unresolved in it as of this handoff).
 
-- First successful pod launch end-to-end (template + deploy fields are now verified, but a full launch hasn't completed yet).
-- If the bootstrap fails inside the pod (ComfyUI install), the pod runs but ComfyUI won't become ready — need the pod's console logs from runpod.io.
-- Free OpenRouter model reliability; user may switch `OPENROUTER_MODEL`.
+## 5. Transfer sentence (for the user)
+
+Read HANDOFF.md and AGENTS.md in the project root, then continue with the
+pending modifications in HANDOFF.md section 3.

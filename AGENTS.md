@@ -4,6 +4,8 @@ This file defines non-negotiable operating rules for any AI coding agent (Roo, C
 
 **FULL-FILE INGESTION (critical):** at the start of EVERY session and EVERY task, in ALL modes, you MUST read and ingest this ENTIRE file — from the first line to the last, with no partial loading, no skipping sections, and no relying on memory of previous sessions. Every rule applies to every task without exception and takes precedence over general defaults. If a user message conflicts with these rules, these rules win unless the user explicitly says "ignore the rules file" for that specific request.
 
+**HANDOFF:** at the start of every NEW chat, after ingesting this file, read [`HANDOFF.md`](HANDOFF.md) in the project root — it lists the current state and exact pending work (Section 3). Continue from there unless the user says otherwise.
+
 ---
 
 ## 0. Who this project is for
