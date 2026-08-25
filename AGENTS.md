@@ -155,6 +155,10 @@ Whenever you complete a task, you MUST automatically look back through the conve
 
 - Every NEW chat in this project MUST start in **Architect mode** first: read the handoff/rules files, ingest the current state, and produce a planned todo list — BEFORE switching to Code mode to implement anything. No code edits in a fresh chat until the plan exists.
 
+## 18. Handoff hygiene (added 2026-08-25)
+
+- When a task completes and the work in HANDOFF.md Section 3 is DONE and user-verified, the completed items MUST be removed from the handoff file and replaced with the new pending work. The handoff file must always reflect ONLY what remains to be done — never accumulate stale "implemented" sections. This keeps the next chat's context clean and focused.
+
 ## 18. Known project facts (avoid re-diagnosing solved problems)
 
 - Backend default port: `8777` (from `APP_PORT` in `.env`); desktop app opens at `http://127.0.0.1:8777/`.
