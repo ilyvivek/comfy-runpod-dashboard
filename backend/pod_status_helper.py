@@ -30,6 +30,7 @@ import time
 
 STATUS_FILE = "/tmp/boot_status.json"
 PORT = 8189
+COMFYUI_DIR = "/ComfyUI"
 
 
 def _read():
@@ -127,6 +128,59 @@ def _dest_size_mb(dest):
         return 0.0
 
 
+def _append_download(filename, status):
+    """Track a post-launch download in /tmp/pod_downloads.json (served by the server)."""
+    try:
+        data = {"active": [], "done": [], "failed": []}
+        try:
+            with open("/tmp/pod_downloads.json") as f:
+                data = json.load(f)
+        except Exception:
+            pass
+        for bucket in ("active", "done", "failed"):
+            data[bucket] = [x for x in data.get(bucket, []) if x.get("name") != filename]
+        data.setdefault(status, []).append({"name": filename, "ts": time.time()})
+        with open("/tmp/pod_downloads.json", "w") as f:
+            json.dump(data, f)
+    except Exception:
+        pass
+
+
+def cmd_download(name, mtype, url):
+    """Download ONE model file NOW (after the pod is already running).
+
+    Runs aria2c in the background exactly like the bootstrap does, with the
+    same --file-allocation=none so progress is measured from file growth.
+    Auth headers use the pod env vars (HF_TOKEN / CIVITAI_API_KEY) — never a
+    secret in a URL. This powers "add a model after pod launch" (user mandate
+    2026-08-25, confirmed design).
+    """
+    import shlex
+    import subprocess
+
+    # Args arrive shell-unescaped from the backend HTTP call.
+    safe_name = shlex.quote(name)
+    safe_mtype = shlex.quote(mtype)
+    safe_url = shlex.quote(url)
+    destdir = f"{COMFYUI_DIR}/models/{mtype}"
+    headers = []
+    if "huggingface.co" in url:
+        headers.append("--header=Authorization: Bearer $HF_TOKEN")
+    elif "civitai.com" in url:
+        headers.append("--header=Authorization: Bearer $CIVITAI_API_KEY")
+    header_str = " ".join(headers)
+    cmd = (
+        f"mkdir -p {shlex.quote(destdir)} && "
+        f"aria2c -x16 -s16 -k1M --file-allocation=none --summary-interval=2 {header_str} "
+        f"-d {shlex.quote(destdir)} -o {safe_name} {safe_url} > /tmp/dl_post.log 2>&1 &"
+    )
+    try:
+        subprocess.run(["bash", "-c", cmd], check=False)
+        _append_download(name, "active")
+    except Exception:
+        _append_download(name, "failed")
+
+
 def cmd_watch(name, logpath, pid, dest, url=""):
     total_mb = _content_length_mb(url)
     cmd_file(name, "active", 0, round(total_mb or 0, 1), 0, 0)
@@ -190,6 +244,17 @@ def cmd_server():
 
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path.startswith("/downloads"):
+                try:
+                    data = open("/tmp/pod_downloads.json", "rb").read()
+                except Exception:
+                    data = b'{"active":[],"done":[],"failed":[]}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             try:
                 data = open(STATUS_FILE, "rb").read()
             except Exception:

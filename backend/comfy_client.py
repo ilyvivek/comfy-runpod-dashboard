@@ -142,15 +142,27 @@ class ComfyClient:
         return wf
 
     async def list_loras(self) -> list[str]:
-        """Ask ComfyUI which LoRA files it can ACTUALLY see on the pod."""
-        for endpoint in ("/api/object_info/loras", "/object_info/loras"):
-            try:
-                resp = await self._http.get(f"{self.base_url}{endpoint}")
-                if resp.status_code == 200:
-                    return sorted((resp.json() or {}).keys())
-                logger.info("[ComfyClient] LoRA list %s returned HTTP %d (expected 200).", endpoint, resp.status_code)
-            except Exception as exc:
-                logger.info("[ComfyClient] LoRA list %s failed: %s.", endpoint, exc)
+        """Ask ComfyUI which LoRA files it can ACTUALLY see on the pod.
+
+        RETRY-AWARE for the same reason as list_checkpoints: /object_info
+        reflects a folder scan that lags a just-finished download by a moment
+        (seen live 2026-08-25 with a 4207 MB LoRA reporting 0 LoRAs).
+        """
+        import asyncio
+        import time as _time
+
+        deadline = _time.time() + 60
+        while _time.time() < deadline:
+            for endpoint in ("/api/object_info/loras", "/object_info/loras"):
+                try:
+                    resp = await self._http.get(f"{self.base_url}{endpoint}")
+                    if resp.status_code == 200:
+                        names = sorted((resp.json() or {}).keys())
+                        if names:
+                            return names
+                except Exception as exc:
+                    logger.info("[ComfyClient] LoRA list %s failed: %s.", endpoint, exc)
+            await asyncio.sleep(10)
         return []
 
     @staticmethod
@@ -242,15 +254,32 @@ class ComfyClient:
         Returns [] when unreachable or when nothing is installed (e.g. a model
         download failed) — callers use this to substitute a working checkpoint
         instead of letting ComfyUI reject the whole prompt.
+
+        RETRY-AWARE (fixed 2026-08-25): ComfyUI's /object_info response is
+        built from a FOLDER SCAN that lags the actual file write by a moment.
+        The live log showed a freshly-downloaded checkpoint (100%, 4.2 GB on
+        disk) listed as "0 checkpoints" — the file existed but the scan hadn't
+        caught up, so generation used the workflow-default name and ComfyUI
+        rejected it. This loops up to 6 times over ~60 s so a just-finished
+        download is re-scanned and seen before we give up.
         """
-        for endpoint in ("/api/object_info/checkpoints", "/object_info/checkpoints"):
-            try:
-                resp = await self._http.get(f"{self.base_url}{endpoint}")
-                if resp.status_code == 200:
-                    return sorted((resp.json() or {}).keys())
-                logger.info("[ComfyClient] Checkpoint list %s returned HTTP %d (expected 200).", endpoint, resp.status_code)
-            except Exception as exc:
-                logger.info("[ComfyClient] Checkpoint list %s failed: %s.", endpoint, exc)
+        import asyncio
+        import time as _time
+
+        deadline = _time.time() + 60
+        while _time.time() < deadline:
+            for endpoint in ("/api/object_info/checkpoints", "/object_info/checkpoints"):
+                try:
+                    resp = await self._http.get(f"{self.base_url}{endpoint}")
+                    if resp.status_code == 200:
+                        names = sorted((resp.json() or {}).keys())
+                        if names:
+                            return names
+                except Exception as exc:
+                    logger.info("[ComfyClient] Checkpoint list %s failed: %s.", endpoint, exc)
+            # Nothing yet — ComfyUI's folder scan may not have caught up with a
+            # just-finished download. Wait and re-probe.
+            await asyncio.sleep(10)
         return []
 
     # ------------------------------------------------------------------ Submit

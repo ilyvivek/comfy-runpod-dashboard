@@ -931,6 +931,48 @@ class RunPodManager:
         await _emit(3, "ComfyUI did not come online in time", "failed")
         return False
 
+    # ------------------------------------------------------------------ Post-launch model downloads
+
+    async def download_models_live(self, models: list[dict[str, str]]) -> dict[str, Any]:
+        """Download ONE or MORE models onto the ALREADY-RUNNING pod (user mandate 2026-08-25).
+
+        The pod's status server (port 8189) accepts /download?type=..&name=..&url=..
+        and runs aria2c in the background — same flags as boot downloads, with
+        progress measured from file growth. This is what allows a pod to be
+        launched WITHOUT models and have them added later, and it also fixes
+        the case where boot-time downloads silently failed (seen live: the pod
+        started with 0 checkpoints and ComfyUI rejected the workflow).
+
+        Returns {ok, started} where started lists each filename we queued.
+        """
+        if not self.state.pod_id:
+            return {"ok": False, "error": "No pod is running to download onto."}
+        status_url = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
+        started: list[str] = []
+        errors: list[str] = []
+        for m in models:
+            url = (m.get("url") or "").strip()
+            mtype = (m.get("type") or "checkpoints").strip()
+            filename = (m.get("filename") or "").strip() or url.rsplit("/", 1)[-1]
+            if not url or not filename:
+                errors.append(f"missing url/filename for {filename or 'unknown'}")
+                continue
+            from urllib.parse import urlencode
+            dl_url = f"{status_url}/download?{urlencode({'type': mtype, 'name': filename, 'url': url})}"
+            try:
+                resp = await self._client.get(dl_url, timeout=20.0)
+                if resp.status_code == 200:
+                    started.append(filename)
+                    logger.info("[PodManager] Queued live download on pod %s: %s -> %s/models/%s/ (reporter HTTP %d).",
+                                self.state.pod_id, filename, mtype, filename, resp.status_code)
+                else:
+                    errors.append(f"{filename}: reporter returned HTTP {resp.status_code}")
+                    logger.warning("[PodManager] Live download request for %s returned HTTP %d (expected 200).", filename, resp.status_code)
+            except Exception as exc:
+                errors.append(f"{filename}: {exc}")
+                logger.warning("[PodManager] Live download request for %s FAILED: %s", filename, exc)
+        return {"ok": not errors, "started": started, "errors": errors}
+
 
 # Single shared instance for the whole app.
 runpod_manager = RunPodManager()

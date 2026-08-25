@@ -346,10 +346,31 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 wanted, available, available[0],
             )
     else:
-        logger.error(
-            "[Server] Pod lists 0 checkpoints (expected >= 1) — the queued model download likely FAILED. "
-            "Generation will probably be rejected by ComfyUI."
+        # QUEUED-FILENAME FALLBACK (fix 2026-08-25): ComfyUI's /object_info
+        # scan can lag a just-finished download by a moment. The live log
+        # showed a 4.2 GB checkpoint at "0 checkpoints" while the file was
+        # already complete on disk — generation then used the workflow-default
+        # name and got rejected. If we queued a checkpoint, bet it landed by
+        # now and use ITS filename instead of the workflow default.
+        queued_ckpt = next(
+            (
+                (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
+                for m in (runpod_manager.state.queued_models or [])
+                if m.get("type") == "checkpoints"
+            ),
+            None,
         )
+        if queued_ckpt:
+            params["checkpoint"] = queued_ckpt
+            logger.warning(
+                "[Server] Checkpoint probe returned 0, but %d checkpoint(s) were queued — using queued filename '%s' as the checkpoint (ComfyUI may need a moment to rescan).",
+                sum(1 for m in (runpod_manager.state.queued_models or []) if m.get("type") == "checkpoints"), queued_ckpt,
+            )
+        else:
+            logger.error(
+                "[Server] Pod lists 0 checkpoints (expected >= 1) and none were queued — the queued model download likely FAILED. "
+                "Generation will probably be rejected by ComfyUI."
+            )
 
     # LoRA support: the workflow templates ship WITHOUT LoraLoader nodes, so
     # queued LoRAs used to silently do nothing. Insert a loader chain for
@@ -536,6 +557,26 @@ async def assistant_model_set(req: AssistantModelSetRequest) -> dict[str, Any]:
     set_active_model(req.model.strip())
     logger.info("[Server] Assistant model set to: %s", req.model.strip())
     return {"ok": True, "active": get_active_model()}
+
+
+class ModelsDownloadRequest(BaseModel):
+    models: list[dict[str, Any]]
+
+
+@app.post("/api/models/download")
+async def models_download(req: ModelsDownloadRequest) -> dict[str, Any]:
+    """Download one or more models onto the ALREADY-RUNNING pod (user mandate 2026-08-25).
+
+    This is what makes model selection NOT a launch prerequisite: the pod can
+    be launched first (or with some models), then more models are downloaded
+    live through the port-8189 reporter without re-deploying the pod.
+    """
+    if runpod_manager.state.status not in ("running", "starting", "creating"):
+        raise HTTPException(status_code=409, detail=f"Pod is not available for downloads (status: {runpod_manager.state.status}). Start a pod first.")
+    result = await runpod_manager.download_models_live([m for m in (req.models or []) if isinstance(m, dict)])
+    logger.info("[Server] Live model download request: %d model(s) -> started=%s errors=%s",
+                len(req.models or []), result.get("started"), result.get("errors"))
+    return result
 
 
 class ModelVerifyRequest(BaseModel):

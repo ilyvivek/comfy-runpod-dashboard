@@ -344,6 +344,33 @@ function handleProgressEvent(event) {
 
 /* ---------------- Pod control ---------------- */
 
+/* Trigger a LIVE download of a model onto a pod that is already running.
+   Queues the download through the backend (which talks to the pod's port-8189
+   reporter) so a model can be added AFTER launch (user mandate 2026-08-25:
+   model selection is not a launch prerequisite). Returns a friendly string. */
+function triggerLiveDownload(action) {
+    const type = action.model_type || action.type || "checkpoints";
+    const url = action.url || "";
+    const filename = action.filename || "";
+    const isPodActive = ["running", "starting", "creating"].includes(state.podStatus);
+    if (!isPodActive || !url) return "";
+    // Fire-and-forget: queue the download; the pod downloads in the background.
+    api("/api/models/download", {
+        method: "POST",
+        body: JSON.stringify({ models: [{ type, url, filename }] }),
+    }).then((res) => {
+        if (res && res.ok) {
+            log(`Live download started on the pod: ${res.started?.join(", ") || filename}`, "ok");
+            toast(`Downloading ${filename} on the pod...`, "success");
+        } else {
+            log(`Live download failed to start: ${res?.error || "unknown"}`, "err");
+        }
+    }).catch((err) => {
+        log(`Live download request error: ${err?.message || err}`, "err");
+    });
+    return ` (downloading on the running pod)`;
+}
+
 function addModelRow(type = "checkpoints", url = "", filename = "") {
     const row = document.createElement("div");
     row.className = "model-row";
@@ -1222,7 +1249,10 @@ async function init() {
                 $("gpu-select").value = action.value;
                 return `GPU selected: ${action.value}.`;
             }
-            case "add_model": addModelRow(action.model_type || "checkpoints", action.url || "", action.filename || ""); return "Model row added.";
+            case "add_model": {
+                addModelRow(action.model_type || "checkpoints", action.url || "", action.filename || "");
+                return "Model row added." + (triggerLiveDownload(action) ? "" : "");
+            }
             case "search_civitai": {
                 // The BACKEND runs the search against Civitai's API — the URLs
                 // in the result cards come from Civitai itself, never from the
