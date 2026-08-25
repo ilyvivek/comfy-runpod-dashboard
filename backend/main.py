@@ -341,42 +341,50 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # used to reject the whole prompt ("ckpt_name ... not in []" — seen live
     # 2026-08-24). Substitute whatever the pod really has instead.
     params = dict(req.params)
-    available = await _active_client.list_checkpoints()
-    if available:
-        wanted = params.get("checkpoint")
-        if not wanted:
-            for node in workflow.values():
-                inputs = node.get("inputs", {})
-                wanted = inputs.get("ckpt_name") or inputs.get("unet_name")
-                if wanted:
-                    break
-        if wanted and wanted not in available:
-            params["checkpoint"] = available[0]
-            logger.warning(
-                "[Server] Checkpoint '%s' is NOT on the pod (available: %s) — substituting '%s' so the prompt validates.",
-                wanted, available, available[0],
-            )
-    else:
-        # QUEUED-FILENAME FALLBACK (fix 2026-08-25): ComfyUI's /object_info
-        # scan can lag a just-finished download by a moment. The live log
-        # showed a 4.2 GB checkpoint at "0 checkpoints" while the file was
-        # already complete on disk — generation then used the workflow-default
-        # name and got rejected. If we queued a checkpoint, bet it landed by
-        # now and use ITS filename instead of the workflow default.
-        queued_ckpt = next(
-            (
-                (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
-                for m in (runpod_manager.state.queued_models or [])
-                if m.get("type") == "checkpoints"
-            ),
-            None,
+    # The bootstrap downloads every queued model BEFORE launching ComfyUI and
+    # ABORTS if any download fails (exit 1 on a missing file). So a checkpoint
+    # queued at launch is GUARANTEED to be on the pod — we can use its filename
+    # IMMEDIATELY and skip the 60-second /object_info scan that froze the UI on
+    # "Submitting workflow..." (seen live 2026-08-25: the model finished
+    # downloading at 15:01:54, ComfyUI came up at 15:02:22, but the scan still
+    # reported 0 checkpoints and the first generate attempt blocked for a full
+    # minute before the fallback kicked in).
+    queued_ckpt = next(
+        (
+            (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
+            for m in (runpod_manager.state.queued_models or [])
+            if m.get("type") == "checkpoints"
+        ),
+        None,
+    )
+    # Only trust the queued filename if it looks like a real model file. A bare
+    # Civitai version id (e.g. "1041855") is NOT a filename — in that case fall
+    # back to the live probe so we don't submit a bogus checkpoint name.
+    if queued_ckpt and queued_ckpt.lower().endswith((".safetensors", ".ckpt", ".bin", ".pt", ".pth")):
+        params["checkpoint"] = queued_ckpt
+        logger.info(
+            "[Server] Using queued checkpoint filename '%s' directly (bootstrap guarantees it is on the pod) — skipping the /object_info scan.",
+            queued_ckpt,
         )
-        if queued_ckpt:
-            params["checkpoint"] = queued_ckpt
-            logger.warning(
-                "[Server] Checkpoint probe returned 0, but %d checkpoint(s) were queued — using queued filename '%s' as the checkpoint (ComfyUI may need a moment to rescan).",
-                sum(1 for m in (runpod_manager.state.queued_models or []) if m.get("type") == "checkpoints"), queued_ckpt,
-            )
+    else:
+        # No usable queued checkpoint (pod launched with 0 models, or the model
+        # was added post-launch). Ask ComfyUI what it actually has so the prompt
+        # validates against a real name.
+        available = await _active_client.list_checkpoints()
+        if available:
+            wanted = params.get("checkpoint")
+            if not wanted:
+                for node in workflow.values():
+                    inputs = node.get("inputs", {})
+                    wanted = inputs.get("ckpt_name") or inputs.get("unet_name")
+                    if wanted:
+                        break
+            if wanted and wanted not in available:
+                params["checkpoint"] = available[0]
+                logger.warning(
+                    "[Server] Checkpoint '%s' is NOT on the pod (available: %s) — substituting '%s' so the prompt validates.",
+                    wanted, available, available[0],
+                )
         else:
             logger.error(
                 "[Server] Pod lists 0 checkpoints (expected >= 1) and none were queued — the queued model download likely FAILED. "

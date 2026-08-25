@@ -94,7 +94,17 @@ desktop_app.py (pywebview window)
    `positive`/`negative` links to find the right CLIPTextEncode nodes, then
    fills prompt, negative prompt, seed, steps, CFG, sampler, scheduler, and
    appends LoRA trigger words to the positive prompt.
-2. `POST /prompt` with a random `client_id`; ComfyUI returns a `prompt_id`.
+2. **Checkpoint resolution (fixed 2026-08-25):** before submitting, the app
+   picks the checkpoint name. If a checkpoint was queued at pod launch, the
+   bootstrap GUARANTEES it is on the pod (it aborts on any download failure),
+   so the app uses that queued filename IMMEDIATELY and skips ComfyUI's
+   `/object_info` scan. This fixed a real freeze: the model finished
+   downloading, ComfyUI came up, but the scan still reported 0 checkpoints and
+   the first generate attempt blocked for a full minute on "Submitting
+   workflow..." before the fallback kicked in. The scan is only used when NO
+   checkpoint was queued (pod launched with 0 models, or a model added
+   post-launch).
+3. `POST /prompt` with a random `client_id`; ComfyUI returns a `prompt_id`.
 3. A WebSocket to `/ws?clientId=...` streams `progress`, `executing` (node),
    `execution_error`, and `execution_success` events. IMPORTANT (verified from
    the "step 0 of 0" bug): ComfyUI's `progress` frames carry the fields

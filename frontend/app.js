@@ -525,9 +525,18 @@ function addModelRow(type = "checkpoints", url = "", filename = "") {
     // Prevent duplicate model rows (fix 2026-08-25): the live log showed the
     // same filename queued twice (1945 MB then 8585 MB) because the model list
     // had duplicate entries — the pod then re-downloaded and wasted time.
-    const dupeCheck = [...$("model-rows").children].some((r) =>
-        (r.dataset.filename || r.children[1].value.trim()) === (filename || url)
-    );
+    // Compare by BOTH the download URL and the resolved filename, so a row
+    // added with a URL and another added with the same resolved filename (or
+    // vice versa) are still caught as duplicates.
+    const newUrl = String(url || "").trim();
+    const newName = String(filename || "").trim();
+    const dupeCheck = [...$("model-rows").children].some((r) => {
+        const existingUrl = String(r.children[1].value || "").trim();
+        const existingName = String(r.dataset.filename || "").trim();
+        if (newUrl && existingUrl && newUrl === existingUrl) return true;
+        if (newName && existingName && newName === existingName) return true;
+        return false;
+    });
     if (dupeCheck) {
         log(`Skipped duplicate model row: ${filename || url}`, "warn");
         return;
@@ -683,10 +692,29 @@ async function generate() {
     $("progress-label").textContent = "Submitting workflow...";
     log(`Submitting generation: workflow=${payload.workflow}, steps=${payload.params.steps}, cfg=${payload.params.cfg}, seed=${payload.params.seed}.`);
 
+    // The POST /api/generate is a single blocking request: the backend builds
+    // the workflow, resolves the checkpoint, and submits it to ComfyUI before
+    // returning the prompt_id. That can take a few seconds (or longer if the
+    // pod's model scan is slow), so show a LIVE "still working" status instead
+    // of a frozen label that looks like a hang (seen live 2026-08-25).
+    const submitMsgs = [
+        "Submitting workflow...",
+        "Checking models on the pod...",
+        "Sending to ComfyUI...",
+        "Still working — pod is preparing the image...",
+    ];
+    let submitIdx = 0;
+    const submitTimer = setInterval(() => {
+        submitIdx = (submitIdx + 1) % submitMsgs.length;
+        $("progress-label").textContent = submitMsgs[submitIdx];
+    }, 4000);
+
     try {
         const res = await api("/api/generate", { method: "POST", body: JSON.stringify(payload) });
+        clearInterval(submitTimer);
         log(`Workflow accepted by ComfyUI (prompt id ${res.prompt_id}). Streaming progress...`, "ok");
     } catch (err) {
+        clearInterval(submitTimer);
         state.generating = false;
         $("progress-label").textContent = "Submission failed";
         log(`Generation submission failed: ${err.message}`, "err");
