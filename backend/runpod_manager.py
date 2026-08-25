@@ -678,8 +678,17 @@ class RunPodManager:
                         running_since = time.time()
                         if isinstance(started_at, str) and started_at:
                             # Format verified live: "YYYY-MM-DD HH:MM:SS.ffffff +0000 UTC".
+                            # TIMEZONE FIX (user report 2026-08-25): the old
+                            # `mktime(...) - time.timezone` math treated the
+                            # UTC timestamp as LOCAL time and then shifted it
+                            # by the STANDARD offset (wrong during DST), which
+                            # landed running_since ~1 hour IN THE PAST — so
+                            # "Session" started at exactly one hour of billing
+                            # (i.e. at the Rate) instead of $0. Parse as UTC
+                            # explicitly instead.
                             try:
-                                running_since = time.mktime(time.strptime(started_at[:19], "%Y-%m-%d %H:%M:%S")) - time.timezone
+                                from datetime import datetime as _dt, timezone as _tz
+                                running_since = _dt.strptime(started_at[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=_tz.utc).timestamp()
                             except ValueError:
                                 pass
                         self.state.running_since = running_since

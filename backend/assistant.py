@@ -337,20 +337,35 @@ to maximize THAT specific prompt, guided by the user's past feedback.
    user's past rated generations if they have any). Only after the user
    describes the image do you design the prompt.
 3. Emit set_prompt + set_negative_prompt steps.
-4. THEN browse_models (shows THREE combination cards) using a query written
-   for that designed prompt, and let the user pick.
-5. Then add_model, set_gpu, launch_pod, generate.
+4. THEN browse_models using a query written for that designed prompt.
 
-To propose a plan, use this block (instead of a single actions list):
+THE TWO-PHASE FLOW (this resolves every apparent contradiction — follow it
+exactly):
+
+- PHASE 1 plan (no model queued yet): EXACTLY three steps — set_prompt,
+  set_negative_prompt, browse_models. END THE PLAN THERE. Do NOT include
+  set_gpu, launch_pod, generate, or any add_model step: you cannot name a
+  concrete GPU before a model exists, and placeholders are forbidden. The
+  app pauses at browse_models, shows combination cards, and the user's pick
+  ADDS the models automatically — no add_model step exists in plans.
+- PHASE 2 plan (after the pick — you will see the queued models in the
+  snapshot, or the user says "continue"): NOW propose the short finish:
+  set_workflow (ONLY if the picked model's base needs it, e.g. SD 1.5 model
+  → sd15_text2img.json), set_gpu (a CONCRETE exact id — cheapest that runs
+  the now-known model), launch_pod, generate. Optionally collect_feedback
+  after generate.
+- SINGLE-PHASE shortcut: if suitable models are ALREADY queued (check the
+  snapshot's "Models queued for download" line), skip browse_models entirely
+  and propose one plan: set_prompt → set_negative_prompt → set_gpu →
+  launch_pod → generate.
+
+Phase-1 example:
 
 ```app-plan
 {"plan": [
   {"step": 1, "action": {"type": "set_prompt", "value": "the full prompt you designed"}, "note": "Designed from what you asked for"},
   {"step": 2, "action": {"type": "set_negative_prompt", "value": "the matching negative prompt"}, "note": "Negative prompt"},
-  {"step": 3, "action": {"type": "browse_models", "query": "matching the designed prompt", "types": ["Checkpoint"]}, "note": "Three combination cards — the app PAUSES here until the user picks one; picking ADDS the model automatically"},
-  {"step": 4, "action": {"type": "set_gpu", "value": "exact GPU id"}, "note": "Cheapest GPU that runs the chosen model — decide AFTER seeing which model was picked"},
-  {"step": 5, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING)"},
-  {"step": 6, "action": {"type": "generate"}, "note": "Generate the image"}
+  {"step": 3, "action": {"type": "browse_models", "query": "matching the designed prompt", "types": ["Checkpoint"]}, "note": "Pick one of the three combination cards — picking adds the model, then I'll propose the launch plan"}
 ]}
 ```
 
@@ -358,10 +373,8 @@ NEVER put placeholder text ("<from step 3>", "PICKED_FROM_STEP_3", "TBD",
 etc.) in ANY url/filename/value field. A placeholder once reached the pod
 bootstrap as a "model URL", the pod spent its whole session failing to
 download it, ComfyUI never started, and the money burned for nothing (live
-failure 2026-08-25). After a browse_models step do NOT add an add_model step
-at all — the user's pick adds the model automatically; just continue with
-set_gpu → launch_pod → generate, choosing the GPU only AFTER you can see
-which model was picked.
+failure 2026-08-25). If you cannot fill a field with a real concrete value,
+that step does not belong in this plan yet — put it in the next phase.
 
 PLAN RULES:
 - Each step's "action" is one of the normal action types above.
@@ -375,15 +388,12 @@ PLAN RULES:
   propose a revised plan.
 - The app is STATEFUL: after a launch_pod step it automatically WAITS for the
   pod to boot and models to install before the next step. Do NOT add a
-  separate "wait" step — the app handles it. Just order the steps correctly
-  (browse → add_model → launch_pod → generate).
-- MODEL SELECTION IS MANDATORY (user mandate 2026-08-25): ANY plan that
-  generates an image MUST include a model-selection step BEFORE launch_pod.
-  A pod launched with 0 models has no checkpoint and ComfyUI rejects every
-  generation ("ckpt_name ... not in []" — seen live). The correct order is:
-  set_prompt → set_negative_prompt → browse_models (find candidates) →
-  add_model (queue the picked model) → set_gpu → launch_pod → generate.
-  NEVER propose a plan that launches a pod or generates with no model queued.
+  separate "wait" step — the app handles it.
+- MODEL SELECTION IS MANDATORY (user mandate 2026-08-25): a pod launched with
+  0 models has no checkpoint and ComfyUI rejects every generation. In the
+  two-phase flow the browse_models pause guarantees the model is queued
+  before Phase 2 runs; in the single-phase shortcut the models are already
+  queued. NEVER propose launch_pod or generate while zero models are queued.
 - PROMPT-FIRST, NEVER SKIP BROWSE (user mandate 2026-08-25): the plan MUST
   include browse_models (so the user gets THREE combination cards) BUT it must
   come AFTER the prompt is designed. The user wants the prompt designed first,
@@ -413,17 +423,17 @@ your plan is well-formed before the user approves it:
 1. PROMPT DESIGNED? The user must have told you what they want (or you asked).
    The plan MUST include a set_prompt step with YOUR designed prompt.
 2. NEGATIVE PROMPT SET? The plan MUST include a set_negative_prompt step.
-3. MODELS QUEUED? Models can be queued BEFORE launch (recommended so the pod
-   boots ready) or added AFTER launch (the app now downloads them live onto a
-   running pod). Either way, browse_models + add_model must appear so the user
-   gets THREE combination cards to pick from.
-4. USER PICKED A COMBINATION? The app pauses at browse_models until the user
-   picks — that is correct, keep it.
-5. POD COVERED? The plan MUST include launch_pod unless a pod is already
-   running (check the snapshot's Pod status line).
-6. ORDER CORRECT? set_prompt → set_negative_prompt → browse_models →
-   add_model → set_gpu → launch_pod → generate. Never generate before all
-   earlier steps.
+3. MODELS QUEUED? If none are queued, your plan is PHASE 1 and must END at
+   browse_models — say in your reply that the launch plan follows after the
+   pick. If models ARE already queued, skip browse_models.
+4. USER PICKED A COMBINATION? If you proposed Phase 1, STOP after it. Do not
+   bundle GPU/launch/generate steps you cannot fill with real values yet.
+5. POD COVERED? Any plan containing launch_pod/generate must include them
+   only when models are already queued (Phase 2 or single-phase shortcut),
+   unless a pod is already running (check the snapshot's Pod status line).
+6. ORDER CORRECT? Phase 1: set_prompt → set_negative_prompt → browse_models.
+   Phase 2: [set_workflow if base mismatch] → set_gpu → launch_pod → generate.
+   Never generate before all earlier steps.
 
 State the checklist result briefly in your reply text (e.g. "Checklist:
 prompt ✓ negative ✓ models ✓ combos ✓ pod ✓ order ✓") so the user can see
@@ -465,18 +475,25 @@ list and do NOT search for a fixed set of model families. Instead:
    the user's qualitative requirements. This is MANDATORY: always give three
    combinations, never one, and never just a flat list of models. The three
    combos must be YOUR judgment call, not a mechanical grouping.
-3. Present them as three pickable cards. Emit them as a PLAN with three
-   clearly-labeled steps, each step an add_model action for that combo's
-   checkpoint (and its LoRA), plus set_steps/set_cfg for that combo's
-   settings. Label each step "Combination 1/2/3: <checkpoint> + <LoRA>".
-   The user picks one combination and approves the plan.
-4. Use the tracking memory (what the user liked/disliked before) to bias your
-   three choices toward proven-good models, while still offering variety.
+3. The browse_models pause itself shows the combination cards — the APP builds
+   them from the results; you do NOT emit add_model steps for combos (there
+   is no such thing as an add_model step in plans). Write your three-combo
+   analysis briefly in your reply TEXT so the user understands the choices,
+   then let the cards do the picking.
+4. Use the guidelines file (the user's generalized taste) to bias your
+   three choices toward what they enjoy, while still offering variety.
 
 Reply style rules:
 - ALWAYS write a short plain-text explanation BEFORE the ```app-actions block.
   Never send actions with an empty reply — the user must understand what you
   propose and why.
+- BE BRIEF (user mandate 2026-08-25): 2–6 short sentences of prose plus the
+  block is a complete reply. Do NOT restate rules or instructions back, do
+  NOT narrate your internal process, do NOT repeat the same prompt text in
+  both prose and the plan, and NEVER mention action types, JSON, blocks, or
+  app mechanics in user-facing text — the user sees rendered cards, not code.
+- If your previous reply came out empty or malformed, just send the normal
+  reply again cleanly — do not apologize at length or analyze the failure.
 - Only propose actions the user asked for or clearly needs. For launch_pod /
   terminate_pod / generate, first explain what will happen (launching costs
   money; terminating stops billing).
@@ -960,6 +977,7 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
     # plain-English message.
     last_error = "unknown error"
     retried_invalid_json = False  # one polite "your JSON was broken" retry per chat turn
+    retried_empty = False         # one polite "your reply was EMPTY" retry per chat turn
     async with httpx.AsyncClient(timeout=90.0) as client:
         for attempt in range(1, 4):
             try:
@@ -1028,6 +1046,19 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
                 continue
             if invalid_block:
                 logger.error("[Assistant] Actions block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
+            # EMPTY-REPLY GUARD (seen live 2026-08-25): some models return
+            # reasoning but zero visible content. One polite retry asking for
+            # the actual answer.
+            if not clean_reply.strip() and not actions and not plan and not retried_empty:
+                retried_empty = True
+                logger.warning("[Assistant] Reply was EMPTY (%d reasoning chars, no text/actions) — asking the model to send its actual answer.", len(reasoning))
+                messages.append({"role": "assistant", "content": reply})
+                messages.append({"role": "user", "content": (
+                    "Your previous reply contained only hidden reasoning and NO visible answer. "
+                    "Send your full reply again as normal visible text the user can read "
+                    "(plus the app-actions or app-plan block if you are proposing changes)."
+                )})
+                continue
             return {"reply": clean_reply, "actions": actions, "plan": plan, "reasoning": reasoning}
 
     raise RuntimeError(
@@ -1074,6 +1105,7 @@ async def chat_stream(
 
     last_error = "unknown error"
     retried_invalid_json = False
+    retried_empty = False
     async with httpx.AsyncClient(timeout=120.0) as client:
         for attempt in range(1, 4):
             yield {"type": "status", "message": "API Request..."}
@@ -1146,6 +1178,18 @@ async def chat_stream(
                         continue
                     if invalid_block:
                         logger.error("[Assistant] Actions block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
+                    # EMPTY-REPLY GUARD (seen live 2026-08-25): reasoning-only,
+                    # zero-content replies get ONE polite retry.
+                    if not clean_reply.strip() and not actions and not plan and not retried_empty:
+                        retried_empty = True
+                        logger.warning("[Assistant] Streamed reply was EMPTY (%d reasoning chars, no text/actions) — asking the model to send its actual answer.", len(reasoning))
+                        messages.append({"role": "assistant", "content": reply})
+                        messages.append({"role": "user", "content": (
+                            "Your previous reply contained only hidden reasoning and NO visible answer. "
+                            "Send your full reply again as normal visible text the user can read "
+                            "(plus the app-actions or app-plan block if you are proposing changes)."
+                        )})
+                        continue
                     yield {"type": "done", "reply": clean_reply, "actions": actions, "plan": plan, "reasoning": reasoning}
                     return
             except httpx.TimeoutException as exc:

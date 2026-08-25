@@ -383,17 +383,19 @@ can propose a revised plan.
 
 **Stateful execution (fixed 2026-08-25):** the app is STATEFUL — after a
 `launch_pod` step it automatically WAITS for the pod to boot and models to
-install before the next step. Do NOT add a separate "wait" step; just order
-the steps correctly (browse → add_model → launch_pod → generate). This fixed
+install before the next step. Do NOT add a separate "wait" step. Plans follow
+the TWO-PHASE flow: Phase 1 = set_prompt → set_negative_prompt → browse_models
+(ends there; the user's pick adds the model — there is NO add_model plan
+step); Phase 2 (after the pick) = [set_workflow if base mismatch] → set_gpu →
+launch_pod → generate. This fixed
 a real bug where the agent generated before the 6.6 GB model finished
 downloading ("Pod lists 0 checkpoints").
 
 **MODEL SELECTION IS MANDATORY (user mandate 2026-08-25):** ANY plan that
 generates an image MUST include a model-selection step BEFORE `launch_pod`. A
 pod launched with 0 models has no checkpoint and ComfyUI rejects every
-generation ("ckpt_name ... not in []" — seen live 2026-08-25). The correct
-order is: `browse_models` (find candidates) → `add_model` (queue the picked
-model) → `launch_pod` → `generate`. NEVER propose a plan that launches a pod
+generation ("ckpt_name ... not in []" — seen live 2026-08-25). NEVER propose a
+plan that launches a pod
 or generates with no model queued.
 
 **Feedback after generation (user mandate 2026-08-25):** after a `generate`

@@ -1834,16 +1834,20 @@ async function init() {
        step. Polls the model rows until at least one model is queued (the
        "Add this combination" / "Launch pod" buttons call addModelRow). This
        prevents the plan from launching a pod with a placeholder model. */
-    async function waitForModelSelection(timeoutSec) {
+    async function waitForModelSelection(timeoutSec, baselineCount = 0) {
+        // BASELINE FIX (user report 2026-08-25): waiting for "any model" was
+        // satisfied by models queued BEFORE the browse, so the plan blew
+        // straight through the pause and launched without a pick. We now wait
+        // for the count to EXCEED the pre-browse baseline — i.e. a NEW pick.
         const deadline = Date.now() + timeoutSec * 1000;
         while (Date.now() < deadline) {
-            if (collectModels().length > 0) {
-                log(`[Dashboard] Model selection detected: ${collectModels().length} model(s) queued.`, "ok");
+            if (collectModels().length > baselineCount) {
+                log(`[Dashboard] New model selection detected: ${collectModels().length} queued (baseline was ${baselineCount}).`, "ok");
                 return true;
             }
             await sleep(2000);
         }
-        log(`[Dashboard] No model selected within ${timeoutSec}s.`, "err");
+        log(`[Dashboard] No NEW model selected within ${timeoutSec}s (baseline ${baselineCount}).`, "err");
         return false;
     }
 
@@ -2025,6 +2029,9 @@ async function init() {
                             continue;
                         }
                     }
+                    // Baseline BEFORE browsing, so the pause below waits for a
+                    // genuinely NEW pick instead of pre-existing queue rows.
+                    const modelBaseline = collectModels().length;
                     await applyAction(action);
                     // Stateful waiting: after launching a pod, WAIT for it to
                     // be running and ComfyUI ready before the next step. After
@@ -2033,13 +2040,12 @@ async function init() {
                     // models installed" bug (observed 2026-08-25).
                     if (action.type === "browse_models") {
                         // CRITICAL: after browsing, PAUSE and wait for the user
-                        // to pick a combination (which queues a model). Without
-                        // this, the next step (launch_pod) fires immediately
-                        // with a placeholder "<from step 1 pick>" model and
-                        // wastes money (seen live 2026-08-25).
+                        // to pick a combination (which queues a NEW model).
+                        // Without this, the next step (launch_pod) fires
+                        // immediately and wastes money (seen live 2026-08-25).
                         markStatus("ok", "⏳ Waiting for you to pick a combination above...");
-                        const picked = await waitForModelSelection(600);
-                        if (!picked) throw new Error("No model was selected. Pick a combination to continue the plan.");
+                        const picked = await waitForModelSelection(600, modelBaseline);
+                        if (!picked) throw new Error("No new model was selected. Pick one of the combination cards to continue the plan.");
                         markStatus("ok", "✓ Model selected — continuing the plan.");
                     } else if (action.type === "launch_pod") {
                         // If the user already launched via "Launch pod with
@@ -2158,6 +2164,16 @@ async function init() {
         thinkingToggle.appendChild(thinkingBody);
         box.appendChild(thinkingToggle);
 
+        // LOCK ALGORITHM (user request 2026-08-25): the thinking pane follows
+        // new thoughts by DEFAULT (locked). When the user scrolls up inside
+        // it, it UNLOCKS so old thoughts stay readable; scrolling back to the
+        // bottom RE-LOCKS it and following resumes.
+        let thinkingLocked = true;
+        thinkingBody.addEventListener("scroll", () => {
+            const distFromBottom = thinkingBody.scrollHeight - thinkingBody.scrollTop - thinkingBody.clientHeight;
+            thinkingLocked = distFromBottom < 24;
+        });
+
         // The final reply element (streamed live).
         const replyEl = document.createElement("div");
         replyEl.className = "msg msg-ai";
@@ -2243,7 +2259,9 @@ async function init() {
                         // box's own scrollbar to its bottom while streaming.
                         // This scrolls ONLY the small thinking pane — the main
                         // chat and the user's place in it are untouched.
-                        thinkingBody.scrollTop = thinkingBody.scrollHeight;
+                        // Follow only while LOCKED (see the scroll listener on
+                        // this pane) — manual scroll-up is never overridden.
+                        if (thinkingLocked) thinkingBody.scrollTop = thinkingBody.scrollHeight;
                         followScroll();
                     } else if (evt.type === "content") {
                         replyText += evt.delta || "";
