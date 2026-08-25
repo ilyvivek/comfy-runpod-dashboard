@@ -1026,7 +1026,8 @@ async function init() {
             case "terminate_pod": return "terminate the pod";
             case "generate": return "start a generation";
             case "edit_knowledge": return `edit reference file: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
-            case "edit_calibration": return `edit calibration memory: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
+            case "edit_guidelines": return `edit preference guidelines: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
+            case "request_raw_access": return `request permission to view raw data (${action.scope || "recent tracking history"})`;
             case "record_feedback": return `record feedback on ${action.output} (${action.liked ? "liked" : "disliked"})`;
             case "collect_feedback": return `ask for feedback on ${action.output}`;
             default: return JSON.stringify(action);
@@ -1283,15 +1284,20 @@ async function init() {
             info.className = "diff-box";
             info.textContent = "+ Start a generation now";
             card.appendChild(info);
-        } else if (action.type === "edit_knowledge" || action.type === "edit_calibration") {
+        } else if (action.type === "edit_knowledge" || action.type === "edit_guidelines") {
             // One pair: red = the text being replaced (read-only), green = the
             // replacement (editable). Approving applies the green side alone.
-            const isCalib = action.type === "edit_calibration";
-            card._summary = `${isCalib ? "edit calibration memory" : "edit reference file"}: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
+            const isGuidelines = action.type === "edit_guidelines";
+            card._summary = `${isGuidelines ? "edit preference guidelines" : "edit reference file"}: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             addEditableDiff(card, edits, "replace",
-                isCalib ? "Rule text to replace" : "Text to replace", action.find,
-                isCalib ? "New rule text" : "New text", action.replace,
+                isGuidelines ? "Guideline text to replace" : "Text to replace", action.find,
+                isGuidelines ? "New guideline text" : "New text", action.replace,
                 (v) => applyAction({ ...action, replace: v }));
+        } else if (action.type === "request_raw_access") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = `+ The AI asks PERMISSION to view raw data (${action.scope || "recent tracking history"}) for: ${action.reason || "your request"}. Approving attaches a one-off digest to the next message ONLY — nothing raw is ever fed by default.`;
+            card.appendChild(info);
         } else if (action.type === "edit_workflow") {
             const info = document.createElement("div");
             info.className = "diff-box";
@@ -1631,13 +1637,40 @@ async function init() {
                 if (!res.ok) throw new Error(res.error || "Edit rejected");
                 return res.message || "Knowledge updated.";
             }
-            case "edit_calibration": {
-                const res = await api("/api/assistant/calibration/apply", {
+            case "edit_guidelines": {
+                const res = await api("/api/assistant/guidelines/apply", {
                     method: "POST",
-                    body: JSON.stringify({ find: action.find, replace: action.replace }),
+                    body: JSON.stringify({
+                        find: action.find,
+                        replace: action.replace,
+                        episodes: Array.isArray(action.episodes) ? action.episodes.map(String) : [],
+                    }),
                 });
                 if (!res.ok) throw new Error(res.error || "Edit rejected");
-                return res.message || "Calibration updated.";
+                const marked = res.episodes_marked ? ` (${res.episodes_marked} episode(s) distilled.)` : "";
+                return (res.message || "Guidelines updated.") + marked;
+            }
+            case "request_raw_access": {
+                // USER PERMISSION GATE (user mandate 2026-08-25): raw data is
+                // NEVER attached automatically. Approving this action fetches a
+                // bounded digest ONCE and hands it to the AI as the next chat
+                // message; it is up to the AI to use it only for this request.
+                const data = await api("/api/tracking");
+                const gens = Array.isArray(data?.generations) ? data.generations.slice(-20) : [];
+                const base = (p) => String(p || "").replace(/^.*[\\\\/]/, "");
+                const digest = gens.map((g) => {
+                    const fb = g.feedback || {};
+                    const ratings = fb.ratings ? Object.entries(fb.ratings).map(([k, v]) => `${k}=${v}`).join(", ") : "";
+                    const verdict = fb.liked === true ? "LIKED" : fb.liked === false ? "DISLIKED" : "unrated";
+                    return `${base(g.output)}: model=${g.checkpoint || "?"} steps=${g.steps ?? "?"} cfg=${g.cfg ?? "?"} sampler=${g.sampler || "?"} | ${verdict}${ratings ? ` [${ratings}]` : ""}${fb.note ? ` note:"${fb.note}"` : ""}`;
+                }).join("\n");
+                setTimeout(() => {
+                    $("assistant-input").value =
+                        `[RAW DATA ACCESS — the user APPROVED your request. Scope: ${String(action.scope || "recent tracking history")}. Use this ONLY for the current request and do NOT treat it as durable memory; durable knowledge still belongs in the guidelines file via edit_guidelines.]\n\n` +
+                        `Recent tracked generations (raw, oldest first):\n${digest || "(none recorded)"}`;
+                    sendAssistantMessage();
+                }, 300);
+                return "Raw data approved — attaching the digest to the next message.";
             }
             case "edit_workflow": {
                 const res = await api("/api/workflows/edit", {
@@ -2221,6 +2254,24 @@ async function init() {
         box.scrollTop = box.scrollHeight;
     }
     $("assistant-send").addEventListener("click", sendAssistantMessage);
+
+    // ---- Experimentation (manual batch mode, user mandate 2026-08-25) ----
+    // The button asks the AI to design a SHORT experiment plan: each test
+    // generation answers ONE open question from ONE guidelines section by
+    // varying as little as possible, with feedback collection after each.
+    // The AI proposes it as an app-plan; nothing runs without approval and
+    // every test costs real GPU money while the pod runs.
+    $("assistant-experiment").addEventListener("click", () => {
+        setPanelOpen(true);
+        $("assistant-input").value =
+            "Run an experiment session: read the Open questions blocks in the preference guidelines, " +
+            "pick the 2-3 most valuable unanswered questions from DIFFERENT sections, and propose an " +
+            "app-plan of test generations that answers them — one variable changed per test against a " +
+            "stable baseline prompt, with a collect_feedback step after each generate step. Keep the " +
+            "batch short (each image costs real GPU money) and explain what each test will teach you.";
+        sendAssistantMessage();
+        log("[Dashboard] Experiment session requested — the AI will propose a test plan for approval.");
+    });
     chatInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();

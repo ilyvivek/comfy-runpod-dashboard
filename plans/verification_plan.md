@@ -145,7 +145,7 @@ This plan covers all verification tasks that require a live run of the applicati
 | 4 | Paste THE SAME Civitai URL, click **Resolve** | Log shows: "Skipped duplicate model row: [filename]" (warn level) | Second row added (duplicate) |
 | 5 | Check dashboard.log | Line: `[Dashboard HH:MM:SS] Skipped duplicate model row: [filename]` | No such log line |
 
-**Notes:** The duplicate check in `addModelRow()` compares `dataset.filename` or URL input value.
+**Notes:** The duplicate check in `addModelRow()` compares by both URL and resolved filename.
 
 ---
 
@@ -230,8 +230,3 @@ flowchart TD
     L -->|Yes| M[C2: Rotate Log]
     L -->|No| N[Debug & Fix]
     N --> A
-```
-
----
-
-**Next Steps:** Run through A1–A5 first (highest priority). Report any failures with log excerpts for diagnosis.

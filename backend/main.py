@@ -953,6 +953,17 @@ class KnowledgeEditRequest(BaseModel):
     replace: str
 
 
+class GuidelinesEditRequest(KnowledgeEditRequest):
+    """One user-approved guidelines-file edit.
+
+    `episodes` optionally names the output files (basenames) this edit
+    distills. On success those episodes are marked CONSUMED in the tracking
+    store so they stop being fed to the AI — that is what closes the learning
+    loop without ever showing it raw history.
+    """
+    episodes: list[str] = []
+
+
 @app.post("/api/assistant/knowledge/apply")
 async def assistant_knowledge_apply(req: KnowledgeEditRequest) -> dict[str, Any]:
     """Apply ONE user-approved find/replace edit to the assistant knowledge file."""
@@ -962,19 +973,26 @@ async def assistant_knowledge_apply(req: KnowledgeEditRequest) -> dict[str, Any]
     return apply_knowledge_edit(req.find, req.replace)
 
 
-@app.post("/api/assistant/calibration/apply")
-async def assistant_calibration_apply(req: KnowledgeEditRequest) -> dict[str, Any]:
-    """Apply ONE user-approved find/replace edit to the AI's calibration memory.
+@app.post("/api/assistant/guidelines/apply")
+async def assistant_guidelines_apply(req: GuidelinesEditRequest) -> dict[str, Any]:
+    """Apply ONE user-approved find/replace edit to the AI's guidelines memory.
 
-    The calibration file (assistant_calibration.md, next to the exe) holds the
-    learned decision rules the AI must follow on every turn — model choice,
-    GPU choice, prompt design, settings. Rules only ever change when the user
-    approves the proposed diff here.
+    The guidelines file (assistant_guidelines.md, next to the exe) holds the
+    GENERALIZED preference guidelines the AI must follow on every turn, headed
+    by binding META-GUIDELINES. Guidelines only ever change when the user
+    approves the proposed diff here. When the approved action listed episodes,
+    they are marked distilled so the AI never sees them again.
     """
-    from backend.assistant import apply_calibration_edit
+    from backend.assistant import apply_guidelines_edit
+    from backend.model_tracking import mark_episodes_distilled
 
-    logger.info("[Server] User-approved calibration edit: replace %.60s with %.60s", req.find, req.replace)
-    return apply_calibration_edit(req.find, req.replace)
+    logger.info("[Server] User-approved guidelines edit: replace %.60s with %.60s (%d episode(s) named)",
+                req.find, req.replace, len(req.episodes))
+    result = apply_guidelines_edit(req.find, req.replace)
+    if result.get("ok") and req.episodes:
+        marked = mark_episodes_distilled(req.episodes)
+        result["episodes_marked"] = marked
+    return result
 
 
 @app.websocket("/api/ws/progress")

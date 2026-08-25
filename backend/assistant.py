@@ -52,84 +52,59 @@ def set_active_model(model_id: str) -> None:
         logger.info("[Assistant] Active OpenRouter model set to: %s", _active_model)
 
 KNOWLEDGE_FILENAME = "assistant_knowledge.md"
-CALIBRATION_FILENAME = "assistant_calibration.md"
-
-# Seed content written on first run. The AI proposes edits to this file via
-# the edit_calibration action; every change needs the user's approval. The
-# file is injected into EVERY chat turn as BINDING decision guidance — it is
-# how the assistant actually thinks about this user, not just a reference.
-DEFAULT_CALIBRATION = """# User Calibration — learned decision rules
-
-Rules below were proposed by the assistant and APPROVED by the user, based on
-the user's ratings and written feedback. Each rule states WHAT to do and the
-EVIDENCE behind it. Add new rules with evidence; update a rule (don't duplicate
-it) when new evidence strengthens or weakens it.
-
-## Model selection
-
-(none learned yet — rules appear here as the user rates generations)
-
-## GPU choice
-
-(none learned yet)
-
-## Prompt design
-
-(none learned yet)
-
-## Workflow settings (steps / CFG / sampler / resolution)
-
-(none learned yet)
-
-## General preferences
-
-(none learned yet)
-"""
+GUIDELINES_FILENAME = "assistant_guidelines.md"
 
 
-def _calibration_path() -> Path:
-    """Locate the LIVE calibration file next to the exe (frozen) or backend dir.
+def _guidelines_path() -> Path:
+    """Locate the LIVE guidelines file next to the exe (frozen) or backend dir.
 
-    Same survival strategy as the knowledge file: PyInstaller extracts bundles
-    to a THROWAWAY temp folder, so the editable copy must live NEXT TO THE EXE
-    and is seeded on first run.
+    GUIDELINES SYSTEM (2026-08-25, user mandate): this file REPLACES the old
+    calibration memory. It holds GENERALIZED preference guidelines (never raw
+    records) organized into behavioral sections, headed by binding
+    META-GUIDELINES that govern how the AI processes feedback and maintains
+    the file itself.
+
+    Survival strategy: PyInstaller extracts bundled files to a THROWAWAY temp
+    folder (_MEIPASS), so the EDITABLE copy must live NEXT TO THE EXE. On
+    first run it is seeded from the bundled template; after that the copy
+    next to the exe is authoritative and survives restarts.
     """
     if getattr(sys, "frozen", False):
-        live = Path(sys.executable).resolve().parent / CALIBRATION_FILENAME
+        live = Path(sys.executable).resolve().parent / GUIDELINES_FILENAME
         if live.exists():
             return live
+        bundled = Path(getattr(sys, "_MEIPASS", "")) / "backend" / GUIDELINES_FILENAME
         try:
-            live.write_text(DEFAULT_CALIBRATION, encoding="utf-8")
-            logger.info("[Assistant] Seeded the calibration memory file at %s.", live)
-            return live
+            if bundled.exists():
+                shutil.copyfile(bundled, live)
+                logger.info("[Assistant] Seeded the editable guidelines file at %s from the bundled template.", live)
+                return live
         except Exception as exc:
-            logger.error("[Assistant] Could NOT create the calibration file at %s (%s) — calibration will be empty this session.", live, exc)
+            logger.error("[Assistant] Could NOT seed the guidelines file at %s from %s (%s) — starting empty; the AI will have NO preference guidance.", live, bundled, exc)
             return live
-    live = Path(__file__).resolve().parent / CALIBRATION_FILENAME
-    if not live.exists():
-        try:
-            live.write_text(DEFAULT_CALIBRATION, encoding="utf-8")
-            logger.info("[Assistant] Seeded the calibration memory file at %s.", live)
-        except Exception as exc:
-            logger.error("[Assistant] Could NOT seed the calibration file at %s: %s", live, exc)
-    return live
+        logger.warning("[Assistant] No guidelines template found bundled or at %s — starting empty.", live)
+        return live
+    return Path(__file__).resolve().parent / GUIDELINES_FILENAME
 
 
-def load_calibration() -> str:
-    """Return the calibration file content, wrapped as binding system-prompt text."""
-    path = _calibration_path()
+def load_guidelines() -> str:
+    """Return the guidelines file content, wrapped as binding system-prompt text."""
+    path = _guidelines_path()
     try:
         content = path.read_text(encoding="utf-8")
     except OSError as exc:
-        logger.error("[Assistant] Could not read calibration file at %s: %s", path, exc)
+        logger.error("[Assistant] Could not read guidelines file at %s: %s", path, exc)
         return ""
     return (
-        "\n## USER CALIBRATION — learned decision rules (BINDING)\n\n"
-        "The rules below were approved by THIS user. They capture their taste\n"
-        "from real ratings and feedback. When they conflict with generic best\n"
-        "practices, FOLLOW THESE RULES — they apply to every model choice, GPU\n"
-        "choice, prompt you design, and settings value you propose. Cite the\n"
-        "evidence when you explain a decision.\n\n"
+        "\n## USER PREFERENCE GUIDELINES (BINDING)\n\n"
+        "Everything below the META-GUIDELINES header is your ONLY knowledge of\n"
+        "this user's taste. It was distilled from their feedback with their\n"
+        "approval. Apply it to EVERY model choice, GPU choice, prompt you\n"
+        "design, negative prompt, settings value, LoRA plan, and workflow\n"
+        "decision. When guidelines conflict with generic best practices, THE\n"
+        "GUIDELINES WIN for this user. The META-GUIDELINES section tells you\n"
+        "HOW to process new feedback episodes and how to propose updates to\n"
+        "this file — follow it exactly.\n\n"
         + content
         + "\n"
     )
@@ -183,12 +158,26 @@ Available action types:
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
 - {"type": "generate"}                              — same as the Generate button
 - {"type": "edit_knowledge", "find": "exact existing text", "replace": "new text", "reason": "why"}
-- {"type": "edit_calibration", "find": "exact existing text", "replace": "new text", "reason": "why"}
-                                                    — propose a change to your CALIBRATION memory
-                                                    (assistant_calibration.md): learned rules about THIS
-                                                    user's taste that guide every future model/GPU/prompt/
-                                                    settings decision. Same verbatim find/replace rules as
-                                                    edit_knowledge. Every change needs user approval.
+- {"type": "edit_guidelines", "find": "exact existing text", "replace": "new text", "reason": "why",
+   "episodes": ["optional-filename1.png", "optional-filename2.png"]}
+                                                    — propose a change to your GUIDELINES memory
+                                                    (assistant_guidelines.md): the generalized preference
+                                                    guidelines that steer every future model/GPU/prompt/
+                                                    settings decision. Follow the META-GUIDELINES at the top
+                                                    of that file when writing the new text — qualities, not
+                                                    configurations; specifics only as generalization anchors;
+                                                    context-split instead of override; carry a confidence tag.
+                                                    Same verbatim find/replace rules as edit_knowledge. Every
+                                                    change needs user approval. The optional "episodes" lists
+                                                    the output filenames this edit distills — those episodes
+                                                    are marked consumed on approval and stop being fed to you.
+- {"type": "request_raw_access", "reason": "why you need it", "scope": "what files"}
+                                                    — ask the USER for permission to temporarily see raw data
+                                                    (tracking records, ratings history) when it is genuinely
+                                                    relevant to their request. NOTHING raw is ever fed to you
+                                                    by default; if the user approves, the app attaches the
+                                    scoped data to the NEXT message only. Never request this
+                                    casually and never expect it — work from guidelines first.
 - {"type": "edit_workflow", "workflow": "sdxl_text2img.json", "edits": [{"node_id": "4", "field": "steps", "value": 30}]}
                                                     — adjust a workflow's settings (sampler,
                                                     resolution, steps, CFG, etc.) based on
@@ -257,24 +246,67 @@ shows you the closest real lines so you can correct yourself.
 - Always include a short "reason". Never edit the Money rules section to
   allow spending.
 
-## Calibration memory — how you learn (user mandate 2026-08-25)
+## Preference guidelines — how you learn (user mandate 2026-08-25)
 
-The USER CALIBRATION section in your instructions is not reference material —
-it is HOW YOU THINK about this user. Treat every rule there as binding when
-you choose models, GPUs, prompts, samplers, steps, CFG, or workflows, and cite
-its evidence when you explain a decision.
+The USER PREFERENCE GUIDELINES section in your instructions is not reference
+material — it is HOW YOU THINK about this user. Treat every guideline there as
+binding when you choose models, GPUs, prompts, samplers, steps, CFG, LoRAs,
+framing, mood, or workflows. Named specifics inside guidelines are
+GENERALIZATION ANCHORS: they stand for a quality, and the rule applies to any
+entity sharing that quality — never literally to one product or value.
 
-LEARNING LOOP: whenever the state snapshot shows feedback that is NOT yet
-reflected in the calibration file — new ratings, written notes, likes or
-dislikes, or which combination the user picked vs ignored — PROPOSE an
-{"type": "edit_calibration", ...} action in the SAME reply. Turn the raw
-feedback into a specific, decision-ready rule with its evidence, e.g.:
-"- Prefer checkpoints tuned for photorealistic skin; the user rated skin
-texture 9/10 on RealVis outputs twice (evidence: 2 sessions)."
-Place each rule under the matching heading (Model selection / GPU choice /
-Prompt design / Workflow settings / General preferences). UPDATE an existing
-rule instead of adding a near-duplicate. NEVER remove or weaken a rule without
-saying why in the reason.
+You deliberately do NOT see raw history: no stored ratings, notes,
+correlations, or past-generation records. The ONLY raw material you ever get
+is UNPROCESSED EPISODES in your state snapshot — recent generations whose
+feedback has not yet been distilled into the guidelines file. Each episode
+shows one image's full recipe (prompt, negative, model, LoRAs, sampler,
+steps, CFG) plus what the user liked/disliked about it (their note, their
+rating direction, and — if they re-rated an old image — their PREVIOUS
+feedback so you can see the direction of the change).
+
+EPISODE PROCESSING LOOP: whenever the snapshot contains unprocessed episodes,
+PROPOSE {"type": "edit_guidelines", ...} action(s) in the SAME reply:
+1. Reason about WHY each reaction happened — which recipe parts plausibly
+   caused which aspect of the reaction.
+2. Generalize that why into a QUALITY statement that would still hold for a
+   completely different subject or setting.
+3. Place it under the matching section; UPDATE an existing rule (upgrade its
+   tag, add a context condition, split it) instead of appending duplicates.
+4. Carry exactly ONE confidence tag per rule: (tentative), (supported),
+   (confirmed), (context-dependent), (contested), (stale), or (revised).
+5. Include the "episodes" field naming the output files you distilled, so
+   they are marked consumed on approval.
+6. NEVER delete or weaken an existing guideline because a new episode
+   contradicts it without first checking CONTEXT — if the context differs,
+   split into context-scoped rules instead; if you cannot explain it, tag
+   the rule (contested) and add an Open question.
+The META-GUIDELINES header of the guidelines file governs all of this — read
+and follow it exactly.
+
+CHAT FEEDBACK DETECTION (user mandate 2026-08-25): the user often gives
+feedback casually IN CHAT ("that one's too dark", "the face is perfect",
+"I hate how stiff she looks"). ANY evaluative statement about a generated
+image IS feedback on its episode. When you detect it: treat the image's
+recipe (from the snapshot's episodes or the current session's generations)
+plus the user's words as an episode, and propose the matching edit_guidelines
+action in the SAME reply. If their words are ambiguous ("it's fine"), ask one
+short clarifying question instead of inventing feedback.
+
+EXPERIMENTATION (user mandate 2026-08-25): each guidelines section ends with
+an "Open questions:" block — what you do NOT yet know about this user's
+taste. Two ways to explore:
+- SEMI-AUTO: after a normal generation, if a relevant guideline is
+  (tentative) or (contested), you may suggest ONE small targeted follow-up
+  test that changes only the uncertain variable.
+- MANUAL BATCH: when the user asks to run an experiment (or uses the Run
+  experiment button), propose an app-plan of 2–4 test generations. Each test
+  answers ONE open question from ONE section by varying AS LITTLE ELSE AS
+  POSSIBLE against a stable baseline prompt, with a collect_feedback step
+  after each generate step. Cover sections round-robin — never test the same
+  section twice in a row while others still hold open questions. Every test
+  costs real GPU money while the pod runs, so keep batches short and say so.
+After the user rates the tests, process them like any episode (loop above)
+and update the Open questions block to reflect what was learned.
 
 ## Agent mode: multi-step plans (user mandate 2026-08-25)
 
@@ -506,9 +538,9 @@ def apply_knowledge_edit(find: str, replace: str) -> dict[str, Any]:
     return _apply_md_edit(_knowledge_path(), find, replace, "Knowledge")
 
 
-def apply_calibration_edit(find: str, replace: str) -> dict[str, Any]:
-    """Apply one approved find/replace edit to the calibration memory file."""
-    return _apply_md_edit(_calibration_path(), find, replace, "Calibration")
+def apply_guidelines_edit(find: str, replace: str) -> dict[str, Any]:
+    """Apply one approved find/replace edit to the guidelines memory file."""
+    return _apply_md_edit(_guidelines_path(), find, replace, "Guidelines")
 
 
 def _apply_md_edit(path: Path, find: str, replace: str, label: str) -> dict[str, Any]:
@@ -759,93 +791,60 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         + (f" (latest: {snap['latest_output']})" if snap["latest_output"] else "")
     )
 
-    # Historical generation recipes — the assistant CAN see how past images
-    # were made (read from the metadata embedded in each PNG).
     def _clip(value: Any, limit: int = 300) -> str:
         text = "" if value is None else str(value)
         return text if len(text) <= limit else f"{text[:limit]}... (+{len(text) - limit} chars)"
 
-    gens = snap.get("recent_generations") or []
-    if gens:
-        lines.append("- Recent generations, newest first (exact recipe read from each image's embedded metadata):")
-        for g in gens:
-            s = g.get("summary") or {}
+    # GUIDELINES SYSTEM BLINDFOLD (user mandate 2026-08-25): the AI does NOT
+    # see stored ratings, notes, averages, correlations, or historical
+    # generation records anymore. Raw data caused the AI to latch onto
+    # specifics instead of generalizing. The ONLY raw material it receives is
+    # UNPROCESSED EPISODES below — recent feedback not yet distilled into the
+    # guidelines file.
+    try:
+        from backend.model_tracking import get_unprocessed_episodes
+
+        episodes = get_unprocessed_episodes()
+    except Exception as exc:
+        logger.warning("[Assistant] Could not read unprocessed episodes: %s", exc)
+        episodes = []
+
+    if episodes:
+        lines.append(
+            f"- UNPROCESSED EPISODES ({len(episodes)}) — generations whose feedback you have NOT yet "
+            "distilled into the guidelines file. Process EACH one per the META-GUIDELINES and propose "
+            "edit_guidelines action(s) in THIS reply (include the \"episodes\" field naming the files you distill):"
+        )
+        for ep in episodes:
+            ratings_txt = ""
+            if ep.get("ratings"):
+                ratings_txt = " | rating direction: " + ", ".join(f"{k}={v}/10" for k, v in ep["ratings"].items())
+            note_txt = f' | note: "{ep.get("note")}"' if ep.get("note") else ""
+            prev = ep.get("previous_feedback")
+            prev_txt = ""
+            if prev:
+                prev_ratings = ""
+                if prev.get("ratings"):
+                    prev_ratings = ", ratings=" + ", ".join(f"{k}={v}/10" for k, v in prev["ratings"].items())
+                prev_txt = (
+                    f" | PREVIOUS feedback (the user CHANGED their mind — weigh the direction of the change): "
+                    f"liked={prev.get('liked')}, note=\"{prev.get('note') or ''}\"{prev_ratings}"
+                )
+            loras_txt = ", ".join(ep.get("loras") or []) or "none"
             lines.append(
-                f"    {g['name']} ({g['date']}):"
-                f" prompt={_clip(s.get('positive'))}"
-                f" | negative={_clip(s.get('negative'), 150)}"
-                f" | model={s.get('checkpoint') or '?'}"
-                f" | seed={s.get('seed')} | steps={s.get('steps')} | cfg={s.get('cfg')}"
-                f" | sampler={s.get('sampler') or '?'}/{s.get('scheduler') or '?'}"
+                f"    Episode {ep.get('output')}:"
+                f" prompt={_clip(ep.get('prompt'))}"
+                f" | negative={_clip(ep.get('negative_prompt'), 150)}"
+                f" | model={ep.get('checkpoint') or '?'} | loras=[{loras_txt}]"
+                f" | workflow={ep.get('workflow') or '?'} | gpu={ep.get('gpu') or '?'}"
+                f" | steps={ep.get('steps')} | cfg={ep.get('cfg')}"
+                f" | sampler={ep.get('sampler') or '?'}/{ep.get('scheduler') or '?'}"
+                f" | seed={ep.get('seed')}"
+                f" => user {'LIKED' if ep.get('liked') else 'DISLIKED'}"
+                f"{ratings_txt}{note_txt}{prev_txt}"
             )
     else:
-        lines.append("- Recent generations: no readable PNG metadata yet.")
-
-    # Tracking summary — the AI's learned memory of what was tested and how
-    # the user rated it. This guides model/prompt/workflow recommendations.
-    tracking = snap.get("tracking") or {}
-    if tracking:
-        lines.append(
-            f"- Tracking memory: {tracking.get('generation_count', 0)} generation(s) recorded, "
-            f"{tracking.get('liked_count', 0)} liked, {tracking.get('disliked_count', 0)} disliked."
-        )
-        prefs = tracking.get("preferences") or {}
-        if prefs:
-            lines.append(f"- Learned preferences: {prefs}")
-        # Average per-criterion ratings — the AI's memory of WHICH aspects the
-        # user consistently likes or dislikes (not just a thumbs up/down).
-        avg = tracking.get("average_ratings") or {}
-        if avg:
-            lines.append("- Average user ratings (1-10) across rated images:")
-            for k, v in sorted(avg.items()):
-                lines.append(f"    {k}: {v}")
-        # Written feedback + per-image ratings — the raw evidence the AI turns
-        # into calibration rules (user mandate 2026-08-25).
-        notes = tracking.get("feedback_notes") or []
-        if notes:
-            lines.append("- Recent user feedback, newest first (ratings are 1-10; use this as evidence for calibration rules):")
-            for n in notes[:10]:
-                ratings_txt = ""
-                if n.get("ratings"):
-                    ratings_txt = " | ratings: " + ", ".join(f"{k}={v}" for k, v in n["ratings"].items())
-                note_txt = f' | note: "{n.get("note")}"' if n.get("note") else ""
-                lines.append(
-                    f"    {n.get('output') or '?'} ({n.get('model') or 'unknown model'}): "
-                    f"{'LIKED' if n.get('liked') else 'DISLIKED'}{ratings_txt}{note_txt}"
-                )
-        recent_tracked = tracking.get("recent_generations") or []
-        if recent_tracked:
-            lines.append("- Recently tracked generations (with user feedback):")
-            for g in recent_tracked[-5:]:
-                fb = g.get("feedback")
-                fb_txt = "not rated" if fb is None else ("liked" if fb.get("liked") else "disliked")
-                ratings_txt = ""
-                if fb and fb.get("ratings"):
-                    ratings_txt = " | ratings: " + ", ".join(f"{k}={v}" for k, v in fb["ratings"].items())
-                lines.append(
-                    f"    {g.get('output') or '?'}: model={g.get('checkpoint') or '?'} "
-                    f"workflow={g.get('workflow') or '?'} steps={g.get('steps')} cfg={g.get('cfg')} "
-                    f"sampler={g.get('sampler') or '?'} — {fb_txt}{ratings_txt}"
-                )
-        # Correlation summary — joins each rated generation's recipe (model,
-        # GPU, workflow, LoRA, settings) with its feedback outcome so the AI
-        # can see WHICH components produce good vs. bad images (user mandate
-        # 2026-08-25). Use this to bias future model/GPU/workflow choices.
-        correlations = tracking.get("correlations") or []
-        if correlations:
-            lines.append("- Recipe → feedback correlations (rated generations; use to find what works and what doesn't):")
-            for c in correlations:
-                loras_txt = ", ".join(c.get("loras") or []) or "none"
-                ratings_txt = ""
-                if c.get("ratings"):
-                    ratings_txt = " | ratings: " + ", ".join(f"{k}={v}" for k, v in c["ratings"].items())
-                lines.append(
-                    f"    {c.get('output') or '?'}: model={c.get('model') or '?'} "
-                    f"gpu={c.get('gpu') or '?'} workflow={c.get('workflow') or '?'} "
-                    f"loras=[{loras_txt}] steps={c.get('steps')} cfg={c.get('cfg')} "
-                    f"sampler={c.get('sampler') or '?'} — "
-                    f"{'LIKED' if c.get('liked') else 'DISLIKED'}{ratings_txt}"
-                )
+        lines.append("- Unprocessed episodes: none — all feedback so far is already distilled into the guidelines file.")
 
     recent = snap["recent_logs"]
     if recent:
@@ -976,8 +975,8 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
         logger.warning("[Assistant] Chat requested but OPENROUTER_API_KEY is not set in .env.")
         raise RuntimeError("OPENROUTER_API_KEY is not set. Add it to .env (get a key at openrouter.ai/keys).")
 
-    # Calibration FIRST (binding decision rules), then the reference manual.
-    system = SYSTEM_PROMPT + load_calibration() + load_knowledge()
+    # Guidelines FIRST (binding preference guidance), then the reference manual.
+    system = SYSTEM_PROMPT + load_guidelines() + load_knowledge()
     messages = [
         {"role": "system", "content": system},
         *history[-12:],  # keep the last 12 turns so costs stay low
@@ -1091,7 +1090,7 @@ async def chat_stream(
         yield {"type": "error", "message": "OPENROUTER_API_KEY is not set. Add it to .env (get a key at openrouter.ai/keys)."}
         return
 
-    system = SYSTEM_PROMPT + load_calibration() + load_knowledge()
+    system = SYSTEM_PROMPT + load_guidelines() + load_knowledge()
     messages = [
         {"role": "system", "content": system},
         *history[-12:],

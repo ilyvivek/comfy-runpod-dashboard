@@ -532,15 +532,54 @@ an app-plan covering the full journey (models → prompts → launch_pod →
 generate) — never a bare launch_pod action, which leaves the app idle after
 the pod is ready.
 
-### Calibration memory (added 2026-08-25)
+### Preference guidelines system (REPLACED calibration memory, 2026-08-25)
 
-`assistant_calibration.md` lives next to the exe and holds learned decision
-rules about THIS user (model choice, GPU choice, prompt design, workflow
-settings). It is injected into EVERY chat turn as BINDING guidance. You
-propose changes to it with the `edit_calibration` action (same verbatim
-find/replace rules as edit_knowledge); nothing changes without user approval.
-The snapshot includes `feedback_notes` (written notes + per-image ratings) —
-when new feedback is not yet reflected in the calibration file, propose an
-edit_calibration rule capturing it WITH its evidence.
+**The old calibration memory is RETIRED.** The AI's knowledge of the user's
+taste now lives in `assistant_guidelines.md` (next to the exe, seeded from the
+bundled template on first run) and is injected into EVERY chat turn as BINDING
+guidance, headed by META-GUIDELINES that govern how the AI processes feedback
+and maintains the file.
+
+Key properties (user mandate 2026-08-25):
+
+- **Raw-data blindfold:** the AI NEVER sees stored ratings, notes, averages,
+  correlations, or historical generation records. Raw data made it latch onto
+  specifics instead of generalizing. The ONLY raw material it receives is
+  UNPROCESSED EPISODES in each snapshot: recent generations whose feedback has
+  not yet been distilled (tracked via a `distilled` flag in
+  `model_tracking.json`). Each episode shows one image's full recipe plus the
+  user's reaction — including PREVIOUS feedback when an image was re-rated,
+  so the AI sees the direction of the change.
+- **Guidelines are qualities, never configurations:** no "use model X" or
+  "set CFG 7" rules. Named specifics may appear only as GENERALIZATION
+  ANCHORS for a quality ("Model X was plasticky → avoid that finish"), and
+  such a rule applies to every similar entity, never literally to one product.
+- **Context over override:** contradictory feedback splits a rule into
+  context-scoped variants or tags it `(contested)`; it never silently
+  replaces the old rule. Every guideline carries exactly one confidence tag:
+  tentative / supported / confirmed / context-dependent / contested / stale /
+  revised.
+- **Sections:** Model selection · GPU selection · Prompt design · Negative
+  prompt design · Workflow settings · LoRA usage · Composition & camera ·
+  Mood/lighting/atmosphere · Subject & anatomy priorities · Experimentation
+  strategy. Each ends with an `Open questions:` block — the experiment queue.
+- **Approval flow:** changes are proposed with the `edit_guidelines` action
+  (`POST /api/assistant/guidelines/apply`, same verbatim find/replace engine).
+  The action may carry an `episodes` list naming the output files the edit
+  distills; on approval those episodes are marked consumed and stop being fed
+  to the AI. Nothing changes without user approval.
+- **Feedback detection:** casual chat feedback ("too dark", "perfect face")
+  counts as an episode and must trigger an edit_guidelines proposal in the
+  SAME reply. Feedback can arrive for ANY image, however old — the episode is
+  rebuilt from the image's stored recipe metadata.
+- **Experimentation:** manual (🧪 Experiment button → the AI proposes a short
+  app-plan of test generations, each answering ONE open question from ONE
+  section, collect_feedback after each generate) and semi-auto (after a
+  normal generation the AI may suggest ONE targeted follow-up test when a
+  guideline is tentative or contested). Every test costs real GPU money.
+- **Raw access by permission only:** the `request_raw_access` action lets the
+  AI ASK the user for temporary sight of raw data. Approving attaches a
+  bounded one-off digest to the NEXT message only; nothing raw is ever fed by
+  default. (Future refinement: finer-grained scopes and expiry.)
 
 <!-- Assistant memory marker: 2026-08-25 session -->
