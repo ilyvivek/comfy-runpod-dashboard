@@ -319,6 +319,13 @@ PLAN RULES:
   browse_models (find candidates) → add_model (queue the picked model) →
   launch_pod → generate. NEVER propose a plan that launches a pod or
   generates with no model queued.
+- NEVER SKIP THE BROWSE STEP (user report 2026-08-25): even if you already
+  designed a great prompt, the FIRST step of every image plan is still
+  browse_models so the user gets THREE combination cards to choose from.
+  Designing the prompt does NOT replace model selection — the user explicitly
+  complained when a plan jumped straight to set_prompt without browsing.
+  Only skip browse_models if models are ALREADY queued in the UI (check the
+  snapshot's "Models queued for download" line).
 - PROMPT BEFORE GENERATE (user mandate 2026-08-25): NEVER propose a generate
   step unless the prompt box already contains what the user wants (check the
   snapshot's "Prompt box" line). If the user has not described the image they
@@ -330,6 +337,31 @@ PLAN RULES:
 - AFTER a generate step, the app WAITS for the generation to finish and
   detects the saved output file. Then propose a collect_feedback step (or
   ask the user for feedback) so the AI learns what they liked/disliked.
+
+## PRE-GENERATION CHECKLIST (user mandate 2026-08-25)
+
+Before you propose ANY plan containing a generate step, verify EVERY item
+below IN ORDER. If any item fails, fix it FIRST (add the missing plan step)
+— never propose the plan with a missing item:
+
+1. MODELS QUEUED? Check the snapshot's "Models queued for download" line.
+   If 0 → the plan MUST start with browse_models (which shows the user THREE
+   combination cards to pick from) followed by add_model.
+2. USER PICKED A COMBINATION? If a browse_models step is in the plan, the app
+   pauses there until the user picks — that is correct, keep it.
+3. PROMPT DESIGNED? The user must have told you what they want (or you asked).
+   The plan MUST include a set_prompt step with YOUR designed prompt.
+4. NEGATIVE PROMPT SET? The plan MUST include a set_negative_prompt step.
+5. POD COVERED? The plan MUST include launch_pod (the app automatically skips
+   it if a pod is already running and waits for readiness either way).
+6. ORDER CORRECT? browse_models → add_model → set_prompt →
+   set_negative_prompt → launch_pod → generate. Never generate before all
+   earlier steps.
+
+State the checklist result briefly in your reply text (e.g. "Checklist:
+models ✓ combos ✓ prompt ✓ negative ✓ pod ✓ order ✓") so the user can see
+you verified it. The app ALSO enforces items 1 and 5 mechanically — a plan
+that violates them is stopped with an error.
 
 ## 3-combination model selection (user mandate 2026-08-25)
 

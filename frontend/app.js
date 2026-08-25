@@ -1570,6 +1570,18 @@ async function init() {
                     if (action.type === "generate" && collectModels().length === 0) {
                         throw new Error("No model is queued. Add a model (browse_models → add_model) before generating — a pod with no checkpoint rejects every image.");
                     }
+                    // Guard (user report 2026-08-25): never generate until the
+                    // pod is FULLY ready, even if the plan skipped launch_pod
+                    // (e.g. the pod was launched earlier and is still booting).
+                    if (action.type === "generate") {
+                        const st = await api("/api/pod/status");
+                        if (!st || !st.comfy_ready) {
+                            markStatus("ok", "⏳ Pod is not ready yet — waiting for setup to finish before generating...");
+                            const ready = await waitForPodReady(1500);
+                            if (!ready) throw new Error("The pod did not become ready in time — generation cancelled.");
+                            markStatus("ok", "✓ Pod is ready — generating now.");
+                        }
+                    }
                     // Skip add_model steps that carry a placeholder URL (e.g.
                     // "<from step 1 pick>") — the user already queued real
                     // models by picking a combination, so these would add a
