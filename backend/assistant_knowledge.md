@@ -210,6 +210,26 @@ do NOT invent alternative URLs:
   Civitai and need the user's Civitai API key; only propose Civitai URLs in
   the `/api/download/models/<version_id>` format the user provides.
 
+### Verified download URLs (the ONLY ones that may be proposed from memory)
+
+| Model | URL | Status |
+|---|---|---|
+| RealVisXL V4.0 | `https://huggingface.co/SG161222/RealVisXL_V4.0/resolve/main/RealVisXL_V4.0.safetensors` | VERIFIED working (produced successful generations) |
+
+URL RULES (added 2026-08-24 after two guessed URLs came back 404):
+
+1. NEVER build a HuggingFace URL from memory — repo layouts change and
+   filenames are rarely what you expect. Use ONLY the table above, or ask the
+   user to paste the exact download link shown on the model's own page.
+2. The app verifies every proposed URL before Approve unlocks. A ⚠ badge
+   means the file does NOT exist — respond with a different candidate or ask
+   the user for the real link; never tell the user to approve anyway.
+3. Civitai: never guess version IDs. Ask the user to right-click the green
+   Download button on the model's Civitai page and copy the link — it looks
+   like `civitai.com/api/download/models/<versionId>` — then propose THAT.
+4. When a URL fails verification twice, stop guessing entirely and ask the
+   user for the link.
+
 ### Prompt/setting defaults for photorealistic output
 
 - Sampler: `dpmpp_2m` + `karras` scheduler (SDXL); `dpmpp_2m_sde` + `karras`

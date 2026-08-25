@@ -254,7 +254,37 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail="A generation is already in progress. Wait for it to finish.")
 
     workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
-    injected = ComfyClient.inject_parameters(workflow, req.params)
+
+    _active_client = ComfyClient(runpod_manager.state.proxy_base_url)
+    runpod_manager.touch_activity()
+
+    # Resolve the checkpoint against what the pod ACTUALLY has. The workflow
+    # template hardcodes one model file; when the user swaps models, ComfyUI
+    # used to reject the whole prompt ("ckpt_name ... not in []" — seen live
+    # 2026-08-24). Substitute whatever the pod really has instead.
+    params = dict(req.params)
+    available = await _active_client.list_checkpoints()
+    if available:
+        wanted = params.get("checkpoint")
+        if not wanted:
+            for node in workflow.values():
+                inputs = node.get("inputs", {})
+                wanted = inputs.get("ckpt_name") or inputs.get("unet_name")
+                if wanted:
+                    break
+        if wanted and wanted not in available:
+            params["checkpoint"] = available[0]
+            logger.warning(
+                "[Server] Checkpoint '%s' is NOT on the pod (available: %s) — substituting '%s' so the prompt validates.",
+                wanted, available, available[0],
+            )
+    else:
+        logger.error(
+            "[Server] Pod lists 0 checkpoints (expected >= 1) — the queued model download likely FAILED. "
+            "Generation will probably be rejected by ComfyUI."
+        )
+
+    injected = ComfyClient.inject_parameters(workflow, params)
 
     # One INFO line per generation with everything needed to debug quality
     # issues from the log alone (prompt truncated to 200 chars).
@@ -262,10 +292,11 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         text = "" if value is None else str(value)
         return text if len(text) <= limit else f"{text[:limit]}... (+{len(text) - limit} chars)"
 
-    p = req.params
+    p = params
     logger.info(
-        "[Server] Generation request details: workflow=%s | prompt=%s | negative=%s | seed=%s | steps=%s | cfg=%s | sampler=%s | scheduler=%s",
+        "[Server] Generation request details: workflow=%s | checkpoint=%s | prompt=%s | negative=%s | seed=%s | steps=%s | cfg=%s | sampler=%s | scheduler=%s",
         req.workflow,
+        p.get("checkpoint") or "(workflow default)",
         _short(p.get("prompt")),
         _short(p.get("negative_prompt")),
         p.get("seed"),
@@ -274,9 +305,6 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         p.get("sampler_name") or "(workflow default)",
         p.get("scheduler") or "(workflow default)",
     )
-
-    _active_client = ComfyClient(runpod_manager.state.proxy_base_url)
-    runpod_manager.touch_activity()
 
     try:
         prompt_id = await _active_client.submit_workflow(injected)

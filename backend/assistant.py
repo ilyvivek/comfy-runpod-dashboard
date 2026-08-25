@@ -71,9 +71,12 @@ file (copied verbatim).
 - Markdown formatting (headers, tables, lists) IS allowed inside the knowledge
   file content — the file is a .md file and renders fine. Only the triple
   backticks are forbidden.
-- NEVER invent download URLs. Only propose model URLs you are certain exist
-  (well-known HuggingFace repos, or Civitai /api/download/models/<id> links
-  the user provided). A wrong URL wastes the user's money on a failed pod.
+- NEVER invent download URLs. Use ONLY URLs from the knowledge file's
+  "Verified download URLs" table, or links the user pasted from the model's
+  own HuggingFace/Civitai page. The app verifies every proposed URL before
+  Approve unlocks — if your URL fails verification, offer a different one or
+  ask the user for the real link. A wrong URL wastes the user's money on a
+  failed pod (this happened live on 2026-08-24 — do not repeat it).
 - Always include a short "reason". Never edit the Money rules section to
   allow spending.
 
@@ -120,23 +123,56 @@ def load_knowledge() -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _norm_lines(text: str) -> list[str]:
+    """Split into lines, normalizing line endings and trailing whitespace."""
+    return [line.rstrip() for line in text.replace("\r\n", "\n").split("\n")]
+
+
 def apply_knowledge_edit(find: str, replace: str) -> dict[str, Any]:
     """Apply one approved find/replace edit to the knowledge file.
 
-    Called ONLY after the user approved the diff in the UI.
+    Called ONLY after the user approved the diff in the UI. Exact match is
+    tried first; if that fails, a whitespace-tolerant line match follows
+    (models often paraphrase trailing spaces / line endings, which rejected
+    a legitimate user-approved edit live on 2026-08-24).
     """
     path = _knowledge_path()
     content = path.read_text(encoding="utf-8")
     count = content.count(find)
-    if count == 0:
-        logger.warning("[Assistant] Knowledge edit REJECTED: search text not found (searched: %.80s)", find)
-        return {"ok": False, "error": "The search text was not found in the knowledge file (it may have changed). No changes made."}
+
+    if count == 1:
+        new_content = content.replace(find, replace, 1)
+        path.write_text(new_content, encoding="utf-8")
+        logger.info("[Assistant] Knowledge edit APPLIED (user-approved, exact match): replaced %d chars with %d chars.", len(find), len(replace))
+        return {"ok": True, "message": "Knowledge file updated."}
     if count > 1:
         logger.warning("[Assistant] Knowledge edit REJECTED: search text found %d times (expected exactly 1).", count)
         return {"ok": False, "error": f"The search text appears {count} times — edit rejected to avoid changing the wrong spot."}
-    new_content = content.replace(find, replace, 1)
-    path.write_text(new_content, encoding="utf-8")
-    logger.info("[Assistant] Knowledge edit APPLIED (user-approved): replaced %d chars with %d chars.", len(find), len(replace))
+
+    # Fallback: match whole lines ignoring trailing whitespace / CRLF drift.
+    content_lines = _norm_lines(content)
+    find_lines = [line for line in _norm_lines(find)]
+    stripped_find = "\n".join(find_lines).strip()
+    if not stripped_find:
+        return {"ok": False, "error": "The search text was empty — no changes made."}
+    matches = [
+        i for i in range(len(content_lines) - len(find_lines) + 1)
+        if all(content_lines[i + j].rstrip() == find_lines[j].rstrip() for j in range(len(find_lines)))
+    ]
+    if len(matches) != 1:
+        detail = f"{len(matches)} possible locations" if matches else "no matching text"
+        logger.warning("[Assistant] Knowledge edit REJECTED after tolerant match (%s): searched: %.120s", detail, find)
+        return {
+            "ok": False,
+            "error": (
+                "The search text did not match the knowledge file "
+                f"({detail}; it may have changed or been paraphrased). No changes made."
+            ),
+        }
+    replace_lines = _norm_lines(replace)
+    new_lines = content_lines[:matches[0]] + replace_lines + content_lines[matches[0] + len(find_lines):]
+    path.write_text("\n".join(new_lines), encoding="utf-8")
+    logger.info("[Assistant] Knowledge edit APPLIED (user-approved, whitespace-tolerant match at line %d): %d lines -> %d lines.", matches[0] + 1, len(find_lines), len(replace_lines))
     return {"ok": True, "message": "Knowledge file updated."}
 
 

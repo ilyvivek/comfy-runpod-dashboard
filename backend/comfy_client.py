@@ -110,6 +110,25 @@ class ComfyClient:
             else:
                 logger.warning("[ComfyClient] Parameter %s=%s had no matching node input (expected one of %s) — workflow left unchanged for it.", param, value, list(candidate_inputs))
 
+        # Checkpoint/model name: applied to any loader node that takes a
+        # ckpt_name/unet_name input. Without this, swapping models in the UI
+        # left the workflow pointing at the OLD hardcoded file and ComfyUI
+        # rejected the whole prompt ("ckpt_name ... not in []" — seen live
+        # 2026-08-24).
+        checkpoint = params.get("checkpoint")
+        if checkpoint:
+            hits = 0
+            for node in wf.values():
+                inputs = node.get("inputs", {})
+                for field_name in ("ckpt_name", "unet_name"):
+                    if field_name in inputs:
+                        inputs[field_name] = checkpoint
+                        hits += 1
+            if hits:
+                injected.append(f"checkpoint={checkpoint} -> {hits} loader node(s)")
+            else:
+                logger.warning("[ComfyClient] checkpoint=%s had no matching loader input (expected ckpt_name/unet_name) — workflow left unchanged for it.", checkpoint)
+
         # LoRA trigger words appended to the positive prompt, if provided.
         trigger = params.get("lora_trigger")
         if trigger and positive_node_id and positive_node_id in wf:
@@ -121,6 +140,23 @@ class ComfyClient:
 
         logger.info("[ComfyClient] Parameter injection complete: %s (%d total).", "; ".join(injected) or "nothing to inject", len(injected))
         return wf
+
+    async def list_checkpoints(self) -> list[str]:
+        """Ask ComfyUI which checkpoint files it can ACTUALLY see on the pod.
+
+        Returns [] when unreachable or when nothing is installed (e.g. a model
+        download failed) — callers use this to substitute a working checkpoint
+        instead of letting ComfyUI reject the whole prompt.
+        """
+        for endpoint in ("/api/object_info/checkpoints", "/object_info/checkpoints"):
+            try:
+                resp = await self._http.get(f"{self.base_url}{endpoint}")
+                if resp.status_code == 200:
+                    return sorted((resp.json() or {}).keys())
+                logger.info("[ComfyClient] Checkpoint list %s returned HTTP %d (expected 200).", endpoint, resp.status_code)
+            except Exception as exc:
+                logger.info("[ComfyClient] Checkpoint list %s failed: %s.", endpoint, exc)
+        return []
 
     # ------------------------------------------------------------------ Submit
 

@@ -521,7 +521,7 @@ async function init() {
             case "launch_pod": return "launch the pod (starts billing)";
             case "terminate_pod": return "terminate the pod";
             case "generate": return "start a generation";
-            case "edit_knowledge": return `edit reference file: replace "${String(action.find).slice(0, 60)}..." with "${String(action.replace).slice(0, 60)}..."`;
+            case "edit_knowledge": return `edit reference file: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             default: return JSON.stringify(action);
         }
     }
@@ -627,15 +627,25 @@ async function init() {
         btns.appendChild(deny);
         card.appendChild(btns);
 
+        /* Cards are NEVER removed — they keep a permanent status line so the
+           decision survives into the copied transcript (user request). */
+        const markStatus = (kind, text) => {
+            const status = document.createElement("div");
+            status.className = `action-status ${kind}`;
+            status.textContent = text;
+            card.appendChild(status);
+        };
+
         const resolve = (approved) => {
             approve.disabled = true;
             deny.disabled = true;
             delBox.style.opacity = "0.5";
             addArea.disabled = true;
+            markStatus(approved ? "ok" : "no", approved ? "✓ Approved and applied" : "✕ Denied by you");
+            transcriptLines.push(`   [${approved ? "APPROVED" : "DENIED"}: ${card._summary || describeAction(action)}]`);
             card._remaining -= 1;
             if (card._remaining <= 0) {
                 pendingCards.delete(card);
-                card.remove();
                 updateActionBar();
             }
         };
@@ -649,9 +659,10 @@ async function init() {
             } catch (err) {
                 const m = err?.message || String(err);
                 log(`Assistant edit FAILED: ${action.type}/${key} — ${m}`, "err");
+                markStatus("fail", `⚠ Apply failed: ${m} — you can retry or deny.`);
+                toast(`Apply failed: ${m}`, "error");
                 approve.disabled = false;
                 deny.disabled = false;
-                toast(`Apply failed: ${m}`, "error");
                 return;
             }
             resolve(true);
@@ -749,7 +760,7 @@ async function init() {
         } else if (action.type === "edit_knowledge") {
             // One pair: red = the text being replaced (read-only), green = the
             // replacement (editable). Approving applies the green side alone.
-            card._summary = `edit reference file: replace "${String(action.find).slice(0, 60)}..." with "${String(action.replace).slice(0, 60)}..."`;
+            card._summary = `edit reference file: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             addEditableDiff(card, edits, "replace", "Text to replace", action.find, "New text", action.replace,
                 (v) => applyAction({ ...action, replace: v }));
         } else {
@@ -775,10 +786,24 @@ async function init() {
             buttons.appendChild(deny);
             card.appendChild(buttons);
 
-            const resolveCard = () => {
-                card._remaining -= 1;
+            /* Cards are NEVER removed — a permanent status line records the
+               decision so it survives into the copied transcript. */
+            const markCardStatus = (kind, text) => {
+                const status = document.createElement("div");
+                status.className = `action-status ${kind}`;
+                status.textContent = text;
+                card.appendChild(status);
+            };
+            const resolveCard = (approved, failText) => {
+                if (failText) {
+                    markCardStatus("fail", `⚠ Apply failed: ${failText} — you can retry or deny.`);
+                    approve.disabled = false;
+                    deny.disabled = false;
+                    return;
+                }
+                markCardStatus(approved ? "ok" : "no", approved ? "✓ Approved and applied" : "✕ Denied by you");
+                transcriptLines.push(`   [${approved ? "APPROVED" : "DENIED"}: ${card._summary || describeAction(action)}]`);
                 pendingCards.delete(card);
-                card.remove();
                 updateActionBar();
             };
             approve.addEventListener("click", async () => {
@@ -787,18 +812,17 @@ async function init() {
                 try {
                     const result = await applyAction(action);
                     log(`Assistant action approved and applied: ${action.type} — ${result}`, "ok");
-                    resolveCard();
+                    resolveCard(true);
                 } catch (err) {
                     const msg = err?.message || String(err);
                     log(`Assistant action FAILED: ${action.type} — ${msg}`, "err");
                     toast(`Apply failed: ${msg}`, "error");
-                    approve.disabled = false;
-                    deny.disabled = false;
+                    resolveCard(false, msg);
                 }
             });
             deny.addEventListener("click", () => {
                 log(`Assistant action denied by user: ${action.type}`);
-                resolveCard();
+                resolveCard(false);
             });
         }
 
@@ -810,7 +834,12 @@ async function init() {
             }
             const result = await applyAction(actionToApply);
             pendingCards.delete(card);
-            card.remove();
+            const status = document.createElement("div");
+            status.className = "action-status ok";
+            status.textContent = "✓ Approved and applied";
+            card.appendChild(status);
+            for (const b of card.querySelectorAll("button")) b.disabled = true;
+            transcriptLines.push(`   [APPROVED: ${card._summary || describeAction(action)}]`);
             updateActionBar();
             return result;
         };
@@ -959,14 +988,21 @@ async function init() {
                     badge.className = "action-note";
                     badge.textContent = "Verifying download URL...";
                     card.appendChild(badge);
+                    // Approve stays LOCKED until the URL proves it exists —
+                    // dead links must never be applicable (live lesson 2026-08-24:
+                    // the assistant proposed two 404 URLs that were approvable).
+                    const approveBtn = card.querySelector(".action-buttons .btn-primary");
+                    if (approveBtn) approveBtn.disabled = true;
                     api("/api/models/verify", { method: "POST", body: JSON.stringify({ url: action.url }) })
                         .then((v) => {
                             badge.textContent = `${v.ok ? "✓" : "⚠"} ${v.note}`;
                             badge.style.color = v.ok ? "var(--accent)" : "var(--warn)";
-                            log(`Model URL verification: ${action.url} — ${v.note}`);
+                            if (approveBtn) approveBtn.disabled = !v.ok;
+                            log(`Model URL verification: ${action.url} — ${v.note} (Approve ${v.ok ? "unlocked" : "kept LOCKED"})`);
                         })
                         .catch((err) => {
                             badge.textContent = `⚠ Verification failed: ${err.message}`;
+                            if (approveBtn) approveBtn.disabled = true;
                             log(`Model URL verification FAILED: ${err.message}`, "err");
                         });
                 }
