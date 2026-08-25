@@ -48,6 +48,11 @@
 
                 <div class="field-label">Models to download at startup</div>
                 <div id="model-rows"></div>
+                <div class="civitai-resolve-row">
+                    <input id="civitai-url-input" class="input" placeholder="Paste any Civitai link (model page or download)">
+                    <button class="btn btn-ghost btn-small" id="btn-resolve-civitai" title="Look the link up on Civitai and add it with the right type and filename">Resolve</button>
+                </div>
+                <p class="hint" id="civitai-hint" hidden></p>
                 <button class="btn btn-ghost btn-small" id="btn-add-model">+ Add model</button>
 
                 <label class="field-label" for="nodes-input">Custom nodes (one git URL per line)</label>
@@ -85,6 +90,10 @@
                     <div>
                         <label class="field-label" for="trigger-input">LoRA trigger</label>
                         <input id="trigger-input" class="input" placeholder="optional">
+                    </div>
+                    <div>
+                        <label class="field-label" for="lora-strength-input">LoRA strength</label>
+                        <input id="lora-strength-input" class="input" type="number" step="0.05" min="0" max="1.5" value="0.8">
                     </div>
                 </div>
 

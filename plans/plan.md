@@ -92,6 +92,32 @@ comfy-runpod-dashboard/
 - **Live progress:** WebSocket-driven progress bar + node status log.
 - **Output gallery:** grid of local assets grouped by date, click-to-open.
 
+## Civitai-First Model Pipeline (added 2026-08-25)
+
+- **[`backend/civitai.py`](../backend/civitai.py)** — parses every civitai.com
+  link form and resolves it through the REST API (`/models/{id}`,
+  `/model-versions/{vid}`); searches `/models?query=&types=&sort=&limit=`.
+  All URLs/filenames come from Civitai's own answers — nothing is guessed.
+  Search retries on intermittent HTTP 503; NSFW filtering is local (the API
+  rejects nsfw query params; `nsfwLevel` is a bitmask).
+- **Endpoints:** `POST /api/civitai/resolve`, `POST /api/civitai/search`.
+- **Frontend:** paste-a-Civitai-link box next to "+ Add model" auto-fills a
+  model row with the correct type, real filename, and direct download URL.
+- **Assistant:** new `search_civitai` proposed action — approving runs the
+  search server-side and shows pickable result cards in chat. The assistant
+  never constructs Civitai URLs.
+- **LoRA wiring:** templates have no LoraLoader node; at generate time a
+  LoraLoader chain is inserted for every queued LoRA present on the pod
+  (`ComfyClient.insert_lora_chain`), strength from the "LoRA strength" box.
+
+## Future work
+
+- **Custom workflows / training your own models ("vibe creating"):** the user
+  wants assistant-driven creation of workflows and LoRA/checkpoint training.
+  Training requires a long-running GPU session (hours, real cost) and tooling
+  (kohya-ss etc.) — design needed before committing. Custom workflow builder:
+  let users import ComfyUI API-format JSON into `workflows/` via the UI.
+
 ## Safety Design Notes
 - Pod state kept in a single backend singleton; terminate is idempotent and also fired on server shutdown (atexit) as a failsafe.
 - No persistent volumes ever requested in the deploy mutation.

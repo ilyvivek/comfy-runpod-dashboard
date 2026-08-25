@@ -281,7 +281,7 @@ function handleProgressEvent(event) {
 
 /* ---------------- Pod control ---------------- */
 
-function addModelRow(type = "checkpoints", url = "") {
+function addModelRow(type = "checkpoints", url = "", filename = "") {
     const row = document.createElement("div");
     row.className = "model-row";
 
@@ -297,6 +297,11 @@ function addModelRow(type = "checkpoints", url = "") {
     urlInput.className = "input";
     urlInput.placeholder = "https://... (HuggingFace or Civitai URL)";
     urlInput.value = url;
+    // Resolved rows carry the REAL filename from Civitai so the pod saves the
+    // file under its proper name (a bare download link would name it by
+    // version number). Kept on the row's dataset and shown as its tooltip.
+    row.dataset.filename = filename || "";
+    if (filename) urlInput.title = `Saved as: ${filename}`;
 
     row.appendChild(typeSel);
     row.appendChild(urlInput);
@@ -308,9 +313,48 @@ function collectModels() {
         .map((row) => ({
             type: row.children[0].value,
             url: row.children[1].value.trim(),
-            filename: "",
+            filename: row.dataset.filename || "",
         }))
         .filter((m) => m.url);
+}
+
+/* Paste-a-Civitai-link resolver: asks the backend to look the link up on
+   Civitai's API and adds a fully-filled model row. The URL/filename/type all
+   come from Civitai itself — nothing is guessed. */
+async function resolveCivitaiLink() {
+    const input = $("civitai-url-input");
+    const hint = $("civitai-hint");
+    const url = input.value.trim();
+    hint.hidden = false;
+    if (!url) {
+        hint.textContent = "Paste a Civitai link first (e.g. civitai.com/models/123456).";
+        hint.style.color = "var(--warn)";
+        return;
+    }
+    log(`Resolving Civitai link: ${url}`);
+    hint.textContent = "Looking that up on Civitai...";
+    hint.style.color = "var(--text-1)";
+    try {
+        const res = await api("/api/civitai/resolve", { method: "POST", body: JSON.stringify({ url }) });
+        if (!res.ok) {
+            hint.textContent = res.error || "Civitai could not resolve that link.";
+            hint.style.color = "var(--warn)";
+            log(`Civitai resolve refused: ${res.error}`, "err");
+            return;
+        }
+        addModelRow(res.comfy_folder, res.download_url, res.filename);
+        const words = Array.isArray(res.trained_words) && res.trained_words.length ? ` · trigger words: ${res.trained_words.join(", ")}` : "";
+        hint.textContent = `✓ Added ${res.name} (${res.civitai_type}, base ${res.base_model || "?"}, ${res.size_mb ?? "?"} MB, ${res.nsfw_label})${words}`;
+        hint.style.color = "var(--accent)";
+        input.value = "";
+        log(`Civitai resolved: ${res.name} -> ${res.comfy_folder}/${res.filename} from ${res.download_url}`, "ok");
+        toast(`Added ${res.name} from Civitai.`, "success");
+    } catch (err) {
+        const msg = err?.message || String(err);
+        hint.textContent = `Lookup failed: ${msg}`;
+        hint.style.color = "var(--warn)";
+        log(`Civitai resolve FAILED: ${msg}`, "err");
+    }
 }
 
 async function startPod() {
@@ -379,6 +423,7 @@ async function generate() {
             steps: parseInt($("steps-input").value, 10) || 25,
             cfg: parseFloat($("cfg-input").value) || 7,
             lora_trigger: $("trigger-input").value.trim() || undefined,
+            lora_strength: parseFloat($("lora-strength-input").value) || 0.8,
         },
     };
     if (!payload.params.prompt) { toast("Enter a prompt first.", "error"); return; }
@@ -493,6 +538,10 @@ async function init() {
     $("btn-terminate").addEventListener("click", terminatePod);
     $("btn-generate").addEventListener("click", generate);
     $("btn-add-model").addEventListener("click", () => addModelRow());
+    $("btn-resolve-civitai").addEventListener("click", resolveCivitaiLink);
+    $("civitai-url-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); resolveCivitaiLink(); }
+    });
     $("btn-refresh-gallery").addEventListener("click", refreshGallery);
     $("cost-balance").addEventListener("click", () => {
         if ($("cost-balance").textContent.includes("runpod.io")) {
@@ -517,6 +566,7 @@ async function init() {
             case "set_lora_trigger": return `set LoRA trigger to "${action.value}"`;
             case "set_workflow": return `switch workflow to ${action.value}`;
             case "add_model": return `add ${action.model_type} model from ${action.url}`;
+            case "search_civitai": return `search Civitai for "${action.query}"`;
             case "clear_models": return "clear the model list";
             case "launch_pod": return "launch the pod (starts billing)";
             case "terminate_pod": return "terminate the pod";
@@ -737,6 +787,11 @@ async function init() {
             card._summary = `add ${action.model_type || "checkpoints"} model from ${action.url}`;
             addEditableDiff(card, edits, "url", "Model URL", "", "Model URL", action.url,
                 (v) => applyAction({ ...action, url: v, model_type: typeSel.value }), false);
+        } else if (action.type === "search_civitai") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = `+ Search Civitai for "${action.query}" and show the top results as pickable cards`;
+            card.appendChild(info);
         } else if (action.type === "clear_models") {
             const info = document.createElement("div");
             info.className = "diff-box";
@@ -903,7 +958,48 @@ async function init() {
                 $("workflow-select").value = action.value;
                 return "Workflow switched.";
             }
-            case "add_model": addModelRow(action.model_type || "checkpoints", action.url || ""); return "Model row added.";
+            case "add_model": addModelRow(action.model_type || "checkpoints", action.url || "", action.filename || ""); return "Model row added.";
+            case "search_civitai": {
+                // The BACKEND runs the search against Civitai's API — the URLs
+                // in the result cards come from Civitai itself, never from the
+                // assistant, so they can always be trusted.
+                const res = await api("/api/civitai/search", {
+                    method: "POST",
+                    body: JSON.stringify({ query: action.query, types: action.types }),
+                });
+                const results = Array.isArray(res.results) ? res.results : [];
+                const out = $("assistant-messages");
+                if (!results.length) return "Search finished: Civitai returned no usable results.";
+                for (const r of results) {
+                    const rc = document.createElement("div");
+                    rc.className = "civitai-result";
+                    const text = document.createElement("div");
+                    const name = document.createElement("div");
+                    name.className = "civ-name";
+                    name.textContent = r.name;
+                    const meta = document.createElement("div");
+                    meta.className = "civ-meta";
+                    meta.textContent = `${r.civitai_type} · base ${r.base_model || "?"} · ${r.size_mb ?? "?"} MB · ${r.nsfw_label}`;
+                    text.appendChild(name);
+                    text.appendChild(meta);
+                    const addBtn = document.createElement("button");
+                    addBtn.className = "btn btn-primary btn-small";
+                    addBtn.textContent = "Add";
+                    addBtn.addEventListener("click", () => {
+                        addModelRow(r.comfy_folder, r.download_url, r.filename);
+                        addBtn.disabled = true;
+                        addBtn.textContent = "Added ✓";
+                        log(`Civitai search result queued: ${r.name} -> ${r.comfy_folder}/${r.filename}`, "ok");
+                        toast(`Added ${r.name}.`, "success");
+                    });
+                    rc.appendChild(text);
+                    rc.appendChild(addBtn);
+                    out.appendChild(rc);
+                }
+                out.scrollTop = out.scrollHeight;
+                log(`Civitai search for "${action.query}" returned ${results.length} usable result(s).`);
+                return `Found ${results.length} model(s) — click Add on any card below.`;
+            }
             case "clear_models": $("model-rows").replaceChildren(); return "Model list cleared.";
             case "launch_pod": await startPod(); return "Pod launch started.";
             case "terminate_pod": await terminatePod(); return "Pod terminated.";

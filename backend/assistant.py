@@ -14,9 +14,11 @@ All log messages are prefixed with [Assistant] and written in plain English.
 from __future__ import annotations
 
 import asyncio
+import difflib
 import json
 import logging
 import re
+import shutil
 import sys
 from collections import deque
 from pathlib import Path
@@ -54,15 +56,23 @@ Available action types:
 - {"type": "set_cfg", "value": 7.0}                 — set CFG
 - {"type": "set_lora_trigger", "value": "..."}      — set LoRA trigger words
 - {"type": "set_workflow", "value": "name.json"}    — switch the workflow dropdown
-- {"type": "add_model", "model_type": "checkpoints|vae|loras|upscale_models|controlnet|embeddings", "url": "https://..."}
+- {"type": "add_model", "model_type": "checkpoints|vae|loras|upscale_models|controlnet|embeddings", "url": "https://...", "filename": "optional exact filename"}
+- {"type": "search_civitai", "query": "...", "types": ["Checkpoint", "LORA"]}
+                                                   — search Civitai (the app runs the
+                                                   search and shows pickable result cards;
+                                                   the user adds whichever they want)
 - {"type": "clear_models"}                          — remove all model rows
 - {"type": "launch_pod"}                            — same as the Launch Pod button (bills money!)
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
 - {"type": "generate"}                              — same as the Generate button
 - {"type": "edit_knowledge", "find": "exact existing text", "replace": "new text", "reason": "why"}
 
-Rules for edit_knowledge: "find" must be an EXACT substring of the knowledge
-file (copied verbatim).
+Rules for edit_knowledge: "find" must be copied VERBATIM — character-for-
+character — from the reference manual below (which IS the knowledge file).
+NEVER paraphrase, reword, or retype it from memory. If you cannot quote the
+exact text, propose a SMALLER unique snippet you can quote exactly (even a
+single line). The app rejects any "find" that does not exist in the file and
+shows you the closest real lines so you can correct yourself.
 - Keep edits MINIMAL and surgical: only include the specific lines that
   actually change. NEVER re-send a whole section with unchanged lines repeated
   — the user sees repeated identical red/green lines as a mistake.
@@ -71,12 +81,17 @@ file (copied verbatim).
 - Markdown formatting (headers, tables, lists) IS allowed inside the knowledge
   file content — the file is a .md file and renders fine. Only the triple
   backticks are forbidden.
-- NEVER invent download URLs. Use ONLY URLs from the knowledge file's
-  "Verified download URLs" table, or links the user pasted from the model's
-  own HuggingFace/Civitai page. The app verifies every proposed URL before
-  Approve unlocks — if your URL fails verification, offer a different one or
-  ask the user for the real link. A wrong URL wastes the user's money on a
-  failed pod (this happened live on 2026-08-24 — do not repeat it).
+- NEVER invent or construct download URLs. For Civitai models you now have a
+  BETTER tool: propose {"type": "search_civitai", ...} and the app searches
+  Civitai's real API, showing the user verified result cards. When the user
+  pastes a Civitai link, propose add_model with THAT EXACT link unchanged —
+  the app resolves it against Civitai's API server-side (real filename, type,
+  base model all come from Civitai). For HuggingFace, use ONLY URLs from the
+  knowledge file's "Verified download URLs" table or links the user pasted.
+  The app verifies every proposed URL before Approve unlocks — if your URL
+  fails verification, offer a different one or ask for the real link. A wrong
+  URL wastes the user's money on a failed pod (this happened live on
+  2026-08-24 — do not repeat it).
 - Always include a short "reason". Never edit the Money rules section to
   allow spending.
 
@@ -107,11 +122,29 @@ I propose adding a section about the MI300X GPU to the reference file.
 
 
 def _knowledge_path() -> Path:
-    """Locate the knowledge file in source and frozen (PyInstaller) modes."""
+    """Locate the LIVE knowledge file in source and frozen (PyInstaller) modes.
+
+    FROZEN BUG FIXED (2026-08-25): the exe bundles assistant_knowledge.md and
+    PyInstaller extracts it to a THROWAWAY temp folder (_MEIPASS) on every
+    launch. User-approved edits written there silently vanished on restart.
+    The live copy now lives NEXT TO THE EXE and is seeded from the bundled
+    template on first run.
+    """
     if getattr(sys, "frozen", False):
-        candidate = Path(getattr(sys, "_MEIPASS", "")) / "backend" / KNOWLEDGE_FILENAME
-        if candidate.exists():
-            return candidate
+        live = Path(sys.executable).resolve().parent / KNOWLEDGE_FILENAME
+        if live.exists():
+            return live
+        bundled = Path(getattr(sys, "_MEIPASS", "")) / "backend" / KNOWLEDGE_FILENAME
+        try:
+            if bundled.exists():
+                shutil.copyfile(bundled, live)
+                logger.info("[Assistant] Seeded the editable knowledge file at %s from the bundled template.", live)
+                return live
+        except Exception as exc:
+            logger.error("[Assistant] Could NOT create the editable knowledge file at %s (%s) — falling back to the read-only bundled copy; edits will NOT survive restarts.", live, exc)
+            return bundled
+        logger.warning("[Assistant] No knowledge file found bundled or at %s — starting empty.", live)
+        return live
     return Path(__file__).resolve().parent / KNOWLEDGE_FILENAME
 
 
@@ -160,13 +193,59 @@ def apply_knowledge_edit(find: str, replace: str) -> dict[str, Any]:
         if all(content_lines[i + j].rstrip() == find_lines[j].rstrip() for j in range(len(find_lines)))
     ]
     if len(matches) != 1:
+        # Fallback 2: collapse ALL whitespace differences (line breaks, double
+        # spaces, indentation, blank lines) and compare again — models often
+        # reflow paragraphs while keeping the words identical.
+        def _collapse(s: str) -> str:
+            return re.sub(r"\s+", " ", s).strip()
+
+        find_collapsed = _collapse(stripped_find)
+        nonblank = [(idx, _collapse(line)) for idx, line in enumerate(content_lines) if _collapse(line)]
+        # Compare EVERY contiguous span of non-blank lines against the fully
+        # collapsed search text. This survives REFLOWED quotes too (the model
+        # putting the line breaks in different places), because only the
+        # words-and-spaces sequence matters — not where lines break.
+        matches2 = []
+        for k in range(len(nonblank)):
+            acc = ""
+            for m in range(k, len(nonblank)):
+                acc = f"{acc} {nonblank[m][1]}".strip()
+                if acc == find_collapsed:
+                    matches2.append((k, m))
+                    break
+                if len(acc) > len(find_collapsed):
+                    break  # longer than the target — no longer span can match
+        if len(matches2) == 1:
+            # Positions are among NON-BLANK lines; map back to the real
+            # first/last matched line indexes so the replacement splices in
+            # exactly where the quoted block sat (blank lines around it stay).
+            k, m = matches2[0]
+            start = nonblank[k][0]
+            end = nonblank[m][0]
+            replace_lines = _norm_lines(replace)
+            new_lines = content_lines[:start] + replace_lines + content_lines[end + 1:]
+            path.write_text("\n".join(new_lines), encoding="utf-8")
+            logger.info("[Assistant] Knowledge edit APPLIED (user-approved, whitespace-collapsed match at line %d): %d lines -> %d lines.", start + 1, len(find_lines), len(replace_lines))
+            return {"ok": True, "message": "Knowledge file updated."}
+
+        # Still nothing: build CLOSEST-MATCH hints so the model can correct its
+        # verbatim quote on the next attempt (user mandate 2026-08-25).
+        first_line = next((l for l in (_collapse(x) for x in find_lines) if l), "")
+        scored = sorted(
+            ((_collapse(line), idx) for idx, line in enumerate(content_lines) if _collapse(line)),
+            key=lambda t: difflib.SequenceMatcher(None, first_line, t[0]).ratio(),
+            reverse=True,
+        )
+        hints = [f"line {idx + 1}: {text[:90]}" for text, idx in scored[:3]]
         detail = f"{len(matches)} possible locations" if matches else "no matching text"
-        logger.warning("[Assistant] Knowledge edit REJECTED after tolerant match (%s): searched: %.120s", detail, find)
+        logger.warning("[Assistant] Knowledge edit REJECTED (%s): searched: %.120s | closest lines: %s", detail, find, " || ".join(hints))
         return {
             "ok": False,
             "error": (
                 "The search text did not match the knowledge file "
-                f"({detail}; it may have changed or been paraphrased). No changes made."
+                f"({detail}). Closest lines actually in the file: "
+                + " | ".join(hints)
+                + ". Retry with 'find' copied VERBATIM from one of those lines."
             ),
         }
     replace_lines = _norm_lines(replace)

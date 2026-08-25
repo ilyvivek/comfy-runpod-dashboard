@@ -74,6 +74,9 @@ class PodState:
     error: str = ""
     proxy_base_url: str = ""         # https://{pod_id}-8188.proxy.runpod.net
     comfy_ready: bool = False        # True once ComfyUI answered a health check
+    # Models queued for download at launch (type/url/filename each). Kept so
+    # generation can wire LoRA loaders for exactly what was requested.
+    queued_models: list[dict[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         now = time.time()
@@ -431,6 +434,7 @@ class RunPodManager:
                 created_at=time.time(),
                 last_activity=time.time(),
                 template_id=template_id,
+                queued_models=list(models),
             )
             try:
                 async with httpx.AsyncClient(timeout=30.0) as client:

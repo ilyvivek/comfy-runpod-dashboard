@@ -284,6 +284,38 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             "Generation will probably be rejected by ComfyUI."
         )
 
+    # LoRA support: the workflow templates ship WITHOUT LoraLoader nodes, so
+    # queued LoRAs used to silently do nothing. Insert a loader chain for
+    # every LoRA that was queued at pod start AND is actually on the pod now.
+    queued_loras = [
+        (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
+        for m in (runpod_manager.state.queued_models or [])
+        if m.get("type") == "loras"
+    ]
+    if queued_loras:
+        available_loras = await _active_client.list_loras()
+        usable = [n for n in queued_loras if n in available_loras]
+        missing = [n for n in queued_loras if n not in available_loras]
+        if missing:
+            logger.warning(
+                "[Server] %d queued LoRA(s) NOT found on the pod (pod lists %d LoRA(s)): expected %s — they will be skipped.",
+                len(missing), len(available_loras), missing,
+            )
+        if usable:
+            try:
+                strength = float(params.get("lora_strength", 0.8))
+            except (TypeError, ValueError):
+                strength = 0.8
+            strength = max(0.0, min(strength, 1.5))
+            inserted = ComfyClient.insert_lora_chain(workflow, usable, strength)
+            if not inserted:
+                logger.error("[Server] LoRA chain insertion FAILED for %s — generation continues WITHOUT the LoRAs.", usable)
+        elif not available_loras:
+            logger.error(
+                "[Server] %d LoRA(s) queued but the pod lists 0 LoRAs (expected the downloads to have finished) — "
+                "generation continues WITHOUT them.", len(queued_loras),
+            )
+
     injected = ComfyClient.inject_parameters(workflow, params)
 
     # One INFO line per generation with everything needed to debug quality
@@ -388,6 +420,64 @@ async def verify_model_url(req: ModelVerifyRequest) -> dict[str, Any]:
         return {"ok": True, "status": status, "note": "The file exists but needs your API key (normal for Civitai). Make sure the matching key is in .env."}
     logger.warning("[Server] URL verification FAILED with HTTP %d: %s", status, req.url)
     return {"ok": False, "status": status, "note": f"The URL returned HTTP {status} — the file probably does not exist at this address."}
+
+
+class CivitaiResolveRequest(BaseModel):
+    url: str = Field(description="Any civitai.com link form (model page or download link)")
+
+
+class CivitaiSearchRequest(BaseModel):
+    query: str
+    types: list[str] = ["Checkpoint", "LORA"]
+    sort: str = "Highest Rated"
+    limit: int = 6
+
+
+@app.post("/api/civitai/resolve")
+async def civitai_resolve(req: CivitaiResolveRequest) -> dict[str, Any]:
+    """Turn ANY pasted Civitai link into a verified download recipe.
+
+    Everything in the response comes from Civitai's own API answers — the app
+    never constructs or guesses a URL, so a resolved row can always be trusted.
+    The API key stays server-side and is never logged.
+    """
+    from backend.civitai import resolve_url
+
+    logger.info("[Server] Civitai resolve requested for: %.160s", req.url.strip())
+    try:
+        result = await resolve_url(req.url)
+    except Exception as exc:
+        logger.error("[Server] Civitai resolve FAILED for %.160s: %s", req.url.strip(), exc)
+        raise HTTPException(status_code=502, detail=f"Civitai lookup failed: {exc}")
+    if not result.get("ok"):
+        # A parse/unusable-type refusal is a 200 with ok=false so the UI can
+        # show the plain-English reason instead of a generic HTTP error.
+        return result
+    return result
+
+
+@app.post("/api/civitai/search")
+async def civitai_search(req: CivitaiSearchRequest) -> dict[str, Any]:
+    """Search Civitai for models (used by the assistant's search_civitai action).
+
+    Returns up to `limit` ComfyUI-loadable results with name, type, base model,
+    NSFW level, real filename, and the DIRECT download URL from Civitai itself.
+    """
+    from backend.civitai import search_models
+
+    if not req.query.strip():
+        raise HTTPException(status_code=400, detail="Search query is empty.")
+    try:
+        results = await search_models(
+            query=req.query.strip(),
+            types=req.types,
+            sort=req.sort,
+            limit=req.limit,
+        )
+    except Exception as exc:
+        logger.error("[Server] Civitai search FAILED for '%s': %s", req.query.strip(), exc)
+        raise HTTPException(status_code=502, detail=f"Civitai search failed: {exc}")
+    return {"ok": True, "query": req.query.strip(), "results": results}
 
 
 class KnowledgeEditRequest(BaseModel):

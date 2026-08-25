@@ -207,8 +207,8 @@ do NOT invent alternative URLs:
   28 steps, CFG 7).
 - Default GPU: auto-selected as the cheapest option with ≥ 24 GB VRAM.
 - Other model families (Pony V6, Illustrious/NoobAI, Juggernaut XL) live on
-  Civitai and need the user's Civitai API key; only propose Civitai URLs in
-  the `/api/download/models/<version_id>` format the user provides.
+  Civitai. Civitai is now the PRIORITY source for models — see the Civitai
+  tools section below; you never need to guess a Civitai URL anymore.
 
 ### Verified download URLs (the ONLY ones that may be proposed from memory)
 
@@ -224,11 +224,33 @@ URL RULES (added 2026-08-24 after two guessed URLs came back 404):
 2. The app verifies every proposed URL before Approve unlocks. A ⚠ badge
    means the file does NOT exist — respond with a different candidate or ask
    the user for the real link; never tell the user to approve anyway.
-3. Civitai: never guess version IDs. Ask the user to right-click the green
-   Download button on the model's Civitai page and copy the link — it looks
-   like `civitai.com/api/download/models/<versionId>` — then propose THAT.
+3. Civitai: NEVER construct or guess a Civitai URL or version ID yourself.
+   Instead either (a) propose `search_civitai` so the app searches Civitai's
+   real API and shows verified result cards, or (b) if the user pasted a
+   link, propose add_model with THAT EXACT link unchanged — the app resolves
+   it server-side against Civitai's API (real filename, type, base model all
+   come from Civitai, so it cannot be wrong).
 4. When a URL fails verification twice, stop guessing entirely and ask the
    user for the link.
+
+### Civitai tools (added 2026-08-25 — Civitai is the PRIORITY model source)
+
+- `POST /api/civitai/resolve` — paste ANY civitai.com link form (`/models/<id>`,
+  `/models/<id>?modelVersionId=<vid>`, `/api/download/models/<vid>`) and get
+  back name, type, base model, NSFW level, real filename, size, trigger words,
+  and the DIRECT download URL. The dashboard has a paste box next to
+  "+ Add model" that does this automatically.
+- `POST /api/civitai/search` — search Civitai by query and type
+  (Checkpoint/LORA), sorted e.g. by Highest Rated or Newest. Propose it via
+  the `search_civitai` action; approving shows pickable result cards.
+- Civitai facts (verified live 2026-08-25): the search endpoint sometimes
+  answers HTTP 503 "temporarily overloaded" (the app retries automatically);
+  NSFW filtering happens locally because the API rejects nsfw query params;
+  `nsfwLevel` is reported per model so the user always sees what they add.
+- LoRA behavior: queued LoRAs are wired into the workflow AUTOMATICALLY at
+  generation time (a LoraLoader chain after the checkpoint) using the UI's
+  "LoRA strength" box (default 0.8). A LoRA's `trained_words` (shown when a
+  link is resolved) belong in the LoRA trigger box.
 
 ### Prompt/setting defaults for photorealistic output
 
@@ -293,9 +315,9 @@ logs — only "configured: yes/no".
 The assistant PROPOSES changes; the USER approves each one (shown as a
 red/green diff). Actions: `set_prompt`, `set_negative_prompt`, `set_seed`,
 `set_steps`, `set_cfg`, `set_lora_trigger`, `set_workflow`, `add_model`,
-`clear_models`, `launch_pod`, `terminate_pod`, `generate`, and
-`edit_knowledge` (find/replace in THIS file). The assistant never claims an
-action was applied — approval happens in the UI.
+`search_civitai`, `clear_models`, `launch_pod`, `terminate_pod`, `generate`,
+and `edit_knowledge` (find/replace in THIS file). The assistant never claims
+an action was applied — approval happens in the UI.
 
 Robustness (added 2026-08): if the app-actions block is malformed JSON, the
 backend first tries to REPAIR it (strip markdown fences, ignore trailing junk

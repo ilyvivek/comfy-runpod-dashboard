@@ -30,7 +30,38 @@ saves outputs locally. Core guarantee: $0.00 idle cost. Full rules in
 - Known unrecoverable loss: the 21:59 image from 2026-08-24 was overwritten
   by the old filename-collision bug (fixed since).
 
-## 3. Pending work — the next chat implements THIS
+## 3. Work status
+
+### A. Civitai-first model pipeline — IMPLEMENTED 2026-08-25 (pending user verification)
+
+All of the original sketch shipped: live-probed Civitai REST API (facts in
+AGENTS.md 18), `backend/civitai.py` resolver+search, `POST /api/civitai/resolve`
+and `/api/civitai/search`, paste-a-link box in the dashboard, assistant
+`search_civitai` action with pickable result cards, knowledge file updated
+(Civitai = priority source), and the LoRA loader chain fix
+(`ComfyClient.insert_lora_chain`, "LoRA strength" box default 0.8,
+`PodState.queued_models`). Smoke-tested LIVE against Civitai.
+
+### A2. Approve-doesn't-apply bug — FIXED 2026-08-25 (pending user verification)
+
+Two root causes found in dist/dashboard.log:
+1. The model paraphrased edit_knowledge "find" text → rejected. Fixed: verbatim
+   mandate in ACTION_INSTRUCTIONS, whitespace-collapsed span matching fallback,
+   and rejections now include the closest real lines so the model can retry.
+2. REAL PACKAGING BUG: the exe bundled assistant_knowledge.md into PyInstaller's
+   throwaway temp folder (_MEIPASS) — approved edits were LOST on restart.
+   Fixed: `_knowledge_path()` now keeps the live copy NEXT TO THE EXE
+   (`dist\assistant_knowledge.md`), seeded from the bundled template on first run.
+
+### B. Carried-over watch items
+- Free OpenRouter model still occasionally misbehaves; if bad URLs persist
+  discuss a paid fallback model with the user (their OpenRouter key).
+- `dist/dashboard.log` is long again; rotate at the next confirmed-good
+  milestone after user verifies A/A2.
+- NEW (user request 2026-08-25): custom workflows + training own
+  LoRAs/checkpoints ("vibe creating") — future design work; noted in
+  plans/plan.md Future work. Needs plain-English explanation of costs/tooling.
+- Video generation feature (old item F) remains future work after A.
 
 ### A. Civitai-first model pipeline (user's new priority)
 Goal: the user pastes ANY Civitai link (model page OR download link), and the

@@ -141,6 +141,101 @@ class ComfyClient:
         logger.info("[ComfyClient] Parameter injection complete: %s (%d total).", "; ".join(injected) or "nothing to inject", len(injected))
         return wf
 
+    async def list_loras(self) -> list[str]:
+        """Ask ComfyUI which LoRA files it can ACTUALLY see on the pod."""
+        for endpoint in ("/api/object_info/loras", "/object_info/loras"):
+            try:
+                resp = await self._http.get(f"{self.base_url}{endpoint}")
+                if resp.status_code == 200:
+                    return sorted((resp.json() or {}).keys())
+                logger.info("[ComfyClient] LoRA list %s returned HTTP %d (expected 200).", endpoint, resp.status_code)
+            except Exception as exc:
+                logger.info("[ComfyClient] LoRA list %s failed: %s.", endpoint, exc)
+        return []
+
+    @staticmethod
+    def insert_lora_chain(
+        workflow: dict[str, Any],
+        lora_names: list[str],
+        strength: float = 0.8,
+    ) -> list[str]:
+        """Insert LoraLoader nodes between the checkpoint and everything else.
+
+        The shipped workflow templates contain NO LoraLoader node, so queued
+        LoRAs used to silently do nothing. This rewires the graph:
+
+            CheckpointLoader --model--> LoraLoader #1 --model--> ... --> KSampler
+                              --clip -->             --clip--> ... --> CLIPTextEncode(s)
+
+        Every existing reference to the checkpoint's MODEL output ([id,0]) or
+        CLIP output ([id,1]) is redirected to the LAST LoRA in the chain; the
+        VAE reference ([id,2]) is left untouched. Returns the names actually
+        inserted (empty when nothing could be wired up).
+        """
+        if not lora_names:
+            return []
+
+        # Find the checkpoint loader node (the one carrying ckpt_name/unet_name).
+        ckpt_id = None
+        for node_id, node in workflow.items():
+            inputs = node.get("inputs", {})
+            if "ckpt_name" in inputs or "unet_name" in inputs:
+                ckpt_id = node_id
+                break
+        if ckpt_id is None:
+            logger.warning(
+                "[ComfyClient] Cannot insert LoRA chain: no checkpoint loader node found "
+                "(expected a node with a ckpt_name/unet_name input among %d nodes). LoRAs NOT applied.",
+                len(workflow),
+            )
+            return []
+
+        # Re-key every existing reference to the checkpoint's model/clip outputs.
+        rewired = 0
+        for node in workflow.values():
+            for key, value in node.get("inputs", {}).items():
+                if isinstance(value, list) and len(value) == 2 and str(value[0]) == str(ckpt_id):
+                    if value[1] in (0, 1):
+                        rewired += 1
+
+        inserted: list[str] = []
+        next_id = 9001  # high fixed ids can never collide with template node ids
+        prev_model: list[Any] = [ckpt_id, 0]
+        prev_clip: list[Any] = [ckpt_id, 1]
+        for name in lora_names:
+            nid = str(next_id)
+            next_id += 1
+            workflow[nid] = {
+                "class_type": "LoraLoader",
+                "inputs": {
+                    "lora_name": name,
+                    "strength_model": strength,
+                    "strength_clip": strength,
+                    "model": prev_model,
+                    "clip": prev_clip,
+                },
+            }
+            prev_model = [nid, 0]
+            prev_clip = [nid, 1]
+            inserted.append(name)
+
+        last_id = prev_model[0]
+        for node in workflow.values():
+            if node.get("class_type") == "LoraLoader" and node["inputs"]["model"][0] == str(ckpt_id):
+                continue  # the chain itself already points at the right place
+            for key, value in node.get("inputs", {}).items():
+                if isinstance(value, list) and len(value) == 2 and str(value[0]) == str(ckpt_id):
+                    if value[1] == 0:
+                        node["inputs"][key] = [last_id, 0]
+                    elif value[1] == 1:
+                        node["inputs"][key] = [last_id, 1]
+
+        logger.info(
+            "[ComfyClient] LoRA chain inserted after checkpoint node %s: %s (strength %.2f); %d model/clip reference(s) rewired.",
+            ckpt_id, inserted, strength, rewired,
+        )
+        return inserted
+
     async def list_checkpoints(self) -> list[str]:
         """Ask ComfyUI which checkpoint files it can ACTUALLY see on the pod.
 

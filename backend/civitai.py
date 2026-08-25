@@ -1,0 +1,318 @@
+"""Civitai REST API client — resolves Civitai links and searches for models.
+
+Every URL the app ever downloads comes from CIVITAI'S OWN ANSWERS, never from
+anything constructed by hand or by the AI assistant. This is the anti-
+hallucination guarantee: paste a link (or ask the assistant to search), and
+the direct download URL + real filename come back from the API itself.
+
+VERIFIED LIVE against https://civitai.com/api/v1 with the user's key
+(2026-08-25, probe script run twice):
+  - GET /models?query=&types=&sort=&limit=   -> {"items": [...], "metadata": {...}}
+      item keys include: id, name, type, nsfw (bool), nsfwLevel (int),
+      creator{username}, tags[], stats{}, baseModels[],
+      modelVersions[] each with: id, name, baseModel, downloadUrl,
+      files[] (each: name, sizeKB, downloadUrl, primary, hashes{}),
+      trainedWords[]
+  - GET /models/{modelId}                    -> same shape as one item
+  - GET /model-versions/{versionId}          -> id, name, baseModel, modelId,
+      model{name,type}, files[], downloadUrl, trainedWords[], nsfwLevel
+  - Download links (civitai.com/api/download/models/<vid>) answer HTTP 307
+    redirecting to Cloudflare R2; public models redirect even WITHOUT auth.
+    The pod bootstrap sends "Authorization: Bearer $CIVITAI_API_KEY" from a
+    pod env var for any civitai.com URL (needed for gated/early-access).
+  - The search endpoint intermittently answers HTTP 503 "Model search is
+    temporarily overloaded" — every call MUST retry with backoff.
+  - Query params nsfw / hidden / sfwOnly are REJECTED (HTTP 400 ZodError) —
+    NSFW filtering must happen LOCALLY on returned items.
+
+The API key travels in the Authorization header only, server-side. It is
+NEVER logged and never sent to the frontend or the assistant (AGENTS.md 15).
+
+All log messages are prefixed [Civitai] and written in plain English.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from typing import Any
+from urllib.parse import urlparse, parse_qs
+
+import httpx
+
+from backend.config import CIVITAI_API_KEY
+
+logger = logging.getLogger("Civitai")
+
+API_BASE = "https://civitai.com/api/v1"
+
+# Civitai model type -> ComfyUI models subfolder. Anything not listed here
+# cannot be used by ComfyUI's loaders and is refused with a clear message.
+TYPE_TO_FOLDER: dict[str, str] = {
+    "Checkpoint": "checkpoints",
+    "LORA": "loras",
+    "LoCon": "loras",
+    "VAE": "vae",
+    "UpScale": "upscale_models",
+    "Upscale": "upscale_models",
+    "Controlnet": "controlnet",
+    "TextualInversion": "embeddings",
+}
+
+# Human-readable NSFW labels. VERIFIED LIVE (2026-08-25): `nsfwLevel` is a
+# BITMASK (real values 3 = SFW+Mild-ish, 7 = up-to-Mature were observed), so
+# the label is decoded from the highest set bit, not an exact match.
+# Bits: 1=SFW, 2=Mild, 4=Mature, 8=X, 16=extreme, 32=blocked.
+def _nsfw_label(level: Any) -> str:
+    try:
+        lvl = int(level)
+    except (TypeError, ValueError):
+        return "?"
+    if lvl & 32:
+        return "Blocked"
+    if lvl & 16:
+        return "X / explicit"
+    if lvl & 8:
+        return "X / explicit"
+    if lvl & 4:
+        return "Mature"
+    if lvl & 2:
+        return "Mild"
+    return "SFW"
+
+
+def _redact(text: str) -> str:
+    """Strip anything token-shaped before an API error reaches a log."""
+    text = re.sub(r"Bearer [A-Za-z0-9_\-\.]+", "Bearer ***", text)
+    text = re.sub(r"token=[A-Za-z0-9_\-]+", "token=***", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def parse_civitai_url(url: str) -> dict[str, Any] | None:
+    """Parse ANY civitai.com link form into {'model_id':..} / {'version_id':..}.
+
+    Accepted forms (all verified against real pages/API):
+      - civitai.com/models/<id>
+      - civitai.com/models/<id>/<slug>
+      - civitai.com/models/<id>?modelVersionId=<vid>
+      - civitai.com/api/download/models/<vid>        (right-click Download)
+      - same with or without https:// and/or www.
+    Returns None when the string is not a recognizable Civitai link.
+    """
+    raw = (url or "").strip()
+    m = re.match(
+        r"^(?:https?://)?(?:www\.)?civitai\.com/api/download/models/(\d+)",
+        raw, re.IGNORECASE,
+    )
+    if m:
+        return {"kind": "version", "version_id": int(m.group(1))}
+
+    m = re.match(
+        r"^(?:https?://)?(?:www\.)?civitai\.com/models/(\d+)(?:/[^?\s]*)?",
+        raw, re.IGNORECASE,
+    )
+    if m:
+        result: dict[str, Any] = {"kind": "model", "model_id": int(m.group(1))}
+        qs = parse_qs(urlparse(raw).query)
+        if "modelVersionId" in qs and qs["modelVersionId"][0].isdigit():
+            result["version_id"] = int(qs["modelVersionId"][0])
+        return result
+
+    logger.info("[Civitai] URL did not match any known Civitai link form: %.120s", raw)
+    return None
+
+
+async def _get_json(path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    """One authenticated GET against the Civitai API with 503 retry.
+
+    Civitai's search index intermittently answers HTTP 503 'temporarily
+    overloaded' (seen live repeatedly on 2026-08-25), so every call retries
+    with backoff before giving up.
+    """
+    headers = {}
+    if CIVITAI_API_KEY:
+        headers["Authorization"] = f"Bearer {CIVITAI_API_KEY}"
+    last_body = ""
+    async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+        for attempt in range(1, 5):
+            try:
+                resp = await client.get(f"{API_BASE}{path}", params=params, headers=headers)
+            except Exception as exc:
+                raise RuntimeError(f"Could not reach Civitai ({exc})") from exc
+            if resp.status_code == 200:
+                return resp.json()
+            last_body = _redact(resp.text[:300])
+            if resp.status_code == 503 and attempt < 4:
+                wait = 5 * attempt
+                logger.warning(
+                    "[Civitai] API answered HTTP 503 (temporarily overloaded) on attempt %d/4 for %s — retrying in %d s.",
+                    attempt, path, wait,
+                )
+                await asyncio.sleep(wait)
+                continue
+            break
+    logger.error("[Civitai] API call FAILED: %s -> HTTP error. Body: %s", path, last_body)
+    raise RuntimeError(f"Civitai API error for {path}: {last_body or 'no response body'}")
+
+
+def _pick_file(version: dict[str, Any]) -> dict[str, Any] | None:
+    """Choose the downloadable file of a version: prefer primary=True."""
+    files = version.get("files") or []
+    if not files:
+        return None
+    for f in files:
+        if f.get("primary"):
+            return f
+    return files[0]
+
+
+def _describe(model_name: str, model_type: str, version: dict[str, Any],
+              source_url: str, model_id: int | None = None) -> dict[str, Any]:
+    """Build the uniform resolve/search result shape from verified fields."""
+    file = _pick_file(version)
+    folder = TYPE_TO_FOLDER.get(model_type or "")
+    size_kb = file.get("sizeKB") if file else None
+    return {
+        "ok": True,
+        "source_url": source_url,
+        "model_id": model_id if model_id is not None else version.get("modelId"),
+        "version_id": version.get("id"),
+        "name": model_name,
+        "version_name": version.get("name") or "",
+        "civitai_type": model_type or "",
+        "comfy_folder": folder,                      # None => unusable type
+        "base_model": version.get("baseModel") or "",
+        "nsfw_level": version.get("nsfwLevel"),
+        "nsfw_label": _nsfw_label(version.get("nsfwLevel")),
+        "filename": (file or {}).get("name", ""),
+        "size_mb": round(size_kb / 1024, 1) if isinstance(size_kb, (int, float)) else None,
+        "download_url": version.get("downloadUrl") or (file or {}).get("downloadUrl", ""),
+        "trained_words": version.get("trainedWords") or [],
+    }
+
+
+async def resolve_url(url: str) -> dict[str, Any]:
+    """Resolve ANY pasted Civitai link into a concrete download recipe.
+
+    Returns the _describe() shape, or {"ok": False, "error": "..."} with a
+    plain-English reason. NEVER invents data — everything below comes from
+    Civitai's own JSON.
+    """
+    parsed = parse_civitai_url(url)
+    if not parsed:
+        return {
+            "ok": False,
+            "error": "That does not look like a Civitai link. Expected something like "
+                     "civitai.com/models/123456 or civitai.com/api/download/models/789.",
+        }
+
+    logger.info("[Civitai] Resolving link: %.160s (kind=%s)", url.strip(), parsed["kind"])
+
+    if parsed["kind"] == "version":
+        version = await _get_json(f"/model-versions/{parsed['version_id']}")
+        model = version.get("model") or {}
+        result = _describe(
+            model_name=model.get("name") or f"model {version.get('modelId')}",
+            model_type=model.get("type") or "",
+            version=version,
+            source_url=url.strip(),
+            model_id=version.get("modelId"),
+        )
+        logger.info(
+            "[Civitai] Resolved version %s: name='%s', type=%s, base=%s, file='%s' (%s MB), nsfw=%s, url=%s",
+            result["version_id"], result["name"], result["civitai_type"], result["base_model"],
+            result["filename"], result["size_mb"], result["nsfw_label"], result["download_url"],
+        )
+        if not result["comfy_folder"]:
+            result["ok"] = False
+            result["error"] = (
+                f"'{result['name']}' is a '{result['civitai_type']}', which ComfyUI cannot load. "
+                "Look for Checkpoint or LORA models instead."
+            )
+        return result
+
+    # kind == "model": fetch the model, pick the requested or default version.
+    model = await _get_json(f"/models/{parsed['model_id']}")
+    versions = model.get("modelVersions") or []
+    if not versions:
+        logger.error("[Civitai] Model %s has 0 versions (expected >= 1) — cannot resolve.", parsed["model_id"])
+        return {"ok": False, "error": f"Civitai model {parsed['model_id']} has no downloadable versions."}
+
+    chosen = versions[0]
+    wanted_vid = parsed.get("version_id")
+    if wanted_vid:
+        match = next((v for v in versions if v.get("id") == wanted_vid), None)
+        if not match:
+            available = [v.get("id") for v in versions]
+            logger.error("[Civitai] Requested version %s not found on model %s (available: %s).",
+                         wanted_vid, parsed["model_id"], available)
+            return {"ok": False, "error": f"Version {wanted_vid} does not exist on this model (available: {available})."}
+        chosen = match
+
+    result = _describe(
+        model_name=model.get("name") or f"model {parsed['model_id']}",
+        model_type=model.get("type") or "",
+        version=chosen,
+        source_url=url.strip(),
+        model_id=parsed["model_id"],
+    )
+    logger.info(
+        "[Civitai] Resolved model %s (version %s): name='%s', type=%s, base=%s, file='%s' (%s MB), nsfw=%s, url=%s",
+        result["model_id"], result["version_id"], result["name"], result["civitai_type"],
+        result["base_model"], result["filename"], result["size_mb"], result["nsfw_label"],
+        result["download_url"],
+    )
+    if not result["comfy_folder"]:
+        result["ok"] = False
+        result["error"] = (
+            f"'{result['name']}' is a '{result['civitai_type']}', which ComfyUI cannot load. "
+            "Look for Checkpoint or LORA models instead."
+        )
+    return result
+
+
+async def search_models(
+    query: str,
+    types: list[str] | None = None,
+    sort: str = "Highest Rated",
+    limit: int = 6,
+) -> list[dict[str, Any]]:
+    """Search Civitai and return up to `limit` usable results (newest/rated first).
+
+    Only types ComfyUI can actually load are searched (Checkpoint/LORA/...).
+    NSFW filtering is NOT sent as a query param (the API rejects it — verified
+    live); each result simply REPORTS its NSFW level so the user decides.
+    """
+    allowed_types = sorted({t for t in (types or ["Checkpoint", "LORA"]) if t in TYPE_TO_FOLDER})
+    if not allowed_types:
+        allowed_types = ["Checkpoint", "LORA"]
+    limit = max(1, min(limit, 20))
+    params = {"query": query, "types": ",".join(allowed_types), "sort": sort, "limit": limit}
+    logger.info("[Civitai] Searching: query='%s', types=%s, sort=%s, limit=%d.", query, allowed_types, sort, limit)
+
+    data = await _get_json("/models", params=params)
+    items = data.get("items") or []
+    results: list[dict[str, Any]] = []
+    for item in items:
+        versions = item.get("modelVersions") or []
+        if not versions:
+            continue
+        described = _describe(
+            model_name=item.get("name") or f"model {item.get('id')}",
+            model_type=item.get("type") or "",
+            version=versions[0],
+            source_url=f"https://civitai.com/models/{item.get('id')}",
+            model_id=item.get("id"),
+        )
+        if described["comfy_folder"] and described["download_url"]:
+            results.append(described)
+
+    logger.info(
+        "[Civitai] Search '%s' returned %d API item(s); %d usable after filtering to ComfyUI-loadable types.",
+        query, len(items), len(results),
+    )
+    for r in results:
+        logger.info("[Civitai]   - %s (%s, base=%s, %s MB, nsfw=%s) -> %s",
+                    r["name"], r["civitai_type"], r["base_model"], r["size_mb"],
+                    r["nsfw_label"], r["download_url"])
+    return results

@@ -204,6 +204,30 @@ textarea.input { resize: vertical; min-height: 38px; }
 }
 .model-row .input { font-size: 12.5px; padding: 8px 10px; }
 
+/* ---------- Civitai paste-a-link resolver ---------- */
+.civitai-resolve-row {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+    margin-top: 8px;
+}
+.civitai-resolve-row .input { font-size: 12.5px; padding: 8px 10px; }
+#civitai-hint { margin-top: 6px; }
+.civitai-result {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 8px;
+    padding: 10px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    font-size: 12.5px;
+}
+.civitai-result .civ-name { font-weight: 600; color: var(--text-0); }
+.civitai-result .civ-meta { color: var(--text-2); font-size: 11.5px; margin-top: 2px; }
+
 /* ---------- Buttons ---------- */
 .btn {
     padding: 10px 18px;
