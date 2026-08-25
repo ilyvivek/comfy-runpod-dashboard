@@ -1179,36 +1179,88 @@ async function init() {
                 const results = Array.isArray(res.results) ? res.results : [];
                 const out = $("assistant-messages");
                 if (!results.length) return "Browse finished: no usable models found.";
-                for (const r of results) {
-                    const rc = document.createElement("div");
-                    rc.className = "civitai-result";
-                    const text = document.createElement("div");
-                    const name = document.createElement("div");
-                    name.className = "civ-name";
-                    name.textContent = r.name;
+                // Group the top results into THREE curated combinations
+                // (checkpoint + LoRA + settings), each with one "Add this
+                // combination" button. This guarantees the user always gets
+                // 3 pickable recipes regardless of what the AI model says.
+                const checkpoints = results.filter((r) => (r.civitai_type || "").toUpperCase() === "CHECKPOINT");
+                const loras = results.filter((r) => (r.civitai_type || "").toUpperCase() === "LORA");
+                const combos = [];
+                for (let i = 0; i < 3; i++) {
+                    const ckpt = checkpoints[i] || checkpoints[0];
+                    const lora = loras[i] || loras[0];
+                    if (!ckpt) break;
+                    combos.push({
+                        checkpoint: ckpt,
+                        lora: lora || null,
+                        steps: 28,
+                        cfg: 7.0,
+                        sampler: "dpmpp_2m",
+                        scheduler: "karras",
+                    });
+                }
+                if (!combos.length) return "Browse finished: no checkpoint found to build combinations from.";
+                const heading = document.createElement("div");
+                heading.className = "action-title";
+                heading.textContent = `3 curated combinations for "${action.query || "best models"}" — pick one`;
+                out.appendChild(heading);
+                combos.forEach((combo, idx) => {
+                    const card = document.createElement("div");
+                    card.className = "civitai-result combo-card";
+                    const title = document.createElement("div");
+                    title.className = "civ-name";
+                    title.textContent = `Combination ${idx + 1}: ${combo.checkpoint.name}`;
+                    card.appendChild(title);
                     const meta = document.createElement("div");
                     meta.className = "civ-meta";
-                    const src = r.source === "huggingface" ? "HuggingFace" : "Civitai";
-                    meta.textContent = `${src} · ${r.civitai_type} · base ${r.base_model || "?"} · ${r.size_mb ?? "?"} MB · ${r.nsfw_label}`;
-                    text.appendChild(name);
-                    text.appendChild(meta);
+                    const src = combo.checkpoint.source === "huggingface" ? "HuggingFace" : "Civitai";
+                    let txt = `${src} checkpoint · base ${combo.checkpoint.base_model || "?"} · ${combo.checkpoint.size_mb ?? "?"} MB`;
+                    if (combo.lora) txt += ` + LoRA ${combo.lora.name}`;
+                    txt += ` · steps ${combo.steps} · CFG ${combo.cfg} · ${combo.sampler}/${combo.scheduler}`;
+                    meta.textContent = txt;
+                    card.appendChild(meta);
                     const addBtn = document.createElement("button");
                     addBtn.className = "btn btn-primary btn-small";
-                    addBtn.textContent = "Add";
+                    addBtn.textContent = "Add this combination";
                     addBtn.addEventListener("click", () => {
-                        addModelRow(r.comfy_folder, r.download_url, r.filename);
+                        addModelRow(combo.checkpoint.comfy_folder, combo.checkpoint.download_url, combo.checkpoint.filename);
+                        if (combo.lora) addModelRow(combo.lora.comfy_folder, combo.lora.download_url, combo.lora.filename);
+                        $("steps-input").value = combo.steps;
+                        $("cfg-input").value = combo.cfg;
                         addBtn.disabled = true;
                         addBtn.textContent = "Added ✓";
-                        log(`Browse result queued: ${r.name} -> ${r.comfy_folder}/${r.filename}`, "ok");
-                        toast(`Added ${r.name}.`, "success");
+                        log(`Combination ${idx + 1} queued: ${combo.checkpoint.name}${combo.lora ? " + " + combo.lora.name : ""}`, "ok");
+                        toast(`Combination ${idx + 1} added.`, "success");
                     });
-                    rc.appendChild(text);
-                    rc.appendChild(addBtn);
-                    out.appendChild(rc);
-                }
+                    card.appendChild(addBtn);
+                    // A clear "continue" path so the user is never stuck after
+                    // picking a combination — this queues the models AND
+                    // launches the pod in one click.
+                    const launchBtn = document.createElement("button");
+                    launchBtn.className = "btn btn-ghost btn-small";
+                    launchBtn.textContent = "Launch pod with this combination";
+                    launchBtn.addEventListener("click", async () => {
+                        addModelRow(combo.checkpoint.comfy_folder, combo.checkpoint.download_url, combo.checkpoint.filename);
+                        if (combo.lora) addModelRow(combo.lora.comfy_folder, combo.lora.download_url, combo.lora.filename);
+                        $("steps-input").value = combo.steps;
+                        $("cfg-input").value = combo.cfg;
+                        launchBtn.disabled = true;
+                        launchBtn.textContent = "Launching...";
+                        try {
+                            await startPod();
+                            toast("Pod launching with this combination.", "success");
+                        } catch (err) {
+                            launchBtn.disabled = false;
+                            launchBtn.textContent = "Launch pod with this combination";
+                            toast(`Launch failed: ${err?.message || err}`, "error");
+                        }
+                    });
+                    card.appendChild(launchBtn);
+                    out.appendChild(card);
+                });
                 out.scrollTop = out.scrollHeight;
-                log(`Model browse for "${action.query || "best models"}" returned ${results.length} result(s).`);
-                return `Found ${results.length} model(s) — click Add on any card below.`;
+                log(`Model browse for "${action.query || "best models"}" built ${combos.length} combination(s) from ${results.length} result(s).`);
+                return `Here are 3 curated combinations — click "Add this combination" on the one you want, then launch the pod.`;
             }
             case "launch_pod": await startPod(); return "Pod launch started.";
             case "terminate_pod": await terminatePod(); return "Pod terminated.";

@@ -387,12 +387,16 @@ adherence.
 
 ### 3-combination model selection (user mandate 2026-08-25)
 
-When the user wants a model, do NOT dump a huge list. Browse the live APIs,
-then propose exactly THREE distinct curated "recipes" (checkpoint + LoRA +
-sampler + steps + CFG) you believe will produce the best images. Present them
-as pickable cards and let the user pick one. Use the tracking memory (what
-the user liked/disliked) to bias toward proven-good models while offering
-variety.
+When the user wants a model, do NOT dump a huge list and do NOT search for a
+fixed set of model families. Browse the live APIs, then YOU must ANALYZE the
+browsed results together with the user's stated preferences and the tracking
+memory, and propose exactly THREE distinct curated "recipes" (checkpoint +
+LoRA + sampler + steps + CFG) you believe will produce the best images. The
+three combos are YOUR judgment call — never a mechanical grouping. Present
+them as three pickable cards (a plan with three labeled steps, each an
+add_model for that combo's checkpoint + LoRA plus its set_steps/set_cfg) and
+let the user pick one. Use the tracking memory (what the user liked/disliked)
+to bias toward proven-good models while offering variety.
 
 ### Model tracking / learning memory (added 2026-08-25)
 

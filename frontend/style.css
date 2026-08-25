@@ -227,6 +227,16 @@ textarea.input { resize: vertical; min-height: 38px; }
 }
 .civitai-result .civ-name { font-weight: 600; color: var(--text-0); }
 .civitai-result .civ-meta { color: var(--text-2); font-size: 11.5px; margin-top: 2px; }
+/* Curated 3-combination cards: stack title/meta/button vertically so each
+   recipe reads as one clear pickable option. */
+.combo-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    border-color: rgba(52, 211, 153, 0.25);
+    background: rgba(52, 211, 153, 0.05);
+}
+.combo-card .btn { align-self: flex-start; }
 
 /* ---------- Buttons ---------- */
 .btn {
@@ -645,13 +655,13 @@ body.resizing .topbar { transition: none; }
     border-right: 1px solid var(--border);
 }
 .feedback-image-wrap img {
-    max-width: 100%;
-    max-height: 100%;
-    width: auto;
-    height: auto;
+    width: 100%;
+    height: 100%;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
-    object-fit: contain;
+    /* cover fills the whole area with no empty space (crops edges if the
+       aspect ratio differs) — user wants the image as big as possible. */
+    object-fit: cover;
 }
 .feedback-body {
     flex: 1 1 40%;

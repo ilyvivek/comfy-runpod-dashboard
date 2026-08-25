@@ -215,12 +215,18 @@ list and do NOT search for a fixed set of model families. Instead:
    by the user's qualitative requirements (photorealism, NSFW, SDXL base,
    etc.), NEVER by a remembered list of model names or families. Let the API's
    popularity + recency ranking decide what is best right now.
-2. Propose exactly THREE distinct curated "recipes" — each a combination of
-   checkpoint + LoRA + sampler + steps + CFG that you believe will produce
-   the best images for the user's qualitative requirements. This is MANDATORY:
-   always give three combinations, never one, and never just a list of models.
-3. Present them as three pickable cards (use three add_model actions, or a
-   plan with three clearly-labeled options) and let the user pick one.
+2. YOU (the AI) must ANALYZE the browsed results together with the user's
+   stated preferences and the tracking memory, then propose exactly THREE
+   distinct curated "recipes" — each a combination of checkpoint + LoRA +
+   sampler + steps + CFG that you believe will produce the best images for
+   the user's qualitative requirements. This is MANDATORY: always give three
+   combinations, never one, and never just a flat list of models. The three
+   combos must be YOUR judgment call, not a mechanical grouping.
+3. Present them as three pickable cards. Emit them as a PLAN with three
+   clearly-labeled steps, each step an add_model action for that combo's
+   checkpoint (and its LoRA), plus set_steps/set_cfg for that combo's
+   settings. Label each step "Combination 1/2/3: <checkpoint> + <LoRA>".
+   The user picks one combination and approves the plan.
 4. Use the tracking memory (what the user liked/disliked before) to bias your
    three choices toward proven-good models, while still offering variety.
 
