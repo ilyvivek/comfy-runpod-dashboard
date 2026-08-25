@@ -452,10 +452,22 @@ class RunPodManager:
                 raise
 
         if last_error:
-            friendly = f"None of the {total_attempts} GPU/cloud option(s) tried had available supply. Try again shortly or pick a different tier."
+            # Verified live (2026-08): when EVERY GPU tier in BOTH clouds is
+            # rejected with SUPPLY_CONSTRAINT — even with a minimal request and
+            # no template — the cause is account-level (most commonly an empty
+            # balance or missing payment method), not real GPU supply. RunPod's
+            # API exposes no balance field to confirm, so point the user at the
+            # billing page (read-only: the app never touches payments).
+            friendly = (
+                f"RunPod rejected all {total_attempts} GPU/cloud option(s) "
+                "(SUPPLY_CONSTRAINT). When EVERY tier fails like this, it usually "
+                "means the ACCOUNT cannot deploy right now — most often an empty "
+                "balance or missing payment method. Check your balance at "
+                "runpod.io (Billing), then try again."
+            )
             self.state.status = "error"
             self.state.error = friendly
-            logger.warning("[PodManager] All %d attempts exhausted by supply constraints.", total_attempts)
+            logger.warning("[PodManager] All %d attempts exhausted by supply constraints — likely account-level block (check balance/billing on runpod.io). Raw last error: %s", total_attempts, _redact(last_error))
             raise RuntimeError(friendly)
 
         # Start background poller + idle watchdog.

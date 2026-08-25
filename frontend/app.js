@@ -273,12 +273,12 @@ function collectModels() {
 async function startPod() {
     const gpuSel = $("gpu-select");
     const chosen = state.gpus[gpuSel.selectedIndex] || {};
-    // Fallback candidates: cheapest GPUs with >= 24 GB VRAM (the reference
-    // manual's SDXL requirement), so a sold-out tier auto-falls-back.
+    // Fallback candidates: EVERY GPU with >= 24 GB VRAM (the reference
+    // manual's SDXL requirement), sorted cheapest-first, so the deploy walks
+    // up the whole price ladder until one tier has capacity.
     const candidates = state.gpus
         .filter((g) => (g.vram_gb || 0) >= 24 && g.cost_per_hr > 0)
         .sort((a, b) => a.cost_per_hr - b.cost_per_hr)
-        .slice(0, 4)
         .map((g) => ({ id: g.id, label: g.label, cost_per_hr: g.cost_per_hr }));
     const payload = {
         gpu_id: chosen.id || gpuSel.value,
