@@ -606,6 +606,10 @@ body.resizing .topbar { transition: none; }
     z-index: 200;
     padding: 24px;
 }
+/* The `hidden` attribute MUST win over `display: flex` above — otherwise the
+   modal is always visible on startup with a broken image and cannot be
+   closed (bug found 2026-08-25). */
+.feedback-overlay[hidden] { display: none; }
 .feedback-modal {
     width: min(560px, 100%);
     max-height: 90vh;

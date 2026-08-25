@@ -482,6 +482,13 @@ function openFeedbackModal(output, url, liked) {
     const img = $("feedback-image");
     img.src = url || "";
     img.alt = output;
+    // If the image fails to load (broken link), never let that block the UI —
+    // the user must always be able to close the form.
+    img.onerror = () => {
+        img.style.display = "none";
+        log(`[Dashboard] Feedback image failed to load: ${url || output}`, "warn");
+    };
+    img.onload = () => { img.style.display = ""; };
     $("feedback-note").value = "";
     // Remember which image we're rating.
     overlay.dataset.output = output;
