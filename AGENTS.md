@@ -117,7 +117,27 @@ Whenever you complete a task, you MUST automatically look back through the conve
 3. If you had difficulty with ANYTHING, adjust THIS rules file in the same task so it does not happen again — add a rule, tighten an existing one, or record a new known fact (Section 13).
 4. Report briefly in the completion summary: what was reviewed, what (if anything) was changed in these rules, and what remains uncertain for future sessions to watch.
 
-## 13. Known project facts (avoid re-diagnosing solved problems)
+## 13. External identifiers — verify before relying on them
+
+- NEVER invent or guess external identifiers: docker image tags, model download URLs, API field names, auth header styles, file names in external repos. Each of these has caused a real failure in this project.
+- Verify against the live service or a published spec FIRST (probe requests, OpenAPI specs, the provider's own console). Record every verified fact in Section 14 so it never has to be re-diagnosed.
+- When the live API rejects a request, its error message usually names the correct field ("Did you mean ...") — probe iteratively until the request validates.
+
+## 14. API contract changes — update every caller in the same task
+
+- When a function's return shape or a payload structure changes, search for ALL callers/consumers (frontend and backend) and update them in the SAME edit. The assistant reply-shape change that broke the dashboard chat is the canonical example.
+- Make frontend consumers defensive anyway (`Array.isArray(res.actions) ? ... : []`) so version skew between app instances never crashes the UI, and render error messages with `err?.message || String(err)` so "[object Object]" can never appear.
+
+## 15. Secrets never enter logs
+
+- Never log payloads, scripts, or request bodies that may contain tokens/keys. Pass secrets via environment variables (pod env vars, not embedded script text) and run every logged API error through a redaction helper (`_redact()` in runpod_manager).
+- If a log ever does contain a secret: clear the log immediately after capturing the diagnosis, and advise the user to rotate the exposed token.
+
+## 16. Test scripts with special characters go in temp files
+
+- Inline `python -c "..."` tests break when the code contains backticks, quotes, or shell metacharacters (this failed twice). Write a temporary test file in `scripts/`, run it, verify, then delete it in the same task.
+
+## 17. Known project facts (avoid re-diagnosing solved problems)
 
 - Backend default port: `8777` (from `APP_PORT` in `.env`); desktop app opens at `http://127.0.0.1:8777/`.
 - Python venv is at `venv/` (Python 3.14); always invoke via `.\venv\Scripts\python.exe`.
