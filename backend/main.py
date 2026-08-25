@@ -326,8 +326,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # ComfyUI to confirm it is accepting before we even build the workflow.
     if not runpod_manager.state.comfy_ready:
         logger.warning("[Server] Generate requested but ComfyUI is not ready yet (status=%s) — waiting before submitting (seen live: 404 on /prompt).", runpod_manager.state.status)
-        from backend.runpod_manager import runpod_manager as rpm
-        ready = await rpm.wait_until_comfy_ready(timeout=900.0)
+        ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0)
         if not ready:
             raise HTTPException(status_code=409, detail="ComfyUI did not become ready in time — generation cancelled.")
         logger.info("[Server] ComfyUI became ready — proceeding with generation.")
