@@ -237,6 +237,52 @@ function resetBootStages() {
     log("Pod launch started — tracking boot progress (template → pod running → ComfyUI online → models ready).");
 }
 
+/* Live pod SETUP progress (model downloads etc.) streamed from the backend.
+   Fills the SAME progress bar used for generation, plus a stall warning. */
+let lastBootLogSig = "";
+function handleBootProgress(data) {
+    const pct = Math.max(0, Math.min(100, Math.round(data.overall_percent || 0)));
+    $("progress-fill").style.width = `${pct}%`;
+    $("progress-pct").textContent = `${pct}%`;
+    let label = `Setting up pod — ${data.stage || "working"}`;
+    if (data.current_file) {
+        const bits = [];
+        if (data.total_mb) {
+            const fmt = (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${Math.round(mb)} MB`);
+            bits.push(`${fmt(data.downloaded_mb || 0)} / ${fmt(data.total_mb)}`);
+        }
+        if (data.speed_mbs) bits.push(`${Math.round(data.speed_mbs)} MB/s`);
+        if (data.eta_seconds) {
+            const s = Math.round(data.eta_seconds);
+            bits.push(`ETA ${s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`}`);
+        }
+        label = `Downloading ${data.current_file}` + (bits.length ? ` — ${bits.join(" · ")}` : "");
+    }
+    $("progress-label").textContent = label;
+
+    // Stall warning banner (user mandate 2026-08-25): warn at ~1 min of zero
+    // growth; the backend auto-terminates at 5 minutes to stop billing.
+    const banner = $("boot-stall-banner");
+    if (data.stalled || data.terminating) {
+        $("boot-stall-text").textContent = data.terminating
+            ? "The download made no progress for 5 minutes — the pod was auto-terminated to stop billing."
+            : `No download progress for ${Math.round(data.stall_minutes || 0)} minute(s) — it may be stuck. You can terminate the pod to stop billing.`;
+        banner.hidden = false;
+    } else {
+        banner.hidden = true;
+    }
+
+    // Log only on meaningful change so the log stays readable.
+    const sig = `${data.stage}|${data.current_file}|${pct}|${(data.failed_files || []).join(",")}`;
+    if (sig !== lastBootLogSig) {
+        lastBootLogSig = sig;
+        log(`Pod setup: ${label}`, data.stalled ? "warn" : "ok");
+        if ((data.failed_files || []).length) {
+            log(`Download FAILED on the pod: ${(data.failed_files).join(", ")}. The model will be missing — check the assistant panel.`, "err");
+        }
+    }
+}
+
 function handleProgressEvent(event) {
     const { type, data } = event;
     if (type === "progress") {
@@ -250,6 +296,8 @@ function handleProgressEvent(event) {
     } else if (type === "boot_stage") {
         setBootStage(data.stage || 0, data.status || "done", data.label);
         log(`Boot progress — stage ${data.stage}: ${data.label}`, data.status === "failed" ? "err" : "ok");
+    } else if (type === "boot_progress") {
+        handleBootProgress(data || {});
     } else if (type === "executing" && data.node) {
         $("progress-label").textContent = `Running node ${data.node}...`;
     } else if (type === "pod_ready") {
@@ -682,6 +730,7 @@ async function init() {
 
     $("btn-start").addEventListener("click", startPod);
     $("btn-terminate").addEventListener("click", terminatePod);
+    $("btn-stall-terminate").addEventListener("click", terminatePod);
     $("btn-generate").addEventListener("click", generate);
     $("btn-add-model").addEventListener("click", () => addModelRow());
     $("btn-resolve-civitai").addEventListener("click", resolveCivitaiLink);
@@ -729,6 +778,7 @@ async function init() {
             case "terminate_pod": return "terminate the pod";
             case "generate": return "start a generation";
             case "edit_knowledge": return `edit reference file: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
+            case "edit_calibration": return `edit calibration memory: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             case "record_feedback": return `record feedback on ${action.output} (${action.liked ? "liked" : "disliked"})`;
             case "collect_feedback": return `ask for feedback on ${action.output}`;
             default: return JSON.stringify(action);
@@ -980,11 +1030,14 @@ async function init() {
             info.className = "diff-box";
             info.textContent = "+ Start a generation now";
             card.appendChild(info);
-        } else if (action.type === "edit_knowledge") {
+        } else if (action.type === "edit_knowledge" || action.type === "edit_calibration") {
             // One pair: red = the text being replaced (read-only), green = the
             // replacement (editable). Approving applies the green side alone.
-            card._summary = `edit reference file: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
-            addEditableDiff(card, edits, "replace", "Text to replace", action.find, "New text", action.replace,
+            const isCalib = action.type === "edit_calibration";
+            card._summary = `${isCalib ? "edit calibration memory" : "edit reference file"}: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
+            addEditableDiff(card, edits, "replace",
+                isCalib ? "Rule text to replace" : "Text to replace", action.find,
+                isCalib ? "New rule text" : "New text", action.replace,
                 (v) => applyAction({ ...action, replace: v }));
         } else if (action.type === "edit_workflow") {
             const info = document.createElement("div");
@@ -1313,6 +1366,14 @@ async function init() {
                 });
                 if (!res.ok) throw new Error(res.error || "Edit rejected");
                 return res.message || "Knowledge updated.";
+            }
+            case "edit_calibration": {
+                const res = await api("/api/assistant/calibration/apply", {
+                    method: "POST",
+                    body: JSON.stringify({ find: action.find, replace: action.replace }),
+                });
+                if (!res.ok) throw new Error(res.error || "Edit rejected");
+                return res.message || "Calibration updated.";
             }
             case "edit_workflow": {
                 const res = await api("/api/workflows/edit", {

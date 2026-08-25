@@ -192,6 +192,18 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
         """Relay staged boot progress (template → running → ComfyUI → models)."""
         await broadcast({"type": "boot_stage", "data": {"stage": stage, "total": 4, "label": label, "status": status}})
 
+    async def _on_boot_progress(data: dict[str, Any]) -> None:
+        """Relay LIVE setup progress (download percent/speed/ETA/stall) from the pod."""
+        logger.info(
+            "[Server] Boot progress: stage=%s file=%s %s/%s MB (%s%%) at %s MB/s ETA %ss stalled=%s",
+            data.get("stage"), data.get("current_file") or "-",
+            data.get("downloaded_mb"), data.get("total_mb"), data.get("overall_percent"),
+            data.get("speed_mbs"), data.get("eta_seconds"), data.get("stalled"),
+        )
+        if data.get("failed_files"):
+            logger.error("[Server] Boot progress reports FAILED download(s): %s (expected all queued models to succeed).", data["failed_files"])
+        await broadcast({"type": "boot_progress", "data": data})
+
     try:
         state = await runpod_manager.create_pod(
             gpu_id=req.gpu_id,
@@ -228,7 +240,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
                 est_seconds, len(req.models), sum(1 for m in req.models if (m.type or "").lower() == "checkpoints"))
 
     async def _wait_ready() -> None:
-        ready = await runpod_manager.wait_until_comfy_ready(timeout=float(est_seconds), on_boot=_on_boot)
+        ready = await runpod_manager.wait_until_comfy_ready(timeout=float(est_seconds), on_boot=_on_boot, on_progress=_on_boot_progress)
         await broadcast({"type": "pod_ready", "data": {"ready": ready, "comfy_url": runpod_manager.state.proxy_base_url}})
 
     asyncio.create_task(_wait_ready())
@@ -863,6 +875,21 @@ async def assistant_knowledge_apply(req: KnowledgeEditRequest) -> dict[str, Any]
 
     logger.info("[Server] User-approved knowledge edit: replace %.60s with %.60s", req.find, req.replace)
     return apply_knowledge_edit(req.find, req.replace)
+
+
+@app.post("/api/assistant/calibration/apply")
+async def assistant_calibration_apply(req: KnowledgeEditRequest) -> dict[str, Any]:
+    """Apply ONE user-approved find/replace edit to the AI's calibration memory.
+
+    The calibration file (assistant_calibration.md, next to the exe) holds the
+    learned decision rules the AI must follow on every turn — model choice,
+    GPU choice, prompt design, settings. Rules only ever change when the user
+    approves the proposed diff here.
+    """
+    from backend.assistant import apply_calibration_edit
+
+    logger.info("[Server] User-approved calibration edit: replace %.60s with %.60s", req.find, req.replace)
+    return apply_calibration_edit(req.find, req.replace)
 
 
 @app.websocket("/api/ws/progress")

@@ -5,7 +5,7 @@ a = Analysis(
     ['desktop_app.py'],
     pathex=[],
     binaries=[],
-    datas=[('c:/Users/epicv/Documents/comfy-runpod-dashboard/frontend', 'frontend'), ('c:/Users/epicv/Documents/comfy-runpod-dashboard/workflows', 'workflows'), ('c:/Users/epicv/Documents/comfy-runpod-dashboard/backend/assistant_knowledge.md', 'backend')],
+    datas=[('c:/Users/epicv/Documents/comfy-runpod-dashboard/frontend', 'frontend'), ('c:/Users/epicv/Documents/comfy-runpod-dashboard/workflows', 'workflows'), ('c:/Users/epicv/Documents/comfy-runpod-dashboard/backend/assistant_knowledge.md', 'backend'), ('c:/Users/epicv/Documents/comfy-runpod-dashboard/backend/pod_status_helper.py', 'backend')],
     hiddenimports=['uvicorn.logging', 'uvicorn.loops.auto', 'uvicorn.protocols.http.auto', 'uvicorn.protocols.http.h11_impl', 'uvicorn.protocols.websockets.auto', 'uvicorn.protocols.websockets.wsproto_impl', 'uvicorn.lifespan.on'],
     hookspath=[],
     hooksconfig={},

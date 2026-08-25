@@ -53,6 +53,87 @@ def set_active_model(model_id: str) -> None:
         logger.info("[Assistant] Active OpenRouter model set to: %s", _active_model)
 
 KNOWLEDGE_FILENAME = "assistant_knowledge.md"
+CALIBRATION_FILENAME = "assistant_calibration.md"
+
+# Seed content written on first run. The AI proposes edits to this file via
+# the edit_calibration action; every change needs the user's approval. The
+# file is injected into EVERY chat turn as BINDING decision guidance — it is
+# how the assistant actually thinks about this user, not just a reference.
+DEFAULT_CALIBRATION = """# User Calibration — learned decision rules
+
+Rules below were proposed by the assistant and APPROVED by the user, based on
+the user's ratings and written feedback. Each rule states WHAT to do and the
+EVIDENCE behind it. Add new rules with evidence; update a rule (don't duplicate
+it) when new evidence strengthens or weakens it.
+
+## Model selection
+
+(none learned yet — rules appear here as the user rates generations)
+
+## GPU choice
+
+(none learned yet)
+
+## Prompt design
+
+(none learned yet)
+
+## Workflow settings (steps / CFG / sampler / resolution)
+
+(none learned yet)
+
+## General preferences
+
+(none learned yet)
+"""
+
+
+def _calibration_path() -> Path:
+    """Locate the LIVE calibration file next to the exe (frozen) or backend dir.
+
+    Same survival strategy as the knowledge file: PyInstaller extracts bundles
+    to a THROWAWAY temp folder, so the editable copy must live NEXT TO THE EXE
+    and is seeded on first run.
+    """
+    if getattr(sys, "frozen", False):
+        live = Path(sys.executable).resolve().parent / CALIBRATION_FILENAME
+        if live.exists():
+            return live
+        try:
+            live.write_text(DEFAULT_CALIBRATION, encoding="utf-8")
+            logger.info("[Assistant] Seeded the calibration memory file at %s.", live)
+            return live
+        except Exception as exc:
+            logger.error("[Assistant] Could NOT create the calibration file at %s (%s) — calibration will be empty this session.", live, exc)
+            return live
+    live = Path(__file__).resolve().parent / CALIBRATION_FILENAME
+    if not live.exists():
+        try:
+            live.write_text(DEFAULT_CALIBRATION, encoding="utf-8")
+            logger.info("[Assistant] Seeded the calibration memory file at %s.", live)
+        except Exception as exc:
+            logger.error("[Assistant] Could NOT seed the calibration file at %s: %s", live, exc)
+    return live
+
+
+def load_calibration() -> str:
+    """Return the calibration file content, wrapped as binding system-prompt text."""
+    path = _calibration_path()
+    try:
+        content = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        logger.error("[Assistant] Could not read calibration file at %s: %s", path, exc)
+        return ""
+    return (
+        "\n## USER CALIBRATION — learned decision rules (BINDING)\n\n"
+        "The rules below were approved by THIS user. They capture their taste\n"
+        "from real ratings and feedback. When they conflict with generic best\n"
+        "practices, FOLLOW THESE RULES — they apply to every model choice, GPU\n"
+        "choice, prompt you design, and settings value you propose. Cite the\n"
+        "evidence when you explain a decision.\n\n"
+        + content
+        + "\n"
+    )
 
 ACTION_INSTRUCTIONS = """
 ## How to propose changes (CRITICAL)
@@ -95,6 +176,12 @@ Available action types:
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
 - {"type": "generate"}                              — same as the Generate button
 - {"type": "edit_knowledge", "find": "exact existing text", "replace": "new text", "reason": "why"}
+- {"type": "edit_calibration", "find": "exact existing text", "replace": "new text", "reason": "why"}
+                                                    — propose a change to your CALIBRATION memory
+                                                    (assistant_calibration.md): learned rules about THIS
+                                                    user's taste that guide every future model/GPU/prompt/
+                                                    settings decision. Same verbatim find/replace rules as
+                                                    edit_knowledge. Every change needs user approval.
 - {"type": "edit_workflow", "workflow": "sdxl_text2img.json", "edits": [{"node_id": "4", "field": "steps", "value": 30}]}
                                                     — adjust a workflow's settings (sampler,
                                                     resolution, steps, CFG, etc.) based on
@@ -162,6 +249,25 @@ shows you the closest real lines so you can correct yourself.
   a model is still best.
 - Always include a short "reason". Never edit the Money rules section to
   allow spending.
+
+## Calibration memory — how you learn (user mandate 2026-08-25)
+
+The USER CALIBRATION section in your instructions is not reference material —
+it is HOW YOU THINK about this user. Treat every rule there as binding when
+you choose models, GPUs, prompts, samplers, steps, CFG, or workflows, and cite
+its evidence when you explain a decision.
+
+LEARNING LOOP: whenever the state snapshot shows feedback that is NOT yet
+reflected in the calibration file — new ratings, written notes, likes or
+dislikes, or which combination the user picked vs ignored — PROPOSE an
+{"type": "edit_calibration", ...} action in the SAME reply. Turn the raw
+feedback into a specific, decision-ready rule with its evidence, e.g.:
+"- Prefer checkpoints tuned for photorealistic skin; the user rated skin
+texture 9/10 on RealVis outputs twice (evidence: 2 sessions)."
+Place each rule under the matching heading (Model selection / GPU choice /
+Prompt design / Workflow settings / General preferences). UPDATE an existing
+rule instead of adding a near-duplicate. NEVER remove or weaken a rule without
+saying why in the reason.
 
 ## Agent mode: multi-step plans (user mandate 2026-08-25)
 
@@ -304,24 +410,33 @@ def _norm_lines(text: str) -> list[str]:
 
 
 def apply_knowledge_edit(find: str, replace: str) -> dict[str, Any]:
-    """Apply one approved find/replace edit to the knowledge file.
+    """Apply one approved find/replace edit to the knowledge file."""
+    return _apply_md_edit(_knowledge_path(), find, replace, "Knowledge")
+
+
+def apply_calibration_edit(find: str, replace: str) -> dict[str, Any]:
+    """Apply one approved find/replace edit to the calibration memory file."""
+    return _apply_md_edit(_calibration_path(), find, replace, "Calibration")
+
+
+def _apply_md_edit(path: Path, find: str, replace: str, label: str) -> dict[str, Any]:
+    """Apply one approved find/replace edit to a markdown memory file.
 
     Called ONLY after the user approved the diff in the UI. Exact match is
     tried first; if that fails, a whitespace-tolerant line match follows
     (models often paraphrase trailing spaces / line endings, which rejected
     a legitimate user-approved edit live on 2026-08-24).
     """
-    path = _knowledge_path()
     content = path.read_text(encoding="utf-8")
     count = content.count(find)
 
     if count == 1:
         new_content = content.replace(find, replace, 1)
         path.write_text(new_content, encoding="utf-8")
-        logger.info("[Assistant] Knowledge edit APPLIED (user-approved, exact match): replaced %d chars with %d chars.", len(find), len(replace))
-        return {"ok": True, "message": "Knowledge file updated."}
+        logger.info("[Assistant] %s edit APPLIED (user-approved, exact match): replaced %d chars with %d chars.", label, len(find), len(replace))
+        return {"ok": True, "message": f"{label} file updated."}
     if count > 1:
-        logger.warning("[Assistant] Knowledge edit REJECTED: search text found %d times (expected exactly 1).", count)
+        logger.warning("[Assistant] %s edit REJECTED: search text found %d times (expected exactly 1).", label, count)
         return {"ok": False, "error": f"The search text appears {count} times — edit rejected to avoid changing the wrong spot."}
 
     # Fallback: match whole lines ignoring trailing whitespace / CRLF drift.
@@ -367,8 +482,8 @@ def apply_knowledge_edit(find: str, replace: str) -> dict[str, Any]:
             replace_lines = _norm_lines(replace)
             new_lines = content_lines[:start] + replace_lines + content_lines[end + 1:]
             path.write_text("\n".join(new_lines), encoding="utf-8")
-            logger.info("[Assistant] Knowledge edit APPLIED (user-approved, whitespace-collapsed match at line %d): %d lines -> %d lines.", start + 1, len(find_lines), len(replace_lines))
-            return {"ok": True, "message": "Knowledge file updated."}
+            logger.info("[Assistant] %s edit APPLIED (user-approved, whitespace-collapsed match at line %d): %d lines -> %d lines.", label, start + 1, len(find_lines), len(replace_lines))
+            return {"ok": True, "message": f"{label} file updated."}
 
         # Still nothing: build CLOSEST-MATCH hints so the model can correct its
         # verbatim quote on the next attempt (user mandate 2026-08-25).
@@ -380,11 +495,11 @@ def apply_knowledge_edit(find: str, replace: str) -> dict[str, Any]:
         )
         hints = [f"line {idx + 1}: {text[:90]}" for text, idx in scored[:3]]
         detail = f"{len(matches)} possible locations" if matches else "no matching text"
-        logger.warning("[Assistant] Knowledge edit REJECTED (%s): searched: %.120s | closest lines: %s", detail, find, " || ".join(hints))
+        logger.warning("[Assistant] %s edit REJECTED (%s): searched: %.120s | closest lines: %s", label, detail, find, " || ".join(hints))
         return {
             "ok": False,
             "error": (
-                "The search text did not match the knowledge file "
+                f"The search text did not match the {label.lower()} file "
                 f"({detail}). Closest lines actually in the file: "
                 + " | ".join(hints)
                 + ". Retry with 'find' copied VERBATIM from one of those lines."
@@ -393,8 +508,8 @@ def apply_knowledge_edit(find: str, replace: str) -> dict[str, Any]:
     replace_lines = _norm_lines(replace)
     new_lines = content_lines[:matches[0]] + replace_lines + content_lines[matches[0] + len(find_lines):]
     path.write_text("\n".join(new_lines), encoding="utf-8")
-    logger.info("[Assistant] Knowledge edit APPLIED (user-approved, whitespace-tolerant match at line %d): %d lines -> %d lines.", matches[0] + 1, len(find_lines), len(replace_lines))
-    return {"ok": True, "message": "Knowledge file updated."}
+    logger.info("[Assistant] %s edit APPLIED (user-approved, whitespace-tolerant match at line %d): %d lines -> %d lines.", label, matches[0] + 1, len(find_lines), len(replace_lines))
+    return {"ok": True, "message": f"{label} file updated."}
 
 
 # ------------------------------------------------------------------ Live app-state capture
@@ -590,6 +705,20 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
             lines.append("- Average user ratings (1-10) across rated images:")
             for k, v in sorted(avg.items()):
                 lines.append(f"    {k}: {v}")
+        # Written feedback + per-image ratings — the raw evidence the AI turns
+        # into calibration rules (user mandate 2026-08-25).
+        notes = tracking.get("feedback_notes") or []
+        if notes:
+            lines.append("- Recent user feedback, newest first (ratings are 1-10; use this as evidence for calibration rules):")
+            for n in notes[:10]:
+                ratings_txt = ""
+                if n.get("ratings"):
+                    ratings_txt = " | ratings: " + ", ".join(f"{k}={v}" for k, v in n["ratings"].items())
+                note_txt = f' | note: "{n.get("note")}"' if n.get("note") else ""
+                lines.append(
+                    f"    {n.get('output') or '?'} ({n.get('model') or 'unknown model'}): "
+                    f"{'LIKED' if n.get('liked') else 'DISLIKED'}{ratings_txt}{note_txt}"
+                )
         recent_tracked = tracking.get("recent_generations") or []
         if recent_tracked:
             lines.append("- Recently tracked generations (with user feedback):")
@@ -734,7 +863,8 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
         logger.warning("[Assistant] Chat requested but OPENROUTER_API_KEY is not set in .env.")
         raise RuntimeError("OPENROUTER_API_KEY is not set. Add it to .env (get a key at openrouter.ai/keys).")
 
-    system = SYSTEM_PROMPT + load_knowledge()
+    # Calibration FIRST (binding decision rules), then the reference manual.
+    system = SYSTEM_PROMPT + load_calibration() + load_knowledge()
     messages = [
         {"role": "system", "content": system},
         *history[-12:],  # keep the last 12 turns so costs stay low

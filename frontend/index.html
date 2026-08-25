@@ -119,6 +119,12 @@
                     <span id="progress-label">Idle — no generation running</span>
                     <span id="progress-pct"></span>
                 </div>
+                <!-- Shown when the pod's model download stops making progress -->
+                <div class="boot-stall-banner" id="boot-stall-banner" hidden>
+                    <span class="stall-icon">⚠</span>
+                    <span id="boot-stall-text"></span>
+                    <button class="btn btn-small stall-terminate" id="btn-stall-terminate">Terminate pod</button>
+                </div>
                 <div class="log" id="log"></div>
             </div>
 

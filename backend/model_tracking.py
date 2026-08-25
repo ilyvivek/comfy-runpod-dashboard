@@ -192,6 +192,24 @@ def get_summary() -> dict[str, Any]:
         k: round(rating_sums[k] / rating_counts[k], 1)
         for k in rating_counts
     }
+    # Written feedback + per-image ratings, newest first — the raw evidence
+    # the assistant turns into calibration rules (user mandate 2026-08-25).
+    notes: list[dict[str, Any]] = []
+    for g in gens:
+        fb = g.get("feedback")
+        if fb:
+            notes.append({
+                "output": g.get("output"), "model": g.get("checkpoint"),
+                "liked": fb.get("liked"), "note": fb.get("note") or "",
+                "ratings": fb.get("ratings") or {}, "ts": fb.get("ts") or g.get("ts", 0),
+            })
+    for fb in feedback:
+        notes.append({
+            "output": fb.get("output"), "model": fb.get("model"),
+            "liked": fb.get("liked"), "note": fb.get("note") or "",
+            "ratings": fb.get("ratings") or {}, "ts": fb.get("ts", 0),
+        })
+    notes.sort(key=lambda n: n.get("ts") or 0, reverse=True)
     return {
         "generation_count": len(gens),
         "feedback_count": len(feedback) + liked + disliked,
@@ -200,4 +218,5 @@ def get_summary() -> dict[str, Any]:
         "preferences": data.get("preferences", {}),
         "average_ratings": avg_ratings,
         "recent_generations": gens[-10:],
+        "feedback_notes": notes[:10],
     }

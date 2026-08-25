@@ -1,8 +1,8 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-25 (fifth handoff) at user request ("New chat"). Next chat:
-read `AGENTS.md` (auto-loaded) plus this file, then plan and implement
-Section 3.
+Updated 2026-08-25 (sixth revision) after implementing live boot progress +
+calibration memory. Next chat: read `AGENTS.md` (auto-loaded) plus this file,
+then continue from Section 3.
 
 ## 1. Project summary
 
@@ -54,30 +54,35 @@ saves outputs locally. Core guarantee: $0.00 idle cost. Full rules in
   REMOVED from all AI-facing files (user mandate — AI must pull purely from
   live APIs).
 
-## 3. Pending work — the next chat implements THIS
+## 3. Pending work — the next chat continues from HERE
 
-### A. Resolution control (user asked; awaiting go-ahead)
-User asked what max resolution is possible. Answer given: SDXL native
-1024×1024, usable up to ~2048×2048 with quality loss beyond ~1.5×, more with
-upscalers. OFFERED (not yet approved): add a resolution control to the
-Generation panel and/or let the AI set it via edit_workflow. Implement only
-after user confirms.
+### A. Verify the newest batch (user has NOT confirmed these yet)
+- LIVE BOOT PROGRESS (implemented 2026-08-25): during pod setup the progress
+  bar shows stage, current file, MB done/total, speed, ETA. Stall >60 s shows
+  an amber warning banner with a Terminate button; 5 min zero growth
+  auto-terminates the pod. Verify on a real launch.
+- CALIBRATION MEMORY (implemented 2026-08-25): assistant_calibration.md is
+  seeded next to the exe, injected into every chat as binding rules. After
+  giving feedback/ratings, the AI should propose edit_calibration rules;
+  approving applies them via POST /api/assistant/calibration/apply.
+- Earlier unverified items: feedback modal sizing; no double pod on
+  combination launch; terminate kills ALL pods; auto-generate after ready;
+  adaptive timeout log line.
 
-### B. Verify the latest batch (user has NOT confirmed these yet)
-- Feedback modal sizing (image pane ratio + visible sliders).
-- No double pod on "Launch pod with this combination" + plan launch_pod.
-- Terminate kills ALL pods (log line "Terminating N pod(s)").
-- Generation starts automatically after pod ready.
-- Adaptive timeout log line "Readiness wait scaled to queued model(s)".
+### B. Resolution control (user asked; awaiting go-ahead)
+SDXL native 1024×1024, usable to ~2048×2048. OFFERED (not approved): a
+resolution control in the Generation panel and/or AI-set via edit_workflow.
 
 ### C. Carried-over watch items
 - Free OpenRouter model still occasionally misbehaves/overloaded; discuss a
   paid fallback model with the user (their OpenRouter key).
-- `dist/dashboard.log` is long again; rotate at the next confirmed-good
-  milestone.
-- Custom workflows import + training own LoRAs/checkpoints ("vibe creating")
-  remains future work (design needed; hours-long GPU sessions = real cost).
-- Video generation feature remains future work — user said NOT yet.
+- `dist/dashboard.log` rotation at the next confirmed-good milestone.
+- Custom workflows import + LoRA/checkpoint training ("vibe creating") =
+  future work (design needed; hours-long GPU sessions = real cost).
+- Video generation remains future work — user said NOT yet.
+- If boot progress never appears on a real pod (bar stays at 0% with no
+  speed), suspect port 8189 not exposed or the status server dying inside
+  the pod — check dashboard.log for "Boot-progress reporter is LIVE".
 
 ## 4. Verified facts to keep (do not re-diagnose)
 

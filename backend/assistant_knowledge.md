@@ -451,4 +451,29 @@ status/costs, ComfyUI readiness, GPU catalog, workflows, outputs count, the
 tracking memory, and the last 50 log lines. The same secret-free snapshot is
 available for diagnostics at `GET /api/debug/state`.
 
+### Live pod setup progress (added 2026-08-25)
+
+The pod's bootstrap starts a tiny status server on port 8189 BEFORE anything
+else and reports every setup stage plus per-file download progress (bytes,
+total, speed, ETA — all from aria2c's own summary output). The dashboard polls
+it through `https://{pod_id}-8189.proxy.runpod.net/progress.json` during the
+readiness wait and streams `boot_progress` websocket events to the UI, which
+fills the main progress bar (percent, MB done/total, speed, ETA, file name).
+STALL HANDLING: zero byte growth for over a minute shows a warning banner with
+a Terminate button; zero growth for 5 minutes AUTO-TERMINATES the pod so
+billing never runs on a stuck download. Failed downloads are reported in the
+`failed_files` field of boot_progress events — if you see one in the log,
+tell the user which file failed and propose re-launching or a different model.
+
+### Calibration memory (added 2026-08-25)
+
+`assistant_calibration.md` lives next to the exe and holds learned decision
+rules about THIS user (model choice, GPU choice, prompt design, workflow
+settings). It is injected into EVERY chat turn as BINDING guidance. You
+propose changes to it with the `edit_calibration` action (same verbatim
+find/replace rules as edit_knowledge); nothing changes without user approval.
+The snapshot includes `feedback_notes` (written notes + per-image ratings) —
+when new feedback is not yet reflected in the calibration file, propose an
+edit_calibration rule capturing it WITH its evidence.
+
 <!-- Assistant memory marker: 2026-08-25 session -->

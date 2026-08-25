@@ -13,8 +13,10 @@ import json
 import logging
 import re
 import shlex
+import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Optional
 
 import httpx
@@ -59,6 +61,26 @@ FALLBACK_GPU_CATALOG = [
 
 COMFYUI_DIR = "/ComfyUI"
 COMFYUI_PORT = 8188
+# Second HTTP port exposing LIVE SETUP PROGRESS. The bootstrap starts a tiny
+# status server on it BEFORE anything else, and the dashboard polls it through
+# the RunPod proxy during the readiness wait — so the user can SEE downloads
+# moving (percent, speed, ETA) instead of staring at a blind health-check.
+STATUS_PORT = 8189
+
+
+def _pod_status_helper_source() -> str:
+    """Read the pod-side status reporter source (backend/pod_status_helper.py).
+
+    Works from source AND frozen (PyInstaller): the exe bundles the file via
+    --add-data and PyInstaller extracts it under sys._MEIPASS/backend/.
+    """
+    if getattr(sys, "frozen", False):
+        bundled = Path(getattr(sys, "_MEIPASS", "")) / "backend" / "pod_status_helper.py"
+        if bundled.exists():
+            return bundled.read_text(encoding="utf-8")
+        logger.error("[PodManager] pod_status_helper.py NOT found in the bundle (expected at %s) — boot progress will be unavailable.", bundled)
+        return ""
+    return (Path(__file__).resolve().parent / "pod_status_helper.py").read_text(encoding="utf-8")
 
 
 @dataclass
@@ -113,6 +135,12 @@ class RunPodManager:
         # running (double-cost bug fixed 2026-08-25).
         self._all_pod_ids: set[str] = set()
         self._creating = False  # in-flight guard against concurrent create_pod
+        # Live boot-progress / stall tracking (reset on every create_pod).
+        self._boot_last_bytes = 0.0      # last seen downloaded MB total
+        self._boot_last_growth = 0.0     # unix time of the last byte growth
+        self._boot_stall_warned = False  # warned the user about a stall already
+        self._boot_last_sig = None       # last broadcast progress signature
+        self._boot_progress_seen = False # got at least one status response
 
     # ------------------------------------------------------------------ GraphQL
 
@@ -265,22 +293,44 @@ class RunPodManager:
                 url = final_url
             resolved_models.append({"type": mtype, "url": url, "filename": filename, "is_civitai": is_civitai})
 
+        # The status reporter is embedded FIRST so every setup phase is visible
+        # to the dashboard from the very first second of the pod's life.
+        helper_src = _pod_status_helper_source()
         lines: list[str] = [
             "#!/bin/bash",
             "set -euo pipefail",
             'echo "[bootstrap] Starting ComfyUI pod setup at $(date -u)"',
-            # aria2c for multi-connection downloads
+            "",
+            "# ---- LIVE SETUP-PROGRESS REPORTER (dashboard polls port 8189) ----",
+        ]
+        if helper_src:
+            lines += [
+                "cat > /tmp/pod_status.py <<'PODSTATUSPYEOF'",
+                helper_src.rstrip("\n"),
+                "PODSTATUSPYEOF",
+                "nohup python3 /tmp/pod_status.py server >/dev/null 2>&1 &",
+                "(while true; do python3 /tmp/pod_status.py heartbeat >/dev/null 2>&1; sleep 5; done) &",
+            ]
+        else:
+            logger.warning("[PodManager] Boot-progress reporter NOT embedded (helper source unavailable) — setup will run blind as before.")
+        lines += [
+            'python3 /tmp/pod_status.py stage "Preparing pod (installing download tools)" 2>/dev/null || true',
+            "",
+            "# aria2c for multi-connection downloads",
             "apt-get update -qq && apt-get install -y -qq aria2 git >/dev/null 2>&1 || true",
             # ---- Get ComfyUI ITSELF ----
             # Verified 2026-08: the runpod/pytorch base image does NOT ship
             # ComfyUI. Without this clone, `cd /ComfyUI` fails and the pod
             # runs forever with no web service (endless 404 health checks).
+            'python3 /tmp/pod_status.py stage "Downloading ComfyUI itself" 2>/dev/null || true',
             f"if [ ! -d {COMFYUI_DIR} ]; then "
             f"git clone --depth 1 https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR}; fi",
             f"pip install -q -r {COMFYUI_DIR}/requirements.txt",
             f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings}}",
             "",
             "# ---- Download models at datacenter speed (aria2c, 16 connections) ----",
+            'python3 /tmp/pod_status.py stage "Downloading models" 2>/dev/null || true',
+            "DL_N=0",
         ]
 
         for m in resolved_models:
@@ -304,16 +354,25 @@ class RunPodManager:
                 headers.append('--header="Authorization: Bearer $CIVITAI_API_KEY"')
             header_str = " ".join(headers)
             logger.info("[PodManager] Bootstrap will download %s -> %s (auth via pod env: %s).", url, dest, "yes" if headers else "no")
+            # aria2c runs in the BACKGROUND with its summary output captured to
+            # a log; the status watcher tails that log every 2 s and reports
+            # live bytes/speed/ETA to the dashboard. --summary-interval=2 (and
+            # NOT console-log-level=warn) is what makes those lines exist.
             lines.append(
+                f'DL_N=$((DL_N+1))\n'
+                f'DL_LOG="/tmp/dl_${{DL_N}}.log"\n'
                 f'echo "[bootstrap] Downloading {filename} ({mtype})..."\n'
-                f"aria2c -x16 -s16 -k1M --console-log-level=warn {header_str} "
-                f'-d "$(dirname {shlex.quote(dest)})" -o {shlex.quote(filename)} {shlex.quote(url)} || '
-                f'echo "[bootstrap] WARNING: download failed for {filename}"'
+                f"aria2c -x16 -s16 -k1M --summary-interval=2 {header_str} "
+                f'-d "$(dirname {shlex.quote(dest)})" -o {shlex.quote(filename)} {shlex.quote(url)} > "$DL_LOG" 2>&1 &\n'
+                f'python3 /tmp/pod_status.py watch {shlex.quote(filename)} "$DL_LOG" $! {shlex.quote(dest)} 2>/dev/null || true\n'
+                f'if [ ! -f {shlex.quote(dest)} ] || [ -f {shlex.quote(dest)}.aria2 ]; then '
+                f'echo "[bootstrap] WARNING: download failed for {filename}"; fi'
             )
 
         lines += [
             "",
             "# ---- Custom nodes ----",
+            'python3 /tmp/pod_status.py stage "Installing custom nodes" 2>/dev/null || true',
         ]
         for node_url in custom_nodes:
             name = node_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
@@ -330,6 +389,7 @@ class RunPodManager:
             f"pip install -q -r {COMFYUI_DIR}/custom_nodes/*/requirements.txt 2>/dev/null || true",
             "",
             "# ---- Launch ComfyUI (listens on all interfaces so RunPod proxy can reach it) ----",
+            'python3 /tmp/pod_status.py stage "Launching ComfyUI" 2>/dev/null || true',
             f'echo "[bootstrap] Launching ComfyUI on port {COMFYUI_PORT}"',
             f"cd {COMFYUI_DIR} && python main.py --listen 0.0.0.0 --port {COMFYUI_PORT}",
         ]
@@ -351,7 +411,7 @@ class RunPodManager:
         payload = {
             "name": f"Comfy Ephemeral {int(time.time())}",
             "imageName": BASE_IMAGE,
-            "ports": [f"{COMFYUI_PORT}/http"],
+            "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
             "containerDiskInGb": container_disk_gb,
             "volumeInGb": 0,                 # NO network volume — ever.
             "volumeMountPath": "/ComfyUI",
@@ -477,7 +537,7 @@ class RunPodManager:
                 "cloudType": cloud_type,
                 "containerDiskInGb": container_disk_gb,
                 "volumeInGb": 0,             # NO network volume — ever.
-                "ports": [f"{COMFYUI_PORT}/http"],
+                "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
                 "env": env_map,
                 "supportPublicIp": True,
             }
@@ -536,6 +596,13 @@ class RunPodManager:
             self.state.error = friendly
             logger.warning("[PodManager] All %d attempts exhausted by availability. Raw last error: %s", total_attempts, _redact(last_error))
             raise RuntimeError(friendly)
+
+        # Reset live boot-progress / stall tracking for this new pod.
+        self._boot_last_bytes = 0.0
+        self._boot_last_growth = time.time()
+        self._boot_stall_warned = False
+        self._boot_last_sig = None
+        self._boot_progress_seen = False
 
         # Start background poller + idle watchdog.
         self._poll_task = asyncio.create_task(self._poll_loop())
@@ -690,11 +757,85 @@ class RunPodManager:
                 logger.info("[PodManager] Model probe %s failed: %s.", endpoint, exc)
         return False, 0
 
+    async def _poll_boot_progress(self) -> Optional[dict[str, Any]]:
+        """Fetch the pod's LIVE setup-status JSON through the port-8189 proxy.
+
+        Returns None when the reporter is not up yet (pod still booting) or
+        unreachable — the readiness wait simply stays blind, as before.
+        """
+        if not self.state.pod_id:
+            return None
+        url = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net/progress.json"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(url)
+            if resp.status_code != 200:
+                logger.debug("[PodManager] Boot-progress endpoint returned HTTP %d (expected 200).", resp.status_code)
+                return None
+            return resp.json()
+        except Exception as exc:
+            logger.debug("[PodManager] Boot-progress fetch failed (reporter may not be up yet): %s", exc)
+            return None
+
+    def _assess_boot_progress(self, progress: dict[str, Any]) -> Optional[dict[str, Any]]:
+        """Turn one raw status response into a UI event (or None if unchanged).
+
+        Also runs STALL DETECTION (user mandate 2026-08-25):
+          - zero byte growth for >60 s while a download is active -> warn;
+          - zero byte growth for >300 s (5 min) -> auto-terminate the pod so
+            billing never runs on a stuck download ($0-idle guarantee);
+          - heartbeat older than 180 s counts as stalled too (reporter died).
+        """
+        now = time.time()
+        files = progress.get("files") or []
+        known = [f for f in files if isinstance(f.get("total_mb"), (int, float)) and f.get("total_mb")]
+        downloaded = sum(min(f.get("downloaded_mb") or 0, f.get("total_mb") or 0) for f in known)
+        total = sum(f["total_mb"] for f in known)
+        pct = int(round(100 * downloaded / total)) if total else 0
+        active = [f for f in files if f.get("status") == "active"]
+        speed = sum(f.get("speed_mbs") or 0 for f in active)
+        eta = max((f.get("eta_seconds") or 0 for f in active), default=0)
+
+        if downloaded > self._boot_last_bytes + 0.5:
+            self._boot_last_bytes = downloaded
+            self._boot_last_growth = now
+        stalled_since = now - self._boot_last_growth
+        hb = progress.get("heartbeat")
+        heartbeat_stale = isinstance(hb, (int, float)) and (now - hb > 180)
+        stalled = bool(active) and (stalled_since > 60 or heartbeat_stale)
+        terminating = bool(active) and stalled_since > 300
+
+        event = {
+            "stage": progress.get("stage") or "",
+            "current_file": progress.get("current_file") or "",
+            "overall_percent": pct,
+            "downloaded_mb": round(downloaded, 1),
+            "total_mb": round(total, 1),
+            "speed_mbs": round(speed, 1),
+            "eta_seconds": eta,
+            "stalled": stalled,
+            "stall_minutes": round(stalled_since / 60, 1),
+            "terminating": terminating,
+            "failed_files": [f.get("name") for f in files if f.get("status") == "failed"],
+        }
+        sig = (event["stage"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]))
+        if sig == self._boot_last_sig:
+            return None  # nothing changed — do NOT spam the websocket
+        self._boot_last_sig = sig
+        if stalled and not self._boot_stall_warned:
+            self._boot_stall_warned = True
+            logger.warning(
+                "[PodManager] Download looks STALLED: %s has not grown for %.1f min (warn at 1 min, auto-terminate at 5 min).",
+                event["current_file"] or "the download", event["stall_minutes"],
+            )
+        return event
+
     async def wait_until_comfy_ready(
         self,
         timeout: float = 900.0,
-        interval: float = 10.0,
+        interval: float = 5.0,
         on_boot: Optional[Any] = None,
+        on_progress: Optional[Any] = None,
     ) -> bool:
         """Wait until ComfyUI answers HTTP on the pod's proxy URL.
 
@@ -752,6 +893,29 @@ class RunPodManager:
                 logger.info("[PodManager] Health check got HTTP %d (expected 200) — ComfyUI not ready yet.", resp.status_code)
             except Exception:
                 pass  # Not up yet; pod may still be booting/downloading models.
+
+            # LIVE SETUP PROGRESS: report download percent/speed/ETA to the UI,
+            # and auto-terminate if the download is truly stuck (5 min, no bytes).
+            if on_progress:
+                progress = await self._poll_boot_progress()
+                if progress is not None:
+                    if not self._boot_progress_seen:
+                        self._boot_progress_seen = True
+                        logger.info("[PodManager] Boot-progress reporter is LIVE on port %d — setup is now visible to the dashboard.", STATUS_PORT)
+                    event = self._assess_boot_progress(progress)
+                    if event:
+                        try:
+                            await on_progress(event)
+                        except Exception as exc:
+                            logger.warning("[PodManager] Boot-progress callback failed: %s", exc)
+                        if event.get("terminating"):
+                            logger.error(
+                                "[PodManager] Model download STALLED: no byte growth for %.1f minute(s) (limit 5). "
+                                "Auto-terminating pod %s to stop billing.",
+                                event.get("stall_minutes", 0), self.state.pod_id,
+                            )
+                            await self.terminate_pod(reason="model download stalled — no progress for 5 minutes")
+                            return False
             await asyncio.sleep(interval)
         logger.error("[PodManager] ComfyUI did NOT become ready within %.0f seconds at %s.", timeout, self.state.proxy_base_url)
         await _emit(3, "ComfyUI did not come online in time", "failed")
