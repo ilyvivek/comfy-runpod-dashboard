@@ -156,6 +156,14 @@ Available action types:
 - {"type": "set_cfg", "value": 7.0}                 — set CFG
 - {"type": "set_lora_trigger", "value": "..."}      — set LoRA trigger words
 - {"type": "set_workflow", "value": "name.json"}    — switch the workflow dropdown
+- {"type": "set_gpu", "value": "the exact GPU id from the snapshot's Available GPUs list"}
+                                                    — pick the GPU for the upcoming pod launch. Use one of
+                                                    the EXACT ids shown in the snapshot (e.g. "NVIDIA
+                                                    GeForce RTX 4090"), never invent one. Only include this
+                                                    in a plan when a launch_pod step is planned, and only
+                                                    AFTER the model is chosen (GPU depends on model VRAM).
+                                                    The cheapest GPU that can run the chosen model is the
+                                                    default choice.
 - {"type": "add_model", "model_type": "checkpoints|vae|loras|upscale_models|controlnet|embeddings", "url": "https://...", "filename": "optional exact filename"}
 - {"type": "search_civitai", "query": "...", "types": ["Checkpoint", "LORA"]}
                                                     — search Civitai (the app runs the
@@ -703,8 +711,10 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
     try:
         gpus = await runpod_manager.list_gpu_types()
         cheapest = sorted([g for g in gpus if g.get("cost_per_hr")], key=lambda g: g["cost_per_hr"])[:8]
-        gpu_lines = [f"    {g['label']} — ${g['cost_per_hr']}/hr" for g in cheapest]
-        lines.append(f"- Available GPUs (8 cheapest of {len(gpus)}):")
+        # Show the EXACT id the set_gpu action must use (matches the dropdown
+        # value), appended after the human label.
+        gpu_lines = [f"    {g['label']} — ${g['cost_per_hr']}/hr (id: {g['id']})" for g in cheapest]
+        lines.append(f"- Available GPUs (8 cheapest of {len(gpus)}) — use the exact id in parentheses with set_gpu:")
         lines.extend(gpu_lines)
     except Exception as exc:
         lines.append(f"- GPU catalog unavailable right now: {exc}")

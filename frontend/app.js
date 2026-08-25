@@ -422,7 +422,15 @@ async function resolveCivitaiLink() {
 
 async function startPod() {
     const gpuSel = $("gpu-select");
-    const chosen = state.gpus[gpuSel.selectedIndex] || {};
+    // selectedIndex now points past the placeholder option (index 0), so look
+    // up by the selected option VALUE instead (user report 2026-08-25).
+    const gpuId = gpuSel.value || "";
+    const chosen = state.gpus.find((g) => g.id === gpuId) || {};
+    if (!gpuId || !chosen.id) {
+        log("Pod launch refused: no GPU selected. Pick a GPU first (or let the AI plan include one).", "err");
+        toast("Select a GPU before launching the pod.", "error");
+        return;
+    }
     // Fallback candidates: EVERY available GPU, cheapest first. No hardcoded
     // VRAM floor — the backend's own ladder tries the cheapest option that can
     // actually run the selected models (user mandate 2026-08-25). Per-cloud
@@ -687,16 +695,30 @@ async function init() {
         state.gpus = await api("/api/gpus");
         const sel = $("gpu-select");
         sel.replaceChildren();
-        for (const gpu of state.gpus) {
+        // Placeholder so nothing (implicitly the first/expensive option) is
+        // auto-selected — the user / AI must consciously pick (user mandate
+        // 2026-08-25: startup loaded MI300X $2.39/hr as the selected GPU).
+        const ph = document.createElement("option");
+        ph.value = "";
+        ph.textContent = "— Select a GPU —";
+        ph.disabled = true;
+        ph.selected = true;
+        sel.appendChild(ph);
+        // Sort CHEAPEST FIRST (user mandate 2026-08-25) so the dropdown order
+        // reflects sensible choices instead of RunPod's arbitrary API order.
+        const sorted = [...state.gpus]
+            .filter((g) => g.cost_per_hr > 0)
+            .sort((a, b) => Math.min(a.community_price || a.cost_per_hr, a.secure_price || a.cost_per_hr) -
+                             Math.min(b.community_price || b.cost_per_hr, b.secure_price || b.cost_per_hr));
+        for (const gpu of sorted) {
             const opt = document.createElement("option");
             opt.value = gpu.id;
             opt.textContent = gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr` : gpu.label;
             sel.appendChild(opt);
         }
-        // NO default GPU is pre-selected (user mandate 2026-08-25): the AI
-        // always picks the GPU as part of its plan, so auto-selecting one here
-        // would just be overridden. The dropdown starts on its placeholder.
-        log(`Loaded ${state.gpus.length} GPU option(s) — no default selected (the AI picks the GPU in its plan).`);
+        // Keep state.gpus in the same order for index-based lookups.
+        state.gpus = sorted;
+        log(`Loaded ${state.gpus.length} GPU option(s) — CHEAPEST FIRST, none pre-selected (the AI picks the GPU in its plan).`);
     } catch (err) {
         log(`Could not load GPU catalog: ${err.message}`, "err");
     }
@@ -766,6 +788,7 @@ async function init() {
             case "set_cfg": return `set CFG to ${action.value}`;
             case "set_lora_trigger": return `set LoRA trigger to "${action.value}"`;
             case "set_workflow": return `switch workflow to ${action.value}`;
+            case "set_gpu": return `select GPU: ${action.value}`;
             case "add_model": return `add ${action.model_type} model from ${action.url}`;
             case "search_civitai": return `search Civitai for "${action.query}"`;
             case "clear_models": return "clear the model list";
@@ -1015,6 +1038,11 @@ async function init() {
             info.className = "diff-box";
             info.textContent = "+ Launch a new pod (STARTS BILLING)";
             card.appendChild(info);
+        } else if (action.type === "set_gpu") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = `+ Select GPU: ${action.value}`;
+            card.appendChild(info);
         } else if (action.type === "terminate_pod") {
             const info = document.createElement("div");
             info.className = "diff-box";
@@ -1185,6 +1213,14 @@ async function init() {
                 if (!opt) throw new Error(`Workflow '${action.value}' not found`);
                 $("workflow-select").value = action.value;
                 return "Workflow switched.";
+            }
+            case "set_gpu": {
+                // The GPU dropdown options store the GPU id as their value; the
+                // assistant must pass an id from the snapshot's Available GPUs.
+                const opt = [...$("gpu-select").options].find((o) => o.value === action.value);
+                if (!opt) throw new Error(`GPU '${action.value}' not found in the dropdown. Pick from the Available GPUs list.`);
+                $("gpu-select").value = action.value;
+                return `GPU selected: ${action.value}.`;
             }
             case "add_model": addModelRow(action.model_type || "checkpoints", action.url || "", action.filename || ""); return "Model row added.";
             case "search_civitai": {
@@ -1563,10 +1599,44 @@ async function init() {
             status.offsetHeight;
         };
 
+        /* PRE-FLIGHT CHECKLIST (user mandate 2026-08-25): verify everything
+           the plan needs is actually in place BEFORE executing any step, so
+           an approve can never launch a pod missing a model/prompt/GPU. The
+           AI is asked to include the right steps, but this enforces it. */
+        async function preflightCheck() {
+            const issues = [];
+            const hasModels = collectModels().length > 0;
+            const promptText = $("prompt-input").value.trim();
+            const gpuSel = $("gpu-select");
+            const gpuPicked = Boolean(gpuSel.value);
+            // The plan only needs model/prompt if a generate step is involved.
+            const needsGen = plan.some((s) => (s.action || {}).type === "generate");
+            if (needsGen && !hasModels) {
+                issues.push("No model is queued — browse_models must run and you must pick a combination first.");
+            }
+            if (needsGen && !promptText) {
+                issues.push("The prompt box is empty — the plan must include set_prompt with your desired image.");
+            }
+            if (!gpuPicked) {
+                issues.push("No GPU is selected — pick one in the GPU dropdown (or the plan must set it).");
+            }
+            return issues;
+        }
+
         approve.addEventListener("click", async () => {
             approve.disabled = true;
             deny.disabled = true;
             try {
+                // Run the checklist BEFORE anything executes.
+                const issues = await preflightCheck();
+                if (issues.length) {
+                    markStatus("fail", "⚠ Pre-flight check failed — fix these before approving:\n" + issues.map((i) => `• ${i}`).join("\n"));
+                    toast("Plan not started: missing required items (see the plan card).", "error");
+                    approve.disabled = false;
+                    deny.disabled = false;
+                    return;
+                }
+                markStatus("ok", "✓ Pre-flight check passed — executing plan.");
                 for (const step of plan) {
                     const action = step.action || {};
                     log(`[Dashboard] Executing plan step: ${action.type} — ${step.note || ""}`, "ok");
