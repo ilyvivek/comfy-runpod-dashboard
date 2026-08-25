@@ -531,6 +531,9 @@ body.resizing .topbar { transition: none; }
 .assistant-thinking {
     align-self: flex-start;
     max-width: 88%;
+    /* Never let the thinking block shrink when the reply below it gets long —
+       it is a flex item in the messages column and would otherwise compress. */
+    flex-shrink: 0;
     border: 1px solid var(--border);
     border-radius: 12px;
     background: rgba(0, 0, 0, 0.25);
