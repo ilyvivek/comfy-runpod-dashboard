@@ -19,6 +19,7 @@
     --warn: #fbbf24;
     --radius: 18px;
     --radius-sm: 12px;
+    --ai-width: 510px;   /* AI assistant panel width (draggable 400–900 px) */
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -434,6 +435,16 @@ body.resizing .assistant-panel { transition: none; }
 .msg-ai { align-self: flex-start; background: rgba(255, 255, 255, 0.07); border: 1px solid var(--border); }
 .msg-user { align-self: flex-end; background: var(--accent-dim); border: 1px solid rgba(52, 211, 153, 0.35); }
 .msg-err { align-self: flex-start; background: var(--danger-dim); border: 1px solid rgba(248, 113, 113, 0.4); color: var(--danger); }
+.assistant-actionbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    margin-top: 12px;
+    background: rgba(251, 191, 36, 0.08);
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    border-radius: var(--radius-sm);
+}
 .assistant-input-row { display: flex; gap: 8px; margin-top: 12px; }
 .assistant-input-row .input { flex: 1; }
 

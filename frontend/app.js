@@ -519,8 +519,12 @@ async function init() {
        already exists); the GREEN side is editable — Approve applies it.
        `edits` collects getter functions so Approve applies the EDITED values. */
     const DIFF_MAX_HEIGHT = 360;  // ~20 lines; beyond this the box scrolls
+    const pendingCards = new Set();  // cards awaiting Approve/Deny
 
-    function addEditableDiff(card, edits, key, currentLabel, currentValue, newLabel, newValue, multiline = true) {
+    /* Build one red/green diff pair with its OWN Approve/Deny buttons.
+       Approving applies the (possibly edited) green value on its own. */
+    function addEditableDiff(card, edits, key, currentLabel, currentValue, newLabel, newValue, applyPair, multiline = true) {
+        card._remaining = (card._remaining || 0) + 1;
         const labelDel = document.createElement("div");
         labelDel.className = "diff-edit-label del";
         labelDel.textContent = `${currentLabel} (current)`;
@@ -539,15 +543,49 @@ async function init() {
         card.appendChild(labelAdd);
         card.appendChild(addArea);
         edits[key] = () => addArea.value;
-        // Auto-fit BOTH boxes to their content (max ~20 lines, then scroll).
-        requestAnimationFrame(() => {
-            for (const el of [delBox, addArea]) {
-                el.style.height = "auto";
-                const h = Math.min(el.scrollHeight + 2, DIFF_MAX_HEIGHT);
-                el.style.height = `${h}px`;
-                el.style.overflowY = el.scrollHeight > DIFF_MAX_HEIGHT ? "auto" : "hidden";
+
+        const btns = document.createElement("div");
+        btns.className = "action-buttons";
+        const approve = document.createElement("button");
+        approve.className = "btn btn-primary btn-small";
+        approve.textContent = "Approve";
+        const deny = document.createElement("button");
+        deny.className = "btn btn-ghost btn-small";
+        deny.textContent = "Deny";
+        btns.appendChild(approve);
+        btns.appendChild(deny);
+        card.appendChild(btns);
+
+        const resolve = (approved) => {
+            approve.disabled = true;
+            deny.disabled = true;
+            delBox.style.opacity = "0.5";
+            addArea.disabled = true;
+            card._remaining -= 1;
+            if (card._remaining <= 0) {
+                pendingCards.delete(card);
+                card.remove();
+                updateActionBar();
             }
+        };
+
+        approve.addEventListener("click", async () => {
+            approve.disabled = true;
+            deny.disabled = true;
+            try {
+                const msg = await applyPair(addArea.value);
+                log(`Assistant edit approved: ${action.type}/${key} — ${msg || "done"}`, "ok");
+            } catch (err) {
+                const m = err?.message || String(err);
+                log(`Assistant edit FAILED: ${action.type}/${key} — ${m}`, "err");
+                approve.disabled = false;
+                deny.disabled = false;
+                toast(`Apply failed: ${m}`, "error");
+                return;
+            }
+            resolve(true);
         });
+        deny.addEventListener("click", () => resolve(false));
     }
 
     /* Render one proposed action as an approval card. EVERY value is shown as
@@ -585,13 +623,19 @@ async function init() {
                 log(`Skipping no-change proposal: ${action.type} (value already "${action.value}").`);
                 return null;
             }
-            addEditableDiff(card, edits, "value", label, $(inputId).value, label, action.value, false);
+            const current = $(inputId).value;
+            card._summary = `set ${label} from "${current}" to "${action.value}"`;
+            addEditableDiff(card, edits, "value", label, current, label, action.value,
+                (v) => applyAction({ ...action, value: v }), false);
         } else if (action.type === "set_workflow") {
             if (String(action.value) === String($("workflow-select").value)) {
                 log(`Skipping no-change proposal: set_workflow (already "${action.value}").`);
                 return null;
             }
-            addEditableDiff(card, edits, "value", "Workflow", $("workflow-select").value, "Workflow", action.value, false);
+            const current = $("workflow-select").value;
+            card._summary = `switch workflow from "${current}" to "${action.value}"`;
+            addEditableDiff(card, edits, "value", "Workflow", current, "Workflow", action.value,
+                (v) => applyAction({ ...action, value: v }), false);
         } else if (action.type === "add_model") {
             // Type dropdown + editable URL.
             const typeLabel = document.createElement("div");
@@ -608,7 +652,9 @@ async function init() {
             card.appendChild(typeLabel);
             card.appendChild(typeSel);
             edits.model_type = () => typeSel.value;
-            addEditableDiff(card, edits, "url", "Model URL", "", "Model URL", action.url, false);
+            card._summary = `add ${action.model_type || "checkpoints"} model from ${action.url}`;
+            addEditableDiff(card, edits, "url", "Model URL", "", "Model URL", action.url,
+                (v) => applyAction({ ...action, url: v, model_type: typeSel.value }), false);
         } else if (action.type === "clear_models") {
             const info = document.createElement("div");
             info.className = "diff-box";
@@ -630,8 +676,11 @@ async function init() {
             info.textContent = "+ Start a generation now";
             card.appendChild(info);
         } else if (action.type === "edit_knowledge") {
-            addEditableDiff(card, edits, "find", "Text to replace", action.find, "Text to replace", action.find);
-            addEditableDiff(card, edits, "replace", "New text", action.replace, "New text", action.replace);
+            // One pair: red = the text being replaced (read-only), green = the
+            // replacement (editable). Approving applies the green side alone.
+            card._summary = `edit reference file: replace "${String(action.find).slice(0, 60)}..." with "${String(action.replace).slice(0, 60)}..."`;
+            addEditableDiff(card, edits, "replace", "Text to replace", action.find, "New text", action.replace,
+                (v) => applyAction({ ...action, replace: v }));
         } else {
             const info = document.createElement("div");
             info.className = "diff-box";
@@ -639,48 +688,104 @@ async function init() {
             card.appendChild(info);
         }
 
-        const buttons = document.createElement("div");
-        buttons.className = "action-buttons";
-        const approve = document.createElement("button");
-        approve.className = "btn btn-primary";
-        approve.textContent = "Approve";
-        const deny = document.createElement("button");
-        deny.className = "btn btn-ghost";
-        deny.textContent = "Deny";
-        const note = document.createElement("div");
-        note.className = "action-note";
+        // Editable cards already have per-pair buttons. Non-editable actions
+        // (launch/terminate/generate/clear) get card-level buttons here.
+        if (card._remaining === 0) {
+            card._remaining = 1;
+            const buttons = document.createElement("div");
+            buttons.className = "action-buttons";
+            const approve = document.createElement("button");
+            approve.className = "btn btn-primary btn-small";
+            approve.textContent = "Approve";
+            const deny = document.createElement("button");
+            deny.className = "btn btn-ghost btn-small";
+            deny.textContent = "Deny";
+            buttons.appendChild(approve);
+            buttons.appendChild(deny);
+            card.appendChild(buttons);
 
-        approve.addEventListener("click", async () => {
-            approve.disabled = true;
-            deny.disabled = true;
-            note.textContent = "Applying...";
-            try {
-                // Apply the EDITED values, falling back to the originals.
-                const actionToApply = { ...action };
-                for (const key of ["value", "url", "model_type", "find", "replace"]) {
-                    if (edits[key]) actionToApply[key] = edits[key]();
+            const resolveCard = () => {
+                card._remaining -= 1;
+                pendingCards.delete(card);
+                card.remove();
+                updateActionBar();
+            };
+            approve.addEventListener("click", async () => {
+                approve.disabled = true;
+                deny.disabled = true;
+                try {
+                    const result = await applyAction(action);
+                    log(`Assistant action approved and applied: ${action.type} — ${result}`, "ok");
+                    resolveCard();
+                } catch (err) {
+                    const msg = err?.message || String(err);
+                    log(`Assistant action FAILED: ${action.type} — ${msg}`, "err");
+                    toast(`Apply failed: ${msg}`, "error");
+                    approve.disabled = false;
+                    deny.disabled = false;
                 }
-                const result = await applyAction(actionToApply);
-                note.textContent = result || "Done.";
-                log(`Assistant action approved and applied: ${action.type}`, "ok");
-            } catch (err) {
-                const msg = err?.message || String(err);
-                note.textContent = `Failed: ${msg}`;
-                log(`Assistant action FAILED: ${action.type} — ${msg}`, "err");
-                approve.disabled = false;
-                deny.disabled = false;
-            }
-        });
-        deny.addEventListener("click", () => {
-            card.remove();
-            log(`Assistant action denied by user: ${action.type}`);
-        });
+            });
+            deny.addEventListener("click", () => {
+                log(`Assistant action denied by user: ${action.type}`);
+                resolveCard();
+            });
+        }
 
-        buttons.appendChild(approve);
-        buttons.appendChild(deny);
-        card.appendChild(buttons);
-        card.appendChild(note);
+        pendingCards.add(card);
+        card._applyAll = async () => {
+            const actionToApply = { ...action };
+            for (const key of ["value", "url", "model_type", "find", "replace"]) {
+                if (edits[key]) actionToApply[key] = edits[key]();
+            }
+            const result = await applyAction(actionToApply);
+            pendingCards.delete(card);
+            card.remove();
+            updateActionBar();
+            return result;
+        };
+        updateActionBar();
         return card;
+    }
+
+    /* Bottom bar with Approve All / Deny All — visible while proposals pend. */
+    function updateActionBar() {
+        const bar = $("assistant-actionbar");
+        if (!bar) return;
+        bar.replaceChildren();
+        if (pendingCards.size === 0) {
+            bar.style.display = "none";
+            return;
+        }
+        bar.style.display = "flex";
+        const label = document.createElement("span");
+        label.className = "action-note";
+        label.textContent = `${pendingCards.size} proposal(s) pending:`;
+        const approveAll = document.createElement("button");
+        approveAll.className = "btn btn-primary btn-small";
+        approveAll.textContent = "Approve All";
+        const denyAll = document.createElement("button");
+        denyAll.className = "btn btn-ghost btn-small";
+        denyAll.textContent = "Deny All";
+        approveAll.addEventListener("click", async () => {
+            approveAll.disabled = true;
+            for (const card of [...pendingCards]) {
+                if (card._applyAll) {
+                    try { await card._applyAll(); } catch (err) { log(`Approve All item FAILED: ${err?.message || err}`, "err"); }
+                }
+            }
+            toast("All proposals applied.", "success");
+        });
+        denyAll.addEventListener("click", () => {
+            for (const card of [...pendingCards]) {
+                pendingCards.delete(card);
+                card.remove();
+            }
+            updateActionBar();
+            log("All proposals denied by user.");
+        });
+        bar.appendChild(label);
+        bar.appendChild(approveAll);
+        bar.appendChild(denyAll);
     }
 
     /* Execute one approved action. Returns a human-readable result. */
@@ -775,7 +880,7 @@ async function init() {
                 const card = renderActionCard(action);
                 if (!card) continue;  // no-change proposal — skipped
                 box.appendChild(card);
-                transcriptLines.push(`   [Proposed: ${describeAction(action)}]`);
+                transcriptLines.push(`   [Proposed: ${card._summary || describeAction(action)}]`);
                 // Model URLs are verified automatically so a dead link can
                 // never waste a pod launch.
                 if (action.type === "add_model" && action.url) {

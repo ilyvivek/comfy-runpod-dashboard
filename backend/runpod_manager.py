@@ -9,7 +9,9 @@ with the actual values involved, per AGENTS.md.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
 import shlex
 import time
 from dataclasses import dataclass, field
@@ -22,6 +24,19 @@ from backend.config import CIVITAI_API_KEY, HF_TOKEN, RUNPOD_API_KEY
 logger = logging.getLogger("PodManager")
 
 GRAPHQL_URL = "https://api.runpod.io/graphql"
+REST_URL = "https://rest.runpod.io/v1"
+
+# Private template (docker image + ports) created once via the REST API and
+# reused for every pod deploy. The per-launch bootstrap script is passed as
+# dockerArgs at deploy time.
+TEMPLATE_NAME = "Comfy RunPod Ephemeral"
+
+
+def _redact(text: str) -> str:
+    """Remove API keys/tokens from text before it goes anywhere near a log."""
+    text = re.sub(r"(hf_|rpa_|sk-or-)[A-Za-z0-9_\-]+", r"\1***", text)
+    text = re.sub(r"Bearer [A-Za-z0-9_\-\.]+", "Bearer ***", text)
+    return text
 
 # Fallback GPU catalog used when the live RunPod GPU query is unavailable.
 # Prices are approximate on-demand $/hr and shown in the UI for guidance only.
@@ -97,13 +112,14 @@ class RunPodManager:
             headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
         )
         if resp.status_code != 200:
-            # Include the API's own error text so failures are diagnosable from logs alone.
-            logger.error("[PodManager] RunPod API returned HTTP %d (expected 200). Response body: %s", resp.status_code, resp.text[:1000])
+            # Include the API's own error text so failures are diagnosable from
+            # logs alone — with any secrets redacted first.
+            logger.error("[PodManager] RunPod API returned HTTP %d (expected 200). Response body: %s", resp.status_code, _redact(resp.text[:1000]))
             resp.raise_for_status()
         data = resp.json()
         if data.get("errors"):
             # Show the full API error so failures are diagnosable from logs alone.
-            raise RuntimeError(f"RunPod API returned errors: {data['errors']}")
+            raise RuntimeError(f"RunPod API returned errors: {_redact(json.dumps(data['errors']))}")
         return data["data"]
 
     # ------------------------------------------------------------------ GPU catalog
@@ -213,12 +229,14 @@ class RunPodManager:
                 continue
             dest = f"{COMFYUI_DIR}/models/{mtype}/{filename}"
             headers: list[str] = []
+            # Auth tokens are passed as POD ENVIRONMENT VARIABLES (see create_pod),
+            # never embedded in the script — so they can never leak into logs.
             if "huggingface.co" in url and HF_TOKEN:
-                headers.append(f'--header="Authorization: Bearer {HF_TOKEN}"')
+                headers.append('--header="Authorization: Bearer $HF_TOKEN"')
             if "civitai.com" in url and CIVITAI_API_KEY:
-                headers.append(f'--header="Authorization: Bearer {CIVITAI_API_KEY}"')
+                headers.append('--header="Authorization: Bearer $CIVITAI_API_KEY"')
             header_str = " ".join(headers)
-            logger.info("[PodManager] Bootstrap will download %s -> %s (%d auth header(s)).", url, dest, len(headers))
+            logger.info("[PodManager] Bootstrap will download %s -> %s (auth via pod env: %s).", url, dest, "yes" if headers else "no")
             lines.append(
                 f'echo "[bootstrap] Downloading {filename} ({mtype})..."\n'
                 f"aria2c -x16 -s16 -k1M --console-log-level=warn {header_str} "
@@ -253,6 +271,41 @@ class RunPodManager:
         logger.info("[PodManager] Bootstrap script generated (%d lines, %d downloads, %d nodes).", len(lines), len(models), len(custom_nodes))
         return script
 
+    async def _ensure_template(self) -> str:
+        """Return the id of our private pod template, creating it once if needed.
+
+        The template only carries the docker image and port config; the
+        per-launch bootstrap script is passed at deploy time (dockerArgs).
+        Created via the REST API, whose published schema guarantees the
+        field names.
+        """
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(f"{REST_URL}/templates", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+            resp.raise_for_status()
+            for tpl in resp.json():
+                if tpl.get("name") == TEMPLATE_NAME:
+                    logger.info("[PodManager] Reusing existing template %s (%s).", TEMPLATE_NAME, tpl.get("templateId"))
+                    return tpl["templateId"]
+
+            payload = {
+                "name": TEMPLATE_NAME,
+                "imageName": BASE_IMAGE,
+                "category": "NVIDIA",
+                "ports": [f"{COMFYUI_PORT}/http"],
+                "containerDiskInGb": 30,
+                "volumeInGb": 0,
+                "volumeMountPath": "/ComfyUI",
+                "env": {},
+                "isPublic": False,
+            }
+            resp = await client.post(f"{REST_URL}/templates", json=payload, headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+            if resp.status_code not in (200, 201):
+                logger.error("[PodManager] Template creation FAILED: HTTP %d — %s", resp.status_code, _redact(resp.text[:500]))
+                resp.raise_for_status()
+            template_id = resp.json().get("templateId")
+            logger.info("[PodManager] Private template created: %s (%s).", TEMPLATE_NAME, template_id)
+            return template_id
+
     # ------------------------------------------------------------------ Pod lifecycle
 
     async def create_pod(
@@ -270,6 +323,7 @@ class RunPodManager:
             raise RuntimeError(f"A pod is already running ({self.state.pod_id}). Terminate it first.")
 
         bootstrap = self.generate_bootstrap_script(models, custom_nodes)
+        template_id = await self._ensure_template()
 
         mutation = """
         mutation CreatePod($input: PodFindAndDeployOnDemandInput!) {
@@ -280,24 +334,33 @@ class RunPodManager:
           }
         }
         """
+        # Field names verified live against RunPod's API (2026-08): gpuTypeId
+        # (singular string), ports (single string), volumeInGb, minMemoryInGb.
+        # Tokens travel as pod env vars — NEVER inside the script or logs.
+        env_list = []
+        if HF_TOKEN:
+            env_list.append({"key": "HF_TOKEN", "value": HF_TOKEN})
+        if CIVITAI_API_KEY:
+            env_list.append({"key": "CIVITAI_API_KEY", "value": CIVITAI_API_KEY})
+
         variables = {
             "input": {
                 "cloudType": "SECURE",           # secure cloud; use "COMMUNITY" for cheaper
-                "gpuIds": gpu_id,
-                "image": BASE_IMAGE,
+                "gpuTypeId": gpu_id,
+                "templateId": template_id,
                 "name": f"comfy-ephemeral-{int(time.time())}",
-                "ports": [f"{COMFYUI_PORT}/http"],
+                "ports": f"{COMFYUI_PORT}/http",
                 "containerDiskInGb": container_disk_gb,
-                "volumeInMb": 0,                  # NO network volume — ever.
+                "volumeInGb": 0,                  # NO network volume — ever.
                 "minVcpuCount": 4,
-                "minMemoryInMb": 16384,
+                "minMemoryInGb": 16,
                 "supportPublicIp": True,
                 "dockerArgs": bootstrap,
-                "env": [],
+                "env": env_list,
             }
         }
 
-        logger.info("[PodManager] Requesting pod creation: gpu=%s, disk=%d GB, %d model(s), %d custom node(s), volume=0 MB (ephemeral).", gpu_label, container_disk_gb, len(models), len(custom_nodes))
+        logger.info("[PodManager] Requesting pod creation: gpu=%s, disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).", gpu_label, container_disk_gb, len(models), len(custom_nodes), len(env_list))
         self.state = PodState(
             status="creating",
             gpu_label=gpu_label,
@@ -313,10 +376,21 @@ class RunPodManager:
             self.state.proxy_base_url = f"https://{pod['id']}-{COMFYUI_PORT}.proxy.runpod.net"
             self.state.status = "starting"
             logger.info("[PodManager] Pod created: id=%s, actual cost $%.4f/hr, ComfyUI will be at %s", pod["id"], self.state.cost_per_hr, self.state.proxy_base_url)
+        except RuntimeError as exc:
+            self.state.status = "error"
+            self.state.error = _redact(str(exc))
+            # Supply constraints are normal — tell the user plainly.
+            if "SUPPLY_CONSTRAINT" in str(exc) or "no longer any instances" in str(exc):
+                friendly = f"No {gpu_label} GPUs are available right now. Pick a different GPU tier and try again."
+                self.state.error = friendly
+                logger.warning("[PodManager] Pod creation blocked by supply: %s", friendly)
+                raise RuntimeError(friendly)
+            logger.error("[PodManager] Pod creation FAILED: %s", _redact(str(exc)))
+            raise RuntimeError(_redact(str(exc)))
         except Exception as exc:
             self.state.status = "error"
-            self.state.error = str(exc)
-            logger.error("[PodManager] Pod creation FAILED: %s", exc)
+            self.state.error = _redact(str(exc))
+            logger.error("[PodManager] Pod creation FAILED: %s", _redact(str(exc)))
             raise
 
         # Start background poller + idle watchdog.
