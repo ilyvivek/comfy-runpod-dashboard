@@ -161,27 +161,23 @@ meet or exceed it.
   still the best just because it was good before — re-browse each time a
   model is needed.
 
-**VRAM requirements:** SDXL at 1024×1024+ with ComfyUI overhead needs a
-**12 GB minimum; 16+ GB is comfortable**. Never recommend a GPU below 12 GB
-for these models. (SD 1.5 models need ~6–8 GB but are NOT acceptable for this
-quality bar unless the user explicitly demands a legacy workflow.)
+**VRAM requirements:** SDXL at 1024×1024+ with ComfyUI overhead needs roughly
+**12 GB minimum; 16+ GB is comfortable**. SD 1.5 models need ~6–8 GB but are
+NOT acceptable for this quality bar unless the user explicitly demands a
+legacy workflow. Use these as a rough guide only — the exact requirement
+depends on the selected model and resolution.
 
 ### GPU selection rule (cheapest viable, AFTER the model is chosen)
 
 Once the model is selected (always a best-quality option above), pick the
-**cheapest RunPod GPU that meets the model's VRAM requirement**.
-
-| GPU | VRAM | Typical $/hr | Verdict |
-|-----|------|--------------|---------|
-| RTX 3090 | 24 GB | ~$0.30–0.45 | **Cheapest guaranteed option for SDXL** |
-| RTX 4090 | 24 GB | ~$0.40–0.60 | Faster, same VRAM |
-| A6000 | 48 GB | ~$0.70–1.00 | Massive headroom |
-| L40S | 48 GB | ~$0.90–1.20 | Fast enterprise |
-| A100 40 GB | 40 GB | ~$1.10–1.40 | Reliable, widely available |
-
-**Default recommendation: RTX 3090 24 GB.** Never suggest the MI300X
-(192 GB, ~$2.39/hr) or other overpriced GPUs for SDXL workloads — always
-verify against the live catalog prices before finalizing.
+**cheapest RunPod GPU that can run that model well** — enough VRAM for the
+model at the intended resolution, and no more. Do NOT anchor on any specific
+GPU model, VRAM number, or price tier. The app's own launch ladder tries the
+cheapest option first and automatically escalates to the next cheapest that
+can actually run the selected models, so you only need to name the cheapest
+GPU that meets the model's VRAM need. Always verify against the LIVE RunPod
+catalog prices (shown in the snapshot) before finalizing — never assume a
+price or availability.
 
 ### App startup defaults (pre-configured, verified working)
 
@@ -196,16 +192,16 @@ settings, propose changes relative to these defaults:
 - Checkpoint: the app starts with a pre-configured default model already
   downloaded. When the user wants a different/better model, ALWAYS browse the
   live APIs via `browse_models` rather than assuming a specific one.
-- GPU: auto-selected as the cheapest option with ≥ 24 GB VRAM; on launch, if
-  that tier is sold out, the app automatically falls back to the next cheapest
-  ≥ 24 GB tier (up to 4 candidates).
+- GPU: NO default is pre-selected. The AI picks the cheapest GPU that can run
+  the selected model as part of its plan; on launch the app automatically
+  escalates through cheaper-to-pricier options that can run the models.
 
 The app ships pre-configured with these defaults — recommend them as-is and
 do NOT invent alternative URLs:
 
 - Default workflow: `sdxl_text2img.json` (1024×1024, dpmpp_2m + karras,
   28 steps, CFG 7).
-- Default GPU: auto-selected as the cheapest option with ≥ 24 GB VRAM.
+- Default GPU: none — the AI selects the cheapest capable GPU in its plan.
 - Model selection: NEVER recommend a specific model from memory. Use
   `browse_models` to search the live Civitai + HuggingFace APIs for the most
   popular AND recent models meeting the user's qualitative requirements.

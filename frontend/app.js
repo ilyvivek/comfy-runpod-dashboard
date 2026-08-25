@@ -305,6 +305,9 @@ function handleProgressEvent(event) {
             setBootStage(4, "done");  // everything finished — mark the last stage too
             log("ComfyUI is ready on the pod.", "ok");
             toast("Pod is ready — you can generate now.", "success");
+            // Wake any plan executor waiting for the pod (user report 2026-08-25:
+            // it caused a long pause after "ready" because of the 10s poll gap).
+            if (window.__resolvePodReady) window.__resolvePodReady(true);
         } else {
             setBootStage(3, "failed", "ComfyUI did not respond in time");
             log("Pod started but ComfyUI did not become ready in time.", "err");
@@ -420,12 +423,13 @@ async function resolveCivitaiLink() {
 async function startPod() {
     const gpuSel = $("gpu-select");
     const chosen = state.gpus[gpuSel.selectedIndex] || {};
-    // Fallback candidates: EVERY GPU with >= 24 GB VRAM (the reference
-    // manual's SDXL requirement). Per-cloud prices are passed through so the
-    // backend can rank every GPU+cloud pair on ONE global cheapest-first
-    // ladder (a $0.25 Community option is tried before a $0.30 Secure one).
+    // Fallback candidates: EVERY available GPU, cheapest first. No hardcoded
+    // VRAM floor — the backend's own ladder tries the cheapest option that can
+    // actually run the selected models (user mandate 2026-08-25). Per-cloud
+    // prices are passed through so the backend ranks every GPU+cloud pair on
+    // ONE global cheapest-first ladder.
     const candidates = state.gpus
-        .filter((g) => (g.vram_gb || 0) >= 24 && g.cost_per_hr > 0)
+        .filter((g) => g.cost_per_hr > 0)
         .sort((a, b) => Math.min(a.community_price || a.cost_per_hr, a.secure_price || a.cost_per_hr) -
                          Math.min(b.community_price || b.cost_per_hr, b.secure_price || b.cost_per_hr))
         .map((g) => ({
@@ -689,19 +693,10 @@ async function init() {
             opt.textContent = gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr` : gpu.label;
             sel.appendChild(opt);
         }
-        // Default selection: the CHEAPEST GPU with at least 24 GB VRAM — the
-        // sweet spot for SDXL photorealism (quality first, then minimum cost).
-        const viable = state.gpus
-            .filter((g) => (g.vram_gb || 0) >= 24 && g.cost_per_hr > 0)
-            .sort((a, b) => a.cost_per_hr - b.cost_per_hr);
-        if (viable.length) {
-            const idx = state.gpus.indexOf(viable[0]);
-            if (idx >= 0) {
-                sel.selectedIndex = idx;
-                log(`Default GPU auto-selected: ${viable[0].label} (cheapest with >= 24 GB VRAM).`);
-            }
-        }
-        log(`Loaded ${state.gpus.length} GPU option(s).`);
+        // NO default GPU is pre-selected (user mandate 2026-08-25): the AI
+        // always picks the GPU as part of its plan, so auto-selecting one here
+        // would just be overridden. The dropdown starts on its placeholder.
+        log(`Loaded ${state.gpus.length} GPU option(s) — no default selected (the AI picks the GPU in its plan).`);
     } catch (err) {
         log(`Could not load GPU catalog: ${err.message}`, "err");
     }
@@ -1420,8 +1415,18 @@ async function init() {
        bug (observed 2026-08-25). */
     function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
+    /* Shared wait for pod readiness. Polls every 3s AND resolves instantly
+       when a "pod_ready" websocket event arrives (the backend broadcasts it
+       the moment ComfyUI is up), so the plan does not sit idle waiting for
+       the next poll after the pod becomes ready (user report 2026-08-25). */
+    let _podReadyResolvers = [];
+    window.__resolvePodReady = (ready) => {
+        for (const r of _podReadyResolvers) r(ready);
+        _podReadyResolvers = [];
+    };
     async function waitForPodReady(timeoutSec) {
         const deadline = Date.now() + timeoutSec * 1000;
+        await new Promise((resolve) => { _podReadyResolvers.push(resolve); });
         while (Date.now() < deadline) {
             try {
                 const st = await api("/api/pod/status");
@@ -1432,7 +1437,7 @@ async function init() {
             } catch (err) {
                 log(`[Dashboard] Pod status poll failed: ${err?.message || err}`, "err");
             }
-            await sleep(10000);
+            await sleep(3000);
         }
         log(`[Dashboard] Pod did not become ready within ${timeoutSec}s.`, "err");
         return false;
@@ -1686,6 +1691,17 @@ async function init() {
         box.appendChild(errMsg);
         box.scrollTop = box.scrollHeight;
         log(`[Dashboard] Generation error surfaced to assistant: ${msg}`, "err");
+        // AUTO-RECOVERY (user request 2026-08-25): ask the assistant to
+        // diagnose the error and propose a fix PLAN in real time instead of
+        // waiting for the user to notice and type a follow-up. The assistant
+        // sees the recent log and can propose add_model / relaunch / retry.
+        try {
+            const input = $("assistant-input");
+            input.value = `The generation just failed with this error: ${msg}\n\nRead the recent app log and diagnose the root cause, then propose a plan to fix it and execute the ORIGINAL goal (generate the image). Apply the checklist before you propose.`;
+            sendAssistantMessage();
+        } catch (e) {
+            log(`[Dashboard] Auto-recovery message could not be sent: ${e?.message || e}`, "err");
+        }
     };
 
     async function sendAssistantMessage() {
