@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-25 (third handoff of the day) at user request to start a new
+Written 2026-08-25 (fourth handoff of the day) at user request to start a new
 chat. Next chat: read `AGENTS.md` (auto-loaded) plus this file, then plan and
 implement Section 3.
 
@@ -13,39 +13,64 @@ saves outputs locally. Core guarantee: $0.00 idle cost. Full rules in
 
 ## 2. Current state (all verified working)
 
-- Latest commit: `fd4b3a7` (pushed). Exe in `dist/` REBUILT from it (rebuild
-  rule is now standing in AGENTS.md Section 4 — always rebuild after changes).
+- Latest commit: `ec041c5` (pushed). Exe in `dist/` REBUILT from it (rebuild
+  rule is standing in AGENTS.md Section 4 — always rebuild after changes).
 - Everything from the previous handoff is DONE and user-verified: boot staged
   progress checklist, resize-lag fix + dblclick reset, assistant live-state
   awareness (+ `GET /api/debug/state`), JSON repair/retry, generation detail
-  logging, sampler progress fix (`value`/`max`, not `step`/`max_step`),
-  unique output filenames `<HHMMSS>_<original>.png`, gallery cache-busting,
-  PNG embedded-metadata reader (`backend/image_metadata.py`,
-  `GET /api/outputs/metadata`, last ~5 recipes in assistant snapshot),
-  checkpoint substitution before submit (fixes "ckpt_name not in []"),
-  whitespace-tolerant knowledge-edit matching, persistent approve/deny stamps
-  on proposal cards, Approve locked until model-URL verification passes.
-- **Civitai-first model pipeline (IMPLEMENTED 2026-08-25):**
-  - `backend/civitai.py` — parses every Civitai link form, resolves via API,
-    searches with 503 retry; facts in AGENTS.md Section 18.
-  - Endpoints: `POST /api/civitai/resolve`, `POST /api/civitai/search`.
-  - Frontend: paste-a-Civitai-link box next to "+ Add model" auto-fills
-    type/filename/URL.
-  - Assistant: new `search_civitai` action shows pickable result cards in chat.
-  - LoRA fix: `ComfyClient.insert_lora_chain` wires queued LoRAs at generate
-    time; "LoRA strength" box added (default 0.8).
-  - Knowledge file updated: Civitai = priority source; "only user-provided
-    URLs" restriction removed.
-- **Approve-doesn't-apply bug FIXED (2026-08-25):**
-  - Verbatim mandate in ACTION_INSTRUCTIONS.
-  - Whitespace-collapsed span matching with closest-line hints (5/5 tests pass).
-  - Frozen-mode knowledge file now lives next to the exe
-    (`dist\assistant_knowledge.md`), seeded from bundled template on first run
-    — edits survive restarts.
-- User CONFIRMED the assistant reads PNG metadata accurately (quoted exact
-  prompts/settings from real files).
-- Known unrecoverable loss: the 21:59 image from 2026-08-24 was overwritten
-  by the old filename-collision bug (fixed since).
+  logging, sampler progress fix (`value`/`max`), unique output filenames
+  `<HHMMSS>_<original>.png`, gallery cache-busting, PNG embedded-metadata
+  reader, checkpoint substitution before submit, whitespace-tolerant
+  knowledge-edit matching, persistent approve/deny stamps, Approve locked
+  until model-URL verification passes.
+- **Civitai-first model pipeline (IMPLEMENTED 2026-08-25):** `backend/civitai.py`
+  (parse/resolve/search with 503 retry), endpoints `POST /api/civitai/resolve`
+  and `POST /api/civitai/search`, paste-a-link box, `search_civitai` action,
+  LoRA chain wiring. Facts in AGENTS.md Section 18.
+- **AI-driven model discovery (IMPLEMENTED 2026-08-25):**
+  - `POST /api/models/browse` searches BOTH Civitai and HuggingFace live APIs,
+    returns combined ranked results. `browse_models` assistant action shows
+    pickable result cards.
+  - **Civitai `types` fix (verified live):** the API requires `types` as
+    REPEATED query params (`types=Checkpoint&types=LORA`), NOT comma-separated
+    (comma form → HTTP 400 ZodError). Fixed in `civitai.py`.
+  - **HuggingFace fix (verified live):** search needs `full=true` to return
+    file lists + tags; long multi-keyword queries return 0, so the app splits
+    the query into individual terms and merges.
+  - **Recency ranking:** results ranked by popularity + recency (updated
+    within ~90 days).
+- **Model tracking / learning memory (IMPLEMENTED 2026-08-25):**
+  - `backend/model_tracking.py` stores every generation (model, LoRA, workflow,
+    prompt, seed, steps, CFG, sampler, output) + user feedback in
+    `model_tracking.json` next to the exe.
+  - Every generation is auto-recorded after it completes.
+  - Gallery images have 👍/👎 feedback buttons (hover to reveal).
+  - Tracking summary is included in every assistant state snapshot so the AI
+    learns preferences over time.
+  - Endpoints: `GET /api/tracking`, `GET /api/tracking/summary`,
+    `POST /api/tracking/record`, `POST /api/tracking/feedback`,
+    `POST /api/tracking/preferences`.
+- **AI Agent (plan-and-execute, IMPLEMENTED 2026-08-25):**
+  - Assistant can propose a multi-step PLAN in a ```app-plan block; user
+    approves the whole plan; app executes steps in sequence.
+  - **Stateful execution (critical fix):** after `launch_pod` the app WAITS
+    for the pod to boot and models to install before the next step. This fixed
+    the "generated before models installed" bug (6.6 GB model download hadn't
+    finished → "Pod lists 0 checkpoints").
+  - **3-combination model selection:** agent proposes exactly 3 curated
+    "recipes" (checkpoint + LoRA + sampler + steps + CFG) instead of dumping a
+    huge list.
+- **OpenRouter model selector (IMPLEMENTED 2026-08-25):** ⚙ button in the AI
+  panel opens a dropdown of available OpenRouter models; favorites remembered
+  (★) in localStorage; runtime switch without restart. Endpoints
+  `GET /api/assistant/models`, `POST /api/assistant/model`.
+- **Default model REMOVED (user mandate 2026-08-25):** the app no longer
+  autofills RealVisXL. The agent browses and proposes combinations instead.
+- **Workflow adjustment (IMPLEMENTED 2026-08-25):** `edit_workflow` action +
+  `POST /api/workflows/edit` lets the AI adjust a workflow's node settings
+  (sampler, resolution, steps, CFG) based on feedback.
+- **Knowledge file updated** with all new features (agent mode, 3-combo
+  selector, tracking, model selector, workflow editing, default-model removal).
 
 ## 3. Pending work — the next chat implements THIS
 
@@ -54,14 +79,23 @@ User wants assistant-driven creation of workflows and LoRA/checkpoint training.
 Training requires a long-running GPU session (hours, real cost) and tooling
 (kohya-ss etc.) — design needed before committing. Custom workflow builder:
 let users import ComfyUI API-format JSON into `workflows/` via the UI.
-(Noted in plans/plan.md Future work.)
+(Noted in plans/plan.md Future work and plans/pending_modifications.md.)
 
 ### B. Carried-over watch items
 - Free OpenRouter model still occasionally misbehaves; if bad URLs persist
   discuss a paid fallback model with the user (their OpenRouter key).
 - `dist/dashboard.log` is long again; rotate at the next confirmed-good
   milestone.
-- Video generation feature (old item F) remains future work.
+- Video generation feature (old item F) remains future work — user explicitly
+  said NOT to implement it yet.
+
+### C. Future ideas stored in plans/pending_modifications.md
+- Model/asset tracking file with weighting/temperature/exploration setting
+  (how much the AI deviates from known-good models vs. exploring).
+- AI as "master database manager" / learning system (long-term vision).
+- Generation queue / batch generation.
+- Custom workflow import via UI.
+- Persistent assistant panel width.
 
 ## 4. Verified facts to keep (do not re-diagnose)
 
@@ -72,30 +106,27 @@ let users import ComfyUI API-format JSON into `workflows/` via the UI.
   tEXt chunk) — parsed by `backend/image_metadata.py`.
 - Every fresh pod restarts ComfyUI output numbering at _00001_ — hence the
   time-prefixed local filenames.
-- RealVisXL V4.0 HF URL is VERIFIED working; Juggernaut-XL v9 URLs the
-  assistant guessed were both 404 (repo has v1–v8 + `Juggernaut-XL.safetensors`).
 - Workflow templates hardcode ckpt_name; `main.py` now substitutes whatever
   checkpoint the pod actually lists before submitting.
 - **Civitai REST API (verified live 2026-08-25):** base `https://civitai.com/api/v1`,
-  auth header `Authorization: Bearer <CIVITAI_API_KEY>`. `GET /models?query=&types=Checkpoint,LORA&sort=&limit=`
-  → `{items:[...], metadata}`; each item has `id, name, type, nsfw(bool), nsfwLevel(int),
-  creator{username}, tags[], baseModels[], modelVersions[]`; each version has
-  `id, name, baseModel, downloadUrl, files[], trainedWords[], nsfwLevel`; each file has
-  `name, sizeKB, downloadUrl, primary(bool), hashes{}`. `GET /models/{id}` and
-  `GET /model-versions/{vid}` return the same shapes. Download links
-  (`civitai.com/api/download/models/<vid>`) answer HTTP 307 redirecting to
-  Cloudflare R2 — public models redirect even WITHOUT auth. The search endpoint
-  intermittently answers HTTP 503 "Model search is temporarily overloaded" —
-  ALWAYS retry with backoff. Query params `nsfw` / `hidden` / `sfwOnly` are
-  REJECTED with HTTP 400 (ZodError) — filter locally instead; `nsfwLevel` is a
-  BITMASK (1=SFW, 2=Mild, 4=Mature, 8=X, 16=extreme, 32=blocked). Resolver/search
-  live in [`backend/civitai.py`](backend/civitai.py); endpoints
-  `POST /api/civitai/resolve`, `POST /api/civitai/search`.
+  auth header `Authorization: Bearer <CIVITAI_API_KEY>`. `GET /models` returns
+  `{items:[...], metadata}`; item/version/file shapes in AGENTS.md Section 18.
+  Download links answer HTTP 307 redirecting to Cloudflare R2. Search
+  intermittently answers HTTP 503 — ALWAYS retry with backoff. Query params
+  `nsfw`/`hidden`/`sfwOnly` are REJECTED (HTTP 400 ZodError) — filter locally;
+  `nsfwLevel` is a BITMASK. **`types` must be REPEATED params, not comma-joined.**
+- **HuggingFace search (verified live 2026-08-25):** needs `full=true` to
+  return siblings (file list) + tags; long multi-keyword queries return 0, so
+  split into individual terms.
 - **LoRA wiring (2026-08-25):** workflow templates contain NO LoraLoader node.
   At generate time the backend inserts a LoraLoader chain for every queued LoRA
   that actually exists on the pod (`ComfyClient.insert_lora_chain`), strength
   from the UI "LoRA strength" box (default 0.8). Queued models are stored on
   `PodState.queued_models`.
+- **Civitai download reliability (fixed 2026-08-25):** Civitai download URLs
+  answer HTTP 307 to Cloudflare R2. The backend pre-resolves the final R2 URL
+  before embedding it in the pod bootstrap script, and keeps the Civitai auth
+  header even after the URL changes to an R2 address.
 
 ## 5. Transfer sentence (for the user)
 
