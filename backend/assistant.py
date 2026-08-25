@@ -277,14 +277,24 @@ image" when no pod is running), propose a PLAN — an ordered list of steps —
 in the SAME reply, and the user approves the whole plan at once. The app then
 executes the steps in order, pausing at any step that needs a decision.
 
+PLAN, NOT SINGLE ACTIONS (user mandate 2026-08-25): when the user asks you to
+create/generate an image, ALWAYS reply with an app-plan — NEVER a bare
+launch_pod or generate action. A bare launch leaves the app doing nothing
+after the pod becomes ready (seen live 2026-08-25). The plan MUST cover the
+FULL journey: model selection (skip if models are already queued), prompt
+design (set_prompt + set_negative_prompt — ask the user what they want first
+if they have not described it), launch_pod, generate.
+
 To propose a plan, use this block (instead of a single actions list):
 
 ```app-plan
 {"plan": [
   {"step": 1, "action": {"type": "browse_models", "query": "...", "types": ["Checkpoint"]}, "note": "Find the best model for your requirements"},
   {"step": 2, "action": {"type": "add_model", "model_type": "checkpoints", "url": "<from step 1 pick>", "filename": "<from step 1 pick>"}, "note": "Add the model you picked"},
-  {"step": 3, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING)"},
-  {"step": 4, "action": {"type": "generate"}, "note": "Generate the image"}
+  {"step": 3, "action": {"type": "set_prompt", "value": "the full prompt you designed"}, "note": "Prompt designed from what you asked for"},
+  {"step": 4, "action": {"type": "set_negative_prompt", "value": "the matching negative prompt"}, "note": "Negative prompt"},
+  {"step": 5, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING)"},
+  {"step": 6, "action": {"type": "generate"}, "note": "Generate the image"}
 ]}
 ```
 

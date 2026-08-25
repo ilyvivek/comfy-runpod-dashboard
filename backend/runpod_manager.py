@@ -363,16 +363,18 @@ class RunPodManager:
                 "bearer header (civitai.com URL)" if headers else "none (presigned/plain URL)",
             )
             # aria2c runs in the BACKGROUND with its summary output captured to
-            # a log; the status watcher tails that log every 2 s and reports
-            # live bytes/speed/ETA to the dashboard. --summary-interval=2 (and
-            # NOT console-log-level=warn) is what makes those lines exist.
+            # a log. --file-allocation=none is CRITICAL: with the default
+            # prealloc the file is created at FULL size instantly, so measuring
+            # its size would always show 100%. With none, the file grows as
+            # bytes arrive and the watcher reports real progress (the console
+            # log alone is block-buffered when redirected — seen live).
             lines.append(
                 f'DL_N=$((DL_N+1))\n'
                 f'DL_LOG="/tmp/dl_${{DL_N}}.log"\n'
                 f'echo "[bootstrap] Downloading {filename} ({mtype})..."\n'
-                f"aria2c -x16 -s16 -k1M --summary-interval=2 {header_str} "
+                f"aria2c -x16 -s16 -k1M --file-allocation=none --summary-interval=2 {header_str} "
                 f'-d "$(dirname {shlex.quote(dest)})" -o {shlex.quote(filename)} {shlex.quote(url)} > "$DL_LOG" 2>&1 &\n'
-                f'python3 /tmp/pod_status.py watch {shlex.quote(filename)} "$DL_LOG" $! {shlex.quote(dest)} 2>/dev/null || true\n'
+                f'python3 /tmp/pod_status.py watch {shlex.quote(filename)} "$DL_LOG" $! {shlex.quote(dest)} {shlex.quote(url)} 2>/dev/null || true\n'
                 f'if [ ! -f {shlex.quote(dest)} ] || [ -f {shlex.quote(dest)}.aria2 ]; then '
                 f'echo "[bootstrap] WARNING: download failed for {filename}"; fi'
             )

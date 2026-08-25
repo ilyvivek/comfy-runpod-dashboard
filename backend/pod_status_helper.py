@@ -81,12 +81,17 @@ def cmd_file(name, status, *vals):
     _write(d)
 
 
-# aria2c prints periodic summary lines like:
-#   [#8f1a2b 51MiB/6600MiB(0.8%)CN:16 DL:45MiB ETA:2m25s]
+# aria2c summary lines look like "[#8f1a2b 51MiB/6600MiB(0.8%)CN:16 DL:45MiB
+# ETA:2m25s]" but are BLOCK-BUFFERED when stdout is redirected to a file, so
+# they may only appear at exit (seen live 2026-08-25). PRIMARY progress source
+# is therefore the DESTINATION FILE SIZE itself (aria2c runs with
+# --file-allocation=none so the file grows as bytes arrive); the log is only a
+# bonus source for total size / speed / ETA.
 _UNITS = {"KiB": 1.0 / 1024, "MiB": 1.0, "GiB": 1024.0, "TiB": 1048576.0}
-_LINE = re.compile(
-    r"\[#\w+ ([\d.]+)([KMGT]iB)/([\d.]+)([KMGT]iB)\([\d.]+%\)CN:\d+ DL:([\d.]+)([KMGT]iB)(?:\s+ETA:([^\]]+)\])?"
-)
+_RE_DONE = re.compile(r"\[#\w+ ([\d.]+)([KMGT]iB)/")
+_RE_TOTAL = re.compile(r"/([\d.]+)([KMGT]iB)\(")
+_RE_SPEED = re.compile(r"DL:([\d.]+)([KMGT]iB)")
+_RE_ETA = re.compile(r"ETA:([^\]]+)\]")
 
 
 def _eta_secs(text):
@@ -98,8 +103,35 @@ def _eta_secs(text):
     return secs or None
 
 
-def cmd_watch(name, logpath, pid, dest):
-    cmd_file(name, "active")
+def _content_length_mb(url):
+    """Total file size in MB from a HEAD request (presigned R2 / HF both allow it)."""
+    if not url:
+        return None
+    try:
+        import urllib.request
+
+        req = urllib.request.Request(url, method="HEAD")
+        with urllib.request.urlopen(req, timeout=20) as r:
+            cl = r.headers.get("Content-Length")
+            if cl:
+                return float(cl) / (1024 * 1024)
+    except Exception:
+        pass
+    return None
+
+
+def _dest_size_mb(dest):
+    try:
+        return os.path.getsize(dest) / (1024 * 1024)
+    except OSError:
+        return 0.0
+
+
+def cmd_watch(name, logpath, pid, dest, url=""):
+    total_mb = _content_length_mb(url)
+    cmd_file(name, "active", 0, round(total_mb or 0, 1), 0, 0)
+    last_size = 0.0
+    last_t = time.time()
     while True:
         try:
             os.kill(int(pid), 0)
@@ -108,26 +140,48 @@ def cmd_watch(name, logpath, pid, dest):
             alive = False
         if not alive:
             break
-        done = total = speed = None
-        eta = None
+        # PRIMARY: real bytes on disk (grows because --file-allocation=none).
+        done = _dest_size_mb(dest)
+        # BONUS: parse whatever summary lines have been flushed so far.
+        total_parsed = speed_parsed = None
+        eta_text = None
         try:
             with open(logpath, errors="ignore") as f:
                 for line in f:
-                    m = _LINE.search(line)
+                    m = _RE_TOTAL.search(line)
+                    if m and total_parsed is None:
+                        total_parsed = float(m.group(1)) * _UNITS[m.group(2)]
+                    m = _RE_SPEED.search(line)
                     if m:
-                        done = float(m.group(1)) * _UNITS[m.group(2)]
-                        total = float(m.group(3)) * _UNITS[m.group(4)]
-                        speed = float(m.group(5)) * _UNITS[m.group(6)]
-                        eta = _eta_secs(m.group(7))
+                        speed_parsed = float(m.group(1)) * _UNITS[m.group(2)]
+                    m = _RE_ETA.search(line)
+                    if m:
+                        eta_text = m.group(1)
         except OSError:
             pass
-        cmd_file(name, "active", done or 0, total or 0, speed or 0, eta or 0)
+        if total_mb is None and total_parsed:
+            total_mb = total_parsed
+        # Speed measured OURSELVES from file growth (reliable even when the
+        # log is fully buffered).
+        now = time.time()
+        dt = now - last_t
+        if dt >= 1.0:
+            speed = max(0.0, (done - last_size) / dt)
+            last_size, last_t = done, now
+        else:
+            speed = speed_parsed or 0.0
+        eta = None
+        if total_mb and speed > 0.01:
+            eta = max(0, (total_mb - done) / speed)
+        elif eta_text:
+            eta = _eta_secs(eta_text)
+        cmd_file(name, "active", round(done, 1), round(total_mb or 0, 1), round(speed, 1), round(eta or 0))
         time.sleep(2)
     # Process ended: success = destination present AND no .aria2 control file.
     if os.path.exists(dest + ".aria2") or not os.path.exists(dest):
-        cmd_file(name, "failed", 0, 0, 0, 0)
+        cmd_file(name, "failed", 0, round(total_mb or 0, 1), 0, 0)
     else:
-        size_mb = round(os.path.getsize(dest) / (1024 * 1024), 1)
+        size_mb = round(_dest_size_mb(dest), 1)
         cmd_file(name, "done", size_mb, size_mb, 0, 0)
 
 
@@ -163,4 +217,4 @@ if __name__ == "__main__":
     elif cmd == "file":
         cmd_file(sys.argv[2], sys.argv[3], *sys.argv[4:])
     elif cmd == "watch":
-        cmd_watch(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5])
+        cmd_watch(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6] if len(sys.argv) > 6 else "")

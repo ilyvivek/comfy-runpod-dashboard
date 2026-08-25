@@ -454,8 +454,11 @@ available for diagnostics at `GET /api/debug/state`.
 ### Live pod setup progress (added 2026-08-25)
 
 The pod's bootstrap starts a tiny status server on port 8189 BEFORE anything
-else and reports every setup stage plus per-file download progress (bytes,
-total, speed, ETA — all from aria2c's own summary output). The dashboard polls
+else and reports every setup stage plus per-file download progress. Progress
+is measured from the DESTINATION FILE SIZE (aria2c runs with
+--file-allocation=none so the file grows as bytes arrive); aria2c's console
+summary is only a bonus because it is block-buffered when redirected. Total
+size comes from a HEAD request. The dashboard polls
 it through `https://{pod_id}-8189.proxy.runpod.net/progress.json` during the
 readiness wait and streams `boot_progress` websocket events to the UI, which
 fills the main progress bar (percent, MB done/total, speed, ETA, file name).
@@ -479,7 +482,10 @@ is still a civitai.com address.
 The agent must never run generate without a designed prompt: if the prompt box
 is empty or off-topic, it asks the user what they want, designs a full prompt
 + negative prompt itself, and puts set_prompt / set_negative_prompt steps
-BEFORE the generate step in every plan.
+BEFORE the generate step in every plan. Image requests MUST be answered with
+an app-plan covering the full journey (models → prompts → launch_pod →
+generate) — never a bare launch_pod action, which leaves the app idle after
+the pod is ready.
 
 ### Calibration memory (added 2026-08-25)
 
