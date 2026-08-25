@@ -83,6 +83,87 @@ def _terminate_pod_on_exit() -> None:
         logger.warning("[DesktopApp] Exit failsafe could not reach the server (%s) — if a pod was running, verify at runpod.io/console.", exc)
 
 
+class ClipboardApi:
+    """Bridge exposed to the page as `window.pywebview.api.clipboard`.
+
+    WebView2 (the engine pywebview uses on Windows) blocks the browser's
+    `navigator.clipboard` API for embedded pages, so Ctrl+C/V and the copy
+    button silently do nothing. This class talks to the Windows clipboard
+    directly via ctypes (no extra dependencies) so copy/paste always works.
+    """
+
+    def copy(self, text: str) -> bool:
+        """Put `text` on the Windows clipboard. Returns True on success."""
+        if not isinstance(text, str):
+            text = str(text)
+        try:
+            import ctypes
+
+            # Open the clipboard exclusively.
+            if not ctypes.windll.user32.OpenClipboard(0):
+                logger.warning("[Clipboard] OpenClipboard failed — copy aborted.")
+                return False
+            try:
+                ctypes.windll.user32.EmptyClipboard()
+                # Allocate a global memory block and copy the UTF-16 text into it.
+                data = text.encode("utf-16-le") + b"\x00\x00"
+                h = ctypes.windll.kernel32.GlobalAlloc(0x0042, len(data))  # GMEM_MOVEABLE | GMEM_ZEROINIT
+                if not h:
+                    logger.warning("[Clipboard] GlobalAlloc failed — copy aborted.")
+                    return False
+                try:
+                    ptr = ctypes.windll.kernel32.GlobalLock(h)
+                    if not ptr:
+                        return False
+                    try:
+                        ctypes.memmove(ptr, data, len(data))
+                    finally:
+                        ctypes.windll.kernel32.GlobalUnlock(h)
+                    ctypes.windll.user32.SetClipboardData(13, h)  # CF_UNICODETEXT
+                finally:
+                    ctypes.windll.kernel32.GlobalFree(h)
+            finally:
+                ctypes.windll.user32.CloseClipboard()
+            logger.info("[Clipboard] Copied %d character(s) to the Windows clipboard.", len(text))
+            return True
+        except Exception as exc:
+            logger.warning("[Clipboard] Copy failed: %s", exc)
+            return False
+
+    def paste(self) -> str:
+        """Read text from the Windows clipboard. Returns "" if none/not text."""
+        try:
+            import ctypes
+
+            if not ctypes.windll.user32.OpenClipboard(0):
+                return ""
+            try:
+                h = ctypes.windll.user32.GetClipboardData(13)  # CF_UNICODETEXT
+                if not h:
+                    return ""
+                ptr = ctypes.windll.kernel32.GlobalLock(h)
+                if not ptr:
+                    return ""
+                try:
+                    # Read until the UTF-16 null terminator.
+                    chars: list[str] = []
+                    i = 0
+                    while True:
+                        c = ctypes.c_wchar.from_address(ptr + i * 2).value
+                        if c == "\x00":
+                            break
+                        chars.append(c)
+                        i += 1
+                    return "".join(chars)
+                finally:
+                    ctypes.windll.kernel32.GlobalUnlock(h)
+            finally:
+                ctypes.windll.user32.CloseClipboard()
+        except Exception as exc:
+            logger.warning("[Clipboard] Paste failed: %s", exc)
+            return ""
+
+
 def main() -> None:
     logger.info("[DesktopApp] Launching Comfy RunPod Dashboard...")
     server_thread = threading.Thread(target=_start_server, daemon=True)
@@ -101,6 +182,7 @@ def main() -> None:
         height=860,
         min_size=(1000, 640),
         maximized=True,
+        js_api=ClipboardApi(),
     )
     # Blocks until every window is closed.
     webview.start()

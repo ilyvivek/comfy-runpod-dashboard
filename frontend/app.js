@@ -117,6 +117,131 @@ async function api(path, options = {}) {
     return resp.json();
 }
 
+/* ---------------- Clipboard & keyboard shortcuts ----------------
+   WebView2 blocks navigator.clipboard for embedded pages, so copy/paste
+   silently fails. We route through the pywebview bridge (window.pywebview.api)
+   when available, and fall back to the legacy execCommand method otherwise. */
+
+function hasClipboardBridge() {
+    return !!(window.pywebview && window.pywebview.api && window.pywebview.api.clipboard);
+}
+
+async function copyToClipboard(text) {
+    // 1) pywebview native bridge (most reliable in the desktop app).
+    if (hasClipboardBridge()) {
+        try {
+            const ok = await window.pywebview.api.clipboard.copy(text);
+            if (ok) return true;
+            log("[Dashboard] Native clipboard copy returned false — trying fallback.", "warn");
+        } catch (err) {
+            log(`[Dashboard] Native clipboard copy threw: ${err?.message || err} — trying fallback.`, "warn");
+        }
+    }
+    // 2) navigator.clipboard (works in a normal browser / dev).
+    try {
+        await navigator.clipboard.writeText(text);
+        return true;
+    } catch (err) {
+        log(`[Dashboard] navigator.clipboard failed: ${err?.message || err} — trying execCommand.`, "warn");
+    }
+    // 3) Legacy execCommand fallback (last resort).
+    try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        if (ok) return true;
+        log("[Dashboard] execCommand copy returned false.", "warn");
+    } catch (err) {
+        log(`[Dashboard] execCommand copy threw: ${err?.message || err}`, "warn");
+    }
+    return false;
+}
+
+async function pasteFromClipboard() {
+    // 1) pywebview native bridge.
+    if (hasClipboardBridge()) {
+        try {
+            const text = await window.pywebview.api.clipboard.paste();
+            if (typeof text === "string" && text.length > 0) return text;
+        } catch (err) {
+            log(`[Dashboard] Native clipboard paste threw: ${err?.message || err}`, "warn");
+        }
+    }
+    // 2) navigator.clipboard.
+    try {
+        return await navigator.clipboard.readText();
+    } catch (err) {
+        log(`[Dashboard] navigator.clipboard read failed: ${err?.message || err}`, "warn");
+    }
+    return "";
+}
+
+/* Global keyboard handler: route Ctrl+C/V/X/A/Z/Y through the clipboard
+   bridge so copy/paste/cut/undo/redo/select-all work in the desktop app.
+   We only intercept when the focus is on an editable field or the body, and
+   we let the browser handle it first when possible. */
+function installKeyboardShortcuts() {
+    document.addEventListener("keydown", (e) => {
+        const mod = e.ctrlKey || e.metaKey;
+        if (!mod) return;
+        const key = e.key.toLowerCase();
+        const target = e.target;
+        const isEditable = target &&
+            (target.tagName === "TEXTAREA" || target.tagName === "INPUT" ||
+             target.isContentEditable);
+
+        // Copy / cut / paste / select-all / undo / redo.
+        if (key === "c" || key === "x" || key === "v" || key === "a" ||
+            key === "z" || key === "y") {
+            // If we have no native bridge, let the browser do its normal thing.
+            if (!hasClipboardBridge()) return;
+
+            if (key === "c" || key === "x") {
+                // Copy/cut the current selection. If nothing is selected in an
+                // editable field, fall back to the browser default.
+                const sel = window.getSelection();
+                const text = sel ? sel.toString() : "";
+                if (text) {
+                    e.preventDefault();
+                    copyToClipboard(text);
+                    if (key === "x" && isEditable) {
+                        // Cut: remove the selected text from the field.
+                        document.execCommand("cut");
+                    }
+                }
+                // No selection -> let the browser handle it (it may copy the
+                // focused control's value).
+            } else if (key === "v") {
+                // Paste into the focused editable field.
+                if (isEditable) {
+                    e.preventDefault();
+                    pasteFromClipboard().then((text) => {
+                        if (!text) return;
+                        const start = target.selectionStart;
+                        const end = target.selectionEnd;
+                        const val = target.value;
+                        target.value = val.slice(0, start) + text + val.slice(end);
+                        target.selectionStart = target.selectionEnd = start + text.length;
+                        target.dispatchEvent(new Event("input", { bubbles: true }));
+                    });
+                }
+            } else if (key === "a") {
+                // Select all — let the browser do it natively (works fine).
+                return;
+            } else if (key === "z" || key === "y") {
+                // Undo/redo — let the browser do it natively.
+                return;
+            }
+        }
+    });
+}
+
 /* ---------------- Pod status polling ---------------- */
 
 const STATUS_LABELS = {
@@ -587,12 +712,18 @@ async function loadFeedbackCriteria() {
 }
 
 /* Open the feedback modal for a given output image. `liked` is optional and
-   only used by the quick Dislike button. */
-function openFeedbackModal(output, url, liked) {
+   only used by the quick Dislike button. `existing` (optional) is a previously
+   saved feedback object (from the PNG metadata or tracking) used to pre-fill
+   the form when the user re-opens it, so they can see and edit their past
+   ratings (user request 2026-08-25). */
+function openFeedbackModal(output, url, liked, existing) {
     const overlay = $("feedback-overlay");
     const img = $("feedback-image");
     img.src = url || "";
     img.alt = output;
+    const prev = (existing && typeof existing === "object") ? existing : null;
+    const prevRatings = (prev && prev.ratings && typeof prev.ratings === "object") ? prev.ratings : {};
+    const prevLiked = prev && prev.liked !== undefined ? prev.liked : liked;
     // If the image fails to load (broken link), never let that block the UI —
     // the user must always be able to close the form.
     img.onerror = () => {
@@ -616,12 +747,12 @@ function openFeedbackModal(output, url, liked) {
         img.style.height = `${Math.round(h)}px`;
         console.log(`[Dashboard] Feedback image sized: ${img.naturalWidth}x${img.naturalHeight} -> ${Math.round(w)}x${Math.round(h)} (ratio ${ratio.toFixed(3)}).`);
     };
-    $("feedback-note").value = "";
+    $("feedback-note").value = (prev && prev.note) ? String(prev.note) : "";
     // Remember which image we're rating.
     overlay.dataset.output = output;
-    overlay.dataset.liked = liked === undefined ? "" : String(liked);
+    overlay.dataset.liked = prevLiked === undefined ? "" : String(prevLiked);
 
-    // Render one slider per criterion.
+    // Render one slider per criterion, pre-filled with any existing rating.
     const sliders = $("feedback-sliders");
     sliders.replaceChildren();
     for (const c of feedbackCriteria) {
@@ -634,7 +765,9 @@ function openFeedbackModal(output, url, liked) {
         label.textContent = c.label;
         const value = document.createElement("span");
         value.className = "feedback-slider-value";
-        value.textContent = "5";
+        const prevVal = prevRatings[c.key];
+        const startVal = (prevVal !== undefined && prevVal !== null) ? Number(prevVal) : 5;
+        value.textContent = String(startVal);
         head.appendChild(label);
         head.appendChild(value);
         const desc = document.createElement("div");
@@ -642,7 +775,7 @@ function openFeedbackModal(output, url, liked) {
         desc.textContent = c.description || "";
         const input = document.createElement("input");
         input.type = "range";
-        input.min = 1; input.max = 10; input.step = 1; input.value = 5;
+        input.min = 1; input.max = 10; input.step = 1; input.value = startVal;
         input.dataset.key = c.key;
         input.addEventListener("input", () => { value.textContent = input.value; });
         row.appendChild(head);
@@ -691,6 +824,21 @@ function outputUrlFromPath(path) {
     return "/outputs/" + m[1].replace(/\\/g, "/");
 }
 
+/* Resolve a bare output filename (e.g. "140500_....png") to its full dated
+   URL by querying the gallery, and return any embedded feedback too. The AI
+   only knows the filename, but the file lives in /outputs/YYYY-MM-DD/. */
+async function resolveOutputUrl(name) {
+    const base = String(name).replace(/\\/g, "/").split("/").pop();
+    try {
+        const items = await api("/api/outputs");
+        const hit = items.find((it) => it.name === base);
+        if (hit) return { url: `${hit.url}?v=${hit.mtime || 0}`, feedback: hit.feedback };
+    } catch (err) {
+        log(`[Dashboard] Could not resolve output URL for ${name}: ${err?.message || err}`, "warn");
+    }
+    return { url: "", feedback: undefined };
+}
+
 async function refreshGallery() {
     try {
         const items = await api("/api/outputs");
@@ -725,7 +873,9 @@ async function refreshGallery() {
             rate.className = "btn btn-ghost btn-small";
             rate.textContent = "★ Rate";
             rate.title = "Rate this image (teaches the AI your preferences)";
-            rate.addEventListener("click", () => openFeedbackModal(item.name, bustUrl));
+            // Pass any existing feedback (from the PNG metadata) so the form
+            // pre-fills the user's past ratings on re-open.
+            rate.addEventListener("click", () => openFeedbackModal(item.name, bustUrl, undefined, item.feedback));
             fb.appendChild(rate);
             wrap.appendChild(fb);
             gallery.appendChild(wrap);
@@ -740,6 +890,7 @@ async function refreshGallery() {
 
 async function init() {
     log("Dashboard starting — loading GPU catalog, workflows, and gallery...");
+    installKeyboardShortcuts();
     await loadFeedbackCriteria();
 
     try {
@@ -893,13 +1044,13 @@ async function init() {
     // ---- Copy transcript button ----
     $("assistant-copy").addEventListener("click", async () => {
         const transcript = `Comfy RunPod Dashboard — AI assistant transcript (${new Date().toLocaleString()})\n\n${transcriptLines.join("\n\n")}\n`;
-        try {
-            await navigator.clipboard.writeText(transcript);
+        const ok = await copyToClipboard(transcript);
+        if (ok) {
             toast("Chat transcript copied to the clipboard.", "success");
             log(`Transcript copied (${transcript.length} characters, ${assistantHistory.length} entries).`);
-        } catch (err) {
-            toast(`Copy failed: ${err.message}`, "error");
-            log(`Transcript copy FAILED: ${err.message}`, "err");
+        } else {
+            toast("Copy failed — the clipboard is unavailable.", "error");
+            log("Transcript copy FAILED: all clipboard methods were unavailable.", "err");
         }
     });
 
@@ -1484,8 +1635,13 @@ async function init() {
                 // Open the structured rating form for the given output image.
                 const output = action.output || "";
                 if (!output) throw new Error("collect_feedback needs an output filename.");
-                const url = outputUrlFromPath(output) || `/outputs/${output}`;
-                openFeedbackModal(output, url);
+                // Resolve the correct dated URL: the AI only knows the filename
+                // (e.g. 140500_....png) but the file lives in a dated subfolder
+                // (/outputs/2026-08-25/...). Query the gallery to find it, and
+                // also pull any existing feedback to pre-fill the form.
+                const resolved = await resolveOutputUrl(output);
+                const url = resolved.url || outputUrlFromPath(output) || `/outputs/${output}`;
+                openFeedbackModal(output, url, undefined, resolved.feedback);
                 return "Feedback form opened — please rate the image.";
             }
             case "update_preferences": {
@@ -1845,6 +2001,32 @@ async function init() {
         }
     };
 
+    /* Poll the backend's in-flight chat status while the assistant is
+       "Thinking..." so the user sees real progress (e.g. "attempt 2/3")
+       instead of a silent wait, and any error surfaces immediately. */
+    function startStatusPoll(thinkingEl) {
+        let stopped = false;
+        const timer = setInterval(async () => {
+            if (stopped) return;
+            try {
+                const st = await api("/api/assistant/status");
+                if (!st || !st.active) { stop(); return; }
+                const msg = st.message || "Thinking...";
+                if (st.attempt > 0) {
+                    thinkingEl.textContent = `${msg} (${st.attempt}/${st.total_attempts})`;
+                } else {
+                    thinkingEl.textContent = msg;
+                }
+                box.scrollTop = box.scrollHeight;
+            } catch (err) {
+                // Status endpoint unavailable — just keep the base label.
+                log(`[Dashboard] Assistant status poll failed: ${err?.message || err}`, "warn");
+            }
+        }, 1500);
+        function stop() { stopped = true; clearInterval(timer); }
+        return stop;
+    }
+
     async function sendAssistantMessage() {
         const input = $("assistant-input");
         const text = input.value.trim();
@@ -1869,6 +2051,7 @@ async function init() {
         thinking.textContent = "Thinking...";
         box.appendChild(thinking);
         box.scrollTop = box.scrollHeight;
+        const stopStatusPoll = startStatusPoll(thinking);
 
         console.log(`[Dashboard] Assistant asked: ${text}`);
         try {
@@ -1897,6 +2080,7 @@ async function init() {
                 body: JSON.stringify({ message: text, history: safeHistory, ui_state: uiState }),
             });
             const replyText = typeof res.reply === "string" ? res.reply : JSON.stringify(res.reply);
+            stopStatusPoll();
             // Some models put everything in the actions block and write no text.
             thinking.innerHTML = renderMarkdown(replyText || "(proposed an action below)");
             assistantHistory.push({ role: "user", content: text });
@@ -1944,6 +2128,7 @@ async function init() {
                 }
             }
         } catch (err) {
+            stopStatusPoll();
             const msg = err?.message || String(err);
             thinking.className = "msg msg-err";
             thinking.textContent = `Assistant error: ${msg}`;

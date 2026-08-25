@@ -468,6 +468,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     "sampler": params.get("sampler_name") or "",
                     "scheduler": params.get("scheduler") or "",
                     "loras": queued_loras,
+                    "gpu": runpod_manager.state.gpu_label or "",
                     "output": str(saved[0]) if saved else "",
                 })
             except Exception as exc:
@@ -504,6 +505,18 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     return result
+
+
+@app.get("/api/assistant/status")
+async def assistant_status() -> dict[str, Any]:
+    """Live status of the in-flight assistant chat (for the "Thinking..." UI).
+
+    Lets the frontend show real progress (e.g. "attempt 2/3") instead of a
+    silent wait, and surface errors immediately when the AI service fails.
+    """
+    from backend.assistant import get_chat_status
+
+    return get_chat_status()
 
 
 @app.get("/api/assistant/models")
@@ -971,7 +984,7 @@ async def list_outputs() -> list[dict[str, Any]]:
             continue
         for f in sorted(day_dir.iterdir(), reverse=True):
             if f.suffix.lower() in extensions:
-                results.append({
+                entry = {
                     "name": f.name,
                     "date": day_dir.name,
                     "url": f"/outputs/{day_dir.name}/{f.name}",
@@ -979,7 +992,18 @@ async def list_outputs() -> list[dict[str, Any]]:
                     # mtime powers gallery cache-busting so a re-used URL can
                     # never show stale picture bytes after an overwrite.
                     "mtime": int(f.stat().st_mtime),
-                })
+                }
+                # Include any feedback embedded in the PNG so the gallery can
+                # show "already rated" and pre-fill the form on re-open.
+                if f.suffix.lower() == ".png":
+                    try:
+                        from backend.image_metadata import read_feedback_metadata
+                        fb = read_feedback_metadata(f)
+                        if fb:
+                            entry["feedback"] = fb
+                    except Exception:
+                        pass
+                results.append(entry)
     logger.info("[Server] Dashboard requested outputs: %d file(s) found across all date folders.", len(results))
     return results
 

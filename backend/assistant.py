@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import time
 import json
 import logging
 import re
@@ -38,6 +39,29 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 # Kept in a module-level mutable so the chat() function always uses the
 # currently-selected model without a restart.
 _active_model: str = OPENROUTER_MODEL
+
+# In-flight chat status — lets the frontend show LIVE progress while the AI
+# is "Thinking..." instead of a silent wait. Updated by chat() as it runs.
+# Keys: active (bool), stage (str), attempt (int), total_attempts (int),
+# started_at (float), message (str), error (str|None).
+_chat_status: dict[str, Any] = {
+    "active": False,
+    "stage": "idle",
+    "attempt": 0,
+    "total_attempts": 3,
+    "started_at": 0.0,
+    "message": "",
+    "error": None,
+}
+
+
+def get_chat_status() -> dict[str, Any]:
+    """Return a copy of the current in-flight chat status (for the frontend)."""
+    return dict(_chat_status)
+
+
+def _set_chat_status(**updates: Any) -> None:
+    _chat_status.update(updates)
 
 
 def get_active_model() -> str:
@@ -828,6 +852,25 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
                     f"workflow={g.get('workflow') or '?'} steps={g.get('steps')} cfg={g.get('cfg')} "
                     f"sampler={g.get('sampler') or '?'} — {fb_txt}{ratings_txt}"
                 )
+        # Correlation summary — joins each rated generation's recipe (model,
+        # GPU, workflow, LoRA, settings) with its feedback outcome so the AI
+        # can see WHICH components produce good vs. bad images (user mandate
+        # 2026-08-25). Use this to bias future model/GPU/workflow choices.
+        correlations = tracking.get("correlations") or []
+        if correlations:
+            lines.append("- Recipe → feedback correlations (rated generations; use to find what works and what doesn't):")
+            for c in correlations:
+                loras_txt = ", ".join(c.get("loras") or []) or "none"
+                ratings_txt = ""
+                if c.get("ratings"):
+                    ratings_txt = " | ratings: " + ", ".join(f"{k}={v}" for k, v in c["ratings"].items())
+                lines.append(
+                    f"    {c.get('output') or '?'}: model={c.get('model') or '?'} "
+                    f"gpu={c.get('gpu') or '?'} workflow={c.get('workflow') or '?'} "
+                    f"loras=[{loras_txt}] steps={c.get('steps')} cfg={c.get('cfg')} "
+                    f"sampler={c.get('sampler') or '?'} — "
+                    f"{'LIKED' if c.get('liked') else 'DISLIKED'}{ratings_txt}"
+                )
 
     recent = snap["recent_logs"]
     if recent:
@@ -978,50 +1021,77 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
     # plain-English message.
     last_error = "unknown error"
     retried_invalid_json = False  # one polite "your JSON was broken" retry per chat turn
-    async with httpx.AsyncClient(timeout=90.0) as client:
-        for attempt in range(1, 4):
-            resp = await client.post(
-                OPENROUTER_URL,
-                json=payload,
-                headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
-            )
-            if resp.status_code != 200:
-                logger.error("[Assistant] OpenRouter returned HTTP %d (expected 200). Body: %s", resp.status_code, resp.text[:800])
-                raise RuntimeError(f"OpenRouter error {resp.status_code}: {resp.text[:300]}")
-            data = resp.json()
-            if "error" in data:
-                err = data.get("error") or {}
-                last_error = err.get("message", str(err)) if isinstance(err, dict) else str(err)
-                logger.warning("[Assistant] OpenRouter attempt %d/3 reports an error: %s", attempt, last_error)
-                if attempt < 3:
-                    await asyncio.sleep(2 * attempt)
-                continue
-            try:
-                reply = data["choices"][0]["message"]["content"]
-            except (KeyError, IndexError):
-                logger.error("[Assistant] Unexpected OpenRouter response shape: %s", str(data)[:500])
-                raise RuntimeError("OpenRouter returned an unexpected response.")
-            clean_reply, actions, invalid_block, json_error, plan = _extract_actions(reply)
-            logger.info("[Assistant] Reply received (%d characters, %d proposed action(s), %d plan step(s)) on attempt %d.", len(clean_reply), len(actions), len(plan), attempt)
-            if invalid_block and not retried_invalid_json:
-                # One polite retry: tell the model its JSON was broken and ask
-                # it to resend the SAME proposals as valid JSON.
-                retried_invalid_json = True
-                logger.warning("[Assistant] Asking the model to resend its actions block (previous one was invalid JSON: %s).", json_error)
-                messages.append({"role": "assistant", "content": reply})
-                messages.append({"role": "user", "content": (
-                    "Your previous reply ended with an app-actions block that was NOT valid "
-                    f"JSON (the parser said: {json_error}), so it was dropped. Send your reply again: "
-                    "keep the same explanation and the same proposals, and make sure the "
-                    "app-actions fenced block contains exactly ONE complete JSON object like "
-                    '{"actions": [ ... ]} with no text and no extra braces after the final closing brace.'
-                )})
-                continue
-            if invalid_block:
-                logger.error("[Assistant] Actions block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
-            return {"reply": clean_reply, "actions": actions, "plan": plan}
+    _set_chat_status(active=True, stage="sending", attempt=0, total_attempts=3,
+                     started_at=time.time(), message="Contacting the AI service...", error=None)
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            for attempt in range(1, 4):
+                _set_chat_status(active=True, stage="waiting", attempt=attempt,
+                                 total_attempts=3, message=f"Waiting for the AI model (attempt {attempt}/3)...", error=None)
+                try:
+                    resp = await client.post(
+                        OPENROUTER_URL,
+                        json=payload,
+                        headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
+                    )
+                except httpx.TimeoutException as exc:
+                    last_error = f"the AI service timed out (attempt {attempt}/3)"
+                    logger.warning("[Assistant] OpenRouter attempt %d/3 timed out: %s", attempt, exc)
+                    if attempt < 3:
+                        await asyncio.sleep(2 * attempt)
+                        continue
+                    raise RuntimeError(
+                        f"The AI model ({_active_model}) is taking too long to respond ({last_error}). "
+                        "Try again in a moment, or pick a different model in the assistant settings."
+                    )
+                except httpx.HTTPError as exc:
+                    last_error = f"network error reaching the AI service (attempt {attempt}/3): {exc}"
+                    logger.warning("[Assistant] OpenRouter attempt %d/3 network error: %s", attempt, exc)
+                    if attempt < 3:
+                        await asyncio.sleep(2 * attempt)
+                        continue
+                    raise RuntimeError(
+                        f"Could not reach the AI service ({last_error}). Check your internet connection and try again."
+                    )
+                if resp.status_code != 200:
+                    logger.error("[Assistant] OpenRouter returned HTTP %d (expected 200). Body: %s", resp.status_code, resp.text[:800])
+                    raise RuntimeError(f"OpenRouter error {resp.status_code}: {resp.text[:300]}")
+                data = resp.json()
+                if "error" in data:
+                    err = data.get("error") or {}
+                    last_error = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+                    logger.warning("[Assistant] OpenRouter attempt %d/3 reports an error: %s", attempt, last_error)
+                    if attempt < 3:
+                        await asyncio.sleep(2 * attempt)
+                    continue
+                try:
+                    reply = data["choices"][0]["message"]["content"]
+                except (KeyError, IndexError):
+                    logger.error("[Assistant] Unexpected OpenRouter response shape: %s", str(data)[:500])
+                    raise RuntimeError("OpenRouter returned an unexpected response.")
+                clean_reply, actions, invalid_block, json_error, plan = _extract_actions(reply)
+                logger.info("[Assistant] Reply received (%d characters, %d proposed action(s), %d plan step(s)) on attempt %d.", len(clean_reply), len(actions), len(plan), attempt)
+                if invalid_block and not retried_invalid_json:
+                    # One polite retry: tell the model its JSON was broken and ask
+                    # it to resend the SAME proposals as valid JSON.
+                    retried_invalid_json = True
+                    logger.warning("[Assistant] Asking the model to resend its actions block (previous one was invalid JSON: %s).", json_error)
+                    messages.append({"role": "assistant", "content": reply})
+                    messages.append({"role": "user", "content": (
+                        "Your previous reply ended with an app-actions block that was NOT valid "
+                        f"JSON (the parser said: {json_error}), so it was dropped. Send your reply again: "
+                        "keep the same explanation and the same proposals, and make sure the "
+                        "app-actions fenced block contains exactly ONE complete JSON object like "
+                        '{"actions": [ ... ]} with no text and no extra braces after the final closing brace.'
+                    )})
+                    continue
+                if invalid_block:
+                    logger.error("[Assistant] Actions block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
+                return {"reply": clean_reply, "actions": actions, "plan": plan}
 
-    raise RuntimeError(
-        f"The AI model ({_active_model}) is overloaded or unavailable right now ({last_error}). "
-        "Try again in a moment, or pick a different model in the assistant settings."
-    )
+        raise RuntimeError(
+            f"The AI model ({_active_model}) is overloaded or unavailable right now ({last_error}). "
+            "Try again in a moment, or pick a different model in the assistant settings."
+        )
+    finally:
+        _set_chat_status(active=False, stage="idle", attempt=0, message="", error=None)

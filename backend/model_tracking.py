@@ -142,10 +142,21 @@ def record_feedback(
                 continue
         if clean:
             feedback["ratings"] = clean
+    # Match by BASENAME so a feedback sent with just the filename (as the
+    # frontend does) attaches to the generation record that stores the full
+    # path. Without this the feedback landed in the standalone array with
+    # empty model/workflow, and average_ratings (computed only from generation
+    # records) never saw it — the AI could not learn from the ratings.
+    def _basename(p: Any) -> str:
+        return str(p).replace("\\", "/").rsplit("/", 1)[-1]
+
+    target = _basename(output)
+    matched_path: str | None = None
     for g in gens:
-        if g.get("output") == output:
+        if _basename(g.get("output")) == target:
             g["feedback"] = feedback
             matched = True
+            matched_path = str(g.get("output") or "")
             break
     if not matched:
         # No matching generation record — store feedback standalone.
@@ -154,6 +165,15 @@ def record_feedback(
             "model": model, "workflow": workflow, "ts": time.time(),
             **({"ratings": feedback.get("ratings")} if feedback.get("ratings") else {}),
         })
+    # Also embed the feedback into the PNG itself so the image, its recipe,
+    # and the user's feedback stay together forever (user mandate 2026-08-25).
+    if matched_path:
+        try:
+            from backend.image_metadata import write_feedback_metadata
+            from pathlib import Path as _Path
+            write_feedback_metadata(_Path(matched_path), feedback)
+        except Exception as exc:
+            logger.warning("[Tracking] Could not write feedback into the PNG metadata for %s: %s", matched_path, exc)
     save_tracking(data)
     logger.info(
         "[Tracking] Feedback recorded for %s: %s (%s) ratings=%s.",
@@ -179,12 +199,18 @@ def get_summary() -> dict[str, Any]:
     feedback = data.get("feedback", [])
     liked = sum(1 for g in gens if (g.get("feedback") or {}).get("liked"))
     disliked = sum(1 for g in gens if (g.get("feedback") or {}).get("liked") is False)
-    # Average rating per criterion across all rated generations — the AI uses
-    # this to know which aspects the user consistently likes or dislikes.
+    # Average rating per criterion across ALL rated images — both generation
+    # records AND standalone feedback entries (older feedback that predates the
+    # basename-match fix lives in the standalone array). The AI uses this to
+    # know which aspects the user consistently likes or dislikes.
     rating_sums: dict[str, float] = {}
     rating_counts: dict[str, int] = {}
     for g in gens:
         fb = g.get("feedback") or {}
+        for k, v in (fb.get("ratings") or {}).items():
+            rating_sums[k] = rating_sums.get(k, 0.0) + float(v)
+            rating_counts[k] = rating_counts.get(k, 0) + 1
+    for fb in feedback:
         for k, v in (fb.get("ratings") or {}).items():
             rating_sums[k] = rating_sums.get(k, 0.0) + float(v)
             rating_counts[k] = rating_counts.get(k, 0) + 1
@@ -210,6 +236,43 @@ def get_summary() -> dict[str, Any]:
             "ratings": fb.get("ratings") or {}, "ts": fb.get("ts", 0),
         })
     notes.sort(key=lambda n: n.get("ts") or 0, reverse=True)
+
+    # ---- Correlation summary (user mandate 2026-08-25) ----
+    # Join each generation's recipe (model, GPU, workflow, LoRA, settings) with
+    # its feedback outcome so the AI can see WHICH components produce good vs.
+    # bad images. Only generations that have been rated contribute.
+    def _basename(p: Any) -> str:
+        return str(p).replace("\\", "/").rsplit("/", 1)[-1]
+
+    # Map basename -> feedback for standalone entries too, so a rated image
+    # whose generation record predates the basename-match fix still correlates.
+    standalone_fb: dict[str, dict[str, Any]] = {}
+    for fb in feedback:
+        standalone_fb[_basename(fb.get("output"))] = fb
+
+    correlations: list[dict[str, Any]] = []
+    for g in gens:
+        fb = g.get("feedback")
+        if fb is None:
+            fb = standalone_fb.get(_basename(g.get("output")))
+        if not fb:
+            continue
+        correlations.append({
+            "output": _basename(g.get("output")),
+            "model": g.get("checkpoint") or "",
+            "gpu": g.get("gpu") or "",
+            "workflow": g.get("workflow") or "",
+            "loras": g.get("loras") or [],
+            "steps": g.get("steps"),
+            "cfg": g.get("cfg"),
+            "sampler": g.get("sampler") or "",
+            "scheduler": g.get("scheduler") or "",
+            "liked": fb.get("liked"),
+            "ratings": fb.get("ratings") or {},
+            "note": fb.get("note") or "",
+        })
+    correlations.sort(key=lambda c: c.get("output") or "", reverse=True)
+
     return {
         "generation_count": len(gens),
         "feedback_count": len(feedback) + liked + disliked,
@@ -217,6 +280,7 @@ def get_summary() -> dict[str, Any]:
         "disliked_count": disliked,
         "preferences": data.get("preferences", {}),
         "average_ratings": avg_ratings,
+        "correlations": correlations,
         "recent_generations": gens[-10:],
         "feedback_notes": notes[:10],
     }

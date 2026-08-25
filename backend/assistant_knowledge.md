@@ -428,6 +428,23 @@ framing, angles. The `collect_feedback` action opens the rating form; the
 user's ratings are stored per-image and averaged in the summary so the AI
 knows what to keep and what to change.
 
+**Recipe → feedback correlations (added 2026-08-25):** the tracking summary
+now includes a `correlations` list that joins each RATED generation's full
+recipe (checkpoint model, GPU, workflow, LoRA(s), steps, CFG, sampler) with
+its feedback outcome (liked/disliked + per-criterion ratings + note). Use this
+to find WHICH components and settings produce good vs. bad images — e.g. a
+model that consistently scores low on facial beauty, or a GPU/workflow combo
+that the user dislikes — and bias future model/GPU/workflow choices toward
+what works. The generation record also stores the GPU (`gpu` field) so the
+correlation can include it.
+
+**Feedback is also embedded in the PNG itself (added 2026-08-25):** when
+feedback is recorded, it is written into the image's PNG metadata (a `feedback`
+tEXt chunk) so the image, its generation recipe, and the user's feedback stay
+together forever — even if the tracking file is lost or the image is copied
+elsewhere. `GET /api/outputs` returns each PNG's embedded `feedback` so the
+gallery can show "already rated" and pre-fill the rating form on re-open.
+
 ### Workflow adjustment (added 2026-08-25)
 
 Workflows are JSON files in `workflows/` describing the ComfyUI node graph
