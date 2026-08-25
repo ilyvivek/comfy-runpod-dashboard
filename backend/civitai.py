@@ -216,6 +216,9 @@ def _describe(model_name: str, model_type: str, version: dict[str, Any],
         "size_mb": round(size_kb / 1024, 1) if isinstance(size_kb, (int, float)) else None,
         "download_url": raw_download_url,
         "trained_words": version.get("trainedWords") or [],
+        # Recency signal for the browse ranking (user request 2026-08-25):
+        # the version's updatedAt lets the app prefer popular AND recent models.
+        "updated_at": version.get("updatedAt") or version.get("createdAt") or "",
     }
 
 
@@ -310,12 +313,22 @@ async def search_models(
     Only types ComfyUI can actually load are searched (Checkpoint/LORA/...).
     NSFW filtering is NOT sent as a query param (the API rejects it — verified
     live); each result simply REPORTS its NSFW level so the user decides.
+
+    VERIFIED LIVE (2026-08-25): the `types` param must be sent as a REPEATED
+    query parameter (`types=Checkpoint&types=LORA`), NOT comma-separated
+    (`types=Checkpoint,LORA`). The comma form is rejected with HTTP 400
+    ZodError. httpx sends repeated params when given a list of (key, value)
+    tuples.
     """
     allowed_types = sorted({t for t in (types or ["Checkpoint", "LORA"]) if t in TYPE_TO_FOLDER})
     if not allowed_types:
         allowed_types = ["Checkpoint", "LORA"]
     limit = max(1, min(limit, 20))
-    params = {"query": query, "types": ",".join(allowed_types), "sort": sort, "limit": limit}
+    # Repeated `types` params (list of tuples) — comma-joined is rejected by
+    # the API with a ZodError (verified live 2026-08-25).
+    params: list[tuple[str, str]] = [("query", query), ("sort", sort), ("limit", str(limit))]
+    for t in allowed_types:
+        params.append(("types", t))
     logger.info("[Civitai] Searching: query='%s', types=%s, sort=%s, limit=%d.", query, allowed_types, sort, limit)
 
     data = await _get_json("/models", params=params)

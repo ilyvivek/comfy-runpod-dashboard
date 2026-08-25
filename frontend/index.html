@@ -143,8 +143,13 @@
             <h2 class="card-title" style="margin:0"><span class="title-accent"></span>AI Assistant</h2>
             <div class="assistant-header-buttons">
                 <button class="btn btn-ghost btn-small" id="assistant-copy" title="Copy the chat transcript to the clipboard">⧉ Copy</button>
+                <button class="btn btn-ghost btn-small" id="assistant-settings" title="Choose the AI model">⚙</button>
                 <button class="btn btn-ghost btn-small" id="assistant-close">✕</button>
             </div>
+        </div>
+        <div class="assistant-model-row" id="assistant-model-row" style="display:none">
+            <label class="assistant-model-label" for="assistant-model-select">AI model</label>
+            <select class="input" id="assistant-model-select"></select>
         </div>
         <div class="assistant-messages" id="assistant-messages">
             <div class="msg msg-ai">Hi! I can see what the app is doing right now. Ask me anything — GPUs, models, prompts, settings, or costs. I can also fill in forms for you, but only with your approval.</div>

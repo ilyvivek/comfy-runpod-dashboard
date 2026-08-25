@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -381,11 +382,75 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
     if not req.message.strip():
         raise HTTPException(status_code=400, detail="Message is empty.")
     try:
-        # assistant_reply returns {"reply": str, "actions": [...]} — pass through as-is.
+        # assistant_reply returns {"reply": str, "actions": [...], "plan": [...]} — pass through as-is.
         result = await assistant_reply(req.message.strip(), req.history, req.ui_state)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     return result
+
+
+@app.get("/api/assistant/models")
+async def assistant_models() -> dict[str, Any]:
+    """List available OpenRouter models (for the assistant model selector).
+
+    Returns the currently-active model plus the list of models OpenRouter
+    exposes. The list is filtered to chat-capable models. No API key is ever
+    returned to the frontend.
+    """
+    import httpx
+    from backend.config import OPENROUTER_API_KEY
+    from backend.assistant import get_active_model
+
+    active = get_active_model()
+    if not OPENROUTER_API_KEY:
+        return {"ok": True, "active": active, "models": [], "note": "OPENROUTER_API_KEY not set."}
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(
+                "https://openrouter.ai/api/v1/models",
+                headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
+            )
+            if resp.status_code != 200:
+                logger.warning("[Server] OpenRouter models list returned HTTP %d", resp.status_code)
+                return {"ok": True, "active": active, "models": [], "note": f"OpenRouter returned HTTP {resp.status_code}."}
+            data = resp.json()
+    except Exception as exc:
+        logger.warning("[Server] OpenRouter models list network error: %s", exc)
+        return {"ok": True, "active": active, "models": [], "note": f"Could not reach OpenRouter: {exc}"}
+
+    models = []
+    for m in data.get("data", []):
+        mid = m.get("id", "")
+        if not mid:
+            continue
+        # Only chat-capable models (skip embeddings etc.)
+        if m.get("architecture", {}).get("input_modality") and "text" not in m.get("architecture", {}).get("input_modality", []):
+            continue
+        models.append({
+            "id": mid,
+            "name": m.get("name") or mid,
+            "pricing": m.get("pricing") or {},
+            "context_length": m.get("context_length"),
+        })
+    logger.info("[Server] OpenRouter model list: %d chat-capable model(s), active=%s.", len(models), active)
+    return {"ok": True, "active": active, "models": models}
+
+
+class AssistantModelSetRequest(BaseModel):
+    model: str
+
+
+@app.post("/api/assistant/model")
+async def assistant_model_set(req: AssistantModelSetRequest) -> dict[str, Any]:
+    """Set the active OpenRouter model for the assistant (runtime, no restart)."""
+    from backend.assistant import set_active_model, get_active_model
+
+    if not req.model.strip():
+        raise HTTPException(status_code=400, detail="Model id is empty.")
+    set_active_model(req.model.strip())
+    logger.info("[Server] Assistant model set to: %s", req.model.strip())
+    return {"ok": True, "active": get_active_model()}
 
 
 class ModelVerifyRequest(BaseModel):
@@ -552,15 +617,42 @@ async def browse_models(req: ModelBrowseRequest) -> dict[str, Any]:
             seen.add(key)
             deduped.append(r)
 
-    # Sort by quality signals: rating, downloads, recency
+    # Sort by quality signals: rating, downloads, recency. Recency is a
+    # bonus so the "most popular AND recent" models surface first (user
+    # request 2026-08-25) — a model that is both popular and recently
+    # updated is the best pick.
+    import time as _time
+
     def quality_score(r):
         score = 0
         if r.get("source") == "civitai":
             score += (r.get("rating") or 0) * 10
             score += min((r.get("download_count") or 0) / 1000, 50)
+            # Recency bonus: models updated within the last 90 days get a boost.
+            updated = r.get("updated_at")
+            if updated:
+                try:
+                    age_days = (_time.time() - _time.mktime(_time.strptime(str(updated)[:10], "%Y-%m-%d"))) / 86400
+                    if age_days < 90:
+                        score += 20
+                    elif age_days < 365:
+                        score += 10
+                except (ValueError, TypeError):
+                    pass
         elif r.get("source") == "huggingface":
             score += min((r.get("downloads") or 0) / 1000, 50)
             score += min((r.get("likes") or 0) / 100, 20)
+            # Recency bonus from lastModified (unix ms)
+            lm = r.get("last_modified")
+            if lm:
+                try:
+                    age_days = (_time.time() - float(lm) / 1000) / 86400
+                    if age_days < 90:
+                        score += 20
+                    elif age_days < 365:
+                        score += 10
+                except (ValueError, TypeError):
+                    pass
         return score
 
     deduped.sort(key=quality_score, reverse=True)
@@ -577,88 +669,106 @@ async def search_huggingface_models(query: str, tags: list[str], limit: int) -> 
     COMPLETE model object (modelId, tags, siblings, downloads, likes) in one
     call — this is what we use so we can find the actual .safetensors/.ckpt
     file to download and filter by SDXL/SD1.5/LoRA tags.
+
+    Long multi-keyword queries (e.g. "photorealistic NSFW SDXL Pony Realism
+    Illustrious NoobAI Juggernaut RealVis AlbedoBase") return 0 results on HF
+    because the search is exact-ish. We split the query into individual terms
+    and run one search per term, merging the results.
     """
     import httpx
 
-    # Build HF API query. `full=true` is REQUIRED — it returns the complete
-    # model object (modelId, tags, siblings, downloads, likes) in one call.
-    params = {
-        "search": query,
-        "limit": limit,
-        "sort": "downloads",
-        "direction": -1,
-        "full": "true",
-    }
-    if tags:
-        params["tags"] = ",".join(tags)
+    # Split a long query into individual search terms. HF's search does not
+    # handle long multi-keyword strings well (returns 0), so we search each
+    # meaningful term separately and merge.
+    terms = [t for t in re.split(r"[\s,]+", query.strip()) if len(t) >= 3] if query.strip() else []
+    if not terms:
+        terms = [""]  # empty search returns popular models
 
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get("https://huggingface.co/api/models", params=params)
-            if resp.status_code != 200:
-                logger.warning("[Server] HF search returned HTTP %d", resp.status_code)
-                return []
-            data = resp.json()
-    except Exception as exc:
-        logger.warning("[Server] HF search network error: %s", exc)
-        return []
+    seen_ids: set[str] = set()
+    results: list[dict[str, Any]] = []
 
-    results = []
-    for model in data:
-        model_id = model.get("modelId", "")
-        # Filter for SDXL/SD1.5 compatible models
-        model_tags = model.get("tags", [])
-        is_sdxl = any(t in model_tags for t in ["stable-diffusion-xl", "sdxl"])
-        is_sd15 = any(t in model_tags for t in ["stable-diffusion", "sd15", "sd-1.5"])
-        is_lora = any(t in model_tags for t in ["lora", "loras"])
+    for term in terms[:4]:  # cap at 4 searches to keep it fast
+        params = {
+            "search": term,
+            "limit": limit,
+            "sort": "downloads",
+            "direction": -1,
+            "full": "true",
+        }
+        if tags:
+            params["tags"] = ",".join(tags)
 
-        if not (is_sdxl or is_sd15 or is_lora):
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.get("https://huggingface.co/api/models", params=params)
+                if resp.status_code != 200:
+                    logger.warning("[Server] HF search '%s' returned HTTP %d", term, resp.status_code)
+                    continue
+                data = resp.json()
+        except Exception as exc:
+            logger.warning("[Server] HF search '%s' network error: %s", term, exc)
             continue
 
-        # Determine ComfyUI folder
-        if is_lora:
-            folder = "loras"
-            model_type = "LORA"
-        elif is_sdxl:
-            folder = "checkpoints"
-            model_type = "Checkpoint"
-        else:
-            folder = "checkpoints"
-            model_type = "Checkpoint"
+        for model in data:
+            model_id = model.get("modelId", "")
+            if not model_id or model_id in seen_ids:
+                continue
+            # Filter for SDXL/SD1.5 compatible models
+            model_tags = model.get("tags", [])
+            is_sdxl = any(t in model_tags for t in ["stable-diffusion-xl", "sdxl"])
+            is_sd15 = any(t in model_tags for t in ["stable-diffusion", "sd15", "sd-1.5"])
+            is_lora = any(t in model_tags for t in ["lora", "loras"])
 
-        # Get the main model file
-        siblings = model.get("siblings", [])
-        main_file = None
-        for s in siblings:
-            name = s.get("rfilename", "")
-            if name.endswith(".safetensors") or name.endswith(".ckpt") or name.endswith(".bin"):
-                main_file = name
-                break
+            if not (is_sdxl or is_sd15 or is_lora):
+                continue
 
-        if not main_file:
-            continue
+            # Determine ComfyUI folder
+            if is_lora:
+                folder = "loras"
+                model_type = "LORA"
+            elif is_sdxl:
+                folder = "checkpoints"
+                model_type = "Checkpoint"
+            else:
+                folder = "checkpoints"
+                model_type = "Checkpoint"
 
-        download_url = f"https://huggingface.co/{model_id}/resolve/main/{main_file}"
+            # Get the main model file
+            siblings = model.get("siblings", [])
+            main_file = None
+            for s in siblings:
+                name = s.get("rfilename", "")
+                if name.endswith(".safetensors") or name.endswith(".ckpt") or name.endswith(".bin"):
+                    main_file = name
+                    break
 
-        results.append({
-            "ok": True,
-            "source": "huggingface",
-            "model_id": model_id,
-            "name": model_id.split("/")[-1],
-            "version_name": "",
-            "civitai_type": model_type,
-            "comfy_folder": folder,
-            "base_model": "SDXL" if is_sdxl else "SD1.5",
-            "nsfw_level": None,
-            "nsfw_label": "Unknown",
-            "filename": main_file,
-            "size_mb": None,
-            "download_url": download_url,
-            "trained_words": [],
-            "downloads": model.get("downloads", 0),
-            "likes": model.get("likes", 0),
-            "tags": model_tags,
-        })
+            if not main_file:
+                continue
+
+            seen_ids.add(model_id)
+            download_url = f"https://huggingface.co/{model_id}/resolve/main/{main_file}"
+
+            results.append({
+                "ok": True,
+                "source": "huggingface",
+                "model_id": model_id,
+                "name": model_id.split("/")[-1],
+                "version_name": "",
+                "civitai_type": model_type,
+                "comfy_folder": folder,
+                "base_model": "SDXL" if is_sdxl else "SD1.5",
+                "nsfw_level": None,
+                "nsfw_label": "Unknown",
+                "filename": main_file,
+                "size_mb": None,
+                "download_url": download_url,
+                "trained_words": [],
+                "downloads": model.get("downloads", 0),
+                "likes": model.get("likes", 0),
+                "tags": model_tags,
+                # Recency signal (unix ms) for the browse ranking.
+                "last_modified": model.get("lastModified"),
+            })
 
     return results
 

@@ -33,6 +33,25 @@ logger = logging.getLogger("Assistant")
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
+# The active OpenRouter model. Starts from the .env value but can be changed
+# at runtime via the dashboard's model selector (user request 2026-08-25).
+# Kept in a module-level mutable so the chat() function always uses the
+# currently-selected model without a restart.
+_active_model: str = OPENROUTER_MODEL
+
+
+def get_active_model() -> str:
+    """Return the currently-selected OpenRouter model id."""
+    return _active_model
+
+
+def set_active_model(model_id: str) -> None:
+    """Set the active OpenRouter model id (used by the dashboard selector)."""
+    global _active_model
+    if model_id and isinstance(model_id, str):
+        _active_model = model_id.strip()
+        logger.info("[Assistant] Active OpenRouter model set to: %s", _active_model)
+
 KNOWLEDGE_FILENAME = "assistant_knowledge.md"
 
 ACTION_INSTRUCTIONS = """
@@ -92,18 +111,55 @@ shows you the closest real lines so you can correct yourself.
   file content — the file is a .md file and renders fine. Only the triple
   backticks are forbidden.
 - NEVER invent or construct download URLs. For Civitai models you now have a
-  BETTER tool: propose {"type": "search_civitai", ...} and the app searches
-  Civitai's real API, showing the user verified result cards. When the user
-  pastes a Civitai link, propose add_model with THAT EXACT link unchanged —
-  the app resolves it against Civitai's API server-side (real filename, type,
-  base model all come from Civitai). For HuggingFace, use ONLY URLs from the
-  knowledge file's "Verified download URLs" table or links the user pasted.
-  The app verifies every proposed URL before Approve unlocks — if your URL
-  fails verification, offer a different one or ask for the real link. A wrong
-  URL wastes the user's money on a failed pod (this happened live on
-  2026-08-24 — do not repeat it).
+  BETTER tool: propose {"type": "browse_models", ...} or {"type": "search_civitai", ...}
+  and the app searches the real APIs, showing the user verified result cards.
+  When the user pastes a Civitai link, propose add_model with THAT EXACT link
+  unchanged — the app resolves it against Civitai's API server-side (real
+  filename, type, base model all come from Civitai). For HuggingFace, use ONLY
+  URLs returned by browse_models or links the user pasted. The app verifies
+  every proposed URL before Approve unlocks — if your URL fails verification,
+  offer a different one or ask for the real link. A wrong URL wastes the
+  user's money on a failed pod (this happened live on 2026-08-24 — do not
+  repeat it).
+- MODEL SELECTION (user mandate 2026-08-25): NEVER recommend a specific model
+  name or family from memory. ALWAYS propose {"type": "browse_models", ...} to
+  search the live Civitai + HuggingFace APIs for the most popular AND recent
+  models meeting the user's qualitative requirements. The app ranks by
+  popularity + recency. Only after the user picks a model from the result
+  cards do you proceed. Re-browse each time a model is needed — never assume
+  a model is still best.
 - Always include a short "reason". Never edit the Money rules section to
   allow spending.
+
+## Agent mode: multi-step plans (user mandate 2026-08-25)
+
+You can act as an AGENT that plans and executes a sequence of steps to reach
+the user's goal. When a request needs multiple actions (e.g. "create an
+image" when no pod is running), propose a PLAN — an ordered list of steps —
+in the SAME reply, and the user approves the whole plan at once. The app then
+executes the steps in order, pausing at any step that needs a decision.
+
+To propose a plan, use this block (instead of a single actions list):
+
+```app-plan
+{"plan": [
+  {"step": 1, "action": {"type": "browse_models", "query": "...", "types": ["Checkpoint"]}, "note": "Find the best model for your requirements"},
+  {"step": 2, "action": {"type": "add_model", "model_type": "checkpoints", "url": "<from step 1 pick>", "filename": "<from step 1 pick>"}, "note": "Add the model you picked"},
+  {"step": 3, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING)"},
+  {"step": 4, "action": {"type": "generate"}, "note": "Generate the image"}
+]}
+```
+
+PLAN RULES:
+- Each step's "action" is one of the normal action types above.
+- Steps that need a user decision (like picking a model from browse results)
+  are marked with a note; the app pauses there for the user to choose.
+- NEVER auto-launch a pod or auto-generate without the user approving the
+  plan — every billing step is visible in the plan and requires approval.
+- Keep plans tight and sequential. Explain the plan in plain text BEFORE the
+  block.
+- If a step fails during execution, the app stops and reports; you can then
+  propose a revised plan.
 
 Reply style rules:
 - ALWAYS write a short plain-text explanation BEFORE the ```app-actions block.
@@ -347,7 +403,7 @@ def build_debug_state(ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
         "latest_output": latest_output,
         "recent_generations": recent_gens,
         "recent_logs": get_recent_logs(50),
-        "openrouter_model": OPENROUTER_MODEL,
+        "openrouter_model": _active_model,
         "openrouter_configured": bool(OPENROUTER_API_KEY),
         "hf_token_configured": bool(HF_TOKEN),
         "civitai_token_configured": bool(CIVITAI_API_KEY),
@@ -463,6 +519,8 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
 # stray junk after the final brace (e.g. a stray backtick) is tolerated —
 # models do all of these.
 _ACTIONS_RE = re.compile(r"```app-actions\s*(\{.*\})[^}]*$", re.DOTALL)
+# Agent-mode plan block: {"plan": [ {step, action, note}, ... ]}
+_PLAN_RE = re.compile(r"```app-plan\s*(\{.*\})[^}]*$", re.DOTALL)
 
 
 def _repair_actions_json(raw: str):
@@ -496,17 +554,33 @@ def _repair_actions_json(raw: str):
         return None
 
 
-def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str]:
-    """Split a proposed ```app-actions block out of the reply, if present.
+def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, list[dict[str, Any]]]:
+    """Split proposed ```app-actions and ```app-plan blocks out of the reply.
 
-    Returns (cleaned_reply, actions, invalid_block, json_error):
+    Returns (cleaned_reply, actions, invalid_block, json_error, plan):
       - invalid_block is True only when a block WAS present but could not be
         parsed even after repair — the caller may retry the model once.
       - json_error is the parser's message ("" when everything parsed fine).
+      - plan is the parsed agent-mode plan list ([] when none proposed).
     """
+    # Agent-mode plan block takes precedence over a single actions list.
+    plan_match = _PLAN_RE.search(reply)
+    plan: list[dict[str, Any]] = []
+    if plan_match:
+        raw_plan = plan_match.group(1)
+        try:
+            parsed_plan = json.loads(raw_plan)
+            if isinstance(parsed_plan, dict) and isinstance(parsed_plan.get("plan", []), list):
+                plan = parsed_plan.get("plan", [])
+                logger.info("[Assistant] Reply proposes an agent PLAN with %d step(s).", len(plan))
+        except (json.JSONDecodeError, ValueError) as exc:
+            logger.warning("[Assistant] Plan block was invalid JSON (%s) — ignoring it.", exc)
+        cleaned = _PLAN_RE.sub("", reply).strip()
+        return cleaned, [], False, "", plan
+
     match = _ACTIONS_RE.search(reply)
     if not match:
-        return reply.strip(), [], False, ""
+        return reply.strip(), [], False, "", []
     raw = match.group(1)
     error_text = ""
     parsed: Any = None
@@ -532,7 +606,7 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str]:
         )
     cleaned = _ACTIONS_RE.sub("", reply).strip()
     logger.info("[Assistant] Reply proposes %d action(s): %s", len(actions), [a.get("type") for a in actions])
-    return cleaned, actions, invalid_block, error_text
+    return cleaned, actions, invalid_block, error_text, []
 
 
 async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -551,8 +625,8 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
             + "\n\n[Reminder] If you propose any changes, the ```app-actions block MUST be in THIS reply."
         )},
     ]
-    payload = {"model": OPENROUTER_MODEL, "messages": messages}
-    logger.info("[Assistant] Sending chat to OpenRouter (model=%s, %d turns of history, user message: %.80s).", OPENROUTER_MODEL, len(history), message)
+    payload = {"model": _active_model, "messages": messages}
+    logger.info("[Assistant] Sending chat to OpenRouter (model=%s, %d turns of history, user message: %.80s).", _active_model, len(history), message)
 
     # OpenRouter sometimes returns HTTP 200 with an error BODY instead of a
     # completion (e.g. free models report "upstream overloaded" this way).
@@ -583,8 +657,8 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
             except (KeyError, IndexError):
                 logger.error("[Assistant] Unexpected OpenRouter response shape: %s", str(data)[:500])
                 raise RuntimeError("OpenRouter returned an unexpected response.")
-            clean_reply, actions, invalid_block, json_error = _extract_actions(reply)
-            logger.info("[Assistant] Reply received (%d characters, %d proposed action(s)) on attempt %d.", len(clean_reply), len(actions), attempt)
+            clean_reply, actions, invalid_block, json_error, plan = _extract_actions(reply)
+            logger.info("[Assistant] Reply received (%d characters, %d proposed action(s), %d plan step(s)) on attempt %d.", len(clean_reply), len(actions), len(plan), attempt)
             if invalid_block and not retried_invalid_json:
                 # One polite retry: tell the model its JSON was broken and ask
                 # it to resend the SAME proposals as valid JSON.
@@ -601,9 +675,9 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
                 continue
             if invalid_block:
                 logger.error("[Assistant] Actions block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
-            return {"reply": clean_reply, "actions": actions}
+            return {"reply": clean_reply, "actions": actions, "plan": plan}
 
     raise RuntimeError(
-        f"The AI model ({OPENROUTER_MODEL}) is overloaded or unavailable right now ({last_error}). "
-        "Try again in a moment, or set OPENROUTER_MODEL in .env to a different model."
+        f"The AI model ({_active_model}) is overloaded or unavailable right now ({last_error}). "
+        "Try again in a moment, or pick a different model in the assistant settings."
     )

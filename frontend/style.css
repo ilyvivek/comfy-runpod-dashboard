@@ -511,6 +511,9 @@ body.resizing .topbar { transition: none; }
 }
 .assistant-input-row { display: flex; gap: 8px; margin-top: 12px; }
 .assistant-input-row .input { flex: 1; }
+.assistant-model-row { display: flex; align-items: center; gap: 8px; padding: 8px 0 4px; }
+.assistant-model-label { font-size: 11px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-2); white-space: nowrap; }
+.assistant-model-row .input { flex: 1; }
 
 /* Proposed-action cards (approval flow) */
 .action-card {
@@ -523,6 +526,8 @@ body.resizing .topbar { transition: none; }
     font-size: 12.5px;
 }
 .action-card .action-title { font-weight: 600; color: var(--warn); margin-bottom: 6px; }
+.plan-list { margin: 6px 0 6px 18px; padding: 0; font-size: 12.5px; line-height: 1.6; }
+.plan-list li { margin-bottom: 6px; }
 .diff-box {
     font-family: "Cascadia Code", Consolas, monospace;
     font-size: 11.5px;

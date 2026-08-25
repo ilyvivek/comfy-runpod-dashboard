@@ -1076,6 +1076,82 @@ async function init() {
         }
     }
 
+    /* Agent-mode plan: render an ordered checklist the user approves as a
+       whole. Approving executes each step in sequence via applyAction. Steps
+       that need a decision (e.g. picking a model from browse results) are
+       marked and pause for the user. */
+    function renderPlanCard(plan) {
+        const card = document.createElement("div");
+        card.className = "action-card";
+        const title = document.createElement("div");
+        title.className = "action-title";
+        title.textContent = `Proposed plan (${plan.length} step${plan.length === 1 ? "" : "s"})`;
+        card.appendChild(title);
+
+        const list = document.createElement("ol");
+        list.className = "plan-list";
+        plan.forEach((step, i) => {
+            const li = document.createElement("li");
+            const action = step.action || {};
+            const note = step.note || describeAction(action);
+            li.textContent = `${note}`;
+            const sub = document.createElement("div");
+            sub.className = "action-note";
+            sub.textContent = `→ ${action.type}${action.query ? `: "${action.query}"` : ""}${action.value ? `: "${action.value}"` : ""}`;
+            li.appendChild(sub);
+            list.appendChild(li);
+        });
+        card.appendChild(list);
+
+        const buttons = document.createElement("div");
+        buttons.className = "action-buttons";
+        const approve = document.createElement("button");
+        approve.className = "btn btn-primary btn-small";
+        approve.textContent = "Approve Plan";
+        const deny = document.createElement("button");
+        deny.className = "btn btn-ghost btn-small";
+        deny.textContent = "Deny";
+        buttons.appendChild(approve);
+        buttons.appendChild(deny);
+        card.appendChild(buttons);
+
+        const markStatus = (kind, text) => {
+            const status = document.createElement("div");
+            status.className = `action-status ${kind}`;
+            status.textContent = text;
+            card.appendChild(status);
+            status.offsetHeight;
+        };
+
+        approve.addEventListener("click", async () => {
+            approve.disabled = true;
+            deny.disabled = true;
+            try {
+                for (const step of plan) {
+                    const action = step.action || {};
+                    log(`[Dashboard] Executing plan step: ${action.type} — ${step.note || ""}`, "ok");
+                    await applyAction(action);
+                }
+                markStatus("ok", "✓ Plan executed");
+                transcriptLines.push(`   [PLAN APPROVED: ${plan.length} step(s) executed]`);
+            } catch (err) {
+                const m = err?.message || String(err);
+                markStatus("fail", `⚠ Plan stopped at a step: ${m}`);
+                toast(`Plan stopped: ${m}`, "error");
+                approve.disabled = false;
+                deny.disabled = false;
+            }
+        });
+        deny.addEventListener("click", () => {
+            approve.disabled = true;
+            deny.disabled = true;
+            markStatus("no", "✕ Plan denied by you");
+            transcriptLines.push(`   [PLAN DENIED: ${plan.length} step(s)]`);
+        });
+
+        return card;
+    }
+
     async function sendAssistantMessage() {
         const input = $("assistant-input");
         const text = input.value.trim();
@@ -1130,8 +1206,15 @@ async function init() {
             assistantHistory.push({ role: "assistant", content: replyText });
             // Defensive: older backends may not send an actions array.
             const actions = Array.isArray(res.actions) ? res.actions : [];
-            console.log(`[Dashboard] Assistant replied (${replyText.length} chars, ${actions.length} proposed action(s)).`);
+            const plan = Array.isArray(res.plan) ? res.plan : [];
+            console.log(`[Dashboard] Assistant replied (${replyText.length} chars, ${actions.length} proposed action(s), ${plan.length} plan step(s)).`);
             transcriptLines.push(`Assistant: ${replyText}`);
+            // Agent-mode plan: render as a single approvable checklist card.
+            if (plan.length) {
+                const planCard = renderPlanCard(plan);
+                box.appendChild(planCard);
+                transcriptLines.push(`   [Proposed plan: ${plan.length} step(s)]`);
+            }
             for (const action of actions) {
                 const card = renderActionCard(action);
                 if (!card) continue;  // no-change proposal — skipped
@@ -1176,6 +1259,83 @@ async function init() {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             sendAssistantMessage();
+        }
+    });
+
+    /* OpenRouter model selector: the ⚙ button toggles a dropdown of available
+       models; the user picks one and it becomes the active assistant model.
+       Favorites are remembered in localStorage and shown at the top. */
+    const modelRow = $("assistant-model-row");
+    const modelSelect = $("assistant-model-select");
+    const FAV_KEY = "assistant_favorite_models";
+
+    function getFavorites() {
+        try { return JSON.parse(localStorage.getItem(FAV_KEY) || "[]"); }
+        catch { return []; }
+    }
+    function saveFavorites(favs) {
+        try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch {}
+    }
+
+    async function loadAssistantModels() {
+        try {
+            const res = await api("/api/assistant/models");
+            const models = Array.isArray(res.models) ? res.models : [];
+            const active = res.active || "";
+            const favs = getFavorites();
+            modelSelect.replaceChildren();
+            if (!models.length) {
+                const opt = document.createElement("option");
+                opt.value = active;
+                opt.textContent = active || "No models available";
+                modelSelect.appendChild(opt);
+                return;
+            }
+            // Favorites first, then the rest.
+            const sorted = [...models].sort((a, b) => {
+                const af = favs.includes(a.id) ? 0 : 1;
+                const bf = favs.includes(b.id) ? 0 : 1;
+                return af - bf || a.name.localeCompare(b.name);
+            });
+            for (const m of sorted) {
+                const opt = document.createElement("option");
+                opt.value = m.id;
+                const star = favs.includes(m.id) ? "★ " : "";
+                opt.textContent = `${star}${m.name}`;
+                if (m.id === active) opt.selected = true;
+                modelSelect.appendChild(opt);
+            }
+            log(`[Dashboard] Loaded ${models.length} OpenRouter model(s); active=${active}.`);
+        } catch (err) {
+            log(`[Dashboard] Could not load OpenRouter models: ${err?.message || err}`, "err");
+        }
+    }
+
+    $("assistant-settings").addEventListener("click", () => {
+        const showing = modelRow.style.display !== "none";
+        modelRow.style.display = showing ? "none" : "flex";
+        if (!showing) loadAssistantModels();
+    });
+
+    modelSelect.addEventListener("change", async () => {
+        const chosen = modelSelect.value;
+        if (!chosen) return;
+        try {
+            const res = await api("/api/assistant/model", {
+                method: "POST",
+                body: JSON.stringify({ model: chosen }),
+            });
+            const favs = getFavorites();
+            if (!favs.includes(chosen)) {
+                favs.push(chosen);
+                saveFavorites(favs.slice(-10));  // keep at most 10 favorites
+            }
+            log(`[Dashboard] Assistant model set to: ${chosen}`, "ok");
+            toast(`AI model set to ${chosen}`, "success");
+            loadAssistantModels();  // re-render with the new favorite starred
+        } catch (err) {
+            log(`[Dashboard] Could not set assistant model: ${err?.message || err}`, "err");
+            toast(`Could not set model: ${err?.message || err}`, "error");
         }
     });
 

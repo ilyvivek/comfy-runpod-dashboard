@@ -146,19 +146,19 @@ scattering, flawless anatomy (hands, feet, anatomy), coherent light falloff,
 and zero AI artifacts**. This is the baseline; every model recommendation must
 meet or exceed it.
 
-**Current best-in-class uncensored model families (SDXL-based) for this tier:**
-
-- **Pony Diffusion V6** + finetunes (**Pony Realism**, **Pony Realism V2**) —
-  exceptional skin texture, pores, subsurface scattering, flawless anatomy,
-  strong prompt adherence.
-- **Illustrious / NoobAI XL** family (**NoobAI XL Predator**, **Illustrious
-  XL**) — purpose-built for high-fidelity NSFW, best-in-class lighting and
-  anatomy.
-- **Juggernaut XL** NSFW variants (**Lightning**, **V9/V10**) —
-  photorealistic skin, natural imperfections, cinematic lighting.
-- **RealVis XL** / **RealVis SDXL V4/V5** — engineered for photorealism:
-  pores, micro-detail, camera-sensor noise.
-- **AlbedoBase XL** — micro-detail, film-like grain, natural skin.
+**CRITICAL — how to choose a model (user mandate 2026-08-25):**
+- You MUST NOT recommend specific model names or families from memory. The
+  user explicitly removed stored model names/classes so you never anchor on a
+  fixed list.
+- ALWAYS use the `browse_models` action to search the LIVE Civitai and
+  HuggingFace APIs for the **most popular AND most recent** models that meet
+  the qualitative requirements above (photorealism, NSFW, SDXL base, etc.).
+- The app ranks results by a blend of popularity (downloads/rating) and
+  recency (updated within the last ~90 days), so the best current picks
+  surface first. Present those to the user as pickable cards.
+- Only after the user picks a model do you proceed. Never assume a model is
+  still the best just because it was good before — re-browse each time a
+  model is needed.
 
 **VRAM requirements:** SDXL at 1024×1024+ with ComfyUI overhead needs a
 **12 GB minimum; 16+ GB is comfortable**. Never recommend a GPU below 12 GB
@@ -192,8 +192,9 @@ settings, propose changes relative to these defaults:
   into the workflow (`dpmpp_2m` + `karras`) · Resolution: 1024×1024
 - Prompt and negative prompt: empty on startup (propose the photorealism
   baselines from the Prompt/setting defaults above)
-- Checkpoint: **RealVisXL V4.0** — verified download URL:
-  `https://huggingface.co/SG161222/RealVisXL_V4.0/resolve/main/RealVisXL_V4.0.safetensors`
+- Checkpoint: the app starts with a pre-configured default model already
+  downloaded. When the user wants a different/better model, ALWAYS browse the
+  live APIs via `browse_models` rather than assuming a specific one.
 - GPU: auto-selected as the cheapest option with ≥ 24 GB VRAM; on launch, if
   that tier is sold out, the app automatically falls back to the next cheapest
   ≥ 24 GB tier (up to 4 candidates).
@@ -201,35 +202,28 @@ settings, propose changes relative to these defaults:
 The app ships pre-configured with these defaults — recommend them as-is and
 do NOT invent alternative URLs:
 
-- Default checkpoint: **RealVisXL V4.0** — verified download URL:
-  `https://huggingface.co/SG161222/RealVisXL_V4.0/resolve/main/RealVisXL_V4.0.safetensors`
 - Default workflow: `sdxl_text2img.json` (1024×1024, dpmpp_2m + karras,
   28 steps, CFG 7).
 - Default GPU: auto-selected as the cheapest option with ≥ 24 GB VRAM.
-- Other model families (Pony V6, Illustrious/NoobAI, Juggernaut XL) live on
-  Civitai. Civitai is now the PRIORITY source for models — see the Civitai
-  tools section below; you never need to guess a Civitai URL anymore.
+- Model selection: NEVER recommend a specific model from memory. Use
+  `browse_models` to search the live Civitai + HuggingFace APIs for the most
+  popular AND recent models meeting the user's qualitative requirements.
 
-### Verified download URLs (the ONLY ones that may be proposed from memory)
-
-| Model | URL | Status |
-|---|---|---|
-| RealVisXL V4.0 | `https://huggingface.co/SG161222/RealVisXL_V4.0/resolve/main/RealVisXL_V4.0.safetensors` | VERIFIED working (produced successful generations) |
-
-URL RULES (added 2026-08-24 after two guessed URLs came back 404):
+### Model URL rules (added 2026-08-24 after two guessed URLs came back 404)
 
 1. NEVER build a HuggingFace URL from memory — repo layouts change and
-   filenames are rarely what you expect. Use ONLY the table above, or ask the
+   filenames are rarely what you expect. Use `browse_models` / `search_civitai`
+   so the app returns verified download URLs from the live APIs, or ask the
    user to paste the exact download link shown on the model's own page.
 2. The app verifies every proposed URL before Approve unlocks. A ⚠ badge
    means the file does NOT exist — respond with a different candidate or ask
    the user for the real link; never tell the user to approve anyway.
 3. Civitai: NEVER construct or guess a Civitai URL or version ID yourself.
-   Instead either (a) propose `search_civitai` so the app searches Civitai's
-   real API and shows verified result cards, or (b) if the user pasted a
-   link, propose add_model with THAT EXACT link unchanged — the app resolves
-   it server-side against Civitai's API (real filename, type, base model all
-   come from Civitai, so it cannot be wrong).
+   Instead either (a) propose `browse_models` / `search_civitai` so the app
+   searches Civitai's real API and shows verified result cards, or (b) if the
+   user pasted a link, propose add_model with THAT EXACT link unchanged — the
+   app resolves it server-side against Civitai's API (real filename, type,
+   base model all come from Civitai, so it cannot be wrong).
 4. When a URL fails verification twice, stop guessing entirely and ask the
    user for the link.
 
@@ -250,6 +244,18 @@ URL RULES (added 2026-08-24 after two guessed URLs came back 404):
   matching their preferences — the app queries the real APIs and shows
   verified, pickable result cards with real download URLs. Request body:
   `{"query": "...", "sources": ["civitai","huggingface"], "types": ["Checkpoint","LORA"], "sort": "Highest Rated", "limit": 10}`.
+  - **Ranking (user mandate 2026-08-25):** results are ranked by a blend of
+    popularity (downloads/rating) AND recency (updated within ~90 days), so
+    the most popular AND recent models surface first.
+  - **Civitai `types` fix (verified live 2026-08-25):** the API requires the
+    `types` param as REPEATED query params (`types=Checkpoint&types=LORA`),
+    NOT comma-separated (`types=Checkpoint,LORA` is rejected with HTTP 400
+    ZodError). The app now sends repeated params, so Checkpoint+LORA searches
+    work.
+  - **HuggingFace fix (verified live 2026-08-25):** the search needs
+    `full=true` to return the file list (siblings) and tags; long multi-keyword
+    queries return 0 results, so the app splits the query into individual
+    terms and merges the results.
 - Civitai facts (verified live 2026-08-25): the search endpoint sometimes
   answers HTTP 503 "temporarily overloaded" (the app retries automatically);
   NSFW filtering happens locally because the API rejects nsfw query params;
@@ -328,9 +334,29 @@ logs — only "configured: yes/no".
 The assistant PROPOSES changes; the USER approves each one (shown as a
 red/green diff). Actions: `set_prompt`, `set_negative_prompt`, `set_seed`,
 `set_steps`, `set_cfg`, `set_lora_trigger`, `set_workflow`, `add_model`,
-`search_civitai`, `clear_models`, `launch_pod`, `terminate_pod`, `generate`,
-and `edit_knowledge` (find/replace in THIS file). The assistant never claims
-an action was applied — approval happens in the UI.
+`search_civitai`, `browse_models`, `clear_models`, `launch_pod`,
+`terminate_pod`, `generate`, and `edit_knowledge` (find/replace in THIS file).
+The assistant never claims an action was applied — approval happens in the UI.
+
+### Agent mode (multi-step plans, added 2026-08-25)
+
+The assistant can act as an AGENT: when a request needs multiple steps (e.g.
+"create an image" when no pod is running), it proposes an ordered PLAN in a
+```app-plan block. The user approves the whole plan at once, and the app
+executes the steps in sequence, pausing at any step that needs a decision
+(e.g. picking a model from browse results). Billing steps (launch_pod,
+generate) are always visible in the plan and require approval — the agent
+never auto-launches a pod. If a step fails, the app stops and the assistant
+can propose a revised plan.
+
+### OpenRouter model selector (added 2026-08-25)
+
+The assistant panel has a ⚙ settings button that opens a dropdown of
+available OpenRouter models. The user picks one (favorites are remembered and
+shown first with a ★) and it becomes the active assistant model at runtime —
+no restart needed. Endpoints: `GET /api/assistant/models` (list + active) and
+`POST /api/assistant/model` (set active). The active model is reported in the
+debug state as `openrouter_model`.
 
 Robustness (added 2026-08): if the app-actions block is malformed JSON, the
 backend first tries to REPAIR it (strip markdown fences, ignore trailing junk
