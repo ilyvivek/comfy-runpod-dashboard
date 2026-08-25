@@ -96,7 +96,8 @@ When handing the user a command to run (browser console, PowerShell, terminal), 
 ## 10a. Log file hygiene
 
 - When diagnosing app issues, AUTOMATICALLY read `dist\dashboard.log` (source mode: `dashboard.log` in the project root) BEFORE asking the user for evidence — it usually contains the answer.
-- Conservatively clear/rotate the log when it is no longer needed (e.g., after a confirmed fix or at a clearly labeled milestone). When in doubt, keep it — better safe than sorry. Never delete a log that documents an unresolved problem.
+- **MUST clear/rotate the log after a confirmed fix or at a clearly labeled milestone.** The log is a diagnostic tool, not an archive — once the issue is resolved and verified, the old log only confuses future AI sessions and fills the context window. Clear it proactively; if the problem recurs, a new log will capture it.
+- Never delete a log that documents an unresolved problem.
 
 ## 10b. Logging — annoyingly thorough, plain English
 
