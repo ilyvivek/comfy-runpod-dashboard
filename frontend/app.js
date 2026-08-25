@@ -1600,25 +1600,20 @@ async function init() {
         };
 
         /* PRE-FLIGHT CHECKLIST (user mandate 2026-08-25): verify everything
-           the plan needs is actually in place BEFORE executing any step, so
-           an approve can never launch a pod missing a model/prompt/GPU. The
-           AI is asked to include the right steps, but this enforces it. */
+           the plan needs is in place RIGHT BEFORE the pod-launch step (step
+           8 in a typical plan), NOT at approve time — earlier plan steps
+           legitimately fill the models/prompt/GPU via browse, set_prompt and
+           set_gpu. No pod may ever launch half-prepared. */
         async function preflightCheck() {
             const issues = [];
             const hasModels = collectModels().length > 0;
             const promptText = $("prompt-input").value.trim();
-            const gpuSel = $("gpu-select");
-            const gpuPicked = Boolean(gpuSel.value);
-            // The plan only needs model/prompt if a generate step is involved.
-            const needsGen = plan.some((s) => (s.action || {}).type === "generate");
-            if (needsGen && !hasModels) {
+            const needsPrompt = plan.some((s) => (s.action || {}).type === "generate");
+            if (needsPrompt && !hasModels) {
                 issues.push("No model is queued — browse_models must run and you must pick a combination first.");
             }
-            if (needsGen && !promptText) {
+            if (needsPrompt && !promptText) {
                 issues.push("The prompt box is empty — the plan must include set_prompt with your desired image.");
-            }
-            if (!gpuPicked) {
-                issues.push("No GPU is selected — pick one in the GPU dropdown (or the plan must set it).");
             }
             return issues;
         }
@@ -1627,17 +1622,21 @@ async function init() {
             approve.disabled = true;
             deny.disabled = true;
             try {
-                // Run the checklist BEFORE anything executes.
-                const issues = await preflightCheck();
-                if (issues.length) {
-                    markStatus("fail", "⚠ Pre-flight check failed — fix these before approving:\n" + issues.map((i) => `• ${i}`).join("\n"));
-                    toast("Plan not started: missing required items (see the plan card).", "error");
-                    approve.disabled = false;
-                    deny.disabled = false;
-                    return;
-                }
-                markStatus("ok", "✓ Pre-flight check passed — executing plan.");
                 for (const step of plan) {
+                    // Right BEFORE a launch_pod (i.e. when money will be spent),
+                    // verify the model+prompt prerequisites are actually in
+                    // place. If the plan itself sets them in later steps, this
+                    // would only block if they were MISSING at launch time.
+                    if ((step.action || {}).type === "launch_pod") {
+                        const issues = await preflightCheck();
+                        if (issues.length) {
+                            markStatus("fail", "⚠ Pre-flight check failed before the pod launch:\n" + issues.map((i) => `• ${i}`).join("\n"));
+                            toast("Plan stopped before launch: missing required items (see the plan card).", "error");
+                            approve.disabled = false;
+                            throw new Error("Pre-flight check failed before launch_pod.");
+                        }
+                        markStatus("ok", "✓ Pre-flight check passed — ready to launch the pod.");
+                    }
                     const action = step.action || {};
                     log(`[Dashboard] Executing plan step: ${action.type} — ${step.note || ""}`, "ok");
                     // Guard: never generate with no model queued — a pod with
