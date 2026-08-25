@@ -78,7 +78,8 @@ function renderMarkdown(text) {
             continue;
         }
         flushTable();
-        if (/^###\s+/.test(line)) { closeList(); out.push(`<h4>${inline(line.replace(/^###\s+/, ""))}</h4>`); }
+        if (/^(-{3,}|\*{3,})$/.test(line.trim())) { closeList(); out.push("<hr>"); }
+        else if (/^###\s+/.test(line)) { closeList(); out.push(`<h4>${inline(line.replace(/^###\s+/, ""))}</h4>`); }
         else if (/^##\s+/.test(line)) { closeList(); out.push(`<h3>${inline(line.replace(/^##\s+/, ""))}</h3>`); }
         else if (/^#\s+/.test(line)) { closeList(); out.push(`<h3>${inline(line.replace(/^#\s+/, ""))}</h3>`); }
         else if (/^[-*]\s+/.test(line)) {
@@ -467,9 +468,12 @@ async function init() {
 
     // ---- Multi-line input: grows to 5 lines then scrolls; Enter sends ----
     const chatInput = $("assistant-input");
+    const INPUT_MAX_HEIGHT = 200;  // ~10 lines
     function autoGrowInput() {
         chatInput.style.height = "auto";
-        chatInput.style.height = `${Math.min(chatInput.scrollHeight, 112)}px`;
+        chatInput.style.height = `${Math.min(chatInput.scrollHeight, INPUT_MAX_HEIGHT)}px`;
+        // Scrollbar only when the text actually exceeds the 10-line cap.
+        chatInput.style.overflowY = chatInput.scrollHeight > INPUT_MAX_HEIGHT ? "auto" : "hidden";
     }
     chatInput.addEventListener("input", autoGrowInput);
 
@@ -658,6 +662,7 @@ async function init() {
         const text = input.value.trim();
         if (!text) return;
         input.value = "";
+        autoGrowInput();  // shrink back to the single-line height after sending
 
         const box = $("assistant-messages");
         const userMsg = document.createElement("div");

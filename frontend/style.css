@@ -424,12 +424,11 @@ body.resizing .assistant-panel { transition: none; }
 }
 .msg th { background: rgba(255, 255, 255, 0.06); color: var(--text-0); }
 
-/* Multi-line assistant input: grows to 5 lines, then scrolls */
+/* Multi-line assistant input: grows to 10 lines, then scrolls */
 .assistant-input-row textarea.input {
     resize: none;
     min-height: 40px;
-    max-height: 112px;   /* ~5 lines */
-    overflow-y: auto;
+    max-height: 200px;   /* ~10 lines */
     line-height: 1.45;
 }
 .msg-ai { align-self: flex-start; background: rgba(255, 255, 255, 0.07); border: 1px solid var(--border); }

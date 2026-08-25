@@ -217,8 +217,9 @@ def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
 
 # Greedy match: captures from the opening fence to the LAST closing fence, so
 # triple-backticks INSIDE the JSON (e.g. in a negative-prompt example) do not
-# truncate the block.
-_ACTIONS_RE = re.compile(r"```app-actions\s*(\{.*\})\s*```", re.DOTALL)
+# truncate the block. The closing fence is OPTIONAL and the block must be at
+# the very end of the reply — some models forget to close it.
+_ACTIONS_RE = re.compile(r"```app-actions\s*(\{.*\})\s*(?:```)?\s*$", re.DOTALL)
 
 
 def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]]]:

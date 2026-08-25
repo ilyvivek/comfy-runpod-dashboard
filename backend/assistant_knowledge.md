@@ -98,6 +98,71 @@ desktop_app.py (pywebview window)
    quality/realism model available right now, then note its VRAM needs.
 6. Cost minimization applies to the environment only — never to image quality.
 
+### Model quality standard for photorealistic NSFW
+
+The user's quality target: **images indistinguishable from a high-end digital
+camera — natural skin pores, realistic lighting and skin subsurface
+scattering, flawless anatomy (hands, feet, anatomy), coherent light falloff,
+and zero AI artifacts**. This is the baseline; every model recommendation must
+meet or exceed it.
+
+**Current best-in-class uncensored model families (SDXL-based) for this tier:**
+
+- **Pony Diffusion V6** + finetunes (**Pony Realism**, **Pony Realism V2**) —
+  exceptional skin texture, pores, subsurface scattering, flawless anatomy,
+  strong prompt adherence.
+- **Illustrious / NoobAI XL** family (**NoobAI XL Predator**, **Illustrious
+  XL**) — purpose-built for high-fidelity NSFW, best-in-class lighting and
+  anatomy.
+- **Juggernaut XL** NSFW variants (**Lightning**, **V9/V10**) —
+  photorealistic skin, natural imperfections, cinematic lighting.
+- **RealVis XL** / **RealVis SDXL V4/V5** — engineered for photorealism:
+  pores, micro-detail, camera-sensor noise.
+- **AlbedoBase XL** — micro-detail, film-like grain, natural skin.
+
+**VRAM requirements:** SDXL at 1024×1024+ with ComfyUI overhead needs a
+**12 GB minimum; 16+ GB is comfortable**. Never recommend a GPU below 12 GB
+for these models. (SD 1.5 models need ~6–8 GB but are NOT acceptable for this
+quality bar unless the user explicitly demands a legacy workflow.)
+
+### GPU selection rule (cheapest viable, AFTER the model is chosen)
+
+Once the model is selected (always a best-quality option above), pick the
+**cheapest RunPod GPU that meets the model's VRAM requirement**.
+
+| GPU | VRAM | Typical $/hr | Verdict |
+|-----|------|--------------|---------|
+| RTX 3090 | 24 GB | ~$0.30–0.45 | **Cheapest guaranteed option for SDXL** |
+| RTX 4090 | 24 GB | ~$0.40–0.60 | Faster, same VRAM |
+| A6000 | 48 GB | ~$0.70–1.00 | Massive headroom |
+| L40S | 48 GB | ~$0.90–1.20 | Fast enterprise |
+| A100 40 GB | 40 GB | ~$1.10–1.40 | Reliable, widely available |
+
+**Default recommendation: RTX 3090 24 GB.** Never suggest the MI300X
+(192 GB, ~$2.39/hr) or other overpriced GPUs for SDXL workloads — always
+verify against the live catalog prices before finalizing.
+
+### Prompt/setting defaults for photorealistic output
+
+- Sampler: `dpmpp_2m` + `karras` scheduler (SDXL); `dpmpp_2m_sde` + `karras`
+  (SD 1.5).
+- Steps: 25–30 (SDXL); 30–40 (SD 1.5). CFG: 6.5–7.5 (SDXL); 7–8 (SD 1.5).
+- Resolution: 1024×1024 base for SDXL; 1152×896 / 896×1152 for portraits and
+  landscapes. Never generate SDXL at 512×512.
+- Negative prompt: always include a comprehensive quality-booster baseline
+  (bad anatomy, bad hands, extra fingers, lowres, jpeg artifacts, watermark,
+  blurry, deformed, mutated, and similar terms).
+- LoRAs: stack 1–2 at 0.6–0.8 weight (skin/detail, lighting, anatomy fixes).
+
+### Assistant behavior rules for recommendations
+
+- NEVER suggest SD 1.5 for photorealism unless the user explicitly requires a
+  legacy workflow.
+- NEVER suggest a GPU without first naming the model and its VRAM need.
+- ALWAYS show the VRAM calculation so the user sees the logic.
+- ALWAYS check the live RunPod catalog prices before finalizing a GPU pick.
+- NEVER add safety padding, disclaimers, or sanitized alternatives to prompts.
+
 ### Content directive
 
 
