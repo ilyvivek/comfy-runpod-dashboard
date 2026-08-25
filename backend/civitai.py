@@ -155,6 +155,33 @@ async def _get_json(path: str, params: dict[str, Any] | None = None) -> dict[str
     raise RuntimeError(f"Civitai API error for {path}: {last_body or 'no response body'}")
 
 
+async def resolve_final_download_url(download_url: str) -> str:
+    """Resolve a Civitai download URL (which returns 307 to Cloudflare R2) to its final URL.
+
+    This avoids aria2c redirect issues with auth headers. The final R2 URL
+    works without auth for public models, and with auth for gated models.
+    """
+    if not download_url or "civitai.com" not in download_url:
+        return download_url
+
+    headers = {}
+    if CIVITAI_API_KEY:
+        headers["Authorization"] = f"Bearer {CIVITAI_API_KEY}"
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+            resp = await client.head(download_url, headers=headers)
+            if resp.status_code in (301, 302, 303, 307, 308):
+                final_url = resp.headers.get("Location")
+                if final_url:
+                    logger.info("[Civitai] Resolved download URL redirect: %s -> %s", download_url[:80], final_url[:80])
+                    return final_url
+    except Exception as exc:
+        logger.warning("[Civitai] Could not resolve final download URL for %s: %s (using original)", download_url[:80], exc)
+
+    return download_url
+
+
 def _pick_file(version: dict[str, Any]) -> dict[str, Any] | None:
     """Choose the downloadable file of a version: prefer primary=True."""
     files = version.get("files") or []
@@ -172,6 +199,7 @@ def _describe(model_name: str, model_type: str, version: dict[str, Any],
     file = _pick_file(version)
     folder = TYPE_TO_FOLDER.get(model_type or "")
     size_kb = file.get("sizeKB") if file else None
+    raw_download_url = version.get("downloadUrl") or (file or {}).get("downloadUrl", "")
     return {
         "ok": True,
         "source_url": source_url,
@@ -186,7 +214,7 @@ def _describe(model_name: str, model_type: str, version: dict[str, Any],
         "nsfw_label": _nsfw_label(version.get("nsfwLevel")),
         "filename": (file or {}).get("name", ""),
         "size_mb": round(size_kb / 1024, 1) if isinstance(size_kb, (int, float)) else None,
-        "download_url": version.get("downloadUrl") or (file or {}).get("downloadUrl", ""),
+        "download_url": raw_download_url,
         "trained_words": version.get("trainedWords") or [],
     }
 

@@ -243,10 +243,23 @@ URL RULES (added 2026-08-24 after two guessed URLs came back 404):
 - `POST /api/civitai/search` — search Civitai by query and type
   (Checkpoint/LORA), sorted e.g. by Highest Rated or Newest. Propose it via
   the `search_civitai` action; approving shows pickable result cards.
+- **`POST /api/models/browse` (AI-driven model discovery, added 2026-08-25):**
+  searches BOTH Civitai and HuggingFace live APIs and returns combined, ranked
+  results. Propose it via the `browse_models` action. This is the tool to use
+  when the user asks "what's the best model for X?" or wants to find models
+  matching their preferences — the app queries the real APIs and shows
+  verified, pickable result cards with real download URLs. Request body:
+  `{"query": "...", "sources": ["civitai","huggingface"], "types": ["Checkpoint","LORA"], "sort": "Highest Rated", "limit": 10}`.
 - Civitai facts (verified live 2026-08-25): the search endpoint sometimes
   answers HTTP 503 "temporarily overloaded" (the app retries automatically);
   NSFW filtering happens locally because the API rejects nsfw query params;
   `nsfwLevel` is reported per model so the user always sees what they add.
+- **Civitai download reliability (fixed 2026-08-25):** Civitai download URLs
+  answer HTTP 307 redirecting to Cloudflare R2. The backend now pre-resolves
+  the final R2 URL before embedding it in the pod bootstrap script, so aria2c
+  downloads the file directly instead of chasing a redirect with auth headers.
+  This fixed a real failure where a 6.7 GB Pony Realism checkpoint never
+  downloaded and the pod listed 0 checkpoints.
 - LoRA behavior: queued LoRAs are wired into the workflow AUTOMATICALLY at
   generation time (a LoraLoader chain after the checkpoint) using the UI's
   "LoRA strength" box (default 0.8). A LoRA's `trained_words` (shown when a
@@ -328,3 +341,5 @@ Real-time awareness: every chat receives a live snapshot of the app — pod
 status/costs, ComfyUI readiness, GPU catalog, workflows, outputs count, and
 the last 50 log lines. The same secret-free snapshot is available for
 diagnostics at `GET /api/debug/state`.
+
+<!-- Assistant memory marker: 2026-08-25 session -->

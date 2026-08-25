@@ -684,6 +684,9 @@ async function init() {
             status.className = `action-status ${kind}`;
             status.textContent = text;
             card.appendChild(status);
+            // Force reflow to ensure the status is rendered
+            status.offsetHeight;
+            console.log(`[Dashboard] markStatus called: ${kind} - ${text}`);
         };
 
         const resolve = (approved) => {
@@ -792,6 +795,12 @@ async function init() {
             info.className = "diff-box";
             info.textContent = `+ Search Civitai for "${action.query}" and show the top results as pickable cards`;
             card.appendChild(info);
+        } else if (action.type === "browse_models") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            const sources = (action.sources || ["civitai", "huggingface"]).join(" + ");
+            info.textContent = `+ Browse ${sources} for "${action.query || "best models"}" and show the top results as pickable cards`;
+            card.appendChild(info);
         } else if (action.type === "clear_models") {
             const info = document.createElement("div");
             info.className = "diff-box";
@@ -848,6 +857,9 @@ async function init() {
                 status.className = `action-status ${kind}`;
                 status.textContent = text;
                 card.appendChild(status);
+                // Force reflow to ensure the status is rendered
+                status.offsetHeight;
+                console.log(`[Dashboard] markCardStatus called: ${kind} - ${text}`);
             };
             const resolveCard = (approved, failText) => {
                 if (failText) {
@@ -893,6 +905,9 @@ async function init() {
             status.className = "action-status ok";
             status.textContent = "✓ Approved and applied";
             card.appendChild(status);
+            // Force reflow to ensure the status is rendered
+            status.offsetHeight;
+            console.log(`[Dashboard] _applyAll status: ✓ Approved and applied`);
             for (const b of card.querySelectorAll("button")) b.disabled = true;
             transcriptLines.push(`   [APPROVED: ${card._summary || describeAction(action)}]`);
             updateActionBar();
@@ -1001,6 +1016,51 @@ async function init() {
                 return `Found ${results.length} model(s) — click Add on any card below.`;
             }
             case "clear_models": $("model-rows").replaceChildren(); return "Model list cleared.";
+            case "browse_models": {
+                const res = await api("/api/models/browse", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        query: action.query || "",
+                        sources: action.sources || ["civitai", "huggingface"],
+                        types: action.types || ["Checkpoint", "LORA"],
+                        sort: action.sort || "Highest Rated",
+                        limit: action.limit || 10,
+                    }),
+                });
+                const results = Array.isArray(res.results) ? res.results : [];
+                const out = $("assistant-messages");
+                if (!results.length) return "Browse finished: no usable models found.";
+                for (const r of results) {
+                    const rc = document.createElement("div");
+                    rc.className = "civitai-result";
+                    const text = document.createElement("div");
+                    const name = document.createElement("div");
+                    name.className = "civ-name";
+                    name.textContent = r.name;
+                    const meta = document.createElement("div");
+                    meta.className = "civ-meta";
+                    const src = r.source === "huggingface" ? "HuggingFace" : "Civitai";
+                    meta.textContent = `${src} · ${r.civitai_type} · base ${r.base_model || "?"} · ${r.size_mb ?? "?"} MB · ${r.nsfw_label}`;
+                    text.appendChild(name);
+                    text.appendChild(meta);
+                    const addBtn = document.createElement("button");
+                    addBtn.className = "btn btn-primary btn-small";
+                    addBtn.textContent = "Add";
+                    addBtn.addEventListener("click", () => {
+                        addModelRow(r.comfy_folder, r.download_url, r.filename);
+                        addBtn.disabled = true;
+                        addBtn.textContent = "Added ✓";
+                        log(`Browse result queued: ${r.name} -> ${r.comfy_folder}/${r.filename}`, "ok");
+                        toast(`Added ${r.name}.`, "success");
+                    });
+                    rc.appendChild(text);
+                    rc.appendChild(addBtn);
+                    out.appendChild(rc);
+                }
+                out.scrollTop = out.scrollHeight;
+                log(`Model browse for "${action.query || "best models"}" returned ${results.length} result(s).`);
+                return `Found ${results.length} model(s) — click Add on any card below.`;
+            }
             case "launch_pod": await startPod(); return "Pod launch started.";
             case "terminate_pod": await terminatePod(); return "Pod terminated.";
             case "generate": await generate(); return "Generation started.";

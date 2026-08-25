@@ -20,6 +20,7 @@ from typing import Any, Optional
 import httpx
 
 from backend.config import CIVITAI_API_KEY, HF_TOKEN, RUNPOD_API_KEY
+from backend.civitai import resolve_final_download_url
 
 logger = logging.getLogger("PodManager")
 
@@ -215,7 +216,7 @@ class RunPodManager:
 
     # ------------------------------------------------------------------ Bootstrap script
 
-    def generate_bootstrap_script(
+    async def generate_bootstrap_script(
         self,
         models: list[dict[str, str]],
         custom_nodes: list[str],
@@ -228,8 +229,34 @@ class RunPodManager:
         Downloads use aria2c with 16 connections for datacenter-speed fetches.
         Nothing is persisted outside the pod's own disk — the pod is destroyed
         at session end, wiping everything.
+
+        NOTE: This is now async because it resolves Civitai download URLs
+        (which return 307 redirects to Cloudflare R2) to their final URLs
+        before embedding them in the bootstrap script. This avoids aria2c
+        redirect issues with auth headers.
         """
         logger.info("[PodManager] Generating bootstrap script for %d model(s) and %d custom node(s).", len(models), len(custom_nodes))
+
+        # Resolve Civitai download URLs to their final R2 URLs before embedding
+        resolved_models = []
+        for m in models:
+            mtype = m.get("type", "checkpoints")
+            url = m.get("url", "")
+            filename = m.get("filename") or url.rsplit("/", 1)[-1] or "model.bin"
+            if not url:
+                logger.warning("[PodManager] Skipping model entry with empty URL: type=%s filename=%s", mtype, filename)
+                continue
+            # Track whether this came from Civitai so the auth header survives
+            # even after the URL is pre-resolved to a Cloudflare R2 address
+            # (which no longer contains "civitai.com").
+            is_civitai = "civitai.com" in url
+            # Resolve Civitai URLs to final download URLs
+            if is_civitai:
+                final_url = await resolve_final_download_url(url)
+                if final_url != url:
+                    logger.info("[PodManager] Resolved Civitai URL for %s: %s -> %s", filename, url[:80], final_url[:80])
+                url = final_url
+            resolved_models.append({"type": mtype, "url": url, "filename": filename, "is_civitai": is_civitai})
 
         lines: list[str] = [
             "#!/bin/bash",
@@ -249,7 +276,7 @@ class RunPodManager:
             "# ---- Download models at datacenter speed (aria2c, 16 connections) ----",
         ]
 
-        for m in models:
+        for m in resolved_models:
             mtype = m.get("type", "checkpoints")
             url = m.get("url", "")
             filename = m.get("filename") or url.rsplit("/", 1)[-1] or "model.bin"
@@ -262,7 +289,11 @@ class RunPodManager:
             # never embedded in the script — so they can never leak into logs.
             if "huggingface.co" in url and HF_TOKEN:
                 headers.append('--header="Authorization: Bearer $HF_TOKEN"')
-            if "civitai.com" in url and CIVITAI_API_KEY:
+            # For Civitai, we now use the pre-resolved final R2 URL which works
+            # without auth for public models. For gated models, the auth header
+            # is still needed — and it must survive even though the final URL
+            # no longer contains "civitai.com" (it is a Cloudflare R2 address).
+            if m.get("is_civitai") and CIVITAI_API_KEY:
                 headers.append('--header="Authorization: Bearer $CIVITAI_API_KEY"')
             header_str = " ".join(headers)
             logger.info("[PodManager] Bootstrap will download %s -> %s (auth via pod env: %s).", url, dest, "yes" if headers else "no")
@@ -297,7 +328,7 @@ class RunPodManager:
         ]
 
         script = "\n".join(lines)
-        logger.info("[PodManager] Bootstrap script generated (%d lines, %d downloads, %d nodes).", len(lines), len(models), len(custom_nodes))
+        logger.info("[PodManager] Bootstrap script generated (%d lines, %d downloads, %d nodes).", len(lines), len(resolved_models), len(custom_nodes))
         return script
 
     async def _create_ephemeral_template(self, bootstrap: str, container_disk_gb: int) -> str:
@@ -360,7 +391,7 @@ class RunPodManager:
             logger.warning("[PodManager] Refusing to create pod: pod %s is already active with status %s.", self.state.pod_id, self.state.status)
             raise RuntimeError(f"A pod is already running ({self.state.pod_id}). Terminate it first.")
 
-        bootstrap = self.generate_bootstrap_script(models, custom_nodes)
+        bootstrap = await self.generate_bootstrap_script(models, custom_nodes)
         template_id = await self._create_ephemeral_template(bootstrap, container_disk_gb)
 
         # Boot stage 1 of 4: the launch template now exists.

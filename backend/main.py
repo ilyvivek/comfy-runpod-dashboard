@@ -480,6 +480,189 @@ async def civitai_search(req: CivitaiSearchRequest) -> dict[str, Any]:
     return {"ok": True, "query": req.query.strip(), "results": results}
 
 
+class ModelBrowseRequest(BaseModel):
+    """Request to browse/discover models from Civitai and/or HuggingFace."""
+    query: str = ""
+    sources: list[str] = ["civitai", "huggingface"]  # which sources to search
+    types: list[str] = ["Checkpoint", "LORA"]  # Civitai types
+    hf_tags: list[str] = []  # HuggingFace tags to filter by
+    sort: str = "Highest Rated"  # Civitai sort
+    limit: int = 10  # per source
+    min_rating: float = 0.0  # minimum rating (Civitai)
+    nsfw_ok: bool = True  # include NSFW results
+
+
+@app.post("/api/models/browse")
+async def browse_models(req: ModelBrowseRequest) -> dict[str, Any]:
+    """AI-driven model discovery: search Civitai and HuggingFace for best models/LoRAs.
+
+    The assistant can call this to find actively available models matching
+    quality criteria (photorealism, NSFW, specific base models, etc.).
+    Returns combined, deduplicated results ranked by quality signals.
+    """
+    from backend.civitai import search_models
+    import httpx
+
+    logger.info("[Server] Model browse requested: query='%s', sources=%s, types=%s, limit=%d",
+                req.query, req.sources, req.types, req.limit)
+
+    all_results = []
+
+    # Search Civitai
+    if "civitai" in req.sources:
+        try:
+            civitai_results = await search_models(
+                query=req.query.strip() if req.query else "",
+                types=req.types,
+                sort=req.sort,
+                limit=req.limit,
+            )
+            # Filter by rating if specified
+            if req.min_rating > 0:
+                civitai_results = [r for r in civitai_results if (r.get("rating") or 0) >= req.min_rating]
+            # Add source tag
+            for r in civitai_results:
+                r["source"] = "civitai"
+            all_results.extend(civitai_results)
+            logger.info("[Server] Civitai returned %d results for browse.", len(civitai_results))
+        except Exception as exc:
+            logger.warning("[Server] Civitai browse search failed: %s", exc)
+
+    # Search HuggingFace
+    if "huggingface" in req.sources:
+        try:
+            hf_results = await search_huggingface_models(
+                query=req.query.strip() if req.query else "",
+                tags=req.hf_tags,
+                limit=req.limit,
+            )
+            for r in hf_results:
+                r["source"] = "huggingface"
+            all_results.extend(hf_results)
+            logger.info("[Server] HuggingFace returned %d results for browse.", len(hf_results))
+        except Exception as exc:
+            logger.warning("[Server] HuggingFace browse search failed: %s", exc)
+
+    # Deduplicate by model name + version (rough)
+    seen = set()
+    deduped = []
+    for r in all_results:
+        key = f"{r.get('name','')}|{r.get('version_name','')}|{r.get('source','')}"
+        if key not in seen:
+            seen.add(key)
+            deduped.append(r)
+
+    # Sort by quality signals: rating, downloads, recency
+    def quality_score(r):
+        score = 0
+        if r.get("source") == "civitai":
+            score += (r.get("rating") or 0) * 10
+            score += min((r.get("download_count") or 0) / 1000, 50)
+        elif r.get("source") == "huggingface":
+            score += min((r.get("downloads") or 0) / 1000, 50)
+            score += min((r.get("likes") or 0) / 100, 20)
+        return score
+
+    deduped.sort(key=quality_score, reverse=True)
+
+    logger.info("[Server] Model browse returning %d combined results.", len(deduped))
+    return {"ok": True, "query": req.query, "results": deduped[:req.limit * 2]}
+
+
+async def search_huggingface_models(query: str, tags: list[str], limit: int) -> list[dict[str, Any]]:
+    """Search HuggingFace Hub for models compatible with ComfyUI.
+
+    VERIFIED LIVE (2026-08-25): the search endpoint does NOT include the
+    `siblings` (file list) or `tags` by default. `full=true` returns the
+    COMPLETE model object (modelId, tags, siblings, downloads, likes) in one
+    call — this is what we use so we can find the actual .safetensors/.ckpt
+    file to download and filter by SDXL/SD1.5/LoRA tags.
+    """
+    import httpx
+
+    # Build HF API query. `full=true` is REQUIRED — it returns the complete
+    # model object (modelId, tags, siblings, downloads, likes) in one call.
+    params = {
+        "search": query,
+        "limit": limit,
+        "sort": "downloads",
+        "direction": -1,
+        "full": "true",
+    }
+    if tags:
+        params["tags"] = ",".join(tags)
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get("https://huggingface.co/api/models", params=params)
+            if resp.status_code != 200:
+                logger.warning("[Server] HF search returned HTTP %d", resp.status_code)
+                return []
+            data = resp.json()
+    except Exception as exc:
+        logger.warning("[Server] HF search network error: %s", exc)
+        return []
+
+    results = []
+    for model in data:
+        model_id = model.get("modelId", "")
+        # Filter for SDXL/SD1.5 compatible models
+        model_tags = model.get("tags", [])
+        is_sdxl = any(t in model_tags for t in ["stable-diffusion-xl", "sdxl"])
+        is_sd15 = any(t in model_tags for t in ["stable-diffusion", "sd15", "sd-1.5"])
+        is_lora = any(t in model_tags for t in ["lora", "loras"])
+
+        if not (is_sdxl or is_sd15 or is_lora):
+            continue
+
+        # Determine ComfyUI folder
+        if is_lora:
+            folder = "loras"
+            model_type = "LORA"
+        elif is_sdxl:
+            folder = "checkpoints"
+            model_type = "Checkpoint"
+        else:
+            folder = "checkpoints"
+            model_type = "Checkpoint"
+
+        # Get the main model file
+        siblings = model.get("siblings", [])
+        main_file = None
+        for s in siblings:
+            name = s.get("rfilename", "")
+            if name.endswith(".safetensors") or name.endswith(".ckpt") or name.endswith(".bin"):
+                main_file = name
+                break
+
+        if not main_file:
+            continue
+
+        download_url = f"https://huggingface.co/{model_id}/resolve/main/{main_file}"
+
+        results.append({
+            "ok": True,
+            "source": "huggingface",
+            "model_id": model_id,
+            "name": model_id.split("/")[-1],
+            "version_name": "",
+            "civitai_type": model_type,
+            "comfy_folder": folder,
+            "base_model": "SDXL" if is_sdxl else "SD1.5",
+            "nsfw_level": None,
+            "nsfw_label": "Unknown",
+            "filename": main_file,
+            "size_mb": None,
+            "download_url": download_url,
+            "trained_words": [],
+            "downloads": model.get("downloads", 0),
+            "likes": model.get("likes", 0),
+            "tags": model_tags,
+        })
+
+    return results
+
+
 class KnowledgeEditRequest(BaseModel):
     find: str
     replace: str

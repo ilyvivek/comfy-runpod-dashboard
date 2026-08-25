@@ -58,9 +58,19 @@ Available action types:
 - {"type": "set_workflow", "value": "name.json"}    — switch the workflow dropdown
 - {"type": "add_model", "model_type": "checkpoints|vae|loras|upscale_models|controlnet|embeddings", "url": "https://...", "filename": "optional exact filename"}
 - {"type": "search_civitai", "query": "...", "types": ["Checkpoint", "LORA"]}
-                                                   — search Civitai (the app runs the
-                                                   search and shows pickable result cards;
-                                                   the user adds whichever they want)
+                                                    — search Civitai (the app runs the
+                                                    search and shows pickable result cards;
+                                                    the user adds whichever they want)
+- {"type": "browse_models", "query": "...", "sources": ["civitai", "huggingface"], "types": ["Checkpoint", "LORA"], "sort": "Highest Rated"}
+                                                    — AI-driven model discovery: searches
+                                                    BOTH Civitai and HuggingFace APIs for
+                                                    the best models/LoRAs matching the
+                                                    query, then shows combined ranked
+                                                    result cards. Use this when the user
+                                                    asks for model recommendations or wants
+                                                    to find the best model for a purpose.
+                                                    The app searches live APIs and shows
+                                                    verified download URLs.
 - {"type": "clear_models"}                          — remove all model rows
 - {"type": "launch_pod"}                            — same as the Launch Pod button (bills money!)
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
