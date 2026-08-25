@@ -119,18 +119,22 @@
 
     <div class="toast" id="toast"></div>
 
-    <!-- AI Assistant: curved notch on the right edge, full-height panel -->
+    <!-- AI Assistant: curved notch on the right edge, resizable full-height panel -->
     <button class="assistant-tab" id="assistant-tab" title="AI Assistant">✦</button>
     <div class="assistant-panel glass" id="assistant-panel">
+        <div class="assistant-resize" id="assistant-resize" title="Drag to resize"></div>
         <div class="assistant-header">
             <h2 class="card-title" style="margin:0"><span class="title-accent"></span>AI Assistant</h2>
-            <button class="btn btn-ghost btn-small" id="assistant-close">✕</button>
+            <div class="assistant-header-buttons">
+                <button class="btn btn-ghost btn-small" id="assistant-copy" title="Copy the chat transcript to the clipboard">⧉ Copy</button>
+                <button class="btn btn-ghost btn-small" id="assistant-close">✕</button>
+            </div>
         </div>
         <div class="assistant-messages" id="assistant-messages">
             <div class="msg msg-ai">Hi! I can see what the app is doing right now. Ask me anything — GPUs, models, prompts, settings, or costs. I can also fill in forms for you, but only with your approval.</div>
         </div>
         <div class="assistant-input-row">
-            <input class="input" id="assistant-input" placeholder="Ask the assistant...">
+            <textarea class="input" id="assistant-input" rows="1" placeholder="Ask the assistant... (Enter to send, Shift+Enter for a new line)"></textarea>
             <button class="btn btn-primary" id="assistant-send">Send</button>
         </div>
     </div>

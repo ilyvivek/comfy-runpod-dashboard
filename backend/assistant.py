@@ -61,8 +61,14 @@ Available action types:
 - {"type": "edit_knowledge", "find": "exact existing text", "replace": "new text", "reason": "why"}
 
 Rules for edit_knowledge: "find" must be an EXACT substring of the knowledge
-file (copied verbatim). Keep edits small and surgical. Always include a short
-"reason". Never edit the Money rules section to allow spending.
+file (copied verbatim).
+- Keep edits MINIMAL and surgical: only include the specific lines that
+  actually change. NEVER re-send a whole section with unchanged lines repeated
+  — the user sees repeated identical red/green lines as a mistake.
+- NEVER use triple backticks anywhere inside the JSON (write code or prompt
+  examples as plain indented text instead) — they break the block.
+- Always include a short "reason". Never edit the Money rules section to
+  allow spending.
 
 Reply style rules:
 - ALWAYS write a short plain-text explanation BEFORE the ```app-actions block.
@@ -209,7 +215,10 @@ def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
     return snapshot
 
 
-_ACTIONS_RE = re.compile(r"```app-actions\s*(\{.*?\})\s*```", re.DOTALL)
+# Greedy match: captures from the opening fence to the LAST closing fence, so
+# triple-backticks INSIDE the JSON (e.g. in a negative-prompt example) do not
+# truncate the block.
+_ACTIONS_RE = re.compile(r"```app-actions\s*(\{.*\})\s*```", re.DOTALL)
 
 
 def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]]]:

@@ -43,14 +43,41 @@ function escapeHtml(s) {
 function renderMarkdown(text) {
     const lines = escapeHtml(text).split("\n");
     const out = [];
-    let list = null;  // "ul" | "ol" | null
+    let list = null;   // "ul" | "ol" | null
+    let tableRows = null;  // collects rows while inside a markdown table
     const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
+    const flushTable = () => {
+        if (!tableRows) return;
+        if (tableRows.length >= 2) {
+            const cells = (row) => row.split("|").slice(1, -1).map((c) => c.trim());
+            out.push("<table><thead><tr>");
+            for (const c of cells(tableRows[0])) out.push(`<th>${inline(c)}</th>`);
+            out.push("</tr></thead><tbody>");
+            for (const row of tableRows.slice(1)) {
+                if (row.split("|").slice(1, -1).every((c) => /^:?-+:?$/.test(c.trim()))) continue;  // separator row
+                out.push("<tr>");
+                for (const c of cells(row)) out.push(`<td>${inline(c)}</td>`);
+                out.push("</tr>");
+            }
+            out.push("</tbody></table>");
+        } else {
+            for (const row of tableRows) out.push(`<p>${inline(row)}</p>`);
+        }
+        tableRows = null;
+    };
     const inline = (s) => s
         .replace(/`([^`]+)`/g, "<code>$1</code>")
         .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
         .replace(/\*([^*]+)\*/g, "<em>$1</em>");
     for (const raw of lines) {
         const line = raw.trimEnd();
+        if (/^\s*\|.*\|\s*$/.test(line)) {
+            closeList();
+            if (!tableRows) tableRows = [];
+            tableRows.push(line.trim());
+            continue;
+        }
+        flushTable();
         if (/^###\s+/.test(line)) { closeList(); out.push(`<h4>${inline(line.replace(/^###\s+/, ""))}</h4>`); }
         else if (/^##\s+/.test(line)) { closeList(); out.push(`<h3>${inline(line.replace(/^##\s+/, ""))}</h3>`); }
         else if (/^#\s+/.test(line)) { closeList(); out.push(`<h3>${inline(line.replace(/^#\s+/, ""))}</h3>`); }
@@ -67,6 +94,7 @@ function renderMarkdown(text) {
             out.push(`<p>${inline(line)}</p>`);
         }
     }
+    flushTable();
     closeList();
     return out.join("");
 }
@@ -401,13 +429,57 @@ async function init() {
     $("assistant-tab").addEventListener("click", () => setPanelOpen(true));
     $("assistant-close").addEventListener("click", () => setPanelOpen(false));
 
+    // ---- Draggable resize (400–900 px) via the handle on the panel's left edge ----
+    const resizeHandle = $("assistant-resize");
+    resizeHandle.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        document.body.classList.add("resizing");
+        const startX = e.clientX;
+        const startWidth = panel.getBoundingClientRect().width;
+        const onMove = (ev) => {
+            // Panel is anchored to the right edge, so dragging left widens it.
+            const width = Math.min(900, Math.max(400, startWidth + (startX - ev.clientX)));
+            document.documentElement.style.setProperty("--ai-width", `${width}px`);
+        };
+        const onUp = () => {
+            document.body.classList.remove("resizing");
+            window.removeEventListener("mousemove", onMove);
+            window.removeEventListener("mouseup", onUp);
+            console.log(`[Dashboard] Assistant panel width set to ${document.documentElement.style.getPropertyValue("--ai-width")}.`);
+        };
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+    });
+
+    // ---- Copy transcript button ----
+    $("assistant-copy").addEventListener("click", async () => {
+        const lines = assistantHistory.map((h) => (h.role === "user" ? `You: ${h.content}` : `Assistant: ${h.content}`));
+        const transcript = `Comfy RunPod Dashboard — AI assistant transcript (${new Date().toLocaleString()})\n\n${lines.join("\n\n")}\n`;
+        try {
+            await navigator.clipboard.writeText(transcript);
+            toast("Chat transcript copied to the clipboard.", "success");
+            log(`Transcript copied (${transcript.length} characters, ${assistantHistory.length} entries).`);
+        } catch (err) {
+            toast(`Copy failed: ${err.message}`, "error");
+            log(`Transcript copy FAILED: ${err.message}`, "err");
+        }
+    });
+
+    // ---- Multi-line input: grows to 5 lines then scrolls; Enter sends ----
+    const chatInput = $("assistant-input");
+    function autoGrowInput() {
+        chatInput.style.height = "auto";
+        chatInput.style.height = `${Math.min(chatInput.scrollHeight, 112)}px`;
+    }
+    chatInput.addEventListener("input", autoGrowInput);
+
     /* Build one red/green diff pair. The RED side is read-only (it reports what
        already exists); the GREEN side is editable — Approve applies it.
        `edits` collects getter functions so Approve applies the EDITED values. */
     function addEditableDiff(card, edits, key, currentLabel, currentValue, newLabel, newValue, multiline = true) {
         const labelDel = document.createElement("div");
         labelDel.className = "diff-edit-label del";
-        labelDel.textContent = `${currentLabel} (current — read only)`;
+        labelDel.textContent = `${currentLabel} (current)`;
         const delBox = document.createElement("div");
         delBox.className = "diff-edit-area del";
         delBox.textContent = String(currentValue ?? "(empty)");
@@ -646,7 +718,12 @@ async function init() {
         box.scrollTop = box.scrollHeight;
     }
     $("assistant-send").addEventListener("click", sendAssistantMessage);
-    $("assistant-input").addEventListener("keydown", (e) => { if (e.key === "Enter") sendAssistantMessage(); });
+    chatInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            sendAssistantMessage();
+        }
+    });
 
     connectProgressWs();
     await pollStatus();
