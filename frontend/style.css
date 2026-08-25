@@ -348,8 +348,8 @@ body.panel-open .assistant-tab { display: none; }
 
 .assistant-panel {
     position: fixed;
-    top: 20px; bottom: 20px; right: -470px;
-    width: var(--ai-width, 430px);   /* draggable: 400–900 px */
+    top: 20px; bottom: 20px; right: -550px;
+    width: var(--ai-width, 510px);   /* draggable: 400–900 px */
     display: flex;
     flex-direction: column;
     padding: 22px 20px;

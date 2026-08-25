@@ -67,6 +67,12 @@ file (copied verbatim).
   — the user sees repeated identical red/green lines as a mistake.
 - NEVER use triple backticks anywhere inside the JSON (write code or prompt
   examples as plain indented text instead) — they break the block.
+- Markdown formatting (headers, tables, lists) IS allowed inside the knowledge
+  file content — the file is a .md file and renders fine. Only the triple
+  backticks are forbidden.
+- NEVER invent download URLs. Only propose model URLs you are certain exist
+  (well-known HuggingFace repos, or Civitai /api/download/models/<id> links
+  the user provided). A wrong URL wastes the user's money on a failed pod.
 - Always include a short "reason". Never edit the Money rules section to
   allow spending.
 
@@ -215,11 +221,12 @@ def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
     return snapshot
 
 
-# Greedy match: captures from the opening fence to the LAST closing fence, so
-# triple-backticks INSIDE the JSON (e.g. in a negative-prompt example) do not
-# truncate the block. The closing fence is OPTIONAL and the block must be at
-# the very end of the reply — some models forget to close it.
-_ACTIONS_RE = re.compile(r"```app-actions\s*(\{.*\})\s*(?:```)?\s*$", re.DOTALL)
+# Greedy match: captures from the opening fence to the LAST closing brace, so
+# triple-backticks INSIDE the JSON do not truncate the block. The closing
+# fence is OPTIONAL, the block must be at the very end of the reply, and any
+# stray junk after the final brace (e.g. a stray backtick) is tolerated —
+# models do all of these.
+_ACTIONS_RE = re.compile(r"```app-actions\s*(\{.*\})[^}]*$", re.DOTALL)
 
 
 def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]]]:

@@ -142,6 +142,20 @@ Once the model is selected (always a best-quality option above), pick the
 (192 GB, ~$2.39/hr) or other overpriced GPUs for SDXL workloads — always
 verify against the live catalog prices before finalizing.
 
+### App defaults (pre-configured, verified working)
+
+The app ships pre-configured with these defaults — recommend them as-is and
+do NOT invent alternative URLs:
+
+- Default checkpoint: **RealVisXL V4.0** — verified download URL:
+  `https://huggingface.co/SG161222/RealVisXL_V4.0/resolve/main/RealVisXL_V4.0.safetensors`
+- Default workflow: `sdxl_text2img.json` (1024×1024, dpmpp_2m + karras,
+  28 steps, CFG 7).
+- Default GPU: auto-selected as the cheapest option with ≥ 24 GB VRAM.
+- Other model families (Pony V6, Illustrious/NoobAI, Juggernaut XL) live on
+  Civitai and need the user's Civitai API key; only propose Civitai URLs in
+  the `/api/download/models/<version_id>` format the user provides.
+
 ### Prompt/setting defaults for photorealistic output
 
 - Sampler: `dpmpp_2m` + `karras` scheduler (SDXL); `dpmpp_2m_sde` + `karras`

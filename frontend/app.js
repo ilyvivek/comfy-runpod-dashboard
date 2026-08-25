@@ -387,6 +387,18 @@ async function init() {
             opt.textContent = gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr` : gpu.label;
             sel.appendChild(opt);
         }
+        // Default selection: the CHEAPEST GPU with at least 24 GB VRAM — the
+        // sweet spot for SDXL photorealism (quality first, then minimum cost).
+        const viable = state.gpus
+            .filter((g) => (g.vram_gb || 0) >= 24 && g.cost_per_hr > 0)
+            .sort((a, b) => a.cost_per_hr - b.cost_per_hr);
+        if (viable.length) {
+            const idx = state.gpus.indexOf(viable[0]);
+            if (idx >= 0) {
+                sel.selectedIndex = idx;
+                log(`Default GPU auto-selected: ${viable[0].label} (cheapest with >= 24 GB VRAM).`);
+            }
+        }
         log(`Loaded ${state.gpus.length} GPU option(s).`);
     } catch (err) {
         log(`Could not load GPU catalog: ${err.message}`, "err");
@@ -406,7 +418,9 @@ async function init() {
         log(`Could not load workflows: ${err.message}`, "err");
     }
 
-    addModelRow("checkpoints", "https://huggingface.co/runwayml/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors");
+    // Default model: RealVisXL V4.0 (verified HuggingFace repo) — top-tier
+    // photorealistic SDXL, matches the quality-first reference standard.
+    addModelRow("checkpoints", "https://huggingface.co/SG161222/RealVisXL_V4.0/resolve/main/RealVisXL_V4.0.safetensors");
 
     $("btn-start").addEventListener("click", startPod);
     $("btn-terminate").addEventListener("click", terminatePod);
