@@ -19,7 +19,8 @@ minutes of inactivity (idle watchdog, configurable via `IDLE_TERMINATE_MINUTES`)
 desktop_app.py (pywebview window)
    └─ starts uvicorn in a background thread
         └─ backend/main.py (FastAPI, http://127.0.0.1:8777)
-             ├─ backend/runpod_manager.py  → RunPod GraphQL API
+             ├─ backend/runpod_manager.py  → RunPod REST API (deploy/poll/terminate)
+             │                               + GraphQL (GPU catalog, account check)
              ├─ backend/comfy_client.py    → ComfyUI HTTP + WebSocket on the pod
              ├─ backend/assistant.py       → OpenRouter chat API
              └─ serves frontend/ (HTML/JS/CSS) and outputs/ gallery
@@ -32,24 +33,40 @@ desktop_app.py (pywebview window)
 
 ## 3. Pod lifecycle (backend/runpod_manager.py)
 
-1. **Create** — GraphQL mutation `podFindAndDeployOnDemand` with:
-   - GPU id chosen in the UI (live catalog from the `gpuTypes` query, priced
-     via `securePrice`/`communityPrice`).
-   - Base image `runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel`.
-   - Port `8188/http` exposed; `volumeInMb: 0` — **no network volume, ever**.
-   - A generated **bootstrap bash script** as docker args.
-2. **Bootstrap script** (runs inside the pod): installs `aria2` + `git`,
-   downloads each model with `aria2c -x16 -s16` (16 connections) into the
-   right `ComfyUI/models/` subfolder (HuggingFace links get the HF token
-   header; Civitai links get the Civitai token header), clones custom nodes,
-   installs their pip requirements, then launches ComfyUI on `0.0.0.0:8188`.
-3. **Polling** — a background task polls the pod every 10 s until
-   `desiredStatus == RUNNING`; then the backend health-checks
+1. **Ephemeral template** — before deploying, the app creates a ONE-OFF
+   private template via `POST https://rest.runpod.io/v1/templates` carrying
+   this launch's bootstrap script in `dockerStartCmd` (an ARRAY, Docker exec
+   form: `["bash", "-lc", script]`). Base image:
+   `runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404` (verified to exist on
+   Docker Hub). The template is DELETED when the pod terminates, so nothing
+   accumulates on the account.
+2. **Create** — `POST https://rest.runpod.io/v1/pods` with `gpuTypeIds`
+   (array), `ports` (array, `["8188/http"]`), `env` (dict), `cloudType`
+   (`COMMUNITY` or `SECURE`), `volumeInGb: 0` — **no network volume, ever**.
+   - **Deploy ladder:** every (GPU, cloud) pair is ranked on ONE global
+     cheapest-first ladder (Community and Secure combined, per-cloud prices
+     from the `gpuTypes` query); the user's manually-picked GPU goes first.
+     Availability fluctuates per cloud per minute — rejections
+     ("no instances currently available") are normal and the ladder walks up.
+   - IMPORTANT: the old GraphQL mutation `podFindAndDeployOnDemand` is BROKEN
+     on RunPod's side — it rejects every deploy with a bogus
+     `SUPPLY_CONSTRAINT` error while the console (REST) works. Do not use it.
+3. **Bootstrap script** (runs inside the pod): clones ComfyUI itself (the
+   `runpod/pytorch` base image does NOT ship it) and installs its pip
+   requirements, installs `aria2` + `git`, downloads each model with
+   `aria2c -x16 -s16` (16 connections) into the right `ComfyUI/models/`
+   subfolder (HuggingFace links get the HF token header; Civitai links get
+   the Civitai token header), clones custom nodes, installs their pip
+   requirements, then launches ComfyUI on `0.0.0.0:8188`.
+4. **Polling** — a background task polls `GET /v1/pods/{id}` every 10 s until
+   `desiredStatus == RUNNING` (this endpoint has `lastStartedAt`, NOT
+   `uptimeSeconds`); then the backend health-checks
    `https://{pod_id}-8188.proxy.runpod.net/system_stats` until ComfyUI
-   responds (up to 15 min — model downloads take a while).
-4. **Terminate** — GraphQL `podTerminate`. Idempotent; retried once on
-   failure; on double failure the log screams for a manual console check.
-5. **Idle watchdog** — background task; if the pod runs with no generation
+   responds (up to 15 min — ComfyUI clone + model downloads take a while).
+5. **Terminate** — `DELETE /v1/pods/{id}` (HTTP 204), then the ephemeral
+   template is deleted too. Idempotent; retried once on failure; on double
+   failure the log screams for a manual console check.
+6. **Idle watchdog** — background task; if the pod runs with no generation
    activity for `IDLE_TERMINATE_MINUTES` (default 15), it auto-terminates.
 
 ## 4. Generation flow (backend/comfy_client.py)
@@ -67,9 +84,14 @@ desktop_app.py (pywebview window)
 
 ## 5. Services used
 
-- **RunPod** (GPU rental) — GraphQL `https://api.runpod.io/graphql`,
-  authenticated with the `Authorization: Bearer <key>` header ONLY (adding
-  the `apiKey` URL parameter breaks `myself` queries — verified live).
+- **RunPod** (GPU rental)
+  - REST `https://rest.runpod.io/v1` — pod deploy (`POST /pods`), status
+    (`GET /pods/{id}`), terminate (`DELETE /pods/{id}`), templates
+    (`POST/GET/DELETE /templates`). This is the ONLY working deploy path.
+  - GraphQL `https://api.runpod.io/graphql` — GPU catalog (`gpuTypes` with
+    `securePrice`/`communityPrice`) and account check (`myself`).
+  - Auth for both: `Authorization: Bearer <key>` header ONLY (adding the
+    `apiKey` URL parameter breaks `myself` queries — verified live).
   - KNOWN LIMITATION: RunPod's API does not expose the account credit balance
     to API keys. The dashboard links to runpod.io/console/billing instead.
 - **HuggingFace** (model hosting) — token sent as a download auth header.

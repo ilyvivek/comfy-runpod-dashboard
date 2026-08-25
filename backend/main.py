@@ -91,6 +91,9 @@ class GpuCandidate(BaseModel):
     id: str
     label: str = ""
     cost_per_hr: float = 0.0
+    # Per-cloud prices power the global cheapest-first deploy ladder.
+    community_price: float = 0.0
+    secure_price: float = 0.0
 
 
 class PodStartRequest(BaseModel):

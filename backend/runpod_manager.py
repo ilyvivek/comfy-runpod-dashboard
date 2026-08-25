@@ -35,19 +35,24 @@ BASE_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
 
 
 def _redact(text: str) -> str:
-    """Remove API keys/tokens from text before it goes anywhere near a log."""
+    """Remove API keys/tokens from text before it goes anywhere near a log.
+
+    Also collapses whitespace/newlines so raw API errors can never split a
+    log line in two (seen in dashboard.log 2026-08).
+    """
     text = re.sub(r"(hf_|rpa_|sk-or-)[A-Za-z0-9_\-]+", r"\1***", text)
     text = re.sub(r"Bearer [A-Za-z0-9_\-\.]+", "Bearer ***", text)
-    return text
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
 
 # Fallback GPU catalog used when the live RunPod GPU query is unavailable.
 # Prices are approximate on-demand $/hr and shown in the UI for guidance only.
 FALLBACK_GPU_CATALOG = [
-    {"id": "NVIDIA GeForce RTX 4090", "label": "RTX 4090 · 24 GB VRAM", "vram_gb": 24, "cost_per_hr": 0.69},
-    {"id": "NVIDIA RTX A6000", "label": "RTX A6000 · 48 GB VRAM", "vram_gb": 48, "cost_per_hr": 1.69},
-    {"id": "NVIDIA RTX 6000 Ada", "label": "RTX 6000 Ada · 48 GB VRAM", "vram_gb": 48, "cost_per_hr": 2.29},
-    {"id": "NVIDIA L40S", "label": "L40S · 48 GB VRAM", "vram_gb": 48, "cost_per_hr": 1.19},
-    {"id": "NVIDIA H100", "label": "H100 · 80 GB VRAM", "vram_gb": 80, "cost_per_hr": 3.99},
+    {"id": "NVIDIA GeForce RTX 4090", "label": "RTX 4090 · 24 GB VRAM", "vram_gb": 24, "cost_per_hr": 0.69, "community_price": 0.69, "secure_price": 0.69},
+    {"id": "NVIDIA RTX A6000", "label": "RTX A6000 · 48 GB VRAM", "vram_gb": 48, "cost_per_hr": 1.69, "community_price": 1.69, "secure_price": 1.69},
+    {"id": "NVIDIA RTX 6000 Ada", "label": "RTX 6000 Ada · 48 GB VRAM", "vram_gb": 48, "cost_per_hr": 2.29, "community_price": 2.29, "secure_price": 2.29},
+    {"id": "NVIDIA L40S", "label": "L40S · 48 GB VRAM", "vram_gb": 48, "cost_per_hr": 1.19, "community_price": 1.19, "secure_price": 1.19},
+    {"id": "NVIDIA H100", "label": "H100 · 80 GB VRAM", "vram_gb": 80, "cost_per_hr": 3.99, "community_price": 3.99, "secure_price": 3.99},
 ]
 
 
@@ -155,8 +160,13 @@ class RunPodManager:
                     "id": g["id"],
                     "label": f"{g.get('displayName', g['id'])} · {g.get('memoryInGb', '?')} GB VRAM",
                     "vram_gb": g.get("memoryInGb"),
-                    # Secure cloud price preferred; fall back to community price.
+                    # Display price: secure preferred, community fallback.
                     "cost_per_hr": g.get("securePrice") or g.get("communityPrice") or 0.0,
+                    # Per-cloud prices power the global cheapest-first ladder
+                    # (a cheap Community option must be tried before a pricier
+                    # Secure one, regardless of GPU order).
+                    "community_price": g.get("communityPrice") or 0.0,
+                    "secure_price": g.get("securePrice") or 0.0,
                 }
                 for g in types
             ]
@@ -222,6 +232,13 @@ class RunPodManager:
             'echo "[bootstrap] Starting ComfyUI pod setup at $(date -u)"',
             # aria2c for multi-connection downloads
             "apt-get update -qq && apt-get install -y -qq aria2 git >/dev/null 2>&1 || true",
+            # ---- Get ComfyUI ITSELF ----
+            # Verified 2026-08: the runpod/pytorch base image does NOT ship
+            # ComfyUI. Without this clone, `cd /ComfyUI` fails and the pod
+            # runs forever with no web service (endless 404 health checks).
+            f"if [ ! -d {COMFYUI_DIR} ]; then "
+            f"git clone --depth 1 https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR}; fi",
+            f"pip install -q -r {COMFYUI_DIR}/requirements.txt",
             f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings}}",
             "",
             "# ---- Download models at datacenter speed (aria2c, 16 connections) ----",
@@ -355,13 +372,27 @@ class RunPodManager:
         if CIVITAI_API_KEY:
             env_map["CIVITAI_API_KEY"] = CIVITAI_API_KEY
 
-        # Build a flat, ordered option list: for every GPU (cheapest that
-        # meets the VRAM requirement first) COMMUNITY cloud is tried before
-        # SECURE cloud — user preference confirmed 2026-08. Supply constraints
-        # are NORMAL: when one option is sold out, the next is tried.
+        # Build ONE globally price-sorted option ladder across BOTH clouds
+        # (user request, 2026-08): every (GPU, cloud) pair is ranked by its
+        # own price, so a cheap Community option is tried before a pricier
+        # Secure one regardless of GPU order. The user's manually-picked GPU
+        # still goes first. Supply constraints are NORMAL: when one option
+        # is sold out, the next cheapest is tried.
         CLOUD_ORDER = ["COMMUNITY", "SECURE"]
-        options = [(gpu, cloud) for gpu in attempts for cloud in CLOUD_ORDER]
+
+        def _pair_price(gpu: dict[str, Any], cloud: str) -> float:
+            if cloud == "COMMUNITY":
+                return gpu.get("community_price") or gpu.get("cost_per_hr") or 0.0
+            return gpu.get("secure_price") or gpu.get("cost_per_hr") or 0.0
+
+        user_gpu = attempts[0]
+        rest = attempts[1:]
+        user_options = sorted(((user_gpu, c) for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
+        rest_options = sorted(((g, c) for g in rest for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
+        options = user_options + rest_options
         total_attempts = len(options)
+        logger.info("[PodManager] Option ladder (cheapest first): %s",
+                    [f"{g['label']}@{c}=${_pair_price(g, c):.2f}" for g, c in options[:8]] + (["..."] if len(options) > 8 else []))
         last_error = "unknown error"
         for attempt_idx, (gpu, cloud_type) in enumerate(options, start=1):
             body = {
@@ -375,8 +406,8 @@ class RunPodManager:
                 "env": env_map,
                 "supportPublicIp": True,
             }
-            logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s ($%.2f/hr catalog), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
-                        attempt_idx, total_attempts, cloud_type, gpu["label"], gpu.get("cost_per_hr", 0), container_disk_gb, len(models), len(custom_nodes), len(env_map))
+            logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s ($%.2f/hr for this cloud), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
+                        attempt_idx, total_attempts, cloud_type, gpu["label"], _pair_price(gpu, cloud_type), container_disk_gb, len(models), len(custom_nodes), len(env_map))
             logger.info("[PodManager] Calling RunPod API (machine-to-machine): deploying pod via REST at %s/pods — this is an app-to-API call, not a web page.", REST_URL)
             self.state = PodState(
                 status="creating",

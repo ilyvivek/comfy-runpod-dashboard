@@ -109,6 +109,7 @@ Backend and frontend code must log extensively so failures are diagnosable from 
 
 - Keep [`plans/plan.md`](plans/plan.md) updated when architecture decisions change.
 - Update this file whenever new standing rules are agreed with the user (and push that change too).
+- **AI reference manual sync (user mandate, 2026-08):** whenever a modification is relevant to the built-in AI assistant — new API facts, pricing/deploy behavior, workflow changes, settings, or limitations — update [`backend/assistant_knowledge.md`](backend/assistant_knowledge.md) in the SAME task so the assistant never answers from stale knowledge.
 
 ## 12. Automatic post-task self-review (mandatory)
 
@@ -157,3 +158,6 @@ Whenever you complete a task, you MUST automatically look back through the conve
 - Python venv is at `venv/` (Python 3.14); always invoke via `.\venv\Scripts\python.exe`.
 - The exe build bundles `frontend/` and `workflows/` via `--add-data`; if new static asset folders are added, update [`scripts/build_exe.bat`](scripts/build_exe.bat) AND the path-resolution logic in the backend so paths work both from source and frozen (PyInstaller `sys._MEIPASS`).
 - RunPod pods are created WITHOUT network volumes; models download at startup inside the pod via `aria2c`. Never persist anything on the pod side.
+- **RunPod deploy MUST use the REST API** (`https://rest.runpod.io/v1/pods`), NOT the GraphQL `podFindAndDeployOnDemand` mutation — the mutation rejects EVERY deploy with a bogus `SUPPLY_CONSTRAINT` error while the RunPod console (REST) works. Verified live 2026-08 after a multi-hour outage. REST field shapes: `gpuTypeIds` (array), `ports` (array), `env` (dict); templates take `dockerStartCmd` as an ARRAY (Docker exec form). Terminate = `DELETE /v1/pods/{id}` (204). Status = `GET /v1/pods/{id}` (has `desiredStatus`, `lastStartedAt`; NO `uptimeSeconds`).
+- The `runpod/pytorch` base image does NOT ship ComfyUI — the bootstrap script must clone it (`git clone https://github.com/comfyanonymous/ComfyUI`) and `pip install -r requirements.txt` before launching.
+- Deploy ladder: every (GPU, cloud) pair is ranked on ONE global cheapest-first ladder (Community and Secure combined); the user's manually-picked GPU goes first. Availability fluctuates per cloud per minute — rejections are normal and the ladder walks up.

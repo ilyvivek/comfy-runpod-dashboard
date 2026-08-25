@@ -274,12 +274,20 @@ async function startPod() {
     const gpuSel = $("gpu-select");
     const chosen = state.gpus[gpuSel.selectedIndex] || {};
     // Fallback candidates: EVERY GPU with >= 24 GB VRAM (the reference
-    // manual's SDXL requirement), sorted cheapest-first, so the deploy walks
-    // up the whole price ladder until one tier has capacity.
+    // manual's SDXL requirement). Per-cloud prices are passed through so the
+    // backend can rank every GPU+cloud pair on ONE global cheapest-first
+    // ladder (a $0.25 Community option is tried before a $0.30 Secure one).
     const candidates = state.gpus
         .filter((g) => (g.vram_gb || 0) >= 24 && g.cost_per_hr > 0)
-        .sort((a, b) => a.cost_per_hr - b.cost_per_hr)
-        .map((g) => ({ id: g.id, label: g.label, cost_per_hr: g.cost_per_hr }));
+        .sort((a, b) => Math.min(a.community_price || a.cost_per_hr, a.secure_price || a.cost_per_hr) -
+                         Math.min(b.community_price || b.cost_per_hr, b.secure_price || b.cost_per_hr))
+        .map((g) => ({
+            id: g.id,
+            label: g.label,
+            cost_per_hr: g.cost_per_hr,
+            community_price: g.community_price || 0,
+            secure_price: g.secure_price || 0,
+        }));
     const payload = {
         gpu_id: chosen.id || gpuSel.value,
         gpu_label: chosen.label || gpuSel.value,
