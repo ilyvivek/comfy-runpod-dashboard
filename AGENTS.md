@@ -44,8 +44,9 @@ The user is **NOT a coder**. Every explanation, log message, test instruction, e
 - Python 3.10+ / FastAPI backend in [`backend/`](backend/); all pip installs MUST use the venv executable (`.\venv\Scripts\python.exe -m pip ...`) — never global pip.
 - Frontend lives in [`frontend/`](frontend/) as plain HTML/JS/CSS served by FastAPI; desktop shell via pywebview ([`desktop_app.py`](desktop_app.py)).
 - ComfyUI workflow templates live in [`workflows/`](workflows/) in **API format**.
-- Generated assets go to `outputs/YYYY-MM-DD/` (never committed).
+- Generated assets go to `outputs/YYYY-MM-DD/` (never committed). Saved filenames are `<HHMMSS>_<original>` so same-day sessions can never collide.
 - Windows packaging: PyInstaller build via [`scripts/build_exe.bat`](scripts/build_exe.bat); shortcuts via [`scripts/create_shortcuts.ps1`](scripts/create_shortcuts.ps1).
+- **REBUILD AFTER CHANGES (standing rule, 2026-08):** the user runs the PACKAGED EXE, not the source. After ANY change to backend/, frontend/, workflows/, or anything the exe bundles, RUN `scripts\build_exe.bat` IN THE SAME TASK before reporting completion — pushing code alone leaves the user running stale behavior. Verify the build finished OK; if it cannot run (e.g. no PyInstaller in this environment), say so explicitly in the completion summary.
 
 ## 5. Core Product Constraint
 

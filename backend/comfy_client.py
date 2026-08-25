@@ -255,8 +255,9 @@ class ComfyClient:
                     # UNIQUE local name: every fresh pod restarts ComfyUI's file
                     # counter at _00001_, so the bare filename COLLIDED across
                     # sessions and silently overwrote older images (seen live
-                    # 2026-08-24). Prefix with time + prompt id — never collides.
-                    dest = day_dir / f"{datetime.now().strftime('%H%M%S')}_{prompt_id[:8]}_{filename}"
+                    # 2026-08-24). Prefix with the generation time (user choice:
+                    # no random IDs) — same-second collisions get an _x suffix.
+                    dest = day_dir / f"{datetime.now().strftime('%H%M%S')}_{filename}"
                     while dest.exists():
                         dest = dest.with_name(f"{dest.stem}_x{dest.suffix}")
                     dest.write_bytes(file_resp.content)

@@ -89,8 +89,9 @@ desktop_app.py (pywebview window)
    These are relayed to the dashboard over `/api/ws/progress`.
 4. When finished, `/history/{prompt_id}` lists outputs; each is downloaded
    from `/view` and saved to `outputs/YYYY-MM-DD/` with a UNIQUE name:
-   `HHMMSS_<prompt-id-prefix>_<original>.png` (bare names collided across
-   sessions because every fresh pod restarts ComfyUI's counter at _00001_,
+   `HHMMSS_<original>.png` — the prefix is the generation time, so filenames
+   sort chronologically and same-day sessions can never collide (bare names
+   collided because every fresh pod restarts ComfyUI's counter at _00001_,
    which silently overwrote older images — fixed 2026-08-25).
 5. **Embedded recipes:** ComfyUI stores the FULL prompt graph inside every
    PNG it saves. The app reads this back (`backend/image_metadata.py`) and
