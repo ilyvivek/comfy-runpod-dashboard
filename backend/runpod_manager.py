@@ -73,6 +73,7 @@ class PodState:
     last_activity: float = 0.0       # unix seconds of last generation activity (idle watchdog)
     error: str = ""
     proxy_base_url: str = ""         # https://{pod_id}-8188.proxy.runpod.net
+    comfy_ready: bool = False        # True once ComfyUI answered a health check
 
     def to_dict(self) -> dict[str, Any]:
         now = time.time()
@@ -89,6 +90,7 @@ class PodState:
             "idle_minutes": round((now - self.last_activity) / 60) if self.last_activity else 0,
             "error": self.error,
             "comfy_url": self.proxy_base_url,
+            "comfy_ready": self.comfy_ready,
         }
 
 
@@ -338,12 +340,18 @@ class RunPodManager:
         custom_nodes: list[str],
         container_disk_gb: int = 30,
         gpu_candidates: list[dict[str, Any]] | None = None,
+        on_boot: Optional[Any] = None,
     ) -> PodState:
         """Deploy a fresh on-demand pod. Refuses if a pod is already active.
 
         gpu_candidates: ordered fallback list (cheapest first) of GPUs that
         meet the model's VRAM requirement. If the first choice has no
         available supply, the next cheapest is tried automatically.
+
+        on_boot: optional async callback (stage:int, label:str, status:str)
+        used to stream staged boot progress to the dashboard. Stage 1 is
+        emitted here (template created); stages 2-4 come from
+        wait_until_comfy_ready.
         """
         if self.state.pod_id and self.state.status not in ("offline", "error", "terminating"):
             logger.warning("[PodManager] Refusing to create pod: pod %s is already active with status %s.", self.state.pod_id, self.state.status)
@@ -351,6 +359,13 @@ class RunPodManager:
 
         bootstrap = self.generate_bootstrap_script(models, custom_nodes)
         template_id = await self._create_ephemeral_template(bootstrap, container_disk_gb)
+
+        # Boot stage 1 of 4: the launch template now exists.
+        if on_boot:
+            try:
+                await on_boot(1, "Launch template created", "done")
+            except Exception as exc:
+                logger.warning("[PodManager] Boot-progress callback failed for stage 1: %s", exc)
 
         # Build the ordered attempt list: the user's pick first, then the
         # cheapest alternatives that still meet the VRAM requirement.
@@ -588,32 +603,89 @@ class RunPodManager:
         self.state = PodState(status="offline")
         return self.state
 
-    async def wait_until_comfy_ready(self, timeout: float = 900.0, interval: float = 10.0) -> bool:
+    async def _probe_models_ready(self) -> tuple[bool, int]:
+        """Ask ComfyUI which checkpoint models it can see.
+
+        Returns (reachable, checkpoint_count). The bootstrap downloads all
+        models BEFORE launching ComfyUI, so once it answers at all the models
+        should already be on disk — this is a confirmation, not a wait.
+        """
+        for endpoint in ("/api/object_info/checkpoints", "/object_info/checkpoints"):
+            try:
+                resp = await self._client.get(f"{self.state.proxy_base_url}{endpoint}", timeout=8.0)
+                if resp.status_code == 200:
+                    names = list((resp.json() or {}).keys())
+                    return True, len(names)
+                logger.info("[PodManager] Model probe %s returned HTTP %d (expected 200).", endpoint, resp.status_code)
+            except Exception as exc:
+                logger.info("[PodManager] Model probe %s failed: %s.", endpoint, exc)
+        return False, 0
+
+    async def wait_until_comfy_ready(
+        self,
+        timeout: float = 900.0,
+        interval: float = 10.0,
+        on_boot: Optional[Any] = None,
+    ) -> bool:
         """Wait until ComfyUI answers HTTP on the pod's proxy URL.
 
         Returns True when ready, False on timeout. Model downloads can take
         many minutes, hence the generous default timeout (15 min).
+
+        on_boot: optional async callback (stage:int, label:str, status:str)
+        streaming boot stages 2-4 to the dashboard (stage 1 was emitted by
+        create_pod when the launch template was created).
         """
+        async def _emit(stage: int, label: str, status: str) -> None:
+            if not on_boot:
+                return
+            try:
+                await on_boot(stage, label, status)
+            except Exception as exc:
+                logger.warning("[PodManager] Boot-progress callback failed for stage %d: %s", stage, exc)
+
         if not self.state.proxy_base_url:
             logger.warning("[PodManager] wait_until_comfy_ready called but no proxy URL exists (status=%s).", self.state.status)
+            await _emit(2, "No pod address available — cannot health-check", "failed")
             return False
 
         deadline = time.time() + timeout
         logger.info("[PodManager] Health-checking ComfyUI at %s (timeout %.0f s)...", self.state.proxy_base_url, timeout)
+        stage2_done = False
         while time.time() < deadline:
             if self.state.status not in ("starting", "running", "creating"):
                 logger.warning("[PodManager] Aborting health check — pod status is now %s.", self.state.status)
+                await _emit(3, f"Health check aborted — pod entered state '{self.state.status}'", "failed")
                 return False
+            if not stage2_done and self.state.status == "running":
+                # Boot stage 2 of 4: RunPod reports the pod as RUNNING.
+                stage2_done = True
+                logger.info("[PodManager] Boot stage 2/4 reached: pod is RUNNING (billing active).")
+                await _emit(2, "Pod is running (billing active)", "done")
             try:
                 resp = await self._client.get(f"{self.state.proxy_base_url}/system_stats", timeout=8.0)
                 if resp.status_code == 200:
+                    self.state.comfy_ready = True
                     logger.info("[PodManager] ComfyUI is UP at %s (took %.0f s total).", self.state.proxy_base_url, timeout - (deadline - time.time()))
+                    # Boot stage 3 of 4: ComfyUI answers HTTP.
+                    await _emit(3, "ComfyUI is online", "done")
+                    reachable, count = await self._probe_models_ready()
+                    if reachable and count:
+                        logger.info("[PodManager] Boot stage 4/4: ComfyUI lists %d checkpoint model(s).", count)
+                        await _emit(4, f"Models ready — {count} checkpoint(s) visible to ComfyUI", "done")
+                    elif reachable:
+                        logger.warning("[PodManager] Model probe succeeded but listed 0 checkpoints (expected >= 1 when models were queued). Continuing anyway.")
+                        await _emit(4, "ComfyUI lists no checkpoints — continuing anyway", "done")
+                    else:
+                        logger.warning("[PodManager] Could not confirm models via object_info — continuing anyway.")
+                        await _emit(4, "Could not verify models — continuing anyway", "done")
                     return True
                 logger.info("[PodManager] Health check got HTTP %d (expected 200) — ComfyUI not ready yet.", resp.status_code)
             except Exception:
                 pass  # Not up yet; pod may still be booting/downloading models.
             await asyncio.sleep(interval)
         logger.error("[PodManager] ComfyUI did NOT become ready within %.0f seconds at %s.", timeout, self.state.proxy_base_url)
+        await _emit(3, "ComfyUI did not come online in time", "failed")
         return False
 
 

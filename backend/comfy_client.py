@@ -182,7 +182,11 @@ class ComfyClient:
                     event: dict[str, Any] = {"type": mtype, "data": data}
 
                     if mtype == "progress" and data.get("prompt_id") in (None, prompt_id):
-                        step, max_step = data.get("step", 0), data.get("max_step", 0)
+                        # ComfyUI's progress frames carry "value"/"max" (verified
+                        # against the SDXL run that logged "step 0 of 0" — the
+                        # old "step"/"max_step" keys simply do not exist).
+                        step = data.get("step", data.get("value", 0))
+                        max_step = data.get("max_step", data.get("max", 0))
                         if step != last_step:  # log only on change, not every tick
                             pct = round(100 * step / max_step) if max_step else 0
                             logger.info("[ComfyClient] Progress: step %d of %d (%d%%).", step, max_step, pct)

@@ -63,6 +63,12 @@ desktop_app.py (pywebview window)
    `uptimeSeconds`); then the backend health-checks
    `https://{pod_id}-8188.proxy.runpod.net/system_stats` until ComfyUI
    responds (up to 15 min — ComfyUI clone + model downloads take a while).
+   - **Staged boot progress:** the whole launch is streamed to the dashboard
+     over `/api/ws/progress` as `boot_stage` events: stage 1 template created,
+     stage 2 pod RUNNING, stage 3 ComfyUI health check OK, stage 4 models
+     confirmed via `/api/object_info/checkpoints`. The Live Progress panel
+     shows these as a four-step checklist. RunPod's API has NO pod console-log
+     streaming, so staging (not raw logs) is the only possible progress view.
 5. **Terminate** — `DELETE /v1/pods/{id}` (HTTP 204), then the ephemeral
    template is deleted too. Idempotent; retried once on failure; on double
    failure the log screams for a manual console check.
@@ -76,8 +82,10 @@ desktop_app.py (pywebview window)
    fills prompt, negative prompt, seed, steps, CFG, sampler, scheduler, and
    appends LoRA trigger words to the positive prompt.
 2. `POST /prompt` with a random `client_id`; ComfyUI returns a `prompt_id`.
-3. A WebSocket to `/ws?clientId=...` streams `progress` (step/max_step),
-   `executing` (node), `execution_error`, and `execution_success` events.
+3. A WebSocket to `/ws?clientId=...` streams `progress`, `executing` (node),
+   `execution_error`, and `execution_success` events. IMPORTANT (verified from
+   the "step 0 of 0" bug): ComfyUI's `progress` frames carry the fields
+   `value` and `max` — there are NO `step`/`max_step` fields.
    These are relayed to the dashboard over `/api/ws/progress`.
 4. When finished, `/history/{prompt_id}` lists outputs; each is downloaded
    from `/view` and saved to `outputs/YYYY-MM-DD/`.
@@ -241,10 +249,13 @@ logs — only "configured: yes/no".
 ## 9. Frontend map (frontend/)
 
 - `index.html` — top bar (status pill, balance link, rate/session/idle),
-  Pod Control card, Generation card, Live Progress card, Gallery card,
-  right-edge AI notch + full-height assistant panel.
+  Pod Control card, Generation card, Live Progress card (with the four-step
+  pod-boot checklist), Gallery card, right-edge AI notch + full-height
+  assistant panel.
 - `app.js` — polls `/api/pod/status` every 5 s, balance every 30 s, WebSocket
-  progress, gallery refresh, assistant chat + action approval flow.
+  progress + boot-stage events, gallery refresh, assistant chat + action
+  approval flow. Dragging the assistant panel's left handle resizes it
+  (400–900 px); DOUBLE-CLICKING the handle resets it to the default 510 px.
 - `style.css` — glassmorphic dark theme (frosted panels, ambient glows).
 
 ## 10. Assistant action protocol
@@ -255,3 +266,13 @@ red/green diff). Actions: `set_prompt`, `set_negative_prompt`, `set_seed`,
 `clear_models`, `launch_pod`, `terminate_pod`, `generate`, and
 `edit_knowledge` (find/replace in THIS file). The assistant never claims an
 action was applied — approval happens in the UI.
+
+Robustness (added 2026-08): if the app-actions block is malformed JSON, the
+backend first tries to REPAIR it (strip markdown fences, ignore trailing junk
+after the final brace) and, if that fails, asks the model ONCE to resend the
+same proposals as valid JSON before giving up.
+
+Real-time awareness: every chat receives a live snapshot of the app — pod
+status/costs, ComfyUI readiness, GPU catalog, workflows, outputs count, and
+the last 50 log lines. The same secret-free snapshot is available for
+diagnostics at `GET /api/debug/state`.

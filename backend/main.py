@@ -25,6 +25,11 @@ from backend.config import APP_HOST, APP_PORT, OUTPUT_DIR, missing_secrets
 from backend.comfy_client import ComfyClient
 from backend.runpod_manager import runpod_manager
 
+# Importing the assistant at startup attaches its recent-log ring buffer to
+# the root logger, so the last-50-lines tail (assistant awareness +
+# /api/debug/state) covers the WHOLE session, not just from the first chat.
+import backend.assistant  # noqa: F401  (side-effect import, see comment)
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
@@ -147,6 +152,24 @@ async def pod_status() -> dict[str, Any]:
     return runpod_manager.state.to_dict()
 
 
+@app.get("/api/debug/state")
+async def debug_state() -> dict[str, Any]:
+    """Secret-free live snapshot of the whole app for diagnostics.
+
+    Contains: pod state, ComfyUI readiness, workflows, outputs, and the last
+    50 log lines. No API keys ever (only configured yes/no flags) — AGENTS.md
+    Section 15. The built-in assistant reads the same snapshot.
+    """
+    from backend.assistant import build_debug_state
+
+    snap = build_debug_state()
+    logger.info(
+        "[Server] Debug state requested: pod status=%s, comfy_ready=%s, %d output(s), %d recent log line(s).",
+        snap["pod"]["status"], snap["comfy_ready"], snap["outputs_count"], len(snap["recent_logs"]),
+    )
+    return snap
+
+
 @app.get("/api/account")
 async def get_account() -> dict[str, Any]:
     """RunPod account credit balance, shown in the dashboard top bar."""
@@ -163,6 +186,11 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
     if missing:
         raise HTTPException(status_code=400, detail=f"Missing configuration: {', '.join(missing)}. Copy .env.example to .env and fill it in.")
     logger.info("[Server] Pod start requested: gpu=%s, %d model(s), %d custom node(s).", req.gpu_label or req.gpu_id, len(req.models), len(req.custom_nodes))
+
+    async def _on_boot(stage: int, label: str, status: str) -> None:
+        """Relay staged boot progress (template → running → ComfyUI → models)."""
+        await broadcast({"type": "boot_stage", "data": {"stage": stage, "total": 4, "label": label, "status": status}})
+
     try:
         state = await runpod_manager.create_pod(
             gpu_id=req.gpu_id,
@@ -172,6 +200,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             custom_nodes=req.custom_nodes,
             container_disk_gb=req.container_disk_gb,
             gpu_candidates=[c.model_dump() for c in req.gpu_candidates],
+            on_boot=_on_boot,
         )
     except RuntimeError as exc:
         # Log BEFORE raising so pod-start failures are always diagnosable
@@ -185,7 +214,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
 
     # Wait for ComfyUI to come up in the background so the UI stays responsive.
     async def _wait_ready() -> None:
-        ready = await runpod_manager.wait_until_comfy_ready()
+        ready = await runpod_manager.wait_until_comfy_ready(on_boot=_on_boot)
         await broadcast({"type": "pod_ready", "data": {"ready": ready, "comfy_url": runpod_manager.state.proxy_base_url}})
 
     asyncio.create_task(_wait_ready())
@@ -226,6 +255,25 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
 
     workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
     injected = ComfyClient.inject_parameters(workflow, req.params)
+
+    # One INFO line per generation with everything needed to debug quality
+    # issues from the log alone (prompt truncated to 200 chars).
+    def _short(value: Any, limit: int = 200) -> str:
+        text = "" if value is None else str(value)
+        return text if len(text) <= limit else f"{text[:limit]}... (+{len(text) - limit} chars)"
+
+    p = req.params
+    logger.info(
+        "[Server] Generation request details: workflow=%s | prompt=%s | negative=%s | seed=%s | steps=%s | cfg=%s | sampler=%s | scheduler=%s",
+        req.workflow,
+        _short(p.get("prompt")),
+        _short(p.get("negative_prompt")),
+        p.get("seed"),
+        p.get("steps"),
+        p.get("cfg"),
+        p.get("sampler_name") or "(workflow default)",
+        p.get("scheduler") or "(workflow default)",
+    )
 
     _active_client = ComfyClient(runpod_manager.state.proxy_base_url)
     runpod_manager.touch_activity()

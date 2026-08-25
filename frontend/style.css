@@ -374,6 +374,46 @@ body.panel-open .assistant-tab { display: none; }
 .assistant-resize:hover { background: rgba(52, 211, 153, 0.15); }
 body.resizing { user-select: none; }
 body.resizing .assistant-panel { transition: none; }
+/* While dragging the AI-panel handle, freeze the layout/topbar shift too —
+   otherwise .layout animates its margin over 0.35 s and the two lower panels
+   visibly lag behind the instantly-moving top bar. */
+body.resizing .layout,
+body.resizing .topbar { transition: none; }
+
+/* ---------- Pod boot staged progress ---------- */
+.boot-stages {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    margin-bottom: 14px;
+}
+.boot-stages[hidden] { display: none; }
+.boot-stage {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--text-2);
+    transition: color 0.3s ease;
+}
+.boot-dot {
+    width: 9px; height: 9px;
+    border-radius: 50%;
+    border: 1px solid var(--border-bright);
+    background: transparent;
+    flex-shrink: 0;
+    transition: all 0.3s ease;
+}
+.boot-stage.active { color: var(--warn); }
+.boot-stage.active .boot-dot { background: var(--warn); border-color: var(--warn); animation: pulse 1.2s infinite; }
+.boot-stage.done { color: var(--text-1); }
+.boot-stage.done .boot-dot { background: var(--accent); border-color: rgba(52, 211, 153, 0.45); box-shadow: 0 0 8px rgba(52, 211, 153, 0.4); }
+.boot-stage.failed { color: var(--danger); }
+.boot-stage.failed .boot-dot { background: var(--danger); border-color: rgba(248, 113, 113, 0.45); }
 .assistant-header-buttons { display: flex; align-items: center; gap: 6px; }
 .assistant-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 /* Text in the assistant panel must be selectable so the user can copy it. */

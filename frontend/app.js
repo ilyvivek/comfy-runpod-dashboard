@@ -141,6 +141,9 @@ function updatePodUi(status) {
     $("btn-start").disabled = active;
     $("btn-generate").disabled = status.status !== "running" || state.generating;
 
+    // Hide the boot-stage checklist once the session is over (nothing to show).
+    if (status.status === "offline") $("boot-stages").hidden = true;
+
     $("cost-rate").textContent = `$${(status.cost_per_hr || 0).toFixed(2)}/hr`;
     const session = $("cost-session");
     session.textContent = `$${(status.estimated_cost || 0).toFixed(4)}`;
@@ -200,22 +203,62 @@ function connectProgressWs() {
     };
 }
 
+/* Pod boot staged progress (events come from the backend over the websocket).
+   Stages before the reported one are done; later ones go back to pending. */
+const bootStageEls = [...document.querySelectorAll("#boot-stages .boot-stage")];
+const bootDefaultLabels = Object.fromEntries(
+    bootStageEls.map((el) => [el.dataset.stage, el.querySelector(".boot-label").textContent])
+);
+
+function setBootStage(stage, status, label) {
+    $("boot-stages").hidden = false;
+    for (const el of bootStageEls) {
+        const n = parseInt(el.dataset.stage, 10);
+        const labelEl = el.querySelector(".boot-label");
+        if (n < stage) el.className = "boot-stage done";
+        else if (n === stage) {
+            el.className = `boot-stage ${status}`;
+            labelEl.textContent = label || bootDefaultLabels[el.dataset.stage];
+        } else {
+            el.className = "boot-stage";
+            labelEl.textContent = bootDefaultLabels[el.dataset.stage];
+        }
+    }
+}
+
+function resetBootStages() {
+    $("boot-stages").hidden = false;
+    for (const el of bootStageEls) {
+        el.className = "boot-stage";
+        el.querySelector(".boot-label").textContent = bootDefaultLabels[el.dataset.stage];
+    }
+    // Stage 1 starts working the moment Launch Pod is pressed.
+    bootStageEls[0].className = "boot-stage active";
+    log("Pod launch started — tracking boot progress (template → pod running → ComfyUI online → models ready).");
+}
+
 function handleProgressEvent(event) {
     const { type, data } = event;
     if (type === "progress") {
-        const step = data.step || 0;
-        const max = data.max_step || 0;
+        // ComfyUI sends "value"/"max"; older field names kept as fallback.
+        const step = data.step ?? data.value ?? 0;
+        const max = data.max_step ?? data.max ?? 0;
         const pct = max ? Math.round(100 * step / max) : 0;
         $("progress-fill").style.width = `${pct}%`;
         $("progress-pct").textContent = `${pct}%`;
         $("progress-label").textContent = `Generating — step ${step} of ${max}`;
+    } else if (type === "boot_stage") {
+        setBootStage(data.stage || 0, data.status || "done", data.label);
+        log(`Boot progress — stage ${data.stage}: ${data.label}`, data.status === "failed" ? "err" : "ok");
     } else if (type === "executing" && data.node) {
         $("progress-label").textContent = `Running node ${data.node}...`;
     } else if (type === "pod_ready") {
         if (data.ready) {
+            setBootStage(4, "done");  // everything finished — mark the last stage too
             log("ComfyUI is ready on the pod.", "ok");
             toast("Pod is ready — you can generate now.", "success");
         } else {
+            setBootStage(3, "failed", "ComfyUI did not respond in time");
             log("Pod started but ComfyUI did not become ready in time.", "err");
             toast("Pod started, but ComfyUI did not respond in time.", "error");
         }
@@ -299,6 +342,7 @@ async function startPod() {
     };
     log(`Launching pod: gpu=${payload.gpu_label}, disk=${payload.container_disk_gb} GB, ${payload.models.length} model(s), ${payload.custom_nodes.length} custom node(s).`);
     $("btn-start").disabled = true;
+    resetBootStages();
     try {
         await api("/api/pod/start", { method: "POST", body: JSON.stringify(payload) });
         log("Pod creation accepted — waiting for it to boot and install models (this can take several minutes)...", "ok");
@@ -506,6 +550,13 @@ async function init() {
         };
         window.addEventListener("mousemove", onMove);
         window.addEventListener("mouseup", onUp);
+    });
+
+    // Double-click the handle to snap back to the default panel width.
+    resizeHandle.addEventListener("dblclick", () => {
+        document.documentElement.style.setProperty("--ai-width", "510px");
+        console.log("[Dashboard] Assistant panel width reset to the default 510 px (double-click).");
+        log("Assistant panel width reset to default.");
     });
 
     // ---- Copy transcript button ----

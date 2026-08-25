@@ -18,6 +18,7 @@ import json
 import logging
 import re
 import sys
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -139,6 +140,85 @@ def apply_knowledge_edit(find: str, replace: str) -> dict[str, Any]:
     return {"ok": True, "message": "Knowledge file updated."}
 
 
+# ------------------------------------------------------------------ Live app-state capture
+
+class _RecentLogHandler(logging.Handler):
+    """Keeps the last N formatted log lines in a ring buffer.
+
+    Attached to the ROOT logger so lines from every component ([Server],
+    [PodManager], [ComfyClient], ...) are captured. Secrets never reach the
+    log in the first place (runpod_manager redacts before logging), so the
+    buffer is safe to show to the assistant and the /api/debug/state endpoint.
+    """
+
+    def __init__(self, capacity: int = 80) -> None:
+        super().__init__()
+        self.lines: deque[str] = deque(maxlen=capacity)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self.lines.append(self.format(record))
+        except Exception:
+            pass  # never let log capture break the app
+
+
+_log_capture = _RecentLogHandler(capacity=80)
+_log_capture.setFormatter(logging.Formatter(
+    "%(asctime)s [%(name)s] %(levelname)s: %(message)s", datefmt="%H:%M:%S"))
+logging.getLogger().addHandler(_log_capture)
+
+
+def get_recent_logs(limit: int = 50) -> list[str]:
+    """Return up to `limit` most recent log lines (oldest first)."""
+    return list(_log_capture.lines)[-limit:]
+
+
+def build_debug_state(ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Collect a secret-free snapshot of the whole app's live state.
+
+    Used by the assistant (real-time awareness) and by GET /api/debug/state.
+    """
+    pod = runpod_manager.state.to_dict()
+
+    workflows: list[str] = []
+    try:
+        from backend.main import WORKFLOWS_DIR
+
+        workflows = sorted(p.name for p in WORKFLOWS_DIR.glob("*.json"))
+    except Exception:
+        pass
+
+    outputs_count = 0
+    latest_output: str | None = None
+    try:
+        from backend.config import OUTPUT_DIR
+
+        files = sorted(
+            (f for f in OUTPUT_DIR.rglob("*") if f.is_file()),
+            key=lambda f: f.stat().st_mtime,
+            reverse=True,
+        )
+        outputs_count = len(files)
+        if files:
+            latest_output = files[0].name
+    except Exception:
+        pass
+
+    return {
+        "pod": pod,
+        "comfy_ready": bool(pod.get("comfy_ready")),
+        "workflows": workflows,
+        "outputs_count": outputs_count,
+        "latest_output": latest_output,
+        "recent_logs": get_recent_logs(50),
+        "openrouter_model": OPENROUTER_MODEL,
+        "openrouter_configured": bool(OPENROUTER_API_KEY),
+        "hf_token_configured": bool(HF_TOKEN),
+        "civitai_token_configured": bool(CIVITAI_API_KEY),
+        "ui_state": ui_state or {},
+    }
+
+
 SYSTEM_PROMPT = """You are the friendly built-in assistant of the "Comfy RunPod Dashboard", a Windows app \
 that rents ephemeral RunPod GPU pods, runs ComfyUI on them, generates images, and saves them locally.
 
@@ -155,16 +235,17 @@ on provider websites. Refuse any request to spend money.
 """
 
 
-def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
+async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
     """Collect a compact, secret-free summary of the app's current state.
 
     ui_state comes from the dashboard and reflects what the user has SELECTED
     in the forms (GPU dropdown, models, prompt, ...) — even before a pod is
-    launched.
+    launched. Async because the live GPU catalog needs an API call.
     """
-    pod = runpod_manager.state.to_dict()
+    snap = build_debug_state(ui_state)
+    pod = snap["pod"]
     lines = [
-        f"- Pod status: {pod['status']}",
+        f"- Pod status: {pod['status']} (ComfyUI ready: {'yes' if snap['comfy_ready'] else 'not yet'})",
         f"- Pod GPU (launched): {pod['gpu_label'] or 'no pod launched yet'}",
         f"- Current cost rate: ${pod['cost_per_hr']}/hr; estimated session spend: ${pod['estimated_cost']}",
         f"- Pod runtime: {pod['runtime_minutes']} min; idle for: {pod['idle_minutes']} min",
@@ -173,10 +254,11 @@ def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
     if pod["error"]:
         lines.append(f"- Last error: {pod['error']}")
 
+    # Live GPU catalog. NOTE: awaited properly — the old synchronous
+    # run_until_complete call could never work inside the running event loop,
+    # so the assistant silently never saw GPUs.
     try:
-        import asyncio
-
-        gpus = asyncio.get_event_loop().run_until_complete(runpod_manager.list_gpu_types())
+        gpus = await runpod_manager.list_gpu_types()
         cheapest = sorted([g for g in gpus if g.get("cost_per_hr")], key=lambda g: g["cost_per_hr"])[:8]
         gpu_lines = [f"    {g['label']} — ${g['cost_per_hr']}/hr" for g in cheapest]
         lines.append(f"- Available GPUs (8 cheapest of {len(gpus)}):")
@@ -184,22 +266,18 @@ def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
     except Exception as exc:
         lines.append(f"- GPU catalog unavailable right now: {exc}")
 
-    try:
-        from backend.main import WORKFLOWS_DIR
+    lines.append(f"- Workflows available: {', '.join(snap['workflows']) or 'none'}")
+    lines.append(
+        f"- Generated files saved locally so far: {snap['outputs_count']}"
+        + (f" (latest: {snap['latest_output']})" if snap["latest_output"] else "")
+    )
 
-        workflows = sorted(p.name for p in WORKFLOWS_DIR.glob("*.json"))
-        lines.append(f"- Workflows available: {', '.join(workflows) or 'none'}")
-    except Exception:
-        lines.append("- Workflows folder unreadable")
+    recent = snap["recent_logs"]
+    if recent:
+        lines.append(f"- Recent app activity log ({len(recent)} lines, oldest first):")
+        lines.extend(f"    {line}" for line in recent)
 
-    try:
-        from backend.config import OUTPUT_DIR
-
-        total = sum(1 for _ in OUTPUT_DIR.rglob("*") if _.is_file())
-        lines.append(f"- Generated files saved locally so far: {total}")
-    except Exception:
-        pass
-
+    ui_state = snap.get("ui_state") or {}
     if ui_state:
         lines.append("- User's CURRENT form selections (what is chosen in the UI right now):")
         lines.append(f"    Selected GPU: {ui_state.get('selected_gpu') or '(nothing selected)'}")
@@ -212,12 +290,12 @@ def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         lines.append(f"    Prompt box: {ui_state.get('prompt') or '(empty)'}")
         lines.append(f"    Negative prompt box: {ui_state.get('negative_prompt') or '(empty)'}")
         lines.append(f"    Seed: {ui_state.get('seed')} | Steps: {ui_state.get('steps')} | CFG: {ui_state.get('cfg')} | LoRA trigger: {ui_state.get('lora_trigger') or '(none)'}")
-    lines.append(f"- HuggingFace token configured: {'yes' if HF_TOKEN else 'no'}")
-    lines.append(f"- Civitai token configured: {'yes' if CIVITAI_API_KEY else 'no'}")
+    lines.append(f"- HuggingFace token configured: {'yes' if snap['hf_token_configured'] else 'no'}")
+    lines.append(f"- Civitai token configured: {'yes' if snap['civitai_token_configured'] else 'no'}")
     lines.append("- (API keys themselves are never shared with the assistant)")
 
     snapshot = "\n".join(lines)
-    logger.info("[Assistant] State snapshot built (%d lines).", len(lines))
+    logger.info("[Assistant] State snapshot built (%d lines, %d log lines included).", len(lines), len(recent))
     return snapshot
 
 
@@ -229,22 +307,74 @@ def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
 _ACTIONS_RE = re.compile(r"```app-actions\s*(\{.*\})[^}]*$", re.DOTALL)
 
 
-def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]]]:
-    """Split a proposed ```app-actions block out of the reply, if present."""
+def _repair_actions_json(raw: str):
+    """Best-effort repair of a malformed ```app-actions payload.
+
+    Handles the failure shapes actually seen in logs (2026-08):
+      - markdown fences around/inside the JSON,
+      - trailing junk / an extra closing brace after the JSON ("Extra data"
+        errors — the exact message from the broken dashboard chat).
+
+    Returns the parsed Python object, or None when nothing parseable remains.
+    """
+    s = raw.strip()
+    s = re.sub(r"^`{3,}(?:json|app-actions)?\s*", "", s)
+    s = re.sub(r"`{3,}\s*$", "", s)
+    # raw_decode parses the FIRST complete JSON value and ignores whatever
+    # comes after it — precisely the "Extra data" failure mode.
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(s)
+        return obj
+    except (json.JSONDecodeError, ValueError):
+        pass
+    # Fallback: truncate to the last closing brace/bracket and retry.
+    cut = max(s.rfind("}"), s.rfind("]"))
+    if cut != -1:
+        s = s[:cut + 1]
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(s)
+        return obj
+    except (json.JSONDecodeError, ValueError):
+        return None
+
+
+def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str]:
+    """Split a proposed ```app-actions block out of the reply, if present.
+
+    Returns (cleaned_reply, actions, invalid_block, json_error):
+      - invalid_block is True only when a block WAS present but could not be
+        parsed even after repair — the caller may retry the model once.
+      - json_error is the parser's message ("" when everything parsed fine).
+    """
     match = _ACTIONS_RE.search(reply)
     if not match:
-        return reply.strip(), []
+        return reply.strip(), [], False, ""
+    raw = match.group(1)
+    error_text = ""
+    parsed: Any = None
     try:
-        parsed = json.loads(match.group(1))
-        actions = parsed.get("actions", [])
-        if not isinstance(actions, list):
-            raise ValueError("actions must be a list")
+        parsed = json.loads(raw)
     except (json.JSONDecodeError, ValueError) as exc:
-        logger.warning("[Assistant] Proposed actions block was invalid JSON (%s) — ignoring it. Raw: %.200s", exc, match.group(1))
-        actions = []
+        error_text = str(exc)
+        repaired = _repair_actions_json(raw)
+        if isinstance(repaired, dict):
+            parsed = repaired
+            logger.info("[Assistant] Actions JSON REPAIRED (original parser error: %s).", error_text)
+            error_text = ""
+    actions: list[dict[str, Any]] = []
+    invalid_block = False
+    if isinstance(parsed, dict) and isinstance(parsed.get("actions", []), list):
+        actions = parsed.get("actions", [])
+    else:
+        # A block was present but unusable — tell the caller so it can retry.
+        invalid_block = True
+        logger.warning(
+            "[Assistant] Proposed actions block was invalid JSON (%s) — ignoring it. Raw: %.300s",
+            error_text or "not a JSON object with an actions list", raw,
+        )
     cleaned = _ACTIONS_RE.sub("", reply).strip()
     logger.info("[Assistant] Reply proposes %d action(s): %s", len(actions), [a.get("type") for a in actions])
-    return cleaned, actions
+    return cleaned, actions, invalid_block, error_text
 
 
 async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -259,7 +389,7 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
         *history[-12:],  # keep the last 12 turns so costs stay low
         {"role": "user", "content": (
             message
-            + "\n\n[Live app state]\n" + _build_state_snapshot(ui_state)
+            + "\n\n[Live app state]\n" + await _build_state_snapshot(ui_state)
             + "\n\n[Reminder] If you propose any changes, the ```app-actions block MUST be in THIS reply."
         )},
     ]
@@ -271,6 +401,7 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
     # Retry those transient failures a couple of times, then surface a
     # plain-English message.
     last_error = "unknown error"
+    retried_invalid_json = False  # one polite "your JSON was broken" retry per chat turn
     async with httpx.AsyncClient(timeout=90.0) as client:
         for attempt in range(1, 4):
             resp = await client.post(
@@ -294,8 +425,24 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
             except (KeyError, IndexError):
                 logger.error("[Assistant] Unexpected OpenRouter response shape: %s", str(data)[:500])
                 raise RuntimeError("OpenRouter returned an unexpected response.")
-            clean_reply, actions = _extract_actions(reply)
+            clean_reply, actions, invalid_block, json_error = _extract_actions(reply)
             logger.info("[Assistant] Reply received (%d characters, %d proposed action(s)) on attempt %d.", len(clean_reply), len(actions), attempt)
+            if invalid_block and not retried_invalid_json:
+                # One polite retry: tell the model its JSON was broken and ask
+                # it to resend the SAME proposals as valid JSON.
+                retried_invalid_json = True
+                logger.warning("[Assistant] Asking the model to resend its actions block (previous one was invalid JSON: %s).", json_error)
+                messages.append({"role": "assistant", "content": reply})
+                messages.append({"role": "user", "content": (
+                    "Your previous reply ended with an app-actions block that was NOT valid "
+                    f"JSON (the parser said: {json_error}), so it was dropped. Send your reply again: "
+                    "keep the same explanation and the same proposals, and make sure the "
+                    "app-actions fenced block contains exactly ONE complete JSON object like "
+                    '{"actions": [ ... ]} with no text and no extra braces after the final closing brace.'
+                )})
+                continue
+            if invalid_block:
+                logger.error("[Assistant] Actions block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
             return {"reply": clean_reply, "actions": actions}
 
     raise RuntimeError(

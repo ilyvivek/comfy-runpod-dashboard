@@ -96,6 +96,13 @@
         <section class="column column-wide">
             <div class="glass card">
                 <h2 class="card-title"><span class="title-accent"></span>Live Progress</h2>
+                <!-- Pod boot stages: filled in by the backend over the progress websocket -->
+                <div class="boot-stages" id="boot-stages" hidden>
+                    <div class="boot-stage" data-stage="1"><span class="boot-dot"></span><span class="boot-label">Preparing the launch template</span></div>
+                    <div class="boot-stage" data-stage="2"><span class="boot-dot"></span><span class="boot-label">Waiting for the pod to start</span></div>
+                    <div class="boot-stage" data-stage="3"><span class="boot-dot"></span><span class="boot-label">Waiting for ComfyUI to come online</span></div>
+                    <div class="boot-stage" data-stage="4"><span class="boot-dot"></span><span class="boot-label">Checking downloaded models</span></div>
+                </div>
                 <div class="progress-track">
                     <div class="progress-fill" id="progress-fill"></div>
                 </div>
