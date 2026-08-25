@@ -81,6 +81,12 @@ class ModelDownload(BaseModel):
     filename: str = ""
 
 
+class GpuCandidate(BaseModel):
+    id: str
+    label: str = ""
+    cost_per_hr: float = 0.0
+
+
 class PodStartRequest(BaseModel):
     gpu_id: str
     gpu_label: str = ""
@@ -88,6 +94,7 @@ class PodStartRequest(BaseModel):
     models: list[ModelDownload] = []
     custom_nodes: list[str] = []
     container_disk_gb: int = 30
+    gpu_candidates: list[GpuCandidate] = []
 
 
 class GenerateRequest(BaseModel):
@@ -155,6 +162,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             models=[m.model_dump() for m in req.models],
             custom_nodes=req.custom_nodes,
             container_disk_gb=req.container_disk_gb,
+            gpu_candidates=[c.model_dump() for c in req.gpu_candidates],
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))

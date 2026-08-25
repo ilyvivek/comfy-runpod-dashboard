@@ -28,8 +28,10 @@ REST_URL = "https://rest.runpod.io/v1"
 
 # Private template (docker image + ports) created once via the REST API and
 # reused for every pod deploy. The per-launch bootstrap script is passed as
-# dockerArgs at deploy time.
+# dockerArgs at deploy time. Image tag verified against RunPod's registry
+# (2026-08) — it is the same image the RunPod console offers as "Pytorch 2.8".
 TEMPLATE_NAME = "Comfy RunPod Ephemeral"
+BASE_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
 
 
 def _redact(text: str) -> str:
@@ -48,8 +50,6 @@ FALLBACK_GPU_CATALOG = [
     {"id": "NVIDIA H100", "label": "H100 · 80 GB VRAM", "vram_gb": 80, "cost_per_hr": 3.99},
 ]
 
-# Base docker image: PyTorch + CUDA preinstalled, ComfyUI deps install quickly on it.
-BASE_IMAGE = "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel"
 
 COMFYUI_DIR = "/ComfyUI"
 COMFYUI_PORT = 8188
@@ -302,7 +302,8 @@ class RunPodManager:
             if resp.status_code not in (200, 201):
                 logger.error("[PodManager] Template creation FAILED: HTTP %d — %s", resp.status_code, _redact(resp.text[:500]))
                 resp.raise_for_status()
-            template_id = resp.json().get("templateId")
+            # The create response returns the id as "id" (verified live).
+            template_id = resp.json().get("id") or resp.json().get("templateId")
             logger.info("[PodManager] Private template created: %s (%s).", TEMPLATE_NAME, template_id)
             return template_id
 
@@ -316,14 +317,28 @@ class RunPodManager:
         models: list[dict[str, str]],
         custom_nodes: list[str],
         container_disk_gb: int = 30,
+        gpu_candidates: list[dict[str, Any]] | None = None,
     ) -> PodState:
-        """Deploy a fresh on-demand pod. Refuses if a pod is already active."""
+        """Deploy a fresh on-demand pod. Refuses if a pod is already active.
+
+        gpu_candidates: ordered fallback list (cheapest first) of GPUs that
+        meet the model's VRAM requirement. If the first choice has no
+        available supply, the next cheapest is tried automatically.
+        """
         if self.state.pod_id and self.state.status not in ("offline", "error", "terminating"):
             logger.warning("[PodManager] Refusing to create pod: pod %s is already active with status %s.", self.state.pod_id, self.state.status)
             raise RuntimeError(f"A pod is already running ({self.state.pod_id}). Terminate it first.")
 
         bootstrap = self.generate_bootstrap_script(models, custom_nodes)
         template_id = await self._ensure_template()
+
+        # Build the ordered attempt list: the user's pick first, then the
+        # cheapest alternatives that still meet the VRAM requirement.
+        attempts: list[dict[str, Any]] = [{"id": gpu_id, "label": gpu_label, "cost_per_hr": cost_per_hr}]
+        for cand in (gpu_candidates or []):
+            if cand.get("id") and cand["id"] != gpu_id and all(c["id"] != cand["id"] for c in attempts):
+                attempts.append(cand)
+        logger.info("[PodManager] GPU attempt order: %s", [a["label"] for a in attempts])
 
         mutation = """
         mutation CreatePod($input: PodFindAndDeployOnDemandInput!) {
@@ -343,55 +358,67 @@ class RunPodManager:
         if CIVITAI_API_KEY:
             env_list.append({"key": "CIVITAI_API_KEY", "value": CIVITAI_API_KEY})
 
-        variables = {
-            "input": {
-                "cloudType": "SECURE",           # secure cloud; use "COMMUNITY" for cheaper
-                "gpuTypeId": gpu_id,
-                "templateId": template_id,
-                "name": f"comfy-ephemeral-{int(time.time())}",
-                "ports": f"{COMFYUI_PORT}/http",
-                "containerDiskInGb": container_disk_gb,
-                "volumeInGb": 0,                  # NO network volume — ever.
-                "minVcpuCount": 4,
-                "minMemoryInGb": 16,
-                "supportPublicIp": True,
-                "dockerArgs": bootstrap,
-                "env": env_list,
+        # Try each GPU in order (cheapest that meets the VRAM requirement
+        # first). Supply constraints are NORMAL — when one tier is sold out,
+        # the next cheapest viable tier is tried automatically.
+        last_error = "unknown error"
+        for attempt_idx, gpu in enumerate(attempts, start=1):
+            variables = {
+                "input": {
+                    "cloudType": "SECURE",       # secure cloud; use "COMMUNITY" for cheaper
+                    "gpuTypeId": gpu["id"],
+                    "templateId": template_id,
+                    "name": f"comfy-ephemeral-{int(time.time())}",
+                    "ports": f"{COMFYUI_PORT}/http",
+                    "containerDiskInGb": container_disk_gb,
+                    "volumeInGb": 0,             # NO network volume — ever.
+                    "minVcpuCount": 4,
+                    "minMemoryInGb": 16,
+                    "supportPublicIp": True,
+                    "dockerArgs": bootstrap,
+                    "env": env_list,
+                }
             }
-        }
+            logger.info("[PodManager] Deploy attempt %d/%d: gpu=%s ($%.2f/hr), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
+                        attempt_idx, len(attempts), gpu["label"], gpu.get("cost_per_hr", 0), container_disk_gb, len(models), len(custom_nodes), len(env_list))
+            self.state = PodState(
+                status="creating",
+                gpu_label=gpu["label"],
+                cost_per_hr=gpu.get("cost_per_hr", 0),
+                created_at=time.time(),
+                last_activity=time.time(),
+            )
+            try:
+                data = await self._graphql(mutation, variables)
+                pod = data["podFindAndDeployOnDemand"]
+                self.state.pod_id = pod["id"]
+                self.state.cost_per_hr = pod.get("costPerHr") or gpu.get("cost_per_hr", 0)
+                self.state.proxy_base_url = f"https://{pod['id']}-{COMFYUI_PORT}.proxy.runpod.net"
+                self.state.status = "starting"
+                logger.info("[PodManager] Pod created on attempt %d: id=%s, actual cost $%.4f/hr, ComfyUI will be at %s", attempt_idx, pod["id"], self.state.cost_per_hr, self.state.proxy_base_url)
+                last_error = ""
+                break
+            except RuntimeError as exc:
+                last_error = str(exc)
+                self.state.status = "error"
+                self.state.error = _redact(last_error)
+                if "SUPPLY_CONSTRAINT" in last_error or "no longer any instances" in last_error:
+                    logger.warning("[PodManager] Attempt %d/%d: no %s available right now — trying the next GPU tier.", attempt_idx, len(attempts), gpu["label"])
+                    continue
+                logger.error("[PodManager] Pod creation FAILED on attempt %d: %s", attempt_idx, _redact(last_error))
+                raise RuntimeError(_redact(last_error))
+            except Exception as exc:
+                self.state.status = "error"
+                self.state.error = _redact(str(exc))
+                logger.error("[PodManager] Pod creation FAILED on attempt %d: %s", attempt_idx, _redact(str(exc)))
+                raise
 
-        logger.info("[PodManager] Requesting pod creation: gpu=%s, disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).", gpu_label, container_disk_gb, len(models), len(custom_nodes), len(env_list))
-        self.state = PodState(
-            status="creating",
-            gpu_label=gpu_label,
-            cost_per_hr=cost_per_hr,
-            created_at=time.time(),
-            last_activity=time.time(),
-        )
-        try:
-            data = await self._graphql(mutation, variables)
-            pod = data["podFindAndDeployOnDemand"]
-            self.state.pod_id = pod["id"]
-            self.state.cost_per_hr = pod.get("costPerHr") or cost_per_hr
-            self.state.proxy_base_url = f"https://{pod['id']}-{COMFYUI_PORT}.proxy.runpod.net"
-            self.state.status = "starting"
-            logger.info("[PodManager] Pod created: id=%s, actual cost $%.4f/hr, ComfyUI will be at %s", pod["id"], self.state.cost_per_hr, self.state.proxy_base_url)
-        except RuntimeError as exc:
+        if last_error:
+            friendly = f"None of the {len(attempts)} GPU tier(s) tried had available supply. Try again shortly or pick a different tier."
             self.state.status = "error"
-            self.state.error = _redact(str(exc))
-            # Supply constraints are normal — tell the user plainly.
-            if "SUPPLY_CONSTRAINT" in str(exc) or "no longer any instances" in str(exc):
-                friendly = f"No {gpu_label} GPUs are available right now. Pick a different GPU tier and try again."
-                self.state.error = friendly
-                logger.warning("[PodManager] Pod creation blocked by supply: %s", friendly)
-                raise RuntimeError(friendly)
-            logger.error("[PodManager] Pod creation FAILED: %s", _redact(str(exc)))
-            raise RuntimeError(_redact(str(exc)))
-        except Exception as exc:
-            self.state.status = "error"
-            self.state.error = _redact(str(exc))
-            logger.error("[PodManager] Pod creation FAILED: %s", _redact(str(exc)))
-            raise
+            self.state.error = friendly
+            logger.warning("[PodManager] All GPU attempts exhausted by supply constraints.")
+            raise RuntimeError(friendly)
 
         # Start background poller + idle watchdog.
         self._poll_task = asyncio.create_task(self._poll_loop())

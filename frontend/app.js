@@ -273,6 +273,13 @@ function collectModels() {
 async function startPod() {
     const gpuSel = $("gpu-select");
     const chosen = state.gpus[gpuSel.selectedIndex] || {};
+    // Fallback candidates: cheapest GPUs with >= 24 GB VRAM (the reference
+    // manual's SDXL requirement), so a sold-out tier auto-falls-back.
+    const candidates = state.gpus
+        .filter((g) => (g.vram_gb || 0) >= 24 && g.cost_per_hr > 0)
+        .sort((a, b) => a.cost_per_hr - b.cost_per_hr)
+        .slice(0, 4)
+        .map((g) => ({ id: g.id, label: g.label, cost_per_hr: g.cost_per_hr }));
     const payload = {
         gpu_id: chosen.id || gpuSel.value,
         gpu_label: chosen.label || gpuSel.value,
@@ -280,6 +287,7 @@ async function startPod() {
         models: collectModels(),
         custom_nodes: $("nodes-input").value.split("\n").map((s) => s.trim()).filter(Boolean),
         container_disk_gb: parseInt($("disk-input").value, 10) || 30,
+        gpu_candidates: candidates,
     };
     log(`Launching pod: gpu=${payload.gpu_label}, disk=${payload.container_disk_gb} GB, ${payload.models.length} model(s), ${payload.custom_nodes.length} custom node(s).`);
     $("btn-start").disabled = true;

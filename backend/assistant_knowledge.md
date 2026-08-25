@@ -142,7 +142,21 @@ Once the model is selected (always a best-quality option above), pick the
 (192 GB, ~$2.39/hr) or other overpriced GPUs for SDXL workloads — always
 verify against the live catalog prices before finalizing.
 
-### App defaults (pre-configured, verified working)
+### App startup defaults (pre-configured, verified working)
+
+These are the EXACT values the app starts with. When the user asks to adjust
+settings, propose changes relative to these defaults:
+
+- Workflow: `sdxl_text2img.json` (auto-selected on startup)
+- Steps: `28` · CFG: `7.0` · Seed: `0` (random) · Sampler/scheduler: built
+  into the workflow (`dpmpp_2m` + `karras`) · Resolution: 1024×1024
+- Prompt and negative prompt: empty on startup (propose the photorealism
+  baselines from the Prompt/setting defaults above)
+- Checkpoint: **RealVisXL V4.0** — verified download URL:
+  `https://huggingface.co/SG161222/RealVisXL_V4.0/resolve/main/RealVisXL_V4.0.safetensors`
+- GPU: auto-selected as the cheapest option with ≥ 24 GB VRAM; on launch, if
+  that tier is sold out, the app automatically falls back to the next cheapest
+  ≥ 24 GB tier (up to 4 candidates).
 
 The app ships pre-configured with these defaults — recommend them as-is and
 do NOT invent alternative URLs:
