@@ -1204,6 +1204,7 @@ async function init() {
                 heading.className = "action-title";
                 heading.textContent = `3 curated combinations for "${action.query || "best models"}" — pick one`;
                 out.appendChild(heading);
+                const comboCards = [];
                 combos.forEach((combo, idx) => {
                     const card = document.createElement("div");
                     card.className = "civitai-result combo-card";
@@ -1219,19 +1220,46 @@ async function init() {
                     txt += ` · steps ${combo.steps} · CFG ${combo.cfg} · ${combo.sampler}/${combo.scheduler}`;
                     meta.textContent = txt;
                     card.appendChild(meta);
-                    const addBtn = document.createElement("button");
-                    addBtn.className = "btn btn-primary btn-small";
-                    addBtn.textContent = "Add this combination";
-                    addBtn.addEventListener("click", () => {
+
+                    // When a combination is picked: queue its models, remove the
+                    // other combination cards (they are now irrelevant), and
+                    // show a summary of what is being used.
+                    const selectCombination = (launch) => {
                         addModelRow(combo.checkpoint.comfy_folder, combo.checkpoint.download_url, combo.checkpoint.filename);
                         if (combo.lora) addModelRow(combo.lora.comfy_folder, combo.lora.download_url, combo.lora.filename);
                         $("steps-input").value = combo.steps;
                         $("cfg-input").value = combo.cfg;
-                        addBtn.disabled = true;
-                        addBtn.textContent = "Added ✓";
-                        log(`Combination ${idx + 1} queued: ${combo.checkpoint.name}${combo.lora ? " + " + combo.lora.name : ""}`, "ok");
-                        toast(`Combination ${idx + 1} added.`, "success");
-                    });
+                        // Remove the other combo cards and the heading.
+                        for (const c of comboCards) if (c !== card) c.remove();
+                        const heading = out.querySelector(".action-title");
+                        if (heading) heading.remove();
+                        // Show a summary of the chosen models.
+                        const summary = document.createElement("div");
+                        summary.className = "civitai-result combo-card";
+                        const sTitle = document.createElement("div");
+                        sTitle.className = "civ-name";
+                        sTitle.textContent = `✓ Using: ${combo.checkpoint.name}`;
+                        summary.appendChild(sTitle);
+                        const sMeta = document.createElement("div");
+                        sMeta.className = "civ-meta";
+                        let sTxt = `${src} checkpoint · base ${combo.checkpoint.base_model || "?"} · ${combo.checkpoint.size_mb ?? "?"} MB`;
+                        if (combo.lora) sTxt += ` + LoRA ${combo.lora.name}`;
+                        sTxt += ` · steps ${combo.steps} · CFG ${combo.cfg} · ${combo.sampler}/${combo.scheduler}`;
+                        sMeta.textContent = sTxt;
+                        summary.appendChild(sMeta);
+                        card.replaceWith(summary);
+                        log(`Combination ${idx + 1} selected: ${combo.checkpoint.name}${combo.lora ? " + " + combo.lora.name : ""}`, "ok");
+                        if (launch) {
+                            toast("Pod launching with this combination.", "success");
+                        } else {
+                            toast(`Combination ${idx + 1} added. You can launch the pod now.`, "success");
+                        }
+                    };
+
+                    const addBtn = document.createElement("button");
+                    addBtn.className = "btn btn-primary btn-small";
+                    addBtn.textContent = "Add this combination";
+                    addBtn.addEventListener("click", () => selectCombination(false));
                     card.appendChild(addBtn);
                     // A clear "continue" path so the user is never stuck after
                     // picking a combination — this queues the models AND
@@ -1240,15 +1268,11 @@ async function init() {
                     launchBtn.className = "btn btn-ghost btn-small";
                     launchBtn.textContent = "Launch pod with this combination";
                     launchBtn.addEventListener("click", async () => {
-                        addModelRow(combo.checkpoint.comfy_folder, combo.checkpoint.download_url, combo.checkpoint.filename);
-                        if (combo.lora) addModelRow(combo.lora.comfy_folder, combo.lora.download_url, combo.lora.filename);
-                        $("steps-input").value = combo.steps;
-                        $("cfg-input").value = combo.cfg;
                         launchBtn.disabled = true;
                         launchBtn.textContent = "Launching...";
                         try {
+                            selectCombination(true);
                             await startPod();
-                            toast("Pod launching with this combination.", "success");
                         } catch (err) {
                             launchBtn.disabled = false;
                             launchBtn.textContent = "Launch pod with this combination";
@@ -1256,6 +1280,7 @@ async function init() {
                         }
                     });
                     card.appendChild(launchBtn);
+                    comboCards.push(card);
                     out.appendChild(card);
                 });
                 out.scrollTop = out.scrollHeight;
@@ -1467,6 +1492,29 @@ async function init() {
                     // 0 checkpoints rejects every generation (seen live).
                     if (action.type === "generate" && collectModels().length === 0) {
                         throw new Error("No model is queued. Add a model (browse_models → add_model) before generating — a pod with no checkpoint rejects every image.");
+                    }
+                    // Skip add_model steps that carry a placeholder URL (e.g.
+                    // "<from step 1 pick>") — the user already queued real
+                    // models by picking a combination, so these would add a
+                    // broken model row and waste the pod (seen live 2026-08-25).
+                    if (action.type === "add_model" && /<.*>/.test(action.url || "")) {
+                        log(`[Dashboard] Skipping placeholder add_model step (${action.url}) — real models already queued.`, "warn");
+                        continue;
+                    }
+                    // CRITICAL: for launch_pod, check the pod status BEFORE
+                    // calling startPod. If a pod is already running (e.g. the
+                    // user clicked "Launch pod with this combination"), do NOT
+                    // launch a second one — that doubles the cost (seen live
+                    // 2026-08-25). The backend also guards against this, but
+                    // we never want to even attempt a second launch.
+                    if (action.type === "launch_pod") {
+                        const st = await api("/api/pod/status");
+                        if (st && (st.status === "running" || st.status === "creating" || st.status === "starting")) {
+                            markStatus("ok", "✓ Pod is already running — skipping the duplicate launch.");
+                            await waitForPodReady(900);
+                            markStatus("ok", "✓ Pod is ready — continuing the plan.");
+                            continue;
+                        }
                     }
                     await applyAction(action);
                     // Stateful waiting: after launching a pod, WAIT for it to

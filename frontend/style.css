@@ -645,7 +645,10 @@ body.resizing .topbar { transition: none; }
     overflow: hidden;
 }
 .feedback-image-wrap {
-    flex: 1 1 60%;
+    /* Width adapts to the image's aspect ratio: the image is given a fixed
+       height (matching the modal body) and its width follows naturally, so
+       there is no empty space above/below and no cropping. */
+    flex: 0 0 auto;
     min-width: 0;
     display: flex;
     align-items: center;
@@ -658,11 +661,12 @@ body.resizing .topbar { transition: none; }
     max-width: 100%;
     max-height: 100%;
     width: auto;
-    height: auto;
+    height: 100%;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
-    /* contain shows the WHOLE image with no cropping; the modal auto-sizes to
-       the image's aspect ratio so there is no empty space and no cutoff. */
+    /* contain shows the WHOLE image with no cropping; the image column width
+       adapts to the image's aspect ratio so there is no empty space and no
+       cutoff. */
     object-fit: contain;
 }
 .feedback-body {

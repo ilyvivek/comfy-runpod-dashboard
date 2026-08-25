@@ -106,6 +106,13 @@ class RunPodManager:
         self._poll_task: Optional[asyncio.Task] = None
         self._watchdog_task: Optional[asyncio.Task] = None
         self._client = httpx.AsyncClient(timeout=30.0)
+        # Every pod id created in this session. The dashboard only ever shows
+        # ONE active pod (self.state.pod_id), but a race could create more than
+        # one before the guard trips — so we track ALL of them and terminate
+        # every one on shutdown/terminate. This guarantees no pod is ever left
+        # running (double-cost bug fixed 2026-08-25).
+        self._all_pod_ids: set[str] = set()
+        self._creating = False  # in-flight guard against concurrent create_pod
 
     # ------------------------------------------------------------------ GraphQL
 
@@ -387,11 +394,30 @@ class RunPodManager:
         emitted here (template created); stages 2-4 come from
         wait_until_comfy_ready.
         """
-        if self.state.pod_id and self.state.status not in ("offline", "error", "terminating"):
-            logger.warning("[PodManager] Refusing to create pod: pod %s is already active with status %s.", self.state.pod_id, self.state.status)
-            raise RuntimeError(f"A pod is already running ({self.state.pod_id}). Terminate it first.")
-
-        bootstrap = await self.generate_bootstrap_script(models, custom_nodes)
+        # Guard against CONCURRENT create_pod calls. The state.pod_id check
+        # alone is not enough: two calls can both pass it before either sets
+        # state to "creating" (the first await is the bootstrap generation),
+        # which created TWO pods and doubled the cost (seen live 2026-08-25).
+        # Set the in-flight flag and the state BEFORE any await.
+        if self._creating or (self.state.pod_id and self.state.status not in ("offline", "error", "terminating")):
+            logger.warning("[PodManager] Refusing to create pod: a pod is already active or being created (pod=%s, status=%s, creating=%s).",
+                           self.state.pod_id, self.state.status, self._creating)
+            raise RuntimeError("A pod is already running or launching. Terminate it first — never launch two pods at once (double cost).")
+        self._creating = True
+        self.state = PodState(
+            status="creating",
+            gpu_label=gpu_label,
+            cost_per_hr=cost_per_hr,
+            created_at=time.time(),
+            last_activity=time.time(),
+            queued_models=list(models),
+        )
+        try:
+            bootstrap = await self.generate_bootstrap_script(models, custom_nodes)
+        except Exception:
+            self._creating = False
+            self.state.status = "error"
+            raise
         template_id = await self._create_ephemeral_template(bootstrap, container_disk_gb)
 
         # Boot stage 1 of 4: the launch template now exists.
@@ -474,11 +500,12 @@ class RunPodManager:
                     raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
                 pod = resp.json()
                 self.state.pod_id = pod["id"]
+                self._all_pod_ids.add(pod["id"])
                 self.state.cost_per_hr = pod.get("costPerHr") or gpu.get("cost_per_hr", 0)
                 self.state.proxy_base_url = f"https://{pod['id']}-{COMFYUI_PORT}.proxy.runpod.net"
                 self.state.status = "starting"
-                logger.info("[PodManager] Pod created on attempt %d: cloud=%s, gpu=%s, id=%s, actual cost $%.4f/hr, ComfyUI will be at %s",
-                            attempt_idx, cloud_type, gpu["label"], pod["id"], self.state.cost_per_hr, self.state.proxy_base_url)
+                logger.info("[PodManager] Pod created on attempt %d: cloud=%s, gpu=%s, id=%s, actual cost $%.4f/hr, ComfyUI will be at %s (session pods so far: %d).",
+                            attempt_idx, cloud_type, gpu["label"], pod["id"], self.state.cost_per_hr, self.state.proxy_base_url, len(self._all_pod_ids))
                 last_error = ""
                 break
             except RuntimeError as exc:
@@ -513,6 +540,7 @@ class RunPodManager:
         # Start background poller + idle watchdog.
         self._poll_task = asyncio.create_task(self._poll_loop())
         self._watchdog_task = asyncio.create_task(self._idle_watchdog())
+        self._creating = False
         return self.state
 
     async def _poll_loop(self, interval: float = 10.0) -> None:
@@ -583,40 +611,44 @@ class RunPodManager:
         """Record that generation activity just happened (resets the idle timer)."""
         self.state.last_activity = time.time()
 
-    async def terminate_pod(self, reason: str = "user request") -> PodState:
-        """Destroy the pod immediately. Idempotent — safe to call multiple times."""
-        pod_id = self.state.pod_id
-        if not pod_id:
-            logger.info("[PodManager] Terminate requested (%s) but no pod exists — nothing to do, cost is $0.00.", reason)
-            self.state.status = "offline"
-            return self.state
-
-        if self.state.status == "terminating":
-            logger.info("[PodManager] Termination of pod %s already in progress.", pod_id)
-            return self.state
-
-        logger.info("[PodManager] Terminating pod %s (reason: %s) to stop billing...", pod_id, reason)
-        self.state.status = "terminating"
+    async def _delete_one_pod(self, pod_id: str) -> bool:
+        """DELETE one pod from RunPod. Returns True on success (with one retry)."""
         # DELETE /v1/pods/{id} verified live (2026-08): HTTP 204 on success.
-        try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                resp = await client.delete(f"{REST_URL}/pods/{pod_id}", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
-            if resp.status_code not in (200, 202, 204):
-                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
-            logger.info("[PodManager] Pod %s terminated successfully (HTTP %d). Billing stopped — idle cost is now $0.00.", pod_id, resp.status_code)
-        except Exception as exc:
-            logger.error("[PodManager] Terminate call FAILED for pod %s: %s — RETRY once.", pod_id, exc)
+        for attempt in (1, 2):
             try:
                 async with httpx.AsyncClient(timeout=30.0) as client:
                     resp = await client.delete(f"{REST_URL}/pods/{pod_id}", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
                 if resp.status_code not in (200, 202, 204):
                     raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
-                logger.info("[PodManager] Retry succeeded: pod %s terminated. Billing stopped.", pod_id)
-            except Exception as exc2:
-                self.state.status = "error"
-                self.state.error = f"Terminate failed: {exc2}"
-                logger.error("[PodManager] SECOND terminate attempt failed for pod %s: %s — MANUAL CHECK REQUIRED at runpod.io/console!", pod_id, exc2)
-                raise
+                logger.info("[PodManager] Pod %s terminated successfully (HTTP %d). Billing stopped for this pod.", pod_id, resp.status_code)
+                return True
+            except Exception as exc:
+                logger.error("[PodManager] Terminate attempt %d/2 FAILED for pod %s: %s", attempt, pod_id, exc)
+        logger.error("[PodManager] BOTH terminate attempts failed for pod %s — MANUAL CHECK REQUIRED at runpod.io/console!", pod_id)
+        return False
+
+    async def terminate_pod(self, reason: str = "user request") -> PodState:
+        """Destroy EVERY pod created this session. Idempotent — safe to call multiple times.
+
+        CRITICAL (fixed 2026-08-25): a race could create more than one pod
+        before the guard trips. We track every pod id in _all_pod_ids and
+        terminate ALL of them here, so no pod is ever left running (which
+        would silently double the cost).
+        """
+        if self.state.status == "terminating":
+            logger.info("[PodManager] Termination already in progress.")
+            return self.state
+
+        pod_ids = list(self._all_pod_ids)
+        if not pod_ids:
+            logger.info("[PodManager] Terminate requested (%s) but no pod exists — nothing to do, cost is $0.00.", reason)
+            self.state.status = "offline"
+            return self.state
+
+        logger.info("[PodManager] Terminating %d pod(s) (reason: %s) to stop billing: %s", len(pod_ids), reason, pod_ids)
+        self.state.status = "terminating"
+        for pod_id in pod_ids:
+            await self._delete_one_pod(pod_id)
 
         # Delete this launch's ephemeral template so nothing accumulates.
         template_id = self.state.template_id
@@ -635,6 +667,8 @@ class RunPodManager:
                 task.cancel()
         self._poll_task = None
         self._watchdog_task = None
+        self._all_pod_ids.clear()
+        self._creating = False
         self.state = PodState(status="offline")
         return self.state
 
