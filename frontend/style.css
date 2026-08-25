@@ -611,8 +611,8 @@ body.resizing .topbar { transition: none; }
    closed (bug found 2026-08-25). */
 .feedback-overlay[hidden] { display: none; }
 .feedback-modal {
-    width: min(560px, 100%);
-    max-height: 90vh;
+    width: min(1100px, 96vw);
+    max-height: 92vh;
     display: flex;
     flex-direction: column;
     border: 1px solid var(--border-bright);
@@ -626,20 +626,42 @@ body.resizing .topbar { transition: none; }
     padding: 16px 20px;
     border-bottom: 1px solid var(--border);
 }
+/* Side-by-side: image on the left (as large as possible), ratings on the
+   right. The image column flexes to fill available space. */
+.feedback-main {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
 .feedback-image-wrap {
-    padding: 16px 20px 0;
-    text-align: center;
+    flex: 1 1 60%;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px 20px;
+    background: rgba(0, 0, 0, 0.25);
+    border-right: 1px solid var(--border);
 }
 .feedback-image-wrap img {
     max-width: 100%;
-    max-height: 240px;
+    max-height: 100%;
+    width: auto;
+    height: auto;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     object-fit: contain;
 }
 .feedback-body {
+    flex: 1 1 40%;
+    min-width: 0;
     padding: 16px 20px 20px;
     overflow-y: auto;
+}
+@media (max-width: 720px) {
+    .feedback-main { flex-direction: column; }
+    .feedback-image-wrap { border-right: none; border-bottom: 1px solid var(--border); }
 }
 .feedback-slider-row {
     margin-bottom: 12px;

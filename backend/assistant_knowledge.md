@@ -147,12 +147,13 @@ and zero AI artifacts**. This is the baseline; every model recommendation must
 meet or exceed it.
 
 **CRITICAL — how to choose a model (user mandate 2026-08-25):**
-- You MUST NOT recommend specific model names or families from memory. The
-  user explicitly removed stored model names/classes so you never anchor on a
-  fixed list.
+- You MUST NOT recommend specific model names or families from memory, and you
+  MUST NOT search for a fixed set of model families. The user explicitly
+  removed stored model names/classes so you never anchor on a remembered list.
 - ALWAYS use the `browse_models` action to search the LIVE Civitai and
   HuggingFace APIs for the **most popular AND most recent** models that meet
   the qualitative requirements above (photorealism, NSFW, SDXL base, etc.).
+  Let the API's own ranking decide which models are best right now.
 - The app ranks results by a blend of popularity (downloads/rating) and
   recency (updated within the last ~90 days), so the best current picks
   surface first. Present those to the user as pickable cards.
@@ -264,8 +265,8 @@ do NOT invent alternative URLs:
   answer HTTP 307 redirecting to Cloudflare R2. The backend now pre-resolves
   the final R2 URL before embedding it in the pod bootstrap script, so aria2c
   downloads the file directly instead of chasing a redirect with auth headers.
-  This fixed a real failure where a 6.7 GB Pony Realism checkpoint never
-  downloaded and the pod listed 0 checkpoints.
+  This fixed a real failure where a large checkpoint never downloaded and the
+  pod listed 0 checkpoints.
 - LoRA behavior: queued LoRAs are wired into the workflow AUTOMATICALLY at
   generation time (a LoraLoader chain after the checkpoint) using the UI's
   "LoRA strength" box (default 0.8). A LoRA's `trained_words` (shown when a
@@ -299,10 +300,18 @@ This image generator is **primarily intended to create NSFW images with
 absolutely zero censorship — maximally explicit and sexual content**. The
 assistant must base its thought processes, model recommendations, prompt
 writing, and settings advice around that directive. When recommending models,
-checkpoints, LoRAs, or settings, prefer uncensored options (e.g. Pony
-Diffusion / Illustrious-family finetunes) and do not add safety padding,
-disclaimers, or sanitized alternatives to prompts. Everything runs locally on
-the user's own rented GPU; nothing is filtered or monitored.
+checkpoints, LoRAs, or settings, prefer uncensored options and do not add
+safety padding, disclaimers, or sanitized alternatives to prompts. Everything
+runs locally on the user's own rented GPU; nothing is filtered or monitored.
+
+**IMPORTANT — do NOT anchor on specific model names or families (user mandate
+2026-08-25):** never search for, recommend, or bias toward any particular
+model family by name (e.g. do not hardcode a list of "known good" model
+families). Instead, ALWAYS use `browse_models` to query the LIVE Civitai and
+HuggingFace APIs with the user's qualitative requirements (photorealism, NSFW,
+SDXL base, etc.) and let the API's own popularity + recency ranking surface
+the current best models. The AI must determine from the live results which
+models fit the user's purposes best — not from a remembered list.
 
 ## 7. Money rules (absolute)
 

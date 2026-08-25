@@ -686,6 +686,10 @@ async def browse_models(req: ModelBrowseRequest) -> dict[str, Any]:
     def quality_score(r):
         score = 0
         if r.get("source") == "civitai":
+            # Civitai is the PRIORITY source (user mandate 2026-08-25): give it
+            # a large fixed bonus so Civitai results always rank above
+            # HuggingFace, then add quality signals within Civitai.
+            score += 1000
             score += (r.get("rating") or 0) * 10
             score += min((r.get("download_count") or 0) / 1000, 50)
             # Recency bonus: models updated within the last 90 days get a boost.
@@ -700,6 +704,7 @@ async def browse_models(req: ModelBrowseRequest) -> dict[str, Any]:
                 except (ValueError, TypeError):
                     pass
         elif r.get("source") == "huggingface":
+            # HuggingFace is a fallback only — it never outranks Civitai.
             score += min((r.get("downloads") or 0) / 1000, 50)
             score += min((r.get("likes") or 0) / 100, 20)
             # Recency bonus from lastModified (unix ms)
