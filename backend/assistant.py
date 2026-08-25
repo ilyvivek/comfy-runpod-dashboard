@@ -204,12 +204,23 @@ def build_debug_state(ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
     except Exception:
         pass
 
+    # Recent generations WITH their full recipes, read from the metadata
+    # embedded inside each PNG by ComfyUI (prompt/seed/steps/cfg/model).
+    recent_gens: list[dict[str, Any]] = []
+    try:
+        from backend.image_metadata import recent_generations
+
+        recent_gens = recent_generations(5)
+    except Exception as exc:
+        logger.warning("[Assistant] Could not read recent generation metadata: %s", exc)
+
     return {
         "pod": pod,
         "comfy_ready": bool(pod.get("comfy_ready")),
         "workflows": workflows,
         "outputs_count": outputs_count,
         "latest_output": latest_output,
+        "recent_generations": recent_gens,
         "recent_logs": get_recent_logs(50),
         "openrouter_model": OPENROUTER_MODEL,
         "openrouter_configured": bool(OPENROUTER_API_KEY),
@@ -271,6 +282,28 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         f"- Generated files saved locally so far: {snap['outputs_count']}"
         + (f" (latest: {snap['latest_output']})" if snap["latest_output"] else "")
     )
+
+    # Historical generation recipes — the assistant CAN see how past images
+    # were made (read from the metadata embedded in each PNG).
+    def _clip(value: Any, limit: int = 300) -> str:
+        text = "" if value is None else str(value)
+        return text if len(text) <= limit else f"{text[:limit]}... (+{len(text) - limit} chars)"
+
+    gens = snap.get("recent_generations") or []
+    if gens:
+        lines.append("- Recent generations, newest first (exact recipe read from each image's embedded metadata):")
+        for g in gens:
+            s = g.get("summary") or {}
+            lines.append(
+                f"    {g['name']} ({g['date']}):"
+                f" prompt={_clip(s.get('positive'))}"
+                f" | negative={_clip(s.get('negative'), 150)}"
+                f" | model={s.get('checkpoint') or '?'}"
+                f" | seed={s.get('seed')} | steps={s.get('steps')} | cfg={s.get('cfg')}"
+                f" | sampler={s.get('sampler') or '?'}/{s.get('scheduler') or '?'}"
+            )
+    else:
+        lines.append("- Recent generations: no readable PNG metadata yet.")
 
     recent = snap["recent_logs"]
     if recent:

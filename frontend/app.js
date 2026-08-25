@@ -411,15 +411,18 @@ async function refreshGallery() {
         gallery.replaceChildren();
         $("gallery-empty").classList.toggle("visible", items.length === 0);
         for (const item of items) {
+            // Cache-bust with the file's modification time so a re-used URL
+            // can never show stale bytes after a file changed on disk.
+            const bustUrl = `${item.url}?v=${item.mtime || 0}`;
             if (/\.(mp4|webm)$/i.test(item.name)) {
                 const vid = document.createElement("video");
-                vid.src = item.url; vid.muted = true;
+                vid.src = bustUrl; vid.muted = true;
                 vid.controls = true;
                 vid.title = item.name;
                 gallery.appendChild(vid);
             } else {
                 const img = document.createElement("img");
-                img.src = item.url;
+                img.src = bustUrl;
                 img.alt = item.name;
                 img.loading = "lazy";
                 img.addEventListener("click", () => window.open(item.url, "_blank"));

@@ -88,7 +88,16 @@ desktop_app.py (pywebview window)
    `value` and `max` — there are NO `step`/`max_step` fields.
    These are relayed to the dashboard over `/api/ws/progress`.
 4. When finished, `/history/{prompt_id}` lists outputs; each is downloaded
-   from `/view` and saved to `outputs/YYYY-MM-DD/`.
+   from `/view` and saved to `outputs/YYYY-MM-DD/` with a UNIQUE name:
+   `HHMMSS_<prompt-id-prefix>_<original>.png` (bare names collided across
+   sessions because every fresh pod restarts ComfyUI's counter at _00001_,
+   which silently overwrote older images — fixed 2026-08-25).
+5. **Embedded recipes:** ComfyUI stores the FULL prompt graph inside every
+   PNG it saves. The app reads this back (`backend/image_metadata.py`) and
+   exposes `GET /api/outputs/metadata`. The assistant's live snapshot
+   includes the last ~5 generations with their exact prompt, negative,
+   model, seed, steps, CFG, and sampler — so the assistant CAN answer
+   "what prompt made that image?" without any sidecar files.
 
 ## 5. Services used
 

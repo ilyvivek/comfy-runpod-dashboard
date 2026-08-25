@@ -408,8 +408,26 @@ async def list_outputs() -> list[dict[str, Any]]:
                     "date": day_dir.name,
                     "url": f"/outputs/{day_dir.name}/{f.name}",
                     "size_kb": round(f.stat().st_size / 1024, 1),
+                    # mtime powers gallery cache-busting so a re-used URL can
+                    # never show stale picture bytes after an overwrite.
+                    "mtime": int(f.stat().st_mtime),
                 })
     logger.info("[Server] Dashboard requested outputs: %d file(s) found across all date folders.", len(results))
+    return results
+
+
+@app.get("/api/outputs/metadata")
+async def outputs_metadata(limit: int = 10) -> list[dict[str, Any]]:
+    """Embedded generation recipe for the most recent saved images.
+
+    ComfyUI stores the full prompt graph INSIDE every PNG, so this recovers
+    prompt/negative/seed/steps/cfg/sampler/checkpoint for past generations
+    without any sidecar files.
+    """
+    from backend.image_metadata import recent_generations
+
+    results = recent_generations(limit=min(max(limit, 1), 25))
+    logger.info("[Server] Metadata requested for up to %d recent generation(s); returning %d.", limit, len(results))
     return results
 
 

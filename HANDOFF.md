@@ -46,6 +46,22 @@ conventions live in `AGENTS.md` — do not duplicate them here.
 - **Watch item fixed:** sampler "step 0 of 0" — ComfyUI progress frames carry
   `value`/`max`, not `step`/`max_step` (fixed in comfy_client AND frontend).
 
+### DONE later 2026-08-25 (gallery overwrite + assistant image history)
+- **Diagnosed live:** every fresh pod restarts ComfyUI's file counter at
+  _00001_, so same-day sessions COLLIDED on filenames and silently overwrote
+  older images; the gallery then showed stale cached bytes for the re-used
+  URL. Evidence in dist/dashboard.log (22:14 save overwrote the 21:59 file).
+- **Fixed:** unique local names `HHMMSS_<prompt-id-prefix>_<original>.png`
+  (comfy_client.download_outputs); gallery URLs cache-busted with mtime.
+- **New:** backend/image_metadata.py reads the generation recipe ComfyUI
+  embeds INSIDE every PNG (verified against real outputs: prompt, negative,
+  model, seed, steps, cfg, sampler all recovered). Exposed at
+  GET /api/outputs/metadata, and the last ~5 generations' full recipes are in
+  the assistant's live snapshot — it can now answer "what prompt made that?".
+- **Exe REBUILT** from this code (dist\ComfyRunPodDashboard.exe) — earlier
+  user reports of missing resize fix / boot stages were the STALE exe.
+  NOTE: the overwritten 21:59 image is unrecoverable.
+
 ### F. AI video generation feature (user-approved direction) — NEXT
 - Goal: generate videos (image-to-video and/or text-to-video) alongside
   images. "All levels": workflows, settings UI, model selection, assistant,

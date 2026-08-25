@@ -252,10 +252,16 @@ class ComfyClient:
                     if file_resp.status_code != 200:
                         logger.error("[ComfyClient] /view returned HTTP %d (expected 200) for %s — skipping.", file_resp.status_code, filename)
                         continue
-                    dest = day_dir / filename
+                    # UNIQUE local name: every fresh pod restarts ComfyUI's file
+                    # counter at _00001_, so the bare filename COLLIDED across
+                    # sessions and silently overwrote older images (seen live
+                    # 2026-08-24). Prefix with time + prompt id — never collides.
+                    dest = day_dir / f"{datetime.now().strftime('%H%M%S')}_{prompt_id[:8]}_{filename}"
+                    while dest.exists():
+                        dest = dest.with_name(f"{dest.stem}_x{dest.suffix}")
                     dest.write_bytes(file_resp.content)
                     saved.append(dest)
-                    logger.info("[ComfyClient] Saved %s (%.1f KB) from node %s.", dest, len(file_resp.content) / 1024, node_id)
+                    logger.info("[ComfyClient] Saved %s (%.1f KB) from node %s (pod-side name was %s).", dest, len(file_resp.content) / 1024, node_id, filename)
 
         logger.info("[ComfyClient] Download complete: %d file(s) saved to %s.", len(saved), day_dir)
         return saved
