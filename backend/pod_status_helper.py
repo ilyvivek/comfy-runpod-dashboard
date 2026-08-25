@@ -57,10 +57,31 @@ def cmd_heartbeat():
     _write(d)
 
 
+# Setup stages in the order the bootstrap reaches them. The reporter only ever
+# ADVANCES forward through this list — it never regresses. This stops the UI
+# from showing a false "Downloading models -> Launching ComfyUI" loop when the
+# dashboard polls a pod whose status file is momentarily stale (seen live
+# 2026-08-25: the stage flipped back to "Downloading models" after "Launching
+# ComfyUI" because two pods were created at once and the dashboard polled both).
+_STAGE_ORDER = [
+    "Preparing pod (installing download tools)",
+    "Downloading ComfyUI itself",
+    "Downloading models",
+    "Installing custom nodes",
+    "Launching ComfyUI",
+]
+
+
 def cmd_stage(label):
     d = _read()
-    d["stage"] = label
     d.setdefault("files", [])
+    current = d.get("stage") or ""
+    # Only move FORWARD through the known stages. Unknown labels (e.g. a future
+    # bootstrap) are always allowed through so we never block a real advance.
+    if current in _STAGE_ORDER and label in _STAGE_ORDER:
+        if _STAGE_ORDER.index(label) < _STAGE_ORDER.index(current):
+            return  # never regress — keep the furthest stage reached
+    d["stage"] = label
     _write(d)
 
 

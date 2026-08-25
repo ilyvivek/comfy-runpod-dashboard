@@ -388,7 +388,9 @@ class RunPodManager:
                 f'-d "$(dirname {shlex.quote(dest)})" -o {shlex.quote(filename)} {shlex.quote(url)} > "$DL_LOG" 2>&1 &\n'
                 f'python3 /tmp/pod_status.py watch {shlex.quote(filename)} "$DL_LOG" $! {shlex.quote(dest)} {shlex.quote(url)} 2>/dev/null || true\n'
                 f'if [ ! -f {shlex.quote(dest)} ] || [ -f {shlex.quote(dest)}.aria2 ]; then '
-                f'echo "[bootstrap] WARNING: download failed for {filename}"; fi'
+                f'echo "[bootstrap] FATAL: download failed for {filename} — aborting setup so ComfyUI never launches without its models."; '
+                f'echo "[bootstrap] Last download log:"; tail -n 20 "$DL_LOG" 2>/dev/null || true; '
+                f'exit 1; fi'
             )
 
         lines += [

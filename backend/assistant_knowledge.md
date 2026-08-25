@@ -58,6 +58,19 @@ desktop_app.py (pywebview window)
    subfolder (HuggingFace links get the HF token header; Civitai links get
    the Civitai token header), clones custom nodes, installs their pip
    requirements, then launches ComfyUI on `0.0.0.0:8188`.
+   - **ABORT ON FAILED DOWNLOAD (2026-08-25):** if a model's destination file
+     is missing or still has a `.aria2` control file after aria2c exits, the
+     bootstrap prints the last 20 log lines and `exit 1` — ComfyUI is NEVER
+     launched with a missing model. Before this, a silent download failure let
+     the pod reach "Launching ComfyUI" with 0 checkpoints and the health check
+     looped on 502 forever (seen live 2026-08-25).
+   - **Single-flight guard:** `create_pod` sets `_creating = True` BEFORE any
+     await, so two concurrent deploy calls can never both create a pod (the
+     first `await` used to allow a race that doubled the cost — seen live).
+   - **Monotonic status stage:** the pod-side reporter (`pod_status_helper.py`)
+     never REGRESSES its stage label once "Launching ComfyUI" is reached, so
+     the dashboard cannot show a false "Downloading models → Launching
+     ComfyUI" loop (the stage order is enforced server-side).
 4. **Polling** — a background task polls `GET /v1/pods/{id}` every 10 s until
    `desiredStatus == RUNNING` (this endpoint has `lastStartedAt`, NOT
    `uptimeSeconds`); then the backend health-checks
