@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-26 (thirteenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-26 (fourteenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
@@ -12,61 +12,52 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: `855a2e6` (pushed). Exe in `dist/` REBUILT from this commit.
-- **ComfyUI RESTORED to the last known-good state (user priority, 2026-08-26).**
-  The user confirmed generation was working at 4pm on 8/25. Git timestamps
-  pinpointed that as commit `542e197`. The two things that broke ComfyUI after
-  that were:
-  1. `ad8229e` — introduced a PINNED ComfyUI commit `5f0c4e18cb7e` that pulled
-     in comfy-kitchen + comfy-aimdo (8+ min boots).
-  2. `791d24b` — the unfinished diffusers pivot.
-  The surgical fix (commit `29a49b1`) restored the working bootstrap
-  (`git clone --depth 1`, no pin) in `backend/runpod_manager.py`, deleted
-  `backend/diffusers_server.py` and its `_diffusers_server_source()` helper,
-  and removed the TEMP Civitai collections probe scripts + compat report.
-  The AI assistant features (guidelines system, feedback learning) and the
-  fresh-per-call httpx health-check fix were KEPT — they were not part of the
-  breakage.
-- **The diffusers pivot is ABANDONED** (user reversed it). Do NOT re-introduce
-  it unless the user explicitly asks again.
-- **FULL AI PLAN GENERATION RESTORED (commit `855a2e6`, 2026-08-26).** The
-  two-phase plan split (introduced in `3abcc44`) truncated the AI's plan at
-  `browse_models`. Restored the single full plan that runs all the way to
-  `generate`: set_prompt → set_negative_prompt → browse_models → add_model →
-  set_gpu → launch_pod → generate. The frontend already executes full plans
-  (pauses at browse_models for the pick, skips placeholder add_model steps),
-  so only `backend/assistant.py` instructions changed.
+- Latest commit: `670f3f3` (pushed). Exe in `dist/` REBUILT from this commit.
+- **FALSE- TIMEOUT BUG FIXED (commit `670f3f3`, 2026-08-26, pending user
+  verification).** `wait_until_comfy_ready` in `backend/runpod_manager.py` was
+  missing `return True` in its SUCCESS branch (`if reachable and count:`).
+  Live evidence in `dist/dashboard.log` (00:27:07–00:27:32): the loop logged
+  "COMFYUI FULLY BOOTED" + "Boot stage 4/4" FOUR times (50 s, 57 s, 63 s, 70 s),
+  fell through each time, hit the 71 s dynamic budget, and reported a false
+  "ComfyUI did NOT become ready within 71 seconds". Generation still worked
+  because `comfy_ready` was already True and the pod was never terminated.
+  Fix: `return True` immediately after the stage-4 emit. The exe was rebuilt.
+- ComfyUI was previously restored to the last known-good state (commit
+  `29a49b1`): bootstrap is `git clone --depth 1` (no pin), diffusers pivot
+  ABANDONED. Full AI plan generation restored in `855a2e6`.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. Verify the restored ComfyUI with a REAL pod run (user's explicit priority)
-The code is restored and the exe is rebuilt, but the user has NOT yet confirmed
-generation works end-to-end. Run a real pod and confirm:
-1. Pod boots and ComfyUI comes online (health check HTTP 200).
-2. A queued model downloads and ComfyUI sees it.
-3. Generation produces an image saved to `outputs/YYYY-MM-DD/`.
-4. Pod terminates on session end ($0 idle cost).
-If any step fails, the returned data should be enough to diagnose without a
-round-trip.
+### A. Verify the false-timeout fix with a REAL pod run (user priority)
+The fix is built into the exe but NOT yet user-verified. Run a real pod and
+confirm:
+1. Boot shows "COMFYUI FULLY BOOTED" ONCE and the dashboard shows ready —
+   with NO "did NOT become ready" error afterwards.
+2. Generation produces an image saved to `outputs/YYYY-MM-DD/`.
+3. Pod terminates on session end ($0 idle cost).
 
 ### B. Build the local "Recipe Library" database (user request, 2026-08-26)
-The user wants a MANUAL database of generation recipes that the AI reads from
-INSTEAD of searching the Civitai API. Design agreed so far:
-- Each recipe stores: resource names (often multiple), resource type
-  (checkpoint / LoRA / upscaler / etc.), a download link for each resource,
-  and the workflow (ComfyUI API format).
-- The AI pools all saved recipes to pick the best model/settings for a prompt.
-- The AI must be restricted to read ONLY from this local library, never from
-  the Civitai search API.
-- **Blind spot to solve:** a recipe gives a model NAME but not a working
-  download link. civitai.red blocks automated access (Cloudflare "Just a
-  moment..." wall — verified live 2026-08-26), so the app cannot fetch files
-  from there. Each recipe needs a download link the user provides (civitai.com
-  or HuggingFace). Also record the base model (SDXL vs SD1.5) so the right
-  pipeline is used.
-- Design decision needed: exact storage format (JSON file next to the exe,
-  like `model_tracking.json`), the UI for adding/editing recipes, and how the
-  AI is told to use only the library.
+**PNG metadata verification is DONE (2026-08-26).** A civitai-red PNG
+(`citivai-red-downloads/26-08-10_0252_krea2ksam_00001-vv_.png`, gitignored)
+was fully parsed with the existing `backend/image_metadata.py` reader. EVERY
+detail civitai red shows is present in the PNG: all 6 resources (checkpoint +
+5 LoRAs with exact filenames, strengths, on/off states), full prompt, negative
+prompt, seed/steps/cfg/sampler/scheduler/denoise, and the exact node count
+(61). The PNG contains MORE: download URLs for the Comfy-Org base models (in
+the `workflow` chunk's `properties.models`), the full executable API graph
+(`prompt` chunk), and the wildcard prompt template.
+**The ONLY gap: civitai-hosted LoRAs have filenames but NO download URLs in
+the PNG** (only HuggingFace base models carry URLs). Those links must come
+from the civitai page or be resolved by name via the Civitai API later.
+**Design decision is STILL OPEN — the user explicitly said "don't make a
+decision on how we should process this data yet".** The sample recipe is a
+complex Krea-2/LTX/SAM3 workflow needing custom nodes the app doesn't install;
+how to handle such recipes (store as-is + install nodes / adapt to standard
+workflow / reject) is undecided. Ask the user before building anything.
+Agreed so far: recipes are entered manually; the AI reads ONLY from the local
+library (never Civitai search); the AI must NEVER write/modify recipes
+(read-only, at least for now); storage next to the exe like
+`model_tracking.json`; record base model (SDXL/SD1.5/etc.).
 
 ### C. Cleanup
 - `dist/dashboard.log` rotation at the next confirmed-good milestone.
@@ -81,12 +72,16 @@ INSTEAD of searching the Civitai API. Design agreed so far:
 - **The shared module-level httpx.AsyncClient in runpod_manager silently fails**
   against the pod proxy; fresh per-call clients work. Health check + model
   probe use fresh clients.
-- **ComfyUI bootstrap is `git clone --depth 1` (no pin)** — this is the
-  restored working state. Do NOT re-add a pin without a real pod test.
-- **civitai.red is behind Cloudflare** ("Just a moment..." 403 for automated
-  requests). The app cannot scrape it. civitai.com image API returns
-  `meta: null` (no generation recipe) for all images. So recipes must be
-  entered manually by the user.
+- **ComfyUI bootstrap is `git clone --depth 1` (no pin)** — do NOT re-add a
+  pin without a real pod test.
+- **civitai.red is behind Cloudflare** for automated access, but images
+  DOWNLOADED from it (by the user, in a browser) carry full ComfyUI metadata
+  in `prompt` + `workflow` tEXt chunks — readable with the existing
+  `backend/image_metadata.py` (`_read_png_text_chunks`). Download URLs for
+  base models live in the `workflow` chunk under each loader node's
+  `properties.models` (`name`, `url`, `directory`). Civitai-hosted LoRA
+  filenames appear in `Power Lora Loader (rgthree)` widgets_values with
+  `on`/`strength` per entry, but WITHOUT URLs.
 - WebView2 blocks `navigator.clipboard` — use the pywebview ClipboardApi.
 - Feedback lives in BOTH `model_tracking.json` AND the PNG's `feedback` tEXt
   chunk.
