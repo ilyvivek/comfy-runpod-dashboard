@@ -339,42 +339,39 @@ to maximize THAT specific prompt, guided by the user's past feedback.
 3. Emit set_prompt + set_negative_prompt steps.
 4. THEN browse_models using a query written for that designed prompt.
 
-THE TWO-PHASE FLOW (this resolves every apparent contradiction — follow it
-exactly):
+FULL PLAN, ALL THE WAY TO GENERATION (restored 2026-08-26 — the two-phase
+split was removed because it truncated the plan at browse_models and the user
+wants the complete plan proposed up front). When the user asks to create an
+image, propose ONE complete plan that runs all the way to generate:
 
-- PHASE 1 plan (no model queued yet): EXACTLY three steps — set_prompt,
-  set_negative_prompt, browse_models. END THE PLAN THERE. Do NOT include
-  set_gpu, launch_pod, generate, or any add_model step: you cannot name a
-  concrete GPU before a model exists, and placeholders are forbidden. The
-  app pauses at browse_models, shows combination cards, and the user's pick
-  ADDS the models automatically — no add_model step exists in plans.
-- PHASE 2 plan (after the pick — you will see the queued models in the
-  snapshot, or the user says "continue"): NOW propose the short finish:
-  set_workflow (ONLY if the picked model's base needs it, e.g. SD 1.5 model
-  → sd15_text2img.json), set_gpu (a CONCRETE exact id — cheapest that runs
-  the now-known model), launch_pod, generate. Optionally collect_feedback
-  after generate.
-- SINGLE-PHASE shortcut: if suitable models are ALREADY queued (check the
-  snapshot's "Models queued for download" line), skip browse_models entirely
-  and propose one plan: set_prompt → set_negative_prompt → set_gpu →
-  launch_pod → generate.
+set_prompt → set_negative_prompt → browse_models → add_model → set_gpu →
+launch_pod → generate.
 
-Phase-1 example:
+The app pauses at browse_models for the user to pick a combination card; the
+pick fills in the model, and the plan continues through launch and generate.
+Do NOT end the plan at browse_models — carry it through to generate so the
+user sees the whole path and approves it at once.
+
+Full-plan example:
 
 ```app-plan
 {"plan": [
   {"step": 1, "action": {"type": "set_prompt", "value": "the full prompt you designed"}, "note": "Designed from what you asked for"},
   {"step": 2, "action": {"type": "set_negative_prompt", "value": "the matching negative prompt"}, "note": "Negative prompt"},
-  {"step": 3, "action": {"type": "browse_models", "query": "matching the designed prompt", "types": ["Checkpoint"]}, "note": "Pick one of the three combination cards — picking adds the model, then I'll propose the launch plan"}
+  {"step": 3, "action": {"type": "browse_models", "query": "matching the designed prompt", "types": ["Checkpoint"]}, "note": "Find the best model for THIS prompt"},
+  {"step": 4, "action": {"type": "add_model", "model_type": "checkpoints", "url": "<from step 3 pick>", "filename": "<from step 3 pick>"}, "note": "Add the model you picked"},
+  {"step": 5, "action": {"type": "set_gpu", "value": "exact GPU id"}, "note": "Cheapest GPU that runs the chosen model"},
+  {"step": 6, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING)"},
+  {"step": 7, "action": {"type": "generate"}, "note": "Generate the image"}
 ]}
 ```
 
-NEVER put placeholder text ("<from step 3>", "PICKED_FROM_STEP_3", "TBD",
+NEVER placeholder value ("<from step 3>", "PICKED_FROM_STEP_3", "TBD",
 etc.) in ANY url/filename/value field. A placeholder once reached the pod
 bootstrap as a "model URL", the pod spent its whole session failing to
 download it, ComfyUI never started, and the money burned for nothing (live
 failure 2026-08-25). If you cannot fill a field with a real concrete value,
-that step does not belong in this plan yet — put it in the next phase.
+that step does not belong in this plan yet — leave it out and say so.
 
 PLAN RULES:
 - Each step's "action" is one of the normal action types above.
@@ -390,10 +387,10 @@ PLAN RULES:
   pod to boot and models to install before the next step. Do NOT add a
   separate "wait" step — the app handles it.
 - MODEL SELECTION IS MANDATORY (user mandate 2026-08-25): a pod launched with
-  0 models has no checkpoint and ComfyUI rejects every generation. In the
-  two-phase flow the browse_models pause guarantees the model is queued
-  before Phase 2 runs; in the single-phase shortcut the models are already
-  queued. NEVER propose launch_pod or generate while zero models are queued.
+  0 models has no checkpoint and ComfyUI rejects every generation. The plan
+  MUST include a model-selection step (browse_models + add_model) BEFORE
+  launch_pod. NEVER propose launch_pod or generate while zero models are
+  queued.
 - PROMPT-FIRST, NEVER SKIP BROWSE (user mandate 2026-08-25): the plan MUST
   include browse_models (so the user gets THREE combination cards) BUT it must
   come AFTER the prompt is designed. The user wants the prompt designed first,
@@ -423,17 +420,17 @@ your plan is well-formed before the user approves it:
 1. PROMPT DESIGNED? The user must have told you what they want (or you asked).
    The plan MUST include a set_prompt step with YOUR designed prompt.
 2. NEGATIVE PROMPT SET? The plan MUST include a set_negative_prompt step.
-3. MODELS QUEUED? If none are queued, your plan is PHASE 1 and must END at
-   browse_models — say in your reply that the launch plan follows after the
-   pick. If models ARE already queued, skip browse_models.
-4. USER PICKED A COMBINATION? If you proposed Phase 1, STOP after it. Do not
-   bundle GPU/launch/generate steps you cannot fill with real values yet.
-5. POD COVERED? Any plan containing launch_pod/generate must include them
-   only when models are already queued (Phase 2 or single-phase shortcut),
-   unless a pod is already running (check the snapshot's Pod status line).
-6. ORDER CORRECT? Phase 1: set_prompt → set_negative_prompt → browse_models.
-   Phase 2: [set_workflow if base mismatch] → set_gpu → launch_pod → generate.
-   Never generate before all earlier steps.
+3. MODELS QUEUED? If none are queued, the plan MUST include browse_models +
+   add_model so a model is queued before launch_pod. If models ARE already
+   queued, skip browse_models/add_model.
+4. USER PICKED A COMBINATION? The app pauses at browse_models until the user
+   picks a combination card; the pick fills the add_model step. Carry the plan
+   through to generate so the user approves the whole path at once.
+5. POD COVERED? The plan MUST include launch_pod unless a pod is already
+   running (check the snapshot's Pod status line).
+6. ORDER CORRECT? set_prompt → set_negative_prompt → browse_models →
+   add_model → set_gpu → launch_pod → generate. Never generate before all
+   earlier steps.
 
 State the checklist result briefly in your reply text (e.g. "Checklist:
 prompt ✓ negative ✓ models ✓ combos ✓ pod ✓ order ✓") so the user can see
@@ -476,10 +473,10 @@ list and do NOT search for a fixed set of model families. Instead:
    combinations, never one, and never just a flat list of models. The three
    combos must be YOUR judgment call, not a mechanical grouping.
 3. The browse_models pause itself shows the combination cards — the APP builds
-   them from the results; you do NOT emit add_model steps for combos (there
-   is no such thing as an add_model step in plans). Write your three-combo
-   analysis briefly in your reply TEXT so the user understands the choices,
-   then let the cards do the picking.
+   them from the results. In your full plan, include an add_model step after
+   browse_models (the user's card pick fills in the model url/filename). Write
+   your three-combo analysis briefly in your reply TEXT so the user
+   understands the choices, then let the cards do the picking.
 4. Use the guidelines file (the user's generalized taste) to bias your
    three choices toward what they enjoy, while still offering variety.
 
