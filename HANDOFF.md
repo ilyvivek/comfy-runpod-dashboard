@@ -41,6 +41,12 @@ do not duplicate them here.
     the workflow dropdown clears the recipe selection. `generate()` sends
     `recipe_id` when a recipe is selected.
   - Exe REBUILT from this change.
+- **AUTOMATIC DATA BACKUP (2026-08-26, pending user verification).** On app
+  close (and on server shutdown) the app copies the live data files
+  (`recipe_library.json`, `model_tracking.json`, `custom_node_registry.json`)
+  into a timestamped folder under `backups/` next to the exe. New
+  `backend/data_backup.py`; wired into `desktop_app.py` (after window close)
+  and `main.py` `on_shutdown`. `backups/` added to `.gitignore`. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
@@ -55,6 +61,8 @@ do not duplicate them here.
    recipe's OWN graph (log shows `source=recipe:<id>`).
 5. Confirm a recipe whose custom node pack has no registry URL is flagged in
    the UI so the user can fill it in.
+6. Close the app; confirm a `backups/<timestamp>/` folder appears next to the
+   exe containing the data files.
 
 ### B. Custom-node registry UI (next build step, NOT yet started)
 The registry is backend-complete and the "Use" flow pre-fills known URLs, but
@@ -63,7 +71,15 @@ there is no dedicated UI to add/repair a pack→URL mapping. Next: a small
 lists the registry and lets the user add/update entries via
 `POST /api/custom-nodes/registry`.
 
-### C. Cleanup
+### C. AI-driven recipe generation (identified gap, NOT yet started)
+The AI can reuse a recipe's models/settings but CANNOT trigger recipe-driven
+generation (submitting the recipe's OWN graph) — there is no `use_recipe`
+action in the assistant's toolset, and `state.selectedRecipe` is only set by
+the "Use" button. To let the AI fully drive recipe-based generation, add a
+`use_recipe` action that sets the selected recipe (mirroring the "Use" button)
+so a plan can include it before `generate`.
+
+### D. Cleanup
 - `dist/dashboard.log` rotation at the next confirmed-good milestone.
 
 ## 4. Verified facts to keep (do not re-diagnose)

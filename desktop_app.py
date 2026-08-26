@@ -190,6 +190,14 @@ def main() -> None:
     # Window closed — enforce $0.00 idle cost before the process exits.
     _terminate_pod_on_exit()
 
+    # Back up the user's live data files (recipes, tracking, registry) so a
+    # lost/corrupt file never costs them their library. Best-effort only.
+    try:
+        from backend.data_backup import backup_data_files
+        backup_data_files()
+    except Exception as exc:
+        logger.warning("[DesktopApp] Data backup on close failed: %s", exc)
+
 
 if __name__ == "__main__":
     main()

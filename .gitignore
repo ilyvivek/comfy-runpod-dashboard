@@ -15,6 +15,9 @@ dist/
 # Generated assets
 outputs/
 
+# Automatic data backups (personal data, never committed)
+backups/
+
 # Downloaded recipe source images (civitai red PNGs with embedded metadata)
 citivai-red-downloads/
 

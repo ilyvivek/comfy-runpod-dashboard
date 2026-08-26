@@ -618,5 +618,11 @@ READ-ONLY catalog of it in every state snapshot.
 - **Videos too:** civitai-red MP4s carry the same embedded ComfyUI graph JSON
   (inside a `data` metadata atom) and import the same way. Video GENERATION is
   a future feature — video recipes can be stored now but not yet run.
+- **Automatic backup (added 2026-08-26):** on app close the app copies the
+  live data files (`recipe_library.json`, `model_tracking.json`,
+  `custom_node_registry.json`) into a timestamped folder under `backups/`
+  next to the exe. This is a local safety copy only — the files are still
+  gitignored and never committed. If the user ever loses a data file, the
+  newest `backups/` folder holds the last good copy.
 
 <!-- Assistant memory marker: 2026-08-25 session -->

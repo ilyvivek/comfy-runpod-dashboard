@@ -122,12 +122,19 @@ class GenerateRequest(BaseModel):
 
 @app.on_event("shutdown")
 async def on_shutdown() -> None:
-    """Server shutting down — kill any live pod so idle cost is $0.00."""
+    """Server shutting down — kill any live pod so idle cost is $0.00, and back
+    up the user's live data files so a lost/corrupt file never costs them their
+    library."""
     logger.info("[Server] Shutdown event: firing pod termination failsafe...")
     try:
         await runpod_manager.terminate_pod(reason="server shutdown")
     except Exception as exc:
         logger.error("[Server] Shutdown failsafe terminate FAILED: %s — check the RunPod console manually!", exc)
+    try:
+        from backend.data_backup import backup_data_files
+        backup_data_files()
+    except Exception as exc:
+        logger.warning("[Server] Data backup on shutdown failed: %s", exc)
 
 
 # ------------------------------------------------------------------ Static frontend + outputs
