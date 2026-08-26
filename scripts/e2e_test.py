@@ -1,4 +1,4 @@
-"""INDEPENDENT END-TO-END TEST v3 (user mandate 2026-08-26).
+"""INDEPENDENT END-TO-END TEST v3 (user request, 2026-08-26).
 
 Launches a REAL RunPod pod, waits for ComfyUI AND the checkpoint, generates
 ONE image, verifies the file lands in outputs/, terminates the pod.
@@ -13,9 +13,14 @@ v3 changes (2026-08-26):
     alive (the 2026-08-26 failure was a DEAD reporter returning 404s).
   - Every wait prints periodic progress and runs under a hard asyncio timeout.
     Nothing can hang silently.
+  - PARAMETERIZABLE (user request 2026-08-26): pass --gpu <VRAM tier> and
+    --model <checkpoint URL> to vary the GPU and model across test runs.
 
-Run:  .\\venv\\Scripts\\python.exe scripts\\e2e_test.py
+Run:
+  .\\venv\\Scripts\\python.exe scripts\\e2e_test.py
+  .\\venv\\Scripts\\python.exe scripts\\e2e_test.py --gpu "12 GB" --model <url>
 """
+import argparse
 import asyncio
 import json
 import sys
@@ -32,9 +37,9 @@ from backend import config
 from backend.runpod_manager import runpod_manager
 from backend.comfy_client import ComfyClient
 
-# A small, reliable SD1.5 checkpoint so the boot test is fast (~4 GB).
-CHECKPOINT_URL = "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors"
-CKPT_FILENAME = "v1-5-pruned-emaonly.safetensors"
+# Default: a small, reliable SD1.5 checkpoint so the boot test is fast (~4 GB).
+DEFAULT_CHECKPOINT_URL = "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors"
+DEFAULT_CKPT_FILENAME = "v1-5-pruned-emaonly.safetensors"
 PROMPT = "photorealistic portrait of a woman standing in golden hour light, natural skin texture, sharp focus"
 NEGATIVE = "bad anatomy, bad hands, blurry, lowres, watermark, text"
 
@@ -47,11 +52,11 @@ def log(msg: str) -> None:
     print(f"[E2E {time.strftime('%H:%M:%S')}] {safe}", flush=True)
 
 
-def build_workflow() -> dict:
+def build_workflow(ckpt_filename: str) -> dict:
     """A minimal, self-contained SD1.5 text2img API-format workflow.
 
     No external file dependency — this is the graph the test submits. The
-    checkpoint name is injected at submit time via inject_parameters.
+    checkpoint name is injected at the submit time via inject_parameters.
     """
     return {
         "3": {
@@ -63,13 +68,52 @@ def build_workflow() -> dict:
                 "latent_image": ["5", 0],
             },
         },
-        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": CKPT_FILENAME}},
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ckpt_filename}},
         "5": {"class_type": "EmptyLatentImage", "inputs": {"width": 512, "height": 512, "batch_size": 1}},
         "6": {"class_type": "CLIPTextEncode", "inputs": {"text": PROMPT, "clip": ["4", 1]}},
         "7": {"class_type": "CLIPTextEncode", "inputs": {"text": NEGATIVE, "clip": ["4", 1]}},
         "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
         "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "e2e", "images": ["8", 0]}},
     }
+
+
+def build_krea2_workflow() -> dict:
+    """A minimal Krea-2 text2img workflow using the ACTUAL recipe models.
+
+    Uses only built-in ComfyUI nodes (UNETLoader + CLIPLoader + VAELoader) so
+    NO custom nodes are required — this tests the real recipe model set
+    (krea2 diffusion model + qwen3vl text encoder + qwen vae) end-to-end
+    without the recipe's custom-node dependency.
+    """
+    return {
+        "3": {
+            "class_type": "KSampler",
+            "inputs": {
+                "seed": 42, "steps": 12, "cfg": 1.0,
+                "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0,
+                "model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0],
+                "latent_image": ["5", 0],
+            },
+        },
+        "4": {"class_type": "UNETLoader", "inputs": {"unet_name": "krea2_raw_int8_convrot.safetensors", "weight_dtype": "default"}},
+        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": 512, "height": 512, "batch_size": 1}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": PROMPT, "clip": ["10", 0]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": NEGATIVE, "clip": ["10", 0]}},
+        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["11", 0]}},
+        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "e2e_krea2", "images": ["8", 0]}},
+        "10": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen3vl_4b_fp8_scaled.safetensors", "type": "krea2", "device": "default"}},
+        "11": {"class_type": "VAELoader", "inputs": {"vae_name": "qwen_image_vae.safetensors"}},
+    }
+
+
+# The ACTUAL Krea-2 recipe models from the library (the exact set that failed
+# to boot in the 2026-08-26 log). These are the real-world models the user
+# asked to test.
+KREA2_MODELS = [
+    {"type": "diffusion_models", "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_raw_int8_convrot.safetensors", "filename": "krea2_raw_int8_convrot.safetensors"},
+    {"type": "text_encoders", "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors", "filename": "qwen3vl_4b_fp8_scaled.safetensors"},
+    {"type": "vae", "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors", "filename": "qwen_image_vae.safetensors"},
+]
 
 
 async def _dump_pod_logs() -> None:
@@ -177,21 +221,41 @@ async def _live_logger(stop: asyncio.Event) -> None:
 
 
 async def main() -> int:
+    parser = argparse.ArgumentParser(description="RunPod boot + generation e2e test")
+    parser.add_argument("--gpu", default="12 GB",
+                        help="VRAM tier to match in the GPU label, e.g. '12 GB', '24 GB', '8 GB'")
+    parser.add_argument("--model", default=DEFAULT_CHECKPOINT_URL,
+                        help="Checkpoint download URL to test (default: SD1.5 pruned)")
+    parser.add_argument("--krea2", action="store_true",
+                        help="Use the ACTUAL Krea-2 recipe models from the library (diffusion model + text encoder + vae)")
+    args = parser.parse_args()
+
+    # Derive the checkpoint filename from the URL (last path segment).
+    ckpt_url = args.model
+    ckpt_filename = ckpt_url.rstrip("/").rsplit("/", 1)[-1] or DEFAULT_CKPT_FILENAME
+
     log(f"RunPod key configured: {bool(config.RUNPOD_API_KEY)}")
+    if args.krea2:
+        log("Test mode: KREA-2 (actual recipe models from the library)")
+    else:
+        log(f"Test params: gpu_tier='{args.gpu}', model={ckpt_filename}")
     t_start = time.time()
 
     gpus = await runpod_manager.list_gpu_types()
     viable = sorted(
-        (g for g in gpus if g.get("cost_per_hr") and "12 GB" in (g.get("label") or "")),
+        (g for g in gpus if g.get("cost_per_hr") and args.gpu in (g.get("label") or "")),
         key=lambda g: g["cost_per_hr"],
     )
     if not viable:
-        log("FATAL: no 12 GB GPU in catalog.")
+        log(f"FATAL: no GPU matching '{args.gpu}' in catalog.")
         return 1
     gpu = viable[0]
     log(f"Chosen GPU: {gpu['label']} at ${gpu['cost_per_hr']}/hr")
 
-    models = [{"type": "checkpoints", "url": CHECKPOINT_URL, "filename": CKPT_FILENAME}]
+    if args.krea2:
+        models = KREA2_MODELS
+    else:
+        models = [{"type": "checkpoints", "url": ckpt_url, "filename": ckpt_filename}]
     log("Creating pod (billing starts now)...")
     try:
         state = await asyncio.wait_for(
@@ -227,7 +291,7 @@ async def main() -> int:
         client = ComfyClient(runpod_manager.state.proxy_base_url)
 
         # ---- Generate ONE image ----
-        workflow = build_workflow()
+        workflow = build_krea2_workflow() if args.krea2 else build_workflow(ckpt_filename)
         params = {"prompt": PROMPT, "negative_prompt": NEGATIVE, "seed": 42, "steps": 20, "cfg": 7.0}
         injected = ComfyClient.inject_parameters(workflow, params)
         prompt_id = await client.submit_workflow(injected)

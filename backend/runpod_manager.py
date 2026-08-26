@@ -843,53 +843,92 @@ class RunPodManager:
         return self.state
 
     async def _probe_models_ready(self) -> tuple[bool, int]:
-        """Ask ComfyUI which checkpoint models it can see.
+        """Ask ComfyUI which of the QUEUED model types it can see.
 
-        Returns (reachable, checkpoint_count). The bootstrap downloads all
-        models BEFORE launching ComfyUI, so once it answers at all the models
-        should already be on disk — this is a confirmation, not a wait.
+        Returns (reachable, model_count). The bootstrap downloads all models
+        BEFORE launching ComfyUI, so once it answers at all the models should
+        already be on disk — this is a confirmation, not a wait.
+
+        FIX (2026-08-26, seen live with the Krea-2 recipe): the old probe ONLY
+        checked CheckpointLoaderSimple's ckpt_name options. Recipes that use
+        NON-checkpoint models (diffusion_models, text_encoders, vae, loras)
+        reported "0 checkpoints" and the abort logic KILLED a perfectly healthy
+        pod. Now we probe the loader node class matching EACH queued model type
+        and confirm at least one of the queued filenames is visible.
         """
-        # PROBE FIX (root cause confirmed live 2026-08-26): the legacy
-        # /object_info/checkpoints route answers 200 with an EMPTY dict on
-        # current ComfyUI even when checkpoints exist on disk (verified: the
-        # pod's /ls showed the .safetensors present while this route said 0).
-        # The CANONICAL source is the CheckpointLoaderSimple node's own
-        # ckpt_name options — that is exactly what generation uses.
-        endpoints = (
-            ("/api/object_info/CheckpointLoaderSimple", True),
-            ("/object_info/CheckpointLoaderSimple", True),
-            ("/api/object_info/checkpoints", False),
-            ("/object_info/checkpoints", False),
-        )
-        for endpoint, is_node_class in endpoints:
-            try:
-                # FRESH PER-CALL CLIENT (2026-08-26): same fix as the health
-                # check — the shared self._client never completes against the
-                # pod proxy in this process (see the health-check comment).
-                async with httpx.AsyncClient(timeout=8.0) as hc:
-                    resp = await hc.get(f"{self.state.proxy_base_url}{endpoint}")
-                if resp.status_code != 200:
-                    logger.info("[PodManager] Model probe %s returned HTTP %d (expected 200).", endpoint, resp.status_code)
-                    continue
-                data = resp.json() or {}
-                if is_node_class:
+        # Map a queued model type to the ComfyUI loader node class whose
+        # required input lists the model filenames (the canonical source).
+        TYPE_TO_LOADER = {
+            "checkpoints": "CheckpointLoaderSimple",   # input: ckpt_name
+            "diffusion_models": "UNETLoader",          # input: unet_name
+            "text_encoders": "CLIPLoader",             # input: clip_name
+            "vae": "VAELoader",                        # input: vae_name
+            "loras": "LoraLoader",                     # input: lora_name
+            "upscale_models": "UpscaleModelLoader",    # input: model_name
+            "controlnet": "ControlNetLoader",          # input: control_net_name
+        }
+        # The input field name each loader uses for its model list.
+        LOADER_INPUT = {
+            "CheckpointLoaderSimple": "ckpt_name",
+            "UNetLoader": "unet_name",
+            "CLIPLoader": "clip_name",
+            "VAELoader": "vae_name",
+            "LoraLoader": "lora_name",
+            "UpscaleModelLoader": "model_name",
+            "ControlNetLoader": "control_net_name",
+        }
+
+        queued = self.state.queued_models or []
+        # The set of model types actually queued (deduped).
+        queued_types = {m.get("type") for m in queued if m.get("type")}
+        # The set of expected filenames (basenames) for those types.
+        expected_names = {
+            (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
+            for m in queued
+            if m.get("type")
+        }
+
+        # If nothing was queued, there is nothing to verify — report reachable.
+        if not queued_types:
+            return True, 0
+
+        # Probe each queued type's loader node. We consider the pod ready if
+        # ANY queued type's loader lists at least one of the expected files.
+        for mtype in queued_types:
+            loader = TYPE_TO_LOADER.get(mtype)
+            if not loader:
+                logger.info("[PodManager] No loader mapping for queued model type '%s' — skipping its verification.", mtype)
+                continue
+            input_field = LOADER_INPUT.get(loader, "ckpt_name")
+            for endpoint in (f"/api/object_info/{loader}", f"/object_info/{loader}"):
+                try:
+                    # FRESH PER-CALL CLIENT (2026-08-26): the shared self._client
+                    # never completes against the pod proxy in this process.
+                    async with httpx.AsyncClient(timeout=8.0) as hc:
+                        resp = await hc.get(f"{self.state.proxy_base_url}{endpoint}")
+                    if resp.status_code != 200:
+                        logger.info("[PodManager] Model probe %s returned HTTP %d (expected 200).", endpoint, resp.status_code)
+                        continue
+                    data = resp.json() or {}
                     names: list = []
                     for cls in data.values():
                         try:
-                            opt = (((cls.get("input") or {}).get("required") or {}).get("ckpt_name"))
+                            opt = (((cls.get("input") or {}).get("required") or {}).get(input_field))
                             if isinstance(opt, list) and opt and isinstance(opt[0], list):
                                 names = [n for n in opt[0] if isinstance(n, str)]
                         except Exception:
                             continue
                     if names:
-                        return True, len(names)
-                    logger.info("[PodManager] Model probe %s answered 200 but listed no ckpt_name options.", endpoint)
-                else:
-                    names = list(data.keys())
-                    if names:
-                        return True, len(names)
-            except Exception as exc:
-                logger.info("[PodManager] Model probe %s failed: %s.", endpoint, exc)
+                        # Confirm at least one EXPECTED filename is visible.
+                        visible = [n for n in names if n in expected_names]
+                        if visible:
+                            logger.info("[PodManager] Model probe %s: %d model(s) visible for type '%s' (e.g. %s).",
+                                        endpoint, len(visible), mtype, visible[0])
+                            return True, len(visible)
+                        logger.info("[PodManager] Model probe %s answered but none of the expected %s file(s) are visible yet (listed %d).",
+                                    endpoint, mtype, len(names))
+                except Exception as exc:
+                    logger.info("[PodManager] Model probe %s failed: %s.", endpoint, exc)
         return False, 0
 
     async def _estimate_total_download_mb(self) -> float:
