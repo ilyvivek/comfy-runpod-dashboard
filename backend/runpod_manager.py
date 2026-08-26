@@ -311,6 +311,11 @@ class RunPodManager:
         lines: list[str] = [
             "#!/bin/bash",
             "set -euo pipefail",
+            # FULL LOG CAPTURE (user mandate 2026-08-26): EVERY process's
+            # output — apt, pip, git, the download watcher, ComfyUI itself —
+            # is teed to /tmp/bootstrap.log and served by the status reporter
+            # on /bootstraplog. No more blind failures.
+            "exec > >(tee /tmp/bootstrap.log) 2>&1",
             'echo "[bootstrap] Starting ComfyUI pod setup at $(date -u)"',
             "",
             "# ---- LIVE SETUP-PROGRESS REPORTER (dashboard polls port 8189) ----",
@@ -335,8 +340,19 @@ class RunPodManager:
             # ComfyUI. Without this clone, `cd /ComfyUI` fails and the pod
             # runs forever with no web service (endless 404 health checks).
             'python3 /tmp/pod_status.py stage "Downloading ComfyUI itself" 2>/dev/null || true',
+            # PINNED ComfyUI version (ROOT CAUSE of the 2026-08-25/26 stuck
+            # sessions): cloning latest master meant upstream drift could break
+            # us at any moment. Live evidence: pods on 2026-08-26 master
+            # started a new "comfy_kitchen" backend, came up healthy, and yet
+            # listed ZERO checkpoints forever — while the identical flow on
+            # 2026-08-25 master listed them instantly and generated fine.
+            # Pin = last commit BEFORE the breakage window, verified live via
+            # the GitHub API (commit dated 2026-08-24T23:19:03Z).
+            # TO UPDATE THE PIN: verify a new commit/tag with a REAL pod run
+            # first, then change this hash.
             f"if [ ! -d {COMFYUI_DIR} ]; then "
-            f"git clone --depth 1 https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR}; fi",
+            f"git clone https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR} && "
+            f"git -C {COMFYUI_DIR} checkout --detach 5f0c4e18cb7e; fi",
             f"pip install -q -r {COMFYUI_DIR}/requirements.txt",
             f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings}}",
             "",
@@ -433,7 +449,12 @@ class RunPodManager:
             "# ---- Launch ComfyUI (listens on all interfaces so RunPod proxy can reach it) ----",
             'python3 /tmp/pod_status.py stage "Launching ComfyUI" 2>/dev/null || true',
             f'echo "[bootstrap] Launching ComfyUI on port {COMFYUI_PORT}"',
-            f"cd {COMFYUI_DIR} && python main.py --listen 0.0.0.0 --port {COMFYUI_PORT}",
+            # TEE the stdout/stderr to /tmp/comfyui.log (served by the status
+            # reporter on /comfylog). Without this, a ComfyUI crash on startup
+            # or a model-scan problem is completely invisible — the dashboard
+            # just sees endless 502/404 health checks with no reason (the
+            # exact blind spot of the 2026-08-25/26 stuck sessions).
+            f"cd {COMFYUI_DIR} && python main.py --listen 0.0.0.0 --port {COMFYUI_PORT} 2>&1 | tee /tmp/comfyui.log",
         ]
 
         script = "\n".join(lines)
@@ -798,13 +819,41 @@ class RunPodManager:
         models BEFORE launching ComfyUI, so once it answers at all the models
         should already be on disk — this is a confirmation, not a wait.
         """
-        for endpoint in ("/api/object_info/checkpoints", "/object_info/checkpoints"):
+        # PROBE FIX (root cause confirmed live 2026-08-26): the legacy
+        # /object_info/checkpoints route answers 200 with an EMPTY dict on
+        # current ComfyUI even when checkpoints exist on disk (verified: the
+        # pod's /ls showed the .safetensors present while this route said 0).
+        # The CANONICAL source is the CheckpointLoaderSimple node's own
+        # ckpt_name options — that is exactly what generation uses.
+        endpoints = (
+            ("/api/object_info/CheckpointLoaderSimple", True),
+            ("/object_info/CheckpointLoaderSimple", True),
+            ("/api/object_info/checkpoints", False),
+            ("/object_info/checkpoints", False),
+        )
+        for endpoint, is_node_class in endpoints:
             try:
                 resp = await self._client.get(f"{self.state.proxy_base_url}{endpoint}", timeout=8.0)
-                if resp.status_code == 200:
-                    names = list((resp.json() or {}).keys())
-                    return True, len(names)
-                logger.info("[PodManager] Model probe %s returned HTTP %d (expected 200).", endpoint, resp.status_code)
+                if resp.status_code != 200:
+                    logger.info("[PodManager] Model probe %s returned HTTP %d (expected 200).", endpoint, resp.status_code)
+                    continue
+                data = resp.json() or {}
+                if is_node_class:
+                    names: list = []
+                    for cls in data.values():
+                        try:
+                            opt = (((cls.get("input") or {}).get("required") or {}).get("ckpt_name"))
+                            if isinstance(opt, list) and opt and isinstance(opt[0], list):
+                                names = [n for n in opt[0] if isinstance(n, str)]
+                        except Exception:
+                            continue
+                    if names:
+                        return True, len(names)
+                    logger.info("[PodManager] Model probe %s answered 200 but listed no ckpt_name options.", endpoint)
+                else:
+                    names = list(data.keys())
+                    if names:
+                        return True, len(names)
             except Exception as exc:
                 logger.info("[PodManager] Model probe %s failed: %s.", endpoint, exc)
         return False, 0
@@ -924,9 +973,15 @@ class RunPodManager:
             await _emit(2, "No pod address available — cannot health-check", "failed")
             return False
 
+        # HARD 5-MINUTE CAP (user mandate 2026-08-26): no boot may hold a
+        # billing pod longer than 5 minutes. Datacenter downloads finish in
+        # well under a minute; anything slower is a failure worth aborting.
+        timeout = min(timeout, 300.0)
         deadline = time.time() + timeout
         logger.info("[PodManager] Health-checking ComfyUI at %s (timeout %.0f s)...", self.state.proxy_base_url, timeout)
         stage2_done = False
+        t_start = time.time()
+        last_heartbeat = 0.0
         while time.time() < deadline:
             if self.state.status not in ("starting", "running", "creating"):
                 logger.warning("[PodManager] Aborting health check — pod status is now %s.", self.state.status)
@@ -945,16 +1000,45 @@ class RunPodManager:
                     # Boot stage 3 of 4: ComfyUI answers HTTP.
                     await _emit(3, "ComfyUI is online", "done")
                     reachable, count = await self._probe_models_ready()
+                    models_expected = bool(self.state.queued_models)
                     if reachable and count:
                         logger.info("[PodManager] Boot stage 4/4: ComfyUI lists %d checkpoint model(s).", count)
                         await _emit(4, f"Models ready — {count} checkpoint(s) visible to ComfyUI", "done")
-                    elif reachable:
-                        logger.warning("[PodManager] Model probe succeeded but listed 0 checkpoints (expected >= 1 when models were queued). Continuing anyway.")
-                        await _emit(4, "ComfyUI lists no checkpoints — continuing anyway", "done")
+                    elif models_expected:
+                        # ZERO-CHECKPOINT ABORT (user mandate 2026-08-26):
+                        # ComfyUI is UP but cannot see the models we queued.
+                        # Every generation would fail, and waiting burns money.
+                        # Re-probe briefly (the listing can lag a few seconds),
+                        # then grab diagnostics and TERMINATE immediately.
+                        confirmed = count
+                        for i in range(5):
+                            await asyncio.sleep(5)
+                            reachable, count = await self._probe_models_ready()
+                            confirmed = max(confirmed, count)
+                            if confirmed:
+                                break
+                        if confirmed:
+                            logger.info("[PodManager] Boot stage 4/4 (late): ComfyUI lists %d checkpoint(s) after re-probe.", confirmed)
+                            await _emit(4, f"Models ready — {confirmed} checkpoint(s) visible to ComfyUI", "done")
+                            return True
+                        logger.error(
+                            "[PodManager] ABORTING SESSION: ComfyUI is up but lists 0 checkpoints while %d model(s) were queued "
+                            "(expected filenames: %s). Generation would fail, so the pod is being terminated NOW to stop billing.",
+                            len(self.state.queued_models), [m.get("filename") for m in self.state.queued_models],
+                        )
+                        try:
+                            progress = await self._poll_boot_progress()
+                            if progress:
+                                logger.error("[PodManager] Pod-side status at abort: %s", str(progress)[:600])
+                        except Exception:
+                            pass
+                        await _emit(4, "ComfyUI sees none of the queued models — terminating to stop billing", "failed")
+                        asyncio.create_task(self.terminate_pod(reason="0 checkpoints visible despite queued models"))
+                        return False
                     else:
-                        logger.warning("[PodManager] Could not confirm models via object_info — continuing anyway.")
-                        await _emit(4, "Could not verify models — continuing anyway", "done")
-                    return True
+                        logger.warning("[PodManager] Could not confirm models via object_info (no models queued) — continuing anyway.")
+                        await _emit(4, "No models were queued — skipping model verification", "done")
+                        return True
                 # THROTTLE (log hygiene 2026-08-25): this fires every ~5 s for
                 # up to 15 minutes — thousands of identical lines that buried
                 # real signals AND flooded the AI's 50-line snapshot with
@@ -964,6 +1048,14 @@ class RunPodManager:
                     logger.info("[PodManager] Health check got HTTP %d (expected 200) — ComfyUI not ready yet (failure #%d).", resp.status_code, self._health_fail_count)
             except Exception:
                 pass  # Not up yet; pod may still be booting/downloading models.
+
+            # HEARTBEAT (user mandate 2026-08-26): log once a minute so a
+            # long boot is never a silent black hole — the user can see the
+            # pod is still working, not stuck.
+            elapsed = time.time() - t_start
+            if elapsed - last_heartbeat >= 60:
+                last_heartbeat = elapsed
+                logger.info("[PodManager] Still waiting for ComfyUI... %.0f s elapsed (status=%s).", elapsed, self.state.status)
 
             # LIVE SETUP PROGRESS: report download percent/speed/ETA to the UI,
             # and auto-terminate if the download is truly stuck (5 min, no bytes).

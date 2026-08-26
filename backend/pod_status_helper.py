@@ -265,6 +265,61 @@ def cmd_server():
 
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path.startswith("/ls"):
+                # DISK GROUND TRUTH (diagnosis mandate 2026-08-26): list the
+                # model directories so the dashboard can compare "what is on
+                # disk" against "what ComfyUI lists". This is how we catch
+                # wrong-directory / shadowed-mount problems instantly.
+                import json as _json
+                import urllib.parse
+
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                sub = (q.get("dir") or ["checkpoints"])[0]
+                safe = sub.replace("/", "").replace("\\", "").replace("..", "")
+                target = f"{COMFYUI_DIR}/models/{safe}"
+                try:
+                    entries = sorted(os.listdir(target))
+                    data = _json.dumps({"dir": target, "entries": entries}).encode()
+                except Exception as exc:
+                    data = _json.dumps({"dir": target, "error": str(exc)}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if self.path.startswith("/bootstraplog"):
+                # FULL SETUP LOG (user mandate 2026-08-26): every process's
+                # output — apt, pip, git, downloads, ComfyUI — captured by the
+                # bootstrap's `exec > >(tee /tmp/bootstrap.log)`.
+                try:
+                    with open("/tmp/bootstrap.log", "rb") as f:
+                        data = f.read()[-8000:]
+                except Exception:
+                    data = b"(no bootstrap.log yet)"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if self.path.startswith("/comfylog"):
+                # LIVE COMFYUI LOG (diagnosis mandate 2026-08-26): the
+                # bootstrap now tees ComfyUI's stdout/stderr to
+                # /tmp/comfyui.log so failures (crash on startup, model scan
+                # problems) are visible from the dashboard instead of being a
+                # blind 502. Last 8000 chars are enough context.
+                try:
+                    with open("/tmp/comfyui.log", "rb") as f:
+                        data = f.read()[-8000:]
+                except Exception:
+                    data = b"(no comfyui.log yet)"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if self.path.startswith("/downloads"):
                 try:
                     data = open("/tmp/pod_downloads.json", "rb").read()

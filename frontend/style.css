@@ -575,6 +575,12 @@ body.resizing .topbar { transition: none; }
 .assistant-thinking summary:hover { color: var(--text-0); }
 .assistant-thinking-body {
     padding: 0 12px 10px;
+    /* SCROLL CONTAINMENT (user report 2026-08-25): without this, scrolling
+       up inside the thinking pane chained into the chat box behind it, which
+       the auto-follow then yanked back down — the pane felt "stuck pulling
+       me down". Contain the wheel inside the pane so the lock algorithm can
+       actually work. */
+    overscroll-behavior: contain;
     font-size: 12px;
     line-height: 1.5;
     color: var(--text-1);

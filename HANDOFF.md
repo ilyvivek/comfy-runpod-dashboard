@@ -57,38 +57,79 @@ saves outputs locally. Core guarantee: $0.00 idle cost. Full rules in
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. Verify the guidelines system with a REAL run (user's priority)
-1. **First launch seeds the file:** run the exe → `assistant_guidelines.md`
-   appears next to it with META-GUIDELINES + empty sections.
-2. **Episode feed:** generate an image, rate it → ask the assistant anything →
-   its snapshot should show "UNPROCESSED EPISODES (1)" and it should propose
-   an `edit_guidelines` diff (red/green) in that same reply.
-3. **Consumption:** approve the diff → next chat says "Unprocessed episodes:
-   none" and the episode no longer appears.
-4. **Re-rating direction:** change feedback on a rated image → the episode
-   shown to the AI includes "PREVIOUS feedback … user CHANGED their mind".
-5. **Chat feedback detection:** say "that one's too dark" in chat about a
-   recent image → the AI proposes a guideline edit from those words alone.
-6. **🧪 Experiment button** → AI proposes a short test plan targeting Open
-   questions; each generate step is followed by collect_feedback.
-7. **request_raw_access** → when the AI proposes it, approving sends one raw
-   digest message; nothing raw appears otherwise.
-8. **Old-image feedback:** rate an OLD image from the gallery → episode is
-   rebuilt (recipe from PNG metadata) and fed to the AI.
+### A. CRITICAL — finish the live end-to-end verification (in progress)
 
-### B. Still-unverified features from earlier handoffs (need a live run)
-- Post-launch downloads (`POST /api/models/download` → pod helper `/download`).
-- Prereq gates (frontend `directPrereqs()`): plan without GPU stops at launch;
-  generate without prompt blocked.
-- Auto-recovery after a generation error.
-- Clipboard copy/paste + assistant ⧉ Copy button (WebView2 bridge).
+The independent E2E test (`scripts/e2e_test.py`) has NEVER completed a full
+generation yet. Cost so far ~$0.42 from test pods; terminate orphan pods with
+`.\venv\Scripts\python.exe scripts\kill_pods.py` before/after testing.
 
-### C. Carried-over watch items
-- Paid deepseek model still emitted invalid-JSON plans previously; if it
-  recurs with guideline-heavy prompts, revisit JSON repair/fallback.
-- `dist/dashboard.log` rotation at next confirmed-good milestone (it is large).
-- Resolution control (SDXL up to ~2048) OFFERED, not approved.
-- Video generation: NOT yet. Custom workflow import / LoRA training: future.
+**ROOT-CAUSE HORIZON (confirmed via live pod, 2026-08-26):**
+- ComfyUI comes up in ~50 s and the RealVisXL checkpoint downloads fine
+  (pod's `/ls?dir=checkpoints` showed the file ON DISK, 6616.6 MB, status
+  "done"), BUT the app's model probe `/object_info/checkpoints` returned an
+  EMPTY dict — so the readiness gate (and my abort) saw "0 checkpoints".
+- **Fix applied but NOT yet verified live:** `_probe_models_ready()` in
+  `backend/runpod_manager.py` now first queries the canonical
+  `CheckpointLoaderSimple` node's ckpt_name options and falls back to the
+  legacy route. Re-run `scripts\e2e_test.py` — it should now pass stage 4.
+- The earlier ComfyUI-version theory was disproven (STILL 0 on the pinned
+  old commit) — so the probe fix is the real fix. Pin `5f0c4e18cb7e` in the
+  bootstrap stays (determinism is still good).
+
+**Next steps:**
+1. Run `.\venv\Scripts\python.exe scripts\e2e_test.py` → expect: pod →
+   ComfyUI READY ~50 s → "Checkpoint visible" → submit workflow → progress
+   steps → OUTPUT verified on disk → pod terminated.
+2. If stage 4 still shows 0: check what `GET /object_info/CheckpointLoaderSimple`
+   actually returns on the pod (the abort dumps pod logs incl. `/ls`); the
+   node-options parser in `_probe_models_ready` may need adjusting.
+3. Once green: rebuild exe (`scripts\build_exe.bat`), commit, push, and tell
+   the user the FIRST fully-verified generation succeeded.
+
+### B. Permanent protections already implemented (verify they behave)
+- **Zero-checkpoint ABORT** (user mandate): if ComfyUI is up but sees none of
+  the queued models (after a 25 s re-probe), the app logs, dumps pod status,
+  and AUTO-TERMINATES the pod instead of waiting/burning money.
+- **5-minute hard cap** on `wait_until_comfy_ready` (any boot).
+- **Full pod log capture (PERMANENT):** bootstrap is now
+  `exec > >(tee /tmp/bootstrap.log) 2>&1`; ComfyUI runs
+  `... | tee /tmp/comfyui.log`. The status reporter now serves `/bootstraplog`,
+  `/comfylog`, and `/ls?dir=<type>` (disk ground truth). This replaced the
+  blind "502 forever" as the diagnosis mechanism — written to the real app,
+  not just tests.
+- **Boot heartbeat:** 1/minute log line during the readiness wait so a long
+  boot is never a silent black hole.
+- Test still needs: `node --check frontend\app.js` + `py_compile` (all edited).
+
+### C. Guidelines system — still in need of a REAL run (user's priority list)
+1. First exe launch seeds `assistant_guidelines.md` next to the exe.
+2. Rate an image → one `[FEEDBACK EPISODE]` message → AI proposes
+   `edit_guidelines` red/green diff; approve → episode consumed.
+3. Re-rating shows "PREVIOUS feedback … user CHANGED their mind".
+4. Chat feedback ("that one's too dark") → guideline-edit proposal same reply.
+5. 🧪 Experiment button → short test plan targeting Open questions.
+6. `request_raw_access` → one-off raw digest only on approval.
+7. Old-image feedback rebuilds the episode from PNG metadata.
+
+### D. Frontend items (all built, unverified by user)
+- Thinking-pane **lock algorithm** (locked by default → scroll-up unlocks →
+  bottom re-locks) + `overscroll-behavior: contain` on
+  `.assistant-thinking-body` — the wheel-chaining that fought the lock.
+- AI panel opens at max width (900px); Session cost TZ bug fixed
+  (`running_since` parsed as UTC); "(attempt 1/3)" removed;
+  `add_model` and bootstrap REFUSE non-http placeholders;
+  model-pick pause now waits for a NEW pick (baseline count).
+- **AI workflow control:** not built — user asked for it (GIVE THE AI control
+  over workflows for compatibility). The transcript loops partly came from the
+  model being confused about WORKFLOW-vs-MODEL (SD1.5 vs SDXL). Recorded idea:
+  let the AI propose `set_workflow` (sd15 vs sdxl) automatically from the
+  picked model's base, and consider an `edit_workflow` power-up later.
+
+### E. Carried-over watch items
+- Paid deepseek model emits rambling reasoning/invalid JSON sometimes — if it
+  recurs, revisit JSON repair or recommend a stronger model in ⚙.
+- `dist/dashboard.log` rotation at next confirmed-good milestone.
+- Resolution control, video gen, custom workflow import: future work.
 
 ## 4. Verified facts to keep (do not re-diagnose)
 
