@@ -83,23 +83,6 @@ def _pod_status_helper_source() -> str:
     return (Path(__file__).resolve().parent / "pod_status_helper.py").read_text(encoding="utf-8")
 
 
-def _diffusers_server_source() -> str:
-    """Read the pod-side diffusers server source (backend/diffusers_server.py).
-
-    Mirrors _pod_status_helper_source: works from source AND frozen (the exe
-    bundles the file via --add-data; PyInstaller extracts it under
-    sys._MEIPASS/backend/). The bootstrap embeds this source and launches it
-    on the pod in place of ComfyUI.
-    """
-    if getattr(sys, "frozen", False):
-        bundled = Path(getattr(sys, "_MEIPASS", "")) / "backend" / "diffusers_server.py"
-        if bundled.exists():
-            return bundled.read_text(encoding="utf-8")
-        logger.error("[PodManager] diffusers_server.py NOT found in the bundle (expected at %s) — generation will be unavailable.", bundled)
-        return ""
-    return (Path(__file__).resolve().parent / "diffusers_server.py").read_text(encoding="utf-8")
-
-
 @dataclass
 class PodState:
     """Everything the dashboard needs to know about the current pod session."""
@@ -356,23 +339,16 @@ class RunPodManager:
             # Verified 2026-08: the runpod/pytorch base image does NOT ship
             # ComfyUI. Without this clone, `cd /ComfyUI` fails and the pod
             # runs forever with no web service (endless 404 health checks).
+            # ComfyUI ITSELF (RESTORED 2026-08-26 to the last known-good state,
+            # commit 542e197, which the user confirmed was working at 4pm 8/25).
+            # The pinned pins (5f0c4e18cb7e then 236b9e211d4) caused slow/regressed
+            # boots, so we go back to the plain `git clone --depth 1` (latest
+            # ComfyUI, no pin) that worked. Verified 2026-08: the runpod/pytorch
+            # base image does NOT ship ComfyUI — without this clone, `cd /ComfyUI`
+            # fails and the pod runs forever with no web service.
             'python3 /tmp/pod_status.py stage "Downloading ComfyUI itself" 2>/dev/null || true',
-            # PINNED ComfyUI version (2026-08-26, user directive: "keep it
-            # simple — just launch the pod and download ComfyUI"). The previous
-            # pin 5f0c4e18cb7e pulled in comfy-kitchen + comfy-aimdo, whose
-            # CUDA backend probing at import time made first boot take 8+
-            # minutes (verified live across 5 pod runs) — a regression from the
-            # ~90 s boots the user used to get. This pin 236b9e211d4 is the
-            # last commit BEFORE those two packages entered requirements.txt
-            # (verified via GitHub API: its requirements.txt has neither, and
-            # its main.py/quant_ops.py/model_management.py import neither). Its
-            # server.py still serves system_stats, /prompt, /history, /view,
-            # object_info — everything the dashboard needs. Fast boot restored.
-            # TO UPDATE THE PIN: verify a new commit/tag with a REAL pod run
-            # first, then change this hash.
             f"if [ ! -d {COMFYUI_DIR} ]; then "
-            f"git clone https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR} && "
-            f"git -C {COMFYUI_DIR} checkout --detach 236b9e211d5093b33acbe1918f56a6bfb4a5cf17; fi",
+            f"git clone --depth 1 https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR}; fi",
             f"pip install -q -r {COMFYUI_DIR}/requirements.txt",
             f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings}}",
             "",
