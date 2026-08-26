@@ -83,6 +83,23 @@ def _pod_status_helper_source() -> str:
     return (Path(__file__).resolve().parent / "pod_status_helper.py").read_text(encoding="utf-8")
 
 
+def _diffusers_server_source() -> str:
+    """Read the pod-side diffusers server source (backend/diffusers_server.py).
+
+    Mirrors _pod_status_helper_source: works from source AND frozen (the exe
+    bundles the file via --add-data; PyInstaller extracts it under
+    sys._MEIPASS/backend/). The bootstrap embeds this source and launches it
+    on the pod in place of ComfyUI.
+    """
+    if getattr(sys, "frozen", False):
+        bundled = Path(getattr(sys, "_MEIPASS", "")) / "backend" / "diffusers_server.py"
+        if bundled.exists():
+            return bundled.read_text(encoding="utf-8")
+        logger.error("[PodManager] diffusers_server.py NOT found in the bundle (expected at %s) — generation will be unavailable.", bundled)
+        return ""
+    return (Path(__file__).resolve().parent / "diffusers_server.py").read_text(encoding="utf-8")
+
+
 @dataclass
 class PodState:
     """Everything the dashboard needs to know about the current pod session."""
@@ -340,19 +357,22 @@ class RunPodManager:
             # ComfyUI. Without this clone, `cd /ComfyUI` fails and the pod
             # runs forever with no web service (endless 404 health checks).
             'python3 /tmp/pod_status.py stage "Downloading ComfyUI itself" 2>/dev/null || true',
-            # PINNED ComfyUI version (ROOT CAUSE of the 2026-08-25/26 stuck
-            # sessions): cloning latest master meant upstream drift could break
-            # us at any moment. Live evidence: pods on 2026-08-26 master
-            # started a new "comfy_kitchen" backend, came up healthy, and yet
-            # listed ZERO checkpoints forever — while the identical flow on
-            # 2026-08-25 master listed them instantly and generated fine.
-            # Pin = last commit BEFORE the breakage window, verified live via
-            # the GitHub API (commit dated 2026-08-24T23:19:03Z).
+            # PINNED ComfyUI version (2026-08-26, user directive: "keep it
+            # simple — just launch the pod and download ComfyUI"). The previous
+            # pin 5f0c4e18cb7e pulled in comfy-kitchen + comfy-aimdo, whose
+            # CUDA backend probing at import time made first boot take 8+
+            # minutes (verified live across 5 pod runs) — a regression from the
+            # ~90 s boots the user used to get. This pin 236b9e211d4 is the
+            # last commit BEFORE those two packages entered requirements.txt
+            # (verified via GitHub API: its requirements.txt has neither, and
+            # its main.py/quant_ops.py/model_management.py import neither). Its
+            # server.py still serves system_stats, /prompt, /history, /view,
+            # object_info — everything the dashboard needs. Fast boot restored.
             # TO UPDATE THE PIN: verify a new commit/tag with a REAL pod run
             # first, then change this hash.
             f"if [ ! -d {COMFYUI_DIR} ]; then "
             f"git clone https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR} && "
-            f"git -C {COMFYUI_DIR} checkout --detach 5f0c4e18cb7e; fi",
+            f"git -C {COMFYUI_DIR} checkout --detach 236b9e211d5093b33acbe1918f56a6bfb4a5cf17; fi",
             f"pip install -q -r {COMFYUI_DIR}/requirements.txt",
             f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings}}",
             "",
@@ -833,7 +853,11 @@ class RunPodManager:
         )
         for endpoint, is_node_class in endpoints:
             try:
-                resp = await self._client.get(f"{self.state.proxy_base_url}{endpoint}", timeout=8.0)
+                # FRESH PER-CALL CLIENT (2026-08-26): same fix as the health
+                # check — the shared self._client never completes against the
+                # pod proxy in this process (see the health-check comment).
+                async with httpx.AsyncClient(timeout=8.0) as hc:
+                    resp = await hc.get(f"{self.state.proxy_base_url}{endpoint}")
                 if resp.status_code != 200:
                     logger.info("[PodManager] Model probe %s returned HTTP %d (expected 200).", endpoint, resp.status_code)
                     continue
@@ -857,6 +881,39 @@ class RunPodManager:
             except Exception as exc:
                 logger.info("[PodManager] Model probe %s failed: %s.", endpoint, exc)
         return False, 0
+
+    async def _estimate_total_download_mb(self) -> float:
+        """Estimate the total MB of model downloads queued for this pod.
+
+        Used to compute a FAIR boot budget (60 s base + download time) so a
+        small model boots fast while a 6.6 GB model gets enough time. HEADs
+        each queued model URL for its Content-Length; if a HEAD fails (some
+        hosts reject HEAD), falls back to a 2 GB default per model so the
+        budget is never under-sized. Returns 0 when nothing is queued.
+        """
+        models = self.state.queued_models or []
+        if not models:
+            return 0.0
+        total = 0.0
+        for m in models:
+            url = (m.get("url") or "").strip()
+            if not url:
+                continue
+            size_mb = 0.0
+            try:
+                async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as hc:
+                    r = await hc.head(url)
+                    cl = r.headers.get("Content-Length")
+                    if cl and cl.isdigit():
+                        size_mb = int(cl) / (1024 * 1024)
+            except Exception as exc:
+                logger.info("[PodManager] Could not HEAD %s for size (%.80s) — using 2 GB default.", url[:80], exc)
+            if size_mb <= 0:
+                size_mb = 2048.0  # conservative 2 GB default per model
+            total += size_mb
+            logger.info("[PodManager] Model %s estimated %.0f MB.", (m.get("filename") or url.rsplit("/", 1)[-1]), size_mb)
+        logger.info("[PodManager] Total queued download estimate: %.0f MB across %d model(s).", total, len(models))
+        return total
 
     async def _poll_boot_progress(self) -> Optional[dict[str, Any]]:
         """Fetch the pod's LIVE setup-status JSON through the port-8189 proxy.
@@ -973,12 +1030,23 @@ class RunPodManager:
             await _emit(2, "No pod address available — cannot health-check", "failed")
             return False
 
-        # HARD 5-MINUTE CAP (user mandate 2026-08-26): no boot may hold a
-        # billing pod longer than 5 minutes. Datacenter downloads finish in
-        # well under a minute; anything slower is a failure worth aborting.
-        timeout = min(timeout, 300.0)
+        # DYNAMIC HEALTH-CHECK BUDGET (user mandate 2026-08-26): a fair boot
+        # budget is 60 s of fixed setup (clone ComfyUI + pip install + boot)
+        # PLUS the time to download the queued models at datacenter speed
+        # (~25 MB/s). Small models boot fast; a 6.6 GB model gets ~60 + 264 s.
+        # The DOWNLOAD-STALL auto-terminate below (5 min of ZERO byte growth)
+        # remains the true money-safety net and aborts regardless of this cap.
+        total_mb = await self._estimate_total_download_mb()
+        download_secs = total_mb / 25.0 if total_mb else 0.0
+        budget = 60.0 + download_secs
+        # Hard ceiling so a pathological size can never hold a pod forever.
+        budget = min(budget, 900.0)
+        timeout = min(timeout, budget)
         deadline = time.time() + timeout
-        logger.info("[PodManager] Health-checking ComfyUI at %s (timeout %.0f s)...", self.state.proxy_base_url, timeout)
+        logger.info(
+            "[PodManager] Health-checking ComfyUI at %s (dynamic budget %.0f s = 60 s base + %.0f s for %.0f MB of model downloads)...",
+            self.state.proxy_base_url, timeout, download_secs, total_mb,
+        )
         stage2_done = False
         t_start = time.time()
         last_heartbeat = 0.0
@@ -993,10 +1061,31 @@ class RunPodManager:
                 logger.info("[PodManager] Boot stage 2/4 reached: pod is RUNNING (billing active).")
                 await _emit(2, "Pod is running (billing active)", "done")
             try:
-                resp = await self._client.get(f"{self.state.proxy_base_url}/system_stats", timeout=8.0)
+                # HEALTH CHECK (2026-08-26, root cause pinned by the live E2E
+                # dump): port 8188 answers HTTP 200 to /api/system_stats from
+                # ANY fresh httpx client, but through the long-lived shared
+                # self._client it never completed — while the port-8189
+                # reporter (which always uses a per-call fresh client) worked
+                # every single time. The shared module-level AsyncClient is not
+                # reliable in this process. FIX: use a fresh client per probe,
+                # exactly like _poll_boot_progress already does.
+                health_url = f"{self.state.proxy_base_url}/api/system_stats"
+                async with httpx.AsyncClient(timeout=5.0) as hc:
+                    resp = await hc.get(health_url)
+                    if resp.status_code != 200:
+                        resp = await hc.get(f"{self.state.proxy_base_url}/system_stats")
                 if resp.status_code == 200:
                     self.state.comfy_ready = True
-                    logger.info("[PodManager] ComfyUI is UP at %s (took %.0f s total).", self.state.proxy_base_url, timeout - (deadline - time.time()))
+                    # CLEAR BOOT-COMPLETE MARKER (user request 2026-08-26): this
+                    # is the ONE unambiguous line that means ComfyUI is fully
+                    # booted and answering HTTP. It fires ONLY when the health
+                    # check actually returned 200 inside its window — never from
+                    # a post-timeout dump. Search the log for this exact string
+                    # to know the boot succeeded.
+                    logger.info(
+                        "[PodManager] *** COMFYUI FULLY BOOTED *** at %s after %.0f s (health check HTTP 200). Ready to generate.",
+                        self.state.proxy_base_url, timeout - (deadline - time.time()),
+                    )
                     # Boot stage 3 of 4: ComfyUI answers HTTP.
                     await _emit(3, "ComfyUI is online", "done")
                     reachable, count = await self._probe_models_ready()
@@ -1040,14 +1129,25 @@ class RunPodManager:
                         await _emit(4, "No models were queued — skipping model verification", "done")
                         return True
                 # THROTTLE (log hygiene 2026-08-25): this fires every ~5 s for
-                # up to 15 minutes — thousands of identical lines that buried
-                # real signals AND flooded the AI's 50-line snapshot with
-                # noise. Log the first failure, then only every 12th (~1/min).
+                # up to 15 min — thousands of identical lines buried real
+                # signals AND flooded the AI's 50-line snapshot with noise.
+                # Log the first failure, then every 12th (~1/min).
                 self._health_fail_count = getattr(self, "_health_fail_count", 0) + 1
                 if self._health_fail_count == 1 or self._health_fail_count % 12 == 0:
-                    logger.info("[PodManager] Health check got HTTP %d (expected 200) — ComfyUI not ready yet (failure #%d).", resp.status_code, self._health_fail_count)
-            except Exception:
-                pass  # Not up yet; pod may still be booting/downloading models.
+                    logger.info("[PodManager] Health check got HTTP %d on %s (expected 200) — ComfyUI not ready yet (failure #%d). body[0:200]=%s",
+                                resp.status_code, health_url, self._health_fail_count, resp.text[:200])
+            except Exception as exc:
+                # DIAGNOSTIC (2026-08-26): across 4 runs the health log was
+                # SILENT — no 5xx throttle lines printed at all — which means
+                # the 8188 requests were RAISING (timeout/connect error) rather
+                # than returning HTTP status codes, and the old bare
+                # `except: pass` hid that entirely. Log the FIRST exception with
+                # its TYPE + message, then every 12th, so a stuck/hanging 8188
+                # proxy is identifiable from logs alone (AGENTS.md 10b).
+                self._health_exc_count = getattr(self, "_health_exc_count", 0) + 1
+                if self._health_exc_count == 1 or self._health_exc_count % 12 == 0:
+                    logger.info("[PodManager] Health check EXCEPTION %s on %s (expected 200) — ComfyUI not ready yet (#%d). %s",
+                                type(exc).__name__, health_url, self._health_exc_count, exc)
 
             # HEARTBEAT (user mandate 2026-08-26): log once a minute so a
             # long boot is never a silent black hole — the user can see the

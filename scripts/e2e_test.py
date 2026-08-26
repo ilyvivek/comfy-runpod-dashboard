@@ -35,23 +35,111 @@ def log(msg: str) -> None:
 
 
 async def _dump_pod_logs() -> None:
-    """Print the pod's own view: disk listing + status JSON + all logs."""
+    """Print the pod's own view: disk listing + status JSON + all logs.
+
+    v3 (2026-08-26): the pod serves the LAST 8000 chars of each log, but v2
+    dumped only the FIRST 2000 of what was served — the newest lines (a
+    traceback, a 'Starting server' line, mid-probe hang evidence) were cut.
+    Now each log prints its HEAD tag plus its TAIL (newest lines) so a stuck /
+    crashed / slow-but-progressing boot is distinguishable.
+    """
     status_url = f"https://{runpod_manager.state.pod_id}-8189.proxy.runpod.net"
+    comfy_url = f"https://{runpod_manager.state.pod_id}-8188.proxy.runpod.net"
     try:
         import httpx as _hx
-        async with _hx.AsyncClient(timeout=10.0) as hc:
+        async with _hx.AsyncClient(timeout=15.0) as hc:
+            # DIRECT probe of the 8188 (ComfyUI) port: is the port proxy up?
+            # Does /api/system_stats return 200, 404, 502, or TIME OUT? Across
+            # 4 runs the backend health log was silent (no 5xx lines), so we
+            # need to SEE what the 8188 proxy actually returns.
+            for hp in ("/api/system_stats", "/system_stats", "/api/object_info/checkpoints"):
+                try:
+                    hr = await hc.get(f"{comfy_url}{hp}", timeout=8.0)
+                    log(f"--- 8188 PROBE {hp}: HTTP {hr.status_code} body[0:120]={hr.text[:120]!r}")
+                except Exception as exc:
+                    log(f"--- 8188 PROBE {hp}: EXC {type(exc).__name__}: {exc}")
             for name, path in (("DISK LISTING", "/ls?dir=checkpoints"),
                                ("LORA DIR", "/ls?dir=loras"),
                                ("STATUS", "/progress.json"),
                                ("BOOTSTRAP LOG", "/bootstraplog"),
-                               ("COMFYUI LOG", "/comfylog")):
+                               ("COMFYUI LOG", "/comfylog"),
+                               ("ARIA2C DL LOG", "/dllog"),
+                               ("ALL LOGS", "/alllogs")):
                 try:
                     r = await hc.get(f"{status_url}{path}")
-                    log(f"--- POD {name} ---\n{r.text[:2000]}")
+                    body = r.text
+                    if len(body) > 2500:
+                        log(f"--- POD {name} (HEAD) ---\n{body[:1200]}")
+                        log(f"--- POD {name} (TAIL, newest) ---\n{body[-2500:]}")
+                    else:
+                        log(f"--- POD {name} ---\n{body}")
                 except Exception as exc:
                     log(f"--- POD {name}: fetch failed: {exc}")
     except Exception as exc:
         log(f"Could not reach the pod's status reporter: {exc}")
+
+
+async def _live_logger(stop: asyncio.Event) -> None:
+    """REAL-TIME pod logging (user request 2026-08-26): poll the pod's status
+    reporter (port 8189) every 10 s and print live download progress + the
+    newest bootstrap/comfyui log lines, so a boot can be debugged as it
+    happens instead of only after a failure. Runs until `stop` is set.
+    """
+    import httpx as _hx
+    status_url = f"https://{runpod_manager.state.pod_id}-8189.proxy.runpod.net"
+    last_boot_tail = ""
+    last_comfy_tail = ""
+    last_dl_tail = ""
+    last_stage = ""
+    last_pct = -1
+    async with _hx.AsyncClient(timeout=10.0) as hc:
+        while not stop.is_set():
+            try:
+                r = await hc.get(f"{status_url}/progress.json")
+                if r.status_code == 200:
+                    p = r.json()
+                    stage = p.get("stage", "")
+                    files = p.get("files", [])
+                    pct = 0
+                    for f in files:
+                        if f.get("status") == "active":
+                            pct = round(100 * f.get("downloaded_mb", 0) / f.get("total_mb", 1))
+                    if stage != last_stage or pct != last_pct:
+                        last_stage, last_pct = stage, pct
+                        log(f"LIVE stage='{stage}' download={pct}% files={[(f.get('name'), f.get('status'), f.get('downloaded_mb')) for f in files]}")
+                # Newest bootstrap log lines (only print NEW tail content).
+                br = await hc.get(f"{status_url}/bootstraplog")
+                if br.status_code == 200:
+                    tail = br.text[-1500:]
+                    if tail != last_boot_tail:
+                        new = tail[len(last_boot_tail):] if tail.startswith(last_boot_tail) else tail
+                        last_boot_tail = tail
+                        if new.strip():
+                            log(f"LIVE bootstrap: {new.strip()[-1200:]}")
+                # Newest comfyui log lines.
+                cr = await hc.get(f"{status_url}/comfylog")
+                if cr.status_code == 200:
+                    tail = cr.text[-1500:]
+                    if tail != last_comfy_tail:
+                        new = tail[len(last_comfy_tail):] if tail.startswith(last_comfy_tail) else tail
+                        last_comfy_tail = tail
+                        if new.strip():
+                            log(f"LIVE comfyui: {new.strip()[-1200:]}")
+                # Newest aria2c download log lines (the hidden one).
+                dr = await hc.get(f"{status_url}/dllog")
+                if dr.status_code == 200:
+                    tail = dr.text[-1500:]
+                    if tail != last_dl_tail:
+                        new = tail[len(last_dl_tail):] if tail.startswith(last_dl_tail) else tail
+                        last_dl_tail = tail
+                        if new.strip():
+                            log(f"LIVE aria2c: {new.strip()[-1200:]}")
+            except Exception as exc:
+                log(f"LIVE logger fetch failed: {type(exc).__name__}: {exc}")
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=10.0)
+            except asyncio.TimeoutError:
+                continue
 
 
 async def main() -> int:
@@ -88,12 +176,22 @@ async def main() -> int:
     setup_deadline = time.time() + 300
     log("Setup+generation budget: 5 minutes from now.")
 
+    # REAL-TIME LOGGING (user request 2026-08-26): start the live logger so
+    # every stage of the boot (download %, bootstrap log, comfyui log) is
+    # printed as it happens. Stopped in the finally block.
+    live_stop = asyncio.Event()
+    live_task = asyncio.create_task(_live_logger(live_stop))
+
     client = None
     try:
         t0 = time.time()
-        ready = await runpod_manager.wait_until_comfy_ready(timeout=420)
+        # Pass a LARGE timeout so runpod_manager's DYNAMIC budget (60 s base +
+        # download time) is the effective cap — a 6.6 GB model gets ~324 s.
+        # A fixed 220 s here would beat the dynamic budget and abort healthy
+        # boots (seen live: ComfyUI printed "Starting server" at ~230 s).
+        ready = await runpod_manager.wait_until_comfy_ready(timeout=900)
         if not ready:
-            log("FAILED: ComfyUI not ready within 420 s — dumping pod logs:")
+            log("FAILED: ComfyUI not ready within the dynamic budget — dumping pod logs:")
             await _dump_pod_logs()
             return 1
         log(f"ComfyUI READY after {time.time() - t0:.0f} s.")
@@ -146,6 +244,10 @@ async def main() -> int:
         log("SUCCESS: pod launch -> ComfyUI -> checkpoint -> image ON DISK, all verified.")
         return 0
     finally:
+        # Stop the live logger so it doesn't keep polling a dead pod.
+        live_stop.set()
+        if live_task and not live_task.done():
+            live_task.cancel()
         log("Terminating pod to stop billing...")
         try:
             await runpod_manager.terminate_pod()

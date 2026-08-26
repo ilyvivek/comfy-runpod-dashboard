@@ -320,6 +320,47 @@ def cmd_server():
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if self.path.startswith("/alllogs"):
+                # EVERYTHING (user request 2026-08-26): concatenate every log
+                # file the pod produces — bootstrap, comfyui, and all aria2c
+                # download logs — so nothing is ever hidden from diagnosis.
+                import glob
+                parts = []
+                for path in ["/tmp/bootstrap.log", "/tmp/comfyui.log"] + sorted(glob.glob("/tmp/dl_*.log")):
+                    try:
+                        with open(path, "rb") as f:
+                            parts.append(b"===== " + path.encode() + b" =====\n" + f.read()[-6000:])
+                    except Exception:
+                        pass
+                data = b"\n".join(parts) if parts else b"(no logs yet)"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if self.path.startswith("/dllog"):
+                # ARIA2C DOWNLOAD LOG (user request 2026-08-26): the bootstrap
+                # redirects each aria2c run to /tmp/dl_<N>.log, which contains
+                # the ACTUAL download errors, retries, redirects, and per-
+                # connection speed — the one log the dashboard was NOT seeing.
+                # Serve the newest one (highest N) so a slow/failing download
+                # is diagnosable from logs alone.
+                import glob
+                logs = sorted(glob.glob("/tmp/dl_*.log"))
+                data = b"(no download log yet)"
+                if logs:
+                    try:
+                        with open(logs[-1], "rb") as f:
+                            data = f.read()[-8000:]
+                    except Exception:
+                        data = b"(could not read download log)"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if self.path.startswith("/downloads"):
                 try:
                     data = open("/tmp/pod_downloads.json", "rb").read()

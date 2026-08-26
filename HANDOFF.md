@@ -1,156 +1,114 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-25 (eleventh handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-26 (twelfth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
 
 Native Windows desktop app (pywebview + FastAPI backend on port 8777) that
-rents ephemeral RunPod GPU pods, runs ComfyUI on them, generates images, and
-saves outputs locally. Core guarantee: $0.00 idle cost. Full rules in
-`AGENTS.md` — do not duplicate them here.
+rents ephemeral RunPod GPU pods, runs image generation, and saves outputs
+locally. Core guarantee: $0.00 idle cost. Full rules in `AGENTS.md` — do not
+duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: pushed (see git log). Exe in `dist/` REBUILT from it.
-- **AI-panel fixes (2026-08-25, second round):** `.assistant-messages` was
-  missing `min-height: 0`, so once a conversation outgrew the panel the box
-  expanded past it and scrolling died entirely (messages appeared fused).
-  Fixed; auto-scroll now only follows the stream while the user is already
-  near the bottom. Malformed edit_knowledge/edit_guidelines proposals
-  (missing find/replace — seen live from a model JSON-retry) now render a
-  clear "skipped" card instead of "undefined" diffs. The AI panel now opens
-  at MAXIMUM width (900 px) by default, double-click reset updated to match,
-  and the closed-panel offset scales with width (`calc(var(--ai-width) * -1 - 40px)`)
-  so no sliver stays on-screen.
-- This session implemented the **preference guidelines system** (replaces the
-  old calibration memory; all Python compiles, episode lifecycle smoke-tested,
-  app.js passes `node --check`):
-  - **`backend/assistant_guidelines.md`** (NEW): seed template headed by
-    binding META-GUIDELINES + 10 sections (Model selection … Experimentation
-    strategy), each with Guidelines + `Open questions:` blocks. Bundled via
-    `--add-data`; live copy seeded next to the exe on first run.
-  - **AI blindfolded to raw data:** `_build_state_snapshot()` no longer feeds
-    ratings/notes/averages/correlations/past-generation recipes. The ONLY raw
-    material is UNPROCESSED EPISODES (`get_unprocessed_episodes()` in
-    `model_tracking.py`, capped at 8, newest-first selection).
-  - **Episode lifecycle (CONSENT MODEL, tightened after user review):** NO
-    automatic episode feed exists anymore. Submitting feedback is the ONLY
-    trigger: the frontend fetches `GET /api/tracking/episode/{filename}`
-    (`get_episode()` in model_tracking.py) once and attaches that ONE episode
-    to the next chat message. Re-rating preserves `previous_feedback` so the
-    AI sees the direction of change; approving an `edit_guidelines` action
-    that names episodes marks them consumed (`mark_episodes_distilled`).
-    Default chats = guidelines file + pod/UI/log state ONLY.
-  - **`edit_guidelines` action** replaces `edit_calibration`
-    (`POST /api/assistant/guidelines/apply`, optional `episodes` list).
-    Calibration code removed from assistant.py; endpoint replaced in main.py.
-  - **Experimentation:** 🧪 Experiment button in the assistant panel (manual
-    batch plan via app-plan) + semi-auto single-test suggestions written into
-    the system prompt.
-  - **`request_raw_access` action:** AI asks permission; approval attaches a
-    bounded one-off raw digest (last 20 tracked generations) as the next chat
-    message. Refinement ideas in `plans/future_ideas.md`.
-  - Docs synced: `assistant_knowledge.md`, `AGENTS.md` §18.
-- Old `backend/assistant_calibration.md` is RETIRED (file still exists but is
-  no longer read by any code).
+- Latest commit: `ad8229e` (pushed). Exe in `dist/` is STALE — NOT rebuilt
+  from the uncommitted changes below.
+- **UNCOMMITTED WORK (this session, NOT pushed, NOT built):** the user is
+  pivoting away from ComfyUI because its cold boot takes ~3+ min (and the
+  comfy-kitchen/comfy-aimdo pin took 8+ min). The decision (user-approved) is
+  to REPLACE ComfyUI with a HuggingFace **diffusers** + tiny FastAPI server
+  for ~60-90 s boots. Files changed/added:
+  - `backend/diffusers_server.py` (NEW): pod-side diffusers server. Loads a
+    single `.safetensors` checkpoint via `from_single_file` (SDXL or SD1.5),
+    exposes `GET /health`, `GET /progress`, `POST /generate` (returns base64
+    PNG). Listens on 0.0.0.0:8188. **NOT yet wired into the bootstrap.**
+  - `backend/runpod_manager.py`: added `_diffusers_server_source()` helper
+    (mirrors `_pod_status_helper_source`); changed ComfyUI pin to pre-kitchen
+    commit `236b9e211d4`; health check + model probe now use fresh per-call
+    httpx clients (the shared module-level client silently failed); added
+    dynamic boot budget (60 s base + download time, capped 900 s); added
+    `*** COMFYUI FULLY BOOTED ***` log marker; added `_estimate_total_download_mb()`.
+  - `backend/pod_status_helper.py`: added `/dllog` (aria2c download log) and
+    `/alllogs` (concatenates bootstrap + comfyui + all dl logs) endpoints.
+  - `scripts/e2e_test.py`: added real-time live logger (`_live_logger`),
+    `/dllog` + `/alllogs` in the dump, raised readiness timeout to 900 s so the
+    dynamic budget is the effective cap.
+  - `scripts/probe_civitai_collections.py` + `scripts/probe_civitai_collection_raw.py`
+    (TEMP, delete after use): Civitai collections compatibility check.
+  - `scripts/civitai_compat_report.txt` (TEMP, delete after use): report output.
+- **Civitai collections compatibility check (IN PROGRESS):** the user wants to
+  know which models/LoRAs in their Civitai collections are diffusers-compatible
+  before committing to the rewrite. `GET /api/v1/collections` returns 100
+  collections, but `GET /api/v1/collections/{id}` returns ONLY collection
+  metadata (no `items` field), and `GET /api/v1/collections/{id}/items` returns
+  404. The correct items endpoint is NOT yet found — this is the immediate
+  blocker. (The Civitai API key is in the local `.env`; never paste it in chat.)
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. CRITICAL — finish the live end-to-end verification (in progress)
+### A. Finish the Civitai collections compatibility check (blocker)
+1. Find the correct Civitai API endpoint that lists a collection's items
+   (models/LoRAs). The `/items` sub-route 404s. Check the Civitai OpenAPI spec
+   (`https://civitai.com/api/v1/openapi.json` or the docs) for the real route.
+   Possibly `GET /api/v1/collections/{id}/items` needs a different base, or
+   items come from `GET /api/v1/models?collectionId=...`, or the collection
+   `type` (Model vs Image) matters.
+2. For each model/LoRA in the user's collections, read its `baseModel` and
+   classify diffusers compatibility:
+   - OK: SD 1.5, SD 1.4, SDXL 1.0, SDXL Turbo, SD 2.x, LCM variants
+   - RISK: Pony, Illustrious, Flux, SD 3.x, Hunyuan, Other (custom archs)
+3. Produce a clear list: every compatible model/LoRA and every incompatible one.
+4. Report to the user BEFORE finishing the rewrite, so they can confirm the
+   pivot is safe for their actual models.
 
-The independent E2E test (`scripts/e2e_test.py`) has NEVER completed a full
-generation yet. Cost so far ~$0.42 from test pods; terminate orphan pods with
-`.\venv\Scripts\python.exe scripts\kill_pods.py` before/after testing.
+### B. Finish the diffusers rewrite (user-approved direction)
+1. Wire `diffusers_server.py` into the bootstrap in `runpod_manager.py`:
+   - Embed its source (like `_pod_status_helper_source`) and write it to
+     `/tmp/diffusers_server.py` on the pod.
+   - `pip install diffusers` (free, runs on the pod GPU — NO extra cost).
+   - Launch it with `--checkpoint <path> --pipeline sdxl|sd15` instead of
+     launching ComfyUI. Keep the model download flow (aria2c) unchanged.
+   - Determine pipeline type from the model's baseModel (SDXL vs SD1.5).
+2. Create a `DiffusersClient` (backend) that POSTs to `/generate` and saves the
+   returned base64 PNG to `outputs/YYYY-MM-DD/` (reuse the existing save logic
+   from `comfy_client.download_outputs`).
+3. Update `main.py` `/api/generate` to use `DiffusersClient` instead of
+   `ComfyClient` (workflow injection, LoRA chain, /object_info probes all go
+   away — diffusers takes prompt/negative/seed/steps/cfg directly).
+4. Update `scripts/e2e_test.py` to verify the diffusers pipeline end-to-end in
+   the isolated env: pod -> diffusers server ready -> generate -> image on disk
+   -> terminate. Confirm a FAST boot (~60-90 s).
+5. Update `scripts/build_exe.bat` to bundle `backend/diffusers_server.py` via
+   `--add-data` (like pod_status_helper.py).
+6. Rebuild the exe (`scripts\build_exe.bat`), commit, push.
 
-**ROOT-CAUSE HORIZON (confirmed via live pod, 2026-08-26):**
-- ComfyUI comes up in ~50 s and the RealVisXL checkpoint downloads fine
-  (pod's `/ls?dir=checkpoints` showed the file ON DISK, 6616.6 MB, status
-  "done"), BUT the app's model probe `/object_info/checkpoints` returned an
-  EMPTY dict — so the readiness gate (and my abort) saw "0 checkpoints".
-- **Fix applied but NOT yet verified live:** `_probe_models_ready()` in
-  `backend/runpod_manager.py` now first queries the canonical
-  `CheckpointLoaderSimple` node's ckpt_name options and falls back to the
-  legacy route. Re-run `scripts\e2e_test.py` — it should now pass stage 4.
-- The earlier ComfyUI-version theory was disproven (STILL 0 on the pinned
-  old commit) — so the probe fix is the real fix. Pin `5f0c4e18cb7e` in the
-  bootstrap stays (determinism is still good).
-
-**Next steps:**
-1. Run `.\venv\Scripts\python.exe scripts\e2e_test.py` → expect: pod →
-   ComfyUI READY ~50 s → "Checkpoint visible" → submit workflow → progress
-   steps → OUTPUT verified on disk → pod terminated.
-2. If stage 4 still shows 0: check what `GET /object_info/CheckpointLoaderSimple`
-   actually returns on the pod (the abort dumps pod logs incl. `/ls`); the
-   node-options parser in `_probe_models_ready` may need adjusting.
-3. Once green: rebuild exe (`scripts\build_exe.bat`), commit, push, and tell
-   the user the FIRST fully-verified generation succeeded.
-
-### B. Permanent protections already implemented (verify they behave)
-- **Zero-checkpoint ABORT** (user mandate): if ComfyUI is up but sees none of
-  the queued models (after a 25 s re-probe), the app logs, dumps pod status,
-  and AUTO-TERMINATES the pod instead of waiting/burning money.
-- **5-minute hard cap** on `wait_until_comfy_ready` (any boot).
-- **Full pod log capture (PERMANENT):** bootstrap is now
-  `exec > >(tee /tmp/bootstrap.log) 2>&1`; ComfyUI runs
-  `... | tee /tmp/comfyui.log`. The status reporter now serves `/bootstraplog`,
-  `/comfylog`, and `/ls?dir=<type>` (disk ground truth). This replaced the
-  blind "502 forever" as the diagnosis mechanism — written to the real app,
-  not just tests.
-- **Boot heartbeat:** 1/minute log line during the readiness wait so a long
-  boot is never a silent black hole.
-- Test still needs: `node --check frontend\app.js` + `py_compile` (all edited).
-
-### C. Guidelines system — still in need of a REAL run (user's priority list)
-1. First exe launch seeds `assistant_guidelines.md` next to the exe.
-2. Rate an image → one `[FEEDBACK EPISODE]` message → AI proposes
-   `edit_guidelines` red/green diff; approve → episode consumed.
-3. Re-rating shows "PREVIOUS feedback … user CHANGED their mind".
-4. Chat feedback ("that one's too dark") → guideline-edit proposal same reply.
-5. 🧪 Experiment button → short test plan targeting Open questions.
-6. `request_raw_access` → one-off raw digest only on approval.
-7. Old-image feedback rebuilds the episode from PNG metadata.
-
-### D. Frontend items (all built, unverified by user)
-- Thinking-pane **lock algorithm** (locked by default → scroll-up unlocks →
-  bottom re-locks) + `overscroll-behavior: contain` on
-  `.assistant-thinking-body` — the wheel-chaining that fought the lock.
-- AI panel opens at max width (900px); Session cost TZ bug fixed
-  (`running_since` parsed as UTC); "(attempt 1/3)" removed;
-  `add_model` and bootstrap REFUSE non-http placeholders;
-  model-pick pause now waits for a NEW pick (baseline count).
-- **AI workflow control:** not built — user asked for it (GIVE THE AI control
-  over workflows for compatibility). The transcript loops partly came from the
-  model being confused about WORKFLOW-vs-MODEL (SD1.5 vs SDXL). Recorded idea:
-  let the AI propose `set_workflow` (sd15 vs sdxl) automatically from the
-  picked model's base, and consider an `edit_workflow` power-up later.
-
-### E. Carried-over watch items
-- Paid deepseek model emits rambling reasoning/invalid JSON sometimes — if it
-  recurs, revisit JSON repair or recommend a stronger model in ⚙.
-- `dist/dashboard.log` rotation at next confirmed-good milestone.
-- Resolution control, video gen, custom workflow import: future work.
+### C. Cleanup
+- Delete the TEMP probe scripts and the compat report once the check is done.
+- `dist/dashboard.log` rotation at the next confirmed-good milestone.
 
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - RunPod deploy MUST use REST (`https://rest.runpod.io/v1/pods`); GraphQL
-  mutation broken (bogus SUPPLY_CONSTRAINT). Details in AGENTS.md 18.
-- Presigned Civitai/R2 URLs: NO Authorization header (see AGENTS.md 18).
+  mutation broken. Details in AGENTS.md 18.
 - Port 8189/http MUST stay in BOTH template ports AND pod deploy body.
 - aria2c needs `--file-allocation=none` and `--summary-interval=2`.
 - ComfyUI /object_info lags freshly-written files — probes must retry.
-- GPU ladder verified live walking DOWN on rejection ($0.19 → $0.13).
-- Every fresh pod restarts ComfyUI output numbering at _00001_.
-- HuggingFace search needs `full=true`.
-- Pod race lesson: any guard must be set BEFORE the first await.
-- RunPod exposes NO console logs via API — port-8189 reporter only.
-- The `.safetensors` in R2 URLs is R2's internal name; bootstrap `-o` overrides.
-- **WebView2 blocks `navigator.clipboard`** — use the pywebview ClipboardApi.
-- **Feedback lives in BOTH `model_tracking.json` AND the PNG's `feedback`
-  tEXt chunk** so image+recipe+feedback stay together.
-- **`model_tracking._basename` must stay module-level** — the episode
-  functions and record_feedback share it (a nested-only def caused a real
-  NameError, caught by the episode smoke test).
+- **ComfyUI cold boot is ~3 min even on the pre-kitchen pin** (clone + pip +
+  model load). The comfy-kitchen/comfy-aimdo pin (5f0c4e18cb7e) took 8+ min.
+  This is WHY the user is pivoting to diffusers.
+- **Model download is FAST** (750 MiB/s at datacenter speed) — download is NOT
+  the bottleneck; ComfyUI boot is.
+- **The shared module-level httpx.AsyncClient in runpod_manager silently fails**
+  against the pod proxy; fresh per-call clients work. Health check + model
+  probe now use fresh clients.
+- Civitai API: `GET /api/v1/collections` works (100 collections); collection
+  items endpoint NOT yet found (see Section 3A).
+- Civitai model `baseModel` is the key signal for diffusers compatibility.
+- WebView2 blocks `navigator.clipboard` — use the pywebview ClipboardApi.
+- Feedback lives in BOTH `model_tracking.json` AND the PNG's `feedback` tEXt
+  chunk.
+- `model_tracking._basename` must stay module-level.
 
 ## 5. Transfer sentence (for the user)
 
