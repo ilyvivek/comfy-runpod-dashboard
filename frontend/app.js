@@ -11,6 +11,8 @@ const state = {
     podStatus: { status: "offline" },
     generating: false,
     ws: null,
+    selectedRecipe: null,   // the recipe id currently driving generation (null = use the workflow template)
+    recipeLibrary: null,    // the full library (models + workflows + recipes) for URL lookups
 };
 
 function log(message, level = "info") {
@@ -673,6 +675,7 @@ async function terminatePod() {
 async function generate() {
     const payload = {
         workflow: $("workflow-select").value,
+        recipe_id: state.selectedRecipe || "",
         params: {
             prompt: $("prompt-input").value.trim(),
             negative_prompt: $("negative-input").value.trim(),
@@ -690,7 +693,7 @@ async function generate() {
     $("progress-fill").style.width = "0%";
     $("progress-pct").textContent = "";
     $("progress-label").textContent = "Submitting workflow...";
-    log(`Submitting generation: workflow=${payload.workflow}, steps=${payload.params.steps}, cfg=${payload.params.cfg}, seed=${payload.params.seed}.`);
+    log(`Submitting generation: source=${payload.recipe_id ? `recipe:${payload.recipe_id}` : `workflow:${payload.workflow}`}, steps=${payload.params.steps}, cfg=${payload.params.cfg}, seed=${payload.params.seed}.`);
 
     // The POST /api/generate is a single blocking request: the backend builds
     // the workflow, resolves the checkpoint, and submits it to ComfyUI before
@@ -965,6 +968,7 @@ function recipeKindOf(filename) {
 async function refreshRecipes() {
     try {
         const lib = await api("/api/recipes");
+        state.recipeLibrary = lib;
         const recipes = Object.values(lib.recipes || {}).sort((a, b) => (b.added_ts || 0) - (a.added_ts || 0));
         const box = $("recipe-list");
         box.innerHTML = "";
@@ -992,16 +996,40 @@ async function refreshRecipes() {
                 </div>`;
             item.querySelector(".recipe-use").addEventListener("click", () => {
                 // Fill the generation form with the recipe's known values so a
-                // pod launch can queue exactly these resources.
+                // pod launch can queue exactly these resources, and mark this
+                // recipe as the generation source (its OWN graph is submitted).
                 $("prompt-input").value = recipe.prompt || "";
                 $("negative-input").value = recipe.negative_prompt || "";
                 if (recipe.settings?.steps) $("steps-input").value = recipe.settings.steps;
                 if (recipe.settings?.cfg) $("cfg-input").value = recipe.settings.cfg;
+                // Model rows: look up each model's download URL from the shared
+                // library models collection (the recipe refs carry filename/type
+                // but not the URL).
+                const models = (state.recipeLibrary?.models || {});
                 for (const m of recipe.models || []) {
-                    addModelRow(m.type === "models" ? "checkpoints" : (m.type || "checkpoints"), "", m.filename);
+                    const libModel = models[m.filename] || {};
+                    const type = m.type === "models" ? "checkpoints" : (m.type || "checkpoints");
+                    addModelRow(type, libModel.url || "", m.filename);
                 }
-                toast(`Recipe "${recipe.name}" loaded into the form. Add the missing download links before launching.`, "success");
-                log(`Recipe "${recipe.name}" applied: ${(recipe.models || []).length} resource(s) queued, prompt/settings filled.`);
+                // Custom-node git URLs into the nodes box (resolved by the
+                // backend from the registry). Any pack without a URL is flagged.
+                const nodeUrls = recipe.custom_node_urls || [];
+                const missingPacks = recipe.custom_node_missing || [];
+                if (nodeUrls.length) {
+                    $("nodes-input").value = nodeUrls.join("\n");
+                }
+                // Mark this recipe as the generation source.
+                state.selectedRecipe = recipe.id;
+                const missingLinks = (recipe.missing_links || []).length;
+                const warnBits = [];
+                if (missingLinks) warnBits.push(`${missingLinks} model link(s) missing`);
+                if (missingPacks.length) warnBits.push(`${missingPacks.length} custom-node pack(s) need a URL (${missingPacks.join(", ")})`);
+                const warn = warnBits.length ? ` — ${warnBits.join("; ")}` : "";
+                const hint = $("recipe-source-hint");
+                hint.hidden = false;
+                hint.textContent = `Using recipe "${recipe.name}" — its own graph will be submitted.${warnBits.length ? ` ⚠ ${warnBits.join("; ")}` : ""}`;
+                toast(`Recipe "${recipe.name}" selected. Generation will use its own graph.${warn}`, warnBits.length ? "warn" : "success");
+                log(`Recipe "${recipe.name}" selected (id=${recipe.id}): ${(recipe.models || []).length} resource(s) queued, ${nodeUrls.length} custom-node URL(s), prompt/settings filled.${warn}`);
             });
             item.querySelector(".recipe-delete").addEventListener("click", async () => {
                 try {
@@ -1201,6 +1229,15 @@ async function init() {
     } catch (err) {
         log(`Could not load workflows: ${err.message}`, "err");
     }
+    // Manually switching the workflow template clears any selected recipe —
+    // the two are mutually exclusive generation sources.
+    $("workflow-select").addEventListener("change", () => {
+        if (state.selectedRecipe) {
+            state.selectedRecipe = null;
+            $("recipe-source-hint").hidden = true;
+            log("Workflow changed manually — cleared the selected recipe; generation will use the workflow template.");
+        }
+    });
 
     // No default model is autofilled (user mandate 2026-08-25): the AI agent
     // browses the live APIs and proposes curated model combinations instead.

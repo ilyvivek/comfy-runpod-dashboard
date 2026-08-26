@@ -1,0 +1,12 @@
+{
+  "rgthree-comfy": "https://github.com/rgthree/rgthree-comfy",
+  "ComfyUI-VideoHelperSuite": "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite",
+  "ComfyUI-Manager": "https://github.com/ltdrdata/ComfyUI-Manager",
+  "ComfyUI-Impact-Pack": "https://github.com/ltdrdata/ComfyUI-Impact-Pack",
+  "ComfyUI_Comfyroll_CustomNodes": "https://github.com/Suzie1/ComfyUI_Comfyroll_CustomNodes",
+  "ComfyUI-WasNodeSuite": "https://github.com/WASasquatch/was-node-suite-comfyui",
+  "ComfyUI_UltimateSDUpscale": "https://github.com/ssitu/ComfyUI_UltimateSDUpscale",
+  "ComfyUI_essentials": "https://github.com/cubiq/ComfyUI_essentials",
+  "ComfyUI-Advanced-ControlNet": "https://github.com/Kosinkadink/ComfyUI-Advanced-ControlNet",
+  "ComfyUI-AnimateDiff-Evolved": "https://github.com/Kosinkadink/ComfyUI-AnimateDiff-Evolved"
+}

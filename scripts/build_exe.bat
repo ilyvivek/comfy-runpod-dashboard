@@ -35,6 +35,7 @@ echo [INFO] Building standalone executable with PyInstaller ...
     --add-data "%CD%\workflows;workflows" ^
     --add-data "%CD%\backend\assistant_knowledge.md;backend" ^
     --add-data "%CD%\backend\assistant_guidelines.md;backend" ^
+    --add-data "%CD%\backend\custom_node_registry.json;backend" ^
     --add-data "%CD%\backend\pod_status_helper.py;backend" ^
     --hidden-import uvicorn.logging ^
     --hidden-import uvicorn.loops.auto ^

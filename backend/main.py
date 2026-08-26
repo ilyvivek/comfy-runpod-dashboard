@@ -114,6 +114,7 @@ class PodStartRequest(BaseModel):
 
 class GenerateRequest(BaseModel):
     workflow: str = Field(description="Filename of a workflow JSON inside workflows/")
+    recipe_id: str = Field(default="", description="Optional recipe id — when set, the recipe's OWN stored graph is used instead of the workflow template")
     params: dict[str, Any] = {}
 
 
@@ -312,11 +313,6 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     if runpod_manager.state.status != "running" or not runpod_manager.state.proxy_base_url:
         raise HTTPException(status_code=409, detail=f"Pod is not running (status: {runpod_manager.state.status}). Start a pod first.")
 
-    workflow_path = WORKFLOWS_DIR / req.workflow
-    if not workflow_path.exists():
-        logger.error("[Server] Workflow file not found: %s (searched in %s).", req.workflow, WORKFLOWS_DIR)
-        raise HTTPException(status_code=404, detail=f"Workflow '{req.workflow}' not found.")
-
     if _generation_task and not _generation_task.done():
         raise HTTPException(status_code=409, detail="A generation is already in progress. Wait for it to finish.")
 
@@ -331,7 +327,27 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             raise HTTPException(status_code=409, detail="ComfyUI did not become ready in time — generation cancelled.")
         logger.info("[Server] ComfyUI became ready — proceeding with generation.")
 
-    workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+    # SOURCE OF THE GRAPH: a recipe's OWN stored graph (recipe-driven
+    # generation, 2026-08-26) OR a workflow template file. When a recipe is
+    # selected, its pruned API-format graph is submitted verbatim — the recipe
+    # already contains its LoraLoader nodes, so the LoRA chain insertion below
+    # is skipped for it.
+    is_recipe = bool(req.recipe_id)
+    if is_recipe:
+        from backend.recipe_library import get_recipe_full
+        recipe = get_recipe_full(req.recipe_id)
+        if not recipe or not recipe.get("workflow_graph"):
+            logger.error("[Server] Recipe not found or has no graph: %s (expected a saved recipe with a workflow graph).", req.recipe_id)
+            raise HTTPException(status_code=404, detail=f"Recipe '{req.recipe_id}' not found or has no workflow graph.")
+        workflow = recipe["workflow_graph"]
+        logger.info("[Server] Generation from RECIPE %s '%s' (%d node(s)) — using the recipe's own stored graph, not a template.",
+                    req.recipe_id, recipe.get("name") or req.recipe_id, len(workflow))
+    else:
+        workflow_path = WORKFLOWS_DIR / req.workflow
+        if not workflow_path.exists():
+            logger.error("[Server] Workflow file not found: %s (searched in %s).", req.workflow, WORKFLOWS_DIR)
+            raise HTTPException(status_code=404, detail=f"Workflow '{req.workflow}' not found.")
+        workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
 
     _active_client = ComfyClient(runpod_manager.state.proxy_base_url)
     runpod_manager.touch_activity()
@@ -394,12 +410,15 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # LoRA support: the workflow templates ship WITHOUT LoraLoader nodes, so
     # queued LoRAs used to silently do nothing. Insert a loader chain for
     # every LoRA that was queued at pod start AND is actually on the pod now.
+    # SKIPPED for recipe graphs (2026-08-26): a recipe's stored graph ALREADY
+    # contains its own LoraLoader nodes, so inserting another chain would
+    # double-apply the LoRAs.
     queued_loras = [
         (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
         for m in (runpod_manager.state.queued_models or [])
         if m.get("type") == "loras"
     ]
-    if queued_loras:
+    if queued_loras and not is_recipe:
         available_loras = await _active_client.list_loras()
         usable = [n for n in queued_loras if n in available_loras]
         missing = [n for n in queued_loras if n not in available_loras]
@@ -422,6 +441,8 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 "[Server] %d LoRA(s) queued but the pod lists 0 LoRAs (expected the downloads to have finished) — "
                 "generation continues WITHOUT them.", len(queued_loras),
             )
+    elif queued_loras and is_recipe:
+        logger.info("[Server] Recipe graph already contains its own LoraLoader node(s) — skipping LoRA chain insertion for %d queued LoRA(s).", len(queued_loras))
 
     injected = ComfyClient.inject_parameters(workflow, params)
 
@@ -433,8 +454,8 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
 
     p = params
     logger.info(
-        "[Server] Generation request details: workflow=%s | checkpoint=%s | prompt=%s | negative=%s | seed=%s | steps=%s | cfg=%s | sampler=%s | scheduler=%s",
-        req.workflow,
+        "[Server] Generation request details: source=%s | checkpoint=%s | prompt=%s | negative=%s | seed=%s | steps=%s | cfg=%s | sampler=%s | scheduler=%s",
+        f"recipe:{req.recipe_id}" if is_recipe else f"workflow:{req.workflow}",
         p.get("checkpoint") or "(workflow default)",
         _short(p.get("prompt")),
         _short(p.get("negative_prompt")),
@@ -468,6 +489,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 record_generation({
                     "checkpoint": params.get("checkpoint") or "",
                     "workflow": req.workflow,
+                    "recipe_id": req.recipe_id or "",
                     "prompt": params.get("prompt") or "",
                     "negative_prompt": params.get("negative_prompt") or "",
                     "seed": params.get("seed"),
@@ -1260,10 +1282,42 @@ async def recipes_confirm(req: RecipeConfirmRequest) -> dict[str, Any]:
 
 @app.get("/api/recipes")
 async def recipes_list() -> dict[str, Any]:
-    """The full library (models + workflows + recipes) for the management UI."""
+    """The full library (models + workflows + recipes) for the management UI.
+
+    Each recipe is augmented with its resolved custom-node git URLs (from the
+    custom-node registry) so the frontend can pre-fill the pod-launch nodes box
+    and flag any pack that still needs a URL.
+    """
+    from backend.custom_node_registry import resolve_custom_nodes
     from backend.recipe_library import load_library
 
-    return load_library()
+    lib = load_library()
+    for recipe in lib.get("recipes", {}).values():
+        if not isinstance(recipe, dict):
+            continue
+        resolved = resolve_custom_nodes(recipe.get("custom_nodes") or [])
+        recipe["custom_node_urls"] = resolved["urls"]
+        recipe["custom_node_missing"] = resolved["missing"]
+    return lib
+
+
+@app.get("/api/custom-nodes/registry")
+async def custom_nodes_registry() -> dict[str, Any]:
+    """The pack-name -> git-URL registry (for the management UI)."""
+    from backend.custom_node_registry import load_registry
+
+    return {"registry": load_registry()}
+
+
+@app.post("/api/custom-nodes/registry")
+async def custom_nodes_registry_add(req: dict[str, Any]) -> dict[str, Any]:
+    """Add/update one pack->URL mapping (user-provided, never invented)."""
+    from backend.custom_node_registry import add_registry_entry
+
+    result = add_registry_entry(str(req.get("pack") or ""), str(req.get("url") or ""))
+    if not result.get("ok"):
+        raise HTTPException(status_code=422, detail=result.get("error") or "Could not add the registry entry.")
+    return result
 
 
 @app.delete("/api/recipes/{recipe_id}")

@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-26 (fifteenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-26 (sixteenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
@@ -19,52 +19,49 @@ do not duplicate them here.
   times, fell through, hit the dynamic budget, and reported a false "did NOT
   become ready" error. Fixed; generation always worked (comfy_ready was set).
 - **RECIPE LIBRARY IMPLEMENTED (commit `6095272`, 2026-08-26, pending user
-  verification).** User-approved design: THREE linked collections in ONE JSON
-  file (`recipe_library.json` next to the exe, gitignored):
-  `models` (each resource ONCE — filename, type, download link),
-  `workflows` (each graph ONCE — the PRUNED executable API-format graph +
-  required custom node packs), `recipes` (one per imported file — workflow id,
-  model refs, prompt, negative, settings). Implementation:
-  - `backend/recipe_library.py` — storage + `import_from_png` (works for PNG
-    tEXt chunks AND MP4 `data`-atom JSON — civitai-red videos carry the same
-    ComfyUI graph), active-graph tracing from SaveImage/SaveVideo backward
-    (drops orphan nodes), filename harvest incl. rgthree Power Lora Loader,
-    URL join from `properties.models` with WRONG-VARIANT guard, prompt trace
-    backward from sampler (handles PromptFinder's `prompt` key and
-    ConditioningZeroOut zeroed negatives), settings fallback scan for video
-    graphs, dedup by graph hash (re-import updates, never duplicates).
-  - Endpoints in `backend/main.py`: `POST /api/recipes/import` (base64 body),
-    `POST /api/recipes/confirm`, `GET /api/recipes`, `DELETE /api/recipes/{id}`.
-  - Frontend: "Recipe Library" card (left column) + Import modal (drag-drop,
-    preview, per-resource link inputs, problems banner) in index.html/app.js/
-    style.css, matching the glassmorphic tokens. "Use" fills the generation
-    form + queues the recipe's models.
-  - AI integration: `catalog_for_assistant()` (compact, capped at 12 recipes)
-    injected into the snapshot in `backend/assistant.py` with READ-ONLY
-    mandate; facts recorded in `backend/assistant_knowledge.md`.
-- Verified live against 10 downloaded files: 4 parse fully (2 PNGs + 2 MP4s),
-  6 correctly rejected (JPEG, processed/stripped PNGs, cover PNG, stripped
-  MP4s) with plain-English reasons.
+  verification).** THREE linked collections in ONE JSON file
+  (`recipe_library.json` next to the exe, gitignored): `models`, `workflows`,
+  `recipes`. Import from civitai-red PNG/MP4, confirm, browse, delete. AI
+  access is READ-ONLY (`catalog_for_assistant`).
+- **RECIPE-DRIVEN GENERATION IMPLEMENTED (2026-08-26, pending user
+  verification).** Clicking "Use" on a recipe now submits the recipe's OWN
+  stored graph (not a `workflows/*.json` template):
+  - `GenerateRequest` gained optional `recipe_id`; `generate()` loads the
+    recipe's graph via `get_recipe_full()` when set, else the template file.
+  - LoRA chain insertion is SKIPPED for recipe graphs (they already contain
+    their own LoraLoader nodes — inserting another would double-apply).
+  - New `backend/custom_node_registry.py` + `custom_node_registry.json`
+    (bundled via `--add-data`, seeded next to the exe) maps ComfyUI-Registry
+    pack names → git clone URLs. `GET /api/recipes` now augments each recipe
+    with `custom_node_urls` and `custom_node_missing`; new endpoints
+    `GET/POST /api/custom-nodes/registry`.
+  - Frontend tracks `state.selectedRecipe`; "Use" fills model URLs (from the
+    library models collection) + custom-node git URLs into the nodes box,
+    shows a "using recipe" hint, and surfaces any pack without a URL. Changing
+    the workflow dropdown clears the recipe selection. `generate()` sends
+    `recipe_id` when a recipe is selected.
+  - Exe REBUILT from this change.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. User verification of BOTH features (one app run covers both)
+### A. User verification of the recipe-driven generation (one app run)
 1. Launch the exe, start a pod: boot must show "COMFYUI FULLY BOOTED" ONCE
    with NO false "did not come online in time" error.
 2. Generate an image; confirm it saves; terminate the pod ($0 idle).
 3. Click "+ Import" in the Recipe Library card, drop a civitai-red PNG/MP4,
-   paste missing links, save; confirm the recipe appears and "Use" fills the form.
-4. Ask the AI for an image that matches a saved recipe; confirm it prefers
-   the library models.
+   paste missing links, save; confirm the recipe appears.
+4. Click "Use" on a saved recipe: confirm the form fills (model URLs + custom
+   node URLs), the "using recipe" hint appears, and generation submits the
+   recipe's OWN graph (log shows `source=recipe:<id>`).
+5. Confirm a recipe whose custom node pack has no registry URL is flagged in
+   the UI so the user can fill it in.
 
-### B. Recipe-driven generation (next build step, NOT yet started)
-Recipes are stored and browsable, but generation still uses the fixed
-`workflows/*.json` templates. Next: when a recipe is selected, submit the
-recipe's OWN stored graph (inject prompt/seed/steps into it) instead of a
-template, and auto-install the recipe's custom node packs at pod launch.
-Design note: the stored graph is already API-format and pruned, so submission
-is direct; the existing parameter-injection logic in `ComfyClient` needs
-generalizing to arbitrary graphs.
+### B. Custom-node registry UI (next build step, NOT yet started)
+The registry is backend-complete and the "Use" flow pre-fills known URLs, but
+there is no dedicated UI to add/repair a pack→URL mapping. Next: a small
+"Custom nodes" management panel (or inline in the Recipe Library card) that
+lists the registry and lets the user add/update entries via
+`POST /api/custom-nodes/registry`.
 
 ### C. Cleanup
 - `dist/dashboard.log` rotation at the next confirmed-good milestone.
@@ -92,6 +89,11 @@ generalizing to arbitrary graphs.
   Video graphs use SaveVideo (no SaveImage), split steps/CFG across nodes,
   and may zero the negative via ConditioningZeroOut; prompts can sit in
   PromptFinder nodes under the `prompt` key.
+- **Recipe graphs already contain their own LoraLoader nodes** — the automatic
+  LoRA chain insertion must be skipped for recipe-driven generation.
+- **Custom-node git URLs are external identifiers (AGENTS.md rule 13)** — never
+  invent them. The registry is seeded with well-known packs; unknown packs are
+  surfaced for the user to fill in.
 - WebView2 blocks `navigator.clipboard` — use the pywebview ClipboardApi.
 - Feedback lives in BOTH `model_tracking.json` AND the PNG's `feedback` tEXt
   chunk. `model_tracking._basename` must stay module-level.

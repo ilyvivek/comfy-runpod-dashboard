@@ -597,15 +597,24 @@ READ-ONLY catalog of it in every state snapshot.
   catalog, reuse its models, settings, and prompt style instead of searching
   Civitai for something new. Queue its models with `add_model` and fill the
   form with its prompt/settings.
+- **Recipe-driven generation (added 2026-08-26):** clicking "Use" on a recipe
+  makes the app submit the recipe's OWN stored graph (not a `workflows/*.json`
+  template). The recipe's models are queued for the pod and its custom-node git
+  URLs are pre-filled into the nodes box. The recipe's graph already contains
+  its own LoraLoader nodes, so the automatic LoRA chain insertion is SKIPPED
+  for recipe graphs (it would double-apply the LoRAs).
 - **Missing links:** civitai-red files embed download links only for
   HuggingFace-hosted base models — civitai-hosted LoRAs carry filenames but NO
   links. If a recipe shows missing links, tell the user to complete them in
   the Recipe Library panel BEFORE launching a pod (a pod with a dead link
   wastes money).
 - **Custom node packs:** each recipe lists the ComfyUI custom node packs its
-  workflow needs (e.g. `comfyui-kjnodes`, `rgthree-comfy`). The pod bootstrap
-  accepts custom node git URLs; a recipe whose packs are not installed fails
-  at generation with "node not found".
+  workflow needs (e.g. `comfyui-kjnodes`, `rgthree-comfy`). The app resolves
+  pack names to git clone URLs via a user-editable registry
+  (`custom_node_registry.json` next to the exe, seeded with common packs). A
+  pack with no URL in the registry is flagged in the UI for the user to fill
+  in; a recipe whose packs are not installed fails at generation with "node
+  not found".
 - **Videos too:** civitai-red MP4s carry the same embedded ComfyUI graph JSON
   (inside a `data` metadata atom) and import the same way. Video GENERATION is
   a future feature — video recipes can be stored now but not yet run.
