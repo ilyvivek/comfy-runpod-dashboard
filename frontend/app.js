@@ -950,6 +950,203 @@ async function refreshGallery() {
 
 /* ---------------- Init ---------------- */
 
+/* ==================== Recipe Library ====================
+   The user's manual database of proven generation recipes, imported from
+   civitai-red PNG/MP4 files. The AI reads this library (read-only); the user
+   creates and edits it through this UI. */
+
+let recipeDraft = null;   // the current import draft being reviewed
+let recipeFileKind = "image";
+
+function recipeKindOf(filename) {
+    return /\.(mp4|mov|m4v)$/i.test(filename || "") ? "video" : "image";
+}
+
+async function refreshRecipes() {
+    try {
+        const lib = await api("/api/recipes");
+        const recipes = Object.values(lib.recipes || {}).sort((a, b) => (b.added_ts || 0) - (a.added_ts || 0));
+        const box = $("recipe-list");
+        box.innerHTML = "";
+        $("recipe-empty").hidden = recipes.length > 0;
+        for (const recipe of recipes) {
+            const isVideo = (recipe.custom_nodes || []).some((p) => /video/i.test(p)) || recipeKindOf(recipe.source_png) === "video";
+            const missing = (recipe.missing_links || []).length;
+            const item = document.createElement("div");
+            item.className = "recipe-item";
+            const settingsBits = Object.entries(recipe.settings || {})
+                .filter(([k]) => ["steps", "cfg", "sampler", "scheduler"].includes(k))
+                .map(([k, v]) => `${k}=${v}`).join(" · ");
+            item.innerHTML = `
+                <div class="recipe-item-title">
+                    <span class="recipe-kind ${isVideo ? "video" : ""}">${isVideo ? "VIDEO" : "IMAGE"}</span>
+                    <span>${escapeHtml(recipe.name || recipe.id)}</span>
+                </div>
+                <div class="recipe-item-meta">
+                    ${(recipe.models || []).length} resource(s) · ${settingsBits || "settings in file"}
+                    ${missing ? `<span class="missing">· ${missing} link(s) missing</span>` : "· all links set"}
+                </div>
+                <div class="recipe-item-actions">
+                    <button class="btn btn-ghost btn-small recipe-use">Use</button>
+                    <button class="btn btn-ghost btn-small recipe-delete" title="Remove this recipe (models stay)">Delete</button>
+                </div>`;
+            item.querySelector(".recipe-use").addEventListener("click", () => {
+                // Fill the generation form with the recipe's known values so a
+                // pod launch can queue exactly these resources.
+                $("prompt-input").value = recipe.prompt || "";
+                $("negative-input").value = recipe.negative_prompt || "";
+                if (recipe.settings?.steps) $("steps-input").value = recipe.settings.steps;
+                if (recipe.settings?.cfg) $("cfg-input").value = recipe.settings.cfg;
+                for (const m of recipe.models || []) {
+                    addModelRow(m.type === "models" ? "checkpoints" : (m.type || "checkpoints"), "", m.filename);
+                }
+                toast(`Recipe "${recipe.name}" loaded into the form. Add the missing download links before launching.`, "success");
+                log(`Recipe "${recipe.name}" applied: ${(recipe.models || []).length} resource(s) queued, prompt/settings filled.`);
+            });
+            item.querySelector(".recipe-delete").addEventListener("click", async () => {
+                try {
+                    await api(`/api/recipes/${encodeURIComponent(recipe.id)}`, { method: "DELETE" });
+                    log(`Recipe "${recipe.name}" deleted.`);
+                    refreshRecipes();
+                } catch (err) {
+                    toast(`Delete failed: ${err?.message || err}`, "error");
+                }
+            });
+            box.appendChild(item);
+        }
+        console.log(`[Dashboard] Recipe library: ${recipes.length} recipe(s) shown.`);
+    } catch (err) {
+        log(`[Dashboard] Could not load the recipe library: ${err?.message || err}`, "err");
+    }
+}
+
+function openRecipeModal() {
+    recipeDraft = null;
+    $("recipe-drop").hidden = false;
+    $("recipe-preview").hidden = true;
+    $("recipe-overlay").hidden = false;
+}
+
+function closeRecipeModal() {
+    $("recipe-overlay").hidden = true;
+    recipeDraft = null;
+}
+
+async function importRecipeFile(file) {
+    if (!file) return;
+    recipeFileKind = recipeKindOf(file.name);
+    log(`[Dashboard] Importing recipe from ${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)...`);
+    toast("Reading the file's embedded recipe...");
+    const buf = new Uint8Array(await file.arrayBuffer());
+    let bin = "";
+    const CHUNK = 0x8000;
+    for (let i = 0; i < buf.length; i += CHUNK) {
+        bin += String.fromCharCode.apply(null, buf.subarray(i, i + CHUNK));
+    }
+    let data;
+    try {
+        data = await api("/api/recipes/import", {
+            method: "POST",
+            body: JSON.stringify({ filename: file.name, data_base64: btoa(bin) }),
+        });
+    } catch (err) {
+        toast(`Import failed: ${err?.message || err}`, "error");
+        log(`[Dashboard] Recipe import failed for ${file.name}: ${err?.message || err}`, "err");
+        return;
+    }
+    recipeDraft = data.draft;
+    renderRecipePreview(data.problems || []);
+    log(`[Dashboard] Recipe parsed: ${(recipeDraft.models || []).length} resource(s), ${(data.problems || []).length} item(s) need input.`);
+}
+
+function renderRecipePreview(problems) {
+    $("recipe-drop").hidden = true;
+    $("recipe-preview").hidden = false;
+    $("recipe-name").value = (recipeDraft.name || "").replace(/[-_]+/g, " ").slice(0, 60);
+    $("recipe-prompt").value = recipeDraft.settings?.prompt || "";
+    $("recipe-negative").value = recipeDraft.settings?.negative_prompt || "";
+
+    // Settings chips.
+    const chips = Object.entries(recipeDraft.settings || {})
+        .filter(([k, v]) => v !== null && v !== "" && !["prompt", "negative_prompt", "extra_prompts"].includes(k))
+        .map(([k, v]) => `<span class="chip">${escapeHtml(k)}: <b>${escapeHtml(String(v))}</b></span>`)
+        .join("");
+    $("recipe-settings-summary").innerHTML = chips || `<span class="chip">no sampler settings found — they stay "workflow default"</span>`;
+
+    // Resource rows: name, type badge, link input.
+    const rows = $("recipe-model-rows");
+    rows.innerHTML = "";
+    for (const m of recipeDraft.models || []) {
+        const row = document.createElement("div");
+        row.className = "recipe-model-row";
+        const status = m.url_status === "embedded" ? "ok" : (m.url_status === "mismatch" ? "warn" : "warn");
+        const statusText = m.url_status === "embedded" ? "LINKED" : (m.url_status === "mismatch" ? "CHECK" : "MISSING");
+        row.innerHTML = `
+            <span class="model-name" title="${escapeHtml(m.filename)}">${escapeHtml(m.filename)}</span>
+            <span class="model-type ${status}" title="${statusText}">${escapeHtml(m.type)}</span>
+            <input class="input model-url" placeholder="Paste download link" value="${escapeHtml(m.url || "")}">
+            <span title="${statusText}">${m.url_status === "embedded" ? "✓" : "⚠"}</span>`;
+        row.querySelector(".model-url").addEventListener("input", (e) => { m.url = e.target.value.trim(); });
+        rows.appendChild(row);
+    }
+
+    // Custom node packs.
+    const packs = recipeDraft.custom_nodes || [];
+    $("recipe-customnodes-section").hidden = packs.length === 0;
+    $("recipe-customnodes").innerHTML = packs.map((p) => `<span class="chip">${escapeHtml(p)}</span>`).join("");
+
+    // Problems banner.
+    const box = $("recipe-problems");
+    if (problems.length) {
+        box.hidden = false;
+        box.innerHTML = `<strong>Needs your attention:</strong><ul>${problems.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>`;
+    } else {
+        box.hidden = true;
+        box.innerHTML = "";
+    }
+}
+
+async function saveRecipeDraft() {
+    if (!recipeDraft) return;
+    recipeDraft.name = $("recipe-name").value.trim() || recipeDraft.name;
+    recipeDraft.settings = recipeDraft.settings || {};
+    recipeDraft.settings.prompt = $("recipe-prompt").value;
+    recipeDraft.settings.negative_prompt = $("recipe-negative").value;
+    try {
+        const result = await api("/api/recipes/confirm", {
+            method: "POST",
+            body: JSON.stringify({ draft: recipeDraft }),
+        });
+        const missing = (result.missing_links || []).length;
+        toast(missing
+            ? `Recipe saved — ${missing} link(s) still missing. Edit the recipe later before using it.`
+            : "Recipe saved to your library.", "success");
+        log(`[Dashboard] Recipe saved as ${result.recipe_id} (${missing} link(s) missing).`);
+        closeRecipeModal();
+        refreshRecipes();
+    } catch (err) {
+        toast(`Could not save: ${err?.message || err}`, "error");
+    }
+}
+
+function wireRecipeImport() {
+    $("btn-recipe-import").addEventListener("click", openRecipeModal);
+    $("recipe-close").addEventListener("click", closeRecipeModal);
+    $("recipe-save").addEventListener("click", saveRecipeDraft);
+    const drop = $("recipe-drop");
+    const fileInput = $("recipe-file");
+    drop.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", () => { importRecipeFile(fileInput.files[0]); fileInput.value = ""; });
+    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("dragover"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("dragover"));
+    drop.addEventListener("drop", (e) => {
+        e.preventDefault();
+        drop.classList.remove("dragover");
+        importRecipeFile(e.dataTransfer.files[0]);
+    });
+}
+
+
 async function init() {
     log("Dashboard starting — loading GPU catalog, workflows, and gallery...");
     installKeyboardShortcuts();
@@ -2451,6 +2648,8 @@ async function init() {
     await refreshBalance();
     setInterval(refreshBalance, 30000);
     await refreshGallery();
+    wireRecipeImport();
+    await refreshRecipes();
     log("Dashboard ready.", "ok");
 }
 

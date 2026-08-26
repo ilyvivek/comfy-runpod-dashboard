@@ -584,4 +584,30 @@ Key properties (user mandate 2026-08-25):
   bounded one-off digest to the NEXT message only; nothing raw is ever fed by
   default. (Future refinement: finer-grained scopes and expiry.)
 
+## Recipe Library (added 2026-08-26)
+
+The user maintains a LOCAL database of proven generation recipes
+(`recipe_library.json` next to the exe). The assistant receives a compact
+READ-ONLY catalog of it in every state snapshot.
+
+- **The assistant must NEVER write or modify a recipe.** There is deliberately
+  no write path for it. Only the user creates/edits recipes, via the
+  dashboard's "Import Recipe" flow (drop a civitai-red PNG or MP4).
+- **Prefer library recipes:** when the user's request matches a recipe in the
+  catalog, reuse its models, settings, and prompt style instead of searching
+  Civitai for something new. Queue its models with `add_model` and fill the
+  form with its prompt/settings.
+- **Missing links:** civitai-red files embed download links only for
+  HuggingFace-hosted base models — civitai-hosted LoRAs carry filenames but NO
+  links. If a recipe shows missing links, tell the user to complete them in
+  the Recipe Library panel BEFORE launching a pod (a pod with a dead link
+  wastes money).
+- **Custom node packs:** each recipe lists the ComfyUI custom node packs its
+  workflow needs (e.g. `comfyui-kjnodes`, `rgthree-comfy`). The pod bootstrap
+  accepts custom node git URLs; a recipe whose packs are not installed fails
+  at generation with "node not found".
+- **Videos too:** civitai-red MP4s carry the same embedded ComfyUI graph JSON
+  (inside a `data` metadata atom) and import the same way. Video GENERATION is
+  a future feature — video recipes can be stored now but not yet run.
+
 <!-- Assistant memory marker: 2026-08-25 session -->

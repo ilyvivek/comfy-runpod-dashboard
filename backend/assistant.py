@@ -818,6 +818,33 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         + (f" (latest: {snap['latest_output']})" if snap["latest_output"] else "")
     )
 
+    # RECIPE LIBRARY (user mandate 2026-08-26): the AI may pick models and
+    # workflows from the user's LOCAL library — it must NEVER search Civitai
+    # for new models while a matching library recipe exists, and it can NEVER
+    # write or modify recipes (there is deliberately no write path). The
+    # catalog is capped so a big library cannot drown the snapshot.
+    try:
+        from backend.recipe_library import catalog_for_assistant
+        catalog = catalog_for_assistant()
+        recipes = catalog.get("recipes", [])
+        lines.append(f"- RECIPE LIBRARY (user's saved recipes — READ-ONLY for you): {len(recipes)} recipe(s), {len(catalog.get('models', []))} known model(s).")
+        if recipes:
+            lines.append("  When the user's request matches a recipe below, PREFER it: reuse its models, settings, and prompt style. To use one, queue its models with add_model and fill the form with its prompt/settings.")
+            for recipe in recipes[:12]:
+                models_txt = ", ".join(f"{m.get('filename')} ({m.get('type')})" for m in (recipe.get("models") or [])[:8])
+                missing = len(recipe.get("missing_links") or [])
+                prompt_txt = (recipe.get("prompt") or "(no prompt captured)").replace("\n", " ")[:160]
+                lines.append(f"  • {recipe.get('name')} [id={recipe.get('id')}]")
+                lines.append(f"      models: {models_txt or 'none'}" + (f" — WARNING: {missing} download link(s) missing; ask the user to complete them in the Recipe Library before launching" if missing else ""))
+                lines.append(f"      settings: {recipe.get('settings') or 'workflow defaults'}")
+                lines.append(f"      prompt: {prompt_txt}")
+            if len(recipes) > 12:
+                lines.append(f"  ... and {len(recipes) - 12} more recipe(s) not shown.")
+        else:
+            lines.append("  (The library is empty — until the user imports recipes, browse Civitai as usual.)")
+    except Exception as exc:
+        lines.append(f"- Recipe library unavailable: {exc}")
+
     # GUIDELINES SYSTEM BLINDFOLD, TIGHTENED (user mandate 2026-08-25): the
     # snapshot contains NO raw data at all — no ratings, notes, correlations,
     # generation records, and NO automatic episode feed. Episodes reach the AI

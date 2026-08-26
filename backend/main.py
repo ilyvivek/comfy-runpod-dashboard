@@ -1185,6 +1185,98 @@ async def tracking_preferences(req: TrackingPrefsRequest) -> dict[str, Any]:
     return update_preferences(req.preferences)
 
 
+# ------------------------------------------------------------------ Recipe Library (user's manual database)
+
+class RecipeImportRequest(BaseModel):
+    """A PNG file sent as base64 (avoids a multipart-upload dependency)."""
+    filename: str = Field(description="Original file name, for display and logging")
+    data_base64: str = Field(description="The PNG file's bytes, base64-encoded")
+
+
+class RecipeConfirmRequest(BaseModel):
+    """A user-confirmed import draft (links filled in where they were missing)."""
+    draft: dict[str, Any] = Field(description="The draft returned by /api/recipes/import, with links filled in")
+
+
+@app.post("/api/recipes/import")
+async def recipes_import(req: RecipeImportRequest) -> dict[str, Any]:
+    """Parse a civitai-red PNG into an UNSAVED recipe draft.
+
+    Everything extractable is pre-filled; anything missing (usually download
+    links for civitai-hosted LoRAs) is listed in `problems` for the user to
+    fill in. Nothing is saved until /api/recipes/confirm is called.
+    """
+    import base64
+    import tempfile
+    from backend.recipe_library import import_from_png
+
+    try:
+        raw = base64.b64decode(req.data_base64, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="The file data is not valid base64 — please re-select the PNG.")
+
+    # Accept ComfyUI PNGs AND MP4/MOV videos (verified 2026-08-26: civitai-red
+    # videos carry the same embedded ComfyUI graph JSON inside the container).
+    is_png = raw.startswith(b"\x89PNG")
+    is_mp4 = len(raw) > 12 and raw[4:8] == b"ftyp"
+    if not (is_png or is_mp4):
+        raise HTTPException(status_code=400, detail="That file is not a PNG or MP4. Recipe import needs the ORIGINAL file from civitai red — JPGs and re-encoded files have their metadata stripped.")
+
+    logger.info("[Server] Recipe import requested: %s (%.1f KB).", req.filename, len(raw) / 1024)
+    # Parse from a temp file so the parser can treat it like any on-disk PNG.
+    # The temp copy is deleted immediately after parsing.
+    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+        tmp.write(raw)
+        tmp_path = Path(tmp.name)
+    try:
+        result = import_from_png(tmp_path)
+    finally:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+
+    if not result.get("ok"):
+        detail = result.get("error") or "Could not read the PNG's embedded metadata."
+        logger.warning("[Server] Recipe import FAILED for %s: %s", req.filename, detail)
+        raise HTTPException(status_code=422, detail=detail)
+
+    problems = result.get("problems", [])
+    logger.info("[Server] Recipe import parsed %s: %d resource(s), %d item(s) need the user's input.",
+                req.filename, len(result["draft"].get("models", [])), len(problems))
+    return {"ok": True, "draft": result["draft"], "problems": problems}
+
+
+@app.post("/api/recipes/confirm")
+async def recipes_confirm(req: RecipeConfirmRequest) -> dict[str, Any]:
+    """Save a user-confirmed draft into the recipe library."""
+    from backend.recipe_library import confirm_import
+
+    result = confirm_import(req.draft)
+    if not result.get("ok"):
+        raise HTTPException(status_code=422, detail=result.get("error") or "Could not save the recipe.")
+    return result
+
+
+@app.get("/api/recipes")
+async def recipes_list() -> dict[str, Any]:
+    """The full library (models + workflows + recipes) for the management UI."""
+    from backend.recipe_library import load_library
+
+    return load_library()
+
+
+@app.delete("/api/recipes/{recipe_id}")
+async def recipes_delete(recipe_id: str) -> dict[str, Any]:
+    """Remove one recipe (models/workflows stay — other recipes may use them)."""
+    from backend.recipe_library import delete_recipe
+
+    result = delete_recipe(recipe_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=404, detail=result.get("error") or "Recipe not found.")
+    return result
+
+
 if __name__ == "__main__":
     import uvicorn
 
