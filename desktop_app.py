@@ -42,6 +42,15 @@ logging.basicConfig(
 # with a "Calling RunPod API:" prefix instead (see backend/runpod_manager.py).
 for _noisy in ("httpx", "httpcore"):
     logging.getLogger(_noisy).setLevel(logging.WARNING)
+# UNIFIED LOGGING (user mandate 2026-08-26): uvicorn and its access logger
+# must write to the SAME dashboard.log as everything else — no hidden or
+# separate log files. We disable uvicorn's own logging config (log_config=None)
+# and let its loggers propagate to the root handler we configured above, so
+# every process (server, uvicorn, access, app) lands in one file, each line
+# tagged with its logger name.
+for _uv in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+    logging.getLogger(_uv).propagate = True
+    logging.getLogger(_uv).setLevel(logging.INFO)
 logger = logging.getLogger("DesktopApp")
 logger.info("[DesktopApp] ===== Dashboard starting — log file: %s =====", LOG_PATH)
 
@@ -51,9 +60,15 @@ from backend.config import APP_HOST, APP_PORT
 
 
 def _start_server() -> None:
-    """Run the FastAPI app with uvicorn (blocking; intended for a thread)."""
+    """Run the FastAPI app with uvicorn (blocking; intended for a thread).
+
+    log_config=None makes uvicorn use the ROOT logging config we set up above
+    (dashboard.log) instead of installing its own handlers — so uvicorn's own
+    startup/access/error lines land in the SAME unified log file as everything
+    else, each tagged with its logger name (uvicorn / uvicorn.access / ...).
+    """
     logger.info("[DesktopApp] Starting backend server on http://%s:%d/", APP_HOST, APP_PORT)
-    uvicorn.run(app, host=APP_HOST, port=APP_PORT, log_level="info")
+    uvicorn.run(app, host=APP_HOST, port=APP_PORT, log_level="info", log_config=None)
 
 
 def _wait_for_server(host: str, port: int, timeout: float = 30.0) -> bool:

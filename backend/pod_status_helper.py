@@ -265,6 +265,17 @@ def cmd_server():
 
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path.startswith("/health"):
+                # REPORTER LIVENESS (fix 2026-08-26): lets the dashboard
+                # distinguish "reporter up, bootstrap running" from "reporter
+                # dead". Always 200 while this server is alive.
+                data = b'{"ok": true, "reporter": "alive"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if self.path.startswith("/ls"):
                 # DISK GROUND TRUTH (diagnosis mandate 2026-08-26): list the
                 # model directories so the dashboard can compare "what is on

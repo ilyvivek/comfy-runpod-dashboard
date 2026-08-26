@@ -1,10 +1,19 @@
-"""INDEPENDENT END-TO-END TEST v2 (user mandate 2026-08-25/26).
+"""INDEPENDENT END-TO-END TEST v3 (user mandate 2026-08-26).
 
 Launches a REAL RunPod pod, waits for ComfyUI AND the checkpoint, generates
 ONE image, verifies the file lands in outputs/, terminates the pod.
 
-v2 fixes the "looked stuck" problem: EVERY wait now prints periodic progress
-and runs under a hard asyncio timeout. Nothing can hang silently.
+v3 changes (2026-08-26):
+  - Builds a MINIMAL SD1.5 text2img workflow INLINE (the old
+    workflows/sdxl_text2img.json was deleted when workflows moved into the
+    recipe library). No external workflow file dependency.
+  - Uses a small, reliable SD1.5 checkpoint so the boot test is FAST.
+  - Reports per-stage timing (pod create -> ComfyUI ready -> image saved).
+  - Checks the pod reporter's /health endpoint to confirm the reporter is
+    alive (the 2026-08-26 failure was a DEAD reporter returning 404s).
+  - Every wait prints periodic progress and runs under a hard asyncio timeout.
+    Nothing can hang silently.
+
 Run:  .\\venv\\Scripts\\python.exe scripts\\e2e_test.py
 """
 import asyncio
@@ -23,35 +32,64 @@ from backend import config
 from backend.runpod_manager import runpod_manager
 from backend.comfy_client import ComfyClient
 
-CHECKPOINT_URL = "https://huggingface.co/SG161222/RealVisXL_V4.0/resolve/main/RealVisXL_V4.0.safetensors"
-CKPT_FILENAME = "RealVisXL_V4.0.safetensors"
+# A small, reliable SD1.5 checkpoint so the boot test is fast (~4 GB).
+CHECKPOINT_URL = "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors"
+CKPT_FILENAME = "v1-5-pruned-emaonly.safetensors"
 PROMPT = "photorealistic portrait of a woman standing in golden hour light, natural skin texture, sharp focus"
 NEGATIVE = "bad anatomy, bad hands, blurry, lowres, watermark, text"
-WORKFLOW = Path(__file__).resolve().parent.parent / "workflows" / "sdxl_text2img.json"
 
 
 def log(msg: str) -> None:
-    print(f"[E2E {time.strftime('%H:%M:%S')}] {msg}", flush=True)
+    # The pod's aria2c logs contain Unicode block characters (e.g. the progress
+    # bar '▌') that the Windows console (cp1252) cannot encode. Sanitize to
+    # ASCII so the harness never crashes on a log line (seen live 2026-08-26).
+    safe = msg.encode("ascii", "replace").decode("ascii")
+    print(f"[E2E {time.strftime('%H:%M:%S')}] {safe}", flush=True)
+
+
+def build_workflow() -> dict:
+    """A minimal, self-contained SD1.5 text2img API-format workflow.
+
+    No external file dependency — this is the graph the test submits. The
+    checkpoint name is injected at submit time via inject_parameters.
+    """
+    return {
+        "3": {
+            "class_type": "KSampler",
+            "inputs": {
+                "seed": 42, "steps": 20, "cfg": 7.0,
+                "sampler_name": "euler", "scheduler": "normal", "denoise": 1.0,
+                "model": ["4", 0], "positive": ["6", 0], "negative": ["7", 0],
+                "latent_image": ["5", 0],
+            },
+        },
+        "4": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": CKPT_FILENAME}},
+        "5": {"class_type": "EmptyLatentImage", "inputs": {"width": 512, "height": 512, "batch_size": 1}},
+        "6": {"class_type": "CLIPTextEncode", "inputs": {"text": PROMPT, "clip": ["4", 1]}},
+        "7": {"class_type": "CLIPTextEncode", "inputs": {"text": NEGATIVE, "clip": ["4", 1]}},
+        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["4", 2]}},
+        "9": {"class_type": "SaveImage", "inputs": {"filename_prefix": "e2e", "images": ["8", 0]}},
+    }
 
 
 async def _dump_pod_logs() -> None:
     """Print the pod's own view: disk listing + status JSON + all logs.
 
-    v3 (2026-08-26): the pod serves the LAST 8000 chars of each log, but v2
-    dumped only the FIRST 2000 of what was served — the newest lines (a
-    traceback, a 'Starting server' line, mid-probe hang evidence) were cut.
-    Now each log prints its HEAD tag plus its TAIL (newest lines) so a stuck /
-    crashed / slow-but-progressing boot is distinguishable.
+    v3: also probes the reporter /health endpoint to confirm the reporter is
+    alive (the 2026-08-26 failure was a DEAD reporter returning 404s).
     """
     status_url = f"https://{runpod_manager.state.pod_id}-8189.proxy.runpod.net"
     comfy_url = f"https://{runpod_manager.state.pod_id}-8188.proxy.runpod.net"
     try:
         import httpx as _hx
         async with _hx.AsyncClient(timeout=15.0) as hc:
-            # DIRECT probe of the 8188 (ComfyUI) port: is the port proxy up?
-            # Does /api/system_stats return 200, 404, 502, or TIME OUT? Across
-            # 4 runs the backend health log was silent (no 5xx lines), so we
-            # need to SEE what the 8188 proxy actually returns.
+            # Reporter liveness first.
+            try:
+                hr = await hc.get(f"{status_url}/health", timeout=8.0)
+                log(f"--- REPORTER /health: HTTP {hr.status_code} body={hr.text[:120]!r}")
+            except Exception as exc:
+                log(f"--- REPORTER /health: EXC {type(exc).__name__}: {exc}")
+            # DIRECT probe of the 8188 (ComfyUI) port.
             for hp in ("/api/system_stats", "/system_stats", "/api/object_info/checkpoints"):
                 try:
                     hr = await hc.get(f"{comfy_url}{hp}", timeout=8.0)
@@ -80,10 +118,9 @@ async def _dump_pod_logs() -> None:
 
 
 async def _live_logger(stop: asyncio.Event) -> None:
-    """REAL-TIME pod logging (user request 2026-08-26): poll the pod's status
-    reporter (port 8189) every 10 s and print live download progress + the
-    newest bootstrap/comfyui log lines, so a boot can be debugged as it
-    happens instead of only after a failure. Runs until `stop` is set.
+    """REAL-TIME pod logging: poll the pod's status reporter (port 8189) every
+    10 s and print live download progress + the newest bootstrap/comfyui log
+    lines, so a boot can be debugged as it happens. Runs until `stop` is set.
     """
     import httpx as _hx
     status_url = f"https://{runpod_manager.state.pod_id}-8189.proxy.runpod.net"
@@ -107,7 +144,6 @@ async def _live_logger(stop: asyncio.Event) -> None:
                     if stage != last_stage or pct != last_pct:
                         last_stage, last_pct = stage, pct
                         log(f"LIVE stage='{stage}' download={pct}% files={[(f.get('name'), f.get('status'), f.get('downloaded_mb')) for f in files]}")
-                # Newest bootstrap log lines (only print NEW tail content).
                 br = await hc.get(f"{status_url}/bootstraplog")
                 if br.status_code == 200:
                     tail = br.text[-1500:]
@@ -116,7 +152,6 @@ async def _live_logger(stop: asyncio.Event) -> None:
                         last_boot_tail = tail
                         if new.strip():
                             log(f"LIVE bootstrap: {new.strip()[-1200:]}")
-                # Newest comfyui log lines.
                 cr = await hc.get(f"{status_url}/comfylog")
                 if cr.status_code == 200:
                     tail = cr.text[-1500:]
@@ -125,7 +160,6 @@ async def _live_logger(stop: asyncio.Event) -> None:
                         last_comfy_tail = tail
                         if new.strip():
                             log(f"LIVE comfyui: {new.strip()[-1200:]}")
-                # Newest aria2c download log lines (the hidden one).
                 dr = await hc.get(f"{status_url}/dllog")
                 if dr.status_code == 200:
                     tail = dr.text[-1500:]
@@ -144,6 +178,7 @@ async def _live_logger(stop: asyncio.Event) -> None:
 
 async def main() -> int:
     log(f"RunPod key configured: {bool(config.RUNPOD_API_KEY)}")
+    t_start = time.time()
 
     gpus = await runpod_manager.list_gpu_types()
     viable = sorted(
@@ -170,39 +205,29 @@ async def main() -> int:
         log("FAILED: pod creation hung >90 s — terminating anything created and aborting.")
         await runpod_manager.terminate_pod()
         return 1
-    log(f"Pod created: {state.pod_id} at {state.proxy_base_url}")
-    # Pod-created success: a hard 5-minute budget for the WHOLE rest of
-    # setup + generation (billing is per-minute, so fail fast, not slow).
+    log(f"Pod created: {state.pod_id} at {state.proxy_base_url} (t={time.time() - t_start:.0f}s)")
     setup_deadline = time.time() + 300
     log("Setup+generation budget: 5 minutes from now.")
 
-    # REAL-TIME LOGGING (user request 2026-08-26): start the live logger so
-    # every stage of the boot (download %, bootstrap log, comfyui log) is
-    # printed as it happens. Stopped in the finally block.
     live_stop = asyncio.Event()
     live_task = asyncio.create_task(_live_logger(live_stop))
 
     client = None
     try:
         t0 = time.time()
-        # Pass a LARGE timeout so runpod_manager's DYNAMIC budget (60 s base +
-        # download time) is the effective cap — a 6.6 GB model gets ~324 s.
-        # A fixed 220 s here would beat the dynamic budget and abort healthy
-        # boots (seen live: ComfyUI printed "Starting server" at ~230 s).
+        # Pass a LARGE timeout so runpod_manager's DYNAMIC budget (180 s base +
+        # download time, adaptive to measured speed) is the effective cap.
         ready = await runpod_manager.wait_until_comfy_ready(timeout=900)
         if not ready:
             log("FAILED: ComfyUI not ready within the dynamic budget — dumping pod logs:")
             await _dump_pod_logs()
             return 1
-        log(f"ComfyUI READY after {time.time() - t0:.0f} s.")
+        log(f"ComfyUI READY after {time.time() - t0:.0f}s (total {time.time() - t_start:.0f}s).")
 
-        # NOTE: wait_until_comfy_ready now ALSO confirms the queued checkpoint
-        # is visible to ComfyUI and ABORTS (terminating the pod) if not — so a
-        # "ready" result here means models are genuinely usable.
         client = ComfyClient(runpod_manager.state.proxy_base_url)
 
         # ---- Generate ONE image ----
-        workflow = json.loads(WORKFLOW.read_text(encoding="utf-8"))
+        workflow = build_workflow()
         params = {"prompt": PROMPT, "negative_prompt": NEGATIVE, "seed": 42, "steps": 20, "cfg": 7.0}
         injected = ComfyClient.inject_parameters(workflow, params)
         prompt_id = await client.submit_workflow(injected)
@@ -241,10 +266,9 @@ async def main() -> int:
             ok_all = ok_all and exists
         if not ok_all:
             return 1
-        log("SUCCESS: pod launch -> ComfyUI -> checkpoint -> image ON DISK, all verified.")
+        log(f"SUCCESS: pod launch -> ComfyUI -> checkpoint -> image ON DISK, all verified. Total {time.time() - t_start:.0f}s.")
         return 0
     finally:
-        # Stop the live logger so it doesn't keep polling a dead pod.
         live_stop.set()
         if live_task and not live_task.done():
             live_task.cancel()

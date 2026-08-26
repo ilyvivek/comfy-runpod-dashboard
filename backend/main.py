@@ -1486,11 +1486,6 @@ if __name__ == "__main__":
     import uvicorn
 
     logger.info("[Server] Starting on http://%s:%d/", APP_HOST, APP_PORT)
-    uvicorn.run(app, host=APP_HOST, port=APP_PORT)
-
-
-if __name__ == "__main__":
-    import uvicorn
-
-    logger.info("[Server] Starting on http://%s:%d/", APP_HOST, APP_PORT)
-    uvicorn.run(app, host=APP_HOST, port=APP_PORT)
+    # log_config=None: use the root logging config so uvicorn's own lines land
+    # in the SAME unified dashboard.log as everything else (no hidden loggers).
+    uvicorn.run(app, host=APP_HOST, port=APP_PORT, log_config=None)

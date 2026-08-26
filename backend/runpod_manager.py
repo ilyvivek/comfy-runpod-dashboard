@@ -247,8 +247,15 @@ class RunPodManager:
             logger.error("[PodManager] Account query FAILED: %s (expected a valid API key and network access).", exc)
             return {"balance": None, "email": None, "error": str(exc)}
         me = data.get("myself") or {}
-        logger.info("[PodManager] Account link verified: %s. Note: RunPod's API does not expose the credit balance — the dashboard links to the billing page instead.", me.get("email"))
-        return {"balance": None, "email": me.get("email"), "error": None}
+        # THROTTLE (log hygiene 2026-08-26): the balance poll calls this every
+        # 30 s, which flooded the log with identical "Account link verified"
+        # lines and buried real signals. Log only on CHANGE (first time, or
+        # when the email differs).
+        email = me.get("email")
+        if email != getattr(self, "_last_account_email", None):
+            self._last_account_email = email
+            logger.info("[PodManager] Account link verified: %s. Note: RunPod's API does not expose the credit balance — the dashboard links to the billing page instead.", email)
+        return {"balance": None, "email": email, "error": None}
 
     # ------------------------------------------------------------------ Bootstrap script
 
@@ -325,7 +332,13 @@ class RunPodManager:
                 "cat > /tmp/pod_status.py <<'PODSTATUSPYEOF'",
                 helper_src.rstrip("\n"),
                 "PODSTATUSPYEOF",
-                "nohup python3 /tmp/pod_status.py server >/dev/null 2>&1 &",
+                # REPORTER DETACH (2026-08-26, seen live): the reporter came up
+                # then DIED when the bootstrap's `set -euo pipefail` + the
+                # `exec > >(tee ...)` redirect tore down the process group —
+                # /alllogs returned 404 for the whole session and the app was
+                # blind to a 9-minute hang. setsid puts the reporter in its own
+                # session so it survives the bootstrap exiting or failing.
+                "setsid nohup python3 /tmp/pod_status.py server >/dev/null 2>&1 &",
                 "(while true; do python3 /tmp/pod_status.py heartbeat >/dev/null 2>&1; sleep 5; done) &",
             ]
         else:
@@ -361,9 +374,16 @@ class RunPodManager:
             # base image does NOT ship ComfyUI — without this clone, `cd /ComfyUI`
             # fails and the pod runs forever with no web service.
             'python3 /tmp/pod_status.py stage "Downloading ComfyUI itself" 2>/dev/null || true',
+            # HARD TIMEOUTS (fix 2026-08-26, seen live): the clone/pip step
+            # HUNG for 9 minutes with no visibility and the pod was killed
+            # having produced nothing. `timeout` caps each step so a stuck
+            # install fails fast and loudly (the reporter's /alllogs then shows
+            # the exact error) instead of silently burning the whole budget.
             f"if [ ! -d {COMFYUI_DIR} ]; then "
-            f"git clone --depth 1 https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR}; fi",
-            f"pip install -q -r {COMFYUI_DIR}/requirements.txt",
+            f"timeout 300 git clone --depth 1 https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR} "
+            f"|| {{ echo '[bootstrap] FATAL: git clone of ComfyUI timed out or failed after 300s'; exit 1; }}; fi",
+            f"timeout 600 pip install -q -r {COMFYUI_DIR}/requirements.txt "
+            f"|| {{ echo '[bootstrap] FATAL: pip install of ComfyUI requirements timed out or failed after 600s'; exit 1; }}",
             f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings}}",
             "",
             "# ---- Download models at datacenter speed (aria2c, 16 connections) ----",
@@ -943,6 +963,11 @@ class RunPodManager:
         active = [f for f in files if f.get("status") == "active"]
         speed = sum(f.get("speed_mbs") or 0 for f in active)
         eta = max((f.get("eta_seconds") or 0 for f in active), default=0)
+        # Record the LIVE measured download rate so the adaptive boot budget
+        # (wait_until_comfy_ready) can size itself to the pod's real speed
+        # instead of a fixed 15 MB/s guess (fix 2026-08-26).
+        if speed > 0:
+            self._boot_measured_rate_mbs = speed
 
         if downloaded > self._boot_last_bytes + 0.5:
             self._boot_last_bytes = downloaded
@@ -1033,15 +1058,23 @@ class RunPodManager:
         # ZERO byte growth) remains the true money-safety guarantee and aborts
         # regardless of this cap.
         total_mb = await self._estimate_total_download_mb()
-        download_secs = total_mb / 15.0 if total_mb else 0.0
+        # ADAPTIVE DOWNLOAD RATE (fix 2026-08-26): a fixed 15 MB/s guess can
+        # under-size the budget on a slow community machine and kill a healthy
+        # pod right as it finishes. Use the LIVE measured speed from the
+        # port-8189 reporter when available (it reports speed_mbs during the
+        # wait), falling back to a conservative 15 MB/s. The 5-min zero-byte
+        # auto-terminate remains the true money-safety net regardless.
+        measured = getattr(self, "_boot_measured_rate_mbs", 0.0)
+        rate = measured if measured > 1.0 else 15.0
+        download_secs = total_mb / rate if total_mb else 0.0
         budget = 180.0 + download_secs
-        # Hard ceiling so a pathological size can never hold a pod forever.
+        # Hard ceiling so the budget can never hold a pod forever.
         budget = min(budget, 1500.0)
         timeout = min(timeout, budget)
         deadline = time.time() + timeout
         logger.info(
-            "[PodManager] Health-checking ComfyUI at %s (dynamic budget %.0f s = 60 s base + %.0f s for %.0f MB of model downloads)...",
-            self.state.proxy_base_url, timeout, download_secs, total_mb,
+            "[PodManager] Health-checking ComfyUI at %s (dynamic budget %.0f s = 180 s base + %.0f s for %.0f MB of model downloads at %.1f MB/s)...",
+            self.state.proxy_base_url, timeout, download_secs, total_mb, rate,
         )
         stage2_done = False
         t_start = time.time()
@@ -1260,7 +1293,14 @@ class RunPodManager:
                 logger.warning("[PodManager] Pod log fetch %s returned HTTP %d (expected 200).", path, resp.status_code)
                 return {"ok": False, "error": f"Reporter returned HTTP {resp.status_code}"}
             text = resp.text
-            logger.info("[PodManager] Fetched pod log '%s' (%d chars).", which, len(text))
+            # THROTTLE (log hygiene 2026-08-26): the pod-log card auto-refreshes
+            # every ~5 s, which flooded the log with identical "Fetched pod log"
+            # lines. Log only when the content actually CHANGED (or the first
+            # time), so real progress is visible without the noise.
+            sig = (which, len(text))
+            if sig != getattr(self, "_last_pod_log_sig", None):
+                self._last_pod_log_sig = sig
+                logger.info("[PodManager] Fetched pod log '%s' (%d chars).", which, len(text))
             return {"ok": True, "logs": text}
         except Exception as exc:
             logger.warning("[PodManager] Pod log fetch %s FAILED: %s", path, exc)
