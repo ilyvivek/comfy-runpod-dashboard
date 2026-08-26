@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-26 (seventeenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-26 (eighteenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
@@ -93,6 +93,12 @@ do not duplicate them here.
   the 15:39 test-run analysis: boot budget fix, GPU logging, pod logs endpoint
   + UI panel, propose_combos building_blocks, assistant knowledge update, exe
   rebuild. All changes committed and pushed.
+- **CUSTOM NODES REGISTRY UI IMPLEMENTED (commit `e206058`, 2026-08-26).** New
+  "Custom Nodes Registry" card in the left column (below Recipe Library) lists
+  all pack→URL mappings from `custom_node_registry.json` and provides an inline
+  form to add new entries via `POST /api/custom-nodes/registry`. The registry is
+  seeded with 10 well-known packs on first run; unknown packs from recipes are
+  surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
@@ -115,15 +121,11 @@ The exe was REBUILT with all of the following. Verify each:
    the UI so the user can fill it in.
 6. Close the app; confirm a `backups/<timestamp>/` folder appears next to the
    exe containing the data files.
+7. Open the new "Custom Nodes Registry" card (left column, below Recipe Library):
+   confirm it lists the seeded packs (rgthree-comfy, ComfyUI-Manager, etc.) and
+   the "Add" form lets you add a new pack→URL mapping that persists.
 
-### B. Custom-node registry UI (next build step, NOT yet started)
-The registry is backend-complete and the "Use" flow pre-fills known URLs, but
-there is no dedicated UI to add/repair a pack→URL mapping. Next: a small
-"Custom nodes" management panel (or inline in the Recipe Library card) that
-lists the registry and lets the user add/update entries via
-`POST /api/custom-nodes/registry`.
-
-### C. Cleanup
+### B. Cleanup
 - `dist/dashboard.log` rotation at the next confirmed-good milestone.
 
 ## 4. Verified facts to keep (do not re-diagnose)
