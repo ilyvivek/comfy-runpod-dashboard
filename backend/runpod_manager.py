@@ -1069,6 +1069,15 @@ class RunPodManager:
                     if reachable and count:
                         logger.info("[PodManager] Boot stage 4/4: ComfyUI lists %d checkpoint model(s).", count)
                         await _emit(4, f"Models ready — {count} checkpoint(s) visible to ComfyUI", "done")
+                        # BUG FIX (2026-08-26, seen live): this success branch was
+                        # MISSING its return — the loop logged "FULLY BOOTED" +
+                        # "stage 4/4" four times, then fell through, kept polling
+                        # until the dynamic budget expired, and reported a FALSE
+                        # "ComfyUI did NOT become ready within 71 seconds" even
+                        # though everything was healthy (generation still worked
+                        # because comfy_ready was already True). Return immediately
+                        # on confirmed success.
+                        return True
                     elif models_expected:
                         # ZERO-CHECKPOINT ABORT (user mandate 2026-08-26):
                         # ComfyUI is UP but cannot see the models we queued.
