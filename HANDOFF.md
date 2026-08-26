@@ -12,7 +12,39 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: `d961576` (pushed). Exe in `dist/` REBUILT from this commit.
+- Latest commit: `d738f8d` (pushed). Exe in `dist/` REBUILT from this commit.
+- **2026-08-26 BOOT-RELIABILITY SESSION (commits `50dec55`, `d738f8d`, exe
+  REBUILT, VERIFIED with real pods).** Root cause of the 9-minute silent hang
+  found in `dist/dashboard.log`: the pod-side reporter (port 8189) DIED when
+  the bootstrap's `set -euo pipefail` + `exec > >(tee ...)` tore down the
+  process group, so `/alllogs` returned 404 for the whole session and the app
+  was blind. Fixes:
+  - **Reporter detached** with `setsid` so it survives the bootstrap exiting.
+  - **Hard timeouts** on `git clone` (300s) and `pip install` (600s) so a
+    stuck ComfyUI install fails fast and loudly instead of hanging.
+  - **Adaptive boot budget** uses the LIVE measured download rate (from the
+    port-8189 reporter) instead of a fixed 15 MB/s guess; stale "60 s base"
+    log message fixed to the real 180 s base.
+  - **Unified logging**: uvicorn now writes to the SAME dashboard.log as
+    everything else (`log_config=None` + propagate), so no hidden loggers.
+    Throttled the "Account link verified" (every 30s) and "Pod log fetch"
+    spam so real signals aren't buried.
+  - **FALSE-ABORT BUG FIXED**: `_probe_models_ready()` only checked
+    `CheckpointLoaderSimple`'s ckpt_name, so recipes using NON-checkpoint
+    models (diffusion_models, text_encoders, vae — e.g. Krea-2) reported
+    "0 checkpoints" and the abort logic KILLED a perfectly healthy pod. Now
+    probes the loader node matching EACH queued model type and confirms the
+    expected filenames are visible.
+  - **e2e_test.py** rewritten: builds a minimal SD1.5 workflow inline (the old
+    workflows/sdxl_text2img.json was deleted), parameterizable via `--gpu`
+    (VRAM tier) and `--model` (checkpoint URL), plus `--krea2` to test the
+    ACTUAL recipe models. Reports per-stage timing + live progress.
+  - **VERIFIED with real pods**: SD1.5 on 12 GB (47s), SD1.5 on 24 GB (78s),
+    SD1.5 on 12 GB different model (51s), and Krea-2 recipe models on 12 GB
+    (147s, mostly the 12.8 GB + 4.8 GB downloads). All generated an image and
+    terminated the pod. The Krea-2 set is the EXACT set that failed in the
+    original 9-minute hang — now boots and generates successfully.
+  - Plan written to `plans/boot_reliability_plan.md`.
 - **2026-08-26 FIXES (exe REBUILT, pending user verification).** All six fixes
   from the 15:39 test-run analysis are implemented:
   - **Boot budget fixed** — `wait_until_comfy_ready` now uses
@@ -102,31 +134,28 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. Verify the 2026-08-26 fixes (one app run)
-The exe was REBUILT with all of the following. Verify each:
+### A. Verify the boot-reliability fixes in the APP (one app run)
+The exe was REBUILT with the boot-reliability fixes (commits `50dec55`,
+`d738f8d`). The real-pod e2e harness already VERIFIED the boot works
+(SD1.5 on 12 GB/24 GB, and the Krea-2 recipe models — all generated an image).
+Now verify the fixes in the actual app UI:
 1. Launch the exe, start a pod: boot must show "COMFYUI FULLY BOOTED" ONCE
-   with NO false "did not come online in time" error. The boot budget is now
-   `180 s base + (queued MB / 15 MB/s)` (capped 1500 s) so an 8-model pod is
-   NOT killed while ComfyUI is still installing.
+   with NO false "did not come online in time" error. The budget is now
+   `180 s base + download time` (adaptive to measured speed).
 2. Generate an image; confirm it saves; terminate the pod ($0 idle).
-3. While a pod is running, open the new "Pod Logs" card (left column): confirm
-   it shows live logs and the dropdown switches between All / Setup / ComfyUI /
-   Downloads / GPU / Models-on-disk. The GPU view must show nvidia-smi lines
-   (utilization %, temp, VRAM) every ~5 s.
-4. Ask the AI to generate an image: confirm it proposes `propose_combos` and
-   that the response now includes per-setting `building_blocks` (checkpoints,
-   LoRAs, VAEs, and distinct steps/CFG/sampler values) so the AI can tune each
-   setting independently rather than picking a whole recipe.
-5. Confirm a recipe whose custom node pack has no registry URL is flagged in
-   the UI so the user can fill it in.
-6. Close the app; confirm a `backups/<timestamp>/` folder appears next to the
-   exe containing the data files.
-7. Open the new "Custom Nodes Registry" card (left column, below Recipe Library):
-   confirm it lists the seeded packs (rgthree-comfy, ComfyUI-Manager, etc.) and
-   the "Add" form lets you add a new pack→URL mapping that persists.
+3. While a pod is running, open the "Pod Logs" card: confirm it shows live
+   logs and the dropdown switches between All / Setup / ComfyUI / Downloads /
+   GPU / Models-on-disk. The GPU view must show nvidia-smi lines every ~5 s.
+4. Confirm a recipe using NON-checkpoint models (e.g. Krea-2) boots WITHOUT
+   being wrongly killed — the false-abort bug is fixed.
+5. Confirm the log file `dist/dashboard.log` now contains uvicorn's own lines
+   too (unified logging), and that "Account link verified" / "Pod log fetch"
+   no longer spam every 30 s / 5 s.
 
 ### B. Cleanup
 - `dist/dashboard.log` rotation at the next confirmed-good milestone.
+- The `test_runs/` folder holds the 4 verified test images + README for future
+  regression comparison.
 
 ## 4. Verified facts to keep (do not re-diagnose)
 
