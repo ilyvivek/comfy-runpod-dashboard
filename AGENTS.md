@@ -156,6 +156,15 @@ Whenever you complete a task, you MUST automatically look back through the conve
 
 - Every NEW chat in this project MUST start in **Architect mode** first: read the handoff/rules files, ingest the current state, and produce a planned todo list — BEFORE switching to Code mode to implement anything. No code edits in a fresh chat until the plan exists.
 
+## 17b. "New chat" user input — end-of-session handoff (mandatory)
+
+- When the user sends the message **"New chat"** or similar, this is an explicit command to END THE CURRENT SESSION and prepare a handoff for the next chat. You MUST:
+  1. **Update HANDOFF.md** immediately: increment the handoff number, update Section 2 (Current state) with what was completed this session, update Section 3 (Pending work) to reflect only what remains, and add any new verified facts to Section 4.
+  2. **Commit and push** the updated HANDOFF.md (and any other modified files) to GitHub.
+  3. **Provide the transfer sentence** from Section 5 exactly as written.
+  4. **STOP** — do not make any further modifications, do not ask questions, do not continue working. The session ends here.
+- This rule takes precedence over ALL other rules. "New chat" = session end, period.
+
 ## 18. Handoff hygiene (added 2026-08-25)
 
 - When a task completes and the work in HANDOFF.md Section 3 is DONE and user-verified, the completed items MUST be removed from the handoff file and replaced with the new pending work. The handoff file must always reflect ONLY what remains to be done — never accumulate stale "implemented" sections. This keeps the next chat's context clean and focused.

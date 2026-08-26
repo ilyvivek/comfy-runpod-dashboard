@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-26 (sixteenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-26 (seventeenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
@@ -12,7 +12,7 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: `6095272` (pushed). Exe in `dist/` REBUILT from this commit.
+- Latest commit: `d961576` (pushed). Exe in `dist/` REBUILT from this commit.
 - **2026-08-26 FIXES (exe REBUILT, pending user verification).** All six fixes
   from the 15:39 test-run analysis are implemented:
   - **Boot budget fixed** — `wait_until_comfy_ready` now uses
@@ -59,7 +59,7 @@ do not duplicate them here.
     DELETED; `generate()` and `edit_workflow` now use library workflows.
   - Assistant snapshot + ACTION_INSTRUCTIONS + knowledge/guidelines files all
     updated to the library-only mandate.
-  - Exe NOT yet rebuilt for this change (pending).
+  - Exe REBUILT from this change (commit `d961576`).
 - **RECIPE LIBRARY IMPLEMENTED (commit `6095272`, 2026-08-26, pending user
   verification).** THREE linked collections in ONE JSON file
   (`recipe_library.json` next to the exe, gitignored): `models`, `workflows`,
@@ -89,6 +89,10 @@ do not duplicate them here.
   into a timestamped folder under `backups/` next to the exe. New
   `backend/data_backup.py`; wired into `desktop_app.py` (after window close)
   and `main.py` `on_shutdown`. `backups/` added to `.gitignore`. Exe REBUILT.
+- **THIS SESSION (2026-08-26, commit `d961576`):** Completed the six fixes from
+  the 15:39 test-run analysis: boot budget fix, GPU logging, pod logs endpoint
+  + UI panel, propose_combos building_blocks, assistant knowledge update, exe
+  rebuild. All changes committed and pushed.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
