@@ -992,6 +992,7 @@ async function refreshRecipes() {
                 </div>
                 <div class="recipe-item-actions">
                     <button class="btn btn-ghost btn-small recipe-use">Use</button>
+                    <button class="btn btn-ghost btn-small recipe-edit" title="View and edit this recipe (fill in missing links, adjust settings)">Edit</button>
                     <button class="btn btn-ghost btn-small recipe-delete" title="Remove this recipe (models stay)">Delete</button>
                 </div>`;
             item.querySelector(".recipe-use").addEventListener("click", () => {
@@ -1040,6 +1041,7 @@ async function refreshRecipes() {
                     toast(`Delete failed: ${err?.message || err}`, "error");
                 }
             });
+            item.querySelector(".recipe-edit").addEventListener("click", () => openRecipeEdit(recipe.id));
             box.appendChild(item);
         }
         console.log(`[Dashboard] Recipe library: ${recipes.length} recipe(s) shown.`);
@@ -1157,10 +1159,95 @@ async function saveRecipeDraft() {
     }
 }
 
+/* ---- Recipe detail/edit panel ---- */
+let recipeEditId = null;   // the recipe id currently being edited
+
+async function openRecipeEdit(recipeId) {
+    try {
+        const recipe = await api(`/api/recipes/${encodeURIComponent(recipeId)}`);
+        recipeEditId = recipeId;
+        $("edit-recipe-name").value = recipe.name || "";
+        $("edit-recipe-prompt").value = recipe.prompt || "";
+        $("edit-recipe-negative").value = recipe.negative_prompt || "";
+        // Settings chips (read-only summary of the stored settings).
+        const chips = Object.entries(recipe.settings || {})
+            .filter(([k, v]) => v !== null && v !== "" && !["prompt", "negative_prompt", "extra_prompts"].includes(k))
+            .map(([k, v]) => `<span class="chip">${escapeHtml(k)}: <b>${escapeHtml(String(v))}</b></span>`)
+            .join("");
+        $("edit-recipe-settings").innerHTML = chips || `<span class="chip">no sampler settings stored</span>`;
+        // Model rows: name, type, editable download link.
+        const rows = $("edit-recipe-model-rows");
+        rows.innerHTML = "";
+        for (const m of recipe.models || []) {
+            const row = document.createElement("div");
+            row.className = "recipe-model-row";
+            const hasLink = m.url ? "ok" : "warn";
+            row.innerHTML = `
+                <span class="model-name" title="${escapeHtml(m.filename)}">${escapeHtml(m.filename)}</span>
+                <span class="model-type ${hasLink}" title="${m.url ? "LINKED" : "MISSING"}">${escapeHtml(m.type)}</span>
+                <input class="input model-url" placeholder="Paste download link" value="${escapeHtml(m.url || "")}">
+                <span title="${m.url ? "LINKED" : "MISSING"}">${m.url ? "✓" : "⚠"}</span>`;
+            row.querySelector(".model-url").addEventListener("input", (e) => { m.url = e.target.value.trim(); });
+            rows.appendChild(row);
+        }
+        // Custom node packs.
+        const packs = recipe.custom_nodes || [];
+        $("edit-recipe-customnodes-section").hidden = packs.length === 0;
+        $("edit-recipe-customnodes").innerHTML = packs.map((p) => `<span class="chip">${escapeHtml(p)}</span>`).join("");
+        // Workflow info.
+        $("edit-recipe-workflow").textContent = recipe.workflow_id || "(none)";
+        $("edit-recipe-overlay").hidden = false;
+        log(`[Dashboard] Opened recipe edit for ${recipeId} (${(recipe.models || []).length} resource(s)).`);
+    } catch (err) {
+        toast(`Could not open recipe: ${err?.message || err}`, "error");
+    }
+}
+
+function closeRecipeEdit() {
+    $("edit-recipe-overlay").hidden = true;
+    recipeEditId = null;
+}
+
+async function saveRecipeEdit() {
+    if (!recipeEditId) return;
+    // Collect the edited model rows (filename/type/url) from the DOM.
+    const models = [];
+    const rows = $("edit-recipe-model-rows").querySelectorAll(".recipe-model-row");
+    rows.forEach((row) => {
+        const name = row.querySelector(".model-name").textContent.trim();
+        const type = row.querySelector(".model-type").textContent.trim();
+        const url = row.querySelector(".model-url").value.trim();
+        models.push({ filename: name, type, url });
+    });
+    const payload = {
+        name: $("edit-recipe-name").value.trim(),
+        prompt: $("edit-recipe-prompt").value,
+        negative_prompt: $("edit-recipe-negative").value,
+        models,
+    };
+    try {
+        const result = await api(`/api/recipes/${encodeURIComponent(recipeEditId)}/update`, {
+            method: "POST",
+            body: JSON.stringify(payload),
+        });
+        const missing = (result.missing_links || []).length;
+        toast(missing
+            ? `Recipe updated — ${missing} link(s) still missing.`
+            : "Recipe updated.", "success");
+        log(`[Dashboard] Recipe ${recipeEditId} updated (${missing} link(s) still missing).`);
+        closeRecipeEdit();
+        refreshRecipes();
+    } catch (err) {
+        toast(`Could not save: ${err?.message || err}`, "error");
+    }
+}
+
 function wireRecipeImport() {
     $("btn-recipe-import").addEventListener("click", openRecipeModal);
     $("recipe-close").addEventListener("click", closeRecipeModal);
     $("recipe-save").addEventListener("click", saveRecipeDraft);
+    $("edit-recipe-close").addEventListener("click", closeRecipeEdit);
+    $("edit-recipe-save").addEventListener("click", saveRecipeEdit);
     const drop = $("recipe-drop");
     const fileInput = $("recipe-file");
     drop.addEventListener("click", () => fileInput.click());
@@ -1218,24 +1305,25 @@ async function init() {
         sel.replaceChildren();
         for (const wf of workflows) {
             const opt = document.createElement("option");
-            opt.value = wf; opt.textContent = wf.replace(/\.json$/, "");
+            // The dropdown value is the library workflow id; the label shows
+            // the name plus a short context hint so the user knows what each
+            // workflow was built for.
+            opt.value = wf.id || wf.name || "";
+            const ctx = (wf.context || "").replace(/\s+/g, " ").trim();
+            opt.textContent = (wf.name || wf.id || "workflow") + (ctx ? ` — ${ctx.slice(0, 60)}` : "");
             sel.appendChild(opt);
         }
-        // Default to the SDXL workflow when available (matches the default
-        // RealVisXL checkpoint and the quality-first standard).
-        const sdxl = workflows.find((w) => w.toLowerCase().includes("sdxl"));
-        if (sdxl) $("workflow-select").value = sdxl;
-        log(`Loaded ${workflows.length} workflow(s)${sdxl ? `; default set to ${sdxl}` : ""}.`);
+        log(`Loaded ${workflows.length} library workflow(s).`);
     } catch (err) {
         log(`Could not load workflows: ${err.message}`, "err");
     }
-    // Manually switching the workflow template clears any selected recipe —
-    // the two are mutually exclusive generation sources.
+    // Manually switching the workflow clears any selected recipe — the two are
+    // mutually exclusive generation sources.
     $("workflow-select").addEventListener("change", () => {
         if (state.selectedRecipe) {
             state.selectedRecipe = null;
             $("recipe-source-hint").hidden = true;
-            log("Workflow changed manually — cleared the selected recipe; generation will use the workflow template.");
+            log("Workflow changed manually — cleared the selected recipe; generation will use the selected library workflow.");
         }
     });
 
@@ -1288,6 +1376,9 @@ async function init() {
             case "set_workflow": return `switch workflow to ${action.value}`;
             case "set_gpu": return `select GPU: ${action.value}`;
             case "add_model": return `add ${action.model_type} model from ${action.url}`;
+            case "propose_combos": return `build 3 combinations from the recipe library for "${action.prompt || ""}"`;
+            case "use_recipe": return `use recipe ${action.value}`;
+            case "save_workflow": return `save AI workflow "${action.name || ""}" to the library`;
             case "search_civitai": return `search Civitai for "${action.query}"`;
             case "clear_models": return "clear the model list";
             case "launch_pod": return "launch the pod (starts billing)";
@@ -1527,6 +1618,21 @@ async function init() {
             info.className = "diff-box";
             const sources = (action.sources || ["civitai", "huggingface"]).join(" + ");
             info.textContent = `+ Browse ${sources} for "${action.query || "best models"}" and show the top results as pickable cards`;
+            card.appendChild(info);
+        } else if (action.type === "propose_combos") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = `+ Build 3 combinations from the recipe library for "${action.prompt || "your request"}" — you pick one`;
+            card.appendChild(info);
+        } else if (action.type === "use_recipe") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = `+ Use recipe ${action.value} as the generation source (its own graph is submitted)`;
+            card.appendChild(info);
+        } else if (action.type === "save_workflow") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = `+ Save AI workflow "${action.name || ""}" to the library with a context description`;
             card.appendChild(info);
         } else if (action.type === "clear_models") {
             const info = document.createElement("div");
@@ -1917,6 +2023,110 @@ async function init() {
                 log(`Model browse for "${action.query || "best models"}" built ${combos.length} combination(s) from ${results.length} result(s).`);
                 return `Here are 3 curated combinations — click "Add this combination" on the one you want, then launch the pod.`;
             }
+            case "propose_combos": {
+                const res = await api("/api/recipes/combos", {
+                    method: "POST",
+                    body: JSON.stringify({ prompt: action.prompt || "", limit: 3 }),
+                });
+                const combos = Array.isArray(res.combos) ? res.combos : [];
+                const out = $("assistant-messages");
+                if (!combos.length) return "The recipe library is empty — import recipes first (the library is the only source of models/settings).";
+                const heading = document.createElement("div");
+                heading.className = "action-title";
+                heading.textContent = `3 combinations from your recipe library for "${action.prompt || "your request"}" — pick one`;
+                out.appendChild(heading);
+                const comboCards = [];
+                combos.forEach((combo, idx) => {
+                    const card = document.createElement("div");
+                    card.className = "civitai-result combo-card";
+                    const title = document.createElement("div");
+                    title.className = "civ-name";
+                    title.textContent = `Combination ${idx + 1}: ${combo.name || combo.checkpoint || "recipe"}`;
+                    card.appendChild(title);
+                    const meta = document.createElement("div");
+                    meta.className = "civ-meta";
+                    const loras = (combo.loras || []).map((l) => l.filename).join(", ");
+                    let txt = `checkpoint ${combo.checkpoint || "?"}`;
+                    if (loras) txt += ` + LoRA ${loras}`;
+                    const s = combo.settings || {};
+                    if (s.steps || s.cfg) txt += ` · steps ${s.steps ?? "?"} · CFG ${s.cfg ?? "?"}`;
+                    if (s.sampler) txt += ` · ${s.sampler}/${s.scheduler || "?"}`;
+                    meta.textContent = txt;
+                    card.appendChild(meta);
+                    const missing = (combo.missing_links || []).length;
+                    if (missing) {
+                        const warn = document.createElement("div");
+                        warn.className = "civ-meta";
+                        warn.style.color = "rgba(248, 113, 113, 0.9)";
+                        warn.textContent = `⚠ ${missing} download link(s) missing — complete them in the Recipe Library before launching`;
+                        card.appendChild(warn);
+                    }
+                    const selectCombination = () => {
+                        // Queue each model from the library combo.
+                        for (const m of combo.models || []) {
+                            if (!m.url) continue;
+                            const type = m.type === "models" ? "checkpoints" : (m.type || "checkpoints");
+                            addModelRow(type, m.url, m.filename);
+                        }
+                        if (s.steps) $("steps-input").value = s.steps;
+                        if (s.cfg) $("cfg-input").value = s.cfg;
+                        for (const c of comboCards) if (c !== card) c.remove();
+                        const h = out.querySelector(".action-title");
+                        if (h) h.remove();
+                        const summary = document.createElement("div");
+                        summary.className = "civitai-result combo-card";
+                        const sTitle = document.createElement("div");
+                        sTitle.className = "civ-name";
+                        sTitle.textContent = `✓ Using: ${combo.name || combo.checkpoint || "recipe"}`;
+                        summary.appendChild(sTitle);
+                        card.replaceWith(summary);
+                        log(`Combination ${idx + 1} selected from library: ${combo.name || combo.checkpoint}`, "ok");
+                        toast(`Combination ${idx + 1} added. You can launch the pod now.`, "success");
+                    };
+                    const addBtn = document.createElement("button");
+                    addBtn.className = "btn btn-primary btn-small";
+                    addBtn.textContent = "Add this combination";
+                    addBtn.addEventListener("click", () => selectCombination(false));
+                    card.appendChild(addBtn);
+                    comboCards.push(card);
+                    out.appendChild(card);
+                });
+                out.scrollTop = out.scrollHeight;
+                log(`propose_combos built ${combos.length} library-sourced combination(s).`);
+                return `Here are 3 combinations from your recipe library — click "Add this combination" on the one you want, then launch the pod.`;
+            }
+            case "use_recipe": {
+                // Mirror the "Use" button: load the recipe and fill the form.
+                const recipe = await api(`/api/recipes/${encodeURIComponent(action.value)}`);
+                $("prompt-input").value = recipe.prompt || "";
+                $("negative-input").value = recipe.negative_prompt || "";
+                if (recipe.settings?.steps) $("steps-input").value = recipe.settings.steps;
+                if (recipe.settings?.cfg) $("cfg-input").value = recipe.settings.cfg;
+                const models = (state.recipeLibrary?.models || {});
+                for (const m of recipe.models || []) {
+                    const libModel = models[m.filename] || {};
+                    const type = m.type === "models" ? "checkpoints" : (m.type || "checkpoints");
+                    addModelRow(type, libModel.url || "", m.filename);
+                }
+                state.selectedRecipe = recipe.id;
+                const hint = $("recipe-source-hint");
+                hint.hidden = false;
+                hint.textContent = `Using recipe "${recipe.name}" — its own graph will be submitted.`;
+                return `Recipe "${recipe.name}" selected — its own graph will be submitted.`;
+            }
+            case "save_workflow": {
+                const res = await api("/api/workflows/save", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        name: action.name || "",
+                        graph: action.graph || {},
+                        context: action.context || "",
+                        custom_nodes: action.custom_nodes || [],
+                    }),
+                });
+                if (!res.ok) throw new Error(res.error || "Could not save workflow");
+                return `Workflow saved to the library (${res.workflow_id}).`;
+            }
             case "launch_pod": await startPod(); return "Pod launch started.";
             case "terminate_pod": await terminatePod(); return "Pod terminated.";
             case "generate": await generate(); return "Generation started.";
@@ -2176,23 +2386,23 @@ async function init() {
            generating more images with new prompts without re-checking launch
            requirements. */
         function directPrereqs(action) {
-            if (action.type === "browse_models") {
-                // GATE (user mandate 2026-08-25): browsing needs the user's
-                // actual request so the search query can be analyzed against
-                // their past feedback. A vague "generate an image" is not a
-                // browse request — there is nothing to base the search on.
+            if (action.type === "browse_models" || action.type === "propose_combos") {
+                // GATE (user mandate 2026-08-25): building combinations needs
+                // the user's actual request so the library can be ranked against
+                // it. A bare "generate an image" is not enough — there is
+                // nothing to base the combination ranking on.
                 const req = (state.lastUserRequest || "").trim();
-                return req ? [] : ["No user request to browse from — ask what they want first (or use it to guide the search)."];
+                return req ? [] : ["No user request to build combinations from — ask what they want first."];
             }
             if (action.type === "launch_pod") {
                 // GATE (user mandate 2026-08-25): the GPU must be chosen from
-                // which MODELS are selected (cheapest that can run them). So
+                // which MODELS are selected (the smallest that can run them). So
                 // the launch needs BOTH a GPU selected AND at least one model
                 // to size the GPU requirement against.
                 const issues = [];
                 const gpuSel = $("gpu-select");
                 if (!gpuSel.value) issues.push("No GPU is selected — the launch needs a GPU (set_gpu step or dropdown).");
-                if (collectModels().length === 0) issues.push("No model is queued — the GPU is chosen for the models, so pick a model first (browse_models → add_model).");
+                if (collectModels().length === 0) issues.push("No model is queued — the GPU is chosen for the models, so pick a model first (propose_combos → add_model).");
                 return issues;
             }
             if (action.type === "generate") {
@@ -2272,9 +2482,9 @@ async function init() {
                     // queuing models, WAIT for the model probe to confirm
                     // checkpoints exist. This fixes the "generated before
                     // models installed" bug (observed 2026-08-25).
-                    if (action.type === "browse_models") {
-                        // CRITICAL: after browsing, PAUSE and wait for the user
-                        // to pick a combination (which queues a NEW model).
+                    if (action.type === "browse_models" || action.type === "propose_combos") {
+                        // CRITICAL: after building combinations, PAUSE and wait
+                        // for the user to pick one (which queues a NEW model).
                         // Without this, the next step (launch_pod) fires
                         // immediately and wastes money (seen live 2026-08-25).
                         markStatus("ok", "⏳ Waiting for you to pick a combination above...");

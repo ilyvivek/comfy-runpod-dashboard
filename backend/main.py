@@ -58,7 +58,9 @@ def resource_dir(name: str) -> Path:
 
 
 FRONTEND_DIR = resource_dir("frontend")
-WORKFLOWS_DIR = resource_dir("workflows")
+# NOTE: WORKFLOWS_DIR removed 2026-08-26 — the ONLY generation sources are now
+# library workflows (AI-created or recipe-extracted). The old workflows/*.json
+# template files are no longer used.
 
 app = FastAPI(title="Comfy RunPod Dashboard")
 
@@ -265,10 +267,33 @@ async def pod_terminate() -> dict[str, Any]:
 # ------------------------------------------------------------------ Workflows & generation
 
 @app.get("/api/workflows")
-async def list_workflows() -> list[str]:
-    files = sorted(p.name for p in WORKFLOWS_DIR.glob("*.json"))
-    logger.info("[Server] Dashboard requested workflow list: %d found (%s).", len(files), ", ".join(files) or "none")
-    return files
+async def list_workflows() -> list[dict[str, Any]]:
+    """List the library workflows for the Generation dropdown.
+
+    User mandate 2026-08-26: the ONLY allowed workflows are AI-created
+    (source="ai") or extracted from imported images/videos (shared by recipes).
+    The old workflows/*.json template files are no longer used. Each entry
+    carries its id, name, and context description so the dropdown can show what
+    each workflow was built for.
+    """
+    from backend.recipe_library import load_library
+
+    lib = load_library()
+    workflows = sorted(
+        lib.get("workflows", {}).values(),
+        key=lambda w: (w.get("name") or w.get("id") or "").lower(),
+    )
+    out = [
+        {
+            "id": w.get("id"),
+            "name": w.get("name") or w.get("id"),
+            "context": w.get("context", ""),
+            "source": w.get("source", ""),
+        }
+        for w in workflows
+    ]
+    logger.info("[Server] Dashboard requested workflow list: %d library workflow(s) found.", len(out))
+    return out
 
 
 class WorkflowEditRequest(BaseModel):
@@ -279,37 +304,19 @@ class WorkflowEditRequest(BaseModel):
 
 @app.post("/api/workflows/edit")
 async def edit_workflow(req: WorkflowEditRequest) -> dict[str, Any]:
-    """Apply user-approved edits to a workflow JSON file (AI workflow adjustment).
+    """Apply user-approved edits to a LIBRARY workflow (AI workflow adjustment).
 
     Each edit is {"node_id": "4", "field": "steps", "value": 30} — the value
-    is written into workflow[node_id].inputs[field]. This lets the AI adjust
-    sampler, resolution, steps, CFG, etc. based on user feedback.
+    is written into graph[node_id].inputs[field]. This lets the AI adjust
+    sampler, resolution, steps, CFG, etc. based on user feedback, and the change
+    persists in the library so the workflow is reused with the new settings.
     """
-    path = WORKFLOWS_DIR / req.workflow
-    if not path.exists():
-        raise HTTPException(status_code=404, detail=f"Workflow '{req.workflow}' not found.")
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as exc:
-        raise HTTPException(status_code=500, detail=f"Could not read workflow: {exc}")
+    from backend.recipe_library import edit_workflow as edit_lib_workflow
 
-    applied = 0
-    for edit in req.edits:
-        node_id = str(edit.get("node_id", ""))
-        field = edit.get("field", "")
-        value = edit.get("value")
-        node = data.get(node_id)
-        if not node or not field:
-            continue
-        node.setdefault("inputs", {})[field] = value
-        applied += 1
-
-    if applied:
-        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        logger.info("[Server] Workflow '%s' edited: %d field(s) updated.", req.workflow, applied)
-    else:
-        logger.warning("[Server] Workflow edit for '%s' matched 0 nodes — nothing changed.", req.workflow)
-    return {"ok": True, "applied": applied, "workflow": req.workflow}
+    result = edit_lib_workflow(req.workflow, req.edits or [])
+    if not result.get("ok"):
+        raise HTTPException(status_code=404, detail=result.get("error") or "Workflow not found.")
+    return result
 
 
 @app.post("/api/generate")
@@ -335,10 +342,12 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         logger.info("[Server] ComfyUI became ready — proceeding with generation.")
 
     # SOURCE OF THE GRAPH: a recipe's OWN stored graph (recipe-driven
-    # generation, 2026-08-26) OR a workflow template file. When a recipe is
-    # selected, its pruned API-format graph is submitted verbatim — the recipe
-    # already contains its LoraLoader nodes, so the LoRA chain insertion below
-    # is skipped for it.
+    # generation, 2026-08-26) OR a library workflow (AI-created or extracted
+    # from an imported image/video). User mandate 2026-08-26: the ONLY allowed
+    # generation sources are library workflows — the old workflows/*.json
+    # template files are no longer used. When a recipe is selected, its pruned
+    # API-format graph is submitted verbatim — the recipe already contains its
+    # LoraLoader nodes, so the LoRA chain insertion below is skipped for it.
     is_recipe = bool(req.recipe_id)
     if is_recipe:
         from backend.recipe_library import get_recipe_full
@@ -350,11 +359,14 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         logger.info("[Server] Generation from RECIPE %s '%s' (%d node(s)) — using the recipe's own stored graph, not a template.",
                     req.recipe_id, recipe.get("name") or req.recipe_id, len(workflow))
     else:
-        workflow_path = WORKFLOWS_DIR / req.workflow
-        if not workflow_path.exists():
-            logger.error("[Server] Workflow file not found: %s (searched in %s).", req.workflow, WORKFLOWS_DIR)
-            raise HTTPException(status_code=404, detail=f"Workflow '{req.workflow}' not found.")
-        workflow = json.loads(workflow_path.read_text(encoding="utf-8"))
+        from backend.recipe_library import get_workflow_full
+        lib_workflow = get_workflow_full(req.workflow)
+        if not lib_workflow or not lib_workflow.get("graph"):
+            logger.error("[Server] Library workflow not found or has no graph: %s (expected a saved library workflow id).", req.workflow)
+            raise HTTPException(status_code=404, detail=f"Workflow '{req.workflow}' not found in the library.")
+        workflow = lib_workflow["graph"]
+        logger.info("[Server] Generation from LIBRARY WORKFLOW %s '%s' (%d node(s)).",
+                    req.workflow, lib_workflow.get("name") or req.workflow, len(workflow))
 
     _active_client = ComfyClient(runpod_manager.state.proxy_base_url)
     runpod_manager.touch_activity()
@@ -1227,6 +1239,23 @@ class RecipeConfirmRequest(BaseModel):
     draft: dict[str, Any] = Field(description="The draft returned by /api/recipes/import, with links filled in")
 
 
+class RecipeUpdateRequest(BaseModel):
+    """Edits to an EXISTING recipe (rename, prompt/settings, and/or model links).
+
+    The user opens a recipe's detail panel to fill in missing download links and
+    adjust settings; this is the ONLY write path to a saved recipe (the AI has
+    no write access to the library — user mandate).
+    """
+    name: str | None = None
+    prompt: str | None = None
+    negative_prompt: str | None = None
+    settings: dict[str, Any] | None = None
+    models: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="Model refs with optional url/type/strength — merged into the shared models collection",
+    )
+
+
 @app.post("/api/recipes/import")
 async def recipes_import(req: RecipeImportRequest) -> dict[str, Any]:
     """Parse a civitai-red PNG into an UNSAVED recipe draft.
@@ -1336,6 +1365,114 @@ async def recipes_delete(recipe_id: str) -> dict[str, Any]:
     if not result.get("ok"):
         raise HTTPException(status_code=404, detail=result.get("error") or "Recipe not found.")
     return result
+
+
+@app.get("/api/recipes/{recipe_id}")
+async def recipes_detail(recipe_id: str) -> dict[str, Any]:
+    """Full detail of ONE recipe for the edit panel.
+
+    Includes the workflow graph (so the user can see what the recipe runs) and
+    the resolved custom-node git URLs, mirroring the augmentation done by
+    GET /api/recipes. This is the read side of the recipe edit flow.
+    """
+    from backend.custom_node_registry import resolve_custom_nodes
+    from backend.recipe_library import get_recipe_full
+
+    recipe = get_recipe_full(recipe_id)
+    if not recipe:
+        raise HTTPException(status_code=404, detail=f"Recipe '{recipe_id}' not found.")
+    resolved = resolve_custom_nodes(recipe.get("custom_nodes") or [])
+    recipe["custom_node_urls"] = resolved["urls"]
+    recipe["custom_node_missing"] = resolved["missing"]
+    return recipe
+
+
+@app.post("/api/recipes/{recipe_id}/update")
+async def recipes_update(recipe_id: str, req: RecipeUpdateRequest) -> dict[str, Any]:
+    """Edit a saved recipe: rename, change prompt/settings, and/or fill in
+    missing download links.
+
+    This is the user's ONLY write path to a saved recipe (the AI has no write
+    access to the library — user mandate). Models are merged into the shared
+    models collection so a link fix repairs every recipe that uses that model.
+    """
+    from backend.recipe_library import update_recipe
+
+    result = update_recipe(
+        recipe_id,
+        name=req.name,
+        prompt=req.prompt,
+        negative_prompt=req.negative_prompt,
+        settings=req.settings,
+        models=req.models,
+    )
+    if not result.get("ok"):
+        raise HTTPException(status_code=404, detail=result.get("error") or "Recipe not found.")
+    return result
+
+
+class RecipeCombosRequest(BaseModel):
+    """A prompt/requirements string used to rank library recipes for combos."""
+    prompt: str = Field(default="", description="The user's request, used to rank which recipes' context best matches")
+    limit: int = Field(default=3, description="How many combinations to build (default 3)")
+
+
+@app.post("/api/recipes/combos")
+async def recipes_combos(req: RecipeCombosRequest) -> dict[str, Any]:
+    """Build up to 3 generation combinations sourced ONLY from the recipe
+    library (user mandate 2026-08-26: the library is the ONLY source of
+    models/LoRAs/settings for the AI — never external browsing).
+
+    The AI calls this (via the propose_combos action) to get the library's
+    building blocks ranked against the user's prompt, then composes a fresh
+    workflow from them. Returns the combos plus the compact model/workflow
+    catalog the AI needs to reason over.
+    """
+    from backend.recipe_library import propose_combos
+
+    result = propose_combos(prompt=req.prompt, limit=req.limit)
+    logger.info("[Server] Recipe combos requested (prompt=%.60s, limit=%d) -> %d combo(s).",
+                req.prompt, req.limit, len(result.get("combos", [])))
+    return result
+
+
+class SaveWorkflowRequest(BaseModel):
+    """An AI-composed workflow to persist in the library for reuse."""
+    name: str = Field(default="", description="A short human-readable name for the workflow")
+    graph: dict[str, Any] = Field(description="The API-format workflow graph")
+    context: str = Field(default="", description="Plain-English description of the prompt/use-case this workflow was built for")
+    custom_nodes: list[str] = Field(default=[], description="Custom node packs the graph requires")
+
+
+@app.post("/api/workflows/save")
+async def save_workflow(req: SaveWorkflowRequest) -> dict[str, Any]:
+    """Save an AI-composed workflow into the library's workflows collection.
+
+    User mandate 2026-08-26: whenever the AI composes a fresh workflow, it saves
+    it here WITH a context description so it can be studied and reused later.
+    Deduped by graph content hash — re-composing the same graph updates the
+    existing entry's context instead of duplicating it.
+    """
+    from backend.recipe_library import save_ai_workflow
+
+    if not req.graph:
+        raise HTTPException(status_code=422, detail="The workflow graph is empty — nothing to save.")
+    workflow_id = save_ai_workflow(
+        name=req.name,
+        graph=req.graph,
+        context=req.context,
+        custom_nodes=req.custom_nodes,
+    )
+    logger.info("[Server] AI workflow saved: %s (name=%.60s, context=%.80s).",
+                workflow_id, req.name or workflow_id, req.context)
+    return {"ok": True, "workflow_id": workflow_id}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    logger.info("[Server] Starting on http://%s:%d/", APP_HOST, APP_PORT)
+    uvicorn.run(app, host=APP_HOST, port=APP_PORT)
 
 
 if __name__ == "__main__":

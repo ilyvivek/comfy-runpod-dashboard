@@ -218,6 +218,44 @@
                 </div>
             </div>
         </div>
+    
+        <!-- Recipe detail/edit modal: view and edit a saved recipe — fill in
+             missing download links, adjust the prompt, and see its settings. -->
+        <div class="feedback-overlay" id="edit-recipe-overlay" hidden>
+            <div class="feedback-modal glass recipe-modal">
+                <div class="feedback-header">
+                    <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Edit Recipe</h2>
+                    <button class="btn btn-ghost btn-small" id="edit-recipe-close" title="Close">✕</button>
+                </div>
+                <div class="recipe-body">
+                    <label class="field-label" for="edit-recipe-name">Recipe name</label>
+                    <input id="edit-recipe-name" class="input" placeholder="Name this recipe">
+                    <div class="recipe-section">
+                        <div class="field-label">Resources <span class="hint-inline">(paste a download link for anything marked missing)</span></div>
+                        <div id="edit-recipe-model-rows"></div>
+                    </div>
+                    <div class="recipe-section">
+                        <div class="field-label">Settings stored in this recipe</div>
+                        <div id="edit-recipe-settings" class="recipe-settings"></div>
+                        <label class="field-label" for="edit-recipe-prompt">Prompt</label>
+                        <textarea id="edit-recipe-prompt" class="input" rows="3"></textarea>
+                        <label class="field-label" for="edit-recipe-negative">Negative prompt</label>
+                        <textarea id="edit-recipe-negative" class="input" rows="2"></textarea>
+                    </div>
+                    <div class="recipe-section" id="edit-recipe-customnodes-section" hidden>
+                        <div class="field-label">Custom node packs this recipe needs</div>
+                        <div id="edit-recipe-customnodes" class="recipe-customnodes"></div>
+                    </div>
+                    <div class="recipe-section">
+                        <div class="field-label">Workflow</div>
+                        <p class="hint" id="edit-recipe-workflow"></p>
+                    </div>
+                    <div class="feedback-actions">
+                        <button class="btn btn-primary" id="edit-recipe-save">Save changes</button>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
     <div class="toast" id="toast"></div>

@@ -32,7 +32,6 @@ echo [INFO] Building standalone executable with PyInstaller ...
     --name ComfyRunPodDashboard ^
     %ICON_ARG% ^
     --add-data "%CD%\frontend;frontend" ^
-    --add-data "%CD%\workflows;workflows" ^
     --add-data "%CD%\backend\assistant_knowledge.md;backend" ^
     --add-data "%CD%\backend\assistant_guidelines.md;backend" ^
     --add-data "%CD%\backend\custom_node_registry.json;backend" ^

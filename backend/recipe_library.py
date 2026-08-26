@@ -613,6 +613,85 @@ def delete_recipe(recipe_id: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+# ------------------------------------------------------- library-sourced combos
+
+def propose_combos(prompt: str = "", limit: int = 3) -> dict[str, Any]:
+    """Build up to `limit` distinct generation combinations sourced ONLY from
+    the recipe library (user mandate 2026-08-26: the library is the ONLY source
+    of models/LoRAs/settings for the AI — never external browsing).
+
+    Each combo is a self-contained recipe: a checkpoint + LoRAs + sampler +
+    steps + CFG + resolution, chosen by matching the user's prompt against the
+    CONTEXT each element was used in (the recipe's prompt style, models, and
+    settings). The AI may pull elements from different recipes; this helper
+    surfaces the library's building blocks so the AI can reason over them.
+
+    Returns {"ok": True, "combos": [...], "models": [...], "workflows": [...]}
+    where each combo is {"name", "checkpoint", "loras", "settings", "prompt",
+    "models"} and the models/workflows lists are the compact catalog the AI
+    needs to compose a fresh workflow.
+    """
+    data = load_library()
+    recipes = list(data.get("recipes", {}).values())
+    models = list(data.get("models", {}).values())
+    workflows = list(data.get("workflows", {}).values())
+
+    # Rank recipes by how well their stored prompt matches the user's request
+    # (simple token-overlap scoring — the AI does the real semantic matching;
+    # this just orders the candidates it sees).
+    def _score(recipe: dict[str, Any]) -> float:
+        rp = (recipe.get("prompt") or "").lower()
+        if not rp:
+            return 0.0
+        words = {w for w in prompt.lower().split() if len(w) > 2}
+        if not words:
+            return 0.0
+        return sum(1 for w in words if w in rp) / len(words)
+
+    ranked = sorted(recipes, key=_score, reverse=True)
+
+    combos: list[dict[str, Any]] = []
+    for recipe in ranked[:limit]:
+        # Resolve each model ref to its stored download URL (the refs carry
+        # filename/type but not the URL — it lives in the shared models map).
+        resolved_models = []
+        for ref in recipe.get("models") or []:
+            filename = ref.get("filename")
+            lib_model = next((m for m in models if m.get("filename") == filename), {})
+            resolved_models.append({
+                "filename": filename,
+                "type": ref.get("type") or lib_model.get("type") or "models",
+                "url": lib_model.get("url") or "",
+                "strength": ref.get("strength"),
+            })
+        combos.append({
+            "name": recipe.get("name") or recipe.get("id"),
+            "recipe_id": recipe.get("id"),
+            "checkpoint": next((m["filename"] for m in resolved_models if m["type"] == "checkpoints"), ""),
+            "loras": [m for m in resolved_models if m["type"] == "loras"],
+            "settings": recipe.get("settings") or {},
+            "prompt": (recipe.get("prompt") or "")[:300],
+            "negative_prompt": (recipe.get("negative_prompt") or "")[:150],
+            "models": resolved_models,
+            "missing_links": recipe.get("missing_links") or [],
+        })
+
+    logger.info("[RecipeLib] Built %d library-sourced combo(s) from %d recipe(s), %d model(s), %d workflow(s).",
+                len(combos), len(recipes), len(models), len(workflows))
+    return {
+        "ok": True,
+        "combos": combos,
+        "models": [
+            {"filename": m.get("filename"), "type": m.get("type"), "has_link": bool(m.get("url"))}
+            for m in models
+        ],
+        "workflows": [
+            {"id": w.get("id"), "name": w.get("name"), "context": w.get("context", "")}
+            for w in workflows
+        ],
+    }
+
+
 # ------------------------------------------------------- assistant (READ-ONLY)
 
 def catalog_for_assistant() -> dict[str, Any]:
@@ -643,6 +722,8 @@ def catalog_for_assistant() -> dict[str, Any]:
             "id": workflow.get("id"),
             "name": workflow.get("name"),
             "custom_nodes": workflow.get("custom_nodes", []),
+            "context": (workflow.get("context") or "")[:300],
+            "source": workflow.get("source", ""),
         })
     models = [
         {"filename": m.get("filename"), "type": m.get("type"), "has_link": bool(m.get("url"))}
@@ -659,3 +740,267 @@ def get_recipe_full(recipe_id: str) -> dict[str, Any] | None:
         return None
     workflow = data.get("workflows", {}).get(recipe.get("workflow_id", ""), {})
     return {**recipe, "workflow_graph": workflow.get("graph", {})}
+
+
+def get_workflow_full(workflow_id: str) -> dict[str, Any] | None:
+    """Full library workflow detail INCLUDING its graph (backend use only).
+
+    Library workflows are the ONLY allowed generation sources now (user mandate
+    2026-08-26): either AI-composed workflows (source="ai") or workflows
+    extracted from imported images/videos (shared by recipes). The old
+    workflows/*.json template files are no longer used.
+    """
+    data = load_library()
+    workflow = data.get("workflows", {}).get(workflow_id)
+    if not workflow:
+        return None
+    return {**workflow, "graph": workflow.get("graph", {})}
+
+
+def edit_workflow(workflow_id: str, edits: list[dict[str, Any]]) -> dict[str, Any]:
+    """Apply user-approved edits to a LIBRARY workflow's graph.
+
+    Each edit is {"node_id": "4", "field": "steps", "value": 30} — the value is
+    written into graph[node_id].inputs[field]. This lets the AI adjust sampler,
+    resolution, steps, CFG, etc. based on user feedback, and the change persists
+    in the library so the workflow is reused with the new settings.
+    """
+    data = load_library()
+    workflow = data.get("workflows", {}).get(workflow_id)
+    if not workflow:
+        return {"ok": False, "error": f"Workflow '{workflow_id}' not found in the library."}
+    graph = workflow.get("graph") or {}
+    applied = 0
+    for edit in edits or []:
+        node_id = str(edit.get("node_id", ""))
+        field = edit.get("field", "")
+        value = edit.get("value")
+        node = graph.get(node_id)
+        if not node or not field:
+            continue
+        node.setdefault("inputs", {})[field] = value
+        applied += 1
+    if applied:
+        workflow["graph"] = graph
+        workflow["updated_ts"] = time.time()
+        save_library(data)
+        logger.info("[RecipeLib] Edited library workflow %s '%s': %d field(s) updated.",
+                    workflow_id, workflow.get("name") or workflow_id, applied)
+    else:
+        logger.warning("[RecipeLib] Workflow edit for '%s' matched 0 nodes — nothing changed.", workflow_id)
+    return {"ok": True, "applied": applied, "workflow": workflow_id}
+
+
+# ------------------------------------------------------- AI workflow composer
+
+def build_workflow(
+    *,
+    checkpoint: str,
+    loras: list[dict[str, Any]] | None = None,
+    prompt: str = "",
+    negative_prompt: str = "",
+    steps: int = 28,
+    cfg: float = 7.0,
+    sampler: str = "dpmpp_2m",
+    scheduler: str = "karras",
+    width: int = 1024,
+    height: int = 1024,
+    seed: int = 0,
+    denoise: float = 1.0,
+) -> dict[str, Any]:
+    """Build a FRESH text2img API-format graph from chosen elements.
+
+    The AI composes a new workflow from scratch for each prompt (user mandate
+    2026-08-26), pulling the base model, LoRAs, sampler, steps, CFG and
+    resolution from the recipe library. This builder produces a complete,
+    self-contained graph — INCLUDING its own LoraLoader chain — so the
+    generate endpoint treats it like a recipe graph (LoRA chain insertion is
+    skipped for it, exactly as for recipe graphs).
+
+    Node ids mirror the shipped template (3=KSampler, 4=checkpoint, 5=latent,
+    6/7=text encode, 8=VAEDecode, 9=SaveImage); LoRA nodes use high ids (9001+)
+    that can never collide.
+    """
+    graph: dict[str, Any] = {}
+
+    # Checkpoint loader (the "brain").
+    graph["4"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": checkpoint}}
+    model_ref: list[Any] = ["4", 0]
+    clip_ref: list[Any] = ["4", 1]
+    vae_ref: list[Any] = ["4", 2]
+
+    # LoRA chain (each LoRA wraps the previous model/clip).
+    next_id = 9001
+    for lora in loras or []:
+        filename = str(lora.get("filename", "")).strip()
+        if not filename:
+            continue
+        strength = lora.get("strength")
+        try:
+            strength = float(strength) if strength is not None else 0.8
+        except (TypeError, ValueError):
+            strength = 0.8
+        strength = max(0.0, min(strength, 1.5))
+        nid = str(next_id)
+        next_id += 1
+        graph[nid] = {
+            "class_type": "LoraLoader",
+            "inputs": {
+                "lora_name": filename,
+                "strength_model": strength,
+                "strength_clip": strength,
+                "model": model_ref,
+                "clip": clip_ref,
+            },
+        }
+        model_ref = [nid, 0]
+        clip_ref = [nid, 1]
+
+    # Empty latent (resolution).
+    graph["5"] = {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+
+    # Positive / negative text encode.
+    graph["6"] = {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": clip_ref}}
+    graph["7"] = {"class_type": "CLIPTextEncode", "inputs": {"text": negative_prompt, "clip": clip_ref}}
+
+    # Sampler.
+    graph["3"] = {
+        "class_type": "KSampler",
+        "inputs": {
+            "seed": seed,
+            "steps": steps,
+            "cfg": cfg,
+            "sampler_name": sampler,
+            "scheduler": scheduler,
+            "denoise": denoise,
+            "model": model_ref,
+            "positive": ["6", 0],
+            "negative": ["7", 0],
+            "latent_image": ["5", 0],
+        },
+    }
+
+    # VAE decode + save.
+    graph["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": vae_ref}}
+    graph["9"] = {"class_type": "SaveImage", "inputs": {"filename_prefix": "ComfyRunPod", "images": ["8", 0]}}
+
+    logger.info("[RecipeLib] Built a fresh AI workflow: checkpoint=%s, %d LoRA(s), %dx%d, steps=%s, cfg=%s, sampler=%s/%s.",
+                checkpoint, len(loras or []), width, height, steps, cfg, sampler, scheduler)
+    return graph
+
+
+def save_ai_workflow(
+    *,
+    name: str,
+    graph: dict[str, Any],
+    context: str,
+    custom_nodes: list[str] | None = None,
+) -> str:
+    """Save an AI-composed workflow into the library's workflows collection.
+
+    The `context` is a plain-English description of the prompt/use-case the
+    workflow was built for, so the AI can study it later to guide future
+    compositions (user mandate 2026-08-26). Deduped by graph content hash —
+    re-composing the same graph updates the existing entry's context instead
+    of duplicating it.
+    """
+    data = load_library()
+    now = time.time()
+    workflow_hash = hashlib.sha256(json.dumps(graph, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+    workflow_id = f"wf_{workflow_hash}"
+    existing = data["workflows"].get(workflow_id)
+    if existing:
+        if context and existing.get("context") != context:
+            existing["context"] = context
+            existing["updated_ts"] = now
+            logger.info("[RecipeLib] Updated context for AI workflow %s.", workflow_id)
+        save_library(data)
+        return workflow_id
+    data["workflows"][workflow_id] = {
+        "id": workflow_id,
+        "name": name or workflow_id,
+        "graph": graph,
+        "custom_nodes": custom_nodes or [],
+        "context": context,
+        "source": "ai",
+        "added_ts": now,
+    }
+    save_library(data)
+    logger.info("[RecipeLib] Saved AI-composed workflow %s '%s' (%d node(s), context: %.80s).",
+                workflow_id, name or workflow_id, len(graph), context)
+    return workflow_id
+
+
+# ------------------------------------------------------- recipe editing
+
+def update_recipe(
+    recipe_id: str,
+    *,
+    name: str | None = None,
+    prompt: str | None = None,
+    negative_prompt: str | None = None,
+    settings: dict[str, Any] | None = None,
+    models: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Edit a saved recipe: rename, change prompt/settings, and/or fill in
+    missing download links.
+
+    Models are merged into the shared models collection (one entry per
+    filename) so a link fix repairs every recipe that uses that model. Returns
+    the updated missing_links list so the UI can re-flag anything still empty.
+    """
+    data = load_library()
+    recipe = data.get("recipes", {}).get(recipe_id)
+    if not recipe:
+        return {"ok": False, "error": f"Recipe '{recipe_id}' not found."}
+    now = time.time()
+
+    if name is not None:
+        recipe["name"] = str(name).strip() or recipe.get("name")
+    if prompt is not None:
+        recipe["prompt"] = prompt
+    if negative_prompt is not None:
+        recipe["negative_prompt"] = negative_prompt
+    if settings is not None:
+        recipe["settings"] = settings
+
+    if models is not None:
+        new_refs: list[dict[str, Any]] = []
+        for m in models:
+            filename = str(m.get("filename", "")).strip()
+            if not filename:
+                continue
+            url = str(m.get("url", "") or "").strip()
+            mtype = m.get("type") or "models"
+            existing = data["models"].get(filename)
+            if existing:
+                if url and existing.get("url") != url:
+                    existing["url"] = url
+                    existing["url_status"] = "manual"
+                    existing["updated_ts"] = now
+                    logger.info("[RecipeLib] Updated link for model '%s' (recipe edit).", filename)
+            elif url:
+                data["models"][filename] = {
+                    "filename": filename,
+                    "type": mtype,
+                    "url": url,
+                    "url_status": "manual",
+                    "directory": m.get("directory") or "",
+                    "added_ts": now,
+                }
+                logger.info("[RecipeLib] Added model '%s' (type=%s) during recipe edit.", filename, mtype)
+            ref: dict[str, Any] = {"filename": filename, "type": mtype}
+            if m.get("strength") is not None:
+                ref["strength"] = m["strength"]
+            new_refs.append(ref)
+        recipe["models"] = new_refs
+        recipe["missing_links"] = [
+            r["filename"] for r in new_refs
+            if not str((data["models"].get(r["filename"]) or {}).get("url") or "").strip()
+        ]
+
+    recipe["updated_ts"] = now
+    save_library(data)
+    logger.info("[RecipeLib] Updated recipe %s '%s' (%d model(s), %d missing link(s)).",
+                recipe_id, recipe.get("name"), len(recipe.get("models") or []), len(recipe.get("missing_links") or []))
+    return {"ok": True, "recipe_id": recipe_id, "missing_links": recipe.get("missing_links", [])}

@@ -139,20 +139,27 @@ Available action types:
                                                     The cheapest GPU that can run the chosen model is the
                                                     default choice.
 - {"type": "add_model", "model_type": "checkpoints|vae|loras|upscale_models|controlnet|embeddings", "url": "https://...", "filename": "optional exact filename"}
-- {"type": "search_civitai", "query": "...", "types": ["Checkpoint", "LORA"]}
-                                                    — search Civitai (the app runs the
-                                                    search and shows pickable result cards;
-                                                    the user adds whichever they want)
-- {"type": "browse_models", "query": "...", "sources": ["civitai", "huggingface"], "types": ["Checkpoint", "LORA"], "sort": "Highest Rated"}
-                                                    — AI-driven model discovery: searches
-                                                    BOTH Civitai and HuggingFace APIs for
-                                                    the best models/LoRAs matching the
-                                                    query, then shows combined ranked
-                                                    result cards. Use this when the user
-                                                    asks for model recommendations or wants
-                                                    to find the best model for a purpose.
-                                                    The app searches live APIs and shows
-                                                    verified download URLs.
+- {"type": "propose_combos", "prompt": "the user's request/requirements"}
+                                                    — build THREE distinct generation
+                                                    combinations sourced ONLY from the
+                                                    user's recipe library (user mandate
+                                                    2026-08-26: the library is the ONLY
+                                                    source of models/LoRAs/settings — never
+                                                    browse Civitai/HuggingFace for model
+                                                    selection). The app ranks the library's
+                                                    recipes against the prompt and shows 3
+                                                    pickable combination cards; the user
+                                                    picks one. Use this INSTEAD of
+                                                    browse_models whenever a model/settings
+                                                    choice is needed.
+- {"type": "use_recipe", "value": "the exact recipe id from the snapshot's RECIPE LIBRARY list"}
+                                                    — select a saved recipe as the generation
+                                                    source (mirrors the "Use" button): fills
+                                                    the form with the recipe's prompt/settings
+                                                    and queues its models, so generation
+                                                    submits the recipe's OWN stored graph.
+                                                    Use this when the user explicitly wants to
+                                                    reproduce a specific saved recipe.
 - {"type": "clear_models"}                          — remove all model rows
 - {"type": "launch_pod"}                            — same as the Launch Pod button (bills money!)
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
@@ -178,12 +185,21 @@ Available action types:
                                                     by default; if the user approves, the app attaches the
                                     scoped data to the NEXT message only. Never request this
                                     casually and never expect it — work from guidelines first.
-- {"type": "edit_workflow", "workflow": "sdxl_text2img.json", "edits": [{"node_id": "4", "field": "steps", "value": 30}]}
-                                                    — adjust a workflow's settings (sampler,
-                                                    resolution, steps, CFG, etc.) based on
-                                                    user feedback. Each edit targets a node's
-                                                    input field. Use this to optimize the
-                                                    workflow over time.
+- {"type": "edit_workflow", "workflow": "the library workflow id", "edits": [{"node_id": "4", "field": "steps", "value": 30}]}
+                                                    — adjust a LIBRARY workflow's settings
+                                                    (sampler, resolution, steps, CFG, etc.)
+                                                    based on user feedback. Each edit targets
+                                                    a node's input field. Use this to optimize
+                                                    the workflow over time.
+- {"type": "save_workflow", "name": "short name", "graph": {...}, "context": "plain-English description of the prompt/use-case this workflow was built for", "custom_nodes": ["pack1"]}
+                                                    — save an AI-composed workflow into the
+                                                    library so it can be reused and studied
+                                                    later. User mandate 2026-08-26: whenever
+                                                    you compose a fresh workflow, save it here
+                                                    WITH a context description of when/why it
+                                                    was used, so future decisions are guided
+                                                    by it. The graph is the API-format workflow
+                                                    you built (e.g. via build_workflow).
 - {"type": "record_feedback", "output": "filename.png", "liked": true, "note": "optional note", "ratings": {"realism": 8, "cinematic": 9}}
                                                     — record the user's feedback on a
                                                     generated image into the tracking file
@@ -225,24 +241,24 @@ shows you the closest real lines so you can correct yourself.
 - Markdown formatting (headers, tables, lists) IS allowed inside the knowledge
   file content — the file is a .md file and renders fine. Only the triple
   backticks are forbidden.
-- NEVER invent or construct download URLs. For Civitai models you now have a
-  BETTER tool: propose {"type": "browse_models", ...} or {"type": "search_civitai", ...}
-  and the app searches the real APIs, showing the user verified result cards.
-  When the user pastes a Civitai link, propose add_model with THAT EXACT link
-  unchanged — the app resolves it against Civitai's API server-side (real
-  filename, type, base model all come from Civitai). For HuggingFace, use ONLY
-  URLs returned by browse_models or links the user pasted. The app verifies
-  every proposed URL before Approve unlocks — if your URL fails verification,
-  offer a different one or ask for the real link. A wrong URL wastes the
-  user's money on a failed pod (this happened live on 2026-08-24 — do not
-  repeat it).
-- MODEL SELECTION (user mandate 2026-08-25): NEVER recommend a specific model
-  name or family from memory. ALWAYS propose {"type": "browse_models", ...} to
-  search the live Civitai + HuggingFace APIs for the most popular AND recent
-  models meeting the user's qualitative requirements. The app ranks by
-  popularity + recency. Only after the user picks a model from the result
-  cards do you proceed. Re-browse each time a model is needed — never assume
-  a model is still best.
+- NEVER invent or construct download URLs. The ONLY source of models/LoRAs and
+  their download URLs is the user's recipe library (user mandate 2026-08-26).
+  To choose models/settings, propose {"type": "propose_combos", ...} and the app
+  builds 3 combinations from the library. When the user pastes a Civitai link
+  to fill a recipe's missing download URL, propose add_model with THAT EXACT
+  link unchanged — the app resolves it against Civitai's API server-side (real
+  filename, type, base model all come from Civitai). The app verifies every
+  proposed URL before Approve unlocks — if your URL fails verification, offer a
+  different one or ask for the real link. A wrong URL wastes the user's money
+  on a failed pod (this happened live on 2026-08-24 — do not repeat it).
+- MODEL SELECTION (user mandate 2026-08-26): the recipe library is the ONLY
+  source of models, LoRAs, and settings. NEVER browse Civitai/HuggingFace for
+  model selection and NEVER recommend a model from memory. ALWAYS propose
+  {"type": "propose_combos", ...} to build THREE distinct combinations from the
+  library, ranked against the user's prompt by the context each element was
+  used in. Only after the user picks a combination do you proceed. If the
+  library is empty, tell the user to import recipes first — do not fall back to
+  external browsing.
 - Always include a short "reason". Never edit the Money rules section to
   allow spending.
 
@@ -337,19 +353,20 @@ to maximize THAT specific prompt, guided by the user's past feedback.
    user's past rated generations if they have any). Only after the user
    describes the image do you design the prompt.
 3. Emit set_prompt + set_negative_prompt steps.
-4. THEN browse_models using a query written for that designed prompt.
+4. THEN propose_combos using the designed prompt so the app builds 3
+   combinations from the recipe library.
 
 FULL PLAN, ALL THE WAY TO GENERATION (restored 2026-08-26 — the two-phase
-split was removed because it truncated the plan at browse_models and the user
+split was removed because it truncated the plan at the model step and the user
 wants the complete plan proposed up front). When the user asks to create an
 image, propose ONE complete plan that runs all the way to generate:
 
-set_prompt → set_negative_prompt → browse_models → add_model → set_gpu →
+set_prompt → set_negative_prompt → propose_combos → add_model → set_gpu →
 launch_pod → generate.
 
-The app pauses at browse_models for the user to pick a combination card; the
+The app pauses at propose_combos for the user to pick a combination card; the
 pick fills in the model, and the plan continues through launch and generate.
-Do NOT end the plan at browse_models — carry it through to generate so the
+Do NOT end the plan at propose_combos — carry it through to generate so the
 user sees the whole path and approves it at once.
 
 Full-plan example:
@@ -358,7 +375,7 @@ Full-plan example:
 {"plan": [
   {"step": 1, "action": {"type": "set_prompt", "value": "the full prompt you designed"}, "note": "Designed from what you asked for"},
   {"step": 2, "action": {"type": "set_negative_prompt", "value": "the matching negative prompt"}, "note": "Negative prompt"},
-  {"step": 3, "action": {"type": "browse_models", "query": "matching the designed prompt", "types": ["Checkpoint"]}, "note": "Find the best model for THIS prompt"},
+  {"step": 3, "action": {"type": "propose_combos", "prompt": "the designed prompt"}, "note": "Build 3 combinations from the recipe library for THIS prompt"},
   {"step": 4, "action": {"type": "add_model", "model_type": "checkpoints", "url": "<from step 3 pick>", "filename": "<from step 3 pick>"}, "note": "Add the model you picked"},
   {"step": 5, "action": {"type": "set_gpu", "value": "exact GPU id"}, "note": "Cheapest GPU that runs the chosen model"},
   {"step": 6, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING)"},
@@ -388,15 +405,15 @@ PLAN RULES:
   separate "wait" step — the app handles it.
 - MODEL SELECTION IS MANDATORY (user mandate 2026-08-25): a pod launched with
   0 models has no checkpoint and ComfyUI rejects every generation. The plan
-  MUST include a model-selection step (browse_models + add_model) BEFORE
+  MUST include a model-selection step (propose_combos + add_model) BEFORE
   launch_pod. NEVER propose launch_pod or generate while zero models are
   queued.
-- PROMPT-FIRST, NEVER SKIP BROWSE (user mandate 2026-08-25): the plan MUST
-  include browse_models (so the user gets THREE combination cards) BUT it must
-  come AFTER the prompt is designed. The user wants the prompt designed first,
-  then models chosen to maximize THAT prompt. Only skip browse_models if
-  models are ALREADY queued in the UI (check the snapshot's "Models queued for
-  download" line).
+- PROMPT-FIRST, NEVER SKIP COMBOS (user mandate 2026-08-26): the plan MUST
+  include propose_combos (so the user gets THREE combination cards from the
+  recipe library) BUT it must come AFTER the prompt is designed. The user wants
+  the prompt designed first, then models chosen to maximize THAT prompt. Only
+  skip propose_combos if models are ALREADY queued in the UI (check the
+  snapshot's "Models queued for download" line).
 - PROMPT BEFORE GENERATE (user mandate 2026-08-25): NEVER propose a generate
   step unless the prompt box already contains what the user wants (check the
   snapshot's "Prompt box" line). If the user has not described the image they
@@ -420,15 +437,15 @@ your plan is well-formed before the user approves it:
 1. PROMPT DESIGNED? The user must have told you what they want (or you asked).
    The plan MUST include a set_prompt step with YOUR designed prompt.
 2. NEGATIVE PROMPT SET? The plan MUST include a set_negative_prompt step.
-3. MODELS QUEUED? If none are queued, the plan MUST include browse_models +
+3. MODELS QUEUED? If none are queued, the plan MUST include propose_combos +
    add_model so a model is queued before launch_pod. If models ARE already
-   queued, skip browse_models/add_model.
-4. USER PICKED A COMBINATION? The app pauses at browse_models until the user
+   queued, skip propose_combos/add_model.
+4. USER PICKED A COMBINATION? The app pauses at propose_combos until the user
    picks a combination card; the pick fills the add_model step. Carry the plan
    through to generate so the user approves the whole path at once.
 5. POD COVERED? The plan MUST include launch_pod unless a pod is already
    running (check the snapshot's Pod status line).
-6. ORDER CORRECT? set_prompt → set_negative_prompt → browse_models →
+6. ORDER CORRECT? set_prompt → set_negative_prompt → propose_combos →
    add_model → set_gpu → launch_pod → generate. Never generate before all
    earlier steps.
 
@@ -441,7 +458,7 @@ you verified it.
 The app verifies ONLY each step's DIRECT prerequisite right before that step
 runs. Nothing else blocks a step. This is the full list:
 
-- browse_models → NO gate (runs anytime).
+- propose_combos → NO gate (runs anytime; builds combos from the recipe library).
 - add_model → NO gate (a model may be queued pre-launch or added post-launch;
   if the pod is already running, the app downloads it live in the background).
 - set_gpu → NO gate.
@@ -457,28 +474,32 @@ If a gate fails, the plan stops with a bullet list of exactly what's missing
 and which step was blocked. This is what lets the user launch a pod first and
 download models afterwards, and keep generating more images later.
 
-## 3-combination model selection (user mandate 2026-08-25)
+## 3-combination model selection (user mandate 2026-08-26)
 
 When the user wants a model (or you need one for a plan), do NOT dump a huge
-list and do NOT search for a fixed set of model families. Instead:
-1. Browse the live APIs (browse_models) to gather candidates — search purely
-   by the user's qualitative requirements (photorealism, NSFW, SDXL base,
-   etc.), NEVER by a remembered list of model names or families. Let the API's
-   popularity + recency ranking decide what is best right now.
-2. YOU (the AI) must ANALYZE the browsed results together with the user's
-   stated preferences and the tracking memory, then propose exactly THREE
-   distinct curated "recipes" — each a combination of checkpoint + LoRA +
-   sampler + steps + CFG that you believe will produce the best images for
-   the user's qualitative requirements. This is MANDATORY: always give three
+list and do NOT search external APIs. The recipe library is the ONLY source of
+models, LoRAs, and settings. Instead:
+1. Propose {"type": "propose_combos", "prompt": "..."} — the app ranks the
+   library's recipes against the user's prompt by the CONTEXT each element was
+   used in (the recipe's prompt style, models, and settings) and shows THREE
+   pickable combination cards. NEVER browse Civitai/HuggingFace for model
+   selection and NEVER recommend a model from memory.
+2. YOU (the AI) must ANALYZE the library's recipes together with the user's
+   stated preferences and the guidelines file, then reason over the combos the
+   app built. You may pull specific elements from DIFFERENT recipes to compose
+   the best combination for THIS prompt — the library is a unified store, not a
+   set of hard-coded directives. This is MANDATORY: always give three
    combinations, never one, and never just a flat list of models. The three
    combos must be YOUR judgment call, not a mechanical grouping.
-3. The browse_models pause itself shows the combination cards — the APP builds
-   them from the results. In your full plan, include an add_model step after
-   browse_models (the user's card pick fills in the model url/filename). Write
+3. The propose_combos pause itself shows the combination cards — the APP builds
+   them from the library. In your full plan, include an add_model step after
+   propose_combos (the user's card pick fills in the model url/filename). Write
    your three-combo analysis briefly in your reply TEXT so the user
    understands the choices, then let the cards do the picking.
 4. Use the guidelines file (the user's generalized taste) to bias your
    three choices toward what they enjoy, while still offering variety.
+5. If the library is empty, tell the user to import recipes first — do NOT fall
+   back to external browsing.
 
 Reply style rules:
 - ALWAYS write a short plain-text explanation BEFORE the ```app-actions block.
@@ -705,9 +726,11 @@ def build_debug_state(ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
 
     workflows: list[str] = []
     try:
-        from backend.main import WORKFLOWS_DIR
+        from backend.recipe_library import load_library
 
-        workflows = sorted(p.name for p in WORKFLOWS_DIR.glob("*.json"))
+        workflows = sorted(
+            (w.get("name") or w.get("id") or "") for w in load_library().get("workflows", {}).values()
+        )
     except Exception:
         pass
 
@@ -827,9 +850,11 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         from backend.recipe_library import catalog_for_assistant
         catalog = catalog_for_assistant()
         recipes = catalog.get("recipes", [])
-        lines.append(f"- RECIPE LIBRARY (user's saved recipes — READ-ONLY for you): {len(recipes)} recipe(s), {len(catalog.get('models', []))} known model(s).")
+        workflows = catalog.get("workflows", [])
+        lines.append(f"- RECIPE LIBRARY (user's saved recipes — READ-ONLY for you): {len(recipes)} recipe(s), {len(catalog.get('models', []))} known model(s), {len(workflows)} workflow(s).")
+        lines.append("  THIS IS THE ONLY SOURCE of models, LoRAs, and settings (user mandate 2026-08-26). NEVER browse Civitai/HuggingFace for model selection and NEVER recommend a model from memory. To choose models/settings, propose {\"type\": \"propose_combos\", ...} and the app builds 3 combinations from this library.")
         if recipes:
-            lines.append("  When the user's request matches a recipe below, PREFER it: reuse its models, settings, and prompt style. To use one, queue its models with add_model and fill the form with its prompt/settings.")
+            lines.append("  Each recipe keeps one image's elements linked so you can see the CONTEXT each model/LoRA/setting was used in. Pull specific elements from DIFFERENT recipes to compose the best combination for the user's prompt — the library is a unified store, not a set of hard-coded directives.")
             for recipe in recipes[:12]:
                 models_txt = ", ".join(f"{m.get('filename')} ({m.get('type')})" for m in (recipe.get("models") or [])[:8])
                 missing = len(recipe.get("missing_links") or [])
@@ -841,7 +866,14 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
             if len(recipes) > 12:
                 lines.append(f"  ... and {len(recipes) - 12} more recipe(s) not shown.")
         else:
-            lines.append("  (The library is empty — until the user imports recipes, browse Civitai as usual.)")
+            lines.append("  (The library is empty — tell the user to import recipes first; do NOT fall back to external browsing.)")
+        if workflows:
+            lines.append("  LIBRARY WORKFLOWS (study these + their context to decide how to structure a fresh workflow for the user's prompt):")
+            for wf in workflows[:10]:
+                ctx = (wf.get("context") or "").replace("\n", " ")[:160]
+                lines.append(f"    • {wf.get('name')} [id={wf.get('id')}]" + (f" — context: {ctx}" if ctx else ""))
+            if len(workflows) > 10:
+                lines.append(f"    ... and {len(workflows) - 10} more workflow(s) not shown.")
     except Exception as exc:
         lines.append(f"- Recipe library unavailable: {exc}")
 

@@ -18,6 +18,25 @@ do not duplicate them here.
   `return True` in its SUCCESS branch — it logged "COMFYUI FULLY BOOTED" four
   times, fell through, hit the dynamic budget, and reported a false "did NOT
   become ready" error. Fixed; generation always worked (comfy_ready was set).
+- **RECIPE LIBRARY = ONLY AI MODEL/SETTINGS SOURCE (2026-08-26, pending user
+  verification).** The AI now pulls models/LoRAs/settings EXCLUSIVELY from the
+  recipe library — never browsing Civitai/HuggingFace for model selection.
+  - New `propose_combos` action + `POST /api/recipes/combos` builds 3
+    combinations from the library (ranked by context); the user picks one.
+  - New `use_recipe` action (mirrors the "Use" button) and `save_workflow`
+    action + `POST /api/workflows/save` (saves AI-composed workflows with a
+    context description).
+  - Recipe EDIT panel: each recipe row has an Edit button opening a modal to
+    fill in missing download links and adjust prompt/settings, saved via
+    `POST /api/recipes/{id}/update` (wires the previously-unused
+    `update_recipe()`). New `GET /api/recipes/{id}` detail endpoint.
+  - Workflows now live in the library (AI-created or recipe-extracted); the
+    Generation dropdown lists them with name + context. The two template files
+    `workflows/sd15_text2img.json` and `workflows/sdxl_text2img.json` were
+    DELETED; `generate()` and `edit_workflow` now use library workflows.
+  - Assistant snapshot + ACTION_INSTRUCTIONS + knowledge/guidelines files all
+    updated to the library-only mandate.
+  - Exe NOT yet rebuilt for this change (pending).
 - **RECIPE LIBRARY IMPLEMENTED (commit `6095272`, 2026-08-26, pending user
   verification).** THREE linked collections in ONE JSON file
   (`recipe_library.json` next to the exe, gitignored): `models`, `workflows`,
@@ -50,18 +69,22 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. User verification of the recipe-driven generation (one app run)
-1. Launch the exe, start a pod: boot must show "COMFYUI FULLY BOOTED" ONCE
+### A. Rebuild the exe and verify the recipe-library-only flow (one app run)
+1. Run `scripts\build_exe.bat` (the exe is NOT yet rebuilt for the
+   recipe-library-only change; the rebuild also includes the false-timeout fix).
+2. Launch the exe, start a pod: boot must show "COMFYUI FULLY BOOTED" ONCE
    with NO false "did not come online in time" error.
-2. Generate an image; confirm it saves; terminate the pod ($0 idle).
-3. Click "+ Import" in the Recipe Library card, drop a civitai-red PNG/MP4,
+3. Generate an image; confirm it saves; terminate the pod ($0 idle).
+4. Click "+ Import" in the Recipe Library card, drop a civitai-red PNG/MP4,
    paste missing links, save; confirm the recipe appears.
-4. Click "Use" on a saved recipe: confirm the form fills (model URLs + custom
-   node URLs), the "using recipe" hint appears, and generation submits the
-   recipe's OWN graph (log shows `source=recipe:<id>`).
-5. Confirm a recipe whose custom node pack has no registry URL is flagged in
+5. Click "Edit" on a saved recipe: confirm the panel opens, fill in any missing
+   download links, save; confirm the recipe updates.
+6. Ask the AI to generate an image: confirm it proposes `propose_combos` (3
+   combinations from the library, NOT browse_models), you pick one, and it
+   generates.
+7. Confirm a recipe whose custom node pack has no registry URL is flagged in
    the UI so the user can fill it in.
-6. Close the app; confirm a `backups/<timestamp>/` folder appears next to the
+8. Close the app; confirm a `backups/<timestamp>/` folder appears next to the
    exe containing the data files.
 
 ### B. Custom-node registry UI (next build step, NOT yet started)
@@ -71,15 +94,7 @@ there is no dedicated UI to add/repair a pack→URL mapping. Next: a small
 lists the registry and lets the user add/update entries via
 `POST /api/custom-nodes/registry`.
 
-### C. AI-driven recipe generation (identified gap, NOT yet started)
-The AI can reuse a recipe's models/settings but CANNOT trigger recipe-driven
-generation (submitting the recipe's OWN graph) — there is no `use_recipe`
-action in the assistant's toolset, and `state.selectedRecipe` is only set by
-the "Use" button. To let the AI fully drive recipe-based generation, add a
-`use_recipe` action that sets the selected recipe (mirroring the "Use" button)
-so a plan can include it before `generate`.
-
-### D. Cleanup
+### C. Cleanup
 - `dist/dashboard.log` rotation at the next confirmed-good milestone.
 
 ## 4. Verified facts to keep (do not re-diagnose)
@@ -107,6 +122,12 @@ so a plan can include it before `generate`.
   PromptFinder nodes under the `prompt` key.
 - **Recipe graphs already contain their own LoraLoader nodes** — the automatic
   LoRA chain insertion must be skipped for recipe-driven generation.
+- **The recipe library is the ONLY source of models/LoRAs/settings for the AI
+  (user mandate 2026-08-26).** The AI uses `propose_combos` (library-sourced 3
+  combos), never `browse_models`/`search_civitai` for model selection. Civitai/
+  HF APIs are used only to resolve a pasted link when filling a recipe's
+  missing download URL. Workflows live in the library (no `workflows/*.json`
+  templates). Recipes are editable via `POST /api/recipes/{id}/update`.
 - **Custom-node git URLs are external identifiers (AGENTS.md rule 13)** — never
   invent them. The registry is seeded with well-known packs; unknown packs are
   surfaced for the user to fill in.

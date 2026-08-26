@@ -110,6 +110,27 @@ comfy-runpod-dashboard/
   LoraLoader chain is inserted for every queued LoRA present on the pod
   (`ComfyClient.insert_lora_chain`), strength from the "LoRA strength" box.
 
+## Recipe Library as the ONLY AI model/settings source (2026-08-26)
+
+- The user's recipe library (`recipe_library.json`) is the ONLY source of
+  models, LoRAs, and settings for the AI agent. The AI never browses
+  Civitai/HuggingFace for model selection and never recommends a model from
+  memory.
+- The AI proposes THREE distinct combinations from the library via the
+  `propose_combos` action (ranked against the prompt by the context each
+  element was used in); the user picks one. It may pull elements from different
+  recipes to compose the best combination.
+- Each recipe keeps one image's elements linked so the AI can see the context
+  each model/LoRA/setting was used in.
+- Workflows live in the library (AI-created or recipe-extracted); the old
+  `workflows/*.json` template files are removed. The AI builds a fresh workflow
+  each time, informed by existing workflows' context, and saves each via
+  `save_workflow` with a context description.
+- Recipes are editable: each recipe row has an Edit panel to fill in missing
+  download links and adjust prompt/settings (`POST /api/recipes/{id}/update`).
+- Civitai/HF APIs are kept ONLY for server-side resolution of a pasted link
+  when filling a recipe's missing download URL.
+
 ## Future work
 
 - **Custom workflows / training your own models ("vibe creating"):** the user

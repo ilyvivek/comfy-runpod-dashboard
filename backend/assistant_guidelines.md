@@ -193,14 +193,21 @@ it. Maintain it actively:
 
 Guidelines:
 
-(none learned yet — rules appear here as episodes are processed)
+- The user's RECIPE LIBRARY is the ONLY source of models, LoRAs, and settings
+  (user mandate 2026-08-26). Never browse external APIs for model selection and
+  never recommend a model from memory. (standing method rule)
+- Each recipe keeps one image's elements linked so the CONTEXT each model/LoRA/
+  setting was used in is visible. Pull specific elements from DIFFERENT recipes
+  to compose the best combination for a prompt — the library is a unified store,
+  not a set of hard-coded directives. (standing method rule)
 
 Open questions:
-- Does the user prioritize photorealism above all, or do stylized looks ever
-  appeal? TEST: same prompt, one photoreal-leaning and one stylized-leaning
-  candidate from live browse results.
+- Does the user prioritize photorealism over all, or do stylized looks ever
+  appeal? TEST: same prompt, two library recipes that lean photoreal vs
+  stylized.
 - How important is base-model generation (SDXL vs newer bases) to the user's
-  enjoyment? TEST: comparable checkpoints on different bases, same prompt.
+  enjoyment? TEST: comparable library checkpoints on different bases, same
+  prompt.
 
 ## GPU selection
 
