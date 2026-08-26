@@ -1,90 +1,67 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-26 (twelfth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-26 (thirteenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
 
 Native Windows desktop app (pywebview + FastAPI backend on port 8777) that
-rents ephemeral RunPod GPU pods, runs image generation, and saves outputs
-locally. Core guarantee: $0.00 idle cost. Full rules in `AGENTS.md` — do not
-duplicate them here.
+rents ephemeral RunPod GPU pods, runs ComfyUI image generation, and saves
+outputs locally. Core guarantee: $0.00 idle cost. Full rules in `AGENTS.md` —
+do not duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: `ad8229e` (pushed). Exe in `dist/` is STALE — NOT rebuilt
-  from the uncommitted changes below.
-- **UNCOMMITTED WORK (this session, NOT pushed, NOT built):** the user is
-  pivoting away from ComfyUI because its cold boot takes ~3+ min (and the
-  comfy-kitchen/comfy-aimdo pin took 8+ min). The decision (user-approved) is
-  to REPLACE ComfyUI with a HuggingFace **diffusers** + tiny FastAPI server
-  for ~60-90 s boots. Files changed/added:
-  - `backend/diffusers_server.py` (NEW): pod-side diffusers server. Loads a
-    single `.safetensors` checkpoint via `from_single_file` (SDXL or SD1.5),
-    exposes `GET /health`, `GET /progress`, `POST /generate` (returns base64
-    PNG). Listens on 0.0.0.0:8188. **NOT yet wired into the bootstrap.**
-  - `backend/runpod_manager.py`: added `_diffusers_server_source()` helper
-    (mirrors `_pod_status_helper_source`); changed ComfyUI pin to pre-kitchen
-    commit `236b9e211d4`; health check + model probe now use fresh per-call
-    httpx clients (the shared module-level client silently failed); added
-    dynamic boot budget (60 s base + download time, capped 900 s); added
-    `*** COMFYUI FULLY BOOTED ***` log marker; added `_estimate_total_download_mb()`.
-  - `backend/pod_status_helper.py`: added `/dllog` (aria2c download log) and
-    `/alllogs` (concatenates bootstrap + comfyui + all dl logs) endpoints.
-  - `scripts/e2e_test.py`: added real-time live logger (`_live_logger`),
-    `/dllog` + `/alllogs` in the dump, raised readiness timeout to 900 s so the
-    dynamic budget is the effective cap.
-  - `scripts/probe_civitai_collections.py` + `scripts/probe_civitai_collection_raw.py`
-    (TEMP, delete after use): Civitai collections compatibility check.
-  - `scripts/civitai_compat_report.txt` (TEMP, delete after use): report output.
-- **Civitai collections compatibility check (IN PROGRESS):** the user wants to
-  know which models/LoRAs in their Civitai collections are diffusers-compatible
-  before committing to the rewrite. `GET /api/v1/collections` returns 100
-  collections, but `GET /api/v1/collections/{id}` returns ONLY collection
-  metadata (no `items` field), and `GET /api/v1/collections/{id}/items` returns
-  404. The correct items endpoint is NOT yet found — this is the immediate
-  blocker. (The Civitai API key is in the local `.env`; never paste it in chat.)
+- Latest commit: `29a49b1` (pushed). Exe in `dist/` REBUILT from this commit.
+- **ComfyUI RESTORED to the last known-good state (user priority, 2026-08-26).**
+  The user confirmed generation was working at 4pm on 8/25. Git timestamps
+  pinpointed that as commit `542e197`. The two things that broke ComfyUI after
+  that were:
+  1. `ad8229e` — introduced a PINNED ComfyUI commit `5f0c4e18cb7e` that pulled
+     in comfy-kitchen + comfy-aimdo (8+ min boots).
+  2. `791d24b` — the unfinished diffusers pivot.
+  The surgical fix (commit `29a49b1`) restored the working bootstrap
+  (`git clone --depth 1`, no pin) in `backend/runpod_manager.py`, deleted
+  `backend/diffusers_server.py` and its `_diffusers_server_source()` helper,
+  and removed the TEMP Civitai collections probe scripts + compat report.
+  The AI assistant features (guidelines system, feedback learning) and the
+  fresh-per-call httpx health-check fix were KEPT — they were not part of the
+  breakage.
+- **The diffusers pivot is ABANDONED** (user reversed it). Do NOT re-introduce
+  it unless the user explicitly asks again.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. Finish the Civitai collections compatibility check (blocker)
-1. Find the correct Civitai API endpoint that lists a collection's items
-   (models/LoRAs). The `/items` sub-route 404s. Check the Civitai OpenAPI spec
-   (`https://civitai.com/api/v1/openapi.json` or the docs) for the real route.
-   Possibly `GET /api/v1/collections/{id}/items` needs a different base, or
-   items come from `GET /api/v1/models?collectionId=...`, or the collection
-   `type` (Model vs Image) matters.
-2. For each model/LoRA in the user's collections, read its `baseModel` and
-   classify diffusers compatibility:
-   - OK: SD 1.5, SD 1.4, SDXL 1.0, SDXL Turbo, SD 2.x, LCM variants
-   - RISK: Pony, Illustrious, Flux, SD 3.x, Hunyuan, Other (custom archs)
-3. Produce a clear list: every compatible model/LoRA and every incompatible one.
-4. Report to the user BEFORE finishing the rewrite, so they can confirm the
-   pivot is safe for their actual models.
+### A. Verify the restored ComfyUI with a REAL pod run (user's explicit priority)
+The code is restored and the exe is rebuilt, but the user has NOT yet confirmed
+generation works end-to-end. Run a real pod and confirm:
+1. Pod boots and ComfyUI comes online (health check HTTP 200).
+2. A queued model downloads and ComfyUI sees it.
+3. Generation produces an image saved to `outputs/YYYY-MM-DD/`.
+4. Pod terminates on session end ($0 idle cost).
+If any step fails, the returned data should be enough to diagnose without a
+round-trip.
 
-### B. Finish the diffusers rewrite (user-approved direction)
-1. Wire `diffusers_server.py` into the bootstrap in `runpod_manager.py`:
-   - Embed its source (like `_pod_status_helper_source`) and write it to
-     `/tmp/diffusers_server.py` on the pod.
-   - `pip install diffusers` (free, runs on the pod GPU — NO extra cost).
-   - Launch it with `--checkpoint <path> --pipeline sdxl|sd15` instead of
-     launching ComfyUI. Keep the model download flow (aria2c) unchanged.
-   - Determine pipeline type from the model's baseModel (SDXL vs SD1.5).
-2. Create a `DiffusersClient` (backend) that POSTs to `/generate` and saves the
-   returned base64 PNG to `outputs/YYYY-MM-DD/` (reuse the existing save logic
-   from `comfy_client.download_outputs`).
-3. Update `main.py` `/api/generate` to use `DiffusersClient` instead of
-   `ComfyClient` (workflow injection, LoRA chain, /object_info probes all go
-   away — diffusers takes prompt/negative/seed/steps/cfg directly).
-4. Update `scripts/e2e_test.py` to verify the diffusers pipeline end-to-end in
-   the isolated env: pod -> diffusers server ready -> generate -> image on disk
-   -> terminate. Confirm a FAST boot (~60-90 s).
-5. Update `scripts/build_exe.bat` to bundle `backend/diffusers_server.py` via
-   `--add-data` (like pod_status_helper.py).
-6. Rebuild the exe (`scripts\build_exe.bat`), commit, push.
+### B. Build the local "Recipe Library" database (user request, 2026-08-26)
+The user wants a MANUAL database of generation recipes that the AI reads from
+INSTEAD of searching the Civitai API. Design agreed so far:
+- Each recipe stores: resource names (often multiple), resource type
+  (checkpoint / LoRA / upscaler / etc.), a download link for each resource,
+  and the workflow (ComfyUI API format).
+- The AI pools all saved recipes to pick the best model/settings for a prompt.
+- The AI must be restricted to read ONLY from this local library, never from
+  the Civitai search API.
+- **Blind spot to solve:** a recipe gives a model NAME but not a working
+  download link. civitai.red blocks automated access (Cloudflare "Just a
+  moment..." wall — verified live 2026-08-26), so the app cannot fetch files
+  from there. Each recipe needs a download link the user provides (civitai.com
+  or HuggingFace). Also record the base model (SDXL vs SD1.5) so the right
+  pipeline is used.
+- Design decision needed: exact storage format (JSON file next to the exe,
+  like `model_tracking.json`), the UI for adding/editing recipes, and how the
+  AI is told to use only the library.
 
 ### C. Cleanup
-- Delete the TEMP probe scripts and the compat report once the check is done.
 - `dist/dashboard.log` rotation at the next confirmed-good milestone.
 
 ## 4. Verified facts to keep (do not re-diagnose)
@@ -94,17 +71,15 @@ duplicate them here.
 - Port 8189/http MUST stay in BOTH template ports AND pod deploy body.
 - aria2c needs `--file-allocation=none` and `--summary-interval=2`.
 - ComfyUI /object_info lags freshly-written files — probes must retry.
-- **ComfyUI cold boot is ~3 min even on the pre-kitchen pin** (clone + pip +
-  model load). The comfy-kitchen/comfy-aimdo pin (5f0c4e18cb7e) took 8+ min.
-  This is WHY the user is pivoting to diffusers.
-- **Model download is FAST** (750 MiB/s at datacenter speed) — download is NOT
-  the bottleneck; ComfyUI boot is.
 - **The shared module-level httpx.AsyncClient in runpod_manager silently fails**
   against the pod proxy; fresh per-call clients work. Health check + model
-  probe now use fresh clients.
-- Civitai API: `GET /api/v1/collections` works (100 collections); collection
-  items endpoint NOT yet found (see Section 3A).
-- Civitai model `baseModel` is the key signal for diffusers compatibility.
+  probe use fresh clients.
+- **ComfyUI bootstrap is `git clone --depth 1` (no pin)** — this is the
+  restored working state. Do NOT re-add a pin without a real pod test.
+- **civitai.red is behind Cloudflare** ("Just a moment..." 403 for automated
+  requests). The app cannot scrape it. civitai.com image API returns
+  `meta: null` (no generation recipe) for all images. So recipes must be
+  entered manually by the user.
 - WebView2 blocks `navigator.clipboard` — use the pywebview ClipboardApi.
 - Feedback lives in BOTH `model_tracking.json` AND the PNG's `feedback` tEXt
   chunk.
