@@ -821,6 +821,18 @@ body.resizing .topbar { transition: none; }
 }
 .boot-stall-banner .stall-terminate:hover { background: rgba(248, 113, 113, 0.25); }
 
+/* ---------- Custom Nodes Registry ---------- */
+.custom-node-add-row {
+    margin-top: 12px;
+}
+.custom-node-add-row .input {
+    font-size: 12.5px;
+    padding: 8px 10px;
+}
+.custom-node-add-row .btn {
+    align-self: end;
+}
+
 /* ---------- Recipe Library ---------- */
 .recipe-item {
     padding: 10px 12px;

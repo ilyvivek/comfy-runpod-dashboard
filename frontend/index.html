@@ -128,6 +128,20 @@
                 <div id="recipe-list"></div>
                 <p class="hint" id="recipe-empty" hidden>No recipes yet — import a civitai-red image or video to start your library.</p>
             </div>
+
+            <div class="glass card">
+                <div class="card-title-row">
+                    <h2 class="card-title"><span class="title-accent"></span>Custom Nodes Registry</h2>
+                    <button class="btn btn-ghost btn-small" id="btn-refresh-custom-nodes" title="Reload the registry from the server">↻ Refresh</button>
+                </div>
+                <p class="hint" id="custom-nodes-hint">Known ComfyUI-Registry packs → git clone URLs. Add missing packs here so recipes can auto-fill their custom node URLs.</p>
+                <div id="custom-nodes-list"></div>
+                <div class="custom-node-add-row" style="margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px;">
+                    <input id="custom-node-pack-input" class="input" placeholder="Pack name (e.g. rgthree-comfy)">
+                    <input id="custom-node-url-input" class="input" placeholder="Git clone URL (e.g. https://github.com/rgthree/rgthree-comfy)">
+                    <button class="btn btn-primary btn-small" id="btn-add-custom-node" style="align-self: end;">Add</button>
+                </div>
+            </div>
         </section>
 
         <!-- RIGHT COLUMN -->
