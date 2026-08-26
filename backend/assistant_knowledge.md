@@ -525,6 +525,31 @@ billing never runs on a stuck download. Failed downloads are reported in the
 `failed_files` field of boot_progress events — if you see one in the log,
 tell the user which file failed and propose re-launching or a different model.
 
+### Pod-side logs, GPU logging, and the boot budget (added 2026-08-26)
+
+The port-8189 status server also serves the pod's FULL logs, so nothing on the
+pod is hidden from diagnosis:
+- `/bootstraplog` — the whole setup log (apt, pip, git, downloads, ComfyUI).
+- `/comfylog` — live ComfyUI stdout/stderr (a startup crash or model-scan
+  problem is visible here instead of a blind 502).
+- `/dllog` — the newest aria2c download log (real errors, retries, speeds).
+- `/gpulog` — a background `nvidia-smi` sampler (utilization %, temp, VRAM
+  used/total) appended every 5 s. This is the ONLY place GPU health is visible.
+- `/ls` — disk ground truth: what model files are actually on the pod.
+- `/alllogs` — everything concatenated.
+
+The dashboard surfaces these through `GET /api/pod/logs?which=all|bootstrap|
+comfyui|download|gpu|ls` and a "Pod Logs" card in the UI (auto-refreshes while
+a pod is active). If the user reports a slow boot, a stuck download, a GPU
+problem, or a ComfyUI crash, fetch the relevant pod log to diagnose.
+
+BOOT BUDGET (revised 2026-08-26): the readiness wait budget is now
+`180 s base + (queued MB / 15 MB/s)`, capped at 1500 s. The old 60 s base was
+too tight — ComfyUI's `git clone` + `pip install -r requirements.txt` (torch
+and all heavy deps) takes ~2-3 min, and 25 MB/s was optimistic, so an 8-model
+pod could be killed with a FALSE "did not become ready" while still installing.
+The 5-minute zero-byte-growth auto-terminate remains the true money-safety net.
+
 ### Civitai download auth rule (fixed 2026-08-25)
 
 Pre-resolved Civitai URLs are PRESIGNED Cloudflare R2 addresses — they MUST be

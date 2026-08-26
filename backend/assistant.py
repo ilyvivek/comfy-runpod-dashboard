@@ -491,14 +491,23 @@ models, LoRAs, and settings. Instead:
    set of hard-coded directives. This is MANDATORY: always give three
    combinations, never one, and never just a flat list of models. The three
    combos must be YOUR judgment call, not a mechanical grouping.
-3. The propose_combos pause itself shows the combination cards — the APP builds
+3. TUNE EACH SETTING INDEPENDENTLY (user request 2026-08-26): the propose_combos
+   response now includes a "building_blocks" object — independent per-setting
+   elements (every checkpoint, every LoRA, every VAE, and every distinct
+   steps/CFG/sampler/scheduler/resolution value, each tagged with the recipe
+   context it was used in). Do NOT just pick a whole recipe bundle. Reason over
+   building_blocks and compose each of your three combinations by choosing the
+   checkpoint, LoRAs, and each setting value SEPARATELY, mixing elements from
+   different recipes where it best serves THIS prompt. The combos list is only a
+   convenience starting point.
+4. The propose_combos pause itself shows the combination cards — the APP builds
    them from the library. In your full plan, include an add_model step after
    propose_combos (the user's card pick fills in the model url/filename). Write
    your three-combo analysis briefly in your reply TEXT so the user
    understands the choices, then let the cards do the picking.
-4. Use the guidelines file (the user's generalized taste) to bias your
+5. Use the guidelines file (the user's generalized taste) to bias your
    three choices toward what they enjoy, while still offering variety.
-5. If the library is empty, tell the user to import recipes first — do NOT fall
+6. If the library is empty, tell the user to import recipes first — do NOT fall
    back to external browsing.
 
 Reply style rules:

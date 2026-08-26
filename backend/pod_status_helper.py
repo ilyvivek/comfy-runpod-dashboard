@@ -320,6 +320,23 @@ def cmd_server():
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if self.path.startswith("/gpulog"):
+                # LIVE GPU LOG (user request 2026-08-26): the bootstrap runs a
+                # background nvidia-smi sampler that appends utilization, temp,
+                # and VRAM to /tmp/gpu.log every few seconds. This is the ONLY
+                # place GPU health is visible — without it a hot/throttled GPU
+                # or an OOM is completely invisible. Last 8000 chars.
+                try:
+                    with open("/tmp/gpu.log", "rb") as f:
+                        data = f.read()[-8000:]
+                except Exception:
+                    data = b"(no gpu.log yet - nvidia-smi may not be available)"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if self.path.startswith("/alllogs"):
                 # EVERYTHING (user request 2026-08-26): concatenate every log
                 # file the pod produces — bootstrap, comfyui, and all aria2c

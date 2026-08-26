@@ -333,6 +333,20 @@ class RunPodManager:
         lines += [
             'python3 /tmp/pod_status.py stage "Preparing pod (installing download tools)" 2>/dev/null || true',
             "",
+            "# ---- GPU HEALTH SAMPLER (user request 2026-08-26) ----",
+            "# Logs utilization, temperature, and VRAM every 5 s to /tmp/gpu.log",
+            "# (served by the status reporter on /gpulog). This is the ONLY place",
+            "# GPU health is visible — a hot/throttled GPU or an OOM is otherwise",
+            "# invisible. nvidia-smi ships with the runpod/pytorch image.",
+            "if command -v nvidia-smi >/dev/null 2>&1; then",
+            "  (while true; do",
+            "    echo \"[gpu] $(date -u +%H:%M:%S) $(nvidia-smi --query-gpu=utilization.gpu,temperature.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null | head -n1)\" >> /tmp/gpu.log;",
+            "    sleep 5;",
+            "  done) &",
+            "else",
+            "  echo '[gpu] nvidia-smi not found - GPU logging disabled' > /tmp/gpu.log;",
+            "fi",
+            "",
             "# aria2c for multi-connection downloads",
             "apt-get update -qq && apt-get install -y -qq aria2 git >/dev/null 2>&1 || true",
             # ---- Get ComfyUI ITSELF ----
@@ -1006,17 +1020,23 @@ class RunPodManager:
             await _emit(2, "No pod address available — cannot health-check", "failed")
             return False
 
-        # DYNAMIC HEALTH-CHECK BUDGET (user mandate 2026-08-26): a fair boot
-        # budget is 60 s of fixed setup (clone ComfyUI + pip install + boot)
-        # PLUS the time to download the queued models at datacenter speed
-        # (~25 MB/s). Small models boot fast; a 6.6 GB model gets ~60 + 264 s.
-        # The DOWNLOAD-STALL auto-terminate below (5 min of ZERO byte growth)
-        # remains the true money-safety net and aborts regardless of this cap.
+        # DYNAMIC HEALTH-CHECK BUDGET (user mandate 2026-08-26, revised 2026-08-26):
+        # a fair boot budget is a FIXED base for ComfyUI setup (git clone +
+        # `pip install -r requirements.txt`, which pulls torch and all heavy
+        # deps — measured live at ~2-3 min, NOT the old 60 s) PLUS the time to
+        # download the queued models at datacenter speed. The 2026-08-26 15:39
+        # run proved 60 s was far too tight: an 8-model pod (5460 MB) got a
+        # 278 s budget but ComfyUI was still installing when it expired, so a
+        # healthy pod was killed with a FALSE "did not become ready". Base is
+        # now 180 s and the download rate is a conservative 15 MB/s (25 MB/s
+        # was optimistic). The DOWNLOAD-STALL auto-terminate below (5 min of
+        # ZERO byte growth) remains the true money-safety guarantee and aborts
+        # regardless of this cap.
         total_mb = await self._estimate_total_download_mb()
-        download_secs = total_mb / 25.0 if total_mb else 0.0
-        budget = 60.0 + download_secs
+        download_secs = total_mb / 15.0 if total_mb else 0.0
+        budget = 180.0 + download_secs
         # Hard ceiling so a pathological size can never hold a pod forever.
-        budget = min(budget, 900.0)
+        budget = min(budget, 1500.0)
         timeout = min(timeout, budget)
         deadline = time.time() + timeout
         logger.info(
@@ -1210,6 +1230,41 @@ class RunPodManager:
                 errors.append(f"{filename}: {exc}")
                 logger.warning("[PodManager] Live download request for %s FAILED: %s", filename, exc)
         return {"ok": not errors, "started": started, "errors": errors}
+
+    async def fetch_pod_logs(self, which: str = "all") -> dict[str, Any]:
+        """Fetch a pod-side log through the port-8189 reporter (user request 2026-08-26).
+
+        The pod already produces full logs (bootstrap, ComfyUI, aria2c downloads,
+        GPU sampler) but the dashboard never surfaced them. This bridges them to
+        the UI. `which` is one of: all, bootstrap, comfyui, download, gpu, ls.
+
+        Returns {"ok": True, "which": ..., "log": "<text>"} or {"ok": False, "error": ...}.
+        """
+        if not self.state.pod_id:
+            return {"ok": False, "error": "No pod is running to fetch logs from."}
+        base = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
+        path = {
+            "all": "/alllogs",
+            "bootstrap": "/bootstraplog",
+            "comfyui": "/comfylog",
+            "download": "/dllog",
+            "gpu": "/gpulog",
+            "ls": "/ls",
+        }.get(which, "/alllogs")
+        try:
+            # FRESH PER-CALL CLIENT (same fix as the health check — the shared
+            # self._client never completes against the pod proxy in this process).
+            async with httpx.AsyncClient(timeout=15.0) as hc:
+                resp = await hc.get(f"{base}{path}")
+            if resp.status_code != 200:
+                logger.warning("[PodManager] Pod log fetch %s returned HTTP %d (expected 200).", path, resp.status_code)
+                return {"ok": False, "error": f"Reporter returned HTTP {resp.status_code}"}
+            text = resp.text
+            logger.info("[PodManager] Fetched pod log '%s' (%d chars).", which, len(text))
+            return {"ok": True, "logs": text}
+        except Exception as exc:
+            logger.warning("[PodManager] Pod log fetch %s FAILED: %s", path, exc)
+            return {"ok": False, "error": str(exc)}
 
 
 # Single shared instance for the whole app.

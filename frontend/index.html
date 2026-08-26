@@ -64,6 +64,25 @@
             </div>
 
             <div class="glass card">
+                <div class="card-title-row">
+                    <h2 class="card-title"><span class="title-accent"></span>Pod Logs</h2>
+                    <div class="pod-log-actions">
+                        <select id="pod-log-select" class="input input-inline" title="Which pod-side log to show">
+                            <option value="all">All logs</option>
+                            <option value="bootstrap">Setup (bootstrap)</option>
+                            <option value="comfyui">ComfyUI</option>
+                            <option value="download">Downloads (aria2c)</option>
+                            <option value="gpu">GPU (nvidia-smi)</option>
+                            <option value="ls">Models on disk</option>
+                        </select>
+                        <button class="btn btn-ghost btn-small" id="btn-refresh-pod-log" title="Refresh the pod log">Refresh</button>
+                    </div>
+                </div>
+                <p class="hint" id="pod-log-hint" hidden>No pod running — start a pod to see its live logs.</p>
+                <pre class="pod-log" id="pod-log" hidden></pre>
+            </div>
+
+            <div class="glass card">
                 <h2 class="card-title"><span class="title-accent"></span>Generation</h2>
                 <label class="field-label" for="workflow-select">Workflow</label>
                 <select id="workflow-select" class="input"></select>

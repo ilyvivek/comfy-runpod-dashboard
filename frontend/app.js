@@ -267,6 +267,7 @@ function updatePodUi(status) {
     $("btn-terminate").disabled = !active;
     $("btn-start").disabled = active;
     $("btn-generate").disabled = status.status !== "running" || state.generating;
+    updatePodLogVisibility(status.status);
 
     // Hide the boot-stage checklist once the session is over (nothing to show).
     if (status.status === "offline") $("boot-stages").hidden = true;
@@ -668,6 +669,45 @@ async function terminatePod() {
         toast(`Terminate failed: ${err.message}`, "error");
     }
     pollStatus();
+}
+
+/* ---------------- Pod Logs ---------------- */
+
+async function refreshPodLog() {
+    const which = $("pod-log-select").value;
+    const pre = $("pod-log");
+    const hint = $("pod-log-hint");
+    try {
+        const res = await api(`/api/pod/logs?which=${encodeURIComponent(which)}`);
+        if (res && res.ok) {
+            pre.textContent = res.logs || "(empty log)";
+            pre.hidden = false;
+            hint.hidden = true;
+            pre.scrollTop = pre.scrollHeight;
+        } else {
+            const msg = (res && res.error) || "Pod log unavailable";
+            pre.textContent = msg;
+            pre.hidden = false;
+            hint.hidden = true;
+        }
+    } catch (err) {
+        pre.textContent = `Could not fetch pod log: ${err?.message || String(err)}`;
+        pre.hidden = false;
+        hint.hidden = true;
+    }
+}
+
+function updatePodLogVisibility(status) {
+    const active = ["creating", "starting", "running"].includes(status);
+    $("pod-log-hint").hidden = active;
+    $("pod-log").hidden = !active;
+    // Throttle auto-refresh to ~once every 5 s so the status poll (every few
+    // seconds) does not hammer the log endpoint.
+    const now = Date.now();
+    if (active && (!state._lastPodLogFetch || now - state._lastPodLogFetch > 5000)) {
+        state._lastPodLogFetch = now;
+        refreshPodLog();
+    }
 }
 
 /* ---------------- Generation ---------------- */
@@ -1335,6 +1375,8 @@ async function init() {
     $("btn-terminate").addEventListener("click", terminatePod);
     $("btn-stall-terminate").addEventListener("click", terminatePod);
     $("btn-generate").addEventListener("click", generate);
+    $("btn-refresh-pod-log").addEventListener("click", refreshPodLog);
+    $("pod-log-select").addEventListener("change", refreshPodLog);
     $("btn-add-model").addEventListener("click", () => addModelRow());
     $("btn-resolve-civitai").addEventListener("click", resolveCivitaiLink);
     $("civitai-url-input").addEventListener("keydown", (e) => {

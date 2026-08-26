@@ -13,6 +13,29 @@ do not duplicate them here.
 ## 2. Current state
 
 - Latest commit: `6095272` (pushed). Exe in `dist/` REBUILT from this commit.
+- **2026-08-26 FIXES (exe REBUILT, pending user verification).** All six fixes
+  from the 15:39 test-run analysis are implemented:
+  - **Boot budget fixed** — `wait_until_comfy_ready` now uses
+    `180 s base + (queued MB / 15 MB/s)` (capped 1500 s) instead of the old
+    `60 s + MB/25`. The 60 s base was too tight: an 8-model pod (5460 MB) got a
+    278 s budget but ComfyUI was still installing (git clone + pip install of
+    torch) when it expired, so a healthy pod was killed with a FALSE "did not
+    become ready". The 5-min zero-byte auto-terminate remains the money-safety
+    net.
+  - **GPU logging added** — the pod bootstrap now runs a background
+    `nvidia-smi` sampler (utilization %, temp, VRAM used/total) every 5 s into
+    `/tmp/gpu.log`, served by the port-8189 reporter on `/gpulog`.
+  - **Pod logs surfaced** — new `GET /api/pod/logs?which=all|bootstrap|comfyui|
+    download|gpu|ls` endpoint + a "Pod Logs" card in the UI (left column) that
+    auto-refreshes while a pod is active and lets the user switch between all
+    the pod-side logs (bootstrap, ComfyUI, aria2c downloads, GPU, models-on-disk).
+  - **propose_combos reworked** — the response now includes a `building_blocks`
+    object: independent per-setting elements (every checkpoint, LoRA, VAE, and
+    every distinct steps/CFG/sampler/scheduler/resolution value, each tagged
+    with the recipe context it came from). The AI is instructed to tune EACH
+    setting independently instead of selecting a whole recipe bundle. The
+    existing `combos` contract is preserved so the frontend cards still work.
+  - Assistant knowledge file updated with the new pod-log/GPU/budget facts.
 - **FALSE-TIMEOUT BUG FIXED (commit `670f3f3`, pending user verification).**
   `wait_until_comfy_ready` in `backend/runpod_manager.py` was missing
   `return True` in its SUCCESS branch — it logged "COMFYUI FULLY BOOTED" four
@@ -69,22 +92,24 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. Rebuild the exe and verify the recipe-library-only flow (one app run)
-1. Run `scripts\build_exe.bat` (the exe is NOT yet rebuilt for the
-   recipe-library-only change; the rebuild also includes the false-timeout fix).
-2. Launch the exe, start a pod: boot must show "COMFYUI FULLY BOOTED" ONCE
-   with NO false "did not come online in time" error.
-3. Generate an image; confirm it saves; terminate the pod ($0 idle).
-4. Click "+ Import" in the Recipe Library card, drop a civitai-red PNG/MP4,
-   paste missing links, save; confirm the recipe appears.
-5. Click "Edit" on a saved recipe: confirm the panel opens, fill in any missing
-   download links, save; confirm the recipe updates.
-6. Ask the AI to generate an image: confirm it proposes `propose_combos` (3
-   combinations from the library, NOT browse_models), you pick one, and it
-   generates.
-7. Confirm a recipe whose custom node pack has no registry URL is flagged in
+### A. Verify the 2026-08-26 fixes (one app run)
+The exe was REBUILT with all of the following. Verify each:
+1. Launch the exe, start a pod: boot must show "COMFYUI FULLY BOOTED" ONCE
+   with NO false "did not come online in time" error. The boot budget is now
+   `180 s base + (queued MB / 15 MB/s)` (capped 1500 s) so an 8-model pod is
+   NOT killed while ComfyUI is still installing.
+2. Generate an image; confirm it saves; terminate the pod ($0 idle).
+3. While a pod is running, open the new "Pod Logs" card (left column): confirm
+   it shows live logs and the dropdown switches between All / Setup / ComfyUI /
+   Downloads / GPU / Models-on-disk. The GPU view must show nvidia-smi lines
+   (utilization %, temp, VRAM) every ~5 s.
+4. Ask the AI to generate an image: confirm it proposes `propose_combos` and
+   that the response now includes per-setting `building_blocks` (checkpoints,
+   LoRAs, VAEs, and distinct steps/CFG/sampler values) so the AI can tune each
+   setting independently rather than picking a whole recipe.
+5. Confirm a recipe whose custom node pack has no registry URL is flagged in
    the UI so the user can fill it in.
-8. Close the app; confirm a `backups/<timestamp>/` folder appears next to the
+6. Close the app; confirm a `backups/<timestamp>/` folder appears next to the
    exe containing the data files.
 
 ### B. Custom-node registry UI (next build step, NOT yet started)
@@ -134,6 +159,19 @@ lists the registry and lets the user add/update entries via
 - WebView2 blocks `navigator.clipboard` — use the pywebview ClipboardApi.
 - Feedback lives in BOTH `model_tracking.json` AND the PNG's `feedback` tEXt
   chunk. `model_tracking._basename` must stay module-level.
+- **Boot budget (2026-08-26):** `180 s base + (queued MB / 15 MB/s)`, capped
+  1500 s. The old `60 s + MB/25` killed healthy 8-model pods with a false
+  "did not become ready" while ComfyUI was still installing (git clone + pip
+  install of torch takes ~2-3 min). The 5-min zero-byte auto-terminate is the
+  real money-safety net.
+- **Pod-side logs (2026-08-26):** the port-8189 reporter serves `/bootstraplog`,
+  `/comfylog`, `/dllog`, `/gpulog` (nvidia-smi sampler every 5 s), `/ls`, and
+  `/alllogs`. The dashboard surfaces them via `GET /api/pod/logs?which=...` and
+  a "Pod Logs" UI card. GPU health is ONLY visible through `/gpulog`.
+- **propose_combos building_blocks (2026-08-26):** the response now includes a
+  `building_blocks` object (checkpoints, loras, vaes, settings) so the AI can
+  tune each setting independently. The `combos` list contract is preserved for
+  the frontend cards.
 
 ## 5. Transfer sentence (for the user)
 

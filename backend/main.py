@@ -264,6 +264,20 @@ async def pod_terminate() -> dict[str, Any]:
     return state.to_dict()
 
 
+@app.get("/api/pod/logs")
+async def pod_logs(which: str = "all") -> dict[str, Any]:
+    """Fetch a pod-side log (bootstrap, comfyui, download, gpu, ls, or all).
+
+    User request 2026-08-26: the pod produces full logs on port 8189 but the
+    dashboard never surfaced them. This bridges them to the UI so every logger
+    and service on the pod is visible. `which` selects the log; default 'all'.
+    """
+    result = await runpod_manager.fetch_pod_logs(which=which)
+    if not result.get("ok"):
+        logger.warning("[Server] Pod log fetch '%s' failed: %s", which, result.get("error"))
+    return result
+
+
 # ------------------------------------------------------------------ Workflows & generation
 
 @app.get("/api/workflows")
