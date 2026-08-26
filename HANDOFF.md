@@ -12,7 +12,7 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: `29a49b1` (pushed). Exe in `dist/` REBUILT from this commit.
+- Latest commit: `855a2e6` (pushed). Exe in `dist/` REBUILT from this commit.
 - **ComfyUI RESTORED to the last known-good state (user priority, 2026-08-26).**
   The user confirmed generation was working at 4pm on 8/25. Git timestamps
   pinpointed that as commit `542e197`. The two things that broke ComfyUI after
@@ -29,6 +29,13 @@ do not duplicate them here.
   breakage.
 - **The diffusers pivot is ABANDONED** (user reversed it). Do NOT re-introduce
   it unless the user explicitly asks again.
+- **FULL AI PLAN GENERATION RESTORED (commit `855a2e6`, 2026-08-26).** The
+  two-phase plan split (introduced in `3abcc44`) truncated the AI's plan at
+  `browse_models`. Restored the single full plan that runs all the way to
+  `generate`: set_prompt → set_negative_prompt → browse_models → add_model →
+  set_gpu → launch_pod → generate. The frontend already executes full plans
+  (pauses at browse_models for the pick, skips placeholder add_model steps),
+  so only `backend/assistant.py` instructions changed.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
