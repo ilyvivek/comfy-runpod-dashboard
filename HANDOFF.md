@@ -12,7 +12,32 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: `61f81d1` (pushed). Exe in `dist/` REBUILT from this commit.
+- Latest commit: `379f687` (pushed). Exe in `dist/` REBUILT from this commit.
+- **2026-08-27 DOWNLOAD-STALL SESSION (exe REBUILT, pending user verification).**
+  The 20:52 app run "didn't start up": pod `j2invogv9276tv` (A40 48GB) stalled
+  in the model-download step — the `qwen3vl_4b_fp8_scaled.safetensors` text
+  encoder (4.8 GB from HuggingFace) dropped to 0.5 MB/s at 99% and the boot
+  never reached "Installing custom nodes" or "Launching ComfyUI". This was NOT
+  the custom-node change (the nodes clone AFTER all downloads finish); it was
+  the recurring HuggingFace CDN throttle. Fixes (all in this session):
+  - **Per-download stall detector** (`pod_status_helper.py` `cmd_watch`): a
+    download below **10 MB/s** for **60 s** logs a loud WARNING; below 10 MB/s
+    for **300 s** the watcher KILLS that aria2c so the boot proceeds or fails
+    loudly instead of crawling. A **secondary trigger** fires when a download's
+    ETA stays above **5 min** for 60 consecutive seconds — but ONLY when the
+    speed is ALSO below the threshold (a large file at a healthy speed
+    legitimately has a long ETA and must never be killed). Plus an **absolute
+    per-download hard timeout** (≥10 min, scaled for large files) so no single
+    file can block the boot indefinitely. The kill reason is written into the
+    download's log so the abort is self-diagnosing in `/alllogs`.
+  - **HuggingFace pre-resolution** (`runpod_manager.py`
+    `resolve_hf_download_url`): HF `resolve/main/...` links answer 302/307 to a
+    CDN; the backend now pre-resolves them to the final CDN URL before
+    embedding in the bootstrap (like the Civitai R2 fix), so aria2c hits the
+    CDN directly instead of the throttled `resolve` hop. The HF bearer header
+    still attaches via a new `is_hf` flag (the final CDN URL no longer contains
+    "huggingface.co").
+  - Assistant knowledge file updated with the stall-detector + HF facts.
 - **2026-08-27 DYNAMIC SIZING + AUTO-RESOLVE SESSION (exe REBUILT, pending user
   verification).** From the user's real app run (20:32, 2026-08-26) which booted
   ComfyUI successfully but failed at GENERATION:
@@ -255,7 +280,22 @@ pack wasn't installed. Now verify:
 4. If generation still fails, check `dist/dashboard.log` for the exact missing
    node / error — the log-dump-on-timeout now captures the pod's own logs.
 
-### D. Cleanup
+### D. Verify the download-stall fixes in the APP (one app run)
+The exe was REBUILT with the download-stall fixes (2026-08-27). The previous
+run stalled because the qwen3vl text encoder crawled to 0.5 MB/s at 99% and
+the boot waited on it forever. Now verify:
+1. Launch the exe, start a pod with the Krea-2 recipe (which includes the
+   qwen3vl text encoder). The boot must NOT stall on a slow download — the
+   HF URL is now pre-resolved to the CDN, and if a download still crawls below
+   10 MB/s for 60 s the log shows a loud WARNING, and after 300 s it is killed
+   so the boot proceeds or fails loudly.
+2. Confirm the "Pod Logs" Downloads view shows the qwen3vl file downloading
+   from its final CDN URL (not the `resolve` hop).
+3. Generate an image; confirm it saves; terminate the pod ($0 idle).
+4. If a download is killed, check `dist/dashboard.log` / the pod's `/alllogs`
+   for the "[download] KILLED ..." line with the reason.
+
+### E. Cleanup
 - `dist/dashboard.log` rotation at the next confirmed-good milestone.
 - The `test_runs/` folder holds the 4 verified test images + README for future
   regression comparison.
@@ -328,6 +368,19 @@ pack wasn't installed. Now verify:
   "did not become ready" while ComfyUI was still installing (git clone + pip
   install of torch takes ~2-3 min). The 5-min zero-byte auto-terminate is the
   real money-safety net.
+- **Download stall detector + HF pre-resolution (2026-08-27):** the bootstrap
+  waits for EVERY download before launching ComfyUI, and the old stall detector
+  only fired on ZERO growth — so a file crawling at 0.5 MB/s was never flagged
+  and held the whole boot hostage (seen live: qwen3vl text encoder at 99%).
+  Now `cmd_watch` in `pod_status_helper.py` kills a download that stays below
+  **10 MB/s** for **300 s** (warns at 60 s), with a secondary trigger when the
+  ETA stays above **5 min** for 60 s (only when speed is ALSO below threshold),
+  plus an absolute per-download hard timeout (≥10 min, scaled for large files).
+  The kill reason is written to the download log. Separately,
+  `resolve_hf_download_url` in `runpod_manager.py` pre-resolves HF
+  `resolve/main/...` links to their final CDN URL (302/307) before embedding in
+  the bootstrap, so aria2c hits the CDN directly instead of the throttled
+  `resolve` hop; the HF bearer header still attaches via the `is_hf` flag.
 - **Pod-side logs (2026-08-26):** the port-8189 reporter serves `/bootstraplog`,
   `/comfylog`, `/dllog`, `/gpulog` (nvidia-smi sampler every 5 s), `/ls`, and
   `/alllogs`. The dashboard surfaces them via `GET /api/pod/logs?which=...` and

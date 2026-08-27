@@ -205,12 +205,53 @@ def cmd_download(name, mtype, url):
         _append_download(name, "failed")
 
 
+def _log_download(logpath, msg):
+    """Append a plain-English note to a download's log (visible in /alllogs)."""
+    try:
+        with open(logpath, "a") as f:
+            f.write(f"\n[download] {msg}\n")
+    except Exception:
+        pass
+
+
+def _kill_download(pid, logpath, name, reason):
+    """Kill a stalling/timing-out download and record WHY in its log.
+
+    The bootstrap's wait loop tails the download log on failure, so writing the
+    reason here makes the abort self-diagnosing (fix 2026-08-27).
+    """
+    _log_download(logpath, f"KILLED {name}: {reason}")
+    try:
+        os.kill(int(pid), 9)
+    except OSError:
+        pass
+
+
 def cmd_watch(name, logpath, pid, dest, url=""):
     total_mb = _content_length_mb(url)
     cmd_file(name, "active", 0, round(total_mb or 0, 1), 0, 0)
     last_size = 0.0
     last_t = time.time()
+    # STALL DETECTION (fix 2026-08-27, seen live): a download that crawls below
+    # the throughput threshold for too long must be killed so it can't hold the
+    # whole boot hostage (the qwen3vl text encoder dropped to 0.5 MB/s at 99%
+    # and ComfyUI never launched for minutes). Threshold = 10 MB/s (user
+    # request 2026-08-27): warn at 60 s below it, kill at 300 s. A long ETA
+    # (>5 min) sustained for 60 s ALSO counts as a stall, but only when the
+    # speed is ALSO below the threshold — a large file at a healthy speed
+    # legitimately has a long ETA and must never be killed.
+    SLOW_MBS = 10.0
+    SLOW_WARN_S = 60
+    SLOW_KILL_S = 300
+    ETA_HIGH_S = 300
+    # Absolute per-download backstop: no single file may run longer than this
+    # (at least 10 min, scaled up for very large files at ~10 MB/s).
+    HARD_TIMEOUT_S = max(600, int((total_mb or 0) / 10))
+    slow_since = None
+    started = time.time()
+    warned = False
     while True:
+        time.sleep(1)
         try:
             os.kill(int(pid), 0)
             alive = True
@@ -239,7 +280,7 @@ def cmd_watch(name, logpath, pid, dest, url=""):
             pass
         if total_mb is None and total_parsed:
             total_mb = total_parsed
-        # Speed measured OURSELVES from file growth (reliable even when the
+        # Speed measured ourselves from file growth (reliable even when the
         # log is fully buffered).
         now = time.time()
         dt = now - last_t
@@ -254,7 +295,37 @@ def cmd_watch(name, logpath, pid, dest, url=""):
         elif eta_text:
             eta = _eta_secs(eta_text)
         cmd_file(name, "active", round(done, 1), round(total_mb or 0, 1), round(speed, 1), round(eta or 0))
-        time.sleep(2)
+
+        # ---- STALL DETECTION ----
+        slow = speed < SLOW_MBS
+        eta_high = eta is not None and eta > ETA_HIGH_S
+        if slow:
+            if slow_since is None:
+                slow_since = now
+            slow_secs = now - slow_since
+            if slow_secs >= SLOW_WARN_S and not warned:
+                warned = True
+                _log_download(
+                    logpath,
+                    f"WARNING: {name} is SLOW ({speed:.1f} MB/s) for {int(slow_secs)}s"
+                    + (f" — ETA {int(eta)}s (>5 min)" if eta_high else "")
+                    + " — will abort if it stays slow.",
+                )
+            if slow_secs >= SLOW_KILL_S:
+                _kill_download(pid, logpath, name, f"below {SLOW_MBS} MB/s for {int(slow_secs)}s")
+                break
+        else:
+            slow_since = None
+        # ETA-high: a huge ETA sustained for 60 s is a SECONDARY stall signal,
+        # but only when the speed is ALSO below the threshold (a healthy large
+        # download at a good speed legitimately has a long ETA).
+        if slow and eta_high and slow_since is not None and (now - slow_since) >= SLOW_WARN_S and not warned:
+            warned = True
+            _log_download(logpath, f"WARNING: {name} ETA {int(eta)}s (>5 min) for {int(now - slow_since)}s — will abort if it stays slow.")
+        # Absolute per-download timeout backstop.
+        if now - started >= HARD_TIMEOUT_S:
+            _kill_download(pid, logpath, name, f"exceeded {int(HARD_TIMEOUT_S)}s hard timeout")
+            break
     # Process ended: success = destination present AND no .aria2 control file.
     if os.path.exists(dest + ".aria2") or not os.path.exists(dest):
         cmd_file(name, "failed", 0, round(total_mb or 0, 1), 0, 0)

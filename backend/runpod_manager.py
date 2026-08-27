@@ -24,6 +24,37 @@ import httpx
 from backend.config import CIVITAI_API_KEY, HF_TOKEN, RUNPOD_API_KEY
 from backend.civitai import is_civitai_url, resolve_final_download_url
 
+
+async def resolve_hf_download_url(download_url: str) -> str:
+    """Resolve a HuggingFace `resolve/main/...` URL to its final CDN URL.
+
+    HuggingFace `resolve` links answer HTTP 302/307 redirecting to a CDN
+    (cdn-lfs.huggingface.co / cas-bridge.xethub.hf.co). Following the redirect
+    up front lets aria2c hit the CDN directly instead of going through the
+    `resolve` hop, which is where the recurring throttle lives (seen live
+    2026-08-27: the qwen3vl text encoder crawled to 0.5 MB/s at 99%). This is
+    the same pre-resolution the Civitai fix already does for R2 URLs.
+
+    Returns the original URL unchanged if it is not a HuggingFace resolve link
+    or the redirect cannot be followed (the bootstrap then uses the original).
+    """
+    if not download_url or "huggingface.co" not in download_url:
+        return download_url
+    headers = {}
+    if HF_TOKEN:
+        headers["Authorization"] = f"Bearer {HF_TOKEN}"
+    try:
+        async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
+            resp = await client.head(download_url, headers=headers)
+            if resp.status_code in (301, 302, 303, 307, 308):
+                final_url = resp.headers.get("Location")
+                if final_url:
+                    logger.info("[PodManager] Resolved HuggingFace URL: %s -> %s", download_url[:80], final_url[:80])
+                    return final_url
+    except Exception as exc:
+        logger.warning("[PodManager] Could not resolve HuggingFace URL for %s: %s (using original)", download_url[:80], exc)
+    return download_url
+
 logger = logging.getLogger("PodManager")
 
 GRAPHQL_URL = "https://api.runpod.io/graphql"
@@ -306,13 +337,25 @@ class RunPodManager:
             # domain (civitai.com, civitai.red, ...) — VERIFIED LIVE 2026-08-27:
             # civitai.red gated models answer 401 without the bearer token.
             is_civitai = is_civitai_url(url)
+            # Track whether this came from HuggingFace so the auth header
+            # survives pre-resolution to the CDN (which no longer contains
+            # "huggingface.co"). Fix 2026-08-27.
+            is_hf = "huggingface.co" in url
             # Resolve Civitai URLs to final download URLs
             if is_civitai:
                 final_url = await resolve_final_download_url(url)
                 if final_url != url:
                     logger.info("[PodManager] Resolved Civitai URL for %s: %s -> %s", filename, url[:80], final_url[:80])
                 url = final_url
-            resolved_models.append({"type": mtype, "url": url, "filename": filename, "is_civitai": is_civitai})
+            # Resolve HuggingFace `resolve` URLs to their final CDN URL so
+            # aria2c hits the CDN directly (dodges the recurring `resolve`-hop
+            # throttle — seen live 2026-08-27: qwen3vl at 0.5 MB/s).
+            elif is_hf:
+                final_url = await resolve_hf_download_url(url)
+                if final_url != url:
+                    logger.info("[PodManager] Resolved HuggingFace URL for %s: %s -> %s", filename, url[:80], final_url[:80])
+                url = final_url
+            resolved_models.append({"type": mtype, "url": url, "filename": filename, "is_civitai": is_civitai, "is_hf": is_hf})
 
         # The status reporter is embedded FIRST so every setup phase is visible
         # to the dashboard from the very first second of the pod's life.
@@ -427,7 +470,10 @@ class RunPodManager:
             headers: list[str] = []
             # Auth tokens are passed as POD ENVIRONMENT VARIABLES (see create_pod),
             # never embedded in the script — so they can never leak into logs.
-            if "huggingface.co" in url and HF_TOKEN:
+            # Use the is_hf flag (not "huggingface.co" in url) so the bearer
+            # header survives pre-resolution to the CDN URL, which no longer
+            # contains "huggingface.co" (fix 2026-08-27).
+            if m.get("is_hf") and HF_TOKEN:
                 headers.append('--header="Authorization: Bearer $HF_TOKEN"')
             # CIVITAI AUTH FIX (verified from dashboard.log 2026-08-25): the
             # pre-resolved final URL is a PRESIGNED Cloudflare R2 address

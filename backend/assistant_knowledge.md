@@ -525,6 +525,34 @@ billing never runs on a stuck download. Failed downloads are reported in the
 `failed_files` field of boot_progress events — if you see one in the log,
 tell the user which file failed and propose re-launching or a different model.
 
+### Download stall detector + HF pre-resolution (added 2026-08-27)
+
+A slow-but-not-stalled download used to hold the whole boot hostage: the
+bootstrap waits for EVERY download to finish before launching ComfyUI, and the
+old stall detector only fired on ZERO growth — a file crawling at 0.5 MB/s was
+still "growing" so it was never flagged. Seen live 2026-08-27: the qwen3vl
+text encoder (4.8 GB from HuggingFace) dropped to 0.5 MB/s at 99% and ComfyUI
+never launched for minutes. Two fixes:
+
+- **Per-download stall detector (pod_status_helper.py `cmd_watch`):** if a
+  download stays below **10 MB/s** for **60 s** it logs a loud WARNING; if it
+  stays below 10 MB/s for **300 s** the watcher KILLS that aria2c process so
+  the boot can proceed or fail loudly instead of crawling. A **secondary
+  trigger** also fires when a download's ETA stays above **5 minutes** for 60
+  consecutive seconds — but ONLY when the speed is ALSO below the threshold (a
+  large file at a healthy speed legitimately has a long ETA and must never be
+  killed). There is also an **absolute per-download hard timeout** (at least
+  10 min, scaled up for very large files) so no single file can block the boot
+  indefinitely. The kill reason is written into the download's log so the
+  abort is self-diagnosing in `/alllogs`.
+- **HuggingFace pre-resolution (runpod_manager.py `resolve_hf_download_url`):**
+  HuggingFace `resolve/main/...` links answer HTTP 302/307 redirecting to a
+  CDN. The backend now pre-resolves them to the final CDN URL before embedding
+  in the bootstrap (exactly like the Civitai R2 fix), so aria2c hits the CDN
+  directly instead of going through the `resolve` hop where the throttle
+  lives. The HF bearer header still attaches because the model entry tracks
+  `is_hf` (the final CDN URL no longer contains "huggingface.co").
+
 ### Pod-side logs, GPU logging, and the boot budget (added 2026-08-26)
 
 The port-8189 status server also serves the pod's FULL logs, so nothing on the
