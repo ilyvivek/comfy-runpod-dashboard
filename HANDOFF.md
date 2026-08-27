@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-27 (twentieth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-27 (twenty-first handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
@@ -12,7 +12,33 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: `379f687` (pushed). Exe in `dist/` REBUILT from this commit.
+- Latest commit: `9df3fa9` (pushed). Exe in `dist/` REBUILT from this commit.
+- **2026-08-27 CUSTOM-NODE INSTALL + AI ERROR-FEED SESSION (exe REBUILT, pending
+  user verification).** The 20:52/21:16 app runs booted ComfyUI successfully but
+  failed at GENERATION with "Node 'Text Multiline' not found" (WAS pack) and
+  "Node 'Patch Sage Attention' not found" (KJNodes pack) — the custom-node
+  install silently failed. Fixes (all in this session, commit `9df3fa9`):
+  - **Per-node custom-node install** (`runpod_manager.py` bootstrap): each node
+    is cloned and its `requirements.txt` installed SEPARATELY with a timeout and
+    VISIBLE output. The old single `pip install -r */requirements.txt
+    2>/dev/null || true` silently swallowed every error — when one pack's deps
+    failed (e.g. WAS's heavy opencv/scipy), pip aborted the whole glob and NONE
+    of the nodes loaded. A failure in one pack can no longer block the others.
+  - **Custom-node pre-flight** (`main.py` + `runpod_manager.py`): before
+    submitting, the backend probes `/api/object_info` for every class_type the
+    recipe/workflow needs and fails fast with an actionable message naming the
+    missing node (instead of a generic "ComfyUI rejected the workflow").
+  - **Structured 400 parsing** (`comfy_client.py`): `submit_workflow` parses
+    ComfyUI's `missing_node_type` body into a clear "ComfyUI is missing a custom
+    node: 'X'" error.
+  - **Real-time AI error feed**: the frontend `generate()` catch now calls
+    `window.__assistantError` on HTTP 502 (previously only the WebSocket
+    `generation_error` path did), so the AI auto-diagnoses and proposes a fix
+    plan in real time. The backend also records the last generation error
+    (`set_last_generation_error`) and surfaces it in the assistant snapshot as
+    "LAST GENERATION ERROR (diagnose this)".
+  - Assistant knowledge file updated with the per-node install + error-feed
+    facts.
 - **2026-08-27 DOWNLOAD-STALL SESSION (exe REBUILT, pending user verification).**
   The 20:52 app run "didn't start up": pod `j2invogv9276tv` (A40 48GB) stalled
   in the model-download step — the `qwen3vl_4b_fp8_scaled.safetensors` text
@@ -300,6 +326,25 @@ the boot waited on it forever. Now verify:
 - The `test_runs/` folder holds the 4 verified test images + README for future
   regression comparison.
 
+### F. Verify the custom-node install + AI error-feed fixes in the APP (one app run)
+The exe was REBUILT with the per-node custom-node install, custom-node
+pre-flight, structured 400 parsing, and real-time AI error feed (2026-08-27,
+commit `9df3fa9`). The previous runs booted ComfyUI but failed at GENERATION
+with "Node 'Text Multiline' not found" / "Node 'Patch Sage Attention' not
+found". Now verify:
+1. Launch the exe, click "Use" on the Krea-2 recipe (packs pre-filled), start
+   the pod, and wait for it to boot.
+2. Generate an image. It must SUCCEED now — the WAS + KJNodes packs install
+   per-node with visible output, so `Text Multiline` and `Patch Sage Attention`
+   are registered. Confirm it saves; terminate the pod ($0 idle).
+3. If generation still fails, the error must now be ACTIONABLE: the assistant
+   panel should auto-open with a "Generation failed: ComfyUI is missing a
+   custom node: 'X'" message and propose a fix plan in real time (the HTTP 502
+   path now calls `window.__assistantError`). The snapshot also shows "LAST
+   GENERATION ERROR (diagnose this)".
+4. Confirm the "Pod Logs" Setup view shows per-node install lines ("Installing
+   python deps for <pack>...") and any failure names the exact pack.
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - RunPod deploy MUST use REST (`https://rest.runpod.io/v1/pods`); GraphQL
@@ -389,6 +434,25 @@ the boot waited on it forever. Now verify:
   `building_blocks` object (checkpoints, loras, vaes, settings) so the AI can
   tune each setting independently. The `combos` list contract is preserved for
   the frontend cards.
+- **Per-node custom-node install (2026-08-27):** the bootstrap installs each
+  custom node's `requirements.txt` SEPARATELY with a timeout and visible output.
+  The old single `pip install -r */requirements.txt 2>/dev/null || true`
+  silently swallowed every error — when one pack's deps failed (e.g. WAS's
+  heavy opencv/scipy), pip aborted the whole glob and NONE of the nodes loaded,
+  so ComfyUI rejected the workflow with "Node 'X' not found" (seen live: 'Text
+  Multiline', 'Patch Sage Attention'). A failure in one pack can no longer
+  block the others.
+- **Custom-node pre-flight + structured 400 (2026-08-27):** before submitting,
+  the backend probes `/api/object_info` for every class_type the recipe/workflow
+  needs and fails fast with an actionable message naming the missing node.
+  `submit_workflow` also parses ComfyUI's `missing_node_type` 400 body into a
+  clear "ComfyUI is missing a custom node: 'X'" error.
+- **Real-time AI error feed (2026-08-27):** the frontend `generate()` catch now
+  calls `window.__assistantError` on HTTP 502 (previously only the WebSocket
+  `generation_error` path did), so the AI auto-diagnoses and proposes a fix plan
+  in real time. The backend records the last generation error
+  (`set_last_generation_error`) and surfaces it in the assistant snapshot as
+  "LAST GENERATION ERROR (diagnose this)".
 
 ## 5. Transfer sentence (for the user)
 
