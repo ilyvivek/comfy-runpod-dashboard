@@ -13,6 +13,23 @@ do not duplicate them here.
 ## 2. Current state
 
 - Latest commit: `00c8351` (pushed). Exe in `dist/` REBUILT from that commit.
+- **2026-08-27 TWO-PHASE GPU DEPLOY + FALLBACK-STRATEGY CHOICE (this session,
+  pending user verification).** The user found that when their selected 48 GB
+  A40 was sold out, the app silently deployed a 24 GB RTX 3090 — downgrading
+  their explicit choice. Fix: the app now ASKS the user which fallback strategy
+  to use when the selected GPU is sold out (user chose "ask me every time"):
+  - **Backend** (`runpod_manager.py`): new `PodSoldOutError`; `create_pod` gains
+    a `fallback_strategy` param (`None`/`same_grade`/`cheapest_fit`). When
+    `None` (not yet chosen), the ladder is restricted to the user's own pick —
+    if it is sold out, `PodSoldOutError` is raised (never a silent downgrade).
+    `same_grade` keeps GPUs with ≥ the selected GPU's VRAM; `cheapest_fit` uses
+    the model VRAM floor. `main.py` returns `{"status": "needs_choice", ...}`
+    on `PodSoldOutError` (HTTP 200, not an error) with the two strategy options.
+  - **Frontend** (`app.js` + `index.html`): a glassmorphic "GPU sold out" modal
+    appears when the backend returns `needs_choice`, with two buttons — "Keep my
+    GPU tier" (`same_grade`) and "Cheapest GPU that can still run the models"
+    (`cheapest_fit`). The chosen strategy is re-sent as `fallback_strategy`.
+  - Backend imports clean; `node --check frontend/app.js` passes. Exe REBUILT.
 - **2026-08-27 VRAM FLOOR REVISED TO CONCURRENT-LOAD + OUTPUT-SAVE FIX ACTIVE
   (this session, pending user verification).** Diagnosed the user's most recent
   run (pod `pwm7mz4hxowjye9r`, 08:55–09:01) from `dist/dashboard.log`:
@@ -440,6 +457,12 @@ ACTIVE. Verify in the app:
 5. If generation still fails, the error must name the exact pack/model; the AI
    panel auto-opens and the AI's full proposed actions + your approve/deny are
    logged.
+6. **Sold-out GPU must PROMPT, not downgrade.** Pick a GPU that is likely sold
+   out (e.g. a 48 GB A40). When it is rejected, a "GPU sold out" modal must
+   appear with two buttons — "Keep my GPU tier" and "Cheapest GPU that can still
+   run the models". Choosing "Keep my GPU tier" must only try 48 GB+ cards;
+   choosing "Cheapest" may pick a smaller card that still meets the model VRAM
+   floor. It must NEVER silently deploy a smaller card without asking.
 
 ### B. Verify the boot-reliability fixes in the APP (one app run)
 The exe was REBUILT with all the boot-reliability fixes (commits `50dec55`,
@@ -692,12 +715,13 @@ found". Now verify:
 
 Read HANDOFF.md and AGENTS.md in the project root, then continue with the
 pending modifications in HANDOFF.md section 3 (start with section 3A — verify
-the path-normalization + model-type + VRAM-floor + output-save fixes in the app
-with one run: click "Use" on the Krea-2 recipe, start the pod, and generate; it
-should now succeed because the `Krea2\` subfolder prefix in the model path is
-stripped at generate time, the image must save DIRECTLY into
-`outputs/YYYY-MM-DD/` with NO subfolder, and the VRAM floor must now accept a
-24 GB card for Krea-2 (log line "~19 GB loads at once", not "total across ALL
-queued models"). The exe was REBUILT this session so all three fixes are ACTIVE
-in the running app. Then continue with the remaining app-verification items in
-sections 3B onward).
+the path-normalization + model-type + VRAM-floor + output-save + sold-out-GPU
+fixes in the app with one run: click "Use" on the Krea-2 recipe, start the pod,
+and generate; it should now succeed because the `Krea2\` subfolder prefix in the
+model path is stripped at generate time, the image must save DIRECTLY into
+`outputs/YYYY-MM-DD/` with NO subfolder, the VRAM floor must now accept a 24 GB
+card for Krea-2 (log line "~19 GB loads at once", not "total across ALL queued
+models"), and a sold-out GPU must show a "GPU sold out" modal asking whether to
+keep the GPU tier or use the cheapest that fits — never silently downgrade. The
+exe was REBUILT this session so all fixes are ACTIVE in the running app. Then
+continue with the remaining app-verification items in sections 3B onward).

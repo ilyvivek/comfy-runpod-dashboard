@@ -25,6 +25,17 @@ from backend.config import CIVITAI_API_KEY, HF_TOKEN, RUNPOD_API_KEY
 from backend.civitai import is_civitai_url, resolve_final_download_url
 
 
+class PodSoldOutError(RuntimeError):
+    """Raised when the user's selected GPU is sold out and the app must ask the
+    user which fallback strategy to use (fix 2026-08-27). Carries the sold-out
+    GPU label and the two strategy options so the caller can prompt the user.
+    """
+
+    def __init__(self, sold_gpu_label: str, message: str = ""):
+        self.sold_gpu_label = sold_gpu_label
+        super().__init__(message or f"Selected GPU '{sold_gpu_label}' is sold out.")
+
+
 async def resolve_hf_download_url(download_url: str) -> str:
     """Resolve a HuggingFace `resolve/main/...` URL to its final CDN URL.
 
@@ -640,6 +651,7 @@ class RunPodManager:
         container_disk_gb: int = 30,
         gpu_candidates: list[dict[str, Any]] | None = None,
         on_boot: Optional[Any] = None,
+        fallback_strategy: Optional[str] = None,
     ) -> PodState:
         """Deploy a fresh on-demand pod. Refuses if a pod is already active.
 
@@ -777,14 +789,36 @@ class RunPodManager:
                 # largest single model so we never under-size.
                 concurrent = max((_model_vram_gb(m) for m in models), default=0.0)
             min_vram = concurrent + 2.0  # headroom for activations + ComfyUI
+            # FALLBACK STRATEGY (fix 2026-08-27, seen live): the ladder used to
+            # fall back to the cheapest way that merely met the VRAM floor.
+            # When the user's 48 GB A40 was sold out, it deployed a 24 GB RTX
+            # 3090 — silently downgrading the user's explicit choice. The user
+            # now chooses the strategy when a GPU is sold out:
+            #   "same_grade"  -> keep GPUs with >= the selected GPU's VRAM
+            #                    (never downgrade; min = max(floor, user_vram)).
+            #   "cheapest_fit"-> the cheapest GPU that can run the models
+            #                    (may go below the pick, but never below what
+            #                    the models need; min = floor).
+            #   None (not yet chosen) -> only the user's own pick is tried; if
+            #                    it is sold out, PodSoldOutError is raised so the
+            #                    frontend can ask the user which strategy to use.
+            # user_vram is the selected GPU's VRAM (0 if the pick carried no
+            # vram_gb, in which case the floor alone applies either way).
+            if fallback_strategy == "same_grade":
+                min_vram = max(min_vram, user_vram)
+            elif fallback_strategy is None:
+                # Not yet chosen: restrict the ladder to the user's own pick so
+                # a sold-out pick surfaces as PodSoldOutError (not a silent
+                # downgrade). The user's pick is attempts[0] (gpu_id).
+                options = [(g, c) for (g, c) in options if g.get("id") == gpu_id]
             before = len(options)
             options = [(g, c) for (g, c) in options if (g.get("vram_gb") or 0) >= min_vram]
             dropped = before - len(options)
             if dropped:
                 logger.warning(
-                    "[PodManager] VRAM floor: %d GPU/cloud option(s) dropped (need >= %.0f GB VRAM for the queued models; %.1f GB loads at once). "
-                    "This prevents deploying a model to a GPU too small to run it (seen live: 12.8 GB model on an 8 GB GPU).",
-                    dropped, min_vram, concurrent,
+                    "[PodManager] VRAM floor: %d GPU/cloud option(s) dropped (need >= %.0f GB VRAM for the queued models; %.1f GB loads at once; user's pick was %.0f GB). "
+                    "This prevents deploying a model to a GPU too small to run it (seen live: 12.8 GB model on an 8 GB GPU) and never downgrades the user's selection.",
+                    dropped, min_vram, concurrent, user_vram,
                 )
         # DYNAMIC DISK SIZING (user request 2026-08-27): the pod's container
         # disk must hold ComfyUI itself (~3 GB) PLUS every queued model file.
@@ -877,6 +911,15 @@ class RunPodManager:
                 raise
 
         if last_error:
+            # If the user hasn't chosen a fallback strategy yet, the ladder was
+            # restricted to their own pick. A sold-out pick must surface as
+            # PodSoldOutError so the frontend can ASK the user which strategy to
+            # use (fix 2026-08-27) — never silently downgrade.
+            if fallback_strategy is None:
+                self.state.status = "error"
+                self.state.error = f"Selected GPU '{gpu_label}' is sold out right now."
+                logger.warning("[PodManager] Selected GPU '%s' is sold out — asking the user which fallback strategy to use. Raw last error: %s", gpu_label, _redact(last_error))
+                raise PodSoldOutError(gpu_label)
             friendly = (
                 f"None of the {total_attempts} GPU/cloud option(s) had capacity "
                 "right now. This is normal at busy times — try again in a few "

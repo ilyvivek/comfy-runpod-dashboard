@@ -628,22 +628,22 @@ async function resolveCivitaiLink() {
     }
 }
 
-async function startPod() {
+async function startPod(fallbackStrategy = null) {
     const gpuSel = $("gpu-select");
     // selectedIndex now points past the placeholder option (index 0), so look
     // up by the selected option VALUE instead (user report 2026-08-25).
     const gpuId = gpuSel.value || "";
     const chosen = state.gpus.find((g) => g.id === gpuId) || {};
     if (!gpuId || !chosen.id) {
-        log("Pod launch refused: no GPU selected. Pick a GPU first (or let the AI plan include one).", "err");
+        log("Pod launch refused: no GPU was selected. Pick a GPU first (or let the AI plan include one).", "err");
         toast("Select a GPU before launching the pod.", "error");
         return;
     }
-    // Fallback candidates: EVERY available GPU, cheapest first. No hardcoded
-    // VRAM floor — the backend's own ladder tries the cheapest option that can
-    // actually run the selected models (user mandate 2026-08-25). Per-cloud
-    // prices are passed through so the backend ranks every GPU+cloud pair on
-    // ONE global cheapest-first ladder.
+    // Fallback candidates: EVERY GPU, cheapest first. No hardcoded VRAM floor —
+    // the backend's own ladder tries the cheapest option that can actually run
+    // the selected models (user mandate 2026-08-25). Per-cloud prices are passed
+    // through so the backend ranks every GPU+cloud pair on ONE global
+    // cheapest-first ladder.
     const candidates = state.gpus
         .filter((g) => g.cost_per_hr > 0)
         .sort((a, b) => Math.min(a.community_price || a.cost_per_hr, a.secure_price || a.cost_per_hr) -
@@ -667,12 +667,24 @@ async function startPod() {
         custom_nodes: $("nodes-input").value.split("\n").map((s) => s.trim()).filter(Boolean),
         container_disk_gb: parseInt($("disk-input").value, 10) || 30,
         gpu_candidates: candidates,
+        // When the user has chosen a fallback strategy (via the sold-out modal),
+        // pass it through so the backend builds the ladder accordingly.
+        fallback_strategy: fallbackStrategy,
     };
     log(`Launching pod: gpu=${payload.gpu_label}, disk=${payload.container_disk_gb} GB, ${payload.models.length} model(s), ${payload.custom_nodes.length} custom node(s).`);
     $("btn-start").disabled = true;
     resetBootStages();
     try {
-        await api("/api/pod/start", { method: "POST", body: JSON.stringify(payload) });
+        const res = await api("/api/pod/start", { method: "POST", body: JSON.stringify(payload) });
+        // The selected GPU is sold out and the user hasn't chosen a fallback
+        // strategy yet — show the modal so they can decide (fix 2026-08-27).
+        if (res && res.status === "needs_choice") {
+            $("gpu-fallback-message").textContent =
+                `The GPU you selected (${res.sold_gpu || payload.gpu_label}) is sold out right now. How should I find an alternative?`;
+            $("gpu-fallback-overlay").hidden = false;
+            $("btn-start").disabled = false;
+            return;
+        }
         log("Pod creation accepted — waiting for it to boot and install models (this can take several minutes)...", "ok");
         toast("Pod launching — watch the status pill.", "success");
     } catch (err) {
@@ -1434,6 +1446,22 @@ async function init() {
     $("feedback-overlay").addEventListener("click", (e) => {
         if (e.target === $("feedback-overlay")) closeFeedbackModal();
     });
+
+    // ---- GPU fallback modal (sold-out GPU) ----
+    const closeGpuFallback = () => { $("gpu-fallback-overlay").hidden = true; };
+    $("gpu-fallback-close").addEventListener("click", closeGpuFallback);
+    $("gpu-fallback-overlay").addEventListener("click", (e) => {
+        if (e.target === $("gpu-fallback-overlay")) closeGpuFallback();
+    });
+    $("gpu-fallback-same").addEventListener("click", () => {
+        closeGpuFallback();
+        startPod("same_grade");
+    });
+    $("gpu-fallback-cheapest").addEventListener("click", () => {
+        closeGpuFallback();
+        startPod("cheapest_fit");
+    });
+
     $("cost-balance").addEventListener("click", () => {
         if ($("cost-balance").textContent.includes("runpod.io")) {
             console.log("[Dashboard] Balance slot clicked — opening RunPod console (https://console.runpod.io/) in a new tab.");

@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field
 
 from backend.config import APP_HOST, APP_PORT, OUTPUT_DIR, missing_secrets
 from backend.comfy_client import ComfyClient
-from backend.runpod_manager import runpod_manager
+from backend.runpod_manager import PodSoldOutError, runpod_manager
 
 # Importing the assistant at startup attaches its recent-log ring buffer to
 # the root logger, so the last-50-lines tail (assistant awareness +
@@ -119,6 +119,12 @@ class PodStartRequest(BaseModel):
     custom_nodes: list[str] = []
     container_disk_gb: int = 30
     gpu_candidates: list[GpuCandidate] = []
+    # Fallback strategy when the selected GPU is sold out (fix 2026-08-27):
+    #   None (default) -> only the user's pick is tried; if sold out, the app
+    #                      returns "needs_choice" so the user can decide.
+    #   "same_grade"   -> only GPUs with >= the selected GPU's VRAM.
+    #   "cheapest_fit" -> the cheapest GPU that can run the models.
+    fallback_strategy: str | None = None
 
 
 class GenerateRequest(BaseModel):
@@ -240,7 +246,21 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             container_disk_gb=req.container_disk_gb,
             gpu_candidates=[c.model_dump() for c in req.gpu_candidates],
             on_boot=_on_boot,
+            fallback_strategy=req.fallback_strategy,
         )
+    except PodSoldOutError as exc:
+        # The selected GPU is sold out and the user hasn't chosen a fallback
+        # strategy yet. Return a "needs_choice" response (NOT an error) so the
+        # frontend can ask the user which strategy to use (fix 2026-08-27).
+        logger.info("[Server] Selected GPU '%s' is sold out — asking the user which fallback strategy to use.", exc.sold_gpu_label)
+        return {
+            "status": "needs_choice",
+            "sold_gpu": exc.sold_gpu_label,
+            "options": [
+                {"id": "same_grade", "label": "Keep my GPU tier (only GPUs with at least as much memory)"},
+                {"id": "cheapest_fit", "label": "Cheapest GPU that can still run the models"},
+            ],
+        }
     except RuntimeError as exc:
         # Log BEFORE raising so pod-start failures are always diagnosable
         # from dashboard.log alone (a silent failure here once hid the

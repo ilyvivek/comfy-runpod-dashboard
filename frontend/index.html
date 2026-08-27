@@ -208,8 +208,28 @@
         </div>
     </div>
 
-    <!-- Recipe import modal: drop a civitai-red PNG/MP4, review what was
-         extracted, paste any missing download links, then save. -->
+    <!-- GPU fallback modal: shown when the selected GPU is sold out, so the
+         user can choose how the app should find an alternative (fix 2026-08-27). -->
+    <div class="feedback-overlay" id="gpu-fallback-overlay" hidden>
+        <div class="feedback-modal glass">
+            <div class="feedback-header">
+                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>GPU sold out</h2>
+                <button class="btn btn-ghost btn-small" id="gpu-fallback-close" title="Close">✕</button>
+            </div>
+            <div class="feedback-main">
+                <div class="feedback-body">
+                    <p class="hint" id="gpu-fallback-message">The GPU you selected is sold out right now. How should I find an alternative?</p>
+                    <div class="feedback-actions" style="flex-direction:column; align-items:stretch; gap:10px">
+                        <button class="btn btn-primary" id="gpu-fallback-same">Keep my GPU tier (only GPUs with at least as much memory)</button>
+                        <button class="btn btn-ghost" id="gpu-fallback-cheapest">Cheapest GPU that can still run the models</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Recipe import modal: drop a civitai-red PNG/MP4, watch what was processed,
+         extracted, then the user can paste any missing download links, then save. -->
     <div class="feedback-overlay" id="recipe-overlay" hidden>
         <div class="feedback-modal glass recipe-modal">
             <div class="feedback-header">
