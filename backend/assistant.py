@@ -126,6 +126,30 @@ def load_guidelines() -> str:
     )
 
 ACTION_INSTRUCTIONS = """
+## Read-only web lookups (2026-08-27)
+
+You have a SAFE, READ-ONLY window onto the internet. When you need a fact you
+do not have (e.g. "which pack provides node JWFloatDiv", "how do I install
+pack X", "what does this error mean"), you may emit a ```web-tool block in
+your reply and the app executes it for you with NO approval needed:
+
+```web-tool
+{"search": "your search query"}
+```
+
+or to read a specific page:
+
+```web-tool
+{"fetch": "https://example.com/some-page"}
+```
+
+The app runs the lookup, feeds the results back to you, and you continue.
+You may make up to 3 lookups per turn. This is STRICTLY READ-ONLY — it only
+fetches text and never changes anything. Any change to the app (launch pod,
+edit knowledge, add model, etc.) must STILL be an ```app-actions proposal
+awaiting the user's approval. Never use web-tool to look up or fetch anything
+that would spend money or modify the user's machine.
+
 ## How to propose changes (CRITICAL)
 
 You can PROPOSE changes to the app. You can NEVER apply them yourself and you
@@ -176,6 +200,17 @@ Available action types:
                                                     submits the recipe's OWN stored graph.
                                                     Use this when the user explicitly wants to
                                                     reproduce a specific saved recipe.
+- {"type": "add_custom_node", "pack": "pack-name", "url": "https://github.com/.../..."}
+                                                    — add a custom-node pack to the registry so the
+                                                    next pod installs it. Use this when a generation
+                                                    fails because ComfyUI is missing a node (e.g.
+                                                    "ComfyUI is missing node 'JWFloatDiv' — install
+                                                    pack https://github.com/jamesWalker55/comfyui-various").
+                                                    Find the correct git URL with a read-only web-tool
+                                                    search first (e.g. "which ComfyUI pack provides node
+                                                    X"). The user approves; approving saves the pack→URL
+                                                    to the custom-node registry AND appends it to the
+                                                    Custom Nodes box so the next pod launch installs it.
 - {"type": "clear_models"}                          — remove all model rows
 - {"type": "launch_pod"}                            — same as the Launch Pod button (bills money!)
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
@@ -952,6 +987,11 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
 _ACTIONS_RE = re.compile(r"```app-actions\s*(\{.*\})[^}]*$", re.DOTALL)
 # Agent-mode plan block: {"plan": [ {step, action, note}, ... ]}
 _PLAN_RE = re.compile(r"```app-plan\s*(\{.*\})[^}]*$", re.DOTALL)
+# Read-only web-tool block (2026-08-27): {"search": "..."} or {"fetch": "..."}.
+# The model emits this to do a READ-ONLY lookup; the app executes it with NO
+# approval (read-only) and feeds the result back to the model. State-changing
+# actions still go through app-actions and require approval.
+_WEBTOOL_RE = re.compile(r"```web-tool\s*(\{.*?\})\s*```", re.DOTALL)
 
 
 def _repair_actions_json(raw: str):
@@ -1040,6 +1080,53 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
     return cleaned, actions, invalid_block, error_text, []
 
 
+def _extract_web_tools(reply: str) -> tuple[str, list[dict[str, Any]]]:
+    """Find and parse ```web-tool blocks in a reply.
+
+    Returns (cleaned_reply, tools) where `tools` is a list of parsed dicts
+    (each {"search": "..."} or {"fetch": "..."}). The blocks are REMOVED from
+    the reply so the user never sees raw JSON. Read-only by design — the caller
+    executes each tool and feeds the result back to the model (2026-08-27).
+    """
+    tools: list[dict[str, Any]] = []
+    cleaned = reply
+    for match in _WEBTOOL_RE.finditer(reply):
+        raw = match.group(1)
+        try:
+            parsed = json.loads(raw)
+        except (json.JSONDecodeError, ValueError) as exc:
+            logger.warning("[Assistant] web-tool block was invalid JSON (%s) — ignoring it. Raw: %.200s", exc, raw)
+            continue
+        if isinstance(parsed, dict) and ("search" in parsed or "fetch" in parsed):
+            tools.append(parsed)
+        else:
+            logger.warning("[Assistant] web-tool block had no 'search' or 'fetch' key — ignoring it: %.200s", raw)
+    if tools:
+        cleaned = _WEBTOOL_RE.sub("", reply).strip()
+        logger.info("[Assistant] Reply contains %d read-only web-tool call(s): %s", len(tools), [list(t.keys()) for t in tools])
+    return cleaned, tools
+
+
+async def _run_web_tools(tools: list[dict[str, Any]]) -> str:
+    """Execute read-only web-tool calls and return a single text block of results.
+
+    Each tool is executed server-side with NO approval (read-only lookups only,
+    user mandate 2026-08-27). The returned text is appended as a user message
+    so the model can read the results and continue. Never raises.
+    """
+    from backend.web_search import fetch_url, web_search
+
+    parts: list[str] = []
+    for tool in tools:
+        if "search" in tool:
+            parts.append(web_search(str(tool.get("search") or "")))
+        elif "fetch" in tool:
+            parts.append(fetch_url(str(tool.get("fetch") or "")))
+    if not parts:
+        return ""
+    return "\n\n".join(parts)
+
+
 async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
     """Send one assistant turn to OpenRouter. Returns {reply, actions}."""
     if not OPENROUTER_API_KEY:
@@ -1067,6 +1154,7 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
     last_error = "unknown error"
     retried_invalid_json = False  # one polite "your JSON was broken" retry per chat turn
     retried_empty = False         # one polite "your reply was EMPTY" retry per chat turn
+    _web_tool_calls = 0           # read-only web-tool calls this turn (capped at 3)
     async with httpx.AsyncClient(timeout=90.0) as client:
         for attempt in range(1, 4):
             try:
@@ -1119,6 +1207,26 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
             reasoning = str(reasoning).strip()
             clean_reply, actions, invalid_block, json_error, plan = _extract_actions(reply)
             logger.info("[Assistant] Reply received (%d characters, %d proposed action(s), %d plan step(s), %d reasoning chars) on attempt %d.", len(clean_reply), len(actions), len(plan), len(reasoning), attempt)
+            # READ-ONLY WEB-TOOL LOOP (2026-08-27): if the model emitted a
+            # ```web-tool block, execute it server-side (NO approval — read-only
+            # lookups only), append the results as a user message, and re-call
+            # the model. Capped at 3 tool calls per turn to bound cost/latency.
+            # State-changing actions still go through app-actions + approval.
+            if _web_tool_calls < 3:
+                _clean, tools = _extract_web_tools(reply)
+                if tools:
+                    _web_tool_calls += 1
+                    results = await _run_web_tools(tools)
+                    logger.info("[Assistant] Executed %d read-only web-tool call(s) (turn total %d/3); feeding results back to the model.", len(tools), _web_tool_calls)
+                    messages.append({"role": "assistant", "content": reply})
+                    messages.append({"role": "user", "content": (
+                        "Web tool results (read-only, already executed for you):\n\n"
+                        + (results or "(no results)")
+                        + "\n\nUse these results to answer the user. You may emit another "
+                        "```web-tool block if you need one more lookup, or give your final "
+                        "answer now (with any app-actions block if you propose changes)."
+                    )})
+                    continue
             if invalid_block and not retried_invalid_json:
                 # One polite retry: tell the model its JSON was broken and ask
                 # it to resend the SAME proposals as valid JSON.
@@ -1195,6 +1303,7 @@ async def chat_stream(
     last_error = "unknown error"
     retried_invalid_json = False
     retried_empty = False
+    _web_tool_calls = 0           # read-only web-tool calls this turn (capped at 3)
     async with httpx.AsyncClient(timeout=120.0) as client:
         for attempt in range(1, 4):
             yield {"type": "status", "message": "API Request..."}
@@ -1253,6 +1362,24 @@ async def chat_stream(
                         )
                     clean_reply, actions, invalid_block, json_error, plan = _extract_actions(reply)
                     logger.info("[Assistant] Streamed reply received (%d characters, %d proposed action(s), %d plan step(s), %d reasoning chars) on attempt %d.", len(clean_reply), len(actions), len(plan), len(reasoning), attempt)
+                    # READ-ONLY WEB-TOOL LOOP (2026-08-27): same as chat() — if
+                    # the model emitted a ```web-tool block, execute it (NO
+                    # approval, read-only), feed results back, and re-call.
+                    if _web_tool_calls < 3:
+                        _clean, tools = _extract_web_tools(reply)
+                        if tools:
+                            _web_tool_calls += 1
+                            results = await _run_web_tools(tools)
+                            logger.info("[Assistant] Executed %d read-only web-tool call(s) (turn total %d/3); feeding results back to the model.", len(tools), _web_tool_calls)
+                            messages.append({"role": "assistant", "content": reply})
+                            messages.append({"role": "user", "content": (
+                                "Web tool results (read-only, already executed for you):\n\n"
+                                + (results or "(no results)")
+                                + "\n\nUse these results to answer the user. You may emit another "
+                                "```web-tool block if you need one more lookup, or give your final "
+                                "answer now (with any app-actions block if you propose changes)."
+                            )})
+                            continue
                     if invalid_block and not retried_invalid_json:
                         retried_invalid_json = True
                         logger.warning("[Assistant] Asking the model to resend its actions block (previous one was invalid JSON: %s).", json_error)

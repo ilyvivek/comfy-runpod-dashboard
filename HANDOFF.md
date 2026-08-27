@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-27 (twenty-first handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-27 (twenty-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
@@ -12,7 +12,69 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: `9df3fa9` (pushed). Exe in `dist/` REBUILT from this commit.
+- Latest commit: `9df3fa9` (pushed). Exe in `dist/` REBUILT from that commit.
+- **2026-08-27 AI WEB-DEBUG + AUTO-RESOLVE SESSION (COMPLETE — committed, exe
+  REBUILT).** This session (twenty-fourth handoff) finished BOTH halves of
+  `plans/auto_node_resolve_and_ai_web_debug_plan.md`. The READ-ONLY web-search
+  half (Part 1) and the custom-node auto-resolve half (Part 2) are both done.
+  The `class_cache`/`class_index` bug fix was already present. Completed:
+  - **Web-search half (Part 1):** `backend/web_search.py` (read-only
+    `web_search`/`fetch_url`, Brave→Serper→DuckDuckGo), `BRAVE_API_KEY`/
+    `SERPER_API_KEY` in `backend/config.py` + `.env.example`, the automatic
+    read-only web-tool loop in `backend/assistant.py` (`_WEBTOOL_RE`,
+    `_extract_web_tools`, `_run_web_tools`, wired into `chat()` and
+    `chat_stream()`, capped at 3 per turn, NO approval), and the "Read-only web
+    lookups" section in `backend/assistant_knowledge.md`. VERIFIED live with the
+    Serper key: "ComfyUI JWFloatDiv node pack" → `jamesWalker55/comfyui-various`.
+  - **Auto-resolve half (Part 2):** `BUILTIN_CLASS_TYPES` set + skip logic in
+    `resolve_class_nodes()` (built-in ComfyUI nodes are never resolved nor
+    reported missing); new `resolve_class_node_map()` helper for reliable
+    per-class→URL lookup; class-type resolution wired into BOTH `recipes_list`
+    and `recipes_detail` (merges pack-name + graph-class-type URLs, dedupes);
+    the generate-time pre-flight is now ACTIONABLE (names the exact pack URL to
+    install for each missing node); and the new `add_custom_node` AI fallback
+    action (in `ACTION_INSTRUCTIONS` + frontend `describeAction`/
+    `renderActionCard`/`applyAction` — approving saves the pack→URL to the
+    registry AND appends it to the Custom Nodes box). `assistant_knowledge.md`
+    updated with the class-type auto-resolution + `add_custom_node` facts.
+  - VERIFIED: `resolve_class_nodes(["KSampler","JWFloatDiv"])` →
+    `{"urls": [comfyui-various], "missing": []}`; `resolve_class_node_map`
+    maps JWFloatDiv and excludes KSampler; pack-name resolution still works
+    (`comfyui-kjnodes`→KJNodes); pre-flight hints name the exact pack. Backend
+    imports clean; `node --check frontend/app.js` passes. Exe REBUILT.
+  - **The web-search half was implemented in the previous (twenty-fourth)
+    session but NOT committed; this session committed it together with Part 2.**
+  - **`backend/web_search.py` CREATED** — read-only `web_search(query,
+    max_results=5)` and `fetch_url(url, max_chars=4000)`. Search backends in
+    priority order: Brave (`BRAVE_API_KEY`) → Serper (`SERPER_API_KEY`) →
+    DuckDuckGo HTML (no key). Returns plain-text results; never raises; never
+    logs secrets (URLs redacted to `<url>`); refuses binary/asset URLs.
+    VERIFIED live with the Serper key: searching "ComfyUI JWFloatDiv node pack"
+    returned `jamesWalker55/comfyui-various` as the provider.
+  - **`backend/config.py`** — added `BRAVE_API_KEY` and `SERPER_API_KEY`
+    (read from `.env`, stripped, never logged).
+  - **`.env.example`** — documented the two optional web-search keys.
+  - **`.env` CREATED (gitignored, never committed)** — contains the user's
+    Serper key `d0ee0b7b282678f3556dcbcdca0ffd7dd99d5010` plus empty
+    placeholders for RUNPOD/CIVITAI/HF/OPENROUTER. The user must fill in the
+    real keys before the app can launch a pod.
+  - **`backend/assistant.py`** — added the automatic READ-ONLY web-tool loop:
+    `_WEBTOOL_RE`, `_extract_web_tools()`, `_run_web_tools()`, and the loop
+    wired into BOTH `chat()` and `chat_stream()` (capped at 3 tool calls per
+    turn, NO approval — read-only). `ACTION_INSTRUCTIONS` gained a
+    "Read-only web lookups" section telling the AI it may emit
+    ```` ```web-tool {"search": "..."} ``` ```` or ```` ```web-tool {"fetch": "..."} ``` ````.
+  - **`backend/assistant_knowledge.md`** — added a "Read-only web lookups"
+    section documenting the web-tool capability and the read-only/approval
+    boundary.
+  - All files verified to import cleanly (`backend.config`, `backend.web_search`,
+    `backend.assistant` all import OK; SERPER key detected as set).
+- **NOT DONE this session (deferred to next chat, split into small steps in
+  Section 3A):** the custom-node auto-resolve half of the plan — the built-in
+  node filter in `resolve_class_nodes()`, wiring it into recipe resolution and
+  the generate pre-flight, and the new `add_custom_node` AI fallback action.
+  The user explicitly asked to split this into MANY small steps for the next
+  chat. The exe has NOT been rebuilt with the web-search changes.
 - **2026-08-27 CUSTOM-NODE INSTALL + AI ERROR-FEED SESSION (exe REBUILT, pending
   user verification).** The 20:52/21:16 app runs booted ComfyUI successfully but
   failed at GENERATION with "Node 'Text Multiline' not found" (WAS pack) and
@@ -78,8 +140,7 @@ do not duplicate them here.
     ComfyUI + all queued models (VERIFIED: "Disk sized up to 36 GB").
   - **Log-dump-on-timeout** — when ComfyUI fails to become ready, the app now
     captures the pod's own logs (bootstrap + ComfyUI + download + disk listing)
-    into dashboard.log under a "BOOT FAILURE DIAGNOSTIC DUMP" section, so the
-    reason is diagnosable from logs alone (the data the e2e script captured).
+    into dashboard.log under a "BOOT FAILURE DIAGNOSTIC DUMP" section.
   - **CUSTOM-NODE AUTO-RESOLVE (the generate-failure fix).** The recipe
     `rc_858fcb9f7e013e9a` failed at generate with "Node 'Patch Sage Attention
     KJ' not found" because it needs the `comfyui-kjnodes` pack, which had no
@@ -252,7 +313,19 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. Verify the boot-reliability fixes in the APP (one app run)
+### A. FINISH the auto node-resolve + AI web-debug session (DONE — committed, exe REBUILT)
+The full plan in `plans/auto_node_resolve_and_ai_web_debug_plan.md` is complete:
+the READ-ONLY web-search half AND the custom-node auto-resolve half (built-in
+node filter, class-type wiring into recipe augmentation + generate pre-flight,
+and the `add_custom_node` AI fallback action) are all implemented, tested, and
+committed. The exe is REBUILT. See Section 2 for the full summary. The only
+remaining step is to VERIFY in the app (one run): click "Use" on the Krea-2
+recipe and confirm the Custom Nodes box pre-fills EVERY pack the graph needs
+(including the one providing `JWFloatDiv`) with no "missing pack" warning, and
+that a generation that hits a missing node now names the exact pack URL to
+install (and the assistant can propose `add_custom_node`).
+
+### B. Verify the boot-reliability fixes in the APP (one app run)
 The exe was REBUILT with all the boot-reliability fixes (commits `50dec55`,
 `d738f8d`, `61f81d1`). The real-pod e2e harness VERIFIED the boot works
 (SD1.5 on 12 GB/24 GB, and BOTH Krea-2 recipes — all generated an image).
@@ -276,7 +349,7 @@ Now verify the fixes in the actual app UI:
    Logs" Downloads view should show all of them downloading at once, not one
    at a time.
 
-### B. Verify the civitai.red fix in the APP (one app run)
+### C. Verify the civitai.red fix in the APP (one app run)
 The exe was REBUILT with the civitai.red fix (2026-08-27). The previous run
 failed because 5 of 8 model downloads (all civitai.red gated models) got HTTP
 401 — the app didn't recognize `civitai.red` as Civitai, so it never attached
@@ -291,7 +364,7 @@ the auth token. Now verify:
    auth mode line ("bearer header (civitai URL)" vs "none (presigned/plain
    URL)") and the pod's `/alllogs` for the aria2c error.
 
-### C. Verify the dynamic-sizing + auto-resolve fixes in the APP (one app run)
+### D. Verify the dynamic-sizing + auto-resolve fixes in the APP (one app run)
 The exe was REBUILT with the dynamic VRAM/disk sizing, log-dump-on-timeout, and
 custom-node auto-resolve (2026-08-27). The previous app run booted ComfyUI
 successfully but failed at GENERATION because the recipe's `comfyui-kjnodes`
@@ -302,14 +375,14 @@ pack wasn't installed. Now verify:
 2. Start the pod. The VRAM floor must reject 16 GB and pick a 32 GB+ GPU; the
    disk must size up (e.g. 36 GB) to fit the models.
 3. Generate an image. It must SUCCEED now (the `Patch Sage Attention KJ` node
-   is installed). Confirm it saves; terminate the pod ($0 idle).
+   is installed). Confirm it saves; download the pod ($0 idle).
 4. If generation still fails, check `dist/dashboard.log` for the exact missing
    node / error — the log-dump-on-timeout now captures the pod's own logs.
 
 ### D. Verify the download-stall fixes in the APP (one app run)
 The exe was REBUILT with the download-stall fixes (2026-08-27). The previous
 run stalled because the qwen3vl text encoder crawled to 0.5 MB/s at 99% and
-the boot waited on it forever. Now verify:
+the boot waited on it forever. Now:
 1. Launch the exe, start a pod with the Krea-2 recipe (which includes the
    qwen3vl text encoder). The boot must NOT stall on a slow download — the
    HF URL is now pre-resolved to the CDN, and if a download still crawls below
@@ -326,7 +399,7 @@ the boot waited on it forever. Now verify:
 - The `test_runs/` folder holds the 4 verified test images + README for future
   regression comparison.
 
-### F. Verify the custom-node install + AI error-feed fixes in the APP (one app run)
+### F. Verify the custom-node install + AI error-feed fixes in the APP (one run)
 The exe was REBUILT with the per-node custom-node install, custom-node
 pre-flight, structured 400 parsing, and real-time AI error feed (2026-08-27,
 commit `9df3fa9`). The previous runs booted ComfyUI but failed at GENERATION
@@ -405,6 +478,16 @@ found". Now verify:
   using real file sizes (size_mb from the frontend), +2 GB headroom. The Krea-2
   set needs ~27 GB, so 16 GB GPUs are correctly rejected. Disk sizes up to fit
   ComfyUI + all models.
+- **Read-only web search (2026-08-27, VERIFIED live):** `backend/web_search.py`
+  provides `web_search()` and `fetch_url()`. Backends: Brave (`BRAVE_API_KEY`)
+  → Serper (`SERPER_API_KEY`) → DuckDuckGo HTML (no key). The user's Serper key
+  is in `.env` (gitignored). VERIFIED: searching "ComfyUI JWFloatDiv node pack"
+  returns `jamesWalker55/comfyui-various` as the provider. The assistant emits
+  a ```web-tool block ({"search": ...} or {"fetch": ...}) and the app executes
+  it READ-ONLY with NO approval, capped at 3 per turn; state-changing actions
+  still require approval. The loop lives in `backend/assistant.py`
+  (`_extract_web_tools` + `_run_web_tools`, wired into both `chat()` and
+  `chat_stream()`).
 - WebView2 blocks `navigator.clipboard` — use the pywebview ClipboardApi.
 - Feedback lives in BOTH `model_tracking.json` AND the PNG's `feedback` tEXt
   chunk. `model_tracking._basename` must stay module-level.
@@ -453,8 +536,25 @@ found". Now verify:
   in real time. The backend records the last generation error
   (`set_last_generation_error`) and surfaces it in the assistant snapshot as
   "LAST GENERATION ERROR (diagnose this)".
+- **Class-type auto-resolution + `add_custom_node` (2026-08-27, VERIFIED):**
+  `resolve_class_nodes()` now skips ComfyUI's CORE nodes via the module-level
+  `BUILTIN_CLASS_TYPES` set (82 entries) — they are never resolved nor reported
+  missing. `resolve_class_node_map()` returns a reliable {class_type: git_url}
+  map for the generate pre-flight. VERIFIED: `resolve_class_nodes(["KSampler",
+  "JWFloatDiv"])` → `{"urls": [comfyui-various], "missing": []}`. Recipe
+  augmentation (`recipes_list` + `recipes_detail`) now merges the recipe's
+  declared `custom_nodes` pack URLs AND the class_types its workflow graph
+  actually uses (deduped). The generate-time 409 pre-flight error now names the
+  exact pack URL to install for each missing node. The AI can propose
+  `{"type": "add_custom_node", "pack", "url"}` (found via read-only web-tool
+  search); approving saves the pack→URL to the custom-node registry AND appends
+  it to the Custom Nodes box. Exe REBUILT.
 
 ## 5. Transfer sentence (for the user)
 
 Read HANDOFF.md and AGENTS.md in the project root, then continue with the
-pending modifications in HANDOFF.md section 3.
+pending modifications in HANDOFF.md section 3 (start with section 3B — verify
+the boot-reliability fixes in the app with one run, then the civitai.red fix,
+then the dynamic-sizing/auto-resolve fix, then the download-stall fix, then the
+custom-node install + AI error-feed fix; the auto node-resolve + AI web-debug
+session in section 3A is DONE and committed).

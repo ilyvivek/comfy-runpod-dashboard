@@ -1444,6 +1444,7 @@ async function init() {
             case "set_workflow": return `switch workflow to ${action.value}`;
             case "set_gpu": return `select GPU: ${action.value}`;
             case "add_model": return `add ${action.model_type} model from ${action.url}`;
+            case "add_custom_node": return `add custom node pack "${action.pack}" from ${action.url}`;
             case "propose_combos": return `build 3 combinations from the recipe library for "${action.prompt || ""}"`;
             case "use_recipe": return `use recipe ${action.value}`;
             case "save_workflow": return `save AI workflow "${action.name || ""}" to the library`;
@@ -1676,6 +1677,21 @@ async function init() {
             card._summary = `add ${action.model_type || "checkpoints"} model from ${action.url}`;
             addEditableDiff(card, edits, "url", "Model URL", "", "Model URL", action.url,
                 (v) => applyAction({ ...action, url: v, model_type: typeSel.value }), false);
+        } else if (action.type === "add_custom_node") {
+            // Editable pack name + git URL. Approving saves the pack→URL to the
+            // custom-node registry AND appends it to the Custom Nodes box.
+            const packLabel = document.createElement("div");
+            packLabel.className = "diff-edit-label add";
+            packLabel.textContent = "Custom node pack (editable)";
+            const packInput = document.createElement("input");
+            packInput.className = "input";
+            packInput.value = action.pack || "";
+            card.appendChild(packLabel);
+            card.appendChild(packInput);
+            const edits = { pack: () => packInput.value };
+            card._summary = `add custom node pack "${action.pack || ""}" from ${action.url}`;
+            addEditableDiff(card, edits, "url", "Git URL", "", "Git URL", action.url,
+                (v) => applyAction({ ...action, url: v, pack: packInput.value }), false);
         } else if (action.type === "search_civitai") {
             const info = document.createElement("div");
             info.className = "diff-box";
@@ -1967,6 +1983,29 @@ async function init() {
                 out.scrollTop = out.scrollHeight;
                 log(`Civitai search for "${action.query}" returned ${results.length} usable result(s).`);
                 return `Found ${results.length} model(s) — click Add on any card below.`;
+            }
+            case "add_custom_node": {
+                // Save the pack→URL to the custom-node registry AND append it to
+                // the Custom Nodes box so the next pod launch installs it.
+                const pack = String(action.pack || "").trim();
+                const url = String(action.url || "").trim();
+                if (!pack || !url) throw new Error("Both a pack name and a git URL are required.");
+                if (!/^https?:\/\//i.test(url)) throw new Error(`"${url.slice(0, 60)}" is not a valid git URL.`);
+                const res = await api("/api/custom-nodes/registry", {
+                    method: "POST",
+                    body: JSON.stringify({ pack, url }),
+                });
+                if (!res.ok) throw new Error(res.error || "Could not add the custom node to the registry.");
+                // Append to the Custom Nodes box (dedupe by URL).
+                const box = $("nodes-input");
+                const existing = (box.value || "").split("\n").map((s) => s.trim()).filter(Boolean);
+                if (!existing.includes(url)) {
+                    existing.push(url);
+                    box.value = existing.join("\n");
+                }
+                await refreshCustomNodes();
+                log(`[Dashboard] Assistant added custom node pack: ${pack} -> ${url}`, "ok");
+                return `Custom node pack "${pack}" added to the registry and the Custom Nodes box.`;
             }
             case "clear_models": $("model-rows").replaceChildren(); return "Model list cleared.";
             case "browse_models": {

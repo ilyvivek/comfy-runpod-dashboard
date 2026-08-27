@@ -23,6 +23,13 @@ RUNPOD_API_KEY: str = os.getenv("RUNPOD_API_KEY", "").strip()
 CIVITAI_API_KEY: str = os.getenv("CIVITAI_API_KEY", "").strip()
 HF_TOKEN: str = os.getenv("HF_TOKEN", "").strip()
 
+# --- Read-only web search for the AI assistant (optional) ---
+# If set, the assistant uses that search API for read-only lookups; otherwise
+# it falls back to DuckDuckGo's HTML endpoint (no key needed). These keys are
+# NEVER logged and NEVER sent to the frontend (AGENTS.md rule 15).
+BRAVE_API_KEY: str = os.getenv("BRAVE_API_KEY", "").strip()
+SERPER_API_KEY: str = os.getenv("SERPER_API_KEY", "").strip()
+
 # --- Local asset storage ---
 _raw_output_dir = Path(os.getenv("OUTPUT_DIR", "./outputs"))
 OUTPUT_DIR: Path = _raw_output_dir if _raw_output_dir.is_absolute() else (BASE_DIR / _raw_output_dir)

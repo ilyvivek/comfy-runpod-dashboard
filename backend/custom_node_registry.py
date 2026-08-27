@@ -105,6 +105,106 @@ MANAGER_REGISTRY_URL = "https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manag
 # download it once per app run.
 _manager_cache: dict[str, str] | None = None
 
+# In-memory cache of the Manager registry's CLASS-TYPE -> git URL reverse index,
+# built from each entry's `nodename_pattern` (a regex that matches the node
+# class_types the pack provides, e.g. '^JW' matches 'JWFloatDiv'). VERIFIED live
+# 2026-08-27: the registry has NO per-entry 'nodes' list, but 39 entries carry a
+# `nodename_pattern` that reverse-maps a class_type to its pack. This lets us
+# auto-install a pack for a node the recipe's graph uses even when the recipe's
+# `custom_nodes` list is incomplete (seen live: 'JWFloatDiv' was missing).
+_class_cache: list[tuple[Any, str]] | None = None
+
+# ComfyUI's CORE (built-in) node class_types. These ship with ComfyUI itself
+# and are NEVER provided by a custom-node pack, so they must not be resolved
+# against the Manager registry nor reported as "missing". The caller passes the
+# graph's full class_type set; we skip these so only genuinely-custom nodes are
+# resolved (fix 2026-08-27, seen live: 'KSampler' etc. were being reported as
+# missing because no pack's nodename_pattern matched them).
+BUILTIN_CLASS_TYPES: set[str] = {
+    "CheckpointLoaderSimple",
+    "CLIPLoader",
+    "CLIPTextEncode",
+    "CLIPTextEncodeSDXL",
+    "CLIPSetLastLayer",
+    "CLIPVisionLoader",
+    "CLIPVisionEncode",
+    "ConditioningZeroOut",
+    "ControlNetLoader",
+    "ControlNetApply",
+    "ControlNetApplyAdvanced",
+    "DualCLIPLoader",
+    "EmptyLatentImage",
+    "EmptySD3LatentImage",
+    "FlipImage",
+    "ImageCrop",
+    "ImageScale",
+    "ImageScaleBy",
+    "ImageUpscaleWithModel",
+    "ImageInvert",
+    "ImagePadForOutpaint",
+    "ImageResize",
+    "ImageRotate",
+    "ImageSave",
+    "KSampler",
+    "KSamplerAdvanced",
+    "KSamplerSelect",
+    "LatentFromBatch",
+    "LatentUpscale",
+    "LatentUpscaleBy",
+    "LatentComposite",
+    "LatentBlend",
+    "LatentCrop",
+    "LatentRotate",
+    "LatentFlip",
+    "LatentScale",
+    "LatentBatch",
+    "LatentBatchSeedBehavior",
+    "LatentRepeat",
+    "LatentSubtract",
+    "LatentAdd",
+    "LatentMultiply",
+    "LatentInterpolate",
+    "LoraLoader",
+    "LoraLoaderModelOnly",
+    "LoadImage",
+    "LoadLatent",
+    "MaskComposite",
+    "MaskCrop",
+    "MaskBlur",
+    "MaskInvert",
+    "MaskToImage",
+    "ModelMergeSimple",
+    "ModelMergeSD1",
+    "ModelMergeSD2",
+    "ModelMergeSDXL",
+    "ModelSamplingDiscrete",
+    "ModelSamplingAuraFlow",
+    "ModelSamplingSD3",
+    "ModelSamplingStableCascade",
+    "PreviewImage",
+    "Reroute",
+    "SaveImage",
+    "SaveLatent",
+    "SaveAnimatedWEBP",
+    "SaveVideo",
+    "SetLatentNoiseMask",
+    "StableCascade_EmptyLatentImage",
+    "StableCascade_StageB_Conditioning",
+    "StableCascade_StageC_VAEEncode",
+    "StableCascade_StageB_VAEEncode",
+    "StableCascade_StageC_VAEDecode",
+    "StableCascade_StageB_VAEDecode",
+    "VAEDecode",
+    "VAEEncode",
+    "VAELoader",
+    "VAEEncodeForInpaint",
+    "VAEDecodeTiled",
+    "VAEEncodeTiled",
+    "UnCLIPCheckpointLoader",
+    "UNETLoader",
+    "UpscaleModelLoader",
+}
+
 
 def _normal(s: str) -> str:
     """Normalize a pack name for fuzzy matching: lowercase, strip - _ and space."""
@@ -117,7 +217,7 @@ def _fetch_manager_registry() -> dict[str, str]:
     Returns {normalized_name: git_url}. On any failure returns {} so the caller
     falls back to the local registry (never crashes the app on a network error).
     """
-    global _manager_cache
+    global _manager_cache, _class_cache
     if _manager_cache is not None:
         return _manager_cache
     try:
@@ -126,27 +226,46 @@ def _fetch_manager_registry() -> dict[str, str]:
         if resp.status_code != 200:
             logger.warning("[NodeRegistry] ComfyUI Manager registry returned HTTP %d (expected 200) — skipping auto-resolve.", resp.status_code)
             _manager_cache = {}
+            _class_cache = []
             return _manager_cache
         data = resp.json()
         nodes = data.get("custom_nodes") or []
         index: dict[str, str] = {}
+        class_cache: list[tuple[Any, str]] = []
         for node in nodes:
             if not isinstance(node, dict):
                 continue
             url = node.get("reference") or (node.get("files") or [None])[0]
             if not url:
                 continue
-            # Index by every normalized alias so a recipe's pack name (which may
-            # differ from the registry id, e.g. 'comfyui-kjnodes' vs id 'kjnodes')
+            # Index by every alias so a recipe's pack name (which may differ
+            # from the registry id, e.g. 'comfyui-kjnodes' vs id 'kjnodes')
             # still resolves. VERIFIED live: fuzzy match resolves all recipe packs.
             for key in (node.get("id"), node.get("title"), url):
                 if key:
                     index.setdefault(_normal(key), url)
+            # CLASS-TYPE reverse index (fix 2026-08-27, seen live): the recipe's
+            # `custom_nodes` list can be INCOMPLETE — a node like 'JWFloatDiv'
+            # may not carry a cnr_id/aux_id, so its pack is never recorded. The
+            # Manager registry's `nodename_pattern` (a regex matching the node
+            # class_types the pack provides, e.g. '^JW') lets us reverse-map a
+            # class_type to its pack's git URL. VERIFIED live: 'JWFloatDiv' ->
+            # jameswalker-nodes -> github.com/jamesWalker55/comfyui-various.
+            pat = node.get("nodename_pattern")
+            if pat:
+                patterns = pat if isinstance(pat, list) else [pat]
+                for p in patterns:
+                    if p:
+                        class_cache.append((p, url))
         _manager_cache = index
-        logger.info("[NodeRegistry] Loaded ComfyUI Manager registry: %d custom node(s) indexed for auto-resolve.", len(nodes))
+        _class_cache = class_cache
+        logger.info("[NodeRegistry] Loaded ComfyUI Manager registry: %d custom node(s) indexed for auto-resolve (%d class-type pattern(s)).", len(nodes), len(class_cache))
     except Exception as exc:
-        logger.warning("[NodeRegistry] Could not fetch ComfyUI Manager registry (%s) — using the local registry only.", exc)
+        # Log the REAL exception (the old code swallowed a NameError here that
+        # silently emptied the class-type reverse index — fix 2026-08-27).
+        logger.warning("[NodeRegistry] Could not fetch ComfyUI Manager registry (%s: %s) — using the local registry only.", type(exc).__name__, exc)
         _manager_cache = {}
+        _class_cache = []
     return _manager_cache
 
 
@@ -180,6 +299,91 @@ def _manager_lookup(manager: dict[str, str], name: str) -> str:
             if len(key) > best_len:
                 best, best_len = url, len(key)
     return best
+
+
+def resolve_class_nodes(class_types: list[str]) -> dict[str, Any]:
+    """Resolve a list of ComfyUI node CLASS_TYPES to the git URLs of the packs
+    that provide them.
+
+    Returns {"urls": [...], "missing": [class_types with no resolvable pack]}.
+
+    This is the fix for the 'JWFloatDiv' failure (seen live 2026-08-27): a
+    recipe's stored graph can use a node whose pack was never recorded in the
+    recipe's `custom_nodes` list (the node carried no cnr_id/aux_id at import
+    time). We reverse-map each class_type through the ComfyUI Manager registry's
+    `nodename_pattern` (a regex matching the node class_types a pack provides,
+    e.g. '^JW' matches 'JWFloatDiv') to find the pack's git URL, so the pod
+    bootstrap installs it automatically.
+
+    Only class_types that are NOT built-in ComfyUI nodes are resolved — the
+    caller should pass the graph's full class_type set and we skip the core
+    ones (CheckpointLoaderSimple, CLIPTextEncode, KSampler, VAEDecode, etc.).
+    """
+    manager = _fetch_manager_registry()
+    class_cache = _class_cache or []
+    urls: list[str] = []
+    missing: list[str] = []
+    skipped: list[str] = []
+    for cls in class_types or []:
+        cls = str(cls).strip()
+        if not cls:
+            continue
+        # Skip ComfyUI's CORE nodes — they ship with ComfyUI and are never
+        # provided by a custom-node pack, so they must not be resolved nor
+        # reported as missing (fix 2026-08-27, seen live: 'KSampler' etc. were
+        # being reported as missing because no pack's nodename_pattern matched).
+        if cls in BUILTIN_CLASS_TYPES:
+            skipped.append(cls)
+            continue
+        url = _match_class(class_cache, cls)
+        if url:
+            urls.append(url)
+        else:
+            missing.append(cls)
+    if skipped:
+        logger.info("[NodeRegistry] Skipped %d built-in ComfyUI class type(s) (not custom nodes): %s", len(skipped), skipped)
+    if missing:
+        logger.info("[NodeRegistry] %d class type(s) could not be mapped to a pack (not in ComfyUI Manager's nodename_pattern): %s", len(missing), missing)
+    return {"urls": urls, "missing": missing}
+
+
+def resolve_class_node_map(class_types: list[str]) -> dict[str, str]:
+    """Resolve class_types to the git URL of the pack that provides each one.
+
+    Returns {class_type: git_url} for every class_type that maps to a pack
+    (built-in ComfyUI nodes and unresolvable ones are simply absent). This is
+    the reliable per-class lookup used by the generate-time pre-flight so it can
+    name the EXACT pack to install for each missing node (fix 2026-08-27).
+    """
+    manager = _fetch_manager_registry()
+    class_cache = _class_cache or []
+    result: dict[str, str] = {}
+    for cls in class_types or []:
+        cls = str(cls).strip()
+        if not cls or cls in BUILTIN_CLASS_TYPES:
+            continue
+        url = _match_class(class_cache, cls)
+        if url:
+            result[cls] = url
+    return result
+
+
+def _match_class(class_cache: list[tuple[Any, str]], cls: str) -> str:
+    """Match a class_type against the Manager registry's nodename_pattern list.
+
+    Returns the git URL of the pack whose pattern matches, or '' if none. A
+    pattern is a regex (e.g. '^JW'); we try it as a regex first, then fall back
+    to a literal substring match for patterns that are not valid regexes.
+    """
+    import re
+    for pat, url in class_cache:
+        try:
+            if re.search(str(pat), cls):
+                return url
+        except re.error:
+            if str(pat) in cls:
+                return url
+    return ""
 
 
 def resolve_custom_nodes(pack_names: list[str]) -> dict[str, Any]:

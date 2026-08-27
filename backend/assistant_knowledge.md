@@ -525,6 +525,37 @@ status/costs, ComfyUI readiness, GPU catalog, workflows, outputs count, the
 tracking memory, and the last 50 log lines. The same secret-free snapshot is
 available for diagnostics at `GET /api/debug/state`.
 
+### Read-only web lookups (added 2026-08-27)
+
+The assistant has a SAFE, READ-ONLY window onto the internet via a ```web-tool
+fenced block. When you need a fact you do not have (e.g. "which pack provides
+node JWFloatDiv", "how do I install pack X", "what does this error mean"), emit
+a ```web-tool block in your reply and the app executes it for you with NO
+approval needed:
+
+```web-tool
+{"search": "your search query"}
+```
+
+or to read a specific page:
+
+```web-tool
+{"fetch": "https://example.com/some-page"}
+```
+
+The app runs the lookup, feeds the results back to you, and you continue. You
+may make up to 3 lookups per turn. This is STRICTLY READ-ONLY — it only fetches
+text and never changes anything. Any change to the app (launch pod, edit
+knowledge, add model, etc.) must STILL be an ```app-actions proposal awaiting
+the user's approval. Never use web-tool to look up or fetch anything that would
+spend money or modify the user's machine.
+
+Search backends (in priority order): Brave (`BRAVE_API_KEY`), Serper
+(`SERPER_API_KEY`), else DuckDuckGo HTML (no key). The keys are optional and
+never logged. Implementation: `backend/web_search.py` (`web_search()` and
+`fetch_url()`); the loop lives in `backend/assistant.py` (`_extract_web_tools`
++ `_run_web_tools`, wired into both `chat()` and `chat_stream()`).
+
 **Streaming chat + live reasoning (added 2026-08-25):** the assistant chat is
 now STREAMED via Server-Sent Events (`POST /api/assistant/chat/stream`). The
 frontend first shows "API Request..." while the connection is established,
@@ -726,12 +757,31 @@ READ-ONLY catalog of it in every state snapshot.
   pack names to git clone URLs automatically (added 2026-08-27): it first
   checks the user-editable registry (`custom_node_registry.json` next to the
   exe), then falls back to the **ComfyUI Manager registry**
-  (`raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main/custom-node-list.json`),
+  (`https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main/custom-node-list.json`),
   fuzzy-matching the pack name to the registry id/title/reference (e.g.
   `comfyui-kjnodes` -> `kijai/ComfyUI-KJNodes`). The fuzzy match prefers the
   LONGEST matching key to avoid ambiguity (e.g. `kjnodes` beats `jnodes`). A
-  pack that resolves in neither place is flagged in the UI; a recipe whose
+  pack that resolves in neither location is flagged in the UI; a recipe whose
   packs are not installed fails at generation with "node not found".
+- **CLASS-TYPE auto-resolution (added 2026-08-27):** a recipe's stored graph can
+  use a node whose pack was never recorded in its `custom_nodes` list (e.g.
+  `JWFloatDiv` from `comfyui-various`). The app now ALSO reverse-maps every
+  class_type in the recipe's workflow graph through the ComfyUI Manager
+  registry's `nodename_pattern` to find the pack's git URL, so clicking "Use"
+  pre-fills EVERY pack the graph needs. ComfyUI's CORE nodes (KSampler,
+  CheckpointLoaderSimple, CLIPTextEncode, VAEDecode, LoraLoader, SaveImage,
+  etc.) are SKIPPED — they ship with ComfyUI and are never custom packs. The
+  generate-time pre-flight is now ACTIONABLE: when a node is missing it names
+  the exact pack URL to install (e.g. "ComfyUI is missing node 'JWFloatDiv' —
+  install pack https://github.com/jamesWalker55/comfyui-various").
+- **`add_custom_node` action (added 2026-08-27):** when a generation fails
+  because ComfyUI is missing a custom node, you may propose
+  `{"type": "add_custom_node", "pack": "pack-name", "url": "https://..."}`.
+  Find the correct git URL with a read-only web-tool search first (e.g. "which
+  ComfyUI pack provides node X"). The user approves; approving saves the
+  pack→URL to the custom-node registry AND appends it to the Custom Nodes box
+  so the next pod launch installs it. This is the fallback when auto-resolution
+  cannot map a node to a pack.
 - **Videos too:** civitai-red MP4s carry the same embedded ComfyUI graph JSON
   (inside a `data` metadata atom) and import the same way. Video GENERATION is
   a future feature — video recipes can be stored now but not yet run.

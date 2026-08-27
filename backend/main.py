@@ -401,17 +401,31 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     if required_class_types:
         missing_nodes = await runpod_manager._probe_custom_nodes_ready(required_class_types)
         if missing_nodes:
+            # ACTIONABLE pre-flight (fix 2026-08-27, seen live): instead of a
+            # dead-end "the pack did not install", resolve each missing class_type
+            # to the git URL of the pack that provides it, so the user/AI knows
+            # EXACTLY which pack to add (or the AI can propose add_custom_node).
+            from backend.custom_node_registry import resolve_class_node_map
+            class_map = resolve_class_node_map(missing_nodes)
+            pack_hints = []
+            for cls in missing_nodes:
+                url = class_map.get(cls, "")
+                if url:
+                    pack_hints.append(f"'{cls}' -> install {url}")
+                else:
+                    pack_hints.append(f"'{cls}' (no known pack — add it to the Custom Nodes box)")
             logger.error(
                 "[Server] Pre-flight: ComfyUI is MISSING %d custom node class type(s) the %s needs: %s. "
-                "Generation will be rejected — tell the user which pack to install.",
-                len(missing_nodes), "recipe" if is_recipe else "workflow", missing_nodes,
+                "Generation will be rejected — actionable pack hints: %s",
+                len(missing_nodes), "recipe" if is_recipe else "workflow", missing_nodes, pack_hints,
             )
             raise HTTPException(
                 status_code=409,
                 detail=(
                     f"ComfyUI is missing {len(missing_nodes)} custom node(s) this {'recipe' if is_recipe else 'workflow'} needs: "
-                    f"{', '.join(missing_nodes)}. The pack did not install on the pod. "
-                    "Terminate the pod, fix the custom-node install, and relaunch."
+                    f"{', '.join(missing_nodes)}. "
+                    f"To fix: {'; '.join(pack_hints)}. "
+                    "Add the pack to the Custom Nodes box and relaunch the pod (or ask the assistant to add it)."
                 ),
             )
 
@@ -1384,16 +1398,31 @@ async def recipes_list() -> dict[str, Any]:
     custom-node registry) so the frontend can pre-fill the pod-launch nodes box
     and flag any pack that still needs a URL.
     """
-    from backend.custom_node_registry import resolve_custom_nodes
+    from backend.custom_node_registry import resolve_custom_nodes, resolve_class_nodes
     from backend.recipe_library import load_library
 
     lib = load_library()
+    workflows = lib.get("workflows", {})
     for recipe in lib.get("recipes", {}).values():
         if not isinstance(recipe, dict):
             continue
+        # Resolve the recipe's declared custom-node PACKS (from its custom_nodes
+        # list) AND the class_types its workflow GRAPH actually uses (fix
+        # 2026-08-27, seen live: 'JWFloatDiv' was in the graph but not in the
+        # custom_nodes list, so its pack was never installed). Built-in ComfyUI
+        # nodes are skipped inside resolve_class_nodes.
         resolved = resolve_custom_nodes(recipe.get("custom_nodes") or [])
-        recipe["custom_node_urls"] = resolved["urls"]
-        recipe["custom_node_missing"] = resolved["missing"]
+        graph = workflows.get(recipe.get("workflow_id", ""), {}).get("graph", {})
+        graph_class_types = sorted({
+            str(n.get("class_type", "")) for n in graph.values()
+            if isinstance(n, dict) and n.get("class_type")
+        })
+        class_resolved = resolve_class_nodes(graph_class_types)
+        # Merge + dedupe the two URL lists; missing = packs still without a URL.
+        urls = list(dict.fromkeys(resolved["urls"] + class_resolved["urls"]))
+        missing = list(dict.fromkeys(resolved["missing"] + class_resolved["missing"]))
+        recipe["custom_node_urls"] = urls
+        recipe["custom_node_missing"] = missing
     return lib
 
 
@@ -1435,15 +1464,27 @@ async def recipes_detail(recipe_id: str) -> dict[str, Any]:
     the resolved custom-node git URLs, mirroring the augmentation done by
     GET /api/recipes. This is the read side of the recipe edit flow.
     """
-    from backend.custom_node_registry import resolve_custom_nodes
+    from backend.custom_node_registry import resolve_custom_nodes, resolve_class_nodes
     from backend.recipe_library import get_recipe_full
 
     recipe = get_recipe_full(recipe_id)
     if not recipe:
         raise HTTPException(status_code=404, detail=f"Recipe '{recipe_id}' not found.")
+    # Resolve the recipe's declared custom-node PACKS AND the class_types its
+    # workflow graph actually uses (fix 2026-08-27, seen live: 'JWFloatDiv' was
+    # in the graph but not in the custom_nodes list). Built-ins are skipped
+    # inside resolve_class_nodes.
     resolved = resolve_custom_nodes(recipe.get("custom_nodes") or [])
-    recipe["custom_node_urls"] = resolved["urls"]
-    recipe["custom_node_missing"] = resolved["missing"]
+    graph = recipe.get("workflow_graph", {})
+    graph_class_types = sorted({
+        str(n.get("class_type", "")) for n in graph.values()
+        if isinstance(n, dict) and n.get("class_type")
+    })
+    class_resolved = resolve_class_nodes(graph_class_types)
+    urls = list(dict.fromkeys(resolved["urls"] + class_resolved["urls"]))
+    missing = list(dict.fromkeys(resolved["missing"] + class_resolved["missing"]))
+    recipe["custom_node_urls"] = urls
+    recipe["custom_node_missing"] = missing
     return recipe
 
 
