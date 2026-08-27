@@ -455,6 +455,22 @@ class ComfyClient:
                     if not filename:
                         logger.warning("[ComfyClient] Node %s had a %s entry with no filename: %s", node_id, kind, item)
                         continue
+                    # RELIABLE LOCAL SAVE (fix 2026-08-27, seen live): the recipe's
+                    # SaveImage node can set a filename_prefix like "Krea2/...", so
+                    # ComfyUI's history "filename" field itself carries a subfolder
+                    # path (e.g. "Krea2\\26-08-10_0252_krea2_00001_.png"). Joining
+                    # that raw value to day_dir created a "Krea2" subfolder and then
+                    # failed with "No such file or directory" because the folder
+                    # didn't exist. The image MUST always land DIRECTLY in
+                    # outputs/YYYY-MM-DD/ with NO subfolder. Strip every directory
+                    # component from the filename (and ignore the subfolder field)
+                    # so the local path is always a bare file in the date folder.
+                    bare_name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+                    if bare_name != filename or subfolder:
+                        logger.warning(
+                            "[ComfyClient] Stripping subfolder from pod-side output '%s' (subfolder='%s') so it saves DIRECTLY into the date folder as '%s' — never a subfolder.",
+                            filename, subfolder, bare_name,
+                        )
                     params = {"filename": filename, "subfolder": subfolder, "type": folder_type}
                     file_resp = await self._http.get(f"{self.base_url}/view", params=params)
                     if file_resp.status_code != 200:
@@ -465,7 +481,7 @@ class ComfyClient:
                     # sessions and silently overwrote older images (seen live
                     # 2026-08-24). Prefix with the generation time (user choice:
                     # no random IDs) — same-second collisions get an _x suffix.
-                    dest = day_dir / f"{datetime.now().strftime('%H%M%S')}_{filename}"
+                    dest = day_dir / f"{datetime.now().strftime('%H%M%S')}_{bare_name}"
                     while dest.exists():
                         dest = dest.with_name(f"{dest.stem}_x{dest.suffix}")
                     dest.write_bytes(file_resp.content)

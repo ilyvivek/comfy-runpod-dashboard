@@ -85,6 +85,16 @@ Every modification task ends with verification instructions the user can follow 
 
 If any check fails, the returned data should be sufficient to diagnose without another round-trip of questions.
 
+## 8a. NO INDEPENDENT TESTING — the USER runs every test in the app (user mandate 2026-08-27)
+
+- The AI MUST NOT launch pods, run the e2e harness, or spend any money on tests
+  on its own. All testing is done by the USER in the actual app.
+- The AI's job is to: fix the code, rebuild the exe, and hand the user exact
+  step-by-step test instructions (per Section 8) to run in the app.
+- Do NOT run `scripts/e2e_test.py` or any script that creates a real RunPod pod
+  without the user explicitly asking you to. If a test is needed, give the user
+  the command/instructions and let them run it.
+
 ## 9. Diagnostic commands — must self-report context
 
 When handing the user a command to run (browser console, PowerShell, terminal), the command MUST print identifying context at the very start of its output so a pasted log is self-describing: what machine/process/frame it ran in, a timestamp, and the specific things being checked (expected vs. found on both sides). Commands are always delivered in the chat, never in a file. Do not include DevTools basics ("press F12") — state only which window/tab and any prerequisites.

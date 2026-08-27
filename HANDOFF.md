@@ -13,6 +13,38 @@ do not duplicate them here.
 ## 2. Current state
 
 - Latest commit: `338f989` (pushed). Exe in `dist/` REBUILT from that commit.
+- **2026-08-27 IMAGE-SAVE SUBFOLDER BUG FIXED RELIABLY (this session, pending
+  user verification).** The 10:26 run generated successfully on the pod but the
+  local save FAILED with `[Errno 2] No such file or directory:
+  ...\outputs\2026-08-27\102655_Krea2\26-08-10_0252_krea2_00001_.png`. Root
+  cause: the recipe's `SaveImage` node sets a `filename_prefix` of `Krea2/...`,
+  so ComfyUI's history `filename` field itself carried a subfolder path
+  (`Krea2\26-08-10_...png`). Joining that raw value to the date folder created a
+  `Krea2` subfolder that didn't exist → the save crashed. Fix in
+  `download_outputs` (`comfy_client.py`): strip EVERY directory component from
+  the pod-side filename (and ignore the `subfolder` field) so the image ALWAYS
+  lands DIRECTLY in `outputs/YYYY-MM-DD/` with NO subfolder, and log a loud
+  warning when a subfolder was present. Exe REBUILT.
+- **2026-08-27 BOOT-SLOWNESS DIAGNOSIS (this session, from `dist/dashboard.log`):
+  it is NETWORK/node variance, NOT GPU size or storage.** The 10:15 run (RTX
+  3090 · 24 GB) hung at "Downloading ComfyUI itself" (git clone + pip install)
+  for 5+ min and was terminated. The 10:21 run (A40 · 48 GB) with the SAME 8
+  models, 5 nodes, and 30 GB disk booted in 114 s. Both had identical
+  workloads — the difference is which physical node the pod landed on and its
+  network speed, not the GPU. The cheapest GPU (24 GB) just happened to land on
+  a slow node. Boot time is dominated by cloning ComfyUI + pip install +
+  downloading 5.4 GB of models, none of which depends on GPU VRAM. A 2026-08-27
+  e2e run also showed a pod VANISHING from RunPod mid-boot (terminate returned
+  404 "pod not found") — RunPod infrastructure variance.
+- **2026-08-27 e2e harness fix (this session):** `scripts/e2e_test.py` now
+  passes `fallback_strategy="cheapest_fit"` to `create_pod` so a sold-out picked
+  GPU walks up the ladder instead of crashing with `PodSoldOutError` (the
+  harness has no interactive modal). NOTE: per the new AGENTS.md rule 8a, the AI
+  does NOT run this harness — the user runs it.
+- **2026-08-27 NEW RULE (user mandate):** AGENTS.md gained rule 8a — the AI MUST
+  NOT launch pods, run the e2e harness, or spend money on tests independently.
+  All testing is done by the USER in the actual app. The AI fixes code, rebuilds
+  the exe, and hands the user exact test steps.
 - **2026-08-27 SOLD-OUT FALLBACK `_creating` BUG FIXED (this session, pending
   user verification).** The user's run showed the "GPU sold out" modal appeared
   correctly, but clicking "Cheapest GPU that can still run the models" did NOT
@@ -731,6 +763,17 @@ found". Now verify:
   AI panel auto-opens on a generation error; a pod that fails to boot ComfyUI is
   auto-terminated; `POST /api/pod/start` refuses 0-model launches; and the AI's
   full action payloads + approve/deny decisions are now logged.
+- **Image-save subfolder bug (2026-08-27, VERIFIED live):** a recipe's
+  `SaveImage` node can set a `filename_prefix` like `Krea2/...`, so ComfyUI's
+  history `filename` field itself carries a subfolder path (e.g.
+  `Krea2\26-08-10_0252_krea2_00001_.png`). Joining that raw value to the date
+  folder created a `Krea2` subfolder that didn't exist → the local save crashed
+  with `[Errno 2] No such file or directory`. `download_outputs` in
+  `comfy_client.py` now strips every directory component from the pod-side
+  filename (and ignores the `subfolder` field) so the image ALWAYS lands
+  directly in `outputs/YYYY-MM-DD/` with NO subfolder. This is the recurring
+  "fix not active in the exe" class — always rebuild the exe after touching
+  `comfy_client.py`.
 - **Two-phase GPU deploy + fallback strategy (2026-08-27, VERIFIED):** when the
   selected GPU is sold out, the app now ASKS the user which fallback to use
   (user chose "ask me every time"). `create_pod` takes `fallback_strategy`

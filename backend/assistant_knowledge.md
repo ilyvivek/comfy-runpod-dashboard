@@ -125,6 +125,14 @@ desktop_app.py (pywebview window)
    sort chronologically and same-day sessions can never collide (bare names
    collided because every fresh pod restarts ComfyUI's counter at _00001_,
    which silently overwrote older images — fixed 2026-08-25).
+   **NO SUBFOLDER, EVER (2026-08-27):** a recipe's `SaveImage` node can set a
+   `filename_prefix` like `Krea2/...`, so ComfyUI's history `filename` field
+   itself carries a subfolder path (e.g. `Krea2\26-08-10_...png`). Joining that
+   raw value to the date folder created a `Krea2` subfolder that didn't exist →
+   the local save crashed with `[Errno 2] No such file or directory`.
+   `download_outputs` now strips every directory component from the pod-side
+   filename (and ignores the `subfolder` field) so the image ALWAYS lands
+   directly in `outputs/YYYY-MM-DD/` with NO subfolder.
 5. **Embedded recipes:** ComfyUI stores the FULL prompt graph inside every
    PNG it saves. The app reads this back (`backend/image_metadata.py`) and
    exposes `GET /api/outputs/metadata`. The assistant's live snapshot

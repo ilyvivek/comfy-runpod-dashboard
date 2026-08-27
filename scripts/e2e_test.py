@@ -336,6 +336,12 @@ async def main() -> int:
             runpod_manager.create_pod(
                 gpu_id=gpu["id"], gpu_label=gpu["label"], cost_per_hr=gpu["cost_per_hr"],
                 models=models, custom_nodes=[], gpu_candidates=candidates,
+                # The harness has no interactive modal, so when the picked GPU is
+                # sold out it must walk up the ladder to the cheapest GPU that
+                # still fits the models (mirrors the app's "Cheapest GPU that can
+                # still run the models" choice). Without this, a sold-out pick
+                # raises PodSoldOutError and the test crashes (seen live 2026-08-27).
+                fallback_strategy="cheapest_fit",
             ),
             timeout=90,
         )
