@@ -780,6 +780,21 @@ Verify in the app:
 5. If a model's URL is missing, the AI should say so and ask you to complete it
    in the Recipe Library first (never a placeholder).
 
+### J. AI behavior is now fully logged for analysis (2026-08-27)
+The user wants to analyze the AI's behavior from the logs and adjust based on
+it. Previously the log only showed character counts and action TYPES, so it was
+impossible to see WHAT the AI decided or WHY. Now (exe REBUILT):
+- assistant.py: a new `_log_ai_behavior()` helper logs the FULL AI behavior on
+  every turn — the complete reasoning/thinking text, the full visible reply,
+  the full actions JSON, and the full plan JSON (each capped at 4000 chars to
+  keep the log readable). Called from both `chat()` and `chat_stream()`.
+- The actions JSON was already logged; now the reasoning and reply text are too.
+- Plan execution steps were already logged to the on-screen log box (which the
+  backend snapshot includes as "recent app activity log").
+Verify: after an AI turn, `dist/dashboard.log` must contain an "AI BEHAVIOR"
+block with the AI THINKING, AI REPLY, AI ACTIONS, and AI PLAN sections so the
+AI's decisions can be analyzed and adjusted.
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - RunPod deploy MUST use REST (`https://rest.runpod.io/v1/pods`); GraphQL
@@ -1028,4 +1043,5 @@ the LONG-TERM goal per the user and continues after the local build lands. Then
 continue with the app-verification items in sections 3B onward, including 3I
 (verify the AI now runs the FULL generation autonomously after one approval —
 it sees real model URLs, composes one best combination, and the plan runs
-start-to-finish with no pause and no GPU selection).
+start-to-finish with no pause and no GPU selection) and 3J (verify the AI's
+full behavior — thinking, reply, actions, plan — is logged in dashboard.log).

@@ -1121,6 +1121,29 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
     return cleaned, actions, invalid_block, error_text, []
 
 
+def _log_ai_behavior(reply: str, reasoning: str, actions: list[dict[str, Any]], plan: list[dict[str, Any]]) -> None:
+    """Log the FULL AI behavior so a pasted log is self-describing and the AI's
+    decisions can be analyzed later (user request 2026-08-27).
+
+    Logs the complete reasoning/thinking text, the full visible reply, the full
+    actions JSON, and the full plan JSON. The old log only showed character
+    counts and action types, so it was impossible to see WHAT the AI decided
+    (which model, which settings, which GPU) or WHY. Secrets are never in these
+    payloads (actions carry model URLs, never tokens). Reasoning can be long, so
+    it is capped to keep the log readable while still capturing the decision.
+    """
+    logger.info("[Assistant] ===== AI BEHAVIOR (turn) =====")
+    if reasoning:
+        logger.info("[Assistant] AI THINKING (%d chars):\n%s", len(reasoning), reasoning[:4000])
+    if reply:
+        logger.info("[Assistant] AI REPLY (%d chars):\n%s", len(reply), reply[:4000])
+    if actions:
+        logger.info("[Assistant] AI ACTIONS (%d):\n%s", len(actions), json.dumps(actions, ensure_ascii=False)[:4000])
+    if plan:
+        logger.info("[Assistant] AI PLAN (%d step(s)):\n%s", len(plan), json.dumps(plan, ensure_ascii=False)[:4000])
+    logger.info("[Assistant] ===== END AI THINKING =====")
+
+
 def _extract_web_tools(reply: str) -> tuple[str, list[dict[str, Any]]]:
     """Find and parse ```web-tool blocks in a reply.
 
@@ -1297,6 +1320,7 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
                     "(plus the app-actions or app-plan block if you are proposing changes)."
                 )})
                 continue
+            _log_ai_behavior(clean_reply, reasoning, actions, plan)
             return {"reply": clean_reply, "actions": actions, "plan": plan, "reasoning": reasoning}
 
     raise RuntimeError(
@@ -1447,6 +1471,7 @@ async def chat_stream(
                             "(plus the app-actions or app-plan block if you are proposing changes)."
                         )})
                         continue
+                    _log_ai_behavior(clean_reply, reasoning, actions, plan)
                     yield {"type": "done", "reply": clean_reply, "actions": actions, "plan": plan, "reasoning": reasoning}
                     return
             except httpx.TimeoutException as exc:
