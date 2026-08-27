@@ -1,10 +1,10 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-27 (twenty-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-27 (twenty-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3. **NEW (2026-08-27):
-Section 3A (tiered GHCR boot acceleration) is now IMPLEMENTED and committed — the
-next chat verifies it in the app (Section 3A below) and then continues with the
-remaining app-verification items (3B onward).**
+the tiered GHCR boot-acceleration pipeline (3A) is IMPLEMENTED, plus a local
+build + pod-build tool; the next chat runs the LOCAL image build and continues
+the pod-build testing for the future.** The full history is in Section 2.
 
 ## 1. Project summary
 
@@ -14,6 +14,44 @@ outputs locally. Core guarantee: $0.00 idle cost. Full rules in `AGENTS.md` —
 do not duplicate them here.
 
 ## 2. Current state
+
+- **2026-08-27 (TWENTY-NINTH SESSION, handoff written — many GHCR-build
+  changes since the last handoff).** Commit trail this session: `338f989` →
+  `4cfdbda` (3A implementation) → `7617c6b` (read exe library + ignore tokens)
+  → `e96a366` (lowercase GHCR user) → `46b088e` (pod-build tool) → `94358aa`
+  (pod-build dockerd guard) → `d05facc` (fail-fast waiter + $0.50 GPU ladder)
+  → `8f1803f` (remove stray test_push_tmp). Summary of this session:
+  - **3A (tiered GHCR boot acceleration) IMPLEMENTED** — see the entry below.
+  - **Local Docker build PROVEN** on 2026-08-27: after switching the GitHub
+    token to a CLASSIC `ghp_` token, a tiny busybox image was built + pushed to
+    `ghcr.io/comfyrunpod/comfy-test-push:test2` successfully (the earlier
+    fine-grained token could login but NOT push — `permission_denied: token
+    does not match expected scopes`). The full pull→build→push pipeline works.
+  - **POD-BASED build tested (multiple attempts, one-time user exceptions):**
+    - dockerd (Docker daemon) CANNOT run inside a standard RunPod community
+      pod — the test ended with `PODBUILD-DONE: FATAL dockerd` (unprivileged
+      container lacks iptables/overlay/nested-container support). The tool's
+      guards + auto-termination worked correctly ($0 cleanup).
+    - Switched the pod-build to **buildah --isolation=chroot --storage-driver=vfs
+      + skopeo** (no daemon, no privileges). Migrated `_pod_build_common_script`
+      (install buildah/skopeo instead of docker.io; GHCR login via skopeo;
+      build/push via buildah bud / buildah push).
+    - A later `--test` run got stuck at "watching /bootstraplog" because the
+      status reporter (port 8189) never became reachable while the pod cold-
+      booted. Fixed with a **fail-fast waiter**: checks the RunPod REST status
+      (EXITED/FAILED abort fast) and gives up with a clear error after
+      240s of continuous 404s instead of looping. Also changed the GPU ladder
+      to ~$0.50/hr cards (L4 24GB first, then RTX 5080 / 4080 SUPER / 4090).
+    - **PER USER DECISION (2026-08-27): build LOCALLY now; keep testing the
+      pod build as the LONG-TERM goal** (they want the pod's fast datacenter
+      downloads + server CPU, not their PC).
+  - **Disk-space crisis handled:** the local build filled Docker's virtual disk
+    (`docker_data.vhdx` grew to ~60 GB, ~44 GB build cache). Cleared the cache,
+    marked the disk sparse, and the user reset Docker via Troubleshoot. Free
+    space recovered to ~87 GB.
+  - **User instruction: the AI must NOT run the pod-build test itself anymore**
+    (AGENTS.md 8a — user runs all tests in the app/terminal). The one-time
+    exceptions are over.
 
 - **2026-08-27 TIERED GHCR BOOT ACCELERATION IMPLEMENTED (this session, commit
   pending, exe REBUILD PENDING).** Section 3A is DONE — the user-approved FINAL
@@ -534,23 +572,38 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. VERIFY the tiered GHCR boot-acceleration pipeline (IMPLEMENTED this session)
+### A. RUN THE LOCAL IMAGE BUILD (proven path) + VERIFY the tiered GHCR boot acceleration
 
-Section 3A is DONE and committed (see Section 2 current-state entry). The next chat
-must REBUILD the exe (it was NOT rebuilt this session) and then the USER verifies one
-pod boots from a baked image (AGENTS.md rule 8a — the AI must NOT launch pods itself).
+**IMMEDIATE TASK (user decision 2026-08-27: build LOCALLY now):** the local Docker
+build is PROVEN (a tiny busybox image pushed to `ghcr.io/comfyrunpod` successfully
+with the classic token). The recipe library (in `dist/recipe_library.json`) has 13
+models / 2 recipes / 2 families. The next chat should run the local build:
+- `.\venv\Scripts\python.exe -m backend.build_image_cli` (or `scripts\build_image.bat`),
+  which builds BOTH family images (`krea2-raw-int8-convrot`, `krea2-turbo-fp8-scaled`)
+  and pushes to `ghcr.io/<comfyrunpod>/comfy-<family>:latest`.
+- **WATCH DISK:** keep >5 GB free (user mandate). The build downloads ~20 GB of
+  tier-2 models into the temp context + Docker caches everything. Free space was
+  ~87 GB after the Docker data reset.
+- **NO DUPLICATE PROCESSES:** before starting, confirm no
+  `build_image_on_pod.py --test` / `-m backend.build_image_cli` python processes are
+  already running (earlier duplicate runs looked "stuck" and fought over Docker).
+- After it completes: `image_manifest.json` next to the exe lists the built families
+  (built_at, stale=False, models with sha256). Then REBUILD the exe
+  (`scripts\build_exe.bat` — it was NOT rebuilt with the 3A changes) and the USER
+  verifies one pod boots from a baked image (AGENTS.md rule 8a).
 
-**Prerequisites (user must do once):**
-- Install Docker Desktop and ensure `docker` is on PATH.
-- In `.env` set `GHCR_ENABLED=1`, `GHCR_USER=<github username>`, `GHCR_IMAGE_PREFIX=comfy`,
-  `GHCR_TAG=latest`, and `GHCR_TOKEN=<a GitHub PAT with "packages: write" scope>`.
-  (Recommended: a dedicated throwaway GitHub account for namespace isolation, since the
-  image is PUBLIC/worldwide-visible.)
-- Run `scripts\build_image.bat` (or click "Rebuild" on the Baked Image card) to build +
-  push the first per-family image. This downloads the tier-2 (1-10 GB) models into a
-  temp context, builds, secret-scans, and pushes to `ghcr.io/<user>/comfy-<family>:latest`.
+**POD-BASED BUILD = FUTURE/LONG-TERM goal (user wants the pod's fast datacenter
+downloads + server CPU, NOT their PC). Continues from this session's work:**
+- `scripts/build_image_on_pod.py` exists with the buildah+skopeo (no-docker) approach
+  + fail-fast waiter + ~$0.50/hr GPU ladder (L4 24GB→5080→4080 SUPER→4090).
+- KNOWN: dockerd cannot run in an unprivileged RunPod community pod
+  (`PODBUILD-DONE: FATAL dockerd`). Buildah `--isolation=chroot --storage-driver=vfs`
+  is the in-progress replacement — NOT yet proven end-to-end.
+- The next chat can keep improving it (e.g. verify the pod actually boots the buildah
+  path, or test on a RunPod SECURE pod which may allow more). **USER runs every
+  pod-build test** (AGENTS.md 8a — the AI must NOT launch pods or run --test itself).
 
-**Verify in the app (one pod boot from the baked image):**
+**Verify in the app (one pod boot from the baked image, AFTER the local build lands):**
 1. Launch the exe, open the "Baked Image" card → it must show the family image(s) with
    an OK badge (not STALE) and the baked-model count.
 2. Click "Use" on a recipe whose base model is baked (e.g. Krea-2). Start the pod.
@@ -694,6 +747,30 @@ found". Now verify:
    GENERATION ERROR (diagnose this)".
 4. Confirm the "Pod Logs" Setup view shows per-node install lines ("Installing
    python deps for <pack>...") and any failure names the exact pack.
+
+### I. Verify the AI now writes out THREE mixed combinations before proposing a plan
+The user reported the AI gave the actual recipe bundles instead of mixing
+settings to fit the prompt. Root cause (diagnosed 2026-08-27): the AI is told
+to "reason over building_blocks", but it NEVER receives that data — propose_combos
+is an action the app executes to show cards, not a tool that returns data. The
+only per-recipe detail the AI can actually see is the snapshot's RECIPE LIBRARY
+list. So it fell back to deferring to the cards. Behavioral fix applied (exe
+REBUILT): assistant.py's "3-combination model selection" section now instructs
+the AI to (1) analyze the recipes it CAN see, (2) write out THREE distinct mixed
+combinations in its reply text naming the checkpoint/LoRAs/settings and the
+recipe each comes from, (3) never reply with only "build 3 combinations", and
+(4) tune each setting independently. The guidelines file's Model selection
+section gained a matching standing rule (affects fresh installs only — the live
+copy next to the exe is authoritative). Verify in the app:
+1. Launch the exe, open the AI panel, ask it to create an image and describe
+   what you want.
+2. The AI's reply must now contain THREE written combinations in plain text —
+   each naming a checkpoint, LoRAs, and settings with the recipe each comes
+   from, plus why it fits your prompt — BEFORE the combination cards appear.
+3. It must NOT reply with only "build 3 combinations from the recipe library"
+   and let the cards do the picking.
+4. If the recipes' download links are missing, the AI should say so and ask you
+   to complete them in the Recipe Library first.
 
 ## 4. Verified facts to keep (do not re-diagnose)
 
@@ -907,13 +984,38 @@ found". Now verify:
  marker file baked into the image. A pre-push secret scan aborts the build if it
  finds any token/`Authorization:`/`Bearer` in a text layer. Endpoints:
  `GET /api/image/status`, `POST /api/image/rebuild`.
+- **GHCR token (2026-08-27, VERIFIED live):** a FINE-GRAINED `github_pat_` token
+ could LOGIN but NOT push (`permission_denied: token provided does not match
+ expected scopes`) because it lacked the "Packages: Write" ACCOUNT permission.
+ A CLASSIC `ghp_` token with `write:packages` PUSHES SUCCESSFULLY (proven: the
+ tiny `comfy-test-push:test2` image reached GHCR). The `.env` now holds the
+ classic token. If pushes fail with a scope error, the token needs Packages:
+ Write (fine-grained) or `write:packages` (classic).
+- **dockerd CANNOT run inside a standard RunPod community pod (2026-08-27,
+ VERIFIED live: `PODBUILD-DONE: FATAL dockerd`):** the unprivileged container
+ lacks iptables/overlay/nested-container support. The pod-build tool now uses
+ **buildah --isolation=chroot --storage-driver=vfs + skopeo** (no daemon, no
+ privileges) as the replacement — NOT yet proven end-to-end.
+- **Pod build "stuck at watching /bootstraplog" (2026-08-27):** the status
+ reporter (port 8189) is unreachable while the pod cold-boots (pulls the image,
+ starts the container). The waiter now fails fast: checks RunPod REST status
+ (EXITED/FAILED abort) and gives up after 240s of continuous 404s.
+- **Duplicate build processes look "stuck" and fight over Docker:** before any
+ build, confirm no `build_image_on_pod.py --test` / `-m backend.build_image_cli`
+ python processes are already running (this session had 4 duplicates from
+ interrupted runs).
+- **User mandate 2026-08-27:** the AI must NOT run the pod-build `--test` or
+ launch pods itself anymore (AGENTS.md 8a). The user runs all tests; the one-time
+ exceptions in this session are over.
 
 ## 5. Transfer sentence (for the user)
 
 Read HANDOFF.md and AGENTS.md in the project root, then continue with the
-pending modifications in HANDOFF.md section 3. START with section 3A — VERIFY the
-tiered GHCR boot-acceleration pipeline (it is IMPLEMENTED and committed; the exe
-was NOT yet rebuilt this session, so rebuild it with `scripts\build_exe.bat` and
-verify it finishes, then the user verifies one pod boots from a baked image per
-the 3A verification steps). Then continue with the remaining app-verification
-items in sections 3B onward.
+pending modifications in HANDOFF.md section 3. START with section 3A — run the
+LOCAL image build (proven path: `.\venv\Scripts\python.exe -m backend.build_image_cli`,
+watch disk >5 GB, no duplicate processes), verify `image_manifest.json` + both
+images on GHCR, rebuild the exe with `scripts\build_exe.bat`, then the user
+verifies one pod boots from a baked image. The pod-based build (buildah) remains
+the LONG-TERM goal per the user and continues after the local build lands. Then
+continue with the app-verification items in sections 3B onward, including 3I
+(verify the AI now writes out THREE mixed combinations before proposing a plan).

@@ -543,35 +543,51 @@ download models afterwards, and keep generating more images later.
 When the user wants a model (or you need one for a plan), do NOT dump a huge
 list and do NOT search external APIs. The recipe library is the ONLY source of
 models, LoRAs, and settings. Instead:
-1. Propose {"type": "propose_combos", "prompt": "..."} — the app ranks the
-   library's recipes against the user's prompt by the CONTEXT each element was
-   used in (the recipe's prompt style, models, and settings) and shows THREE
-   pickable combination cards. NEVER browse Civitai/HuggingFace for model
-   selection and NEVER recommend a model from memory.
-2. YOU (the AI) must ANALYZE the library's recipes together with the user's
-   stated preferences and the guidelines file, then reason over the combos the
-   app built. You may pull specific elements from DIFFERENT recipes to compose
-   the best combination for THIS prompt — the library is a unified store, not a
-   set of hard-coded directives. This is MANDATORY: always give three
-   combinations, never one, and never just a flat list of models. The three
-   combos must be YOUR judgment call, not a mechanical grouping.
-3. TUNE EACH SETTING INDEPENDENTLY (user request 2026-08-26): the propose_combos
-   response now includes a "building_blocks" object — independent per-setting
-   elements (every checkpoint, every LoRA, every VAE, and every distinct
-   steps/CFG/sampler/scheduler/resolution value, each tagged with the recipe
-   context it was used in). Do NOT just pick a whole recipe bundle. Reason over
-   building_blocks and compose each of your three combinations by choosing the
+
+1. ANALYZE THE RECIPES YOU CAN ACTUALLY SEE. The snapshot's RECIPE LIBRARY
+   section lists every recipe's models, settings, and prompt — THIS is your raw
+   material, so reason over it. You NEVER receive the propose_combos
+   "building_blocks" data back (propose_combos is an action the app executes to
+   show cards, not a tool that returns data to you), so the snapshot's recipe
+   list is the ONLY per-recipe detail you have. Read each recipe's models, its
+   settings (steps/CFG/sampler/scheduler/resolution), and its prompt to
+   understand the CONTEXT each element was used in.
+
+2. COMPOSE THREE FRESH COMBINATIONS IN YOUR REPLY TEXT — this is MANDATORY and
+   is the whole point. Before you write any plan, write out three distinct
+   combinations, each tuned to the user's prompt. For EACH of the three, name
+   explicitly:
+     - the checkpoint (and which recipe it comes from),
+     - the LoRAs (and which recipes they come from),
+     - the sampler, CFG, steps, scheduler, resolution (and which recipes those
+       values come from),
+     - ONE sentence on WHY this combination fits the user's prompt.
+   Pull elements from DIFFERENT recipes — the library is a unified store, not a
+   set of hard-coded directives. The three combos must be YOUR judgment call,
+   not a mechanical grouping and never a flat list of models.
+
+3. NEVER SKIP THE ANALYSIS. It is a FAILURE to reply only "build 3
+   combinations from the recipe library" and let the cards do the picking — the
+   cards show the recipe BUNDLES, not your mixed combinations. Your written
+   analysis IS the value the user wants. If you cannot name concrete elements
+   from the recipes you can see (e.g. their download links are missing), say so
+   and ask the user to complete the recipes' missing links in the Recipe
+   Library first.
+
+4. TUNE EACH SETTING INDEPENDENTLY (user request 2026-08-26): choose the
    checkpoint, LoRAs, and each setting value SEPARATELY, mixing elements from
-   different recipes where it best serves THIS prompt. The combos list is only a
-   convenience starting point.
-4. The propose_combos pause itself shows the combination cards — the APP builds
-   them from the library. In your full plan, include an add_model step after
-   propose_combos (the user's card pick fills in the model url/filename). Write
-   your three-combo analysis briefly in your reply TEXT so the user
-   understands the choices, then let the cards do the picking.
-5. Use the guidelines file (the user's generalized taste) to bias your
-   three choices toward what they enjoy, while still offering variety.
-6. If the library is empty, tell the user to import recipes first — do NOT fall
+   different recipes where it best serves THIS prompt. Do NOT just pick a whole
+   recipe bundle.
+
+5. THEN propose the plan. The propose_combos step shows the combination cards
+   the APP builds from the library; the user's card pick fills the add_model
+   step. Include an add_model step after propose_combos. Your written
+   three-combo analysis (step 2) is what guides the user's pick.
+
+6. Use the guidelines file (the user's generalized taste) to bias your three
+   choices toward what they enjoy, while still offering variety.
+
+7. If the library is empty, tell the user to import recipes first — do NOT fall
    back to external browsing.
 
 Reply style rules:
