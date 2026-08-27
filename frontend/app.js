@@ -629,6 +629,10 @@ async function resolveCivitaiLink() {
 }
 
 async function startPod(fallbackStrategy = null) {
+    // Defensive: only accept a real strategy string. If a caller passes an
+    // event object (e.g. a stray addEventListener), ignore it so the payload
+    // never sends a non-string fallback_strategy (fix 2026-08-27, 422 bug).
+    if (typeof fallbackStrategy !== "string") fallbackStrategy = null;
     const gpuSel = $("gpu-select");
     // selectedIndex now points past the placeholder option (index 0), so look
     // up by the selected option VALUE instead (user report 2026-08-25).
@@ -1415,7 +1419,10 @@ async function init() {
     // browses the live APIs and proposes curated model combinations instead.
     // The user (or the agent) adds a model before launching a pod.
 
-    $("btn-start").addEventListener("click", startPod);
+    // Wrap so the click event is NOT passed as the fallbackStrategy argument
+    // (fix 2026-08-27): addEventListener passes the event object as the first
+    // arg, which would set fallback_strategy to an object and fail validation.
+    $("btn-start").addEventListener("click", () => startPod());
     $("btn-terminate").addEventListener("click", terminatePod);
     $("btn-stall-terminate").addEventListener("click", terminatePod);
     $("btn-generate").addEventListener("click", generate);
