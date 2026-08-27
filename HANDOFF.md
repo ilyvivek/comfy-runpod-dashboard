@@ -748,29 +748,37 @@ found". Now verify:
 4. Confirm the "Pod Logs" Setup view shows per-node install lines ("Installing
    python deps for <pack>...") and any failure names the exact pack.
 
-### I. Verify the AI now writes out THREE mixed combinations before proposing a plan
-The user reported the AI gave the actual recipe bundles instead of mixing
-settings to fit the prompt. Root cause (diagnosed 2026-08-27): the AI is told
-to "reason over building_blocks", but it NEVER receives that data — propose_combos
-is an action the app executes to show cards, not a tool that returns data. The
-only per-recipe detail the AI can actually see is the snapshot's RECIPE LIBRARY
-list. So it fell back to deferring to the cards. Behavioral fix applied (exe
-REBUILT): assistant.py's "3-combination model selection" section now instructs
-the AI to (1) analyze the recipes it CAN see, (2) write out THREE distinct mixed
-combinations in its reply text naming the checkpoint/LoRAs/settings and the
-recipe each comes from, (3) never reply with only "build 3 combinations", and
-(4) tune each setting independently. The guidelines file's Model selection
-section gained a matching standing rule (affects fresh installs only — the live
-copy next to the exe is authoritative). Verify in the app:
+### I. Verify the AI runs the FULL generation autonomously after one approval
+The user's goal: give the AI a prompt, it does everything, and returns the image
+with no further input. Root cause of the earlier failure (diagnosed 2026-08-27):
+(1) the AI could NOT see real model URLs in its snapshot (only names + has_link),
+so it invented "PICKED_FROM_COMBO", which the URL guard rejected → 0 models queued
+→ launch refused; (2) the plan executor hard-paused at propose_combos waiting for
+a human card pick, so even an approved plan never ran to completion. Fix applied
+(exe REBUILT):
+- recipe_library.py: catalog_for_assistant now returns each model's REAL url and
+  a building_blocks object (checkpoints/loras/vaes/settings with URLs + contexts).
+- assistant.py: the snapshot now shows the BUILDING BLOCKS with real URLs; the
+  AI composes ONE best combination from them and writes it out with the real URLs;
+  propose_combos and set_gpu are removed from the AI's action scope; the plan is
+  set_prompt → set_negative_prompt → add_model (real URLs) → launch_pod → generate.
+- app.js: the plan executor no longer pauses for a combination pick; startPod
+  auto-selects the cheapest GPU and auto-walks the ladder (cheapest_fit) so it
+  never stops to ask; the plan card shows each add_model's filename + URL so the
+  user can confirm what was chosen.
+Verify in the app:
 1. Launch the exe, open the AI panel, ask it to create an image and describe
    what you want.
-2. The AI's reply must now contain THREE written combinations in plain text —
-   each naming a checkpoint, LoRAs, and settings with the recipe each comes
-   from, plus why it fits your prompt — BEFORE the combination cards appear.
-3. It must NOT reply with only "build 3 combinations from the recipe library"
-   and let the cards do the picking.
-4. If the recipes' download links are missing, the AI should say so and ask you
-   to complete them in the Recipe Library first.
+2. The AI's reply must write out its chosen combination (checkpoint, LoRAs,
+   settings) with the real URLs, then propose a plan: set_prompt →
+   set_negative_prompt → add_model (real URLs) → launch_pod → generate.
+3. The plan card must show each add_model step's filename + URL so you can
+   confirm exactly what it picked.
+4. Approve the plan. It must run start-to-finish with NO pause for a combination
+   pick and NO GPU selection — the app auto-picks the cheapest GPU that fits and
+   generates the image, then returns it.
+5. If a model's URL is missing, the AI should say so and ask you to complete it
+   in the Recipe Library first (never a placeholder).
 
 ## 4. Verified facts to keep (do not re-diagnose)
 
@@ -1018,4 +1026,6 @@ images on GHCR, rebuild the exe with `scripts\build_exe.bat`, then the user
 verifies one pod boots from a baked image. The pod-based build (buildah) remains
 the LONG-TERM goal per the user and continues after the local build lands. Then
 continue with the app-verification items in sections 3B onward, including 3I
-(verify the AI now writes out THREE mixed combinations before proposing a plan).
+(verify the AI now runs the FULL generation autonomously after one approval —
+it sees real model URLs, composes one best combination, and the plan runs
+start-to-finish with no pause and no GPU selection).

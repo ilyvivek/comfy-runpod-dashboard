@@ -647,13 +647,35 @@ async function startPod(fallbackStrategy = null) {
     const gpuSel = $("gpu-select");
     // selectedIndex now points past the placeholder option (index 0), so look
     // up by the selected option VALUE instead (user report 2026-08-25).
-    const gpuId = gpuSel.value || "";
-    const chosen = state.gpus.find((g) => g.id === gpuId) || {};
+    let gpuId = gpuSel.value || "";
+    let chosen = state.gpus.find((g) => g.id === gpuId) || {};
+    // AUTO-SELECT (user mandate 2026-08-27): when no GPU is chosen, pick the
+    // cheapest GPU that can run the queued models. The backend's own ladder
+    // applies the VRAM floor and skips any GPU too small, so we just pick the
+    // cheapest candidate and let the backend enforce the floor. This makes the
+    // AI plan fully autonomous — no set_gpu step and no manual GPU pick needed.
     if (!gpuId || !chosen.id) {
-        log("Pod launch refused: no GPU was selected. Pick a GPU first (or let the AI plan include one).", "err");
+        const cheapest = [...state.gpus]
+            .filter((g) => g.cost_per_hr > 0)
+            .sort((a, b) => Math.min(a.community_price || a.cost_per_hr, a.secure_price || a.cost_per_hr) -
+                             Math.min(b.community_price || b.cost_per_hr, b.secure_price || b.cost_per_hr))[0];
+        if (cheapest) {
+            gpuId = cheapest.id;
+            chosen = cheapest;
+            gpuSel.value = cheapest.id;
+            log(`Auto-selected GPU: ${cheapest.label} (cheapest available; the backend enforces the VRAM floor).`, "ok");
+        }
+    }
+    if (!gpuId || !chosen.id) {
+        log("Pod launch refused: no GPU was selected and none could be auto-selected.", "err");
         toast("Select a GPU before launching the pod.", "error");
         return;
     }
+    // AUTO-FALLBACK (user mandate 2026-08-27): in the autonomous flow the app
+    // should walk the ladder to the cheapest available GPU that fits, never
+    // stop to ask. Only when the user explicitly launched from the dropdown
+    // (no fallbackStrategy passed) do we keep the sold-out modal.
+    if (fallbackStrategy === null) fallbackStrategy = "cheapest_fit";
     // Fallback candidates: EVERY GPU, cheapest first. No hardcoded VRAM floor —
     // the backend's own ladder tries the cheapest option that can actually run
     // the selected models (user mandate 2026-08-25). Per-cloud prices are passed
@@ -2517,7 +2539,13 @@ async function init() {
             li.textContent = `${note}`;
             const sub = document.createElement("div");
             sub.className = "action-note";
-            sub.textContent = `→ ${action.type}${action.query ? `: "${action.query}"` : ""}${action.value ? `: "${action.value}"` : ""}`;
+            // Show the concrete model/settings chosen so the user can confirm
+            // exactly what the AI picked before approving (user request 2026-08-27).
+            if (action.type === "add_model") {
+                sub.textContent = `→ add ${action.model_type || "model"}: ${action.filename || "(name unknown)"} — ${action.url || "(no url)"}`;
+            } else {
+                sub.textContent = `→ ${action.type}${action.query ? `: "${action.query}"` : ""}${action.value ? `: "${action.value}"` : ""}`;
+            }
             li.appendChild(sub);
             list.appendChild(li);
         });
@@ -2554,23 +2582,12 @@ async function init() {
            generating more images with new prompts without re-checking launch
            requirements. */
         function directPrereqs(action) {
-            if (action.type === "browse_models" || action.type === "propose_combos") {
-                // GATE (user mandate 2026-08-25): building combinations needs
-                // the user's actual request so the library can be ranked against
-                // it. A bare "generate an image" is not enough — there is
-                // nothing to base the combination ranking on.
-                const req = (state.lastUserRequest || "").trim();
-                return req ? [] : ["No user request to build combinations from — ask what they want first."];
-            }
             if (action.type === "launch_pod") {
-                // GATE (user mandate 2026-08-25): the GPU must be chosen from
-                // which MODELS are selected (the smallest that can run them). So
-                // the launch needs BOTH a GPU selected AND at least one model
-                // to size the GPU requirement against.
+                // GATE (user mandate 2026-08-27): the GPU is auto-selected from
+                // the queued models' VRAM, so the launch only needs at least one
+                // model queued. No GPU dropdown selection is required.
                 const issues = [];
-                const gpuSel = $("gpu-select");
-                if (!gpuSel.value) issues.push("No GPU is selected — the launch needs a GPU (set_gpu step or dropdown).");
-                if (collectModels().length === 0) issues.push("No model is queued — the GPU is chosen for the models, so pick a model first (propose_combos → add_model).");
+                if (collectModels().length === 0) issues.push("No model is queued — the GPU is auto-selected from the models, so queue a model first (add_model).");
                 return issues;
             }
             if (action.type === "generate") {
@@ -2650,16 +2667,7 @@ async function init() {
                     // queuing models, WAIT for the model probe to confirm
                     // checkpoints exist. This fixes the "generated before
                     // models installed" bug (observed 2026-08-25).
-                    if (action.type === "browse_models" || action.type === "propose_combos") {
-                        // CRITICAL: after building combinations, PAUSE and wait
-                        // for the user to pick one (which queues a NEW model).
-                        // Without this, the next step (launch_pod) fires
-                        // immediately and wastes money (seen live 2026-08-25).
-                        markStatus("ok", "⏳ Waiting for you to pick a combination above...");
-                        const picked = await waitForModelSelection(600, modelBaseline);
-                        if (!picked) throw new Error("No new model was selected. Pick one of the combination cards to continue the plan.");
-                        markStatus("ok", "✓ Model selected — continuing the plan.");
-                    } else if (action.type === "launch_pod") {
+                    if (action.type === "launch_pod") {
                         // If the user already launched via "Launch pod with
                         // this combination", skip the duplicate launch.
                         const st = await api("/api/pod/status");

@@ -615,6 +615,71 @@ def delete_recipe(recipe_id: str) -> dict[str, Any]:
 
 # ------------------------------------------------------- library-sourced combos
 
+def _build_building_blocks(data: dict[str, Any]) -> dict[str, Any]:
+    """Break the library into INDEPENDENT, per-setting elements the AI can tune
+    one at a time (user request 2026-08-26).
+
+    Returns {checkpoints, loras, vaes, settings} where each model block carries
+    its REAL download URL (so the AI can write a concrete add_model step) and
+    the recipe context(s) it was used in. Settings blocks list every distinct
+    steps/CFG/sampler/scheduler/resolution value with the recipe(s) that used
+    it. This is the raw material the AI composes fresh combinations from.
+    """
+    recipes = list(data.get("recipes", {}).values())
+    models = list(data.get("models", {}).values())
+
+    def _contexts(recipe_ids: list[str]) -> list[str]:
+        return [r.get("name") or r.get("id") for r in recipes if r.get("id") in recipe_ids]
+
+    checkpoints: list[dict[str, Any]] = []
+    loras: list[dict[str, Any]] = []
+    vaes: list[dict[str, Any]] = []
+    seen_ckpt: set[str] = set()
+    seen_lora: set[str] = set()
+    seen_vae: set[str] = set()
+    for recipe in recipes:
+        rid = recipe.get("id")
+        for ref in recipe.get("models") or []:
+            filename = ref.get("filename")
+            lib_model = next((m for m in models if m.get("filename") == filename), {})
+            mtype = ref.get("type") or lib_model.get("type") or "models"
+            entry = {
+                "filename": filename,
+                "type": mtype,
+                "url": lib_model.get("url") or "",
+                "strength": ref.get("strength"),
+                "contexts": _contexts([rid]),
+            }
+            if mtype == "checkpoints" and filename not in seen_ckpt:
+                seen_ckpt.add(filename); checkpoints.append(entry)
+            elif mtype == "loras" and filename not in seen_lora:
+                seen_lora.add(filename); loras.append(entry)
+            elif mtype == "vae" and filename not in seen_vae:
+                seen_vae.add(filename); vaes.append(entry)
+
+    settings_blocks: dict[str, list[dict[str, Any]]] = {}
+    for recipe in recipes:
+        s = recipe.get("settings") or {}
+        rid = recipe.get("id")
+        for key in ("steps", "cfg", "sampler", "scheduler", "resolution", "width", "height"):
+            val = s.get(key)
+            if val is None or val == "":
+                continue
+            settings_blocks.setdefault(key, [])
+            existing = next((b for b in settings_blocks[key] if b["value"] == val), None)
+            if existing:
+                existing["contexts"].append(recipe.get("name") or rid)
+            else:
+                settings_blocks[key].append({"value": val, "contexts": [recipe.get("name") or rid]})
+
+    return {
+        "checkpoints": checkpoints,
+        "loras": loras,
+        "vaes": vaes,
+        "settings": settings_blocks,
+    }
+
+
 def propose_combos(prompt: str = "", limit: int = 3) -> dict[str, Any]:
     """Build up to `limit` distinct generation combinations sourced ONLY from
     the recipe library (user mandate 2026-08-26: the library is the ONLY source
@@ -683,62 +748,11 @@ def propose_combos(prompt: str = "", limit: int = 3) -> dict[str, Any]:
             "missing_links": recipe.get("missing_links") or [],
         })
 
-    # ---- BUILDING BLOCKS (user request 2026-08-26) ----
-    # Independent, per-setting elements the AI can tune one at a time. Each
-    # block records the recipe(s) it came from so the AI can reason about the
-    # context each value was used in.
-    def _contexts(recipe_ids: list[str]) -> list[str]:
-        return [r.get("name") or r.get("id") for r in recipes if r.get("id") in recipe_ids]
-
-    checkpoints: list[dict[str, Any]] = []
-    loras: list[dict[str, Any]] = []
-    vaes: list[dict[str, Any]] = []
-    seen_ckpt: set[str] = set()
-    seen_lora: set[str] = set()
-    seen_vae: set[str] = set()
-    for recipe in recipes:
-        rid = recipe.get("id")
-        for ref in recipe.get("models") or []:
-            filename = ref.get("filename")
-            lib_model = next((m for m in models if m.get("filename") == filename), {})
-            mtype = ref.get("type") or lib_model.get("type") or "models"
-            entry = {
-                "filename": filename,
-                "type": mtype,
-                "url": lib_model.get("url") or "",
-                "strength": ref.get("strength"),
-                "contexts": _contexts([rid]),
-            }
-            if mtype == "checkpoints" and filename not in seen_ckpt:
-                seen_ckpt.add(filename); checkpoints.append(entry)
-            elif mtype == "loras" and filename not in seen_lora:
-                seen_lora.add(filename); loras.append(entry)
-            elif mtype == "vae" and filename not in seen_vae:
-                seen_vae.add(filename); vaes.append(entry)
-
-    # Distinct setting values across all recipes (steps, cfg, sampler, scheduler,
-    # resolution) — each with the recipe contexts that used it.
-    settings_blocks: dict[str, list[dict[str, Any]]] = {}
-    for recipe in recipes:
-        s = recipe.get("settings") or {}
-        rid = recipe.get("id")
-        for key in ("steps", "cfg", "sampler", "scheduler", "resolution", "width", "height"):
-            val = s.get(key)
-            if val is None or val == "":
-                continue
-            settings_blocks.setdefault(key, [])
-            existing = next((b for b in settings_blocks[key] if b["value"] == val), None)
-            if existing:
-                existing["contexts"].append(recipe.get("name") or rid)
-            else:
-                settings_blocks[key].append({"value": val, "contexts": [recipe.get("name") or rid]})
-
-    building_blocks = {
-        "checkpoints": checkpoints,
-        "loras": loras,
-        "vaes": vaes,
-        "settings": settings_blocks,
-    }
+    building_blocks = _build_building_blocks(data)
+    checkpoints = building_blocks.get("checkpoints", [])
+    loras = building_blocks.get("loras", [])
+    vaes = building_blocks.get("vaes", [])
+    settings_blocks = building_blocks.get("settings", {})
 
     logger.info("[RecipeLib] Built %d library-sourced combo(s) from %d recipe(s), %d model(s), %d workflow(s); %d building-block checkpoint(s), %d LoRA(s), %d VAE(s).",
                 len(combos), len(recipes), len(models), len(workflows),
@@ -768,6 +782,12 @@ def catalog_for_assistant() -> dict[str, Any]:
     assistant's context). The backend loads the full graph for whichever
     recipe is actually chosen. There is NO write path to the library anywhere
     in the assistant's toolset (user mandate).
+
+    The models list carries each model's REAL download URL (not just has_link)
+    so the AI can write a concrete add_model step from the library instead of a
+    placeholder (fix 2026-08-27: the AI invented "PICKED_FROM_COMBO" because it
+    could not see the URLs). The building_blocks object gives the AI the
+    independent per-setting elements to compose fresh combinations from.
     """
     data = load_library()
     recipes = []
@@ -792,10 +812,16 @@ def catalog_for_assistant() -> dict[str, Any]:
             "source": workflow.get("source", ""),
         })
     models = [
-        {"filename": m.get("filename"), "type": m.get("type"), "has_link": bool(m.get("url"))}
+        {"filename": m.get("filename"), "type": m.get("type"),
+         "url": m.get("url") or "", "has_link": bool(m.get("url"))}
         for m in data.get("models", {}).values()
     ]
-    return {"recipes": recipes, "workflows": workflows, "models": models}
+    return {
+        "recipes": recipes,
+        "workflows": workflows,
+        "models": models,
+        "building_blocks": _build_building_blocks(data),
+    }
 
 
 def get_recipe_full(recipe_id: str) -> dict[str, Any] | None:

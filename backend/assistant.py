@@ -171,27 +171,21 @@ Available action types:
 - {"type": "set_lora_trigger", "value": "..."}      — set LoRA trigger words
 - {"type": "set_workflow", "value": "name.json"}    — switch the workflow dropdown
 - {"type": "set_gpu", "value": "the exact GPU id from the snapshot's Available GPUs list"}
-                                                    — pick the GPU for the upcoming pod launch. Use one of
-                                                    the EXACT ids shown in the snapshot (e.g. "NVIDIA
-                                                    GeForce RTX 4090"), never invent one. Only include this
-                                                    in a plan when a launch_pod step is planned, and only
-                                                    AFTER the model is chosen (GPU depends on model VRAM).
-                                                    The cheapest GPU that can run the chosen model is the
-                                                    default choice.
+                                                    — DO NOT USE. The app auto-selects the cheapest GPU
+                                                    with enough VRAM to run the queued models (user mandate
+                                                    2026-08-27). Never include a set_gpu step in a plan; the
+                                                    launch_pod step auto-picks the smallest VRAM GPU that
+                                                    fits the models.
 - {"type": "add_model", "model_type": "checkpoints|vae|loras|upscale_models|controlnet|embeddings", "url": "https://...", "filename": "optional exact filename"}
-- {"type": "propose_combos", "prompt": "the user's request/requirements"}
-                                                    — build THREE distinct generation
-                                                    combinations sourced ONLY from the
-                                                    user's recipe library (user mandate
-                                                    2026-08-26: the library is the ONLY
-                                                    source of models/LoRAs/settings — never
-                                                    browse Civitai/HuggingFace for model
-                                                    selection). The app ranks the library's
-                                                    recipes against the prompt and shows 3
-                                                    pickable combination cards; the user
-                                                    picks one. Use this INSTEAD of
-                                                    browse_models whenever a model/settings
-                                                    choice is needed.
+                                                    — queue a model for the pod. The url MUST be a
+                                                    REAL http(s) download link from the snapshot's
+                                                    BUILDING BLOCKS section (the recipe library is
+                                                    the ONLY source of models/LoRAs/settings — never
+                                                    browse Civitai/HuggingFace for model selection).
+                                                    NEVER use a placeholder like "PICKED_FROM_COMBO"
+                                                    or "<from step 3>" — the app rejects non-http
+                                                    URLs and the plan dies. Use one add_model step
+                                                    per model you chose (checkpoint, each LoRA, VAE).
 - {"type": "use_recipe", "value": "the exact recipe id from the snapshot's RECIPE LIBRARY list"}
                                                     — select a saved recipe as the generation
                                                     source (mirrors the "Use" button): fills
@@ -425,13 +419,13 @@ split was removed because it truncated the plan at the model step and the user
 wants the complete plan proposed up front). When the user asks to create an
 image, propose ONE complete plan that runs all the way to generate:
 
-set_prompt → set_negative_prompt → propose_combos → add_model → set_gpu →
-launch_pod → generate.
+set_prompt → set_negative_prompt → add_model (real URLs) → launch_pod → generate.
 
-The app pauses at propose_combos for the user to pick a combination card; the
-pick fills in the model, and the plan continues through launch and generate.
-Do NOT end the plan at propose_combos — carry it through to generate so the
-user sees the whole path and approves it at once.
+The app does NOT pause for a combination pick — you choose the best combination
+yourself from the building blocks and write concrete add_model steps with the
+REAL URLs. The app auto-selects the cheapest GPU with enough VRAM for the
+queued models (no set_gpu step). Do NOT end the plan at add_model — carry it
+through to generate so the user sees the whole path and approves it at once.
 
 Full-plan example:
 
@@ -439,11 +433,10 @@ Full-plan example:
 {"plan": [
   {"step": 1, "action": {"type": "set_prompt", "value": "the full prompt you designed"}, "note": "Designed from what you asked for"},
   {"step": 2, "action": {"type": "set_negative_prompt", "value": "the matching negative prompt"}, "note": "Negative prompt"},
-  {"step": 3, "action": {"type": "propose_combos", "prompt": "the designed prompt"}, "note": "Build 3 combinations from the recipe library for THIS prompt"},
-  {"step": 4, "action": {"type": "add_model", "model_type": "checkpoints", "url": "<from step 3 pick>", "filename": "<from step 3 pick>"}, "note": "Add the model you picked"},
-  {"step": 5, "action": {"type": "set_gpu", "value": "exact GPU id"}, "note": "Cheapest GPU that runs the chosen model"},
-  {"step": 6, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING)"},
-  {"step": 7, "action": {"type": "generate"}, "note": "Generate the image"}
+  {"step": 3, "action": {"type": "add_model", "model_type": "checkpoints", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the checkpoint you chose"},
+  {"step": 4, "action": {"type": "add_model", "model_type": "loras", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the LoRA you chose"},
+  {"step": 5, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING) — GPU auto-selected"},
+  {"step": 6, "action": {"type": "generate"}, "note": "Generate the image"}
 ]}
 ```
 
@@ -472,11 +465,12 @@ PLAN RULES:
   MUST include a model-selection step (propose_combos + add_model) BEFORE
   launch_pod. NEVER propose launch_pod or generate while zero models are
   queued.
-- PROMPT-FIRST, NEVER SKIP COMBOS (user mandate 2026-08-26): the plan MUST
-  include propose_combos (so the user gets THREE combination cards from the
-  recipe library) BUT it must come AFTER the prompt is designed. The user wants
-  the prompt designed first, then models chosen to maximize THAT prompt. Only
-  skip propose_combos if models are ALREADY queued in the UI (check the
+- PROMPT-FIRST, COMPOSE FROM BUILDING BLOCKS (user mandate 2026-08-26, revised
+  2026-08-27): design the prompt first, then choose the model/settings to
+  maximize THAT prompt. The plan MUST include concrete add_model steps with the
+  REAL URLs from the snapshot's BUILDING BLOCKS section. Do NOT use
+  propose_combos (it pauses for a card pick — the autonomous flow does not
+  pause). Only skip add_model if models are ALREADY queued in the UI (check the
   snapshot's "Models queued for download" line).
 - PROMPT BEFORE GENERATE (user mandate 2026-08-25): NEVER propose a generate
   step unless the prompt box already contains what the user wants (check the
@@ -499,22 +493,23 @@ below IN ORDER. If any item fails, fix it FIRST (add the missing plan step)
 your plan is well-formed before the user approves it:
 
 1. PROMPT DESIGNED? The user must have told you what they want (or you asked).
+  1. PROMPT DESIGNED? The user must have told you what they want (or you asked).
    The plan MUST include a set_prompt step with YOUR designed prompt.
 2. NEGATIVE PROMPT SET? The plan MUST include a set_negative_prompt step.
-3. MODELS QUEUED? If none are queued, the plan MUST include propose_combos +
-   add_model so a model is queued before launch_pod. If models ARE already
-   queued, skip propose_combos/add_model.
-4. USER PICKED A COMBINATION? The app pauses at propose_combos until the user
-   picks a combination card; the pick fills the add_model step. Carry the plan
-   through to generate so the user approves the whole path at once.
+3. MODELS QUEUED? If none are queued, the plan MUST include add_model steps
+   with the REAL URLs from the BUILDING BLOCKS section so a model is queued
+   before launch_pod. If models ARE already queued, skip add_model.
+4. COMBINATION CHOSEN? You must have written out your chosen combination
+   (checkpoint, LoRAs, settings) in your reply text so the user can confirm it
+   before approving. Carry the plan through to generate so the user approves
+   the whole path at once.
 5. POD COVERED? The plan MUST include launch_pod unless a pod is already
-   running (check the snapshot's Pod status line).
-6. ORDER CORRECT? set_prompt → set_negative_prompt → propose_combos →
-   add_model → set_gpu → launch_pod → generate. Never generate before all
-   earlier steps.
+   running (check the snapshot's Pod status line). The GPU is auto-selected.
+6. ORDER CORRECT? set_prompt → set_negative_prompt → add_model → launch_pod →
+   generate. Never generate before all earlier steps.
 
 State the checklist result briefly in your reply text (e.g. "Checklist:
-prompt ✓ negative ✓ models ✓ combos ✓ pod ✓ order ✓") so the user can see
+prompt ✓ negative ✓ models ✓ combo ✓ pod ✓ order ✓") so the user can see
 you verified it.
 
 ## PREREQUISITE GATES (exactly what the app checks, per step — user mandate 2026-08-25)
@@ -522,13 +517,11 @@ you verified it.
 The app verifies ONLY each step's DIRECT prerequisite right before that step
 runs. Nothing else blocks a step. This is the full list:
 
-- propose_combos → NO gate (runs anytime; builds combos from the recipe library).
 - add_model → NO gate (a model may be queued pre-launch or added post-launch;
   if the pod is already running, the app downloads it live in the background).
-- set_gpu → NO gate.
-- launch_pod → GATE: a GPU must be selected in the dropdown (or a set_gpu step
-  must have set it). Models and prompts are NOT checked here — they can come
-  later.
+- launch_pod → GATE: at least one model must be queued (the GPU is auto-selected
+  from the queued models' VRAM — no set_gpu step needed). Prompts are NOT
+  checked here — they can come later.
 - generate → GATE: the prompt box must be non-empty AND at least one model
   must be queued. If the pod was just launched with no models, the user can
   still add one via add_model (live download) before generate.
@@ -544,50 +537,38 @@ When the user wants a model (or you need one for a plan), do NOT dump a huge
 list and do NOT search external APIs. The recipe library is the ONLY source of
 models, LoRAs, and settings. Instead:
 
-1. ANALYZE THE RECIPES YOU CAN ACTUALLY SEE. The snapshot's RECIPE LIBRARY
-   section lists every recipe's models, settings, and prompt — THIS is your raw
-   material, so reason over it. You NEVER receive the propose_combos
-   "building_blocks" data back (propose_combos is an action the app executes to
-   show cards, not a tool that returns data to you), so the snapshot's recipe
-   list is the ONLY per-recipe detail you have. Read each recipe's models, its
-   settings (steps/CFG/sampler/scheduler/resolution), and its prompt to
-   understand the CONTEXT each element was used in.
+1. ANALYZE THE BUILDING BLOCKS. The snapshot's BUILDING BLOCKS section lists
+   every checkpoint, LoRA, and VAE with its REAL download URL, plus every
+   distinct setting value (steps/CFG/sampler/scheduler/resolution) and the
+   recipe context each was used in. This is your raw material — reason over it.
+   The RECIPE LIBRARY section shows how each recipe bundles those elements
+   together, so you can see the CONTEXT each element was used in.
 
-2. COMPOSE THREE FRESH COMBINATIONS IN YOUR REPLY TEXT — this is MANDATORY and
-   is the whole point. Before you write any plan, write out three distinct
-   combinations, each tuned to the user's prompt. For EACH of the three, name
-   explicitly:
-     - the checkpoint (and which recipe it comes from),
-     - the LoRAs (and which recipes they come from),
-     - the sampler, CFG, steps, scheduler, resolution (and which recipes those
-       values come from),
+2. COMPOSE THE BEST SINGLE COMBINATION FOR THE PROMPT — this is MANDATORY and
+   is the whole point. Choose ONE checkpoint, the LoRAs, and each setting value
+   SEPARATELY from the building blocks, mixing elements from DIFFERENT recipes
+   where it best serves the user's prompt. The library is a unified store, not
+   a set of hard-coded directives. Your choice must be a judgment call, not a
+   mechanical grouping and never a flat list of models.
+
+3. WRITE OUT YOUR CHOSEN COMBINATION IN YOUR REPLY TEXT so the user can see
+   exactly what you picked before approving. Name explicitly:
+     - the checkpoint (and its URL),
+     - the LoRAs (and their URLs),
+     - the sampler, CFG, steps, scheduler, resolution,
      - ONE sentence on WHY this combination fits the user's prompt.
-   Pull elements from DIFFERENT recipes — the library is a unified store, not a
-   set of hard-coded directives. The three combos must be YOUR judgment call,
-   not a mechanical grouping and never a flat list of models.
+   This is what the user confirms before the plan runs.
 
-3. NEVER SKIP THE ANALYSIS. It is a FAILURE to reply only "build 3
-   combinations from the recipe library" and let the cards do the picking — the
-   cards show the recipe BUNDLES, not your mixed combinations. Your written
-   analysis IS the value the user wants. If you cannot name concrete elements
-   from the recipes you can see (e.g. their download links are missing), say so
-   and ask the user to complete the recipes' missing links in the Recipe
+4. THEN propose the plan with CONCRETE add_model steps using the REAL URLs
+   from the building blocks. NEVER use a placeholder like "PICKED_FROM_COMBO"
+   or "<from step 3>" — the app rejects non-http URLs and the plan dies. If a
+   model's URL is missing, say so and ask the user to complete it in the Recipe
    Library first.
 
-4. TUNE EACH SETTING INDEPENDENTLY (user request 2026-08-26): choose the
-   checkpoint, LoRAs, and each setting value SEPARATELY, mixing elements from
-   different recipes where it best serves THIS prompt. Do NOT just pick a whole
-   recipe bundle.
+5. Use the guidelines file (the user's generalized taste) to bias your choice
+   toward what they enjoy.
 
-5. THEN propose the plan. The propose_combos step shows the combination cards
-   the APP builds from the library; the user's card pick fills the add_model
-   step. Include an add_model step after propose_combos. Your written
-   three-combo analysis (step 2) is what guides the user's pick.
-
-6. Use the guidelines file (the user's generalized taste) to bias your three
-   choices toward what they enjoy, while still offering variety.
-
-7. If the library is empty, tell the user to import recipes first — do NOT fall
+6. If the library is empty, tell the user to import recipes first — do NOT fall
    back to external browsing.
 
 Reply style rules:
@@ -964,6 +945,27 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
                 lines.append(f"  ... and {len(recipes) - 12} more recipe(s) not shown.")
         else:
             lines.append("  (The library is empty — tell the user to import recipes first; do NOT fall back to external browsing.)")
+        # BUILDING BLOCKS (user request 2026-08-26): the independent per-setting
+        # elements the AI composes fresh combinations from. Each model block
+        # carries its REAL download URL so the AI can write a concrete add_model
+        # step (fix 2026-08-27: the AI invented "PICKED_FROM_COMBO" because it
+        # could not see the URLs). The AI MUST pick a checkpoint, LoRAs, and each
+        # setting value SEPARATELY from these blocks — never a whole recipe bundle.
+        bb = catalog.get("building_blocks") or {}
+        bb_ckpts = bb.get("checkpoints") or []
+        bb_loras = bb.get("loras") or []
+        bb_vaes = bb.get("vaes") or []
+        bb_settings = bb.get("settings") or {}
+        lines.append(f"- BUILDING BLOCKS (compose your combinations from these — each carries its REAL download URL): {len(bb_ckpts)} checkpoint(s), {len(bb_loras)} LoRA(s), {len(bb_vaes)} VAE(s).")
+        for ck in bb_ckpts[:10]:
+            lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'} | contexts: {', '.join(ck.get('contexts') or [])}")
+        for lo in bb_loras[:10]:
+            lines.append(f"    lora: {lo.get('filename')} | url: {lo.get('url') or 'MISSING'} | strength: {lo.get('strength') or 'default'} | contexts: {', '.join(lo.get('contexts') or [])}")
+        for va in bb_vaes[:5]:
+            lines.append(f"    vae: {va.get('filename')} | url: {va.get('url') or 'MISSING'} | contexts: {', '.join(va.get('contexts') or [])}")
+        for key, vals in bb_settings.items():
+            for v in vals[:6]:
+                lines.append(f"    setting {key}: {v.get('value')} | contexts: {', '.join(v.get('contexts') or [])}")
         if workflows:
             lines.append("  LIBRARY WORKFLOWS (study these + their context to decide how to structure a fresh workflow for the user's prompt):")
             for wf in workflows[:10]:

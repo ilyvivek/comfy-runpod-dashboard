@@ -200,11 +200,12 @@ Guidelines:
   setting was used in is visible. Pull specific elements from DIFFERENT recipes
   to compose the best combination for a prompt — the library is a unified store,
   not a set of hard-coded directives. (standing method rule)
-- ALWAYS write out THREE distinct mixed combinations in your reply text before
-  proposing any plan — name the checkpoint, LoRAs, and each setting value with
-  the recipe each comes from, plus one sentence on why each fits the prompt.
-  Never reply with only "build 3 combinations" and let the cards pick; the cards
-  show recipe bundles, not your mixed combos. (standing method rule, 2026-08-27)
+- COMPOSE ONE BEST COMBINATION from the building blocks (checkpoint, LoRAs, and
+  each setting value chosen SEPARATELY from different recipes) and write it out
+  in your reply text with the real URLs, so the user can confirm it before the
+  plan runs. Never use a placeholder URL. (standing method rule, 2026-08-27)
+- The app auto-selects the cheapest GPU with enough VRAM for the queued models;
+  never pick a GPU yourself. (standing method rule, 2026-08-27)
 
 Open questions:
 - Does the user prioritize photorealism over all, or do stylized looks ever
