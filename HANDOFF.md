@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-26 (eighteenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-27 (nineteenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
