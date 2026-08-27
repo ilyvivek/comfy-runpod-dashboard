@@ -117,6 +117,24 @@ POD_MANIFEST_PATH = "/opt/image_manifest.json"
 POD_HELPER_PATH = "/opt/pod_status_helper.py"
 
 
+def _pod_status_helper_source() -> str:
+    """Read the pod-side status reporter source for baking into the image.
+
+    The Dockerfile does `COPY pod_status_helper.py /opt/pod_status_helper.py`,
+    so the helper's source must be in the build context. Works from source AND
+    frozen (PyInstaller bundles the file via --add-data).
+    """
+    try:
+        if getattr(sys, "frozen", False):
+            bundled = Path(getattr(sys, "_MEIPASS", "")) / "backend" / "pod_status_helper.py"
+            if bundled.exists():
+                return bundled.read_text(encoding="utf-8")
+        return (Path(__file__).resolve().parent / "pod_status_helper.py").read_text(encoding="utf-8")
+    except OSError as exc:
+        logger.error("[ImageBuilder] Could not read pod_status_helper.py for baking: %s", exc)
+        return ""
+
+
 def _manifest_path() -> Path:
     """Locate the manifest next to the exe (frozen) or in the project root."""
     if getattr(sys, "frozen", False):
@@ -431,6 +449,48 @@ def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
+# Transient docker-build failures worth retrying: the daemon can drop the
+# connection mid-build ("rpc error: code = Unavailable ... EOF") when pushing a
+# large context, and it recovers on the next attempt (seen live 2026-08-27 with
+# the krea2 family builds right after a Docker data reset). NOT retried: a real
+# Dockerfile error (the stderr won't contain these markers).
+_TRANSIENT_BUILD_ERRORS = ("rpc error", "EOF", "connection refused", "unavailable", "context deadline", "client is newer than server", "error during connect")
+
+
+def _run_with_retry(cmd: list[str], timeout: int, attempts: int = 3) -> subprocess.CompletedProcess:
+    """Run a subprocess, retrying on transient daemon connection failures.
+
+    A docker build pushing a multi-GB context can drop the BuildKit connection
+    and fail with "error reading from server: EOF". The daemon usually recovers
+    immediately, so retrying the SAME command (the context is still on disk)
+    is the reliable fix. Logs each retry so the attempts are auditable.
+    """
+    last = None
+    for attempt in range(1, attempts + 1):
+        try:
+            proc = _run(cmd, timeout)
+        except subprocess.TimeoutExpired:
+            logger.warning("[ImageBuilder] %s attempt %d/%d timed out after %ds — will retry.",
+                           " ".join(_redact_cmd(cmd[:2])), attempt, attempts, timeout)
+            last = None
+            time.sleep(5 * attempt)
+            continue
+        if proc.returncode != 0:
+            tail = (proc.stderr or "").lower()
+            if any(marker in tail for marker in _TRANSIENT_BUILD_ERRORS) and attempt < attempts:
+                logger.warning("[ImageBuilder] %s attempt %d/%d failed with a TRANSIENT error — retrying in %ds.\n%s",
+                               " ".join(_redact_cmd(cmd[:2])), attempt, attempts, 10 * attempt, (proc.stderr or "")[-800:])
+                last = proc
+                time.sleep(10 * attempt)
+                continue
+            last = proc
+            break
+        return proc
+    if last is None:
+        raise subprocess.TimeoutExpired(cmd, timeout)
+    return last
+
+
 def _redact_cmd(cmd: list[str]) -> list[str]:
     """Redact any token that might appear in a command (e.g. GHCR_TOKEN).
 
@@ -524,6 +584,15 @@ def build_and_push(family: str, models: list[dict[str, Any]]) -> dict[str, Any]:
         # 2. Generate the Dockerfile.
         dockerfile = _generate_dockerfile(baked_entries)
         (ctx / "Dockerfile").write_text(dockerfile, encoding="utf-8")
+        # The Dockerfile does `COPY pod_status_helper.py /opt/pod_status_helper.py`,
+        # so the helper's source must be INSIDE the build context (bug 2026-08-27:
+        # the build failed with "/pod_status_helper.py: not found").
+        helper_src = _pod_status_helper_source()
+        if helper_src:
+            (ctx / "pod_status_helper.py").write_text(helper_src, encoding="utf-8")
+        else:
+            logger.error("[ImageBuilder] pod_status_helper.py source unavailable — the baked image will lack the boot-progress reporter.")
+            (ctx / "pod_status_helper.py").write_text("# placeholder - helper unavailable\n", encoding="utf-8")
         # Write the manifest into the context so it lands at POD_MANIFEST_PATH.
         (ctx / "image_manifest.json").write_text(
             json.dumps({"family": family, "models": baked_entries}, indent=2), encoding="utf-8")
@@ -533,14 +602,16 @@ def build_and_push(family: str, models: list[dict[str, Any]]) -> dict[str, Any]:
         if secrets:
             return {"ok": False, "error": "Secret scan failed — refusing to build a public image: " + "; ".join(secrets[:3])}
 
-        # 4. Build + push.
+        # 4. Build + push. The build is retried on TRANSIENT daemon connection
+        # drops ("rpc error: EOF") that happen when pushing a multi-GB context
+        # (seen live 2026-08-27). A real Dockerfile error is NOT retried.
         try:
-            build = _run(["docker", "build", "-t", image, ctx], timeout=900)
+            build = _run_with_retry(["docker", "build", "-t", image, ctx], timeout=900)
         except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "docker build exceeded 15 min — aborting."}
+            return {"ok": False, "error": "docker build exceeded 15 min on every attempt — aborting."}
         if build.returncode != 0:
-            logger.error("[ImageBuilder] docker build FAILED:\n%s", build.stderr[-2000:])
-            return {"ok": False, "error": f"docker build failed: {build.stderr[-500:]}"}
+            logger.error("[ImageBuilder] docker build FAILED:\n%s", (build.stderr or "")[-2000:])
+            return {"ok": False, "error": f"docker build failed: {(build.stderr or '')[-500:]}"}
 
         # Login to GHCR with the PAT (public image push).
         try:
