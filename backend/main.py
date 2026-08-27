@@ -93,6 +93,10 @@ class ModelDownload(BaseModel):
     type: str = Field(description="ComfyUI models subfolder, e.g. checkpoints / vae / loras")
     url: str
     filename: str = ""
+    # Real file size in MB when known (Civitai resolve / recipe library). Powers
+    # the dynamic VRAM floor and disk sizing so a small model picks the cheapest
+    # GPU and a large model gets enough storage (user request 2026-08-27).
+    size_mb: float = 0.0
 
 
 class GpuCandidate(BaseModel):

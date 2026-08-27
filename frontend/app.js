@@ -513,7 +513,7 @@ function triggerLiveDownload(action) {
     return ` (downloading on the running pod)`;
 }
 
-function addModelRow(type = "checkpoints", url = "", filename = "") {
+function addModelRow(type = "checkpoints", url = "", filename = "", sizeMb = 0) {
     const row = document.createElement("div");
     row.className = "model-row";
 
@@ -552,6 +552,11 @@ function addModelRow(type = "checkpoints", url = "", filename = "") {
     // file under its proper name (a bare download link would name it by
     // version number). Kept on the row's dataset and shown as its tooltip.
     row.dataset.filename = filename || "";
+    // Real file size in MB (from Civitai / recipe library) — powers the
+    // backend's dynamic VRAM floor and disk sizing so a small model picks the
+    // cheapest GPU and a large model gets enough storage (user request
+    // 2026-08-27). Stored on the row so it survives edits.
+    row.dataset.sizeMb = sizeMb || 0;
     if (filename) urlInput.title = `Saved as: ${filename}`;
 
     row.appendChild(typeSel);
@@ -565,6 +570,7 @@ function collectModels() {
             type: row.children[0].value,
             url: row.children[1].value.trim(),
             filename: row.dataset.filename || "",
+            size_mb: parseFloat(row.dataset.sizeMb) || 0,
         }))
         .filter((m) => m.url);
 }
@@ -593,7 +599,7 @@ async function resolveCivitaiLink() {
             log(`Civitai resolve refused: ${res.error}`, "err");
             return;
         }
-        addModelRow(res.comfy_folder, res.download_url, res.filename);
+        addModelRow(res.comfy_folder, res.download_url, res.filename, res.size_mb || 0);
         const words = Array.isArray(res.trained_words) && res.trained_words.length ? ` · trigger words: ${res.trained_words.join(", ")}` : "";
         hint.textContent = `✓ Added ${res.name} (${res.civitai_type}, base ${res.base_model || "?"}, ${res.size_mb ?? "?"} MB, ${res.nsfw_label})${words}`;
         hint.style.color = "var(--accent)";
@@ -1940,7 +1946,7 @@ async function init() {
                     addBtn.className = "btn btn-primary btn-small";
                     addBtn.textContent = "Add";
                     addBtn.addEventListener("click", () => {
-                        addModelRow(r.comfy_folder, r.download_url, r.filename);
+                        addModelRow(r.comfy_folder, r.download_url, r.filename, r.size_mb || 0);
                         addBtn.disabled = true;
                         addBtn.textContent = "Added ✓";
                         log(`Civitai search result queued: ${r.name} -> ${r.comfy_folder}/${r.filename}`, "ok");
@@ -2015,8 +2021,8 @@ async function init() {
                     // other combination cards (they are now irrelevant), and
                     // show a summary of what is being used.
                     const selectCombination = (launch) => {
-                        addModelRow(combo.checkpoint.comfy_folder, combo.checkpoint.download_url, combo.checkpoint.filename);
-                        if (combo.lora) addModelRow(combo.lora.comfy_folder, combo.lora.download_url, combo.lora.filename);
+                        addModelRow(combo.checkpoint.comfy_folder, combo.checkpoint.download_url, combo.checkpoint.filename, combo.checkpoint.size_mb || 0);
+                        if (combo.lora) addModelRow(combo.lora.comfy_folder, combo.lora.download_url, combo.lora.filename, combo.lora.size_mb || 0);
                         $("steps-input").value = combo.steps;
                         $("cfg-input").value = combo.cfg;
                         // Remove the other combo cards and the heading.

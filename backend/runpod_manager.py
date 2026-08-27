@@ -666,10 +666,27 @@ class RunPodManager:
         # hold the 12.8 GB Krea-2 diffusion model. The pod became unresponsive
         # and the user saw nothing for 5+ minutes. Compute the minimum VRAM
         # needed from the queued model sizes and SKIP any GPU below it.
+        #
+        # DYNAMIC (user request 2026-08-27): the VRAM estimate now uses the
+        # model's REAL file size (size_mb, sent by the frontend from Civitai /
+        # the recipe library) when available, so a small SD1.5 checkpoint picks
+        # the cheapest small GPU instead of demanding 40 GB. Only when a size
+        # is unknown do we fall back to a conservative per-type default.
+        #
+        # CONCURRENT-LOAD FIX (2026-08-27, root cause of the 16 GB A4000 OOM):
+        # a generation loads the diffusion model AND the text encoder AND the
+        # VAE into VRAM AT THE SAME TIME. The old logic only looked at the
+        # LARGEST single model (13 GB -> 14.7 GB floor), which wrongly allowed
+        # a 16 GB A4000 — but the full Krea-2 stack (13 + 4.9 + 0.2 GB) needs
+        # ~19 GB and OOM'd. Sum the concurrently-loaded model types instead.
         def _model_vram_gb(m: dict[str, Any]) -> float:
             mtype = (m.get("type") or "").lower()
-            # Conservative per-type VRAM estimate (verified live 2026-08-26):
-            # a diffusion model / checkpoint needs ~its file size in VRAM.
+            size_mb = m.get("size_mb") or 0.0
+            if size_mb > 0:
+                # A diffusion model / checkpoint needs ~file GB in VRAM
+                # (verified live 2026-08-26). Convert MB -> GB.
+                return size_mb / 1024.0
+            # Fallback per-type estimates when the real size is unknown.
             if mtype in ("diffusion_models", "checkpoints"):
                 return 13.0  # a large diffusion model / checkpoint (~12.8 GB)
             if mtype in ("text_encoders",):
@@ -678,20 +695,60 @@ class RunPodManager:
                 return 1.0  # small
             return 2.0
         if models:
-            largest = max((_model_vram_gb(m) for m in models), default=0.0)
-            min_vram = largest + 2.0  # headroom for activations + ComfyUI
+            # Sum the models that load into VRAM simultaneously: the diffusion
+            # model / checkpoint, the text encoder, and the VAE. LoRAs and
+            # upscalers are small and load lazily, so they add only headroom.
+            def _loads_together(m: dict[str, Any]) -> bool:
+                return (m.get("type") or "").lower() in (
+                    "diffusion_models", "checkpoints", "text_encoders", "vae",
+                )
+            concurrent = sum(_model_vram_gb(m) for m in models if _loads_together(m))
+            # If nothing matched the "loads together" set (e.g. only LoRAs),
+            # fall back to the largest single model so we never under-size.
+            if concurrent <= 0:
+                concurrent = max((_model_vram_gb(m) for m in models), default=0.0)
+            min_vram = concurrent + 2.0  # headroom for activations + ComfyUI
             before = len(options)
             options = [(g, c) for (g, c) in options if (g.get("vram_gb") or 0) >= min_vram]
             dropped = before - len(options)
             if dropped:
                 logger.warning(
-                    "[PodManager] VRAM floor: %d GPU/cloud option(s) dropped (need >= %.0f GB VRAM for the queued models; largest model ~%.0f GB). "
+                    "[PodManager] VRAM floor: %d GPU/cloud option(s) dropped (need >= %.0f GB VRAM for the queued models; %.1f GB loads at once). "
                     "This prevents deploying a model to a GPU too small to run it (seen live: 12.8 GB model on an 8 GB GPU).",
-                    dropped, min_vram, largest,
+                    dropped, min_vram, concurrent,
                 )
+        # DYNAMIC DISK SIZING (user request 2026-08-27): the pod's container
+        # disk must hold ComfyUI itself (~3 GB) PLUS every queued model file.
+        # A fixed 30 GB is wasteful for a small SD1.5 pod and too small for a
+        # big multi-model set. Compute the minimum disk from the real model
+        # sizes (size_mb when known, else a conservative per-type default) and
+        # use the LARGER of the user's requested disk or this minimum. The
+        # user's manual disk input still wins when it is bigger.
+        def _model_disk_mb(m: dict[str, Any]) -> float:
+            size_mb = m.get("size_mb") or 0.0
+            if size_mb > 0:
+                return size_mb
+            mtype = (m.get("type") or "").lower()
+            if mtype in ("diffusion_models", "checkpoints"):
+                return 13.0 * 1024.0  # ~12.8 GB fallback
+            if mtype in ("text_encoders",):
+                return 5.0 * 1024.0   # ~4.8 GB fallback
+            if mtype in ("vae", "loras", "upscale_models", "controlnet", "embeddings"):
+                return 1.0 * 1024.0  # small
+            return 2.0 * 1024.0
+        total_model_mb = sum(_model_disk_mb(m) for m in models) if models else 0.0
+        # ComfyUI + python env + headroom ~= 3 GB; round up to a whole GB.
+        min_disk_gb = int((3.0 * 1024.0 + total_model_mb) / 1024.0) + 1
+        disk_gb = max(container_disk_gb, min_disk_gb)
+        if disk_gb != container_disk_gb:
+            logger.info(
+                "[PodManager] Disk sized up to %d GB (user asked %d GB) to fit ComfyUI + %.0f MB of queued model(s).",
+                disk_gb, container_disk_gb, total_model_mb,
+            )
+
         total_attempts = len(options)
         logger.info("[PodManager] Option ladder (cheapest first, VRAM floor applied): %s",
-                    [f"{g['label']}@{c}=${_pair_price(g, c):.2f}" for g, c in options[:8]] + (["..."] if len(options) > 8 else []))
+                    [f"{g['label']} @{c}=${_pair_price(g, c):.2f}" for g, c in options[:8]] + (["..."] if len(options) > 8 else []))
         last_error = "unknown error"
         for attempt_idx, (gpu, cloud_type) in enumerate(options, start=1):
             body = {
@@ -699,14 +756,14 @@ class RunPodManager:
                 "templateId": template_id,
                 "gpuTypeIds": [gpu["id"]],
                 "cloudType": cloud_type,
-                "containerDiskInGb": container_disk_gb,
+                "containerDiskInGb": disk_gb,
                 "volumeInGb": 0,             # NO network volume — ever.
                 "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
                 "env": env_map,
                 "supportPublicIp": True,
             }
             logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s ($%.2f/hr for this cloud), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
-                        attempt_idx, total_attempts, cloud_type, gpu["label"], _pair_price(gpu, cloud_type), container_disk_gb, len(models), len(custom_nodes), len(env_map))
+                        attempt_idx, total_attempts, cloud_type, gpu["label"], _pair_price(gpu, cloud_type), disk_gb, len(models), len(custom_nodes), len(env_map))
             logger.info("[PodManager] Calling RunPod API (machine-to-machine): deploying pod via REST at %s/pods — this is an app-to-API call, not a web page.", REST_URL)
             self.state = PodState(
                 status="creating",
@@ -1330,6 +1387,14 @@ class RunPodManager:
             await asyncio.sleep(interval)
         logger.error("[PodManager] ComfyUI did NOT become ready within %.0f seconds at %s.", timeout, self.state.proxy_base_url)
         await _emit(3, "ComfyUI did not come online in time", "failed")
+        # DIAGNOSTIC DUMP (user request 2026-08-27): the app used to go blind
+        # here — it logged "did not become ready" and returned nothing, so the
+        # reason ComfyUI failed to start was never captured. The pod's own logs
+        # (bootstrap + ComfyUI stdout) hold the exact error (crash, OOM, model
+        # scan). Fetch them NOW, while the pod is still up, so the failure is
+        # diagnosable from dashboard.log alone — the same data the e2e test
+        # script's _dump_pod_logs() captured.
+        await self._dump_pod_diagnostics()
         return False
 
     # ------------------------------------------------------------------ Post-launch model downloads
@@ -1415,6 +1480,51 @@ class RunPodManager:
         except Exception as exc:
             logger.warning("[PodManager] Pod log fetch %s FAILED: %s", path, exc)
             return {"ok": False, "error": str(exc)}
+
+    async def _dump_pod_diagnostics(self) -> None:
+        """Capture the pod's own logs at the moment of a boot failure.
+
+        Called when ComfyUI fails to become ready (user request 2026-08-27).
+        The pod's status reporter (port 8189) serves the bootstrap log, the
+        ComfyUI stdout/stderr log, the aria2c download log, and a disk listing.
+        These hold the EXACT reason ComfyUI never started (crash, OOM, model
+        scan hang) — the data the app previously threw away on timeout. Logged
+        so the failure is diagnosable from dashboard.log alone.
+        """
+        if not self.state.pod_id:
+            logger.warning("[PodManager] Diagnostic dump skipped — no pod id to query.")
+            return
+        base = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
+        logger.error("[PodManager] ===== BOOT FAILURE DIAGNOSTIC DUMP (pod %s) =====", self.state.pod_id)
+        # Each log is fetched with a fresh per-call client (the shared
+        # self._client never completes against the pod proxy in this process).
+        for label, path in (
+            ("BOOTSTRAP LOG", "/bootstraplog"),
+            ("COMFYUI LOG", "/comfylog"),
+            ("DOWNLOAD LOG", "/dllog"),
+            ("GPU LOG", "/gpulog"),
+            ("DISK LISTING (checkpoints)", "/ls?dir=checkpoints"),
+            ("DISK LISTING (loras)", "/ls?dir=loras"),
+        ):
+            try:
+                async with httpx.AsyncClient(timeout=15.0) as hc:
+                    resp = await hc.get(f"{base}{path}")
+                if resp.status_code != 200:
+                    logger.warning("[PodManager]   [%s] reporter returned HTTP %d (expected 200).", label, resp.status_code)
+                    continue
+                text = resp.text
+                # Redact any token that might have leaked into a log line.
+                safe = _redact(text)
+                # Print head + tail so both the start (errors) and the newest
+                # lines (the crash) are visible without flooding the log.
+                if len(safe) > 2000:
+                    logger.error("[PodManager]   [%s] (HEAD) ---\n%s", label, safe[:1200])
+                    logger.error("[PodManager]   [%s] (TAIL, newest) ---\n%s", label, safe[-2000:])
+                else:
+                    logger.error("[PodManager]   [%s] ---\n%s", label, safe)
+            except Exception as exc:
+                logger.warning("[PodManager]   [%s] fetch failed: %s", label, exc)
+        logger.error("[PodManager] ===== END BOOT FAILURE DIAGNOSTIC DUMP =====")
 
 
 # Single shared instance for the whole app.

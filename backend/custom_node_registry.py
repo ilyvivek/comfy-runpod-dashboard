@@ -94,27 +94,120 @@ def save_registry(registry: dict[str, str]) -> None:
         logger.error("[NodeRegistry] Could not write %s: %s", path, exc)
 
 
+# ComfyUI Manager's canonical pack-name -> repo map (VERIFIED live 2026-08-27).
+# This is the same registry ComfyUI-Manager uses to install custom nodes. It is
+# a JSON object: {"custom_nodes": [ {id, title, reference, files, ...}, ... ]}.
+# We use it to AUTO-RESOLVE a recipe's pack name to a git URL so the user never
+# has to hunt for a URL manually (user request 2026-08-27).
+MANAGER_REGISTRY_URL = "https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main/custom-node-list.json"
+
+# In-memory cache of the fetched Manager registry (id -> git URL), so we only
+# download it once per app run.
+_manager_cache: dict[str, str] | None = None
+
+
+def _normal(s: str) -> str:
+    """Normalize a pack name for fuzzy matching: lowercase, strip - _ and space."""
+    return (s or "").lower().replace("-", "").replace("_", "").replace(" ", "")
+
+
+def _fetch_manager_registry() -> dict[str, str]:
+    """Download the ComfyUI Manager registry and index it by normalized name.
+
+    Returns {normalized_name: git_url}. On any failure returns {} so the caller
+    falls back to the local registry (never crashes the app on a network error).
+    """
+    global _manager_cache
+    if _manager_cache is not None:
+        return _manager_cache
+    try:
+        import httpx
+        resp = httpx.get(MANAGER_REGISTRY_URL, timeout=20.0)
+        if resp.status_code != 200:
+            logger.warning("[NodeRegistry] ComfyUI Manager registry returned HTTP %d (expected 200) — skipping auto-resolve.", resp.status_code)
+            _manager_cache = {}
+            return _manager_cache
+        data = resp.json()
+        nodes = data.get("custom_nodes") or []
+        index: dict[str, str] = {}
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            url = node.get("reference") or (node.get("files") or [None])[0]
+            if not url:
+                continue
+            # Index by every normalized alias so a recipe's pack name (which may
+            # differ from the registry id, e.g. 'comfyui-kjnodes' vs id 'kjnodes')
+            # still resolves. VERIFIED live: fuzzy match resolves all recipe packs.
+            for key in (node.get("id"), node.get("title"), url):
+                if key:
+                    index.setdefault(_normal(key), url)
+        _manager_cache = index
+        logger.info("[NodeRegistry] Loaded ComfyUI Manager registry: %d custom node(s) indexed for auto-resolve.", len(nodes))
+    except Exception as exc:
+        logger.warning("[NodeRegistry] Could not fetch ComfyUI Manager registry (%s) — using the local registry only.", exc)
+        _manager_cache = {}
+    return _manager_cache
+
+
+def _manager_lookup(manager: dict[str, str], name: str) -> str:
+    """Fuzzy-lookup a pack name in the Manager index.
+
+    The recipe's pack name often differs from the registry id (e.g. recipe says
+    'comfyui-kjnodes' but the registry id is 'kjnodes'). We normalize both and
+    match if the pack name is a substring of a key OR a key is a substring of
+    the pack name (VERIFIED live 2026-08-27: this resolves all recipe packs).
+
+    Ambiguity guard (seen live 2026-08-27): 'comfyui-kjnodes' matches BOTH
+    'kjnodes' (kijai's KJNodes, which provides Patch Sage Attention KJ) and
+    'jnodes' (JaredTherriault's JNodes). Prefer the LONGEST matching key — the
+    most specific id — so 'kjnodes' (7 chars) beats 'jnodes' (6 chars) and we
+    never install the wrong repo.
+    """
+    target = _normal(name)
+    if not target:
+        return ""
+    # Exact normalized match first.
+    if target in manager:
+        return manager[target]
+    # Substring match: prefer the LONGEST matching key (most specific id).
+    best = ""
+    best_len = -1
+    for key, url in manager.items():
+        if not key:
+            continue
+        if target in key or key in target:
+            if len(key) > best_len:
+                best, best_len = url, len(key)
+    return best
+
+
 def resolve_custom_nodes(pack_names: list[str]) -> dict[str, Any]:
     """Resolve a list of pack names to git URLs.
 
     Returns {"urls": [...], "missing": [pack names with no URL]}.
-    Unknown packs are NOT invented — they are returned in `missing` so the UI
-    can ask the user for the URL.
+    Resolution order:
+      1. The local editable registry (custom_node_registry.json) — user's own
+         entries always win.
+      2. The ComfyUI Manager registry (auto-resolved, fuzzy-matched) — so a
+         recipe's pack name resolves automatically without manual entry.
+    Unknown packs are reported in `missing` so the UI can still ask the user.
     """
     registry = load_registry()
+    manager = _fetch_manager_registry()
     urls: list[str] = []
     missing: list[str] = []
     for name in pack_names or []:
         name = str(name).strip()
         if not name:
             continue
-        url = registry.get(name)
+        url = registry.get(name) or _manager_lookup(manager, name)
         if url:
             urls.append(url)
         else:
             missing.append(name)
     if missing:
-        logger.info("[NodeRegistry] %d pack(s) have no git URL in the registry (expected them all to be known): %s", len(missing), missing)
+        logger.info("[NodeRegistry] %d pack(s) could not be resolved (not in local registry or ComfyUI Manager): %s", len(missing), missing)
     return {"urls": urls, "missing": missing}
 
 

@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-27 (nineteenth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-27 (twentieth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
@@ -13,6 +13,33 @@ do not duplicate them here.
 ## 2. Current state
 
 - Latest commit: `61f81d1` (pushed). Exe in `dist/` REBUILT from this commit.
+- **2026-08-27 DYNAMIC SIZING + AUTO-RESOLVE SESSION (exe REBUILT, pending user
+  verification).** From the user's real app run (20:32, 2026-08-26) which booted
+  ComfyUI successfully but failed at GENERATION:
+  - **Dynamic VRAM floor** — now uses the model's REAL file size (size_mb sent
+    from the frontend) instead of hardcoded 13/5/1 GB, AND sums the models that
+    load into VRAM simultaneously (diffusion/checkpoint + text encoder + vae).
+    This is the root-cause fix for the 16 GB A4000 OOM: the Krea-2 set needs
+    ~27 GB, so the ladder now correctly rejects 16 GB and picks a 32 GB+ GPU.
+    VERIFIED in the app run: "need >= 29 GB VRAM; 27.0 GB loads at once" and it
+    deployed an A40 48 GB (the cheapest available).
+  - **Dynamic disk sizing** — the pod's container disk now sizes up to fit
+    ComfyUI + all queued models (VERIFIED: "Disk sized up to 36 GB").
+  - **Log-dump-on-timeout** — when ComfyUI fails to become ready, the app now
+    captures the pod's own logs (bootstrap + ComfyUI + download + disk listing)
+    into dashboard.log under a "BOOT FAILURE DIAGNOSTIC DUMP" section, so the
+    reason is diagnosable from logs alone (the data the e2e script captured).
+  - **CUSTOM-NODE AUTO-RESOLVE (the generate-failure fix).** The recipe
+    `rc_858fcb9f7e013e9a` failed at generate with "Node 'Patch Sage Attention
+    KJ' not found" because it needs the `comfyui-kjnodes` pack, which had no
+    URL in the local registry, so it was never installed. Now `resolve_custom_nodes`
+    in `backend/custom_node_registry.py` falls back to the **ComfyUI Manager
+    registry** (`raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main/
+    custom-node-list.json`, VERIFIED live) and fuzzy-matches the pack name to
+    the registry id/title/reference. The fuzzy match prefers the LONGEST key to
+    avoid ambiguity (e.g. `comfyui-kjnodes` -> `kijai/ComfyUI-KJNodes`, NOT
+    JaredTherriault's JNodes). VERIFIED: all 4 recipe packs resolve automatically.
+  - Assistant knowledge file updated with the auto-resolve facts.
 - **2026-08-27 CIVITAI.RED FIX (exe REBUILT, pending user verification).** The
   most recent app run (19:40, 2026-08-26) FAILED: 5 of 8 model downloads were
   reported FAILED, so ComfyUI never became ready and the pod was terminated.
@@ -213,7 +240,22 @@ the auth token. Now verify:
    auth mode line ("bearer header (civitai URL)" vs "none (presigned/plain
    URL)") and the pod's `/alllogs` for the aria2c error.
 
-### C. Cleanup
+### C. Verify the dynamic-sizing + auto-resolve fixes in the APP (one app run)
+The exe was REBUILT with the dynamic VRAM/disk sizing, log-dump-on-timeout, and
+custom-node auto-resolve (2026-08-27). The previous app run booted ComfyUI
+successfully but failed at GENERATION because the recipe's `comfyui-kjnodes`
+pack wasn't installed. Now verify:
+1. Launch the exe, click "Use" on the Krea-2 recipe. The "Custom Nodes" field
+   must now be pre-filled with ALL the recipe's packs (including
+   `https://github.com/kijai/ComfyUI-KJNodes`) — no "missing pack" warning.
+2. Start the pod. The VRAM floor must reject 16 GB and pick a 32 GB+ GPU; the
+   disk must size up (e.g. 36 GB) to fit the models.
+3. Generate an image. It must SUCCEED now (the `Patch Sage Attention KJ` node
+   is installed). Confirm it saves; terminate the pod ($0 idle).
+4. If generation still fails, check `dist/dashboard.log` for the exact missing
+   node / error — the log-dump-on-timeout now captures the pod's own logs.
+
+### D. Cleanup
 - `dist/dashboard.log` rotation at the next confirmed-good milestone.
 - The `test_runs/` folder holds the 4 verified test images + README for future
   regression comparison.
@@ -262,6 +304,22 @@ the auth token. Now verify:
 - **Custom-node git URLs are external identifiers (AGENTS.md rule 13)** — never
   invent them. The registry is seeded with well-known packs; unknown packs are
   surfaced for the user to fill in.
+- **Custom-node AUTO-RESOLVE (2026-08-27):** `resolve_custom_nodes` in
+  `backend/custom_node_registry.py` now falls back to the ComfyUI Manager
+  registry (`raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main/
+  custom-node-list.json`, VERIFIED live — a dict with key `custom_nodes`, each
+  entry has `id`/`title`/`reference`/`files`). It fuzzy-matches the recipe pack
+  name to the registry id/title/reference, preferring the LONGEST matching key
+  to avoid ambiguity. VERIFIED: `comfyui-kjnodes` -> `kijai/ComfyUI-KJNodes`
+  (NOT JaredTherriault's JNodes), `was-ns` -> `ltdrdata/was-node-suite-comfyui`,
+  `rgthree-comfy` -> `rgthree/rgthree-comfy`. The recipe `rc_858fcb9f7e013e9a`
+  failed at generate with "Node 'Patch Sage Attention KJ' not found" because
+  `comfyui-kjnodes` had no local URL — now auto-resolved.
+- **Dynamic VRAM floor (2026-08-27):** the deploy ladder sums the models that
+  load into VRAM simultaneously (diffusion/checkpoint + text encoder + vae)
+  using real file sizes (size_mb from the frontend), +2 GB headroom. The Krea-2
+  set needs ~27 GB, so 16 GB GPUs are correctly rejected. Disk sizes up to fit
+  ComfyUI + all models.
 - WebView2 blocks `navigator.clipboard` — use the pywebview ClipboardApi.
 - Feedback lives in BOTH `model_tracking.json` AND the PNG's `feedback` tEXt
   chunk. `model_tracking._basename` must stay module-level.

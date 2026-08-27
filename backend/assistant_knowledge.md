@@ -669,11 +669,15 @@ READ-ONLY catalog of it in every state snapshot.
   `save_workflow` WITH a context description so it can be studied and reused.
 - **Custom node packs:** each recipe lists the ComfyUI custom node packs its
   workflow needs (e.g. `comfyui-kjnodes`, `rgthree-comfy`). The app resolves
-  pack names to git clone URLs via a user-editable registry
-  (`custom_node_registry.json` next to the exe, seeded with common packs). A
-  pack with no URL in the registry is flagged in the UI for the user to fill
-  in; a recipe whose packs are not installed fails at generation with "node
-  not found".
+  pack names to git clone URLs automatically (added 2026-08-27): it first
+  checks the user-editable registry (`custom_node_registry.json` next to the
+  exe), then falls back to the **ComfyUI Manager registry**
+  (`raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main/custom-node-list.json`),
+  fuzzy-matching the pack name to the registry id/title/reference (e.g.
+  `comfyui-kjnodes` -> `kijai/ComfyUI-KJNodes`). The fuzzy match prefers the
+  LONGEST matching key to avoid ambiguity (e.g. `kjnodes` beats `jnodes`). A
+  pack that resolves in neither place is flagged in the UI; a recipe whose
+  packs are not installed fails at generation with "node not found".
 - **Videos too:** civitai-red MP4s carry the same embedded ComfyUI graph JSON
   (inside a `data` metadata atom) and import the same way. Video GENERATION is
   a future feature — video recipes can be stored now but not yet run.
