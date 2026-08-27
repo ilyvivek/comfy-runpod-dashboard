@@ -451,9 +451,30 @@ def _sha256(path: Path) -> str:
 
 
 def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
-    """Run a subprocess, logging the command (redacted) and streaming output."""
+    """Run a subprocess, logging the command (redacted) and STREAMING output.
+
+    The old `capture_output=True` swallowed ALL output until the process
+    finished, so a long `docker build` (5-15 min) showed NOTHING in the
+    terminal after "Building the ComfyUI-only base image" — it looked stuck
+    (user report 2026-08-27). Now each line is printed live as it arrives
+    (redacted) while still being captured for the return value / error tail.
+    """
     logger.info("[ImageBuilder] Running: %s", " ".join(_redact_cmd(cmd)))
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    out_lines: list[str] = []
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        safe = _redact_text(line)
+        out_lines.append(safe)
+        print(safe, end="", flush=True)
+    proc.wait(timeout=timeout)
+    return subprocess.CompletedProcess(cmd, proc.returncode, "".join(out_lines), "")
 
 
 # Transient docker-build failures worth retrying: the daemon can drop the
@@ -510,6 +531,23 @@ def _redact_cmd(cmd: list[str]) -> list[str]:
             c = c.replace(GHCR_TOKEN, "***")
         out.append(str(c))
     return out
+
+
+def _redact_text(text: str) -> str:
+    """Redact any token that might appear in streamed subprocess output.
+
+    A docker build/push can echo the GHCR token or a Bearer token in its
+    output (e.g. a failed login). Never let a secret reach the terminal or a
+    log (AGENTS.md §15). Replaces the GHCR token and any token-shaped value.
+    """
+    if not text:
+        return text
+    if GHCR_TOKEN:
+        text = text.replace(GHCR_TOKEN, "***")
+    import re as _re
+    text = _re.sub(r"(Bearer\s+)[A-Za-z0-9_\-\.]{16,}", r"\1***", text)
+    text = _re.sub(r"(hf_|rpa_|sk-or-|ghp_|gho_|github_pat_)[A-Za-z0-9_\-]+", r"\1***", text)
+    return text
 
 
 def _download_model(url: str, dest: Path) -> None:
