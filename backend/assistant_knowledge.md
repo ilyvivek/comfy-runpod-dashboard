@@ -58,6 +58,15 @@ desktop_app.py (pywebview window)
    subfolder (HuggingFace links get the HF token header; Civitai links get
    the Civitai token header), clones custom nodes, installs their pip
    requirements, then launches ComfyUI on `0.0.0.0:8188`.
+   - **PER-NODE CUSTOM-NODE INSTALL (2026-08-27):** each custom node is cloned
+     and its `requirements.txt` installed SEPARATELY with a timeout and VISIBLE
+     output. The old single `pip install -r */requirements.txt 2>/dev/null ||
+     true` silently swallowed every error — when one pack's deps failed (e.g.
+     the WAS node suite's heavy opencv/scipy), pip aborted the whole glob and
+     NONE of the nodes loaded, so ComfyUI rejected the workflow with
+     "Node 'X' not found" (seen live: 'Text Multiline', 'Patch Sage
+     Attention'). A failure in one pack can no longer block the others, and the
+     exact failing pack is diagnosable from the log.
    - **ABORT ON FAILED DOWNLOAD (2026-08-25):** if a model's destination file
      is missing or still has a `.aria2` control file after aria2c exits, the
      bootstrap prints the last 20 log lines and `exit 1` — ComfyUI is NEVER
@@ -122,6 +131,23 @@ desktop_app.py (pywebview window)
    includes the last ~5 generations with their exact prompt, negative,
    model, seed, steps, CFG, and sampler — so the assistant CAN answer
    "what prompt made that image?" without any sidecar files.
+6. **Real-time error feed to the assistant (2026-08-27):** when a generation
+  fails, the error is surfaced to the assistant in TWO ways so it can
+  auto-diagnose and propose a fix:
+  - The frontend calls `window.__assistantError(msg)` on BOTH the WebSocket
+    `generation_error` path AND the HTTP 502 `/api/generate` catch — the
+    assistant is prompted to read the recent log, diagnose the root cause,
+    and propose a fix plan in real time.
+  - The backend records the last generation error (`set_last_generation_error`)
+    and includes it in the assistant snapshot as "LAST GENERATION ERROR
+    (diagnose this)" — so even if the frontend hook did not fire, the AI sees
+    the failure on its next turn.
+  - **Custom-node pre-flight:** before submitting, the backend probes
+    `/api/object_info` for every class_type the recipe/workflow needs and
+    fails fast with an actionable message naming the missing node (instead of
+    a generic "ComfyUI rejected the workflow"). `submit_workflow` also parses
+    ComfyUI's 400 `missing_node_type` body into a clear "ComfyUI is missing a
+    custom node: 'X'" error.
 
 ## 5. Services used
 

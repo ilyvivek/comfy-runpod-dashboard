@@ -389,6 +389,32 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         logger.info("[Server] Generation from LIBRARY WORKFLOW %s '%s' (%d node(s)).",
                     req.workflow, lib_workflow.get("name") or req.workflow, len(workflow))
 
+    # CUSTOM-NODE PRE-FLIGHT (fix 2026-08-27, seen live): the recipe's graph
+    # may require custom node class_types (e.g. 'Text Multiline' from the WAS
+    # pack, 'Patch Sage Attention' from KJNodes). If a required pack failed to
+    # install on the pod, ComfyUI rejects the workflow with a 400 and the user
+    # only finds out AFTER clicking Generate. Probe /object_info NOW and fail
+    # with an actionable message naming the missing node, so the user/AI knows
+    # exactly which pack to fix instead of a generic "ComfyUI rejected the
+    # workflow".
+    required_class_types = sorted({str(n.get("class_type", "")) for n in workflow.values() if isinstance(n, dict) and n.get("class_type")})
+    if required_class_types:
+        missing_nodes = await runpod_manager._probe_custom_nodes_ready(required_class_types)
+        if missing_nodes:
+            logger.error(
+                "[Server] Pre-flight: ComfyUI is MISSING %d custom node class type(s) the %s needs: %s. "
+                "Generation will be rejected — tell the user which pack to install.",
+                len(missing_nodes), "recipe" if is_recipe else "workflow", missing_nodes,
+            )
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"ComfyUI is missing {len(missing_nodes)} custom node(s) this {'recipe' if is_recipe else 'workflow'} needs: "
+                    f"{', '.join(missing_nodes)}. The pack did not install on the pod. "
+                    "Terminate the pod, fix the custom-node install, and relaunch."
+                ),
+            )
+
     _active_client = ComfyClient(runpod_manager.state.proxy_base_url)
     runpod_manager.touch_activity()
 
@@ -508,10 +534,23 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
 
     try:
         prompt_id = await _active_client.submit_workflow(injected)
+        # A successful submission means the previous error (if any) is resolved.
+        try:
+            from backend.assistant import set_last_generation_error
+            set_last_generation_error("")
+        except Exception:
+            pass
     except Exception as exc:
         await _active_client.close()
         _active_client = None
         logger.error("[Server] Workflow submission failed: %s", exc)
+        # Record the error so the assistant snapshot can surface it even if the
+        # frontend's real-time error hook did not fire (fix 2026-08-27).
+        try:
+            from backend.assistant import set_last_generation_error
+            set_last_generation_error(str(exc))
+        except Exception:
+            pass
         raise HTTPException(status_code=502, detail=f"ComfyUI rejected the workflow: {exc}")
 
     async def _run_generation() -> None:

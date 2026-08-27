@@ -291,6 +291,29 @@ class ComfyClient:
         if resp.status_code != 200:
             # ComfyUI returns validation errors in the body — log them fully.
             logger.error("[ComfyClient] /prompt returned HTTP %d (expected 200). Body: %s", resp.status_code, resp.text[:2000])
+            # STRUCTURED ERROR (fix 2026-08-27, seen live): when a custom node
+            # is missing, ComfyUI answers 400 with a body like
+            #   {"error": {"type": "missing_node_type", "message": "Node 'Text
+            #   Multiline' not found...", "extra_info": {"class_type": "Text
+            #   Multiline"}}}
+            # Parse it so the caller can surface an ACTIONABLE message (which
+            # node is missing) instead of a raw httpx "400 Bad Request".
+            try:
+                body = resp.json()
+                err = body.get("error") or {}
+                etype = err.get("type") or ""
+                emsg = err.get("message") or ""
+                extra = err.get("extra_info") or {}
+                missing_cls = extra.get("class_id") or extra.get("class_type") or ""
+                if etype == "missing_node_type" or "not found" in emsg.lower():
+                    node_name = missing_cls or emsg
+                    raise RuntimeError(
+                        f"ComfyUI is missing a custom node: '{node_name}'. "
+                        "The pack that provides it did not install on the pod. "
+                        "Terminate the pod, fix the custom-node install, and relaunch."
+                    )
+            except (ValueError, KeyError, TypeError):
+                pass  # not JSON or not the missing-node shape — fall through
             resp.raise_for_status()
         data = resp.json()
         prompt_id = data.get("prompt_id")

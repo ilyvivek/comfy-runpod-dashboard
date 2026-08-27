@@ -773,6 +773,14 @@ async function generate() {
         log(`Generation submission failed: ${err.message}`, "err");
         toast(`Generation failed: ${err.message}`, "error");
         pollStatus();
+        // REAL-TIME AI DIAGNOSIS (fix 2026-08-27, seen live): the "Text
+        // Multiline not found" / "Patch Sage Attention not found" failures
+        // came back as HTTP 502 from /api/generate, which only logged/toasted
+        // here and NEVER told the assistant — so the AI was blind to the
+        // failure. Surface it through the same hook the WebSocket
+        // generation_error path uses, so the assistant auto-diagnoses and
+        // proposes a fix plan in real time.
+        if (window.__assistantError) window.__assistantError(String(err?.message || err || "unknown error"));
     }
 }
 

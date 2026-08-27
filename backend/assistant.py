@@ -39,6 +39,22 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 # currently-selected model without a restart.
 _active_model: str = OPENROUTER_MODEL
 
+# The most recent generation error (set by the /api/generate endpoint when a
+# workflow is rejected). Surfaced in the assistant snapshot so the AI can
+# diagnose a failure even when the frontend's real-time error hook did not
+# fire (e.g. the error came back as an HTTP 502 that only logged/toasted).
+# Cleared on a successful generation. Plain text, secret-free.
+_last_generation_error: str = ""
+
+def set_last_generation_error(message: str) -> None:
+    """Record the most recent generation error for the assistant snapshot."""
+    global _last_generation_error
+    _last_generation_error = (message or "").strip()
+
+def get_last_generation_error() -> str:
+    """Return the most recent generation error ('' if none)."""
+    return _last_generation_error
+
 def get_active_model() -> str:
     """Return the currently-selected OpenRouter model id."""
     return _active_model
@@ -829,6 +845,14 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
     ]
     if pod["error"]:
         lines.append(f"- Last error: {pod['error']}")
+
+    # LAST GENERATION ERROR (fix 2026-08-27): the most recent workflow
+    # rejection, surfaced explicitly so the AI can diagnose it even if the
+    # frontend's real-time error hook did not fire. This is the "Text
+    # Multiline not found" / "Patch Sage Attention not found" class of failure.
+    gen_err = get_last_generation_error()
+    if gen_err:
+        lines.append(f"- LAST GENERATION ERROR (diagnose this): {gen_err}")
 
     # Live GPU catalog. NOTE: awaited properly — the old synchronous
     # run_until_complete call could never work inside the running event loop,

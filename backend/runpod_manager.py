@@ -546,19 +546,35 @@ class RunPodManager:
             "# ---- Custom nodes ----",
             'python3 /tmp/pod_status.py stage "Installing custom nodes" 2>/dev/null || true',
         ]
+        # PER-NODE INSTALL (fix 2026-08-27, seen live): the old code cloned
+        # every node with `|| echo WARNING` (non-fatal) and then installed ALL
+        # requirements in ONE `pip install -r */requirements.txt 2>/dev/null
+        # || true` — which SILENTLY swallowed every error. When one node's
+        # requirements failed (e.g. the WAS node suite's heavy opencv/scipy
+        # deps), pip aborted the whole glob, so NONE of the nodes' deps got
+        # installed and ComfyUI never registered the pack (the "Text Multiline
+        # not found" / "Patch Sage Attention not found" 400s). Now each node
+        # is cloned and its requirements installed SEPARATELY with a timeout
+        # and VISIBLE output, so a failure in one pack can never block the
+        # others and the exact failing pack is diagnosable from the log.
         for node_url in custom_nodes:
             name = node_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
             logger.info("[PodManager] Bootstrap will clone custom node %s from %s.", name, node_url)
             lines.append(
                 f'echo "[bootstrap] Installing custom node {name}..."\n'
-                f"git clone --depth 1 {shlex.quote(node_url)} {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)} || "
-                f'echo "[bootstrap] WARNING: clone failed for {name}"'
+                f'if [ -d {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)} ]; then rm -rf {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}; fi\n'
+                f"timeout 180 git clone --depth 1 {shlex.quote(node_url)} {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)} "
+                f'|| echo "[bootstrap] WARNING: clone FAILED for {name} — its nodes will be missing"\n'
+                f'if [ -f "{COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}/requirements.txt" ]; then\n'
+                f'  echo "[bootstrap] Installing python deps for {name}..."\n'
+                f"  timeout 300 pip install -q -r {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}/requirements.txt "
+                f'|| echo "[bootstrap] WARNING: pip install FAILED for {name} — the node may not load"\n'
+                f"fi"
             )
 
         lines += [
             "",
-            "# ---- Install ComfyUI python dependencies for custom nodes ----",
-            f"pip install -q -r {COMFYUI_DIR}/custom_nodes/*/requirements.txt 2>/dev/null || true",
+            "# ---- Custom nodes installed (per-node, failures are visible above) ----",
             "",
             "# ---- Launch ComfyUI (listens on all interfaces so RunPod proxy can reach it) ----",
             'python3 /tmp/pod_status.py stage "Launching ComfyUI" 2>/dev/null || true',
@@ -1104,6 +1120,41 @@ class RunPodManager:
                 except Exception as exc:
                     logger.info("[PodManager] Model probe %s failed: %s.", endpoint, exc)
         return False, 0
+
+    async def _probe_custom_nodes_ready(self, required_class_types: list[str]) -> list[str]:
+        """Ask ComfyUI which of the recipe's required node class_types are MISSING.
+
+        Returns the list of class_types ComfyUI does NOT have registered. An
+        empty list means every required node is present. This catches the
+        "custom node not installed" failure EARLY (right after boot) instead of
+        only when the user clicks Generate and ComfyUI rejects the workflow
+        with a 400 (seen live 2026-08-27: 'Text Multiline' / 'Patch Sage
+        Attention' missing). Uses the same fresh-per-call client pattern as
+        _probe_models_ready.
+        """
+        if not required_class_types:
+            return []
+        missing: list[str] = []
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as hc:
+                resp = await hc.get(f"{self.state.proxy_base_url}/api/object_info")
+            if resp.status_code != 200:
+                logger.warning("[PodManager] Custom-node probe /api/object_info returned HTTP %d (expected 200) — cannot verify nodes.", resp.status_code)
+                return []
+            data = resp.json() or {}
+            for cls in required_class_types:
+                if cls not in data:
+                    missing.append(cls)
+        except Exception as exc:
+            logger.warning("[PodManager] Custom-node probe failed: %s — cannot verify nodes.", exc)
+            return []
+        if missing:
+            logger.error(
+                "[PodManager] ComfyUI is MISSING %d custom node class type(s) the recipe needs: %s. "
+                "Generation will be rejected until these packs are installed.",
+                len(missing), missing,
+            )
+        return missing
 
     async def _estimate_total_download_mb(self) -> float:
         """Estimate the total MB of model downloads queued for this pod.
