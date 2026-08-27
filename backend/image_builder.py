@@ -99,6 +99,17 @@ BAKED_CUSTOM_NODES: list[str] = [
 # runpod_manager.py so the pod's runtime matches what was baked).
 BASE_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
 
+
+def _ghcr_user() -> str:
+    """Return the GHCR username lowercased.
+
+    Docker/GHCR requires the image repository name to be ALL LOWERCASE. A GitHub
+    username like "ComfyRunPod" has capitals, which Docker rejects with
+    "repository name must be lowercase" (seen live 2026-08-27). GHCR usernames
+    are case-insensitive, so lowercasing is safe.
+    """
+    return GHCR_USER.lower()
+
 # Path inside the pod where the baked manifest is written (the bootstrap reads
 # it to know what is already on disk).
 POD_MANIFEST_PATH = "/opt/image_manifest.json"
@@ -327,7 +338,7 @@ def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
     baked_names = {bm.get("filename") for bm in fam_manifest.get("models", [])}
     baked = [m.get("filename") for m in models if m.get("filename") in baked_names]
     to_download = [m.get("filename") for m in models if m.get("filename") not in baked_names]
-    image = f"ghcr.io/{GHCR_USER}/{GHCR_IMAGE_PREFIX}-{best_family}:{GHCR_TAG}"
+    image = f"ghcr.io/{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{best_family}:{GHCR_TAG}"
     logger.info("[ImageBuilder] Selected baked image %s for %d queued model(s): %d baked, %d to download.",
                 image, len(models), len(baked), len(to_download))
     return {"image": image, "manifest": fam_manifest, "baked": baked, "to_download": to_download}
@@ -420,12 +431,16 @@ def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
 
 
 def _redact_cmd(cmd: list[str]) -> list[str]:
-    """Redact any token that might appear in a command (e.g. GHCR_TOKEN)."""
+    """Redact any token that might appear in a command (e.g. GHCR_TOKEN).
+
+    Args may be non-strings (e.g. a WindowsPath build context), so only run the
+    token check on actual strings.
+    """
     out = []
     for c in cmd:
-        if GHCR_TOKEN and GHCR_TOKEN in c:
+        if isinstance(c, str) and GHCR_TOKEN and GHCR_TOKEN in c:
             c = c.replace(GHCR_TOKEN, "***")
-        out.append(c)
+        out.append(str(c))
     return out
 
 
@@ -465,7 +480,7 @@ def build_and_push(family: str, models: list[dict[str, Any]]) -> dict[str, Any]:
     if shutil.which("docker") is None:
         return {"ok": False, "error": "Docker CLI not found on this machine — install Docker Desktop and ensure 'docker' is on PATH."}
 
-    image = f"ghcr.io/{GHCR_USER}/{GHCR_IMAGE_PREFIX}-{family}:{GHCR_TAG}"
+    image = f"ghcr.io/{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{family}:{GHCR_TAG}"
     tier2 = [m for m in models if _is_tier2(m.get("size_mb"))]
     if not tier2:
         return {"ok": False, "error": f"Family '{family}' has no tier-2 (1-10 GB) models to bake."}
