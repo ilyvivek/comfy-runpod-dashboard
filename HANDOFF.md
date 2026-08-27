@@ -12,7 +12,38 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: `9df3fa9` (pushed). Exe in `dist/` REBUILT from that commit.
+- Latest commit: `0f8d537` (pushed). Exe in `dist/` REBUILT from that commit.
+- **2026-08-27 REAL-RUN FIX SESSION (commit `0f8d537`, exe REBUILT, pending user
+  verification).** Diagnosed the user's real app run from `dist/dashboard.log`.
+  The pod BOOTED fine (all 5 custom nodes installed) but generation failed with
+  `clip_name/unet_name not in []` — a MODEL-TYPE bug, not a node bug. The
+  recipe's models are typed `diffusion_models`/`text_encoders` (Krea-2 uses
+  UNETLoader + CLIPLoader), but the frontend model-type dropdown only offered
+  `checkpoints/vae/loras/...`, so "Use" silently fell back to `checkpoints` and
+  the bootstrap downloaded those files to `models/checkpoints/`. Fixes:
+  - **Model-type dropdown** now includes `diffusion_models` + `text_encoders`
+    (both `addModelRow` and the `add_model` action card), so recipe models keep
+    their real type and download to the correct folder.
+  - **Bootstrap `mkdir`** now creates `models/diffusion_models` +
+    `models/text_encoders` (the folders UNETLoader/CLIPLoader read from).
+  - **AI panel auto-opens** on a generation error (`window.__assistantError`
+    now calls `setPanelOpen(true)`), so the user sees the AI was triggered.
+  - **Real GPU cost display**: the pod-control GPU dropdown now shows the ACTUAL
+    running GPU + its real billed rate (the ladder may deploy a different/cheaper
+    GPU than the one selected; the old label showed the catalog price).
+  - **Auto-terminate on boot failure**: `wait_until_comfy_ready` now terminates
+    the pod when ComfyUI fails to boot within budget (it can never generate, so
+    leaving it running only burns money — $0-idle guarantee).
+  - **0-model guard**: `POST /api/pod/start` refuses to launch a pod with 0
+    queued models (the AI once launched an empty pod that billed $0.12 for
+    nothing).
+  - **AI action logging**: the backend now logs the FULL action payloads (not
+    just types), and the frontend logs approve/deny decisions with the payload.
+  - **Auto-resolve persistence**: `resolve_class_nodes`/`resolve_class_node_map`
+    now persist resolved class→URL mappings into `custom_node_registry.json`
+    (keyed by repo name), so a pack resolved once is remembered next run — no
+    need to re-resolve from the live Manager registry. VERIFIED with a temp test.
+  - Backend imports clean; `node --check frontend/app.js` passes. Exe REBUILT.
 - **2026-08-27 AI WEB-DEBUG + AUTO-RESOLVE SESSION (COMPLETE — committed, exe
   REBUILT).** This session (twenty-fourth handoff) finished BOTH halves of
   `plans/auto_node_resolve_and_ai_web_debug_plan.md`. The READ-ONLY web-search
@@ -548,7 +579,22 @@ found". Now verify:
   exact pack URL to install for each missing node. The AI can propose
   `{"type": "add_custom_node", "pack", "url"}` (found via read-only web-tool
   search); approving saves the pack→URL to the custom-node registry AND appends
-  it to the Custom Nodes box. Exe REBUILT.
+  it to the Custom Nodes box. Auto-resolve ALSO persists now (2026-08-27): a
+  resolved class→URL is saved to `custom_node_registry.json` keyed by repo name,
+  so it is remembered next run. Exe REBUILT.
+- **Model-type routing bug (2026-08-27, VERIFIED from a real run):** Krea-2
+  recipes type their models `diffusion_models`/`text_encoders` (the graph uses
+  UNETLoader + CLIPLoader, which read `models/diffusion_models/` and
+  `models/text_encoders/`). The frontend model-type dropdown only offered
+  `checkpoints/vae/loras/...`, so "Use" silently fell back to `checkpoints` and
+  the bootstrap downloaded those files to `models/checkpoints/` → ComfyUI
+  rejected the graph with `clip_name/unet_name not in []`. Fixed by adding the
+  two types to the dropdown AND creating the two folders in the bootstrap
+  `mkdir`. Also: the pod-control GPU dropdown now shows the ACTUAL running GPU +
+  its real billed rate (the ladder may deploy a cheaper GPU than selected); the
+  AI panel auto-opens on a generation error; a pod that fails to boot ComfyUI is
+  auto-terminated; `POST /api/pod/start` refuses 0-model launches; and the AI's
+  full action payloads + approve/deny decisions are now logged.
 
 ## 5. Transfer sentence (for the user)
 
