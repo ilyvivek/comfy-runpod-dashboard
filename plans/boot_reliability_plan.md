@@ -1,5 +1,33 @@
 # Boot Reliability & Performance Plan
 
+## NEW FINDING (2026-08-26, user's real-life run at 18:39)
+
+The user launched the Krea-2 recipe (8 models, incl. the 12.8 GB diffusion model)
+on a 24 GB RTX A5000. The A5000 was SOLD OUT on both clouds, so the deploy
+ladder walked cheapest-first and landed on an **8 GB RTX 3070** — which cannot
+hold a 12.8 GB model. The pod became unresponsive (both port 8189 reporter and
+port 8188 ComfyUI returned 404/502 for 5+ minutes) and the user saw nothing, so
+they manually terminated.
+
+ROOT CAUSE: the GPU deploy ladder has NO VRAM floor. It walks cheapest-first
+across ALL GPUs regardless of whether the GPU can hold the queued models. My
+test harness happened to pick a 12 GB GPU, so it never hit this.
+
+FIX (Phase 5): compute a minimum VRAM requirement from the queued model sizes
+and SKIP any GPU below it in the ladder. Estimate per-type: diffusion_models/
+checkpoints ~13 GB, text_encoders ~5 GB, vae/loras/etc ~1 GB, + 2 GB headroom.
+This prevents a 12.8 GB model from ever being deployed to an 8 GB GPU.
+
+## Logging effectiveness analysis (user request)
+
+The unified logging worked well for diagnosis: the log clearly showed the deploy
+ladder walking down to the 8 GB GPU, the reporter coming up, then both ports
+going dark. The one gap: when the pod became unresponsive, the log only showed
+"404/502" — it did NOT record WHY (the pod was on an undersized GPU). The VRAM
+floor fix addresses the root cause; a future improvement would log the GPU's
+VRAM vs the model requirement at deploy time so the mismatch is visible in the
+log itself.
+
 Written 2026-08-26. Goal: make the pod boot sequence fast, consistent, and
 diagnosable from launch to first image, and consolidate logging so nothing is
 ever hidden. Verified against `dist/dashboard.log` (the exe's real log).

@@ -634,6 +634,10 @@ async function startPod() {
             cost_per_hr: g.cost_per_hr,
             community_price: g.community_price || 0,
             secure_price: g.secure_price || 0,
+            // VRAM (GB) powers the backend's deploy-ladder VRAM floor so a
+            // large model is never deployed to a GPU too small to run it
+            // (fix 2026-08-26: a 12.8 GB model was deployed to an 8 GB GPU).
+            vram_gb: g.vram_gb || 0,
         }));
     const payload = {
         gpu_id: chosen.id || gpuSel.value,

@@ -389,6 +389,11 @@ class RunPodManager:
             "# ---- Download models at datacenter speed (aria2c, 16 connections) ----",
             'python3 /tmp/pod_status.py stage "Downloading models" 2>/dev/null || true',
             "DL_N=0",
+            # Arrays to track each parallel download's log + destination + watcher
+            # PID, so the wait loop below can verify every one (fix 2026-08-27).
+            "DL_LOGS=()",
+            "DL_DESTS=()",
+            "DL_WATCHES=()",
         ]
 
         for m in resolved_models:
@@ -438,25 +443,53 @@ class RunPodManager:
                 url[:120], dest,
                 "bearer header (civitai.com URL)" if headers else "none (presigned/plain URL)",
             )
-            # aria2c runs in the BACKGROUND with its summary output captured to
-            # a log. --file-allocation=none is CRITICAL: with the default
-            # prealloc the file is created at FULL size instantly, so measuring
-            # its size would always show 100%. With none, the file grows as
-            # bytes arrive and the watcher reports real progress (the console
-            # log alone is block-buffered when redirected — seen live).
+            # PARALLEL DOWNLOADS (fix 2026-08-27, seen live): the old code ran
+            # each aria2c in the background but then BLOCKED on `watch` until
+            # that download finished before starting the next — so a slow
+            # download (e.g. a HuggingFace CDN throttling a 4.8 GB text encoder
+            # to ~3 MB/s) blocked everything. Now we launch ALL aria2c
+            # downloads in the background first, then wait for all of them
+            # together, so a slow download no longer blocks the others.
+            # --file-allocation=none is CRITICAL: with the default prealloc the
+            # file is created at FULL size instantly, so measuring its size
+            # would always show 100%. With none, the file grows as bytes arrive
+            # and the watcher reports real progress.
             lines.append(
                 f'DL_N=$((DL_N+1))\n'
                 f'DL_LOG="/tmp/dl_${{DL_N}}.log"\n'
+                f'DL_DEST={shlex.quote(dest)}\n'
                 f'echo "[bootstrap] Downloading {filename} ({mtype})..."\n'
                 f"aria2c -x16 -s16 -k1M --file-allocation=none --summary-interval=2 {header_str} "
                 f'-d "$(dirname {shlex.quote(dest)})" -o {shlex.quote(filename)} {shlex.quote(url)} > "$DL_LOG" 2>&1 &\n'
-                f'python3 /tmp/pod_status.py watch {shlex.quote(filename)} "$DL_LOG" $! {shlex.quote(dest)} {shlex.quote(url)} 2>/dev/null || true\n'
-                f'if [ ! -f {shlex.quote(dest)} ] || [ -f {shlex.quote(dest)}.aria2 ]; then '
-                f'echo "[bootstrap] FATAL: download failed for {filename} — aborting setup so ComfyUI never launches without its models."; '
-                f'echo "[bootstrap] Last download log:"; tail -n 20 "$DL_LOG" 2>/dev/null || true; '
-                f'exit 1; fi'
+                f'DL_PID=$!\n'
+                f'python3 /tmp/pod_status.py watch {shlex.quote(filename)} "$DL_LOG" $DL_PID {shlex.quote(dest)} {shlex.quote(url)} 2>/dev/null &\n'
+                f'DL_WATCH=$!\n'
+                # Store the per-download log path + dest in indexed arrays so the
+                # wait loop below can verify each one. Arrays are the clean way
+                # to hold per-index values in bash (no fragile eval).
+                f'DL_LOGS[$DL_N]="$DL_LOG"\n'
+                f'DL_DESTS[$DL_N]="$DL_DEST"\n'
+                f'DL_WATCHES[$DL_N]="$DL_WATCH"\n'
             )
-
+        # WAIT FOR ALL DOWNLOADS (parallel): after every download is launched
+        # in the background, wait for all watchers to finish, then verify each
+        # destination file. A slow download no longer blocks the others.
+        lines += [
+            "",
+            "# ---- Wait for all parallel downloads ----",
+            'echo "[bootstrap] All downloads launched in parallel — waiting for them to finish..."',
+            "for i in $(seq 1 $DL_N); do",
+            '  wait "${DL_WATCHES[$i]}" 2>/dev/null || true',
+            "done",
+            "for i in $(seq 1 $DL_N); do",
+            '  dest="${DL_DESTS[$i]}"',
+            '  if [ ! -f "$dest" ] || [ -f "$dest.aria2" ]; then',
+            '    echo "[bootstrap] FATAL: download failed for $dest — aborting setup so ComfyUI never launches without its models."',
+            '    echo "[bootstrap] Last download log:"; tail -n 20 "${DL_LOGS[$i]}" 2>/dev/null || true;',
+            "    exit 1;",
+            "  fi",
+            "done",
+        ]
         lines += [
             "",
             "# ---- Custom nodes ----",
@@ -582,7 +615,10 @@ class RunPodManager:
 
         # Build the ordered attempt list: the user's pick first, then the
         # cheapest alternatives that still meet the VRAM requirement.
-        attempts: list[dict[str, Any]] = [{"id": gpu_id, "label": gpu_label, "cost_per_hr": cost_per_hr}]
+        # The user's pick must carry its vram_gb (from the candidates) so the
+        # VRAM floor below does not wrongly drop it (fix 2026-08-26).
+        user_vram = next((c.get("vram_gb") or 0 for c in (gpu_candidates or []) if c.get("id") == gpu_id), 0)
+        attempts: list[dict[str, Any]] = [{"id": gpu_id, "label": gpu_label, "cost_per_hr": cost_per_hr, "vram_gb": user_vram}]
         for cand in (gpu_candidates or []):
             if cand.get("id") and cand["id"] != gpu_id and all(c["id"] != cand["id"] for c in attempts):
                 attempts.append(cand)
@@ -618,8 +654,38 @@ class RunPodManager:
         user_options = sorted(((user_gpu, c) for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
         rest_options = sorted(((g, c) for g in rest for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
         options = user_options + rest_options
+
+        # VRAM FLOOR (fix 2026-08-26, seen live): the ladder used to walk
+        # cheapest-first across ALL GPUs with NO VRAM check. When the user's
+        # pick (24 GB) was sold out, it fell to an 8 GB RTX 3070 — which cannot
+        # hold the 12.8 GB Krea-2 diffusion model. The pod became unresponsive
+        # and the user saw nothing for 5+ minutes. Compute the minimum VRAM
+        # needed from the queued model sizes and SKIP any GPU below it.
+        def _model_vram_gb(m: dict[str, Any]) -> float:
+            mtype = (m.get("type") or "").lower()
+            # Conservative per-type VRAM estimate (verified live 2026-08-26):
+            # a diffusion model / checkpoint needs ~its file size in VRAM.
+            if mtype in ("diffusion_models", "checkpoints"):
+                return 13.0  # a large diffusion model / checkpoint (~12.8 GB)
+            if mtype in ("text_encoders",):
+                return 5.0   # qwen3vl 4B fp8 (~4.8 GB)
+            if mtype in ("vae", "loras", "upscale_models", "controlnet", "embeddings"):
+                return 1.0  # small
+            return 2.0
+        if models:
+            largest = max((_model_vram_gb(m) for m in models), default=0.0)
+            min_vram = largest + 2.0  # headroom for activations + ComfyUI
+            before = len(options)
+            options = [(g, c) for (g, c) in options if (g.get("vram_gb") or 0) >= min_vram]
+            dropped = before - len(options)
+            if dropped:
+                logger.warning(
+                    "[PodManager] VRAM floor: %d GPU/cloud option(s) dropped (need >= %.0f GB VRAM for the queued models; largest model ~%.0f GB). "
+                    "This prevents deploying a model to a GPU too small to run it (seen live: 12.8 GB model on an 8 GB GPU).",
+                    dropped, min_vram, largest,
+                )
         total_attempts = len(options)
-        logger.info("[PodManager] Option ladder (cheapest first): %s",
+        logger.info("[PodManager] Option ladder (cheapest first, VRAM floor applied): %s",
                     [f"{g['label']}@{c}=${_pair_price(g, c):.2f}" for g, c in options[:8]] + (["..."] if len(options) > 8 else []))
         last_error = "unknown error"
         for attempt_idx, (gpu, cloud_type) in enumerate(options, start=1):

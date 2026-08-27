@@ -102,6 +102,9 @@ class GpuCandidate(BaseModel):
     # Per-cloud prices power the global cheapest-first deploy ladder.
     community_price: float = 0.0
     secure_price: float = 0.0
+    # VRAM (GB) powers the backend's deploy-ladder VRAM floor so a large model
+    # is never deployed to a GPU too small to run it (fix 2026-08-26).
+    vram_gb: float = 0.0
 
 
 class PodStartRequest(BaseModel):

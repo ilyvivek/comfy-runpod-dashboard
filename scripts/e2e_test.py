@@ -106,11 +106,20 @@ def build_krea2_workflow() -> dict:
     }
 
 
-# The ACTUAL Krea-2 recipe models from the library (the exact set that failed
-# to boot in the 2026-08-26 log). These are the real-world models the user
-# asked to test.
+# The ACTUAL Krea-2 recipe models from the local library (the exact set that
+# failed to boot in the 2026-08-26 log). These are the real-world models the
+# user asked to test.
 KREA2_MODELS = [
     {"type": "diffusion_models", "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_raw_int8_convrot.safetensors", "filename": "krea2_raw_int8_convrot.safetensors"},
+    {"type": "text_encoders", "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors", "filename": "qwen3vl_4b_fp8_scaled.safetensors"},
+    {"type": "vae", "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors", "filename": "qwen_image_vae.safetensors"},
+]
+
+# The SECOND recipe (rc_7b6cb5c3ff8a9b4c) uses the TURBO diffusion model. The
+# wan_2.1_vae and Krea2_NSFW_Aesthetics_V1 have missing links, so we test the
+# two models that have URLs (turbo + qwen3vl) and reuse the qwen VAE.
+KREA2_TURBO_MODELS = [
+    {"type": "diffusion_models", "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors", "filename": "krea2_turbo_fp8_scaled.safetensors"},
     {"type": "text_encoders", "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors", "filename": "qwen3vl_4b_fp8_scaled.safetensors"},
     {"type": "vae", "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors", "filename": "qwen_image_vae.safetensors"},
 ]
@@ -228,6 +237,8 @@ async def main() -> int:
                         help="Checkpoint download URL to test (default: SD1.5 pruned)")
     parser.add_argument("--krea2", action="store_true",
                         help="Use the ACTUAL Krea-2 recipe models from the library (diffusion model + text encoder + vae)")
+    parser.add_argument("--krea2-turbo", action="store_true",
+                        help="Use the SECOND recipe's TURBO diffusion model (krea2_turbo_fp8_scaled + qwen3vl + vae)")
     args = parser.parse_args()
 
     # Derive the checkpoint filename from the URL (last path segment).
@@ -235,7 +246,9 @@ async def main() -> int:
     ckpt_filename = ckpt_url.rstrip("/").rsplit("/", 1)[-1] or DEFAULT_CKPT_FILENAME
 
     log(f"RunPod key configured: {bool(config.RUNPOD_API_KEY)}")
-    if args.krea2:
+    if args.krea2_turbo:
+        log("Test mode: KREA-2 TURBO (second recipe's turbo diffusion model)")
+    elif args.krea2:
         log("Test mode: KREA-2 (actual recipe models from the library)")
     else:
         log(f"Test params: gpu_tier='{args.gpu}', model={ckpt_filename}")
@@ -252,16 +265,26 @@ async def main() -> int:
     gpu = viable[0]
     log(f"Chosen GPU: {gpu['label']} at ${gpu['cost_per_hr']}/hr")
 
-    if args.krea2:
+    if args.krea2_turbo:
+        models = KREA2_TURBO_MODELS
+    elif args.krea2:
         models = KREA2_MODELS
     else:
         models = [{"type": "checkpoints", "url": ckpt_url, "filename": ckpt_filename}]
     log("Creating pod (billing starts now)...")
+    # Pass the FULL GPU catalog as candidates (like the real app does) so the
+    # backend's VRAM floor can walk up to a GPU large enough for the models.
+    candidates = [
+        {"id": g["id"], "label": g["label"], "cost_per_hr": g["cost_per_hr"],
+         "community_price": g.get("community_price") or 0, "secure_price": g.get("secure_price") or 0,
+         "vram_gb": g.get("vram_gb") or 0}
+        for g in gpus
+    ]
     try:
         state = await asyncio.wait_for(
             runpod_manager.create_pod(
                 gpu_id=gpu["id"], gpu_label=gpu["label"], cost_per_hr=gpu["cost_per_hr"],
-                models=models, custom_nodes=[],
+                models=models, custom_nodes=[], gpu_candidates=candidates,
             ),
             timeout=90,
         )
@@ -270,8 +293,13 @@ async def main() -> int:
         await runpod_manager.terminate_pod()
         return 1
     log(f"Pod created: {state.pod_id} at {state.proxy_base_url} (t={time.time() - t_start:.0f}s)")
+    # HARD 5-MINUTE BUDGET (user request 2026-08-27): from the moment the pod
+    # is created, the WHOLE setup + generation must finish within 300 s or the
+    # test fails and the pod is terminated. This is enforced by capping the
+    # readiness wait at the remaining time, so a slow/hung boot can never run
+    # past 5 minutes.
     setup_deadline = time.time() + 300
-    log("Setup+generation budget: 5 minutes from now.")
+    log("Setup+generation budget: 5 minutes from now (hard deadline).")
 
     live_stop = asyncio.Event()
     live_task = asyncio.create_task(_live_logger(live_stop))
@@ -279,11 +307,12 @@ async def main() -> int:
     client = None
     try:
         t0 = time.time()
-        # Pass a LARGE timeout so runpod_manager's DYNAMIC budget (180 s base +
-        # download time, adaptive to measured speed) is the effective cap.
-        ready = await runpod_manager.wait_until_comfy_ready(timeout=900)
+        # Cap the readiness wait at the remaining time until the 5-min deadline
+        # (never let the dynamic budget exceed the hard 5-minute cap).
+        remaining = max(0.0, setup_deadline - time.time())
+        ready = await runpod_manager.wait_until_comfy_ready(timeout=remaining)
         if not ready:
-            log("FAILED: ComfyUI not ready within the dynamic budget — dumping pod logs:")
+            log("FAILED: ComfyUI not ready within the 5-minute hard budget — dumping pod logs:")
             await _dump_pod_logs()
             return 1
         log(f"ComfyUI READY after {time.time() - t0:.0f}s (total {time.time() - t_start:.0f}s).")
@@ -291,7 +320,14 @@ async def main() -> int:
         client = ComfyClient(runpod_manager.state.proxy_base_url)
 
         # ---- Generate ONE image ----
-        workflow = build_krea2_workflow() if args.krea2 else build_workflow(ckpt_filename)
+        if args.krea2_turbo:
+            # The turbo recipe uses the same graph but the turbo diffusion model.
+            workflow = build_krea2_workflow()
+            workflow["4"]["inputs"]["unet_name"] = "krea2_turbo_fp8_scaled.safetensors"
+        elif args.krea2:
+            workflow = build_krea2_workflow()
+        else:
+            workflow = build_workflow(ckpt_filename)
         params = {"prompt": PROMPT, "negative_prompt": NEGATIVE, "seed": 42, "steps": 20, "cfg": 7.0}
         injected = ComfyClient.inject_parameters(workflow, params)
         prompt_id = await client.submit_workflow(injected)
