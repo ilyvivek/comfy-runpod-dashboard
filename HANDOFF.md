@@ -795,6 +795,34 @@ Verify: after an AI turn, `dist/dashboard.log` must contain an "AI BEHAVIOR"
 block with the AI THINKING, AI REPLY, AI ACTIONS, and AI PLAN sections so the
 AI's decisions can be analyzed and adjusted.
 
+### K. AI can now resolve missing custom nodes + GPU downgrade bug fixed (2026-08-27)
+The user wants the AI agent to resolve issues itself (e.g. a missing custom
+node) using its web access, not just report them. Two changes (exe REBUILT):
+- **AI missing-node resolution:** assistant.py now has a MANDATORY procedure for
+  "ComfyUI is missing node 'X'": (1) look up the pack with a new `node_pack`
+  web-tool (queries the authoritative ComfyUI Manager registry — far more
+  reliable than a web search), (2) if no match, search the web, (3) propose
+  `add_custom_node` with the confirmed git URL, (4) retry generation. If the
+  pack genuinely cannot be found, the AI gives the user exact manual steps.
+  The `node_pack` tool is wired into `_extract_web_tools`/`_run_web_tools` and
+  backed by `search_node_pack()` in custom_node_registry.py. VERIFIED: it finds
+  `ResolutionSelector` -> github.com/bradsec/ComfyUI_ResolutionSelectorPlus;
+  `PromptFinder` is NOT in the registry (the AI will fall back to web search or
+  manual instructions).
+- **GPU downgrade bug FIXED:** my earlier `fallbackStrategy = "cheapest_fit"`
+  line forced auto-fallback on EVERY launch, silently downgrading a user's GPU
+  pick and suppressing the sold-out popup. Now auto-fallback only applies when
+  the user did NOT pick a GPU (autonomous flow); a manual pick keeps
+  fallback_strategy = null so a sold-out pick still shows the confirmation popup.
+Verify in the app:
+1. Launch the exe, start a pod with a recipe that has a missing custom node.
+2. When generation fails with "missing node X", the AI must look it up (node_pack
+   tool), search the web if needed, and propose add_custom_node with the pack URL
+   — then retry generation. It must NOT just report the error and stop.
+3. If the pack can't be found, the AI must give exact manual steps.
+4. Pick a GPU manually, then launch. If it's sold out, the confirmation popup
+   must appear (never silently downgrade to a smaller GPU).
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - RunPod deploy MUST use REST (`https://rest.runpod.io/v1/pods`); GraphQL
@@ -1043,5 +1071,7 @@ the LONG-TERM goal per the user and continues after the local build lands. Then
 continue with the app-verification items in sections 3B onward, including 3I
 (verify the AI now runs the FULL generation autonomously after one approval —
 it sees real model URLs, composes one best combination, and the plan runs
-start-to-finish with no pause and no GPU selection) and 3J (verify the AI's
-full behavior — thinking, reply, actions, plan — is logged in dashboard.log).
+start-to-finish with no pause and no GPU selection), 3J (verify the AI's full
+behavior — thinking, reply, actions, plan — is logged in dashboard.log), and
+3K (verify the AI resolves missing custom nodes via the node_pack tool + web
+search, and that a manual GPU pick still shows the sold-out confirmation popup).

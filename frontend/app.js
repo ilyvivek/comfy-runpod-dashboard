@@ -654,7 +654,8 @@ async function startPod(fallbackStrategy = null) {
     // applies the VRAM floor and skips any GPU too small, so we just pick the
     // cheapest candidate and let the backend enforce the floor. This makes the
     // AI plan fully autonomous — no set_gpu step and no manual GPU pick needed.
-    if (!gpuId || !chosen.id) {
+    const autoSelected = !gpuId || !chosen.id;
+    if (autoSelected) {
         const cheapest = [...state.gpus]
             .filter((g) => g.cost_per_hr > 0)
             .sort((a, b) => Math.min(a.community_price || a.cost_per_hr, a.secure_price || a.cost_per_hr) -
@@ -671,11 +672,12 @@ async function startPod(fallbackStrategy = null) {
         toast("Select a GPU before launching the pod.", "error");
         return;
     }
-    // AUTO-FALLBACK (user mandate 2026-08-27): in the autonomous flow the app
-    // should walk the ladder to the cheapest available GPU that fits, never
-    // stop to ask. Only when the user explicitly launched from the dropdown
-    // (no fallbackStrategy passed) do we keep the sold-out modal.
-    if (fallbackStrategy === null) fallbackStrategy = "cheapest_fit";
+    // AUTO-FALLBACK (user mandate 2026-08-27): ONLY in the autonomous flow
+    // (no GPU was manually picked) should the app walk the ladder to the
+    // cheapest available GPU that fits, never stopping to ask. When the user
+    // explicitly picked a GPU, keep fallback_strategy = null so a sold-out
+    // pick still shows the confirmation popup (never silently downgrade).
+    if (autoSelected && fallbackStrategy === null) fallbackStrategy = "cheapest_fit";
     // Fallback candidates: EVERY GPU, cheapest first. No hardcoded VRAM floor —
     // the backend's own ladder tries the cheapest option that can actually run
     // the selected models (user mandate 2026-08-25). Per-cloud prices are passed

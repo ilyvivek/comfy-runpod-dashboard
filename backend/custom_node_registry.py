@@ -429,6 +429,51 @@ def _match_class(class_cache: list[tuple[Any, str]], cls: str) -> str:
     return ""
 
 
+def search_node_pack(node_name: str) -> str:
+    """Search the ComfyUI Manager registry for the pack that provides a node.
+
+    Returns a plain-text summary of candidate packs (id, title, git URL) whose
+    title/id/nodename_pattern match the given node name. This is far more
+    reliable than a generic web search for the "which pack provides node X"
+    question, because it queries the authoritative ComfyUI Manager registry the
+    app already downloads. Returns a message when nothing matches.
+    """
+    import re
+    node_name = str(node_name or "").strip()
+    if not node_name:
+        return "No node name was provided to search for."
+    try:
+        import httpx
+        resp = httpx.get(MANAGER_REGISTRY_URL, timeout=20.0)
+        if resp.status_code != 200:
+            return f"Could not fetch the ComfyUI Manager registry (HTTP {resp.status_code})."
+        nodes = resp.json().get("custom_nodes") or []
+    except Exception as exc:
+        return f"Could not fetch the ComfyUI Manager registry: {exc}"
+    needle = node_name.lower()
+    matches: list[dict[str, str]] = []
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        title = str(n.get("title") or "")
+        nid = str(n.get("id") or "")
+        url = str(n.get("reference") or "")
+        pats = n.get("nodename_pattern") or []
+        if isinstance(pats, str):
+            pats = [pats]
+        pat_text = " ".join(str(p) for p in pats)
+        hay = f"{title} {nid} {pat_text}".lower()
+        if needle in hay:
+            matches.append({"id": nid or title, "title": title, "url": url})
+    if not matches:
+        return f"No pack in the ComfyUI Manager registry matches node '{node_name}'. It may be a custom/obscure node not in the registry."
+    lines = [f"Packs in the ComfyUI Manager registry matching '{node_name}':"]
+    for m in matches[:8]:
+        lines.append(f"  - {m['title']} (id: {m['id']}) -> {m['url'] or 'no URL'}")
+    logger.info("[NodeRegistry] search_node_pack('%s') -> %d match(es).", node_name, len(matches))
+    return "\n".join(lines)
+
+
 def resolve_custom_nodes(pack_names: list[str]) -> dict[str, Any]:
     """Resolve a list of pack names to git URLs.
 

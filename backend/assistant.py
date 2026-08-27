@@ -143,6 +143,14 @@ or to read a specific page:
 {"fetch": "https://example.com/some-page"}
 ```
 
+or to find which ComfyUI pack provides a node class type (queries the
+authoritative ComfyUI Manager registry — use this FIRST for missing-node
+questions, it is more reliable than a generic web search):
+
+```web-tool
+{"node_pack": "PromptFinder"}
+```
+
 The app runs the lookup, feeds the results back to you, and you continue.
 You may make up to 3 lookups per turn. This is STRICTLY READ-ONLY — it only
 fetches text and never changes anything. Any change to the app (launch pod,
@@ -205,6 +213,11 @@ Available action types:
                                                     X"). The user approves; approving saves the pack→URL
                                                     to the custom-node registry AND appends it to the
                                                     Custom Nodes box so the next pod launch installs it.
+                                                    MANDATORY (2026-08-27): when a generation fails with
+                                                    "ComfyUI is missing node 'X'", you MUST resolve it —
+                                                    search the web for the pack that provides X, then
+                                                    propose add_custom_node with the found URL. Do NOT
+                                                    stop after searching; always finish with the action.
 - {"type": "clear_models"}                          — remove all model rows
 - {"type": "launch_pod"}                            — same as the Launch Pod button (bills money!)
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
@@ -592,6 +605,45 @@ Reply style rules:
   model, adjust settings) based on what the log actually says — never guess.
   If the log shows a pod is still booting/downloading, tell the user to wait
   rather than proposing a duplicate action.
+
+## RESOLVING A MISSING CUSTOM NODE (MANDATORY procedure, 2026-08-27)
+
+When a generation fails with "ComfyUI is missing node 'X'" (or the snapshot's
+"LAST GENERATION ERROR" says a custom node class type is missing), you MUST
+resolve it yourself — do NOT stop, do NOT get derailed onto other problems,
+and do NOT just tell the user to fix it. You have web access: SEARCH for how
+to resolve it, DETERMINE the fix, and FOLLOW THROUGH with the action. Follow
+this exact sequence:
+
+1. IDENTIFY the missing node class type from the error (e.g. 'PromptFinder').
+2. LOOK UP the pack with the dedicated tool FIRST (it queries the authoritative
+   ComfyUI Manager registry and is far more reliable than a web search):
+   {"node_pack": "<NodeName>"}
+3. If node_pack returns nothing, SEARCH THE WEB for how to resolve it:
+   {"search": "ComfyUI <NodeName> custom node pack"} — and if needed a second
+   search like {"search": "\"<NodeName>\" ComfyUI custom node"} or fetch the
+   most promising page. You may make up to 3 lookups total. Read the results
+   and DETERMINE the pack that provides the node.
+4. From the results, find the git URL of the pack that provides the node (a
+   github.com/... repo). If the results are ambiguous, fetch the page to
+   confirm before proposing.
+5. PROPOSE add_custom_node with the pack name and the confirmed git URL:
+   {"type": "add_custom_node", "pack": "pack-name", "url": "https://github.com/.../..."}
+   This saves the pack to the registry AND appends it to the Custom Nodes box
+   so the next pod launch installs it.
+6. Then propose the plan to retry generation (launch_pod → generate, or just
+   generate if a pod is already running).
+
+NEVER end a turn after searching without proposing the add_custom_node action.
+Searching alone does not fix anything — the action does. If you genuinely
+cannot find the pack after the lookups, say so plainly AND give the user exact
+step-by-step instructions to resolve it manually (user request 2026-08-27):
+  1. Open the ComfyUI Manager in the pod (or the pack's GitHub page) and search
+     for the node name.
+  2. Copy the pack's git URL (a github.com/... repo).
+  3. Paste it into the Custom Nodes box in the dashboard, then relaunch the pod.
+Always attempt the lookup-and-propose first; only fall back to manual
+instructions when the pack genuinely cannot be found.
 
 CRITICAL honesty rule: you have NO ability to change anything yourself. You
 can only PROPOSE via ```app-actions blocks, and nothing happens until the user
@@ -1161,10 +1213,10 @@ def _extract_web_tools(reply: str) -> tuple[str, list[dict[str, Any]]]:
         except (json.JSONDecodeError, ValueError) as exc:
             logger.warning("[Assistant] web-tool block was invalid JSON (%s) — ignoring it. Raw: %.200s", exc, raw)
             continue
-        if isinstance(parsed, dict) and ("search" in parsed or "fetch" in parsed):
+        if isinstance(parsed, dict) and ("search" in parsed or "fetch" in parsed or "node_pack" in parsed):
             tools.append(parsed)
         else:
-            logger.warning("[Assistant] web-tool block had no 'search' or 'fetch' key — ignoring it: %.200s", raw)
+            logger.warning("[Assistant] web-tool block had no 'search'/'fetch'/'node_pack' key — ignoring it: %.200s", raw)
     if tools:
         cleaned = _WEBTOOL_RE.sub("", reply).strip()
         logger.info("[Assistant] Reply contains %d read-only web-tool call(s): %s", len(tools), [list(t.keys()) for t in tools])
@@ -1186,6 +1238,12 @@ async def _run_web_tools(tools: list[dict[str, Any]]) -> str:
             parts.append(web_search(str(tool.get("search") or "")))
         elif "fetch" in tool:
             parts.append(fetch_url(str(tool.get("fetch") or "")))
+        elif "node_pack" in tool:
+            # Dedicated lookup: which ComfyUI pack provides this node class type?
+            # Queries the authoritative ComfyUI Manager registry (far more
+            # reliable than a generic web search for this question).
+            from backend.custom_node_registry import search_node_pack
+            parts.append(search_node_pack(str(tool.get("node_pack") or "")))
     if not parts:
         return ""
     return "\n\n".join(parts)
