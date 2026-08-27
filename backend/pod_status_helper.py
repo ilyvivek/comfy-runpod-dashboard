@@ -7,10 +7,13 @@ and written to /tmp/pod_status.py on the pod before anything else happens.
 It never runs on Windows — it exists so the dashboard can SEE setup progress
 (download percent, speed, ETA) instead of staring at a blind health-check.
 
-One file, five jobs (chosen by the first command-line argument):
+One file, six jobs (chosen by the first command-line argument):
   server    - serve /tmp/boot_status.json as JSON on 0.0.0.0:8189
   heartbeat - refresh the heartbeat timestamp (background loop, every 5 s)
   stage     - record the current setup stage (plain-English label)
+  detail    - record a SUB-stage detail line (e.g. "cloning ComfyUI",
+              "installing pip deps", "cloning custom node X") so a slow
+              stage reads clearly instead of looking stuck (fix 2026-08-27)
   file      - record one model file's status (+ bytes/speed/ETA)
   watch     - follow ONE aria2c download: parse its console summary lines
               every 2 s and feed live numbers into the status file until
@@ -82,6 +85,18 @@ def cmd_stage(label):
         if _STAGE_ORDER.index(label) < _STAGE_ORDER.index(current):
             return  # never regress — keep the furthest stage reached
     d["stage"] = label
+    _write(d)
+
+
+def cmd_detail(text):
+    """Record a SUB-stage detail line so a slow stage reads clearly.
+
+    The dashboard shows this under the current stage (e.g. "cloning ComfyUI",
+    "installing pip deps", "cloning custom node X", "installing node deps for
+    X"). It is purely informational — it never changes the stage itself.
+    """
+    d = _read()
+    d["detail"] = text
     _write(d)
 
 
@@ -498,6 +513,8 @@ if __name__ == "__main__":
         cmd_heartbeat()
     elif cmd == "stage":
         cmd_stage(sys.argv[2])
+    elif cmd == "detail":
+        cmd_detail(sys.argv[2])
     elif cmd == "file":
         cmd_file(sys.argv[2], sys.argv[3], *sys.argv[4:])
     elif cmd == "watch":

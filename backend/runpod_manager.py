@@ -435,9 +435,13 @@ class RunPodManager:
             # having produced nothing. `timeout` caps each step so a stuck
             # install fails fast and loudly (the reporter's /alllogs then shows
             # the exact error) instead of silently burning the whole budget.
+            # SUB-STAGE DETAIL (fix 2026-08-27): report which sub-step is
+            # running so a slow clone/pip reads clearly instead of "stuck".
+            'python3 /tmp/pod_status.py detail "Cloning ComfyUI (git clone, up to 5 min)" 2>/dev/null || true',
             f"if [ ! -d {COMFYUI_DIR} ]; then "
             f"timeout 300 git clone --depth 1 https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR} "
             f"|| {{ echo '[bootstrap] FATAL: git clone of ComfyUI timed out or failed after 300s'; exit 1; }}; fi",
+            'python3 /tmp/pod_status.py detail "Installing ComfyUI Python dependencies (pip, up to 10 min)" 2>/dev/null || true',
             f"timeout 600 pip install -q -r {COMFYUI_DIR}/requirements.txt "
             f"|| {{ echo '[bootstrap] FATAL: pip install of ComfyUI requirements timed out or failed after 600s'; exit 1; }}",
             # Include diffusion_models + text_encoders (fix 2026-08-27, seen
@@ -576,12 +580,16 @@ class RunPodManager:
         for node_url in custom_nodes:
             name = node_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
             logger.info("[PodManager] Bootstrap will clone custom node %s from %s.", name, node_url)
+            # SUB-STAGE DETAIL (fix 2026-08-27): name the exact pack being
+            # cloned/installed so a slow custom-node step reads clearly.
             lines.append(
+                f'python3 /tmp/pod_status.py detail "Cloning custom node {name}" 2>/dev/null || true\n'
                 f'echo "[bootstrap] Installing custom node {name}..."\n'
                 f'if [ -d {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)} ]; then rm -rf {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}; fi\n'
                 f"timeout 180 git clone --depth 1 {shlex.quote(node_url)} {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)} "
                 f'|| echo "[bootstrap] WARNING: clone FAILED for {name} — its nodes will be missing"\n'
                 f'if [ -f "{COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}/requirements.txt" ]; then\n'
+                f'  python3 /tmp/pod_status.py detail "Installing Python deps for custom node {name}" 2>/dev/null || true\n'
                 f'  echo "[bootstrap] Installing python deps for {name}..."\n'
                 f"  timeout 300 pip install -q -r {COMFYUI_DIR}/custom_nodes/{shlex.quote(name)}/requirements.txt "
                 f'|| echo "[bootstrap] WARNING: pip install FAILED for {name} — the node may not load"\n'
@@ -594,6 +602,7 @@ class RunPodManager:
             "",
             "# ---- Launch ComfyUI (listens on all interfaces so RunPod proxy can reach it) ----",
             'python3 /tmp/pod_status.py stage "Launching ComfyUI" 2>/dev/null || true',
+            'python3 /tmp/pod_status.py detail "Starting ComfyUI (loading models, up to ~1 min)" 2>/dev/null || true',
             f'echo "[bootstrap] Launching ComfyUI on port {COMFYUI_PORT}"',
             # TEE the stdout/stderr to /tmp/comfyui.log (served by the status
             # reporter on /comfylog). Without this, a ComfyUI crash on startup
@@ -1316,6 +1325,7 @@ class RunPodManager:
 
         event = {
             "stage": progress.get("stage") or "",
+            "detail": progress.get("detail") or "",
             "current_file": progress.get("current_file") or "",
             "overall_percent": pct,
             "downloaded_mb": round(downloaded, 1),
@@ -1327,7 +1337,7 @@ class RunPodManager:
             "terminating": terminating,
             "failed_files": [f.get("name") for f in files if f.get("status") == "failed"],
         }
-        sig = (event["stage"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]))
+        sig = (event["stage"], event["detail"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]))
         if sig == self._boot_last_sig:
             return None  # nothing changed — do NOT spam the websocket
         self._boot_last_sig = sig

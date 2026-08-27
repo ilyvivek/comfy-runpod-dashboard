@@ -13,6 +13,17 @@ do not duplicate them here.
 ## 2. Current state
 
 - Latest commit: `338f989` (pushed). Exe in `dist/` REBUILT from that commit.
+- **2026-08-27 BOOT SUB-STAGE PROGRESS (option C, this session, pending user
+  verification).** The user approved clearer boot progress so a slow boot reads
+  clearly instead of looking stuck. Added a `detail` command to the pod status
+  reporter (`pod_status_helper.py`) and detail lines in the bootstrap
+  (`runpod_manager.py`): "Cloning ComfyUI", "Installing ComfyUI Python
+  dependencies", "Cloning custom node X", "Installing Python deps for custom
+  node X", "Starting ComfyUI". The detail is relayed through the boot_progress
+  websocket event and shown in a new `progress-detail` line under the progress
+  bar (`index.html` + `app.js` + `style.css`). Exe REBUILT. Options A (pre-baked
+  Docker image) and B (download retry) remain PROPOSED in
+  `plans/boot_speed_plan.md`.
 - **2026-08-27 IMAGE-SAVE SUBFOLDER BUG FIXED RELIABLY (this session, pending
   user verification).** The 10:26 run generated successfully on the pod but the
   local save FAILED with `[Errno 2] No such file or directory:
@@ -763,6 +774,14 @@ found". Now verify:
   AI panel auto-opens on a generation error; a pod that fails to boot ComfyUI is
   auto-terminated; `POST /api/pod/start` refuses 0-model launches; and the AI's
   full action payloads + approve/deny decisions are now logged.
+- **Boot sub-stage progress (2026-08-27):** the pod status reporter
+  (`pod_status_helper.py`) gained a `detail` command that records a sub-stage
+  line (e.g. "Cloning ComfyUI", "Installing Python deps for custom node X").
+  The bootstrap (`runpod_manager.py`) emits these detail lines around the
+  ComfyUI clone/pip and each custom-node clone/pip. The detail is relayed
+  through the `boot_progress` websocket event and shown in a new
+  `progress-detail` line under the progress bar. This makes a slow boot read
+  clearly instead of looking stuck at "Downloading ComfyUI itself 0/0 MB".
 - **Image-save subfolder bug (2026-08-27, VERIFIED live):** a recipe's
   `SaveImage` node can set a `filename_prefix` like `Krea2/...`, so ComfyUI's
   history `filename` field itself carries a subfolder path (e.g.

@@ -609,6 +609,11 @@ size comes from a HEAD request. The dashboard polls
 it through `https://{pod_id}-8189.proxy.runpod.net/progress.json` during the
 readiness wait and streams `boot_progress` websocket events to the UI, which
 fills the main progress bar (percent, MB done/total, speed, ETA, file name).
+SUB-STAGE DETAIL (2026-08-27): the reporter also records a `detail` line
+(e.g. "Cloning ComfyUI", "Installing Python deps for custom node X") that the
+UI shows under the progress bar, so a slow boot reads clearly instead of
+looking stuck at "Downloading ComfyUI itself 0/0 MB". The `detail` field is
+part of every boot_progress event.
 STALL HANDLING: zero byte growth for over a minute shows a warning banner with
 a Terminate button; zero growth for 5 minutes AUTO-TERMINATES the pod so
 billing never runs on a stuck download. Failed downloads are reported in the

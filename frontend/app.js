@@ -411,6 +411,17 @@ function handleBootProgress(data) {
     }
     $("progress-label").textContent = label;
 
+    // SUB-STAGE DETAIL (fix 2026-08-27): show the current sub-step (e.g.
+    // "Cloning ComfyUI", "Installing deps for custom node X") so a slow boot
+    // reads clearly instead of looking stuck. Hidden when there's no detail.
+    const detailEl = $("progress-detail");
+    if (data.detail) {
+        detailEl.textContent = data.detail;
+        detailEl.hidden = false;
+    } else {
+        detailEl.hidden = true;
+    }
+
     // Stall warning banner (user mandate 2026-08-25): warn at ~1 min of zero
     // growth; the backend auto-terminates at 5 minutes to stop billing.
     const banner = $("boot-stall-banner");
