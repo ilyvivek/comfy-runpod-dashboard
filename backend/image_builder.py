@@ -1,0 +1,573 @@
+"""Tiered GHCR boot-acceleration image builder (user-approved design 2026-08-27).
+
+The app can pre-bake ComfyUI + the custom-node packs + the commonly-used
+1-10 GB models into PUBLIC GitHub Container Registry images, so a pod skips the
+~1.5-3 min ComfyUI clone + pip + custom-node install floor at boot.
+
+TIERED DESIGN (from plans/boot_speed_plan.md, FINAL TIERED DESIGN):
+  Tier 1  - <1 GB (LoRAs, VAEs, embeddings, small nodes): ALWAYS downloaded at
+            boot, exactly as today. Never baked.
+  Tier 2  - 1 GB to <10 GB: AUTOMATICALLY baked into a per-family GHCR image as
+    a single layer (fits under the 10 GB layer cap). E.g. SD15/SDXL checkpoints,
+    the qwen3vl text encoder (~5 GB).
+  Tier 3  - >=10 GB (e.g. the 12.8 GB krea2 diffusion model): CANNOT be a single
+    GHCR layer. Fetched at boot as today. The chunked-layer trick is a FUTURE
+    optimization — this module leaves the seam for it but does NOT implement it.
+
+PER-FAMILY images (user decision 2026-08-27): each model family gets its own
+image "<prefix>-<family>:<tag>" so each image stays lean and a recipe only
+references the image that carries its base models.
+
+GHCR facts (VERIFIED 2026-08-27, do not re-research):
+  - GHCR is currently 100% free for BOTH public AND private images.
+  - Hard limits: 10 GB per image LAYER; 10-minute push timeout; public images
+    cannot revert to private (delete + re-publish only).
+  - Public = worldwide-visible. NEVER bake secrets. Tokens are pod ENV VARS at
+    runtime, never baked. A pre-push secret scan is mandatory (AGENTS.md rule 15).
+
+$0-idle is untouched: pods stay 100% ephemeral (volume=0, terminate-on-end);
+the image lives on GHCR (free) and is pulled into the pod's ephemeral container
+disk (pro-rated pennies). No network volume, ever.
+
+All log messages are prefixed [ImageBuilder] and written in plain English.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from backend.config import (
+    CIVITAI_API_KEY,
+    GHCR_ENABLED,
+    GHCR_IMAGE_PREFIX,
+    GHCR_TAG,
+    GHCR_TOKEN,
+    GHCR_USER,
+)
+from backend.civitai import is_civitai_url
+
+logger = logging.getLogger("ImageBuilder")
+
+MANIFEST_FILENAME = "image_manifest.json"
+
+# Tier thresholds (MB). Tier 2 = [1024, ~10*1024). Tier 3 = >= 10 GB.
+TIER2_MIN_MB = 1024.0
+TIER2_MAX_MB = 10.0 * 1024.0  # 10 GB layer cap (VERIFIED GHCR limit)
+
+# Secret patterns that must NEVER appear in a baked image (AGENTS.md §15).
+_SECRET_PATTERNS = [
+    r"RUNPOD_API_KEY",
+    r"CIVITAI_API_KEY",
+    r"HF_TOKEN",
+    r"SERPER_API_KEY",
+    r"BRAVE_API_KEY",
+    r"OPENROUTER_API_KEY",
+    r"GHCR_TOKEN",
+    r"Authorization\s*:",
+    r"Bearer\s+[A-Za-z0-9_\-\.]+",
+    r"(hf_|rpa_|sk-or-)[A-Za-z0-9_\-]+",
+]
+
+# The custom-node packs baked into EVERY family image (the well-known set from
+# the registry seed). A pod using a baked image skips cloning these at boot.
+BAKED_CUSTOM_NODES: list[str] = [
+    "https://github.com/rgthree/rgthree-comfy",
+    "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite",
+    "https://github.com/ltdrdata/ComfyUI-Manager",
+    "https://github.com/ltdrdata/ComfyUI-Impact-Pack",
+    "https://github.com/Suzie1/ComfyUI_Comfyroll_CustomNodes",
+    "https://github.com/WASasquatch/was-node-suite-comfyui",
+    "https://github.com/ssitu/ComfyUI_UltimateSDUpscale",
+    "https://github.com/cubiq/ComfyUI_essentials",
+    "https://github.com/Kosinkadink/ComfyUI-Advanced-ControlNet",
+    "https://github.com/Kosinkadink/ComfyUI-AnimateDiff-Evolved",
+    "https://github.com/jamesWalker55/comfyui-various",
+]
+
+# The base image the baked images are built FROM (must match BASE_IMAGE in
+# runpod_manager.py so the pod's runtime matches what was baked).
+BASE_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
+
+# Path inside the pod where the baked manifest is written (the bootstrap reads
+# it to know what is already on disk).
+POD_MANIFEST_PATH = "/opt/image_manifest.json"
+POD_HELPER_PATH = "/opt/pod_status_helper.py"
+
+
+def _manifest_path() -> Path:
+    """Locate the manifest next to the exe (frozen) or in the project root."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / MANIFEST_FILENAME
+    return Path(__file__).resolve().parent.parent / MANIFEST_FILENAME
+
+
+def _empty_manifest() -> dict[str, Any]:
+    return {"families": {}}
+
+
+def load_manifest() -> dict[str, Any]:
+    """Read the manifest; return an empty one if missing/corrupt."""
+    path = _manifest_path()
+    if not path.exists():
+        return _empty_manifest()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return _empty_manifest()
+        data.setdefault("families", {})
+        return data
+    except (json.JSONDecodeError, OSError) as exc:
+        logger.warning("[ImageBuilder] Could not read %s (%s) — treating as empty.", path, exc)
+        return _empty_manifest()
+
+
+def save_manifest(data: dict[str, Any]) -> None:
+    """Write the manifest (temp file + rename, like the recipe library)."""
+    path = _manifest_path()
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+        logger.info("[ImageBuilder] Saved manifest: %d family image(s) -> %s",
+                    len(data.get("families", {})), path)
+    except OSError as exc:
+        logger.error("[ImageBuilder] Could not write %s: %s", path, exc)
+
+
+# ------------------------------------------------------------------ helpers
+
+def _sanitize_family(name: str) -> str:
+    """Turn a recipe/model name into a safe, lowercase image-family slug."""
+    slug = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")
+    return slug or "base"
+
+
+def _head_size_mb(url: str) -> float | None:
+    """HEAD a model URL for its Content-Length in MB (follows redirects).
+
+    Returns None when the size cannot be determined (the model is then treated
+    as NOT tier-2 — it downloads at boot as today). Civitai URLs get the bearer
+    header so gated models answer (verified live 2026-08-27).
+    """
+    if not url:
+        return None
+    headers = {}
+    if is_civitai_url(url) and CIVITAI_API_KEY:
+        headers["Authorization"] = f"Bearer {CIVITAI_API_KEY}"
+    try:
+        with httpx.Client(timeout=30.0, follow_redirects=True) as client:
+            r = client.head(url, headers=headers)
+            cl = r.headers.get("Content-Length")
+            if cl and cl.isdigit():
+                return int(cl) / (1024 * 1024)
+    except Exception as exc:
+        logger.info("[ImageBuilder] Could not HEAD %s for size (%.80s) — treating as not bakeable.", url[:80], exc)
+    return None
+
+
+def _model_size_mb(m: dict[str, Any]) -> float | None:
+    """Best-effort size for a library model: real size_mb if present, else HEAD."""
+    size = m.get("size_mb") or 0.0
+    if size > 0:
+        return float(size)
+    return _head_size_mb(m.get("url") or "")
+
+
+def _is_tier2(size_mb: float | None) -> bool:
+    """Tier 2 = 1 GB to <10 GB (fits under the GHCR 10 GB layer cap)."""
+    return size_mb is not None and TIER2_MIN_MB <= size_mb < TIER2_MAX_MB
+
+
+# ------------------------------------------------------------------ family grouping
+
+def _recipe_family(recipe: dict[str, Any], lib_models: dict[str, Any]) -> str:
+    """Derive a family name for a recipe.
+
+    The family is anchored on the recipe's PRIMARY diffusion/checkpoint model
+    (the "base"), so all recipes sharing a base model share a family image. If
+    the recipe has no such model, fall back to its name.
+    """
+    for ref in recipe.get("models") or []:
+        mtype = (ref.get("type") or "").lower()
+        if mtype in ("diffusion_models", "checkpoints"):
+            return _family_sanitize(ref.get("filename") or "")
+    return _family_sanitize(recipe.get("name") or recipe.get("id") or "base")
+
+
+def _family_sanitize(name: str) -> str:
+    """Sanitize a model filename into a family slug (strip extension)."""
+    base = Path(str(name)).stem
+    return _sanitize_family(base)
+
+
+def group_library_by_family(lib: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Group the library's models into per-family lists.
+
+    Each family is keyed by its base model slug. Every model referenced by a
+    recipe in that family is included (with its URL + real size). Returns
+    {family: [ {filename, type, url, size_mb}, ... ]}.
+    """
+    lib_models = lib.get("models", {})
+    families: dict[str, dict[str, dict[str, Any]]] = {}
+    for recipe in lib.get("recipes", {}).values():
+        if not isinstance(recipe, dict):
+            continue
+        family = _recipe_family(recipe, lib_models)
+        bucket = families.setdefault(family, {})
+        for ref in recipe.get("models") or []:
+            filename = ref.get("filename")
+            if not filename:
+                continue
+            lib_model = lib_models.get(filename) or {}
+            url = lib_model.get("url") or ""
+            if not url:
+                continue
+            mtype = ref.get("type") or lib_model.get("type") or "models"
+            size_mb = _model_size_mb({**lib_model, "type": mtype})
+            bucket[filename] = {
+                "filename": filename,
+                "type": mtype,
+                "url": url,
+                "size_mb": size_mb or 0.0,
+            }
+    out = {f: list(b.values()) for f, b in families.items()}
+    logger.info("[ImageBuilder] Grouped library into %d family image(s): %s",
+                len(out), {f: len(v) for f, v in out.items()})
+    return out
+
+
+# ------------------------------------------------------------------ selection
+
+def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
+    """Pick the best baked family image for a set of queued models.
+
+    Returns {"image": <ref or None>, "manifest": <family manifest or None>,
+    "baked": [filenames baked], "to_download": [filenames not baked]}.
+    Returns image=None when GHCR is disabled, no manifest exists, or no family
+    covers any queued tier-2 model (the pod then uses the default base image
+    and downloads everything at boot, exactly as today).
+    """
+    if not GHCR_ENABLED or not GHCR_USER:
+        return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
+    manifest = load_manifest()
+    families = manifest.get("families", {})
+    if not families:
+        return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
+
+    queued = {m.get("filename") for m in models if m.get("filename")}
+    best_family = None
+    best_baked = 0
+    for fam, fam_manifest in families.items():
+        baked_names = {bm.get("filename") for bm in fam_manifest.get("models", [])}
+        overlap = len(queued & baked_names)
+        if overlap > best_baked:
+            best_baked = overlap
+            best_family = fam
+    if best_family is None or best_baked == 0:
+        return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
+
+    fam_manifest = families[best_family]
+    baked_names = {bm.get("filename") for bm in fam_manifest.get("models", [])}
+    baked = [m.get("filename") for m in models if m.get("filename") in baked_names]
+    to_download = [m.get("filename") for m in models if m.get("filename") not in baked_names]
+    image = f"ghcr.io/{GHCR_USER}/{GHCR_IMAGE_PREFIX}-{best_family}:{GHCR_TAG}"
+    logger.info("[ImageBuilder] Selected baked image %s for %d queued model(s): %d baked, %d to download.",
+                image, len(models), len(baked), len(to_download))
+    return {"image": image, "manifest": fam_manifest, "baked": baked, "to_download": to_download}
+
+
+def is_stale() -> bool:
+    """True if any family image is marked stale (a new tier-2 model appeared)."""
+    manifest = load_manifest()
+    return any(f.get("stale") for f in manifest.get("families", {}).values())
+
+
+def check_stale(lib: dict[str, Any]) -> dict[str, Any]:
+    """Mark family images stale when a new tier-2 model appears that isn't baked.
+
+    Called after recipe import/update. Returns {"stale": [family names]}.
+    Between the new model appearing and the rebuild finishing, pods download
+    the tier-2 model at boot (never blocked) — the stale flag only triggers the
+    end-of-session rebuild.
+    """
+    if not GHCR_ENABLED or not GHCR_USER:
+        return {"stale": []}
+    manifest = load_manifest()
+    families = manifest.get("families", {})
+    if not families:
+        return {"stale": []}
+    grouped = group_library_by_family(lib)
+    stale: list[str] = []
+    changed = False
+    for fam, models in grouped.items():
+        fam_manifest = families.get(fam)
+        if not fam_manifest:
+            continue
+        baked = {bm.get("filename") for bm in fam_manifest.get("models", [])}
+        # A tier-2 model in the library that is NOT baked makes the image stale.
+        for m in models:
+            if _is_tier2(m.get("size_mb")) and m.get("filename") not in baked:
+                if not fam_manifest.get("stale"):
+                    fam_manifest["stale"] = True
+                    changed = True
+                    stale.append(fam)
+                    logger.info("[ImageBuilder] Family '%s' marked STALE: new tier-2 model '%s' not baked yet.",
+                                fam, m.get("filename"))
+    if changed:
+        save_manifest(manifest)
+    return {"stale": stale}
+
+
+# ------------------------------------------------------------------ build + push
+
+def _secret_scan(context_dir: Path) -> list[str]:
+    """Scan the build context's TEXT files for secrets (AGENTS.md §15).
+
+    Returns a list of offending patterns found. The build is ABORTED if any are
+    found — a public image must never carry a token. Binary model files are not
+    scanned (they are weights, not text); the scan targets the Dockerfile,
+    manifest, and any .sh/.py/.txt/.json in the context.
+    """
+    found: list[str] = []
+    text_exts = (".sh", ".py", ".txt", ".json", ".md", ".dockerfile", "")
+    for path in context_dir.rglob("*"):
+        if not path.is_file():
+            continue
+        if path.suffix.lower() not in text_exts and path.name.lower() != "dockerfile":
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for pat in _SECRET_PATTERNS:
+            if re.search(pat, text):
+                found.append(f"{path.name}: matches '{pat}'")
+    if found:
+        logger.error("[ImageBuilder] SECRET SCAN FAILED — refusing to build a public image. Found: %s", found)
+    return found
+
+
+def _sha256(path: Path) -> str:
+    """Compute a file's sha256 (streamed, for large model files)."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
+    """Run a subprocess, logging the command (redacted) and streaming output."""
+    logger.info("[ImageBuilder] Running: %s", " ".join(_redact_cmd(cmd)))
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+
+
+def _redact_cmd(cmd: list[str]) -> list[str]:
+    """Redact any token that might appear in a command (e.g. GHCR_TOKEN)."""
+    out = []
+    for c in cmd:
+        if GHCR_TOKEN and GHCR_TOKEN in c:
+            c = c.replace(GHCR_TOKEN, "***")
+        out.append(c)
+    return out
+
+
+def _download_model(url: str, dest: Path) -> None:
+    """Download one model file into the build context (streamed)."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    headers = {}
+    if is_civitai_url(url) and CIVITAI_API_KEY:
+        headers["Authorization"] = f"Bearer {CIVITAI_API_KEY}"
+    logger.info("[ImageBuilder] Downloading model into build context: %s -> %s", url[:80], dest)
+    with httpx.stream("GET", url, headers=headers, follow_redirects=True, timeout=600.0) as r:
+        r.raise_for_status()
+        with open(dest, "wb") as f:
+            for chunk in r.iter_bytes(1024 * 1024):
+                f.write(chunk)
+
+
+def build_and_push(family: str, models: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build + push ONE per-family image to GHCR (public).
+
+    Steps:
+      1. Download each tier-2 model into a temp build context.
+      2. Generate the Dockerfile (base + ComfyUI + nodes + helper + per-model
+         COPY layers + manifest).
+      3. Secret-scan the context; abort if any secret is found.
+      4. `docker build` then `docker push` (public). Fail loudly on any layer
+         >10 GB or a push that exceeds 10 minutes.
+      5. Record the family in the manifest (with per-file sha256) and clear the
+         stale flag.
+
+    Returns {"ok": bool, "image": str, "error": str?}.
+    """
+    if not GHCR_ENABLED or not GHCR_USER:
+        return {"ok": False, "error": "GHCR is not enabled (set GHCR_ENABLED=1 and GHCR_USER in .env)."}
+    if not GHCR_TOKEN:
+        return {"ok": False, "error": "GHCR_TOKEN is not set in .env — needed to push to GHCR."}
+    if shutil.which("docker") is None:
+        return {"ok": False, "error": "Docker CLI not found on this machine — install Docker Desktop and ensure 'docker' is on PATH."}
+
+    image = f"ghcr.io/{GHCR_USER}/{GHCR_IMAGE_PREFIX}-{family}:{GHCR_TAG}"
+    tier2 = [m for m in models if _is_tier2(m.get("size_mb"))]
+    if not tier2:
+        return {"ok": False, "error": f"Family '{family}' has no tier-2 (1-10 GB) models to bake."}
+
+    with tempfile.TemporaryDirectory(prefix="comfy-image-") as tmp:
+        ctx = Path(tmp)
+        # 1. Download tier-2 models into the context.
+        baked_entries: list[dict[str, Any]] = []
+        for m in tier2:
+            filename = m.get("filename")
+            mtype = m.get("type") or "models"
+            url = m.get("url") or ""
+            if not filename or not url:
+                continue
+            dest = ctx / "models" / mtype / filename
+            try:
+                _download_model(url, dest)
+            except Exception as exc:
+                logger.error("[ImageBuilder] Failed to download %s for baking: %s", filename, exc)
+                return {"ok": False, "error": f"Could not download '{filename}' for baking: {exc}"}
+            baked_entries.append({
+                "filename": filename,
+                "type": mtype,
+                "url": url,
+                "size_mb": round(dest.stat().st_size / (1024 * 1024), 1),
+                "sha256": _sha256(dest),
+            })
+
+        # 2. Generate the Dockerfile.
+        dockerfile = _generate_dockerfile(baked_entries)
+        (ctx / "Dockerfile").write_text(dockerfile, encoding="utf-8")
+        # Write the manifest into the context so it lands at POD_MANIFEST_PATH.
+        (ctx / "image_manifest.json").write_text(
+            json.dumps({"family": family, "models": baked_entries}, indent=2), encoding="utf-8")
+
+        # 3. Secret scan.
+        secrets = _secret_scan(ctx)
+        if secrets:
+            return {"ok": False, "error": "Secret scan failed — refusing to build a public image: " + "; ".join(secrets[:3])}
+
+        # 4. Build + push.
+        try:
+            build = _run(["docker", "build", "-t", image, ctx], timeout=900)
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "docker build exceeded 15 min — aborting."}
+        if build.returncode != 0:
+            logger.error("[ImageBuilder] docker build FAILED:\n%s", build.stderr[-2000:])
+            return {"ok": False, "error": f"docker build failed: {build.stderr[-500:]}"}
+
+        # Login to GHCR with the PAT (public image push).
+        try:
+            login = _run(["docker", "login", "ghcr.io", "-u", GHCR_USER, "--password-stdin"], 60)
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "docker login timed out."}
+        if login.returncode != 0:
+            logger.error("[ImageBuilder] docker login FAILED:\n%s", login.stderr[-1000:])
+            return {"ok": False, "error": f"docker login failed: {login.stderr[-300:]}"}
+
+        try:
+            push = _run(["docker", "push", image], 600)
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "docker push exceeded 10 min (GHCR limit) — the image may be too large."}
+        if push.returncode != 0:
+            logger.error("[ImageBuilder] docker push FAILED:\n%s", push.stderr[-2000:])
+            return {"ok": False, "error": f"docker push failed: {push.stderr[-500:]}"}
+
+    # 5. Record the manifest + clear stale.
+    manifest = load_manifest()
+    manifest.setdefault("families", {})[family] = {
+        "image": image,
+        "built_at": time.time(),
+        "stale": False,
+        "models": baked_entries,
+        "custom_nodes": BAKED_CUSTOM_NODES,
+    }
+    save_manifest(manifest)
+    logger.info("[ImageBuilder] Built + pushed image %s with %d baked model(s).", image, len(baked_entries))
+    return {"ok": True, "image": image, "baked": len(baked_entries)}
+
+
+def _generate_dockerfile(baked_entries: list[dict[str, Any]]) -> str:
+    """Generate the Dockerfile for one family image.
+
+    Base = runpod/pytorch (matches BASE_IMAGE). Installs aria2/git, clones
+    ComfyUI + pip installs, clones + installs the baked custom-node packs,
+    copies pod_status_helper.py to /opt/, adds each tier-2 model as its own
+    COPY layer (each <10 GB), and writes the manifest to POD_MANIFEST_PATH.
+    """
+    lines = [
+        f"FROM {BASE_IMAGE}",
+        "",
+        "# Tiered GHCR boot-acceleration image (generated by backend/image_builder.py)",
+        "# Public image: NEVER bake secrets. Tokens are pod ENV VARS at runtime.",
+        "",
+        "RUN apt-get update -qq && apt-get install -y -qq aria2 git >/dev/null 2>&1 || true",
+        "",
+        "# ---- ComfyUI itself (cloned + pip-installed so the pod skips this floor) ----",
+        "# The marker file tells the bootstrap pip is already done (baked pod skips it).",
+        "RUN git clone --depth 1 https://github.com/comfyanonymous/ComfyUI /ComfyUI \\",
+        "    && pip install -q -r /ComfyUI/requirements.txt \\",
+        "    && touch /ComfyUI/requirements.txt.installed",
+        "",
+        "# ---- Custom-node packs (baked so the pod never clones them) ----",
+    ]
+    for url in BAKED_CUSTOM_NODES:
+        name = url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+        lines += [
+            f"RUN git clone --depth 1 {url} /ComfyUI/custom_nodes/{name} \\",
+            f"    && (if [ -f /ComfyUI/custom_nodes/{name}/requirements.txt ]; then pip install -q -r /ComfyUI/custom_nodes/{name}/requirements.txt; fi || true)",
+        ]
+    lines += [
+        "",
+        "# ---- Pod status helper (baked to a known path) ----",
+        "COPY pod_status_helper.py /opt/pod_status_helper.py",
+        "",
+        "# ---- Tier-2 model layers (one per model, each < 10 GB) ----",
+    ]
+    for m in baked_entries:
+        src = f"models/{m.get('type')}/{m.get('filename')}"
+        dest = f"/ComfyUI/models/{m.get('type')}/{m.get('filename')}"
+        lines.append(f"COPY {src} {dest}")
+    lines += [
+        "",
+        "# ---- Baked manifest (the boot-time verifier reads this) ----",
+        "COPY image_manifest.json /opt/image_manifest.json",
+        "",
+        "WORKDIR /ComfyUI",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def image_status() -> dict[str, Any]:
+    """Summary for the UI: enabled, families, stale flags, last build."""
+    manifest = load_manifest()
+    families = manifest.get("families", {})
+    return {
+        "enabled": bool(GHCR_ENABLED and GHCR_USER),
+        "user": GHCR_USER,
+        "prefix": GHCR_IMAGE_PREFIX,
+        "tag": GHCR_TAG,
+        "families": [
+            {
+                "name": fam,
+                "image": f.get("image"),
+                "built_at": f.get("built_at"),
+                "stale": bool(f.get("stale")),
+                "baked_models": len(f.get("models", [])),
+            }
+            for fam, f in families.items()
+        ],
+    }

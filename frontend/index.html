@@ -142,6 +142,15 @@
                     <button class="btn btn-primary btn-small" id="btn-add-custom-node" style="align-self: end;">Add</button>
                 </div>
             </div>
+
+            <div class="glass card">
+                <div class="card-title-row">
+                    <h2 class="card-title"><span class="title-accent"></span>Baked Image</h2>
+                    <button class="btn btn-ghost btn-small" id="btn-rebuild-image" title="Rebuild the stale per-family GHCR image(s) in the background">↻ Rebuild</button>
+                </div>
+                <p class="hint" id="baked-image-hint">Pre-baked GHCR images skip the ComfyUI install floor at boot. Tier-2 models (1–10 GB) are baked; smaller and ≥10 GB models download at boot.</p>
+                <div id="baked-image-list"></div>
+            </div>
         </section>
 
         <!-- RIGHT COLUMN -->

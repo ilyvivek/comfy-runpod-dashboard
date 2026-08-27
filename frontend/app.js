@@ -1447,6 +1447,7 @@ async function init() {
     $("btn-refresh-gallery").addEventListener("click", refreshGallery);
     $("btn-refresh-custom-nodes").addEventListener("click", refreshCustomNodes);
     $("btn-add-custom-node").addEventListener("click", addCustomNode);
+    $("btn-rebuild-image").addEventListener("click", () => rebuildImage());
     $("custom-node-pack-input").addEventListener("keydown", (e) => {
         if (e.key === "Enter") { e.preventDefault(); addCustomNode(); }
     });
@@ -3065,6 +3066,74 @@ async function init() {
         }
     });
 
+/* ---------------- Baked Image UI (tiered GHCR boot acceleration) ---------------- */
+
+async function refreshBakedImages() {
+    try {
+        const res = await api("/api/image/status");
+        const enabled = !!res.enabled;
+        const families = Array.isArray(res.families) ? res.families : [];
+        const box = $("baked-image-list");
+        box.innerHTML = "";
+        if (!enabled) {
+            box.innerHTML = '<p class="hint">Baked images are off. Set GHCR_ENABLED=1 and GHCR_USER in .env to pre-bake ComfyUI + tier-2 models into public GHCR images and cut the ~2 min boot floor.</p>';
+            $("btn-rebuild-image").disabled = true;
+            log("[Dashboard] Baked image: disabled (no GHCR config).");
+            return;
+        }
+        $("btn-rebuild-image").disabled = false;
+        if (families.length === 0) {
+            box.innerHTML = '<p class="hint">No baked family images yet. Add recipes with 1–10 GB models, then press "Rebuild" to bake them.</p>';
+            log("[Dashboard] Baked image: enabled but no family image(s) built yet.");
+            return;
+        }
+        for (const fam of families) {
+            const row = document.createElement("div");
+            row.className = "recipe-model-row";
+            row.style.gridTemplateColumns = "minmax(140px, 1fr) auto auto";
+            const built = fam.built_at ? new Date(fam.built_at * 1000).toLocaleString() : "never";
+            const staleBadge = fam.stale
+                ? '<span class="badge badge-warn" title="A new 1-10 GB model appeared since this image was built">STALE</span>'
+                : '<span class="badge badge-ok" title="This image matches the library">OK</span>';
+            row.innerHTML = `
+                <span class="model-name" title="${escapeHtml(fam.image || "")}">${escapeHtml(fam.name)}</span>
+                <span class="hint" style="font-size: 0.8em;">${fam.baked_models} baked · ${escapeHtml(built)}</span>
+                ${staleBadge}
+            `;
+            box.appendChild(row);
+        }
+        log(`[Dashboard] Baked images: ${families.length} family image(s) loaded.`);
+    } catch (err) {
+        log(`[Dashboard] Could not load baked images: ${err?.message || err}`, "err");
+        const box = $("baked-image-list");
+        if (box) box.innerHTML = '<p class="hint">Could not load baked-image status.</p>';
+    }
+}
+
+async function rebuildImage() {
+    const btn = $("btn-rebuild-image");
+    btn.disabled = true;
+    btn.textContent = "Rebuilding…";
+    try {
+        const res = await api("/api/image/rebuild", { method: "POST" });
+        if (res && res.started) {
+            toast("Image rebuild started in the background.", "success");
+            log(`[Dashboard] Image rebuild started: ${res.message || ""}`);
+        } else {
+            toast(res?.message || "No stale images to rebuild.", "success");
+            log(`[Dashboard] Image rebuild: ${res?.message || "nothing stale"}`);
+        }
+        // Refresh after a short delay so the user sees the new state.
+        setTimeout(refreshBakedImages, 3000);
+    } catch (err) {
+        toast(`Image rebuild failed: ${err?.message || err}`, "error");
+        log(`[Dashboard] Image rebuild failed: ${err?.message || err}`, "err");
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "↻ Rebuild";
+    }
+}
+
 /* ---------------- Custom Nodes Registry UI ---------------- */
 
 async function refreshCustomNodes() {
@@ -3151,6 +3220,7 @@ async function addCustomNode() {
     wireRecipeImport();
     await refreshRecipes();
     await refreshCustomNodes();
+    await refreshBakedImages();
     log("Dashboard ready.", "ok");
 }
 

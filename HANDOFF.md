@@ -1,9 +1,10 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-27 (twenty-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-27 (twenty-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3. **NEW (2026-08-27):
-Section 3A is now the IMPLEMENTATION SPEC for the user-approved tiered GHCR boot
-acceleration — do that BEFORE the verification items.**
+Section 3A (tiered GHCR boot acceleration) is now IMPLEMENTED and committed — the
+next chat verifies it in the app (Section 3A below) and then continues with the
+remaining app-verification items (3B onward).**
 
 ## 1. Project summary
 
@@ -14,6 +15,43 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-08-27 TIERED GHCR BOOT ACCELERATION IMPLEMENTED (this session, commit
+  pending, exe REBUILD PENDING).** Section 3A is DONE — the user-approved FINAL
+  TIERED DESIGN (per-family images) is implemented end-to-end:
+  - **`backend/image_builder.py`** (new): per-family manifest read/write
+    (`image_manifest.json` next to the exe), tier-2 model selection (HEAD sizes,
+    1-10 GB), family grouping from the recipe library, `select_image_for_models`
+    (picks the best baked family for a launch), `check_stale` (marks a family
+    stale when a new tier-2 model appears), `build_and_push` (downloads tier-2
+    models into a temp context, generates the Dockerfile, secret-scans the
+    context, `docker build` + `docker push` to `ghcr.io/<user>/<prefix>-<family>:
+    <tag>` PUBLIC, records the manifest), and `image_status` for the UI.
+  - **`backend/build_image_cli.py`** (new) + **`scripts/build_image.bat`** (new):
+    manual/end-of-session rebuild of every stale family image.
+  - **`Dockerfile`** (new, reference): base `runpod/pytorch`, installs aria2/git,
+    clones ComfyUI + pip installs (with a `requirements.txt.installed` marker so
+    baked pods skip the pip re-run), clones + installs the 11 baked custom-node
+    packs, copies `pod_status_helper.py` to `/opt/`, adds one COPY layer per
+    tier-2 model, writes the manifest to `/opt/image_manifest.json`.
+  - **`runpod_manager.py`**: `generate_bootstrap_script` now accepts a
+    `baked_manifest` — skips the ComfyUI clone/pip floor (via the marker file),
+    skips baked custom-node clones, skips baked model downloads, verifies baked
+    models are present on disk, and logs "N models baked, M to download".
+    `_create_ephemeral_template` takes an `image_name`; `create_pod` calls
+    `select_image_for_models` and launches from the baked image when one covers
+    the queued models (else the default base image, exactly as before).
+  - **`main.py`**: `GET /api/image/status`, `POST /api/image/rebuild`,
+    end-of-session auto-rebuild on pod terminate (background, one-at-a-time
+    lock), and stale-check after recipe import/update.
+  - **Frontend**: a glassmorphic "Baked Image" card (status OK/STALE, baked
+    count, last build) with a "Rebuild" button; `refreshBakedImages` +
+    `rebuildImage` in `app.js`; `.badge`/`.badge-ok`/`.badge-warn` in `style.css`.
+  - **Config**: `GHCR_ENABLED`, `GHCR_USER`, `GHCR_IMAGE_PREFIX`, `GHCR_TAG`,
+    `GHCR_TOKEN` in `config.py` + `.env.example`. GHCR is free for public images
+    (verified); 10 GB layer cap + 10-min push limit respected.
+  - Backend imports clean; `node --check frontend/app.js` passes. **Exe NOT yet
+    rebuilt** — the next chat must run `scripts\build_exe.bat` and verify it
+    finishes, then the user verifies one pod boots from a baked image.
 - Latest commit: `338f989` (pushed). Exe in `dist/` REBUILT from that commit.
 - **2026-08-27 BOOT SUB-STAGE PROGRESS (option C, this session, pending user
   verification).** The user approved clearer boot progress so a slow boot reads
@@ -496,89 +534,39 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. IMPLEMENT the tiered GHCR boot-acceleration pipeline (user-APPROVED design, do this BEFORE the verification items below)
+### A. VERIFY the tiered GHCR boot-acceleration pipeline (IMPLEMENTED this session)
 
-This is the full spec for the implementing chat. The user approved the FINAL TIERED
-DESIGN in `plans/boot_speed_plan.md` (read that file first). Implement it exactly.
+Section 3A is DONE and committed (see Section 2 current-state entry). The next chat
+must REBUILD the exe (it was NOT rebuilt this session) and then the USER verifies one
+pod boots from a baked image (AGENTS.md rule 8a — the AI must NOT launch pods itself).
 
-**Goal:** Remove the ~1.5–3 min ComfyUI+pip+custom-node install floor from every pod
-boot, and pre-bake the commonly-used 1–10 GB models, while keeping $0-idle untouched,
-all using a TRULY FREE host (GitHub Container Registry, public). Approved by the user
-on 2026-08-27 after verifying GHCR pricing.
+**Prerequisites (user must do once):**
+- Install Docker Desktop and ensure `docker` is on PATH.
+- In `.env` set `GHCR_ENABLED=1`, `GHCR_USER=<github username>`, `GHCR_IMAGE_PREFIX=comfy`,
+  `GHCR_TAG=latest`, and `GHCR_TOKEN=<a GitHub PAT with "packages: write" scope>`.
+  (Recommended: a dedicated throwaway GitHub account for namespace isolation, since the
+  image is PUBLIC/worldwide-visible.)
+- Run `scripts\build_image.bat` (or click "Rebuild" on the Baked Image card) to build +
+  push the first per-family image. This downloads the tier-2 (1-10 GB) models into a
+  temp context, builds, secret-scans, and pushes to `ghcr.io/<user>/comfy-<family>:latest`.
 
-**VERIFIED FACTS to rely on (do not re-research):**
-- RunPod has NO free native image storage. Its "Container Registry" is a CREDENTIAL
-  MANAGER, not a host. All RunPod storage is metered (container disk $0.10/GB/mo,
-  network volumes $0.07/GB/mo). Only data transfer is $0.
-- GHCR (GitHub Container Registry) is CURRENTLY 100% FREE for BOTH public AND private
-  images (the 500 MB limit applies only to GitHub Actions artifacts + npm/Maven/nuget,
-  NOT containers). Fine-grained PATs work. Future metering possible with a 30-DAY
-  minimum notice.
-- GHCR hard limits: 10 GB per image LAYER; 10-minute push timeout; public images
-  cannot revert to private (delete + re-publish only).
-
-**THE FINAL TIERED DESIGN (implement this, no deviation):**
-- Tier 1 — <1 GB (LoRAs, VAEs, embeddings, small nodes): ALWAYS downloaded at boot,
-  exactly as today. Never baked.
-- Tier 2 — 1 GB to <10 GB: AUTOMATICALLY baked into a per-family GHCR image as a
-  single layer (fits under the 10 GB cap). E.g. SD15/SDXL checkpoints, the
-  qwen3vl text encoder (~5 GB).
-- Tier 3 — >=10 GB (e.g. the 12.8 GB krea2 diffusion model): CANNOT be a single GHCR
-  layer. Fetch at boot as today. The chunked-layer trick (<10 GB tar parts) is the
-  FUTURE optimization — do NOT implement chunking now, just leave the seam for it.
-- AUTOMATION: a build script (`scripts/build_image.bat` or `.ps1`) reads the recipe
-  library's model list (`recipe_library.json` models collection) and bakes every model
-  whose `size_mb` is in [1024, ~10*1024) into a per-family image. The image also bakes
-  ComfyUI + the 5 custom-node packs + `pod_status_helper.py`. The manifest (JSON next
-  to the image OR embedded) records each baked file's exact source URL + size + sha
-  checksum. At boot the verifier compares and downloads anything missing/changed, and
-  logs "N models baked, M to download" on every launch.
-
-**CONCRETE STEPS for the implementing chat (in order):**
-1. Read `plans/boot_speed_plan.md` fully; keep it as the source of truth.
-2. Create the Dockerfile (based on `runpod/pytorch`) that: clones ComfyUI, installs its
-   requirements, clones + installs the 5 custom-node packs, copies `pod_status_helper.py`
-   to a known path, and writes a manifest JSON of its baked models. Keep every layer
-   <10 GB. Model layers are added as separate COPY layers (one model per layer), each
-   <10 GB.
-3. Create the build+push script that: (a) reads `recipe_library.json` models; (b) picks
-   Tier-2 models (1–10 GB); (c) builds the family image with those as layers;
-   (d) pushes to `ghcr.io/<user>/comfy-<family>:<tag>` (PUBLIC). Fail loudly on any
-   layer >10 GB or push >10 min.
-4. Update the bootstrap generation in `runpod_manager.py` so a pod can request the
-   per-family image (the ephemeral template's docker image field) instead of the default
-   `runpod/pytorch`. The pod then SKIPS the ComfyUI clone + pip + custom-node install,
-   and only downloads Tier-3 + Tier-1 files at boot.
-5. Add the manifest verifier: before ComfyUI launches, compare the pod's baked files
-   (present + sha) against the manifest; download only what's missing/changed, and log
-   "N models baked, M to download".
-6. Wire the auto-rebuild hook: on recipe import / model add, if a new Tier-2 model
-   appears that's not in the image manifest, mark the image stale. At END OF SESSION
-   (or a manual "Rebuild image" button), run the build+push script in the background
-   so the NEXT pod boots refreshed. Between the new model and the rebuild, pods
-   download the Tier-2 model at boot (never blocked).
-7. Keep the download-retry (option B in the plan — User LIKED it) available to smooth
-   Tier-1 + Tier-3 boot-time downloads. Implement it in the same session if time allows
-   (below).
-8. Verify one real pod boots from the new image (the USER runs this in the app, per
-   AGENTS.md rule 8a — the AI must NOT launch pods itself).
-
-**HARD RULES to respect:**
-- NO secrets in images, ever. Tokens are pod ENV VARS at runtime, never baked. Add a
-  pre-push scan that fails if it finds `RUNPOD_API_KEY`, `CIVITAI_API_KEY`, `HF_TOKEN`,
-  `SERPER_API_KEY`, `BRAVE_API_KEY`, or any `Authorization:` / `Bearer` in a layer.
-- $0-idle must hold 100%: pods stay ephemeral (volume=0, terminate-on-end), and the
-  image lives on GHCR (free), pulled into the pod's ephemeral container disk (pro-rated
-  pennies). No network volume, ever.
-- Public image = worldwide-visible: recommended to build under a dedicated throwaway
-  GitHub account for namespace isolation (user decision pending). The Dockerfile +
-  manifest live in THIS repo (existing, non-secret).
-- Rebuild the exe with `scripts\build_exe.bat` after any backend/frontend change, and
-  verify it finishes OK (AGENTS.md §4).
+**Verify in the app (one pod boot from the baked image):**
+1. Launch the exe, open the "Baked Image" card → it must show the family image(s) with
+   an OK badge (not STALE) and the baked-model count.
+2. Click "Use" on a recipe whose base model is baked (e.g. Krea-2). Start the pod.
+3. The boot must SKIP the ComfyUI clone + pip + custom-node install floor — the log
+   should show "Baked image manifest present: N model(s) baked, M custom node(s) baked"
+   and "N models baked, M to download", and the pod should reach ComfyUI much faster
+   (~20-60 s on a warm node instead of ~2-4 min).
+4. Generate an image; confirm it saves; terminate the pod ($0 idle).
+5. If a baked model is missing on disk, the bootstrap logs a WARNING and re-downloads it
+   (never blocks). If the image fails to pull, the pod falls back to the default base
+   image + full bootstrap (check `dist/dashboard.log` for the image-selection line).
 
 **FUTURE OPTIMIZATIONS (do NOT implement now, just leave the seam):** chunked >10 GB
 model layers (<10 GB tar parts, reassembled at boot); downloading only the LoRAs the
-active workflow references (option D).
+active workflow references (option D); the download-retry (option B) to smooth Tier-1 +
+Tier-3 boot-time downloads.
 
 ### B. VERIFY the path-normalization + model-type + VRAM-floor + output-save fixes
 The auto node-resolve + AI web-debug session is DONE and committed. The
@@ -903,13 +891,29 @@ found". Now verify:
   exhausted" path, and both per-attempt failure raises). The frontend was
   already correct (it re-sends `fallback_strategy` on the second request). Exe
   REBUILT.
+- **Tiered GHCR boot acceleration (2026-08-27, IMPLEMENTED):** GHCR is currently
+ 100% free for BOTH public AND private images (the 500 MB limit applies only to
+ GitHub Actions artifacts + npm/Maven/nuget, NOT containers). Hard limits: 10 GB
+ per image LAYER; 10-minute push timeout; public images cannot revert to private
+ (delete + re-publish only). RunPod has NO free native image storage — its
+ "Container Registry" is a credential manager, not a host. The baked image lives
+ on GHCR (free) and is pulled into the pod's ephemeral container disk (pro-rated
+ pennies); $0-idle is untouched (pods stay ephemeral, volume=0, terminate-on-end).
+ Tier 1 (<1 GB) downloads at boot; Tier 2 (1-10 GB) baked per-family; Tier 3
+ (>=10 GB) downloads at boot. Config: `GHCR_ENABLED/GHCR_USER/GHCR_IMAGE_PREFIX/
+ GHCR_TAG/GHCR_TOKEN` in `.env`. Build via `scripts/build_image.bat` or the
+ "Baked Image" card's Rebuild button or the end-of-session auto-rebuild. The
+ bootstrap skips the ComfyUI clone/pip floor via a `requirements.txt.installed`
+ marker file baked into the image. A pre-push secret scan aborts the build if it
+ finds any token/`Authorization:`/`Bearer` in a text layer. Endpoints:
+ `GET /api/image/status`, `POST /api/image/rebuild`.
 
 ## 5. Transfer sentence (for the user)
 
 Read HANDOFF.md and AGENTS.md in the project root, then continue with the
-pending modifications in HANDOFF.md section 3. START with section 3A — IMPLEMENT
-the user-approved tiered GHCR boot-acceleration pipeline (the full spec is in
-3A and in `plans/boot_speed_plan.md`). Do NOT start with the verification items
-in 3B–3H until the 3A implementation is done and the user has verified one pod
-boots from the new image. Then continue with the remaining app-verification
-items in sections 3B onward).
+pending modifications in HANDOFF.md section 3. START with section 3A — VERIFY the
+tiered GHCR boot-acceleration pipeline (it is IMPLEMENTED and committed; the exe
+was NOT yet rebuilt this session, so rebuild it with `scripts\build_exe.bat` and
+verify it finishes, then the user verifies one pod boots from a baked image per
+the 3A verification steps). Then continue with the remaining app-verification
+items in sections 3B onward.

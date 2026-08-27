@@ -1,11 +1,18 @@
 # Boot-Speed Optimization Plan (2026-08-27)
 
-Status: PARTIALLY IMPLEMENTED. Option C (clearer boot sub-stage progress) is DONE
-(committed `815509d`, exe REBUILT). Options A (tiered GHCR image) and B (download retry)
-are DESIGNED and USER-APPROVED (the FINAL TIERED DESIGN below) — NOT yet implemented.
-The implementing chat must follow the "FINAL TIERED DESIGN" section exactly. Written
-after analyzing the full day of boot records in `dist/dashboard.log` plus the two
-successful 24 GB runs (10:52, 10:56).
+Status: TIERED GHCR PIPELINE IMPLEMENTED 2026-08-27 (user-approved FINAL TIERED
+DESIGN, per-family images). Option C (clearer boot sub-stage progress) is DONE
+(committed `815509d`, exe REBUILT). Option A (tiered GHCR image) is now
+IMPLEMENTED: `backend/image_builder.py` (manifest/selection/build+push/secret
+scan), the generated Dockerfile, `scripts/build_image.bat` +
+`backend/build_image_cli.py`, baked-image support in the bootstrap +
+`_create_ephemeral_template`, stale-check after recipe import/update,
+end-of-session auto-rebuild, and the frontend "Baked Image" card
+(`GET/POST /api/image/{status,rebuild}`). GHCR facts verified (public FREE, 10 GB
+layer cap, 10-min push). Option B (download retry) remains a PROPOSED follow-up.
+The implementing chat must follow the "FINAL TIERED DESIGN" section exactly.
+Written after analyzing the full day of boot records in `dist/dashboard.log` plus
+the two successful 24 GB runs (10:52, 10:56).
 
 ## 1. What the logs proved (verified)
 

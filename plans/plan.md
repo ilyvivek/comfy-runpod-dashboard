@@ -5,6 +5,15 @@
 - **App shell:** pywebview — launches as a native Windows window titled "Comfy RunPod Dashboard".
 - **Packaging:** PyInstaller standalone `.exe` built from day one (`build_exe.bat` → `dist/ComfyRunPodDashboard.exe`).
 - **Shortcuts:** Script creates `.lnk` shortcuts with custom icon on Desktop and Start Menu (taskbar-pinnable).
+- **Tiered GHCR boot acceleration (2026-08-27, user-approved):** pre-bake ComfyUI
+  + custom-node packs + tier-2 (1-10 GB) models into PUBLIC GHCR images so pods
+  skip the ~1.5-3 min install floor. Tier 1 (<1 GB) downloads at boot; Tier 2
+  (1-10 GB) baked per-family; Tier 3 (>=10 GB) downloads at boot. GHCR is free
+  for public images (verified); 10 GB layer cap + 10-min push limit. $0-idle
+  untouched (pods stay ephemeral, image is free infrastructure). Config via
+  `GHCR_ENABLED/GHCR_USER/GHCR_IMAGE_PREFIX/GHCR_TAG/GHCR_TOKEN` in `.env`; build
+  via `scripts/build_image.bat` or the "Baked Image" card; stale family images
+  auto-rebuild at end of session.
 
 ## Core Constraint
 $0.00 idle cost — 100% ephemeral pods, no network volumes, terminate on session end, models downloaded at pod startup via `aria2c`.

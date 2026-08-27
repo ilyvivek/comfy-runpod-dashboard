@@ -297,7 +297,76 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
 async def pod_terminate() -> dict[str, Any]:
     logger.info("[Server] Terminate requested from the dashboard (or app exit failsafe).")
     state = await runpod_manager.terminate_pod(reason="dashboard request")
+    # END-OF-SESSION REBUILD (2026-08-27, tiered GHCR design): when a family
+    # image is stale (a new tier-2 model appeared since the last build), rebuild
+    # it in the background so the NEXT pod boots refreshed. Between the new
+    # model and the rebuild finishing, pods download the tier-2 model at boot
+    # (never blocked). This is the "auto-rebuild at end of session" hook.
+    _maybe_rebuild_stale_images()
     return state.to_dict()
+
+
+# In-flight guard so only ONE image rebuild runs at a time (a rebuild downloads
+# GBs of models + pushes to GHCR — never run two concurrently).
+_image_rebuild_lock = asyncio.Lock()
+
+
+def _maybe_rebuild_stale_images() -> None:
+    """Kick off a background rebuild of any stale family image (non-blocking)."""
+    try:
+        from backend.image_builder import is_stale
+        if not is_stale():
+            return
+    except Exception as exc:
+        logger.warning("[Server] Image stale-check failed: %s", exc)
+        return
+    asyncio.create_task(_rebuild_stale_images_task())
+
+
+async def _rebuild_stale_images_task() -> None:
+    """Rebuild every stale family image in the background (one at a time)."""
+    if _image_rebuild_lock.locked():
+        logger.info("[Server] Image rebuild already in progress — skipping this trigger.")
+        return
+    async with _image_rebuild_lock:
+        try:
+            from backend.image_builder import group_library_by_family, load_manifest, build_and_push
+            from backend.recipe_library import load_library
+            lib = load_library()
+            grouped = group_library_by_family(lib)
+            manifest = load_manifest()
+            families = manifest.get("families", {})
+            stale = [fam for fam in grouped if families.get(fam, {}).get("stale")]
+            if not stale:
+                logger.info("[Server] No stale family image(s) to rebuild.")
+                return
+            logger.info("[Server] Rebuilding %d stale family image(s): %s", len(stale), stale)
+            for fam in stale:
+                result = await asyncio.to_thread(build_and_push, fam, grouped[fam])
+                if result.get("ok"):
+                    logger.info("[Server] Rebuilt family image '%s' -> %s (%d baked model(s)).",
+                                fam, result.get("image"), result.get("baked"))
+                else:
+                    logger.error("[Server] Rebuild FAILED for family '%s': %s", fam, result.get("error"))
+        except Exception as exc:
+            logger.error("[Server] Background image rebuild crashed: %s", exc)
+
+
+@app.get("/api/image/status")
+async def image_status() -> dict[str, Any]:
+    """Summary of the tiered GHCR baked-image state for the UI card."""
+    from backend.image_builder import image_status
+    return image_status()
+
+
+@app.post("/api/image/rebuild")
+async def image_rebuild() -> dict[str, Any]:
+    """Manually trigger a background rebuild of all stale family images."""
+    from backend.image_builder import is_stale
+    if not is_stale():
+        return {"ok": True, "started": False, "message": "No stale family image(s) to rebuild."}
+    _maybe_rebuild_stale_images()
+    return {"ok": True, "started": True, "message": "Rebuild started in the background."}
 
 
 @app.get("/api/pod/logs")
@@ -1416,6 +1485,16 @@ async def recipes_confirm(req: RecipeConfirmRequest) -> dict[str, Any]:
     result = confirm_import(req.draft)
     if not result.get("ok"):
         raise HTTPException(status_code=422, detail=result.get("error") or "Could not save the recipe.")
+    # TIERED GHCR (2026-08-27): a new recipe may introduce a tier-2 model not
+    # yet baked — mark the family image stale so it is rebuilt at end of session.
+    try:
+        from backend.image_builder import check_stale
+        from backend.recipe_library import load_library
+        stale = check_stale(load_library())
+        if stale.get("stale"):
+            result["image_stale"] = stale["stale"]
+    except Exception as exc:
+        logger.warning("[Server] Image stale-check after recipe import failed: %s", exc)
     return result
 
 
@@ -1524,7 +1603,7 @@ async def recipes_update(recipe_id: str, req: RecipeUpdateRequest) -> dict[str, 
 
     This is the user's ONLY write path to a saved recipe (the AI has no write
     access to the library — user mandate). Models are merged into the shared
-    models collection so a link fix repairs every recipe that uses that model.
+    models collection so a recipe change repairs every recipe that uses that model.
     """
     from backend.recipe_library import update_recipe
 
@@ -1538,6 +1617,16 @@ async def recipes_update(recipe_id: str, req: RecipeUpdateRequest) -> dict[str, 
     )
     if not result.get("ok"):
         raise HTTPException(status_code=404, detail=result.get("error") or "Recipe not found.")
+    # TIERED GHCR (2026-08-27): a recipe edit may add a tier-2 model not yet
+    # baked — mark the family image stale so it is rebuilt at end of session.
+    try:
+        from backend.image_builder import check_stale
+        from backend.recipe_library import load_library
+        stale = check_stale(load_library())
+        if stale.get("stale"):
+            result["image_stale"] = stale["stale"]
+    except Exception as exc:
+        logger.warning("[Server] Image stale-check after recipe update failed: %s", exc)
     return result
 
 

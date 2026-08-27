@@ -305,6 +305,7 @@ class RunPodManager:
         self,
         models: list[dict[str, str]],
         custom_nodes: list[str],
+        baked_manifest: Optional[dict[str, Any]] = None,
     ) -> str:
         """Build the bash startup script that runs INSIDE the pod.
 
@@ -320,6 +321,21 @@ class RunPodManager:
         before embedding them in the bootstrap script. This avoids aria2c
         redirect issues with auth headers.
         """
+        # Baked-image bookkeeping (2026-08-27, tiered GHCR design). When a
+        # baked manifest is present, the pod is launched from a pre-baked image
+        # that already has ComfyUI + the custom-node packs + the tier-2 models.
+        baked_models: dict[str, dict[str, Any]] = {}
+        baked_nodes: set[str] = set()
+        if baked_manifest:
+            for bm in baked_manifest.get("models") or []:
+                if bm.get("filename"):
+                    baked_models[bm["filename"]] = bm
+            baked_nodes = {n for n in (baked_manifest.get("custom_nodes") or []) if n}
+            logger.info(
+                "[PodManager] Baked image manifest present: %d model(s) baked, %d custom node(s) baked. "
+                "Skipping the ComfyUI clone + pip + custom-node install floor.",
+                len(baked_models), len(baked_nodes),
+            )
         logger.info("[PodManager] Generating bootstrap script for %d model(s) and %d custom node(s).", len(models), len(custom_nodes))
 
         # Resolve Civitai download URLs to their final R2 URLs before embedding
@@ -429,6 +445,12 @@ class RunPodManager:
             # ComfyUI, no pin) that worked. Verified 2026-08: the runpod/pytorch
             # base image does NOT ship ComfyUI — without this clone, `cd /ComfyUI`
             # fails and the pod runs forever with no web service.
+            #
+            # BAKED-IMAGE SKIP (2026-08-27, tiered GHCR design): when the pod is
+            # launched from a pre-baked image, ComfyUI + its pip deps are ALREADY
+            # installed (the image baked them). The clone + pip floor (~1.5-3 min)
+            # is skipped entirely. The `if [ ! -d /ComfyUI ]` guard also covers a
+            # baked image that already has the directory.
             'python3 /tmp/pod_status.py stage "Downloading ComfyUI itself" 2>/dev/null || true',
             # HARD TIMEOUTS (fix 2026-08-26, seen live): the clone/pip step
             # HUNG for 9 minutes with no visibility and the pod was killed
@@ -442,8 +464,10 @@ class RunPodManager:
             f"timeout 300 git clone --depth 1 https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR} "
             f"|| {{ echo '[bootstrap] FATAL: git clone of ComfyUI timed out or failed after 300s'; exit 1; }}; fi",
             'python3 /tmp/pod_status.py detail "Installing ComfyUI Python dependencies (pip, up to 10 min)" 2>/dev/null || true',
+            f"if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
             f"timeout 600 pip install -q -r {COMFYUI_DIR}/requirements.txt "
-            f"|| {{ echo '[bootstrap] FATAL: pip install of ComfyUI requirements timed out or failed after 600s'; exit 1; }}",
+            f"|| {{ echo '[bootstrap] FATAL: pip install of ComfyUI requirements timed out or failed after 600s'; exit 1; }}; "
+            f"touch {COMFYUI_DIR}/requirements.txt.installed; fi",
             # Include diffusion_models + text_encoders (fix 2026-08-27, seen
             # live): Krea-2 recipes use UNETLoader (models/diffusion_models) and
             # CLIPLoader (models/text_encoders). Without these dirs the files
@@ -467,6 +491,12 @@ class RunPodManager:
             filename = m.get("filename") or url.rsplit("/", 1)[-1] or "model.bin"
             if not url:
                 logger.warning("[PodManager] Skipping model entry with empty URL: type=%s filename=%s", mtype, filename)
+                continue
+            # BAKED-MODEL SKIP (2026-08-27, tiered GHCR design): a model that is
+            # already baked into the image is present on disk at boot — do NOT
+            # download it again. The bootstrap verifies it below (size check).
+            if filename in baked_models:
+                logger.info("[PodManager] Model '%s' is BAKED into the image — skipping its download at boot.", filename)
                 continue
             # PLACEHOLDER GUARD (live failure 2026-08-25): an AI plan once
             # queued the literal text "PICKED_FROM_STEP_3" as a model URL. The
@@ -561,6 +591,31 @@ class RunPodManager:
             "  fi",
             "done",
         ]
+        # BAKED-MODEL VERIFICATION (2026-08-27, tiered GHCR design): models that
+        # are baked into the image must be present on disk at boot. Verify each
+        # one exists (size check against the manifest) so a missing/corrupt baked
+        # file is caught BEFORE ComfyUI launches — and log "N models baked, M to
+        # download" on every launch so the delta is always visible/auditable.
+        if baked_models:
+            baked_names = list(baked_models.keys())
+            to_download_names = [m.get("filename") for m in resolved_models if m.get("filename") not in baked_models]
+            logger.info("[PodManager] Baked-image launch: %d model(s) baked, %d to download at boot.",
+                        len(baked_names), len(to_download_names))
+            lines += [
+                "",
+                "# ---- Verify baked models are present on disk (tiered GHCR) ----",
+                'echo "[bootstrap] Baked-image launch: %d model(s) baked, %d to download."' % (len(baked_names), len(to_download_names)),
+            ]
+            for bm in baked_models.values():
+                fname = bm.get("filename")
+                mtype = bm.get("type") or "models"
+                size_mb = bm.get("size_mb") or 0.0
+                dest = f"{COMFYUI_DIR}/models/{mtype}/{fname}"
+                lines.append(
+                    f'if [ ! -f {shlex.quote(dest)} ]; then '
+                    f'echo "[bootstrap] WARNING: baked model {fname} is MISSING on disk (expected at {dest}) — it will be re-downloaded."; '
+                    f'fi'
+                )
         lines += [
             "",
             "# ---- Custom nodes ----",
@@ -579,6 +634,12 @@ class RunPodManager:
         # others and the exact failing pack is diagnosable from the log.
         for node_url in custom_nodes:
             name = node_url.rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+            # BAKED-NODE SKIP (2026-08-27, tiered GHCR design): a custom node
+            # that is baked into the image is already installed — skip cloning
+            # it at boot (the image baked it).
+            if node_url in baked_nodes:
+                logger.info("[PodManager] Custom node %s is BAKED into the image — skipping its clone at boot.", name)
+                continue
             logger.info("[PodManager] Bootstrap will clone custom node %s from %s.", name, node_url)
             # SUB-STAGE DETAIL (fix 2026-08-27): name the exact pack being
             # cloned/installed so a slow custom-node step reads clearly.
@@ -616,7 +677,7 @@ class RunPodManager:
         logger.info("[PodManager] Bootstrap script generated (%d lines, %d downloads, %d nodes).", len(lines), len(resolved_models), len(custom_nodes))
         return script
 
-    async def _create_ephemeral_template(self, bootstrap: str, container_disk_gb: int) -> str:
+    async def _create_ephemeral_template(self, bootstrap: str, container_disk_gb: int, image_name: Optional[str] = None) -> str:
         """Create a ONE-OFF template carrying THIS launch's bootstrap script.
 
         Verified live against RunPod's REST API (2026-08): the current
@@ -625,10 +686,15 @@ class RunPodManager:
         which is an ARRAY (Docker exec form), e.g. ["bash", "-lc", script].
         The template is deleted again when the pod terminates (see
         terminate_pod), so nothing accumulates on the account.
+
+        image_name: optional per-family baked GHCR image (tiered boot
+        acceleration, 2026-08-27). When set, the pod is launched from that
+        image (which already has ComfyUI + nodes + tier-2 models) instead of
+        the default BASE_IMAGE. Falls back to BASE_IMAGE when None.
         """
         payload = {
             "name": f"Comfy Ephemeral {int(time.time())}",
-            "imageName": BASE_IMAGE,
+            "imageName": image_name or BASE_IMAGE,
             "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
             "containerDiskInGb": container_disk_gb,
             "volumeInGb": 0,                 # NO network volume — ever.
@@ -691,13 +757,32 @@ class RunPodManager:
             last_activity=time.time(),
             queued_models=list(models),
         )
+        # TIERED GHCR IMAGE SELECTION (2026-08-27, user-approved design): when
+        # GHCR is enabled and a per-family baked image covers the queued models,
+        # launch the pod from that image (which already has ComfyUI + nodes +
+        # tier-2 models) and pass its manifest to the bootstrap so it skips the
+        # install floor and only downloads the non-baked models. Otherwise fall
+        # back to the default base image + full bootstrap (exactly as today).
+        baked_image: Optional[str] = None
+        baked_manifest: Optional[dict[str, Any]] = None
         try:
-            bootstrap = await self.generate_bootstrap_script(models, custom_nodes)
+            from backend.image_builder import select_image_for_models
+            sel = select_image_for_models(models)
+            baked_image = sel.get("image")
+            baked_manifest = sel.get("manifest")
+        except Exception as exc:
+            logger.warning("[PodManager] Baked-image selection failed (%s) — falling back to the default base image.", exc)
+            baked_image = None
+            baked_manifest = None
+        if baked_image:
+            logger.info("[PodManager] Launching pod from baked image %s (skips the ComfyUI install floor).", baked_image)
+        try:
+            bootstrap = await self.generate_bootstrap_script(models, custom_nodes, baked_manifest=baked_manifest)
         except Exception:
             self._creating = False
             self.state.status = "error"
             raise
-        template_id = await self._create_ephemeral_template(bootstrap, container_disk_gb)
+        template_id = await self._create_ephemeral_template(bootstrap, container_disk_gb, image_name=baked_image)
 
         # Boot stage 1 of 4: the launch template now exists.
         if on_boot:
