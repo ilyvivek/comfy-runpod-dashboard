@@ -54,6 +54,7 @@ from backend.config import (
     GHCR_TAG,
     GHCR_TOKEN,
     GHCR_USER,
+    HF_TOKEN,
 )
 from backend.civitai import is_civitai_url
 
@@ -445,17 +446,28 @@ def _redact_cmd(cmd: list[str]) -> list[str]:
 
 
 def _download_model(url: str, dest: Path) -> None:
-    """Download one model file into the build context (streamed)."""
+    """Download one model file into the build context (streamed).
+
+    Attaches the HF token for HuggingFace URLs (gated models need it) and the
+    Civitai token for civitai.* URLs, mirroring the bootstrap's auth logic.
+    """
     dest.parent.mkdir(parents=True, exist_ok=True)
     headers = {}
+    if "huggingface.co" in url and HF_TOKEN:
+        headers["Authorization"] = f"Bearer {HF_TOKEN}"
     if is_civitai_url(url) and CIVITAI_API_KEY:
         headers["Authorization"] = f"Bearer {CIVITAI_API_KEY}"
     logger.info("[ImageBuilder] Downloading model into build context: %s -> %s", url[:80], dest)
-    with httpx.stream("GET", url, headers=headers, follow_redirects=True, timeout=600.0) as r:
-        r.raise_for_status()
-        with open(dest, "wb") as f:
-            for chunk in r.iter_bytes(1024 * 1024):
-                f.write(chunk)
+    try:
+        with httpx.stream("GET", url, headers=headers, follow_redirects=True, timeout=600.0) as r:
+            r.raise_for_status()
+            with open(dest, "wb") as f:
+                for chunk in r.iter_bytes(1024 * 1024):
+                    f.write(chunk)
+    except Exception as exc:
+        # Re-raise with a clear message so the failure is diagnosable from the
+        # build log alone (the old bare exception produced an empty error).
+        raise RuntimeError(f"download of {url[:80]} failed: {exc}") from exc
 
 
 def build_and_push(family: str, models: list[dict[str, Any]]) -> dict[str, Any]:
