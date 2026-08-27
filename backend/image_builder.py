@@ -112,6 +112,52 @@ def _manifest_path() -> Path:
     return Path(__file__).resolve().parent.parent / MANIFEST_FILENAME
 
 
+def _library_path() -> Path:
+    """Locate the recipe library the EXE actually uses.
+
+    The exe stores its live data (recipe_library.json, model_tracking.json,
+    custom_node_registry.json) NEXT TO ITSELF in dist/. When the build script
+    runs from source, load_library() would read the project-root file (often
+    empty) instead of the exe's real data. This resolver prefers the exe's data
+    directory (dist/) when it exists, then falls back to the project root.
+    """
+    exe_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else None
+    candidates = []
+    if exe_dir:
+        candidates.append(exe_dir / "recipe_library.json")
+    # When running from source, the exe's live data lives in dist/ (the built
+    # exe stores its data next to itself). Prefer dist/ over the project root
+    # so the build reads the SAME library the exe uses.
+    candidates.append(Path(__file__).resolve().parent.parent / "dist" / "recipe_library.json")
+    candidates.append(Path(__file__).resolve().parent.parent / "recipe_library.json")
+    for c in candidates:
+        if c.exists():
+            return c
+    return candidates[-1]
+
+
+def load_library_for_build() -> dict[str, Any]:
+    """Read the recipe library from the exe's data dir (or project root).
+
+    This is the library the image builder must read — the one the exe actually
+    uses (dist/recipe_library.json), NOT the source-mode project-root file.
+    """
+    path = _library_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return {"models": {}, "workflows": {}, "recipes": {}}
+        data.setdefault("models", {})
+        data.setdefault("workflows", {})
+        data.setdefault("recipes", {})
+        logger.info("[ImageBuilder] Loaded recipe library from %s (%d model(s), %d recipe(s)).",
+                    path, len(data.get("models", {})), len(data.get("recipes", {})))
+        return data
+    except (json.JSONDecodeError, OSError) as exc:
+        logger.warning("[ImageBuilder] Could not read library at %s (%s) — treating as empty.", path, exc)
+        return {"models": {}, "workflows": {}, "recipes": {}}
+
+
 def _empty_manifest() -> dict[str, Any]:
     return {"families": {}}
 

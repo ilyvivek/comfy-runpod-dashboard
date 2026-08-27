@@ -14,13 +14,13 @@ import sys
 from backend.image_builder import (
     build_and_push,
     group_library_by_family,
+    load_library_for_build,
     load_manifest,
 )
-from backend.recipe_library import load_library
 
 
 def main(argv: list[str]) -> int:
-    lib = load_library()
+    lib = load_library_for_build()
     grouped = group_library_by_family(lib)
     manifest = load_manifest()
     families = manifest.get("families", {})

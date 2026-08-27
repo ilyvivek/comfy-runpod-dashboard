@@ -1,5 +1,7 @@
 # Secrets
 .env
+ComfyRunPod_tokens.txt
+*.tokens.txt
 
 # Python
 venv/
