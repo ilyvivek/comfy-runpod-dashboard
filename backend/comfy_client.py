@@ -129,6 +129,31 @@ class ComfyClient:
             else:
                 logger.warning("[ComfyClient] checkpoint=%s had no matching loader input (expected ckpt_name/unet_name) — workflow left unchanged for it.", checkpoint)
 
+        # PATH-NORMALIZATION (fix 2026-08-27, seen live): recipe graphs exported
+        # from ComfyUI store model names WITH a subfolder prefix, e.g.
+        # unet_name: "Krea2\\krea2_raw_int8_convrot.safetensors". But the app
+        # downloads every model to the ROOT of its type folder
+        # (models/diffusion_models/krea2_raw_int8_convrot.safetensors), so the
+        # prefixed name never matches and ComfyUI rejects the graph with
+        # "unet_name: 'Krea2\\...' not in ['krea2_raw_int8_convrot.safetensors']".
+        # Strip any leading subfolder path from every model-name input so it
+        # matches what is actually on the pod. This runs even when no checkpoint
+        # param was set (the queued model may be a diffusion_models/text_encoders,
+        # not a "checkpoint", so params["checkpoint"] is empty).
+        norm_hits = 0
+        for node in wf.values():
+            inputs = node.get("inputs", {})
+            for field_name in ("ckpt_name", "unet_name", "clip_name", "vae_name", "lora_name"):
+                val = inputs.get(field_name)
+                if isinstance(val, str) and ("\\" in val or "/" in val):
+                    # Take only the basename after the last path separator.
+                    base = val.replace("\\", "/").rsplit("/", 1)[-1].strip()
+                    if base and base != val:
+                        inputs[field_name] = base
+                        norm_hits += 1
+        if norm_hits:
+            logger.info("[ComfyClient] Normalized %d model-name input(s) by stripping subfolder prefixes (e.g. 'Krea2\\model.safetensors' -> 'model.safetensors') so they match the pod's root-of-type-folder layout.", norm_hits)
+
         # LoRA trigger words appended to the positive prompt, if provided.
         trigger = params.get("lora_trigger")
         if trigger and positive_node_id and positive_node_id in wf:

@@ -242,6 +242,19 @@ Available action types:
                                                     based on user feedback. Each edit targets
                                                     a node's input field. Use this to optimize
                                                     the workflow over time.
+                                                    CRITICAL (fix 2026-08-27, seen live): when a
+                                                    RECIPE is the active generation source, edit
+                                                    the workflow_id shown in the snapshot's
+                                                    "ACTIVE generation source: RECIPE <id>"
+                                                    line — NOT a random workflow. Editing the
+                                                    wrong workflow does nothing because
+                                                    generation uses the recipe's OWN stored
+                                                    graph. If the snapshot does not show a
+                                                    recipe as active, prefer use_recipe to select
+                                                    the recipe first, then edit its workflow.
+                                                    (Note: subfolder-prefixed model names in the
+                                                    graph are now auto-stripped at generate time,
+                                                    so you usually do NOT need to edit them.)
 - {"type": "save_workflow", "name": "short name", "graph": {...}, "context": "plain-English description of the prompt/use-case this workflow was built for", "custom_nodes": ["pack1"]}
                                                     — save an AI-composed workflow into the
                                                     library so it can be reused and studied
@@ -967,6 +980,12 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         for m in models:
             lines.append(f"      {m.get('type')}: {m.get('url')}")
         lines.append(f"    Selected workflow: {ui_state.get('workflow') or '(none)'}")
+        # ACTIVE GENERATION SOURCE (fix 2026-08-27, seen live): the AI once
+        # edited the WRONG workflow because it didn't know which recipe was
+        # selected. Tell it explicitly so edit_workflow / use_recipe target the
+        # recipe that is actually driving generation.
+        sel_recipe = ui_state.get("selected_recipe") or ""
+        lines.append(f"    ACTIVE generation source: {'RECIPE ' + sel_recipe if sel_recipe else 'workflow template (no recipe selected)'}")
         lines.append(f"    Prompt box: {ui_state.get('prompt') or '(empty)'}")
         lines.append(f"    Negative prompt box: {ui_state.get('negative_prompt') or '(empty)'}")
         lines.append(f"    Seed: {ui_state.get('seed')} | Steps: {ui_state.get('steps')} | CFG: {ui_state.get('cfg')} | LoRA trigger: {ui_state.get('lora_trigger') or '(none)'}")

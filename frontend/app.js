@@ -2763,6 +2763,11 @@ async function init() {
                 models: collectModels(),
                 custom_nodes: $("nodes-input").value.split("\n").map((s) => s.trim()).filter(Boolean),
                 workflow: $("workflow-select").value,
+                // The ACTIVE generation source (fix 2026-08-27, seen live): the
+                // AI once edited the WRONG workflow because it didn't know which
+                // recipe/workflow was selected. Expose it so edit_workflow /
+                // use_recipe target the right one.
+                selected_recipe: state.selectedRecipe || "",
                 prompt: $("prompt-input").value,
                 negative_prompt: $("negative-input").value,
                 seed: $("seed-input").value,
