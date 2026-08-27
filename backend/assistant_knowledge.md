@@ -229,16 +229,30 @@ GPU that meets the model's VRAM need. Always verify against the LIVE RunPod
 catalog prices (shown in the snapshot) before finalizing — never assume a
 price or availability.
 
-**VRAM floor = SUM of ALL queued model sizes (user mandate 2026-08-27):** the
-app's deploy ladder computes the minimum GPU VRAM as the TOTAL of every queued
-model's file size (diffusion/checkpoint + text encoder + VAE + LoRAs + all
-others), plus ~2 GB headroom — NOT just the largest single model. So if a
-recipe queues a 19 GB model AND a 10 GB model, the ladder demands a GPU with
-≥ 31 GB and will never pick a 24 GB card. When you recommend a GPU, sum the
-queued models' sizes the same way and name the cheapest card whose VRAM is
-≥ that total + 2 GB. The log line "VRAM floor: N option(s) dropped (need >= X
-GB ...; Y GB total across ALL queued models)" shows the exact number the app
-used.
+**VRAM floor = CONCURRENT-LOAD only (user decision 2026-08-27, REVISED from the
+earlier SUM-ALL rule):** the app's deploy ladder computes the minimum GPU VRAM
+from ONLY the models that load into VRAM at the SAME TIME during a generation —
+the diffusion model/checkpoint + text encoder + VAE — plus ~2 GB headroom.
+LoRAs, upscale models, controlnet and embeddings are small and swap in/out one
+at a time, so they are EXCLUDED from the VRAM floor (they still count toward the
+DISK/pantry size, which sums every file). This lets a 24 GB card run the Krea-2
+recipe (~19 GB loads at once) instead of forcing a 48 GB card. When you
+recommend a GPU, sum only the concurrently-loaded model sizes and name the
+cheapest card whose VRAM is ≥ that + 2 GB. The log line "VRAM floor: N
+GPU/cloud option(s) dropped (need >= X GB ...; Y GB loads at once)" shows the
+exact number the app used.
+
+**Sold-out GPU → the app ASKS, never silently downgrades (2026-08-27):** when
+the user's selected GPU is sold out, the app does NOT auto-pick a smaller card.
+It returns a "needs_choice" response and shows a "GPU sold out" modal with two
+options: "Keep my GPU tier" (`same_grade`, only GPUs with ≥ the selected GPU's
+VRAM) and "Cheapest GPU that can still run the models" (`cheapest_fit`, the
+cheapest card meeting the model VRAM floor). The chosen strategy is re-sent as
+`fallback_strategy` on a second pod-start request. If the user has not chosen a
+strategy yet, the ladder is restricted to their own pick and a sold-out pick
+raises `PodSoldOutError` (surfaced as `needs_choice`, HTTP 200). The in-flight
+`_creating` guard is reset on every error path so the follow-up request is not
+refused as a "concurrent create" (fix 2026-08-27).
 
 ### App startup defaults (pre-configured, verified working)
 

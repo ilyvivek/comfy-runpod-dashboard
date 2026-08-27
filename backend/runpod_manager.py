@@ -903,11 +903,13 @@ class RunPodManager:
                                    attempt_idx, total_attempts, cloud_type, gpu["label"], _redact(last_error))
                     continue
                 logger.error("[PodManager] Pod creation FAILED on attempt %d: %s", attempt_idx, _redact(last_error))
+                self._creating = False
                 raise RuntimeError(_redact(last_error))
             except Exception as exc:
                 self.state.status = "error"
                 self.state.error = _redact(str(exc))
                 logger.error("[PodManager] Pod creation FAILED on attempt %d: %s", attempt_idx, _redact(str(exc)))
+                self._creating = False
                 raise
 
         if last_error:
@@ -919,6 +921,12 @@ class RunPodManager:
                 self.state.status = "error"
                 self.state.error = f"Selected GPU '{gpu_label}' is sold out right now."
                 logger.warning("[PodManager] Selected GPU '%s' is sold out — asking the user which fallback strategy to use. Raw last error: %s", gpu_label, _redact(last_error))
+                # Reset the in-flight guard so the follow-up request (with the
+                # user's chosen fallback strategy) is NOT refused as a
+                # "concurrent create" (fix 2026-08-27, seen live: the second
+                # request was blocked with creating=True, so the chosen GPU was
+                # never deployed).
+                self._creating = False
                 raise PodSoldOutError(gpu_label)
             friendly = (
                 f"None of the {total_attempts} GPU/cloud option(s) had capacity "
@@ -928,6 +936,7 @@ class RunPodManager:
             self.state.status = "error"
             self.state.error = friendly
             logger.warning("[PodManager] All %d attempts exhausted by availability. Raw last error: %s", total_attempts, _redact(last_error))
+            self._creating = False
             raise RuntimeError(friendly)
 
         # Reset live boot-progress / stall tracking for this new pod.

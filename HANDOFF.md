@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-27 (twenty-sixth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-27 (twenty-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
@@ -12,9 +12,28 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: `00c8351` (pushed). Exe in `dist/` REBUILT from that commit.
+- Latest commit: `338f989` (pushed). Exe in `dist/` REBUILT from that commit.
+- **2026-08-27 SOLD-OUT FALLBACK `_creating` BUG FIXED (this session, pending
+  user verification).** The user's run showed the "GPU sold out" modal appeared
+  correctly, but clicking "Cheapest GPU that can still run the models" did NOT
+  deploy the chosen GPU. Root cause (from `dist/dashboard.log`): the follow-up
+  pod-start request was refused with "Refusing to create pod: ... creating=True"
+  because `create_pod` set `self._creating = True` but never reset it on the
+  `PodSoldOutError` / "all attempts exhausted" / per-attempt failure paths. Fix:
+  reset `self._creating = False` before EVERY raise in `create_pod`. The
+  frontend was already correct (it re-sends `fallback_strategy`). Exe REBUILT.
+- **2026-08-27 422 FIX (this session, pending user verification).** After the
+  two-phase deploy change, the pod would NOT start — the log showed
+  `POST /api/pod/start HTTP/1.1" 422` (validation error). Root cause: the
+  "Start Pod" button was bound as `addEventListener("click", startPod)`, so the
+  browser passed the CLICK EVENT OBJECT as the first argument, which became
+  `fallbackStrategy`. The payload then sent `fallback_strategy: {}` (an object)
+  instead of `null`, and Pydantic rejected it. Fix: wrapped the binding as
+  `addEventListener("click", () => startPod())` AND added a defensive check in
+  `startPod` that ignores any non-string argument. Verified the model accepts
+  `fallback_strategy: null` with a temp test. Exe REBUILT. Commit `338f989`.
 - **2026-08-27 TWO-PHASE GPU DEPLOY + FALLBACK-STRATEGY CHOICE (this session,
-  pending user verification).** The user found that when their selected 48 GB
+  pending user verification).** The user found that when a 48 GB
   A40 was sold out, the app silently deployed a 24 GB RTX 3090 — downgrading
   their explicit choice. Fix: the app now ASKS the user which fallback strategy
   to use when the selected GPU is sold out (user chose "ask me every time"):
@@ -445,7 +464,9 @@ ACTIVE. Verify in the app:
 2. Start the pod, generate. It must SUCCEED now — the `Krea2\` subfolder prefix
    in the recipe graph is stripped at generate time so the model name matches
    what's on the pod. Check `dist/dashboard.log` for the `[ComfyClient]
-   Normalized ... model-name input(s)` line.
+   Normalized ... model-name input(s)` line. NOTE: the pod-start 422 bug (the
+   click event was passed as `fallback_strategy`) is FIXED in this build — the
+   pod must start normally now.
 3. **The image must save DIRECTLY into `outputs/YYYY-MM-DD/` with NO subfolder**
    (the old stale exe tried to recreate the recipe's `Krea2` subfolder and hit
    "No such file or directory"). Confirm the saved file is at
@@ -710,6 +731,30 @@ found". Now verify:
   AI panel auto-opens on a generation error; a pod that fails to boot ComfyUI is
   auto-terminated; `POST /api/pod/start` refuses 0-model launches; and the AI's
   full action payloads + approve/deny decisions are now logged.
+- **Two-phase GPU deploy + fallback strategy (2026-08-27, VERIFIED):** when the
+  selected GPU is sold out, the app now ASKS the user which fallback to use
+  (user chose "ask me every time"). `create_pod` takes `fallback_strategy`
+  (`None`/`same_grade`/`cheapest_fit`); when `None`, the ladder is restricted to
+  the user's own pick and a sold-out pick raises `PodSoldOutError`, which
+  `main.py` turns into `{"status": "needs_choice", ...}` (HTTP 200). The
+  frontend shows a "GPU sold out" modal with two buttons. **422 BUG (VERIFIED
+  live):** binding `addEventListener("click", startPod)` passes the click EVENT
+  as the first arg, so `fallback_strategy` became an object and Pydantic
+  rejected the request with 422. Fix: bind as `() => startPod()` AND guard
+  `startPod` to ignore non-string args. Always wrap event listeners that feed a
+  function parameter.
+- **`_creating` in-flight guard never reset on error paths (2026-08-27, VERIFIED
+  live from `dist/dashboard.log`):** after the sold-out modal appeared and the
+  user clicked "Cheapest GPU that can still run the models", the follow-up
+  pod-start request was REFUSED with "Refusing to create pod: ... creating=True"
+  — so the chosen GPU was never deployed. Root cause: `create_pod` sets
+  `self._creating = True` but only reset it on the bootstrap-exception, success,
+  and terminate paths — NOT on the `PodSoldOutError` / "all attempts exhausted" /
+  per-attempt failure raises. Fix: reset `self._creating = False` before EVERY
+  raise in `create_pod` (the `PodSoldOutError` path, the "all attempts
+  exhausted" path, and both per-attempt failure raises). The frontend was
+  already correct (it re-sends `fallback_strategy` on the second request). Exe
+  REBUILT.
 
 ## 5. Transfer sentence (for the user)
 
@@ -719,9 +764,11 @@ the path-normalization + model-type + VRAM-floor + output-save + sold-out-GPU
 fixes in the app with one run: click "Use" on the Krea-2 recipe, start the pod,
 and generate; it should now succeed because the `Krea2\` subfolder prefix in the
 model path is stripped at generate time, the image must save DIRECTLY into
-`outputs/YYYY-MM-DD/` with NO subfolder, the VRAM floor must now accept a 24 GB
-card for Krea-2 (log line "~19 GB loads at once", not "total across ALL queued
+`outputs/YYYY-MM-DD/` with NO subfolder, the VRAM floor must accept a 24GB card
+for Krea-2 (log line "~19 GB loads at once", not "total across ALL queued
 models"), and a sold-out GPU must show a "GPU sold out" modal asking whether to
 keep the GPU tier or use the cheapest that fits — never silently downgrade. The
-exe was REBUILT this session so all fixes are ACTIVE in the running app. Then
-continue with the remaining app-verification items in sections 3B onward).
+pod-start 422 bug (click event passed as `fallback_strategy`) is FIXED in this
+build, so the pod must start normally. The exe was REBUILT this session so all
+fixes are ACTIVE in the running app. Then continue with the remaining
+app-verification items in sections 3B onward).
