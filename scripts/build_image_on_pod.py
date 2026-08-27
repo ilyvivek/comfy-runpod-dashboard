@@ -98,8 +98,17 @@ async def _deploy_build_pod(env: dict[str, str], bootstrap: str, disk_gb: int, n
         template_id = r.json().get("id")
         print(f"[pod-build] ephemeral template {template_id} created.")
 
-        # Cheapest available GPU (the build needs NO GPU compute — any instance works).
-        gpu_ids = ["NVIDIA GeForce RTX 3070", "NVIDIA GeForce RTX 3090", "NVIDIA RTX A4000"]
+        # ~$0.50/hr GPU (user request 2026-08-27): the build is CPU/IO-heavy, so
+        # a mid-range card with plenty of RAM is ideal (L4 24GB / RTX 5080 16GB
+        # / RTX 4080 SUPER 16GB — all ~$0.50/hr community). Verified live against
+        # the RunPod GPU catalog:
+        gpu_ids = [
+            "NVIDIA L4",                              # comm $0.44, 24GB — top pick
+            "NVIDIA GeForce RTX 5080",                # comm $0.39 / sec $0.59
+            "NVIDIA GeForce RTX 4080 SUPER",          # comm $0.28 / sec $0.50
+            "NVIDIA GeForce RTX 4090",                # comm $0.34 / sec $0.74 (fallback)
+            "NVIDIA GeForce RTX 3090",                # comm $0.27 (last resort)
+        ]
         pod = None
         last_err = ""
         for gpu in gpu_ids:
@@ -125,17 +134,43 @@ async def _deploy_build_pod(env: dict[str, str], bootstrap: str, disk_gb: int, n
     return pod["id"], template_id
 
 
-async def _wait_for_done(pod_id: str, timeout_s: float = 1500) -> dict:
-    """Poll the pod's /bootstraplog for the DONE marker (no new endpoint needed)."""
+async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 1500) -> dict:
+    """Poll the pod's /bootstraplog for the DONE marker (no new endpoint needed).
+
+    2026-08-27 fix (seen live): the waiter used to poll /bootstraplog forever
+    on HTTP 404 while the pod was still deploying — it LOOKED hung with no end.
+    Now it ALSO checks the RunPod pod status via REST (EXITED/FAILED abort fast),
+    and gives up after a graceful window of continuous 404s with a clear error
+    instead of looping until the timeout.
+    """
+    auth = {"Authorization": f"Bearer {env['RUNPOD_API_KEY']}"}
     base = f"https://{pod_id}-{STATUS_PORT}.proxy.runpod.net"
     deadline = time.time() + timeout_s
     last_heartbeat = 0.0
+    continuous_404_since: float | None = None
+    # A fresh pod can take a couple minutes before the reporter answers — wait
+    # that long on 404s before declaring it stuck.
+    boot_grace = 240.0
     print(f"[pod-build] watching {base}/bootstraplog for '{DONE_MARKER}' (max {int(timeout_s/60)} min)...")
     while time.time() < deadline:
+        # 1) Check the pod's RunPod status — EXITED/FAILED means fail fast.
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as c:
+                rp = await c.get(f"{REST_URL}/pods/{pod_id}", headers=auth)
+            if rp.status_code == 200:
+                desired = (rp.json() or {}).get("desiredStatus", "")
+                if desired in ("EXITED", "FAILED"):
+                    print(f"[pod-build] FATAL: pod reported desiredStatus={desired} — the container exited before completing.")
+                    return {"ok": False, "error": f"pod entered {desired} state"}
+        except Exception:
+            pass  # transient — keep polling
+
+        # 2) Poll the reporter log.
         try:
             async with httpx.AsyncClient(timeout=10.0) as c:
                 r = await c.get(f"{base}/bootstraplog")
             if r.status_code == 200:
+                continuous_404_since = None
                 text = r.text
                 if DONE_MARKER in text:
                     line = next((ln for ln in text.splitlines() if DONE_MARKER in ln), "")
@@ -147,7 +182,14 @@ async def _wait_for_done(pod_id: str, timeout_s: float = 1500) -> dict:
                     tail = text[-300:].strip()
                     print(f"[pod-build] progress: {tail[-250:]}")
             else:
-                print(f"[pod-build] /bootstraplog returned HTTP {r.status_code} (pod may still be booting).")
+                if r.status_code == 404:
+                    if continuous_404_since is None:
+                        continuous_404_since = time.time()
+                    elif time.time() - continuous_404_since > boot_grace:
+                        print(f"[pod-build] FATAL: /bootstraplog stayed HTTP 404 for >{int(boot_grace)}s — the pod likely failed to start its reporter (check the RunPod console for pod {pod_id}).")
+                        return {"ok": False, "error": "reporter 404 too long — pod likely failed to start"}
+                else:
+                    print(f"[pod-build] /bootstraplog returned HTTP {r.status_code} (pod may still be booting).")
         except Exception as exc:
             print(f"[pod-build] reporter poll issue: {exc}")
         time.sleep(5)
@@ -155,7 +197,14 @@ async def _wait_for_done(pod_id: str, timeout_s: float = 1500) -> dict:
 
 
 def _pod_build_common_script(env: dict[str, str], setup_cmds: list[str], build_cmds: list[str]) -> str:
-    """Shared pod bootstrap: reporter + docker install + GHCR login + setup + build + DONE marker."""
+    """Shared pod bootstrap: reporter + BUILD TOOL install + GHCR login + setup + build + DONE marker.
+
+    NO DOCKER DAEMON (2026-08-27: dockerd cannot run inside an unprivileged
+    RunPod community pod — the --test proved it with 'FATAL dockerd'). We use
+    BUILD the OCI image with BUILD instead. Buildah's --isolation=chroot runs
+    RUN steps via plain chroot (no namespaces/iptables/overlay), with the vfs
+    storage driver — so it works where dockerd cannot.
+    """
     helper_src = _pod_status_helper_source()
     lines = [
         "#!/bin/bash",
@@ -170,40 +219,38 @@ def _pod_build_common_script(env: dict[str, str], setup_cmds: list[str], build_c
             helper_src.rstrip("\n"),
             "PODSTATUSPYEOF",
             "setsid nohup python3 /tmp/pod_status.py server >/dev/null 2>&1 &",
-            'python3 /tmp/pod_status.py stage "Installing Docker" 2>/dev/null || true',
+            'python3 /tmp/pod_status.py stage "Installing build tool" 2>/dev/null || true',
         ]
     lines += [
         "",
-        "# ---- install docker + tools ----",
-        "# A failure here must NOT make the bootstrap exit under `set -e` — that",
-        "# made RunPod restart the container in an infinite loop (seen live",
-        "# 2026-08-27: 'starting at' repeated every ~2.5 min while dockerd failed).",
-        "apt-get update -qq && apt-get install -y -qq docker.io aria2 git >/dev/null 2>&1 || echo '[pod-build] WARN: apt install had issues (continuing)'",
-        "rm -f /tmp/dockerd.log",
-        "nohup dockerd --storage-driver=vfs --host=unix:///var/run/docker.sock >/tmp/dockerd.log 2>&1 &",
-        "DOCKER_OK=0",
-        "for i in $(seq 1 90); do docker info >/dev/null 2>&1 && DOCKER_OK=1 && break; sleep 2; done",
-        'if [ "$DOCKER_OK" != "1" ]; then',
-        "  echo '[pod-build] FATAL: dockerd never became ready.'",
-        "  echo '[pod-build] --- dockerd log (last 40 lines) ---'",
-        "  tail -n 40 /tmp/dockerd.log 2>/dev/null || true",
-        "  echo '[pod-build] --- end dockerd log ---'",
-        "  echo '" + DONE_MARKER + " FATAL dockerd'",
+        "# ---- install tools (NO docker daemon — buildah with chroot isolation) ----",
+        "# dockerd is IMPOSSIBLE in an unprivileged RunPod container (verified live",
+        "# 2026-08-27: 'FATAL dockerd'). Buildah + vfs storage + chroot isolation",
+        "# builds OCI images without any daemon or privileged mode.",
+        "apt-get update -qq && apt-get install -y -qq buildah aria2 git skopeo >/dev/null 2>&1 || echo '[pod-build] WARN: apt install had issues (continuing)'",
+        "export BUILDAH_ISOLATION=chroot",
+        "export STORAGE_DRIVER=vfs",
+        # vfs storage needs a directory; buildah creates it. Ensure permissions.
+        "mkdir -p /var/lib/containers/storage && chmod 1777 /var/lib/containers/storage || true",
+        "export BUILDKIT_PROGRESS=plain",
+        'echo "[pod-build] buildah version: $(buildah --version 2>/dev/null || echo not-found)"',
+        "if ! command -v buildah >/dev/null 2>&1; then",
+        "  echo '[pod-build] FATAL: buildah is not available — cannot build the image.'",
+        "  echo '" + DONE_MARKER + " FATAL buildah-missing'",
         "  sleep 120; exit 1",
         "fi",
-        "echo \"[pod-build] dockerd ready (docker $(docker version --format '{{.Server.Version}}' 2>/dev/null || echo unknown))\"",
         "python3 /tmp/pod_status.py stage \"Logging into GHCR\" 2>/dev/null || true",
-        f'echo "$GHCR_TOKEN" | docker login ghcr.io -u {env["GHCR_USER"].lower()} --password-stdin >/dev/null',
-        "if ! docker info >/dev/null 2>&1; then",
-        "  echo '[pod-build] FATAL: docker daemon not healthy after login — cannot proceed.'",
-        "  echo '" + DONE_MARKER + " FATAL docker-daemon-not-healthy'",
-        "  sleep 120; exit 1",
+        # GHCR login via skopeo's auth file (buildah reads $XDG_RUNTIME_DIR/containers/auth.json by default).
+        f'echo "$GHCR_TOKEN" | skopeo login ghcr.io -u {env["GHCR_USER"].lower()} --password-stdin >/dev/null',
+        "if [ ! -f \"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/containers/auth.json\" ]; then",
+        "  echo '[pod-build] note: GHCR auth file location is not the default — buildah will use its own auth search.'",
         "fi",
     ]
     lines += setup_cmds
     lines += [
         "",
         "# ---- build ----",
+        "# buildah bud = build-from-Dockerfile; --isolation=chroot + --storage-driver=vfs",
         'python3 /tmp/pod_status.py stage "Building image" 2>/dev/null || true',
     ]
     lines += build_cmds
@@ -217,6 +264,7 @@ def _pod_build_common_script(env: dict[str, str], setup_cmds: list[str], build_c
 
 def _test_bootstrap(env: dict[str, str]) -> str:
     """--test: build + push a tiny busybox image (proves the whole pipeline)."""
+    img = "ghcr.io/" + env["GHCR_USER"].lower() + "/comfy-buildtest:test"
     return _pod_build_common_script(
         env,
         setup_cmds=[
@@ -227,8 +275,8 @@ def _test_bootstrap(env: dict[str, str]) -> str:
             "echo 'COPY hello.txt /hello.txt' >> /build/Dockerfile",
         ],
         build_cmds=[
-            "docker build -t ghcr.io/" + env["GHCR_USER"].lower() + "/comfy-buildtest:test /build",
-            "docker push ghcr.io/" + env["GHCR_USER"].lower() + "/comfy-buildtest:test",
+            f"buildah bud --storage-driver=vfs --isolation=chroot -t {img} /build",
+            f"buildah push --storage-driver=vfs {img}",
         ],
     )
 
@@ -304,8 +352,8 @@ def _family_bootstrap(env: dict[str, str], family: str, models: list[dict]) -> s
     ]
 
     build_cmds = [
-        "docker build -t " + image + " /build",
-        "docker push " + image,
+        "buildah bud --storage-driver=vfs --isolation=chroot -t " + image + " /build",
+        "buildah push --storage-driver=vfs " + image,
     ]
 
     # Prepend a "download models" status label to the shared script via setup being
@@ -344,7 +392,7 @@ async def _run_build(env: dict[str, str], bootstrap: str, name_tag: str, timeout
     pod_id, template_id = deployed
     print(f"[pod-build] pod {pod_id} deployed. Billing active — will terminate on completion.")
     try:
-        return await _wait_for_done(pod_id, timeout_s=timeout_s)
+        return await _wait_for_done(env, pod_id, timeout_s=timeout_s)
     finally:
         await _terminate(env, pod_id, template_id)
 
