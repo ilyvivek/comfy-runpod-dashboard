@@ -92,30 +92,35 @@ do not duplicate them here.
     rebuilt** — the next chat must run `scripts\build_exe.bat` and verify it
     finishes, then the user verifies one pod boots from a baked image.
 - **2026-08-27 COMFTYUI-ONLY BASE IMAGE + POD-LOG MERGE (this session, commit
-  pending, exe REBUILD PENDING).** User request: build the image to copy ComfyUI
-  on pod start so it is not downloaded every time — but ONLY the ComfyUI image
-  for now (no baked models). Implemented:
+  pending, exe REBUILT).** User request: build the image to copy ComfyUI on pod
+  start so it is not downloaded every time — but ONLY the ComfyUI image (no
+  baked models). Implemented:
   - **`backend/image_builder.py`**: new `build_base_image()` builds + pushes a
     lean `ghcr.io/<user>/<prefix>-base:<tag>` image (ComfyUI + pip + the 11
     baked custom nodes + pod_status_helper, NO models) and records it in the
-    manifest under the `"base"` key. `select_image_for_models()` now falls back
-    to the base image for EVERY launch when it exists (family images still win
-    when they cover queued models); the base manifest has custom_nodes baked but
-    no models, so the bootstrap skips the ComfyUI clone/pip + baked-node clones
-    and downloads all models at boot. `image_status()` includes the base image.
-  - **`backend/build_image_cli.py`**: builds the base image (if missing) plus
-    stale families. **`main.py`**: `_rebuild_stale_images_task` builds the base
-    image first if missing; `/api/image/rebuild` triggers when the base is
-    missing too.
-  - **Frontend**: the "Baked Image" card now shows the ComfyUI base image
-    (nodes baked, built time) above the family list. The **Pod Logs card was
-    REMOVED** and its "all logs" viewer (bootstrap + ComfyUI + downloads) was
-    merged into the Live Progress panel (auto-refreshes every ~5 s while a pod
-    is active, with a Refresh button).
-  - Backend imports clean; `node --check frontend/app.js` passes. **Exe NOT yet
-    rebuilt** — the next chat must run `scripts\build_exe.bat`, then the user
-    runs `scripts\build_image.bat` to build the base image and verifies one pod
-    boots from it (skipping the ComfyUI install floor).
+    manifest under the `"base"` key. `select_image_for_models()` uses ONLY the
+    base image for EVERY launch when it exists (no family/model images — the
+    user wants all models downloaded at pod start); the base manifest has
+    custom_nodes baked but no models, so the bootstrap skips the ComfyUI
+    clone/pip + baked-node clones and downloads all models at boot.
+    `image_status()` includes the base image.
+  - **Secret-scan false-positive FIX (2026-08-27):** the old patterns flagged
+    the bare env-var NAMES (`CIVITAI_API_KEY`, `HF_TOKEN`, `Authorization:`) in
+    `pod_status_helper.py`, which legitimately references them at runtime. The
+    patterns now flag only actual SECRET VALUES (`Bearer <16+ chars>`, and
+    `hf_`/`rpa_`/`sk-or-`/`ghp_`/`gho_`/`github_pat_` prefixes). Verified the
+    helper source no longer trips the scan.
+  - **`backend/build_image_cli.py`**: builds ONLY the base image (no family
+    images). **`main.py`**: `_rebuild_stale_images_task` + `/api/image/rebuild`
+    build only the base image if missing.
+  - **Frontend**: the "Baked Image" card shows the ComfyUI base image (nodes
+    baked, built time). The **Pod Logs card was REMOVED** and its "all logs"
+    viewer (bootstrap + ComfyUI + downloads) was merged into the Live Progress
+    panel (auto-refreshes every ~5 s while a pod is active, with a Refresh
+    button).
+  - Backend imports clean; `node --check frontend/app.js` passes. **Exe REBUILT.**
+    The user runs `scripts\build_image.bat` to build the base image and verifies
+    one pod boots from it (skipping the ComfyUI install floor).
 - Latest commit: `338f989` (pushed). Exe in `dist/` REBUILT from that commit.
 - **2026-08-27 BOOT SUB-STAGE PROGRESS (option C, this session, pending user
   verification).** The user approved clearer boot progress so a slow boot reads
@@ -598,31 +603,28 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. RUN THE LOCAL IMAGE BUILD (proven path) + VERIFY the tiered GHCR boot acceleration
+### A. RUN THE LOCAL IMAGE BUILD (proven path) + VERIFY the ComfyUI base image
 
-**IMMEDIATE TASK (user decision 2026-08-27: build LOCALLY now):** the local Docker
-build is proven (a tiny busybox image pushed to `ghcr.io/comfyrunpod` successfully
-with the classic token). The recipe library (in `dist/recipe_library.json`) has 13
-models / 2 recipes / 2 families. The next chat should run the local build:
+**IMMEDIATE TASK (user decision 2026-08-27: build LOCALLY now, base image ONLY):**
+the local Docker build is proven (a tiny busybox image pushed to `ghcr.io/comfyrunpod`
+successfully with the classic token). The next chat should run the local build:
 - `.\venv\Scripts\python.exe -m backend.build_image_cli` (or `scripts\build_image.bat`),
-  which builds the ComfyUI-only BASE image first (if missing) then BOTH family
-  images (`krea2-raw-int8-convrot`, `krea2-turbo-fp8-scaled`) and pushes to
-  `ghcr.io/<comfyrunpod>/comfy-base:latest` + `comfy-<family>:latest`.
-- **The base image is the priority** (2026-08-27): it carries ComfyUI + pip + the
-  11 baked custom nodes + pod_status_helper, NO models, so EVERY pod skips the
-  ComfyUI clone + pip install floor. It downloads no models, so it is much faster
-  and uses far less disk than the family builds (~5-15 min, ~5-8 GB image).
-- **WATCH DISK:** the family builds download ~20 GB of tier-2 models into the temp
-  context + Docker caches everything. Free space was ~87 GB after the Docker data
-  reset. Keep >5 GB free (user mandate).
+  which builds ONLY the ComfyUI-only BASE image (`ghcr.io/<comfyrunpod>/comfy-base:latest`).
+  **No family/model images are built** — the user wants all models downloaded at pod
+  start, so only ComfyUI is baked.
+- **The base image** carries ComfyUI + pip + the 11 baked custom nodes +
+  pod_status_helper, NO models, so EVERY pod skips the ComfyUI clone + pip install
+  floor. It downloads no models, so it is fast and uses little disk (~5-15 min,
+  ~5-8 GB image).
+- **WATCH DISK:** keep >5 GB free (user mandate). Free space was ~87 GB after the
+  Docker data reset.
 - **NO DUPLICATE PROCESSES:** before any build, confirm no
   `build_image_on_pod.py --test` / `-m backend.build_image_cli` python processes are
   already running (earlier duplicate runs looked "stuck" and fought over Docker).
 - After it completes: `image_manifest.json` next to the exe lists the base image
-  (under the `"base"` key) + the built families (built_at, stale, models with
-  sha256). Then REBUILD the exe (`scripts\build_exe.bat` — it was NOT rebuilt with
-  the base-image + pod-log-merge changes) and the USER verifies one pod boots from
-  the base image (AGENTS.md rule 8a).
+  (under the `"base"` key). The exe is ALREADY REBUILT with the base-image +
+  pod-log-merge changes. The USER verifies one pod boots from the base image
+  (AGENTS.md rule 8a).
 
 **POD-BASED BUILD = FUTURE/LONG-TERM goal (user wants the pod's fast datacenter
 downloads + server CPU, NOT their PC). Continues from this session's work:**
@@ -1097,12 +1099,12 @@ Verify in the app:
 Read HANDOFF.md and AGENTS.md in the project root, then continue with the
 pending modifications in HANDOFF.md section 3. START with section 3A — run the
 LOCAL image build (proven path: `.\venv\Scripts\python.exe -m backend.build_image_cli`,
-watch disk >5 GB, no duplicate processes), which builds the ComfyUI-only BASE
-image first then both family images; verify `image_manifest.json` + the images
-on GHCR, rebuild the exe with `scripts\build_exe.bat`, then the user verifies
-one pod boots from the base image (skipping the ComfyUI install floor). The
-pod-based build (buildah) remains the LONG-TERM goal per the user and continues
-after the local build lands. Then
+watch disk >5 GB, no duplicate processes), which builds ONLY the ComfyUI-only
+BASE image (no family/model images — all models download at pod start); verify
+`image_manifest.json` + the base image on GHCR, then the user verifies one pod
+boots from the base image (skipping the ComfyUI install floor). The exe is
+already rebuilt. The pod-based build (buildah) remains the LONG-TERM goal per
+the user and continues after the local build lands. Then
 continue with the app-verification items in sections 3B onward, including 3I
 (verify the AI now runs the FULL generation autonomously after one approval —
 it sees real model URLs, composes one best combination, and the plan runs

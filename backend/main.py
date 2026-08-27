@@ -312,10 +312,11 @@ _image_rebuild_lock = asyncio.Lock()
 
 
 def _maybe_rebuild_stale_images() -> None:
-    """Kick off a background rebuild of any stale family image (non-blocking)."""
+    """Kick off a background build of the ComfyUI base image if missing (non-blocking)."""
     try:
-        from backend.image_builder import is_stale
-        if not is_stale():
+        from backend.image_builder import load_manifest
+        base = load_manifest().get("base") or {}
+        if base.get("image") and not base.get("stale"):
             return
     except Exception as exc:
         logger.warning("[Server] Image stale-check failed: %s", exc)
@@ -324,48 +325,30 @@ def _maybe_rebuild_stale_images() -> None:
 
 
 async def _rebuild_stale_images_task() -> None:
-    """Rebuild the base image (if missing) + every stale family image in the background."""
+    """Build the ComfyUI-only base image (if missing) in the background.
+
+    (2026-08-27, user decision): ONLY the base image is built — no family/model
+    images. All models download at pod start. The base image is never "stale"
+    (it has no models), so this is effectively a one-time build.
+    """
     if _image_rebuild_lock.locked():
         logger.info("[Server] Image rebuild already in progress — skipping this trigger.")
         return
     async with _image_rebuild_lock:
         try:
-            from backend.image_builder import (
-                BASE_FAMILY,
-                build_and_push,
-                build_base_image,
-                group_library_by_family,
-                load_manifest,
-            )
-            from backend.recipe_library import load_library
-            lib = load_library()
-            grouped = group_library_by_family(lib)
+            from backend.image_builder import build_base_image, load_manifest
             manifest = load_manifest()
-            families = manifest.get("families", {})
             base = manifest.get("base") or {}
 
-            # Build the ComfyUI-only base image first if it is missing (it is
-            # never "stale" — it has no models — so it only needs a one-time build).
-            if not base.get("image"):
-                logger.info("[Server] Base image missing — building the ComfyUI-only base image first.")
-                result = await asyncio.to_thread(build_base_image)
-                if result.get("ok"):
-                    logger.info("[Server] Built base image -> %s", result.get("image"))
-                else:
-                    logger.error("[Server] Base image build FAILED: %s", result.get("error"))
-
-            stale = [fam for fam in grouped if families.get(fam, {}).get("stale")]
-            if not stale:
-                logger.info("[Server] No stale family image(s) to rebuild.")
+            if base.get("image") and not base.get("stale"):
+                logger.info("[Server] ComfyUI base image already built — nothing to rebuild.")
                 return
-            logger.info("[Server] Rebuilding %d stale family image(s): %s", len(stale), stale)
-            for fam in stale:
-                result = await asyncio.to_thread(build_and_push, fam, grouped[fam])
-                if result.get("ok"):
-                    logger.info("[Server] Rebuilt family image '%s' -> %s (%d baked model(s)).",
-                                fam, result.get("image"), result.get("baked"))
-                else:
-                    logger.error("[Server] Rebuild FAILED for family '%s': %s", fam, result.get("error"))
+            logger.info("[Server] Building the ComfyUI-only base image (no models).")
+            result = await asyncio.to_thread(build_base_image)
+            if result.get("ok"):
+                logger.info("[Server] Built base image -> %s", result.get("image"))
+            else:
+                logger.error("[Server] Base image build FAILED: %s", result.get("error"))
         except Exception as exc:
             logger.error("[Server] Background image rebuild crashed: %s", exc)
 
@@ -379,13 +362,13 @@ async def image_status() -> dict[str, Any]:
 
 @app.post("/api/image/rebuild")
 async def image_rebuild() -> dict[str, Any]:
-    """Manually trigger a background rebuild of the base image (if missing) + stale family images."""
-    from backend.image_builder import is_stale, load_manifest
+    """Manually trigger a background build of the ComfyUI base image (if missing)."""
+    from backend.image_builder import load_manifest
     base = load_manifest().get("base") or {}
-    if not is_stale() and base.get("image"):
-        return {"ok": True, "started": False, "message": "No stale family image(s) to rebuild."}
+    if base.get("image") and not base.get("stale"):
+        return {"ok": True, "started": False, "message": "ComfyUI base image is already built."}
     _maybe_rebuild_stale_images()
-    return {"ok": True, "started": True, "message": "Rebuild started in the background."}
+    return {"ok": True, "started": True, "message": "Base image build started in the background."}
 
 
 @app.get("/api/pod/logs")

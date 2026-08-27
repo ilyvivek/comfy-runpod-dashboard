@@ -75,17 +75,17 @@ TIER2_MIN_MB = 1024.0
 TIER2_MAX_MB = 10.0 * 1024.0  # 10 GB layer cap (VERIFIED GHCR limit)
 
 # Secret patterns that must NEVER appear in a baked image (AGENTS.md §15).
+#
+# IMPORTANT (2026-08-27, false-positive fix): these patterns flag actual SECRET
+# VALUES, not the bare env-var NAMES. pod_status_helper.py legitimately
+# references `$HF_TOKEN`, `$CIVITAI_API_KEY`, and `Authorization: Bearer $...`
+# (it reads them at runtime) — those are variable names, not secrets, and must
+# NOT trip the scan. A real token is caught by its value prefix (hf_/rpa_/sk-or-/
+# ghp_) or a `Bearer <token>` literal. The `$` in `$HF_TOKEN` is not in the
+# token character class, so `Bearer $HF_TOKEN` does not match `Bearer <token>`.
 _SECRET_PATTERNS = [
-    r"RUNPOD_API_KEY",
-    r"CIVITAI_API_KEY",
-    r"HF_TOKEN",
-    r"SERPER_API_KEY",
-    r"BRAVE_API_KEY",
-    r"OPENROUTER_API_KEY",
-    r"GHCR_TOKEN",
-    r"Authorization\s*:",
-    r"Bearer\s+[A-Za-z0-9_\-\.]+",
-    r"(hf_|rpa_|sk-or-)[A-Za-z0-9_\-]+",
+    r"Bearer\s+[A-Za-z0-9_\-\.]{16,}",
+    r"(hf_|rpa_|sk-or-|ghp_|gho_|github_pat_)[A-Za-z0-9_\-]+",
 ]
 
 # The custom-node packs baked into EVERY family image (the well-known set from
@@ -334,56 +334,30 @@ def group_library_by_family(lib: dict[str, Any]) -> dict[str, list[dict[str, Any
 # ------------------------------------------------------------------ selection
 
 def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
-    """Pick the best baked image for a set of queued models.
+    """Pick the baked image for a set of queued models.
 
     Returns {"image": <ref or None>, "manifest": <manifest or None>,
     "baked": [filenames baked], "to_download": [filenames not baked]}.
 
-    Selection order (2026-08-27, ComfyUI-only base image added):
-      1. A per-family image that covers the most queued tier-2 models wins
-         (it already has ComfyUI + nodes + those models baked).
-      2. Otherwise, if the ComfyUI-only BASE image exists, use it for EVERY
-         launch — it skips the network-bound ComfyUI clone + pip install floor
-         (the main source of node-variance in boot time). Models download at
-         boot as today.
-      3. Otherwise image=None (the pod uses the default base image and does
-         the full bootstrap, exactly as before).
+    (2026-08-27, user decision): ONLY the ComfyUI-only BASE image is used. It
+    carries ComfyUI + pip + the baked custom-node packs + pod_status_helper but
+    NO models, so EVERY model downloads at pod start (exactly as before the
+    image existed). The base image only removes the network-bound ComfyUI clone
+    + pip install floor — the main source of node-variance in boot time.
 
-    The returned manifest is passed to the bootstrap so it skips the ComfyUI
-    clone/pip + baked custom-node clones. For the base image the manifest has
-    custom_nodes baked but NO models, so every model downloads at boot.
+    Returns image=None when GHCR is disabled or the base image is not built
+    (the pod then uses the default base image and does the full bootstrap).
     """
     if not GHCR_ENABLED or not GHCR_USER:
         return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
     manifest = load_manifest()
-    families = manifest.get("families", {})
     base_manifest = manifest.get("base")
 
-    # 1. Best per-family image that covers the most queued tier-2 models.
-    queued = {m.get("filename") for m in models if m.get("filename")}
-    best_family = None
-    best_baked = 0
-    for fam, fam_manifest in families.items():
-        baked_names = {bm.get("filename") for bm in fam_manifest.get("models", [])}
-        overlap = len(queued & baked_names)
-        if overlap > best_baked:
-            best_baked = overlap
-            best_family = fam
-    if best_family is not None and best_baked > 0:
-        fam_manifest = families[best_family]
-        baked_names = {bm.get("filename") for bm in fam_manifest.get("models", [])}
-        baked = [m.get("filename") for m in models if m.get("filename") in baked_names]
-        to_download = [m.get("filename") for m in models if m.get("filename") not in baked_names]
-        image = f"ghcr.io/{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{best_family}:{GHCR_TAG}"
-        logger.info("[ImageBuilder] Selected baked family image %s for %d queued model(s): %d baked, %d to download.",
-                    image, len(models), len(baked), len(to_download))
-        return {"image": image, "manifest": fam_manifest, "baked": baked, "to_download": to_download}
-
-    # 2. Fall back to the ComfyUI-only base image for EVERY launch when it
-    # exists (skips the ComfyUI clone + pip install floor). No models baked.
+    # Use the ComfyUI-only base image for EVERY launch when it exists. No
+    # models are baked, so every queued model downloads at boot.
     if base_manifest and base_manifest.get("image"):
         image = base_manifest["image"]
-        logger.info("[ImageBuilder] No family image covers the queued models — using the ComfyUI-only base image %s for %d queued model(s); all %d download at boot.",
+        logger.info("[ImageBuilder] Using the ComfyUI-only base image %s for %d queued model(s); all %d download at boot (no models baked).",
                     image, len(models), len(models))
         return {
             "image": image,
@@ -392,7 +366,7 @@ def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
             "to_download": [m.get("filename") for m in models],
         }
 
-    # 3. No baked image at all — the pod uses the default base image.
+    # No base image built — the pod uses the default base image + full bootstrap.
     return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
 
 
