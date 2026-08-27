@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-27 (twenty-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-27 (twenty-sixth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
@@ -13,8 +13,31 @@ do not duplicate them here.
 ## 2. Current state
 
 - Latest commit: `00c8351` (pushed). Exe in `dist/` REBUILT from that commit.
-- **2026-08-27 EXE REBUILD + VRAM FLOOR SUM-ALL (this session, pending user
-  verification).** Diagnosed the user's most recent app runs from
+- **2026-08-27 VRAM FLOOR REVISED TO CONCURRENT-LOAD + OUTPUT-SAVE FIX ACTIVE
+  (this session, pending user verification).** Diagnosed the user's most recent
+  run (pod `pwm7mz4hxowjye9r`, 08:55–09:01) from `dist/dashboard.log`:
+  - **GPU pick was correct.** The user chose an 8 GB RTX 3070; the VRAM floor
+    rejected it and walked to the cheapest available card with enough memory
+    (A40 48GB Secure, $0.44/hr). It did NOT pick a 24GB card because the then-
+    active SUM-ALL rule summed every queued model (~24GB), exceeding 24GB.
+  - **The 100% "restart" was normal.** Krea-2's graph has multiple KSampler
+    nodes; each fills the progress bar to 100% and resets. The image was
+    actually created on the pod.
+  - **"No such file or directory" was a STALE-EXE bug.** The running .exe tried
+    to recreate the recipe's `Krea2` subfolder locally without creating it
+    first. The current source already saves directly into the date folder
+    (`outputs/YYYY-MM-DD/`, no subfolder) — the fix was simply to rebuild.
+  - **VRAM floor REVISED (user decision 2026-08-27):** the floor now sums ONLY
+    the models that load into VRAM at the same time (diffusion/checkpoint +
+    text encoder + vae), NOT every queued model. The earlier SUM-ALL rule
+    (user mandate earlier today) over-sized the floor: Krea-2's ~24GB of files
+    forced a 48GB card even though only ~19GB loads at once, roughly doubling
+    the hourly cost. LoRAs/upscale/controlnet/embeddings are excluded (they
+    swap in/out one at a time). The DISK sizing still sums ALL models (the
+    pantry must hold every file) — unchanged. This lets a 24GB card run Krea-2
+    (~$0.22/hr vs ~$0.44/hr). Exe REBUILT.
+- **2026-08-27 EXE REBUILD + VRAM FLOOR SUM-ALL (earlier this session, pending
+  user verification).** Diagnosed the user's most recent app runs from
   `dist/dashboard.log`:
   - **Slow downloads were NOT a GPU problem.** The ladder correctly picked an
     RTX 3090 · 24 GB ($0.22/hr) with a VRAM floor of "need ≥ 21 GB; 19.0 GB
@@ -392,11 +415,13 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. VERIFY the path-normalization + model-type fixes in the APP (one run)
+### A. VERIFY the path-normalization + model-type + VRAM-floor + output-save fixes
 The auto node-resolve + AI web-debug session is DONE and committed. The
-follow-up real-run fixes (model-type routing, bootstrap dirs, path
-normalization, AI edit_workflow targeting) are all committed (`0f8d537`,
-`00c8351`) and the exe is REBUILT. The remaining step is to VERIFY in the app:
+follow-up real-run fixes (model-type routing, path normalization, AI
+edit_workflow targeting) are all committed (`0f8d537`, `00c8351`). THIS session
+added the VRAM-floor revision (concurrent-load only) and rebuilt the exe so the
+output-save fix (images go directly into the date folder, no subfolder) is
+ACTIVE. Verify in the app:
 1. Click "Use" on the Krea-2 recipe. The Custom Nodes box must pre-fill every
    pack; the model rows must keep their real type (`diffusion_models`/
    `text_encoders`).
@@ -404,8 +429,17 @@ normalization, AI edit_workflow targeting) are all committed (`0f8d537`,
    in the recipe graph is stripped at generate time so the model name matches
    what's on the pod. Check `dist/dashboard.log` for the `[ComfyClient]
    Normalized ... model-name input(s)` line.
-3. If it still fails, the error must name the exact pack/model; the AI panel
-   auto-opens and the AI's full proposed actions + your approve/deny are logged.
+3. **The image must save DIRECTLY into `outputs/YYYY-MM-DD/` with NO subfolder**
+   (the old stale exe tried to recreate the recipe's `Krea2` subfolder and hit
+   "No such file or directory"). Confirm the saved file is at
+   `outputs/2026-08-27/<HHMMSS>_<name>.png`, not under a `Krea2\` subfolder.
+4. **The VRAM floor must now accept a 24 GB card for Krea-2.** The log line
+   should read "need >= ~21 GB ...; ~19 GB loads at once" (NOT "total across
+   ALL queued models"). A 24 GB card (~$0.22/hr) should be tried before a 48 GB
+   card. If it still jumps to 48 GB, the concurrent-load filter is not working.
+5. If generation still fails, the error must name the exact pack/model; the AI
+   panel auto-opens and the AI's full proposed actions + your approve/deny are
+   logged.
 
 ### B. Verify the boot-reliability fixes in the APP (one app run)
 The exe was REBUILT with all the boot-reliability fixes (commits `50dec55`,
@@ -555,14 +589,18 @@ found". Now verify:
   `rgthree-comfy` -> `rgthree/rgthree-comfy`. The recipe `rc_858fcb9f7e013e9a`
   failed at generate with "Node 'Patch Sage Attention KJ' not found" because
   `comfyui-kjnodes` had no local URL — now auto-resolved.
-- **Dynamic VRAM floor = SUM OF ALL queued models (2026-08-27, user mandate):**
-  the deploy ladder computes the minimum GPU VRAM as the TOTAL of EVERY queued
-  model's file size (all types: diffusion/checkpoint + text encoder + vae +
-  LoRAs + others) using real file sizes (size_mb from the frontend), +2 GB
-  headroom — NOT just the largest single model. So a 19 GB + 10 GB pair demands
-  a ≥ 31 GB GPU. VERIFIED with a temp test (19+10 → 31 GB, Krea-2 stack →
-  20.1 GB, SD1.5 → 4 GB). The log line reads "need >= X GB ...; Y GB total
-  across ALL queued models". Disk sizes up to fit ComfyUI + all models.
+- **Dynamic VRAM floor = CONCURRENT-LOAD ONLY (2026-08-27, revised):** the
+  deploy ladder computes the minimum GPU VRAM as the SUM of only the models
+  that load into VRAM AT THE SAME TIME during a generation — diffusion/
+  checkpoint + text encoder + vae — using real file sizes (size_mb from the
+  frontend), +2 GB headroom. LoRAs/upscale/controlnet/embeddings are EXCLUDED
+  (they swap in/out one at a time). This was REVISED from the earlier SUM-ALL
+  rule (user mandate earlier 2026-08-27) which summed EVERY queued model and
+  over-sized the floor: Krea-2's ~24 GB of files forced a 48 GB card even
+  though only ~19 GB loads at once, roughly doubling the hourly cost. Now a
+  24 GB card runs Krea-2 (~$0.22/hr vs ~$0.44/hr). The log line reads "need >=
+  X GB ...; Y GB loads at once". The DISK sizing still sums ALL models (the
+  pantry must hold every file) — unchanged. Exe REBUILT.
 - **Read-only web search (2026-08-27, VERIFIED live):** `backend/web_search.py`
   provides `web_search()` and `fetch_url()`. Backends: Brave (`BRAVE_API_KEY`)
   → Serper (`SERPER_API_KEY`) → DuckDuckGo HTML (no key). The user's Serper key
@@ -654,7 +692,12 @@ found". Now verify:
 
 Read HANDOFF.md and AGENTS.md in the project root, then continue with the
 pending modifications in HANDOFF.md section 3 (start with section 3A — verify
-the path-normalization + model-type fixes in the app with one run: click "Use"
-on the Krea-2 recipe, start the pod, and generate; it should now succeed because
-the `Krea2\` subfolder prefix in the recipe graph is stripped at generate time.
-Then continue with the remaining app-verification items in sections 3B onward).
+the path-normalization + model-type + VRAM-floor + output-save fixes in the app
+with one run: click "Use" on the Krea-2 recipe, start the pod, and generate; it
+should now succeed because the `Krea2\` subfolder prefix in the model path is
+stripped at generate time, the image must save DIRECTLY into
+`outputs/YYYY-MM-DD/` with NO subfolder, and the VRAM floor must now accept a
+24 GB card for Krea-2 (log line "~19 GB loads at once", not "total across ALL
+queued models"). The exe was REBUILT this session so all three fixes are ACTIVE
+in the running app. Then continue with the remaining app-verification items in
+sections 3B onward).
