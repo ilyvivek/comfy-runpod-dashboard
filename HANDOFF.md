@@ -1,7 +1,9 @@
 # HANDOFF — Comfy RunPod Dashboard
 
 Written 2026-08-27 (twenty-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded)
-plus this file, then continue with the pending work in Section 3.
+plus this file, then continue with the pending work in Section 3. **NEW (2026-08-27):
+Section 3A is now the IMPLEMENTATION SPEC for the user-approved tiered GHCR boot
+acceleration — do that BEFORE the verification items.**
 
 ## 1. Project summary
 
@@ -494,7 +496,91 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. VERIFY the path-normalization + model-type + VRAM-floor + output-save fixes
+### A. IMPLEMENT the tiered GHCR boot-acceleration pipeline (user-APPROVED design, do this BEFORE the verification items below)
+
+This is the full spec for the implementing chat. The user approved the FINAL TIERED
+DESIGN in `plans/boot_speed_plan.md` (read that file first). Implement it exactly.
+
+**Goal:** Remove the ~1.5–3 min ComfyUI+pip+custom-node install floor from every pod
+boot, and pre-bake the commonly-used 1–10 GB models, while keeping $0-idle untouched,
+all using a TRULY FREE host (GitHub Container Registry, public). Approved by the user
+on 2026-08-27 after verifying GHCR pricing.
+
+**VERIFIED FACTS to rely on (do not re-research):**
+- RunPod has NO free native image storage. Its "Container Registry" is a CREDENTIAL
+  MANAGER, not a host. All RunPod storage is metered (container disk $0.10/GB/mo,
+  network volumes $0.07/GB/mo). Only data transfer is $0.
+- GHCR (GitHub Container Registry) is CURRENTLY 100% FREE for BOTH public AND private
+  images (the 500 MB limit applies only to GitHub Actions artifacts + npm/Maven/nuget,
+  NOT containers). Fine-grained PATs work. Future metering possible with a 30-DAY
+  minimum notice.
+- GHCR hard limits: 10 GB per image LAYER; 10-minute push timeout; public images
+  cannot revert to private (delete + re-publish only).
+
+**THE FINAL TIERED DESIGN (implement this, no deviation):**
+- Tier 1 — <1 GB (LoRAs, VAEs, embeddings, small nodes): ALWAYS downloaded at boot,
+  exactly as today. Never baked.
+- Tier 2 — 1 GB to <10 GB: AUTOMATICALLY baked into a per-family GHCR image as a
+  single layer (fits under the 10 GB cap). E.g. SD15/SDXL checkpoints, the
+  qwen3vl text encoder (~5 GB).
+- Tier 3 — >=10 GB (e.g. the 12.8 GB krea2 diffusion model): CANNOT be a single GHCR
+  layer. Fetch at boot as today. The chunked-layer trick (<10 GB tar parts) is the
+  FUTURE optimization — do NOT implement chunking now, just leave the seam for it.
+- AUTOMATION: a build script (`scripts/build_image.bat` or `.ps1`) reads the recipe
+  library's model list (`recipe_library.json` models collection) and bakes every model
+  whose `size_mb` is in [1024, ~10*1024) into a per-family image. The image also bakes
+  ComfyUI + the 5 custom-node packs + `pod_status_helper.py`. The manifest (JSON next
+  to the image OR embedded) records each baked file's exact source URL + size + sha
+  checksum. At boot the verifier compares and downloads anything missing/changed, and
+  logs "N models baked, M to download" on every launch.
+
+**CONCRETE STEPS for the implementing chat (in order):**
+1. Read `plans/boot_speed_plan.md` fully; keep it as the source of truth.
+2. Create the Dockerfile (based on `runpod/pytorch`) that: clones ComfyUI, installs its
+   requirements, clones + installs the 5 custom-node packs, copies `pod_status_helper.py`
+   to a known path, and writes a manifest JSON of its baked models. Keep every layer
+   <10 GB. Model layers are added as separate COPY layers (one model per layer), each
+   <10 GB.
+3. Create the build+push script that: (a) reads `recipe_library.json` models; (b) picks
+   Tier-2 models (1–10 GB); (c) builds the family image with those as layers;
+   (d) pushes to `ghcr.io/<user>/comfy-<family>:<tag>` (PUBLIC). Fail loudly on any
+   layer >10 GB or push >10 min.
+4. Update the bootstrap generation in `runpod_manager.py` so a pod can request the
+   per-family image (the ephemeral template's docker image field) instead of the default
+   `runpod/pytorch`. The pod then SKIPS the ComfyUI clone + pip + custom-node install,
+   and only downloads Tier-3 + Tier-1 files at boot.
+5. Add the manifest verifier: before ComfyUI launches, compare the pod's baked files
+   (present + sha) against the manifest; download only what's missing/changed, and log
+   "N models baked, M to download".
+6. Wire the auto-rebuild hook: on recipe import / model add, if a new Tier-2 model
+   appears that's not in the image manifest, mark the image stale. At END OF SESSION
+   (or a manual "Rebuild image" button), run the build+push script in the background
+   so the NEXT pod boots refreshed. Between the new model and the rebuild, pods
+   download the Tier-2 model at boot (never blocked).
+7. Keep the download-retry (option B in the plan — User LIKED it) available to smooth
+   Tier-1 + Tier-3 boot-time downloads. Implement it in the same session if time allows
+   (below).
+8. Verify one real pod boots from the new image (the USER runs this in the app, per
+   AGENTS.md rule 8a — the AI must NOT launch pods itself).
+
+**HARD RULES to respect:**
+- NO secrets in images, ever. Tokens are pod ENV VARS at runtime, never baked. Add a
+  pre-push scan that fails if it finds `RUNPOD_API_KEY`, `CIVITAI_API_KEY`, `HF_TOKEN`,
+  `SERPER_API_KEY`, `BRAVE_API_KEY`, or any `Authorization:` / `Bearer` in a layer.
+- $0-idle must hold 100%: pods stay ephemeral (volume=0, terminate-on-end), and the
+  image lives on GHCR (free), pulled into the pod's ephemeral container disk (pro-rated
+  pennies). No network volume, ever.
+- Public image = worldwide-visible: recommended to build under a dedicated throwaway
+  GitHub account for namespace isolation (user decision pending). The Dockerfile +
+  manifest live in THIS repo (existing, non-secret).
+- Rebuild the exe with `scripts\build_exe.bat` after any backend/frontend change, and
+  verify it finishes OK (AGENTS.md §4).
+
+**FUTURE OPTIMIZATIONS (do NOT implement now, just leave the seam):** chunked >10 GB
+model layers (<10 GB tar parts, reassembled at boot); downloading only the LoRAs the
+active workflow references (option D).
+
+### B. VERIFY the path-normalization + model-type + VRAM-floor + output-save fixes
 The auto node-resolve + AI web-debug session is DONE and committed. The
 follow-up real-run fixes (model-type routing, path normalization, AI
 edit_workflow targeting) are all committed (`0f8d537`, `00c8351`). THIS session
@@ -528,7 +614,7 @@ ACTIVE. Verify in the app:
    choosing "Cheapest" may pick a smaller card that still meets the model VRAM
    floor. It must NEVER silently deploy a smaller card without asking.
 
-### B. Verify the boot-reliability fixes in the APP (one app run)
+### C. Verify the boot-reliability fixes in the APP (one app run)
 The exe was REBUILT with all the boot-reliability fixes (commits `50dec55`,
 `d738f8d`, `61f81d1`). The real-pod e2e harness VERIFIED the boot works
 (SD1.5 on 12 GB/24 GB, and BOTH Krea-2 recipes — all generated an image).
@@ -552,7 +638,7 @@ Now verify the fixes in the actual app UI:
    Logs" Downloads view should show all of them downloading at once, not one
    at a time.
 
-### C. Verify the civitai.red fix in the APP (one app run)
+### D. Verify the civitai.red fix in the APP (one app run)
 The exe was REBUILT with the civitai.red fix (2026-08-27). The previous run
 failed because 5 of 8 model downloads (all civitai.red gated models) got HTTP
 401 — the app didn't recognize `civitai.red` as Civitai, so it never attached
@@ -567,7 +653,7 @@ the auth token. Now verify:
    auth mode line ("bearer header (civitai URL)" vs "none (presigned/plain
    URL)") and the pod's `/alllogs` for the aria2c error.
 
-### D. Verify the dynamic-sizing + auto-resolve fixes in the APP (one app run)
+### E. Verify the dynamic-sizing + auto-resolve fixes in the APP (one app run)
 The exe was REBUILT with the dynamic VRAM/disk sizing, log-dump-on-timeout, and
 custom-node auto-resolve (2026-08-27). The previous app run booted ComfyUI
 successfully but failed at GENERATION because the recipe's `comfyui-kjnodes`
@@ -582,7 +668,7 @@ pack wasn't installed. Now verify:
 4. If generation still fails, check `dist/dashboard.log` for the exact missing
    node / error — the log-dump-on-timeout now captures the pod's own logs.
 
-### D. Verify the download-stall fixes in the APP (one app run)
+### F. Verify the download-stall fixes in the APP (one app run)
 The exe was REBUILT with the download-stall fixes (2026-08-27). The previous
 run stalled because the qwen3vl text encoder crawled to 0.5 MB/s at 99% and
 the boot waited on it forever. Now:
@@ -597,12 +683,12 @@ the boot waited on it forever. Now:
 4. If a download is killed, check `dist/dashboard.log` / the pod's `/alllogs`
    for the "[download] KILLED ..." line with the reason.
 
-### E. Cleanup
+### G. Cleanup
 - `dist/dashboard.log` rotation at the next confirmed-good milestone.
 - The `test_runs/` folder holds the 4 verified test images + README for future
   regression comparison.
 
-### F. Verify the custom-node install + AI error-feed fixes in the APP (one run)
+### H. Verify the custom-node install + AI error-feed fixes in the APP (one run)
 The exe was REBUILT with the per-node custom-node install, custom-node
 pre-flight, structured 400 parsing, and real-time AI error feed (2026-08-27,
 commit `9df3fa9`). The previous runs booted ComfyUI but failed at GENERATION
@@ -821,16 +907,9 @@ found". Now verify:
 ## 5. Transfer sentence (for the user)
 
 Read HANDOFF.md and AGENTS.md in the project root, then continue with the
-pending modifications in HANDOFF.md section 3 (start with section 3A — verify
-the path-normalization + model-type + VRAM-floor + output-save + sold-out-GPU
-fixes in the app with one run: click "Use" on the Krea-2 recipe, start the pod,
-and generate; it should now succeed because the `Krea2\` subfolder prefix in the
-model path is stripped at generate time, the image must save DIRECTLY into
-`outputs/YYYY-MM-DD/` with NO subfolder, the VRAM floor must accept a 24GB card
-for Krea-2 (log line "~19 GB loads at once", not "total across ALL queued
-models"), and a sold-out GPU must show a "GPU sold out" modal asking whether to
-keep the GPU tier or use the cheapest that fits — never silently downgrade. The
-pod-start 422 bug (click event passed as `fallback_strategy`) is FIXED in this
-build, so the pod must start normally. The exe was REBUILT this session so all
-fixes are ACTIVE in the running app. Then continue with the remaining
-app-verification items in sections 3B onward).
+pending modifications in HANDOFF.md section 3. START with section 3A — IMPLEMENT
+the user-approved tiered GHCR boot-acceleration pipeline (the full spec is in
+3A and in `plans/boot_speed_plan.md`). Do NOT start with the verification items
+in 3B–3H until the 3A implementation is done and the user has verified one pod
+boots from the new image. Then continue with the remaining app-verification
+items in sections 3B onward).
