@@ -324,18 +324,36 @@ def _maybe_rebuild_stale_images() -> None:
 
 
 async def _rebuild_stale_images_task() -> None:
-    """Rebuild every stale family image in the background (one at a time)."""
+    """Rebuild the base image (if missing) + every stale family image in the background."""
     if _image_rebuild_lock.locked():
         logger.info("[Server] Image rebuild already in progress — skipping this trigger.")
         return
     async with _image_rebuild_lock:
         try:
-            from backend.image_builder import group_library_by_family, load_manifest, build_and_push
+            from backend.image_builder import (
+                BASE_FAMILY,
+                build_and_push,
+                build_base_image,
+                group_library_by_family,
+                load_manifest,
+            )
             from backend.recipe_library import load_library
             lib = load_library()
             grouped = group_library_by_family(lib)
             manifest = load_manifest()
             families = manifest.get("families", {})
+            base = manifest.get("base") or {}
+
+            # Build the ComfyUI-only base image first if it is missing (it is
+            # never "stale" — it has no models — so it only needs a one-time build).
+            if not base.get("image"):
+                logger.info("[Server] Base image missing — building the ComfyUI-only base image first.")
+                result = await asyncio.to_thread(build_base_image)
+                if result.get("ok"):
+                    logger.info("[Server] Built base image -> %s", result.get("image"))
+                else:
+                    logger.error("[Server] Base image build FAILED: %s", result.get("error"))
+
             stale = [fam for fam in grouped if families.get(fam, {}).get("stale")]
             if not stale:
                 logger.info("[Server] No stale family image(s) to rebuild.")
@@ -361,9 +379,10 @@ async def image_status() -> dict[str, Any]:
 
 @app.post("/api/image/rebuild")
 async def image_rebuild() -> dict[str, Any]:
-    """Manually trigger a background rebuild of all stale family images."""
-    from backend.image_builder import is_stale
-    if not is_stale():
+    """Manually trigger a background rebuild of the base image (if missing) + stale family images."""
+    from backend.image_builder import is_stale, load_manifest
+    base = load_manifest().get("base") or {}
+    if not is_stale() and base.get("image"):
         return {"ok": True, "started": False, "message": "No stale family image(s) to rebuild."}
     _maybe_rebuild_stale_images()
     return {"ok": True, "started": True, "message": "Rebuild started in the background."}

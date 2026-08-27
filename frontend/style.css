@@ -323,11 +323,23 @@ textarea.input { resize: vertical; min-height: 38px; }
 .log .log-err { color: var(--danger); }
 .log .log-warn { color: var(--warn); }
 
-/* ---------- Pod Logs ---------- */
-.pod-log-actions { display: flex; align-items: center; gap: 8px; }
-.pod-log-actions .input-inline { width: auto; min-width: 150px; font-size: 12px; padding: 6px 10px; }
+/* ---------- Pod Logs (merged into the Live Progress panel) ---------- */
+.pod-log-block { margin-top: 14px; }
+.pod-log-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+.pod-log-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
+}
 .pod-log {
-    margin-top: 12px;
     padding: 12px 14px;
     background: rgba(0, 0, 0, 0.35);
     border: 1px solid var(--border);

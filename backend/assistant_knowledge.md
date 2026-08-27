@@ -58,49 +58,19 @@ desktop_app.py (pywebview window)
    subfolder (HuggingFace links get the HF token header; Civitai links get
    the Civitai token header), clones custom nodes, installs their pip
    requirements, then launches ComfyUI on `0.0.0.0:8188`.
-   - **TIERED GHCR BOOT ACCELERATION (2026-08-27, user-approved design):** the
-     app can pre-bake ComfyUI + the custom-node packs + the commonly-used
-     1-10 GB models into PUBLIC GitHub Container Registry images, so a pod
-     skips the ~1.5-3 min ComfyUI clone + pip + custom-node install floor.
-     - **Tier 1** (<1 GB: LoRAs, VAEs, embeddings, small nodes): ALWAYS
-       downloaded at boot, exactly as today. Never baked.
-     - **Tier 2** (1 GB to <10 GB): AUTOMATICALLY baked into a per-family GHCR
-       image as a single layer (fits under the 10 GB layer cap). E.g. SD15/SDXL
-       checkpoints, the qwen3vl text encoder (~5 GB).
-     - **Tier 3** (>=10 GB, e.g. the 12.8 GB krea2 diffusion model): CANNOT be
-       a single GHCR layer — fetched at boot as today. The chunked-layer trick
-       is a FUTURE optimization (not implemented).
-     - **Per-family images** (user decision): each model family gets its own
-       image `ghcr.io/<user>/<prefix>-<family>:<tag>` so each image stays lean.
-     - **GHCR is currently 100% free** for public images (verified 2026-08-27).
-       Hard limits: 10 GB per layer; 10-minute push timeout; public cannot
-       revert to private. NEVER bake secrets — tokens are pod ENV VARS at
-       runtime, and a pre-push secret scan aborts the build if it finds any.
-     - **$0-idle untouched:** pods stay 100% ephemeral (volume=0,
-       terminate-on-end); the image lives on GHCR (free) and is pulled into the
-       pod's ephemeral container disk (pro-rated pennies). No network volume.
-     - **Config:** `GHCR_ENABLED=1`, `GHCR_USER`, `GHCR_IMAGE_PREFIX`,
-       `GHCR_TAG`, `GHCR_TOKEN` (a GitHub PAT with "packages: write", used only
-       by the build script, never baked/logged). When disabled, pods use the
-       default base image + full bootstrap (exactly as before).
-     - **Build:** `scripts/build_image.bat` (or the "Baked Image" card's
-       Rebuild button, or the end-of-session auto-rebuild) builds every stale
-       family image via `backend/image_builder.py` + `backend/build_image_cli.py`.
-       The Dockerfile is generated per family (base + ComfyUI + nodes + helper +
-       one COPY layer per tier-2 model + manifest).
-     - **Boot-time verifier:** when a pod launches from a baked image, the
-       bootstrap skips the ComfyUI clone/pip + baked custom-node install,
-       verifies each baked model is present on disk, and downloads ONLY the
-       non-baked (Tier-1 + Tier-3) models. It logs "N models baked, M to
-       download" on every launch.
-     - **Stale detection + auto-rebuild:** a recipe import/update that adds a
-       tier-2 model not yet baked marks the family image STALE; at end of
-       session (pod terminate) the app rebuilds stale images in the background
-       so the NEXT pod boots refreshed. Between the new model and the rebuild,
-       pods download the tier-2 model at boot (never blocked).
-     - **Endpoints:** `GET /api/image/status`, `POST /api/image/rebuild`.
-       The "Baked Image" card shows each family's status (OK/STALE, baked
-       count, last build time).
+   - **TIERED GHCR BOOT ACCELERATION (2026-08-27, user-approved design):** the app can pre-bake ComfyUI + the custom-node packs + the commonly-used 1-10 GB models into PUBLIC GitHub Container Registry images, so a pod skips the ~1.5-3 min ComfyUI clone + pip + custom-node install floor.
+     - **ComfyUI-only BASE image (2026-08-27):** a lean image `ghcr.io/<user>/<prefix>-base:<tag>` carries ComfyUI + its pip deps + the 11 baked custom-node packs + pod_status_helper, but NO models. When it exists, EVERY pod launches from it (family images still win when they cover queued models), so the network-bound ComfyUI clone + pip install floor is skipped on EVERY boot — the main source of node-variance in boot time. Models still download at boot (or come from a family image). Built once via `build_base_image()`; recorded in the manifest under the "base" key.
+     - **Tier 1** (<1 GB: LoRAs, VAEs, embeddings, small nodes): ALWAYS downloaded at boot, exactly as today. Never baked.
+     - **Tier 2** (1 GB to <10 GB): AUTOMATICALLY baked into a per-family GHCR image as a single layer (fits under the 10 GB layer cap). E.g. SD15/SDXL checkpoints, the qwen3vl text encoder (~5 GB).
+     - **Tier 3** (>=10 GB, e.g. the 12.8 GB krea2 diffusion model): CANNOT be a single GHCR layer — fetched at boot as today. The chunked-layer trick is a FUTURE optimization (not implemented).
+     - **Per-family images** (user decision): each model family gets its own image `ghcr.io/<user>/<prefix>-<family>:<tag>` so each image stays lean.
+     - **GHCR is currently 100% free** for public images (verified 2026-08-27). Hard limits: 10 GB per layer; 10-minute push timeout; public cannot revert to private. NEVER bake secrets — tokens are pod ENV VARS at runtime, and a pre-push secret scan aborts the build if it finds any.
+     - **$0-idle untouched:** pods stay 100% ephemeral (volume=0, terminate-on-end); the image lives on GHCR (free) and is pulled into the pod's ephemeral container disk (pro-rated pennies). No network volume.
+     - **Config:** `GHCR_ENABLED=1`, `GHCR_USER`, `GHCR_IMAGE_PREFIX`, `GHCR_TAG`, `GHCR_TOKEN` (a GH PAT with "packages: write", used only by the build script, never baked/logged). When disabled, pods use the default base image + full bootstrap (exactly as before).
+     - **Build:** `scripts/build_image.bat` (or the "Baked Image" card's Rebuild button, or the end-of-session auto-rebuild) builds the base image (if missing) + every stale family image via `backend/image_builder.py` + `backend/build_image_cli.py`. The Dockerfile is generated per family (base + ComfyUI + nodes + helper + one COPY layer per tier-2 model + manifest); the base image has no model layers.
+     - **Boot-time verifier:** when a pod launches from a baked image, the bootstrap skips the ComfyUI clone/pip + baked custom-node install, verifies each baked model is present on disk, and downloads ONLY the non-baked (Tier-1 + Tier-3) models. It logs "N models baked, M to download" on every launch.
+     - **Stale detection + auto-rebuild:** a recipe import/update that adds a tier-2 model not yet baked marks the family image STALE; at end of session (pod terminate) the app rebuilds stale images in the background so the NEXT pod boots refreshed. Between the new model and the rebuild, pods download the tier-2 model at boot (never blocked).
+     - **Endpoints:** `GET /api/image/status`, `POST /api/image/rebuild`. The "Baked Image" card shows the base image + each family's status (OK/STALE, baked count, last build time).
    - **PER-NODE CUSTOM-NODE INSTALL (2026-08-27):** each custom node is cloned
      and its `requirements.txt` installed SEPARATELY with a timeout and VISIBLE
      output. The old single `pip install -r */requirements.txt 2>/dev/null ||

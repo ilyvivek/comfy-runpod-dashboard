@@ -749,11 +749,11 @@ async function terminatePod() {
 /* ---------------- Pod Logs ---------------- */
 
 async function refreshPodLog() {
-    const which = $("pod-log-select").value;
+    // Always fetch the merged "all" log (bootstrap + ComfyUI + downloads).
     const pre = $("pod-log");
     const hint = $("pod-log-hint");
     try {
-        const res = await api(`/api/pod/logs?which=${encodeURIComponent(which)}`);
+        const res = await api("/api/pod/logs?which=all");
         if (res && res.ok) {
             pre.textContent = res.logs || "(empty log)";
             pre.hidden = false;
@@ -1462,7 +1462,6 @@ async function init() {
     $("btn-stall-terminate").addEventListener("click", terminatePod);
     $("btn-generate").addEventListener("click", generate);
     $("btn-refresh-pod-log").addEventListener("click", refreshPodLog);
-    $("pod-log-select").addEventListener("change", refreshPodLog);
     $("btn-add-model").addEventListener("click", () => addModelRow());
     $("btn-resolve-civitai").addEventListener("click", resolveCivitaiLink);
     $("civitai-url-input").addEventListener("keydown", (e) => {
@@ -3083,18 +3082,38 @@ async function refreshBakedImages() {
         const res = await api("/api/image/status");
         const enabled = !!res.enabled;
         const families = Array.isArray(res.families) ? res.families : [];
+        const base = res.base || null;
+        const baseBox = $("baked-image-base");
         const box = $("baked-image-list");
         box.innerHTML = "";
         if (!enabled) {
-            box.innerHTML = '<p class="hint">Baked images are off. Set GHCR_ENABLED=1 and GHCR_USER in .env to pre-bake ComfyUI + tier-2 models into public GHCR images and cut the ~2 min boot floor.</p>';
+            baseBox.innerHTML = '<p class="hint">Baked images are off. Set GHCR_ENABLED=1 and GHCR_USER in .env to pre-bake ComfyUI + tier-2 models into public GHCR images and cut the ~2 min boot floor.</p>';
             $("btn-rebuild-image").disabled = true;
             log("[Dashboard] Baked image: disabled (no GHCR config).");
             return;
         }
         $("btn-rebuild-image").disabled = false;
+
+        // ComfyUI-only base image (used for EVERY launch when it exists).
+        if (base && base.image) {
+            const built = base.built_at ? new Date(base.built_at * 1000).toLocaleString() : "never";
+            const badge = base.stale
+                ? '<span class="badge badge-warn" title="The base image needs a rebuild">STALE</span>'
+                : '<span class="badge badge-ok" title="ComfyUI + custom nodes are baked; models download at boot">OK</span>';
+            baseBox.innerHTML = `
+                <div class="recipe-model-row" style="gridTemplateColumns: minmax(140px, 1fr) auto auto;">
+                    <span class="model-name" title="${escapeHtml(base.image || "")}">ComfyUI base</span>
+                    <span class="hint" style="font-size: 0.8em;">${base.baked_nodes} nodes baked · ${escapeHtml(built)}</span>
+                    ${badge}
+                </div>
+            `;
+        } else {
+            baseBox.innerHTML = '<p class="hint">ComfyUI base image not built yet — press "Rebuild" to bake ComfyUI + custom nodes so every pod skips the install floor.</p>';
+        }
+
         if (families.length === 0) {
             box.innerHTML = '<p class="hint">No baked family images yet. Add recipes with 1–10 GB models, then press "Rebuild" to bake them.</p>';
-            log("[Dashboard] Baked image: enabled but no family image(s) built yet.");
+            log("[Dashboard] Baked image: enabled, base image present, no family image(s) built yet.");
             return;
         }
         for (const fam of families) {
@@ -3112,7 +3131,7 @@ async function refreshBakedImages() {
             `;
             box.appendChild(row);
         }
-        log(`[Dashboard] Baked images: ${families.length} family image(s) loaded.`);
+        log(`[Dashboard] Baked images: base ${base && base.image ? "OK" : "missing"}, ${families.length} family image(s) loaded.`);
     } catch (err) {
         log(`[Dashboard] Could not load baked images: ${err?.message || err}`, "err");
         const box = $("baked-image-list");

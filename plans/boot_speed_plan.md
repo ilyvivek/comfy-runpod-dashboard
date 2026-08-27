@@ -1,5 +1,3 @@
-# Boot-Speed Optimization Plan (2026-08-27)
-
 Status: TIERED GHCR PIPELINE IMPLEMENTED 2026-08-27 (user-approved FINAL TIERED
 DESIGN, per-family images). Option C (clearer boot sub-stage progress) is DONE
 (committed `815509d`, exe REBUILT). Option A (tiered GHCR image) is now
@@ -9,10 +7,15 @@ scan), the generated Dockerfile, `scripts/build_image.bat` +
 `_create_ephemeral_template`, stale-check after recipe import/update,
 end-of-session auto-rebuild, and the frontend "Baked Image" card
 (`GET/POST /api/image/{status,rebuild}`). GHCR facts verified (public FREE, 10 GB
-layer cap, 10-min push). Option B (download retry) remains a PROPOSED follow-up.
-The implementing chat must follow the "FINAL TIERED DESIGN" section exactly.
-Written after analyzing the full day of boot records in `dist/dashboard.log` plus
-the two successful 24 GB runs (10:52, 10:56).
+layer cap, 10-min push). **ComfyUI-only BASE image (2026-08-27):** a lean
+`<prefix>-base:<tag>` image (ComfyUI + pip + the 11 baked custom nodes +
+pod_status_helper, NO models) is now built via `build_base_image()` and used for
+EVERY launch when it exists, so the network-bound ComfyUI clone + pip install
+floor is skipped on every boot (the main source of node-variance). Option B
+(download retry) remains a PROPOSED follow-up. The implementing chat must follow
+the "FINAL TIERED DESIGN" section exactly. Written after analyzing the full day
+of boot records in `dist/dashboard.log` plus the two successful 24 GB runs
+(10:52, 10:56).
 
 ## 1. What the logs proved (verified)
 

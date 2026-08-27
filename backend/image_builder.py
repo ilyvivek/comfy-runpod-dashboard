@@ -62,6 +62,14 @@ logger = logging.getLogger("ImageBuilder")
 
 MANIFEST_FILENAME = "image_manifest.json"
 
+# The ComfyUI-only base image family name. This image carries ComfyUI + its
+# pip deps + the baked custom-node packs + pod_status_helper, but NO models.
+# Every pod launches from it (when it exists) so the network-bound ComfyUI
+# clone + pip install floor is skipped on EVERY boot — the main source of
+# node-variance in boot time. Models still download at boot (or come from a
+# per-family image). Recorded in the manifest under the "base" key.
+BASE_FAMILY = "base"
+
 # Tier thresholds (MB). Tier 2 = [1024, ~10*1024). Tier 3 = >= 10 GB.
 TIER2_MIN_MB = 1024.0
 TIER2_MAX_MB = 10.0 * 1024.0  # 10 GB layer cap (VERIFIED GHCR limit)
@@ -326,21 +334,32 @@ def group_library_by_family(lib: dict[str, Any]) -> dict[str, list[dict[str, Any
 # ------------------------------------------------------------------ selection
 
 def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
-    """Pick the best baked family image for a set of queued models.
+    """Pick the best baked image for a set of queued models.
 
-    Returns {"image": <ref or None>, "manifest": <family manifest or None>,
+    Returns {"image": <ref or None>, "manifest": <manifest or None>,
     "baked": [filenames baked], "to_download": [filenames not baked]}.
-    Returns image=None when GHCR is disabled, no manifest exists, or no family
-    covers any queued tier-2 model (the pod then uses the default base image
-    and downloads everything at boot, exactly as today).
+
+    Selection order (2026-08-27, ComfyUI-only base image added):
+      1. A per-family image that covers the most queued tier-2 models wins
+         (it already has ComfyUI + nodes + those models baked).
+      2. Otherwise, if the ComfyUI-only BASE image exists, use it for EVERY
+         launch — it skips the network-bound ComfyUI clone + pip install floor
+         (the main source of node-variance in boot time). Models download at
+         boot as today.
+      3. Otherwise image=None (the pod uses the default base image and does
+         the full bootstrap, exactly as before).
+
+    The returned manifest is passed to the bootstrap so it skips the ComfyUI
+    clone/pip + baked custom-node clones. For the base image the manifest has
+    custom_nodes baked but NO models, so every model downloads at boot.
     """
     if not GHCR_ENABLED or not GHCR_USER:
         return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
     manifest = load_manifest()
     families = manifest.get("families", {})
-    if not families:
-        return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
+    base_manifest = manifest.get("base")
 
+    # 1. Best per-family image that covers the most queued tier-2 models.
     queued = {m.get("filename") for m in models if m.get("filename")}
     best_family = None
     best_baked = 0
@@ -350,17 +369,31 @@ def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
         if overlap > best_baked:
             best_baked = overlap
             best_family = fam
-    if best_family is None or best_baked == 0:
-        return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
+    if best_family is not None and best_baked > 0:
+        fam_manifest = families[best_family]
+        baked_names = {bm.get("filename") for bm in fam_manifest.get("models", [])}
+        baked = [m.get("filename") for m in models if m.get("filename") in baked_names]
+        to_download = [m.get("filename") for m in models if m.get("filename") not in baked_names]
+        image = f"ghcr.io/{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{best_family}:{GHCR_TAG}"
+        logger.info("[ImageBuilder] Selected baked family image %s for %d queued model(s): %d baked, %d to download.",
+                    image, len(models), len(baked), len(to_download))
+        return {"image": image, "manifest": fam_manifest, "baked": baked, "to_download": to_download}
 
-    fam_manifest = families[best_family]
-    baked_names = {bm.get("filename") for bm in fam_manifest.get("models", [])}
-    baked = [m.get("filename") for m in models if m.get("filename") in baked_names]
-    to_download = [m.get("filename") for m in models if m.get("filename") not in baked_names]
-    image = f"ghcr.io/{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{best_family}:{GHCR_TAG}"
-    logger.info("[ImageBuilder] Selected baked image %s for %d queued model(s): %d baked, %d to download.",
-                image, len(models), len(baked), len(to_download))
-    return {"image": image, "manifest": fam_manifest, "baked": baked, "to_download": to_download}
+    # 2. Fall back to the ComfyUI-only base image for EVERY launch when it
+    # exists (skips the ComfyUI clone + pip install floor). No models baked.
+    if base_manifest and base_manifest.get("image"):
+        image = base_manifest["image"]
+        logger.info("[ImageBuilder] No family image covers the queued models — using the ComfyUI-only base image %s for %d queued model(s); all %d download at boot.",
+                    image, len(models), len(models))
+        return {
+            "image": image,
+            "manifest": base_manifest,
+            "baked": [],
+            "to_download": [m.get("filename") for m in models],
+        }
+
+    # 3. No baked image at all — the pod uses the default base image.
+    return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
 
 
 def is_stale() -> bool:
@@ -644,6 +677,97 @@ def build_and_push(family: str, models: list[dict[str, Any]]) -> dict[str, Any]:
     return {"ok": True, "image": image, "baked": len(baked_entries)}
 
 
+def build_base_image() -> dict[str, Any]:
+    """Build + push the ComfyUI-only BASE image to GHCR (public).
+
+    This image carries ComfyUI + its pip deps + the baked custom-node packs +
+    pod_status_helper, but NO models. Every pod launches from it (when it
+    exists) so the network-bound ComfyUI clone + pip install floor is skipped
+    on EVERY boot — the main source of node-variance in boot time. Models
+    still download at boot (or come from a per-family image).
+
+    Steps:
+      1. Generate the Dockerfile (base + ComfyUI + nodes + helper + manifest,
+         NO model COPY layers).
+      2. Secret-scan the context; abort if any secret is found.
+      3. `docker build` then `docker push` (public).
+      4. Record the base image in the manifest under the "base" key (with the
+         baked custom-node list, no models).
+
+    Returns {"ok": bool, "image": str, "error": str?}.
+    """
+    if not GHCR_ENABLED or not GHCR_USER:
+        return {"ok": False, "error": "GHCR is not enabled (set GHCR_ENABLED=1 and GHCR_USER in .env)."}
+    if not GHCR_TOKEN:
+        return {"ok": False, "error": "GHCR_TOKEN is not set in .env — needed to push to GHCR."}
+    if shutil.which("docker") is None:
+        return {"ok": False, "error": "Docker CLI not found on this machine — install Docker Desktop and ensure 'docker' is on PATH."}
+
+    image = f"ghcr.io/{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{BASE_FAMILY}:{GHCR_TAG}"
+
+    with tempfile.TemporaryDirectory(prefix="comfy-base-") as tmp:
+        ctx = Path(tmp)
+        # 1. Generate the Dockerfile (no model layers).
+        dockerfile = _generate_dockerfile([])
+        (ctx / "Dockerfile").write_text(dockerfile, encoding="utf-8")
+        # The Dockerfile does `COPY pod_status_helper.py /opt/pod_status_helper.py`,
+        # so the helper's source must be INSIDE the build context.
+        helper_src = _pod_status_helper_source()
+        if helper_src:
+            (ctx / "pod_status_helper.py").write_text(helper_src, encoding="utf-8")
+        else:
+            logger.error("[ImageBuilder] pod_status_helper.py source unavailable — the base image will lack the boot-progress reporter.")
+            (ctx / "pod_status_helper.py").write_text("# placeholder - helper unavailable\n", encoding="utf-8")
+        # Write the manifest into the context so it lands at POD_MANIFEST_PATH.
+        (ctx / "image_manifest.json").write_text(
+            json.dumps({"family": BASE_FAMILY, "models": [], "custom_nodes": BAKED_CUSTOM_NODES}, indent=2),
+            encoding="utf-8")
+
+        # 2. Secret scan.
+        secrets = _secret_scan(ctx)
+        if secrets:
+            return {"ok": False, "error": "Secret scan failed — refusing to build a public image: " + "; ".join(secrets[:3])}
+
+        # 3. Build + push (retried on transient daemon drops, like build_and_push).
+        try:
+            build = _run_with_retry(["docker", "build", "-t", image, ctx], timeout=900)
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "docker build exceeded 15 min on every attempt — aborting."}
+        if build.returncode != 0:
+            logger.error("[ImageBuilder] docker build FAILED:\n%s", (build.stderr or "")[-2000:])
+            return {"ok": False, "error": f"docker build failed: {(build.stderr or '')[-500:]}"}
+
+        try:
+            login = _run(["docker", "login", "ghcr.io", "-u", GHCR_USER, "--password-stdin"], 60)
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "docker login timed out."}
+        if login.returncode != 0:
+            logger.error("[ImageBuilder] docker login FAILED:\n%s", login.stderr[-1000:])
+            return {"ok": False, "error": f"docker login failed: {login.stderr[-300:]}"}
+
+        try:
+            push = _run(["docker", "push", image], 600)
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "docker push exceeded 10 min (GHCR limit) — the image may be too large."}
+        if push.returncode != 0:
+            logger.error("[ImageBuilder] docker push FAILED:\n%s", push.stderr[-2000:])
+            return {"ok": False, "error": f"docker push failed: {push.stderr[-500:]}"}
+
+    # 4. Record the base image in the manifest.
+    manifest = load_manifest()
+    manifest["base"] = {
+        "image": image,
+        "built_at": time.time(),
+        "stale": False,
+        "models": [],
+        "custom_nodes": BAKED_CUSTOM_NODES,
+    }
+    save_manifest(manifest)
+    logger.info("[ImageBuilder] Built + pushed ComfyUI-only base image %s (%d baked custom node(s), no models).",
+                image, len(BAKED_CUSTOM_NODES))
+    return {"ok": True, "image": image, "baked": 0}
+
+
 def _generate_dockerfile(baked_entries: list[dict[str, Any]]) -> str:
     """Generate the Dockerfile for one family image.
 
@@ -696,14 +820,23 @@ def _generate_dockerfile(baked_entries: list[dict[str, Any]]) -> str:
 
 
 def image_status() -> dict[str, Any]:
-    """Summary for the UI: enabled, families, stale flags, last build."""
+    """Summary for the UI: enabled, base image, families, stale flags, last build."""
     manifest = load_manifest()
     families = manifest.get("families", {})
+    base = manifest.get("base") or {}
     return {
         "enabled": bool(GHCR_ENABLED and GHCR_USER),
         "user": GHCR_USER,
         "prefix": GHCR_IMAGE_PREFIX,
         "tag": GHCR_TAG,
+        "base": {
+            "name": BASE_FAMILY,
+            "image": base.get("image"),
+            "built_at": base.get("built_at"),
+            "stale": bool(base.get("stale")),
+            "baked_models": len(base.get("models", [])),
+            "baked_nodes": len(base.get("custom_nodes", [])),
+        },
         "families": [
             {
                 "name": fam,
