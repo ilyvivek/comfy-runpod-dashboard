@@ -550,14 +550,28 @@ and all heavy deps) takes ~2-3 min, and 25 MB/s was optimistic, so an 8-model
 pod could be killed with a FALSE "did not become ready" while still installing.
 The 5-minute zero-byte-growth auto-terminate remains the true money-safety net.
 
-### Civitai download auth rule (fixed 2026-08-25)
+### Civitai download auth rule (fixed 2026-08-25, extended 2026-08-27)
 
 Pre-resolved Civitai URLs are PRESIGNED Cloudflare R2 addresses — they MUST be
 downloaded with NO Authorization header. The presigned query string IS the
 authentication; adding our own Bearer header breaks S3 signature validation
 and R2 rejects the download (this silently failed every Civitai checkpoint
 download before 2026-08-25). The bearer header is attached ONLY when the URL
-is still a civitai.com address.
+is still a Civitai address (i.e. resolution failed / gated model served by
+Civitai itself).
+
+CIVITAI.RED (verified live 2026-08-27): the recipe library stores some gated
+model download links on the mirror domain `civitai.red` (e.g.
+`https://civitai.red/api/download/models/<vid>?fileId=<fid>`). These answer
+HTTP 401 WITHOUT the Civitai bearer token and HTTP 307 (redirect to Cloudflare
+R2 / delivery worker) WITH it. The Civitai API key DOES grant access to
+Civitai Red — no separate key is needed. The app now treats ANY `civitai.*`
+domain as Civitai (`is_civitai_url()` in backend/civitai.py): it pre-resolves
+civitai.red URLs to their final presigned R2 link (which then needs no auth
+header) and attaches the bearer header when the URL is still a Civitai
+address. Before 2026-08-27 the app only matched `civitai.com`, so civitai.red
+gated models were downloaded WITHOUT auth, got 401, and every such download
+failed (seen live: 5 of 8 models failed to boot).
 
 ### Prompt-before-generate rule (user mandate 2026-08-25)
 

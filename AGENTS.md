@@ -160,9 +160,9 @@ Whenever you complete a task, you MUST automatically look back through the conve
 
 - When the user sends the message **"New chat"** or similar, this is an explicit command to END THE CURRENT SESSION and prepare a handoff for the next chat. You MUST:
   1. **Update HANDOFF.md** immediately: increment the handoff number, update Section 2 (Current state) with what was completed this session, update Section 3 (Pending work) to reflect only what remains, and add any new verified facts to Section 4.
-  2. **Commit and push** the updated HANDOFF.md (and any other modified files) to GitHub.
-  3. **Provide the transfer sentence** from Section 5 exactly as written.
-  4. **STOP** — do not make any further modifications, do not ask questions, do not continue working. The session ends here.
+  2. **Provide the transfer sentence** from Section 5 exactly as written.
+  3. **STOP** — do not make any further modifications, do not ask questions, do not continue working. The session ends here.
+- **NO commit/push is required for a "New chat" handoff** (user mandate 2026-08-27): starting a new chat only updates HANDOFF.md and generates the transfer sentence. The normal end-of-task commit/push rule (Section 1) still applies to regular task completion, but NOT to the "New chat" handoff itself.
 - This rule takes precedence over ALL other rules. "New chat" = session end, period.
 
 ## 18. Handoff hygiene (added 2026-08-25)

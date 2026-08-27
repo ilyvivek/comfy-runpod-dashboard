@@ -94,12 +94,21 @@ comfy-runpod-dashboard/
 
 ## Civitai-First Model Pipeline (added 2026-08-25)
 
-- **[`backend/civitai.py`](../backend/civitai.py)** — parses every civitai.com
-  link form and resolves it through the REST API (`/models/{id}`,
+- **[`backend/civitai.py`](../backend/civitai.py)** — parses every Civitai
+  link form (any `civitai.*` domain, incl. the `civitai.red` mirror — extended
+  2026-08-27) and resolves it through the API (`/models/{id}`,
   `/model-versions/{vid}`); searches `/models?query=&types=&sort=&limit=`.
   All URLs/filenames come from Civitai's own answers — nothing is guessed.
-  Search retries on intermittent HTTP 503; NSFW filtering is local (the API
+  Search retries on the 503; NSFW filtering is local (the API
   rejects nsfw query params; `nsfwLevel` is a bitmask).
+- **Civitai Red (verified live 2026-08-27):** the recipe library stores some
+  gated model links on `civitai.red`. These answer 401 without the bearer
+  token and 307 (redirect) with it; the Civitai API key grants access there.
+  `is_civitai_url()` matches any `civitai.*` host so these are pre-resolved to
+  their final presigned R2 link (no auth header needed) or downloaded with the
+  bearer header when still a Civitai address. Before this fix the app only
+  matched `civitai.com`, so civitai.red gated models failed with 401 (seen
+  live: 5 of 8 models failed to boot).
 - **Endpoints:** `POST /api/civitai/resolve`, `POST /api/civitai/search`.
 - **Frontend:** paste-a-Civitai-link box next to "+ Add model" auto-fills a
   model row with the correct type, real filename, and direct download URL.

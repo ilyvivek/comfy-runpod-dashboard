@@ -125,6 +125,43 @@ KREA2_TURBO_MODELS = [
 ]
 
 
+async def preflight_check_urls(models: list[dict]) -> list[str]:
+    """Verify every model URL is reachable BEFORE a pod is created (no money spent).
+
+    This catches the 2026-08-27 civitai.red bug class: gated Civitai models
+    answer HTTP 401 without the bearer token, so a pod would boot, fail every
+    download, and burn its whole budget. A cheap HEAD (with the Civitai key for
+    civitai.* URLs) confirms each link resolves before we deploy. Returns a list
+    of problem descriptions (empty = all good).
+    """
+    import httpx
+
+    problems: list[str] = []
+    for m in models:
+        url = m.get("url", "")
+        if not url:
+            problems.append(f"{m.get('filename')}: empty URL")
+            continue
+        headers = {}
+        if "civitai.com" in url or "civitai.red" in url:
+            if config.CIVITAI_API_KEY:
+                headers["Authorization"] = f"Bearer {config.CIVITAI_API_KEY}"
+        try:
+            with httpx.Client(timeout=30.0, follow_redirects=False) as client:
+                r = client.head(url, headers=headers)
+            if r.status_code in (301, 302, 303, 307, 308):
+                log(f"  preflight OK: {m['filename']} -> HTTP {r.status_code} (redirect)")
+            elif r.status_code == 200:
+                log(f"  preflight OK: {m['filename']} -> HTTP 200")
+            else:
+                problems.append(f"{m['filename']}: HTTP {r.status_code} (expected 200/redirect)")
+        except Exception as exc:
+            problems.append(f"{m['filename']}: EXC {exc}")
+    return problems
+
+
+
+
 async def _dump_pod_logs() -> None:
     """Print the pod's own view: disk listing + status JSON + all logs.
 
@@ -271,6 +308,20 @@ async def main() -> int:
         models = KREA2_MODELS
     else:
         models = [{"type": "checkpoints", "url": ckpt_url, "filename": ckpt_filename}]
+
+    # PRE-FLIGHT (2026-08-27): verify every model URL is reachable BEFORE any
+    # money is spent. This catches the civitai.red 401 bug class — a gated model
+    # without the auth token would otherwise boot a pod, fail every download,
+    # and burn the whole budget.
+    log("Pre-flight: checking all model URLs are reachable (no pod created yet)...")
+    problems = await preflight_check_urls(models)
+    if problems:
+        for p in problems:
+            log(f"  PRE-FLIGHT FAIL: {p}")
+        log("FATAL: one or more model URLs are not reachable. Aborting BEFORE creating a pod (cost $0.00).")
+        return 1
+    log("Pre-flight passed: all model URLs reachable.")
+
     log("Creating pod (billing starts now)...")
     # Pass the FULL GPU catalog as candidates (like the real app does) so the
     # backend's VRAM floor can walk up to a GPU large enough for the models.

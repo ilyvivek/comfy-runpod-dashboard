@@ -187,7 +187,10 @@ def cmd_download(name, mtype, url):
     headers = []
     if "huggingface.co" in url:
         headers.append("--header=Authorization: Bearer $HF_TOKEN")
-    elif "civitai.com" in url:
+    elif "civitai.com" in url or "civitai.red" in url:
+        # Match ANY Civitai domain (civitai.com, civitai.red, ...). VERIFIED
+        # LIVE 2026-08-27: civitai.red gated models answer 401 without the
+        # bearer token and 307 (redirect) with it.
         headers.append("--header=Authorization: Bearer $CIVITAI_API_KEY")
     header_str = " ".join(headers)
     cmd = (

@@ -13,6 +13,25 @@ do not duplicate them here.
 ## 2. Current state
 
 - Latest commit: `61f81d1` (pushed). Exe in `dist/` REBUILT from this commit.
+- **2026-08-27 CIVITAI.RED FIX (exe REBUILT, pending user verification).** The
+  most recent app run (19:40, 2026-08-26) FAILED: 5 of 8 model downloads were
+  reported FAILED, so ComfyUI never became ready and the pod was terminated.
+  Root cause (confirmed with a live probe): the recipe library stores gated
+  model links on the mirror domain `civitai.red`, but the app only recognized
+  `civitai.com` as Civitai, so it never attached the Civitai bearer token and
+  every civitai.red download got HTTP 401. The probe proved the Civitai API
+  key DOES grant Civitai Red access (no-auth=401, with-key=307 redirect to
+  Cloudflare R2). Fixes:
+  - New `is_civitai_url()` in `backend/civitai.py` matches ANY `civitai.*`
+    domain; used by `resolve_final_download_url`, the bootstrap auth-header
+    logic in `runpod_manager.py`, and the post-launch download in
+    `pod_status_helper.py`. `parse_civitai_url` regex broadened to `civitai.*`.
+  - `scripts/e2e_test.py` gained a PRE-FLIGHT URL reachability check that
+    verifies every model URL (with the Civitai key for civitai.* URLs) BEFORE
+    a pod is created — so this 401 bug class is caught at $0.00 cost.
+  - Verified: civitai.red URL now pre-resolves to its final presigned R2 link
+    (no auth header needed), exactly like the civitai.com path.
+  - Exe REBUILT from this change.
 - **2026-08-27 BOOT-SPEED SESSION (commit `61f81d1`, exe REBUILT, VERIFIED with
   real pods).** Three more fixes from the user's real-life run analysis:
   - **VRAM FLOOR in the deploy ladder** — the ladder used to walk cheapest-first
@@ -179,7 +198,22 @@ Now verify the fixes in the actual app UI:
    Logs" Downloads view should show all of them downloading at once, not one
    at a time.
 
-### B. Cleanup
+### B. Verify the civitai.red fix in the APP (one app run)
+The exe was REBUILT with the civitai.red fix (2026-08-27). The previous run
+failed because 5 of 8 model downloads (all civitai.red gated models) got HTTP
+401 — the app didn't recognize `civitai.red` as Civitai, so it never attached
+the auth token. Now verify:
+1. Launch the exe, start a pod using a recipe with civitai.red models (e.g.
+   the Krea-2 recipe). Boot must NOT report "FAILED download(s)" for the
+   civitai.red models — they must pre-resolve to their R2 link and download.
+2. Confirm the "Pod Logs" Downloads view shows all models downloading (the
+   civitai.red ones included) and none marked failed.
+3. Generate an image; confirm it saves; terminate the pod ($0 idle).
+4. If any civitai.red model still fails, check `dist/dashboard.log` for the
+   auth mode line ("bearer header (civitai URL)" vs "none (presigned/plain
+   URL)") and the pod's `/alllogs` for the aria2c error.
+
+### C. Cleanup
 - `dist/dashboard.log` rotation at the next confirmed-good milestone.
 - The `test_runs/` folder holds the 4 verified test images + README for future
   regression comparison.
@@ -195,6 +229,16 @@ Now verify the fixes in the actual app UI:
   against the pod proxy; fresh per-call clients work.
 - **ComfyUI bootstrap is `git clone --depth 1` (no pin)** — do NOT re-add a
   pin without a real pod test.
+- **Civitai Red access (verified live 2026-08-27):** the Civitai API key DOES
+  grant access to the `civitai.red` mirror. Gated model download links on
+  civitai.red (e.g. `https://civitai.red/api/download/models/<vid>?fileId=<fid>`)
+  answer HTTP 401 WITHOUT the bearer token and HTTP 307 (redirect to Cloudflare
+  R2 / delivery worker) WITH it. The app must treat ANY `civitai.*` domain as
+  Civitai — `is_civitai_url()` in `backend/civitai.py` does this. Before
+  2026-08-27 the app only matched `civitai.com`, so civitai.red gated models
+  were downloaded without auth, got 401, and every such download failed (seen
+  live: 5 of 8 models failed to boot). The e2e harness now pre-flights every
+  model URL (with the key) before creating a pod.
 - **civitai-red file metadata (verified live 2026-08-26 across 10 files):**
   PNGs carry `prompt` (executable API graph) + `workflow` (UI graph with
   `properties.models` download URLs) tEXt chunks. MP4s carry the SAME JSON in

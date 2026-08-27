@@ -22,7 +22,7 @@ from typing import Any, Optional
 import httpx
 
 from backend.config import CIVITAI_API_KEY, HF_TOKEN, RUNPOD_API_KEY
-from backend.civitai import resolve_final_download_url
+from backend.civitai import is_civitai_url, resolve_final_download_url
 
 logger = logging.getLogger("PodManager")
 
@@ -302,8 +302,10 @@ class RunPodManager:
             seen_filenames.add(key)
             # Track whether this came from Civitai so the auth header survives
             # even after the URL is pre-resolved to a Cloudflare R2 address
-            # (which no longer contains "civitai.com").
-            is_civitai = "civitai.com" in url
+            # (which no longer contains "civitai.com"). Matches ANY Civitai
+            # domain (civitai.com, civitai.red, ...) — VERIFIED LIVE 2026-08-27:
+            # civitai.red gated models answer 401 without the bearer token.
+            is_civitai = is_civitai_url(url)
             # Resolve Civitai URLs to final download URLs
             if is_civitai:
                 final_url = await resolve_final_download_url(url)
@@ -433,15 +435,18 @@ class RunPodManager:
             # sending OUR "Authorization: Bearer" header on top makes S3
             # signature validation FAIL and the download is rejected (this
             # silently killed every Civitai checkpoint download). Only attach
-            # the bearer header when the URL is STILL a civitai.com address
+            # the bearer header when the URL is STILL a Civitai address
             # (i.e. resolution failed / gated model served by Civitai itself).
-            if m.get("is_civitai") and CIVITAI_API_KEY and "civitai.com" in url:
+            # Matches ANY Civitai domain (civitai.com, civitai.red, ...) —
+            # VERIFIED LIVE 2026-08-27: civitai.red gated models answer 401
+            # without the token and 307 (redirect) with it.
+            if m.get("is_civitai") and CIVITAI_API_KEY and is_civitai_url(url):
                 headers.append('--header="Authorization: Bearer $CIVITAI_API_KEY"')
             header_str = " ".join(headers)
             logger.info(
-                "[PodManager] Bootstrap will download %s -> %s (auth mode: %s).",
+                "[PodManager] Bootstrap %s -> %s (auth mode: %s).",
                 url[:120], dest,
-                "bearer header (civitai.com URL)" if headers else "none (presigned/plain URL)",
+                "bearer header (civitai URL)" if headers else "none (presigned/plain URL)",
             )
             # PARALLEL DOWNLOADS (fix 2026-08-27, seen live): the old code ran
             # each aria2c in the background but then BLOCKED on `watch` until

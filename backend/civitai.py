@@ -88,8 +88,31 @@ def _redact(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def is_civitai_url(url: str) -> bool:
+    """True if a URL belongs to ANY Civitai domain (civitai.com, civitai.red, ...).
+
+    VERIFIED LIVE 2026-08-27: the recipe library stores some model download
+    links on the mirror domain `civitai.red` (e.g.
+    https://civitai.red/api/download/models/<vid>?fileId=<fid>). These are
+    gated/early-access models that answer HTTP 401 WITHOUT the Civitai bearer
+    token and HTTP 307 (redirect to Cloudflare R2 / delivery worker) WITH it.
+    The old check `"civitai.com" in url` missed civitai.red, so the app never
+    attached the auth header and every such download failed with 401. Match any
+    `civitai.<tld>` host so all Civitai mirrors are treated the same.
+    """
+    if not url:
+        return False
+    try:
+        from urllib.parse import urlparse
+
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    return host == "civitai.com" or host.endswith(".civitai.com") or host.startswith("civitai.")
+
+
 def parse_civitai_url(url: str) -> dict[str, Any] | None:
-    """Parse ANY civitai.com link form into {'model_id':..} / {'version_id':..}.
+    """Parse ANY Civitai link form into {'model_id':..} / {'version_id':..}.
 
     Accepted forms (all verified against real pages/API):
       - civitai.com/models/<id>
@@ -97,18 +120,21 @@ def parse_civitai_url(url: str) -> dict[str, Any] | None:
       - civitai.com/models/<id>?modelVersionId=<vid>
       - civitai.com/api/download/models/<vid>        (right-click Download)
       - same with or without https:// and/or www.
+      - same on ANY Civitai mirror domain (civitai.red, ...) — VERIFIED LIVE
+        2026-08-27: the recipe library stores gated-model download links on
+        civitai.red, and the API key grants access there too.
     Returns None when the string is not a recognizable Civitai link.
     """
     raw = (url or "").strip()
     m = re.match(
-        r"^(?:https?://)?(?:www\.)?civitai\.com/api/download/models/(\d+)",
+        r"^(?:https?://)?(?:www\.)?civitai\.[a-z]+/api/download/models/(\d+)",
         raw, re.IGNORECASE,
     )
     if m:
         return {"kind": "version", "version_id": int(m.group(1))}
 
     m = re.match(
-        r"^(?:https?://)?(?:www\.)?civitai\.com/models/(\d+)(?:/[^?\s]*)?",
+        r"^(?:https?://)?(?:www\.)?civitai\.[a-z]+/models/(\d+)(?:/[^?\s]*)?",
         raw, re.IGNORECASE,
     )
     if m:
@@ -161,7 +187,7 @@ async def resolve_final_download_url(download_url: str) -> str:
     This avoids aria2c redirect issues with auth headers. The final R2 URL
     works without auth for public models, and with auth for gated models.
     """
-    if not download_url or "civitai.com" not in download_url:
+    if not download_url or not is_civitai_url(download_url):
         return download_url
 
     headers = {}
