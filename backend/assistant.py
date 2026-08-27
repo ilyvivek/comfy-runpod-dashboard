@@ -1076,7 +1076,11 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
             error_text or "not a JSON object with an actions list", raw,
         )
     cleaned = _ACTIONS_RE.sub("", reply).strip()
-    logger.info("[Assistant] Reply proposes %d action(s): %s", len(actions), [a.get("type") for a in actions])
+    # Log the FULL payloads (user request 2026-08-27): the old log only showed
+    # the action TYPES, so it was impossible to see what the AI actually
+    # proposed (e.g. which GPU, which model URL, which pack). Log the complete
+    # JSON so a pasted log is self-describing. Secrets are never in actions.
+    logger.info("[Assistant] Reply proposes %d action(s): %s", len(actions), json.dumps(actions, ensure_ascii=False)[:2000])
     return cleaned, actions, invalid_block, error_text, []
 
 

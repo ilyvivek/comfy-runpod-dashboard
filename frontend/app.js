@@ -280,7 +280,16 @@ function updatePodUi(status) {
     if (["running", "creating", "starting"].includes(status.status) && status.gpu_label) {
         const sel = $("gpu-select");
         const opt = [...sel.options].find((o) => (o.textContent || "").includes(status.gpu_label));
-        if (opt) sel.value = opt.value;
+        if (opt) {
+            sel.value = opt.value;
+            // Show the ACTUAL running cost, not the catalog's display price
+            // (fix 2026-08-27, seen live: the dropdown showed $0.83 but the
+            // deployed pod billed $0.49 — the catalog price is the secure rate,
+            // the ladder may deploy on community at a different rate).
+            if (status.cost_per_hr) {
+                opt.textContent = `${status.gpu_label} — $${status.cost_per_hr.toFixed(2)}/hr (running)`;
+            }
+        }
         sel.disabled = true;
     } else {
         $("gpu-select").disabled = false;
@@ -519,7 +528,12 @@ function addModelRow(type = "checkpoints", url = "", filename = "", sizeMb = 0) 
 
     const typeSel = document.createElement("select");
     typeSel.className = "input";
-    for (const t of ["checkpoints", "vae", "loras", "upscale_models", "controlnet", "embeddings"]) {
+    // NOTE: must include diffusion_models + text_encoders (fix 2026-08-27, seen
+    // live): recipe models are typed 'diffusion_models'/'text_encoders' (Krea-2
+    // uses UNETLoader + CLIPLoader). Without these options the dropdown silently
+    // fell back to 'checkpoints', so the bootstrap downloaded them to
+    // models/checkpoints/ and ComfyUI rejected the graph with "not in []".
+    for (const t of ["checkpoints", "diffusion_models", "text_encoders", "vae", "loras", "upscale_models", "controlnet", "embeddings"]) {
         const opt = document.createElement("option");
         opt.value = t; opt.textContent = t;
         if (t === type) opt.selected = true;
@@ -1665,7 +1679,7 @@ async function init() {
             typeLabel.textContent = "Model type (editable)";
             const typeSel = document.createElement("select");
             typeSel.className = "input";
-            for (const t of ["checkpoints", "vae", "loras", "upscale_models", "controlnet", "embeddings"]) {
+            for (const t of ["checkpoints", "diffusion_models", "text_encoders", "vae", "loras", "upscale_models", "controlnet", "embeddings"]) {
                 const opt = document.createElement("option");
                 opt.value = t; opt.textContent = t;
                 if (t === (action.model_type || "checkpoints")) opt.selected = true;
@@ -1827,17 +1841,17 @@ async function init() {
                 deny.disabled = true;
                 try {
                     const result = await applyAction(action);
-                    log(`Assistant action approved and applied: ${action.type} — ${result}`, "ok");
+                    log(`Assistant action APPROVED and applied: ${action.type} — ${JSON.stringify(action)} — ${result}`, "ok");
                     resolveCard(true);
                 } catch (err) {
                     const msg = err?.message || String(err);
-                    log(`Assistant action FAILED: ${action.type} — ${msg}`, "err");
+                    log(`Assistant action FAILED: ${action.type} — ${JSON.stringify(action)} — ${msg}`, "err");
                     toast(`Apply failed: ${msg}`, "error");
                     resolveCard(false, msg);
                 }
             });
             deny.addEventListener("click", () => {
-                log(`Assistant action denied by user: ${action.type}`);
+                log(`Assistant action DENIED by user: ${action.type} — ${JSON.stringify(action)}`, "warn");
                 resolveCard(false);
             });
         }
@@ -2663,6 +2677,10 @@ async function init() {
         box.appendChild(errMsg);
         box.scrollTop = box.scrollHeight;
         log(`[Dashboard] Generation error surfaced to assistant: ${msg}`, "err");
+        // AUTO-OPEN the assistant panel (user request 2026-08-27): the user
+        // must SEE that the AI was triggered and is working, otherwise they
+        // don't know it's active. setPanelOpen is defined in this scope.
+        try { setPanelOpen(true); } catch (e) { /* panel already open or not ready */ }
         // AUTO-RECOVERY (user request 2026-08-25): ask the assistant to
         // diagnose the error and propose a fix PLAN in real time instead of
         // waiting for the user to notice and type a follow-up. The assistant

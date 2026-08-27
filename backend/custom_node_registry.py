@@ -301,6 +301,41 @@ def _manager_lookup(manager: dict[str, str], name: str) -> str:
     return best
 
 
+def _pack_name_from_url(url: str) -> str:
+    """Derive a registry pack name from a git URL (the repo name).
+
+    e.g. 'https://github.com/jamesWalker55/comfyui-various' -> 'comfyui-various'.
+    Used to persist auto-resolved class→URL mappings into the editable registry
+    so they survive restarts (user request 2026-08-27).
+    """
+    name = (url or "").rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+    return name or ""
+
+
+def _persist_class_resolutions(class_map: dict[str, str]) -> None:
+    """Save auto-resolved class→URL mappings into the editable registry.
+
+    The registry is keyed by PACK NAME, so we derive a pack name from each URL's
+    repo name and store it if not already present. This makes auto-resolution
+    PERMANENT (user request 2026-08-27): a pack resolved once is remembered, so
+    the next run doesn't need the live Manager registry to re-resolve it.
+    """
+    if not class_map:
+        return
+    registry = load_registry()
+    changed = False
+    for url in dict.fromkeys(class_map.values()):
+        if not url:
+            continue
+        name = _pack_name_from_url(url)
+        if name and name not in registry:
+            registry[name] = url
+            changed = True
+            logger.info("[NodeRegistry] Persisted auto-resolved pack '%s' -> %s (so it is remembered next run).", name, url)
+    if changed:
+        save_registry(registry)
+
+
 def resolve_class_nodes(class_types: list[str]) -> dict[str, Any]:
     """Resolve a list of ComfyUI node CLASS_TYPES to the git URLs of the packs
     that provide them.
@@ -324,6 +359,7 @@ def resolve_class_nodes(class_types: list[str]) -> dict[str, Any]:
     urls: list[str] = []
     missing: list[str] = []
     skipped: list[str] = []
+    resolved_map: dict[str, str] = {}
     for cls in class_types or []:
         cls = str(cls).strip()
         if not cls:
@@ -338,12 +374,16 @@ def resolve_class_nodes(class_types: list[str]) -> dict[str, Any]:
         url = _match_class(class_cache, cls)
         if url:
             urls.append(url)
+            resolved_map[cls] = url
         else:
             missing.append(cls)
     if skipped:
         logger.info("[NodeRegistry] Skipped %d built-in ComfyUI class type(s) (not custom nodes): %s", len(skipped), skipped)
     if missing:
         logger.info("[NodeRegistry] %d class type(s) could not be mapped to a pack (not in ComfyUI Manager's nodename_pattern): %s", len(missing), missing)
+    # Persist the resolved class→URL mappings so they survive restarts (user
+    # request 2026-08-27) — a pack resolved once is remembered next run.
+    _persist_class_resolutions(resolved_map)
     return {"urls": urls, "missing": missing}
 
 
@@ -365,6 +405,9 @@ def resolve_class_node_map(class_types: list[str]) -> dict[str, str]:
         url = _match_class(class_cache, cls)
         if url:
             result[cls] = url
+    # Persist the resolved class→URL mappings so they survive restarts (user
+    # request 2026-08-27) — a pack resolved once is remembered next run.
+    _persist_class_resolutions(result)
     return result
 
 

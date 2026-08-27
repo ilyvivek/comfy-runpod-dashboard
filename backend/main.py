@@ -205,6 +205,15 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"Missing configuration: {', '.join(missing)}. Copy .env.example to .env and fill it in.")
     logger.info("[Server] Pod start requested: gpu=%s, %d model(s), %d custom node(s).", req.gpu_label or req.gpu_id, len(req.models), len(req.custom_nodes))
 
+    # 0-MODEL GUARD (fix 2026-08-27, seen live): the AI once launched a pod with
+    # 0 queued models — it cleared the model list, then launched, then generate
+    # failed with "Pod is not running (status: starting)" and the pod billed
+    # $0.12 for nothing. A pod with no models can NEVER generate an image, so
+    # refuse to launch it here (before any money is spent).
+    if not req.models:
+        logger.error("[Server] REFUSING to launch a pod with 0 queued models (gpu=%s) — a pod with no models cannot generate. Nothing was created and nothing is billed.", req.gpu_label or req.gpu_id)
+        raise HTTPException(status_code=409, detail="No models are queued. Add at least one model (e.g. via propose_combos → add_model) before launching a pod — a pod with no models cannot generate an image.")
+
     async def _on_boot(stage: int, label: str, status: str) -> None:
         """Relay staged boot progress (template → running → ComfyUI → models)."""
         await broadcast({"type": "boot_stage", "data": {"stage": stage, "total": 4, "label": label, "status": status}})

@@ -429,7 +429,12 @@ class RunPodManager:
             f"|| {{ echo '[bootstrap] FATAL: git clone of ComfyUI timed out or failed after 300s'; exit 1; }}; fi",
             f"timeout 600 pip install -q -r {COMFYUI_DIR}/requirements.txt "
             f"|| {{ echo '[bootstrap] FATAL: pip install of ComfyUI requirements timed out or failed after 600s'; exit 1; }}",
-            f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings}}",
+            # Include diffusion_models + text_encoders (fix 2026-08-27, seen
+            # live): Krea-2 recipes use UNETLoader (models/diffusion_models) and
+            # CLIPLoader (models/text_encoders). Without these dirs the files
+            # were downloaded to models/checkpoints/ and ComfyUI rejected the
+            # graph with "unet_name/clip_name not in []".
+            f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,diffusion_models,text_encoders,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings}}",
             "",
             "# ---- Download models at datacenter speed (aria2c, 16 connections) ----",
             'python3 /tmp/pod_status.py stage "Downloading models" 2>/dev/null || true',
@@ -1492,6 +1497,13 @@ class RunPodManager:
         # diagnosable from dashboard.log alone — the same data the e2e test
         # script's _dump_pod_logs() captured.
         await self._dump_pod_diagnostics()
+        # AUTO-TERMINATE ON BOOT FAILURE (user request 2026-08-27, seen live):
+        # a pod that fails to boot ComfyUI can NEVER generate an image, so
+        # leaving it running only burns money. The $0-idle guarantee means we
+        # must terminate it here rather than wait for the user to notice. The
+        # diagnostic dump above already captured the reason.
+        logger.error("[PodManager] ComfyUI failed to boot — auto-terminating pod %s to stop billing (it cannot generate).", self.state.pod_id)
+        await self.terminate_pod(reason="ComfyUI failed to boot within budget")
         return False
 
     # ------------------------------------------------------------------ Post-launch model downloads
