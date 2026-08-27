@@ -29,7 +29,9 @@ def main(argv: list[str]) -> int:
     if not result.get("ok"):
         print(f"[build_image] FAILED base image: {result.get('error')}")
         return 1
-    print(f"[build_image] OK base image: {result.get('image')} (ComfyUI + {len(result.get('baked') or [])} baked model(s), no models baked)")
+    size = result.get("size_gb")
+    size_txt = f", uncompressed size ~{size:.2f} GB" if size is not None else ""
+    print(f"[build_image] OK base image: {result.get('image')} (ComfyUI + {len(result.get('baked') or [])} baked model(s), no models baked{size_txt})")
     return 0
 
 

@@ -765,6 +765,18 @@ def build_base_image() -> dict[str, Any]:
             logger.error("[ImageBuilder] docker push FAILED:\n%s", push.stderr[-2000:])
             return {"ok": False, "error": f"docker push failed: {push.stderr[-500:]}"}
 
+        # Report the final image size (compressed, as stored in the registry).
+        # `docker image inspect` gives the uncompressed size; the compressed
+        # (pushed) size is what matters for pull time. Best-effort — never fail
+        # the build if this query fails.
+        size_gb = None
+        try:
+            insp = _run(["docker", "image", "inspect", image, "--format", "{{.Size}}"], 30)
+            if insp.returncode == 0 and insp.stdout.strip().isdigit():
+                size_gb = round(int(insp.stdout.strip()) / (1024 ** 3), 2)
+        except Exception as exc:
+            logger.info("[ImageBuilder] Could not read image size: %s", exc)
+
     # 4. Record the base image in the manifest.
     manifest = load_manifest()
     manifest["base"] = {
@@ -775,9 +787,13 @@ def build_base_image() -> dict[str, Any]:
         "custom_nodes": BAKED_CUSTOM_NODES,
     }
     save_manifest(manifest)
-    logger.info("[ImageBuilder] Built + pushed ComfyUI-only base image %s (%d baked custom node(s), no models).",
-                image, len(BAKED_CUSTOM_NODES))
-    return {"ok": True, "image": image, "baked": 0}
+    if size_gb is not None:
+        logger.info("[ImageBuilder] Built + pushed ComfyUI-only base image %s (%d baked custom node(s), no models). Uncompressed size ~%.2f GB.",
+                    image, len(BAKED_CUSTOM_NODES), size_gb)
+    else:
+        logger.info("[ImageBuilder] Built + pushed ComfyUI-only base image %s (%d baked custom node(s), no models).",
+                    image, len(BAKED_CUSTOM_NODES))
+    return {"ok": True, "image": image, "baked": 0, "size_gb": size_gb}
 
 
 def _generate_dockerfile(baked_entries: list[dict[str, Any]]) -> str:
