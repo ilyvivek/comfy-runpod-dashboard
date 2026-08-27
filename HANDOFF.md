@@ -12,7 +12,28 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: `d738f8d` (pushed). Exe in `dist/` REBUILT from this commit.
+- Latest commit: `61f81d1` (pushed). Exe in `dist/` REBUILT from this commit.
+- **2026-08-27 BOOT-SPEED SESSION (commit `61f81d1`, exe REBUILT, VERIFIED with
+  real pods).** Three more fixes from the user's real-life run analysis:
+  - **VRAM FLOOR in the deploy ladder** — the ladder used to walk cheapest-first
+    across ALL GPUs with no VRAM check. When the user's 24 GB pick was sold out,
+    it fell to an 8 GB RTX 3070 that cannot hold the 12.8 GB Krea-2 model, and
+    the pod became unresponsive (5-min silent hang). Now the ladder computes a
+    minimum VRAM from the queued model sizes and SKIPS any GPU below it. The
+    frontend passes `vram_gb` through `GpuCandidate`. VERIFIED: an 8 GB request
+    is rejected and the ladder walks up to a 16 GB+ GPU.
+  - **PARALLEL DOWNLOADS** — the old bootstrap ran each aria2c in the background
+    but BLOCKED on `watch` until each finished, so a slow download (HuggingFace
+    CDN throttling a 4.8 GB text encoder to ~3 MB/s, ETA 28 min) blocked
+    everything. Now ALL downloads launch in parallel (bash arrays) and the
+    script waits for all of them together. VERIFIED: both recipes download all
+    models simultaneously.
+  - **HARD 5-MINUTE BUDGET in the e2e harness** — the whole setup+generation
+    must finish within 300 s of pod creation or the test fails and terminates.
+  - **VERIFIED with real pods**: Recipe 1 (Krea-2 raw) 234s, Recipe 2 (Krea-2
+    turbo) 311s — both generated an image and terminated. The parallel-download
+    fix is confirmed working (log shows "All downloads launched in parallel").
+  - Plan updated in `plans/boot_reliability_plan.md`.
 - **2026-08-26 BOOT-RELIABILITY SESSION (commits `50dec55`, `d738f8d`, exe
   REBUILT, VERIFIED with real pods).** Root cause of the 9-minute silent hang
   found in `dist/dashboard.log`: the pod-side reporter (port 8189) DIED when
@@ -135,9 +156,9 @@ do not duplicate them here.
 ## 3. Pending work — the next chat does THIS FIRST
 
 ### A. Verify the boot-reliability fixes in the APP (one app run)
-The exe was REBUILT with the boot-reliability fixes (commits `50dec55`,
-`d738f8d`). The real-pod e2e harness already VERIFIED the boot works
-(SD1.5 on 12 GB/24 GB, and the Krea-2 recipe models — all generated an image).
+The exe was REBUILT with all the boot-reliability fixes (commits `50dec55`,
+`d738f8d`, `61f81d1`). The real-pod e2e harness VERIFIED the boot works
+(SD1.5 on 12 GB/24 GB, and BOTH Krea-2 recipes — all generated an image).
 Now verify the fixes in the actual app UI:
 1. Launch the exe, start a pod: boot must show "COMFYUI FULLY BOOTED" ONCE
    with NO false "did not come online in time" error. The budget is now
@@ -151,6 +172,12 @@ Now verify the fixes in the actual app UI:
 5. Confirm the log file `dist/dashboard.log` now contains uvicorn's own lines
    too (unified logging), and that "Account link verified" / "Pod log fetch"
    no longer spam every 30 s / 5 s.
+6. Confirm the VRAM floor: launching a large model (e.g. Krea-2) must NOT
+   deploy to an 8 GB GPU — the ladder should walk up to a 16 GB+ GPU or fail
+   cleanly with a clear message.
+7. Confirm downloads run in PARALLEL: with multiple models queued, the "Pod
+   Logs" Downloads view should show all of them downloading at once, not one
+   at a time.
 
 ### B. Cleanup
 - `dist/dashboard.log` rotation at the next confirmed-good milestone.
