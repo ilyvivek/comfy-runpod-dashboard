@@ -12,7 +12,27 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- Latest commit: `0f8d537` (pushed). Exe in `dist/` REBUILT from that commit.
+- Latest commit: `00c8351` (pushed). Exe in `dist/` REBUILT from that commit.
+- **2026-08-27 PATH-NORMALIZATION + AI-TARGETING FIX (commit `00c8351`, exe
+  REBUILT, pending user verification).** A follow-up real run showed the
+  model-type fix worked (files now download to `models/diffusion_models/` and
+  `models/text_encoders/`, ComfyUI booted in ~124s, GPU ladder correctly picked
+  a 24GB RTX 3090 at $0.22/hr), but generation STILL failed with
+  `unet_name: 'Krea2\\krea2_raw_int8_convrot.safetensors' not in ['krea2_raw_int8_convrot.safetensors']`.
+  Root cause: the recipe's stored graph hardcodes loader inputs WITH a subfolder
+  prefix (`Krea2\...`), but the app downloads to the ROOT of the type folder.
+  Fixes:
+  - **PATH-NORMALIZATION in `inject_parameters`** (`comfy_client.py`): strips any
+    leading subfolder path from every model-name input (`ckpt_name`/`unet_name`/
+    `clip_name`/`vae_name`/`lora_name`), so `Krea2\model.safetensors` →
+    `model.safetensors`. VERIFIED with a temp test (UNETLoader/CLIPLoader/
+    VAELoader all normalized). This makes the AI's manual `edit_workflow` for
+    model names unnecessary.
+  - **AI `edit_workflow` targeting** (`assistant.py`): the instruction now tells
+    the AI to edit the workflow_id shown in the snapshot's "ACTIVE generation
+    source: RECIPE <id>" line, NOT a random workflow (the AI had edited a
+    different workflow, so generation kept using the broken recipe graph).
+  - Backend imports clean; exe REBUILT.
 - **2026-08-27 REAL-RUN FIX SESSION (commit `0f8d537`, exe REBUILT, pending user
   verification).** Diagnosed the user's real app run from `dist/dashboard.log`.
   The pod BOOTED fine (all 5 custom nodes installed) but generation failed with
