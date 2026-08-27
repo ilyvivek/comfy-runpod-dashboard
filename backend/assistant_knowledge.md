@@ -229,6 +229,17 @@ GPU that meets the model's VRAM need. Always verify against the LIVE RunPod
 catalog prices (shown in the snapshot) before finalizing — never assume a
 price or availability.
 
+**VRAM floor = SUM of ALL queued model sizes (user mandate 2026-08-27):** the
+app's deploy ladder computes the minimum GPU VRAM as the TOTAL of every queued
+model's file size (diffusion/checkpoint + text encoder + VAE + LoRAs + all
+others), plus ~2 GB headroom — NOT just the largest single model. So if a
+recipe queues a 19 GB model AND a 10 GB model, the ladder demands a GPU with
+≥ 31 GB and will never pick a 24 GB card. When you recommend a GPU, sum the
+queued models' sizes the same way and name the cheapest card whose VRAM is
+≥ that total + 2 GB. The log line "VRAM floor: N option(s) dropped (need >= X
+GB ...; Y GB total across ALL queued models)" shows the exact number the app
+used.
+
 ### App startup defaults (pre-configured, verified working)
 
 These are the EXACT values the app starts with. When the user asks to adjust

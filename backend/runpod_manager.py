@@ -740,38 +740,35 @@ class RunPodManager:
         # the cheapest small GPU instead of demanding 40 GB. Only when a size
         # is unknown do we fall back to a conservative per-type default.
         #
-        # CONCURRENT-LOAD FIX (2026-08-27, root cause of the 16 GB A4000 OOM):
-        # a generation loads the diffusion model AND the text encoder AND the
-        # VAE into VRAM AT THE SAME TIME. The old logic only looked at the
-        # LARGEST single model (13 GB -> 14.7 GB floor), which wrongly allowed
-        # a 16 GB A4000 — but the full Krea-2 stack (13 + 4.9 + 0.2 GB) needs
-        # ~19 GB and OOM'd. Sum the concurrently-loaded model types instead.
+        # SUM-ALL FIX (user request 2026-08-27): the VRAM floor must be the SUM
+        # of EVERY queued model's size, not just the largest one. If a recipe
+        # queues a 19 GB model AND a 10 GB model, the GPU must handle ~29 GB.
+        # A generation loads the diffusion model + text encoder + VAE into VRAM
+        # at the same time, and the user may swap between queued models, so the
+        # safe floor is the total of all queued model sizes (plus headroom).
+        # The old logic only looked at the LARGEST single model (13 GB -> 14.7
+        # GB floor), which wrongly allowed a 16 GB A4000 — but the full Krea-2
+        # stack (13 + 4.9 + 0.2 GB) needs ~19 GB and OOM'd.
         def _model_vram_gb(m: dict[str, Any]) -> float:
             mtype = (m.get("type") or "").lower()
             size_mb = m.get("size_mb") or 0.0
             if size_mb > 0:
-                # A diffusion model / checkpoint needs ~file GB in VRAM
-                # (verified live 2026-08-26). Convert MB -> GB.
+                # A real model file needs ~file GB in VRAM (verified live
+                # 2026-08-26). Convert MB -> GB.
                 return size_mb / 1024.0
             # Fallback per-type estimates when the real size is unknown.
             if mtype in ("diffusion_models", "checkpoints"):
                 return 13.0  # a large diffusion model / checkpoint (~12.8 GB)
             if mtype in ("text_encoders",):
-                return 5.0   # qwen3vl 4B fp8 (~4.8 GB)
+                return 5.0   # qwen3vl 4B fp16 (~4.8 GB)
             if mtype in ("vae", "loras", "upscale_models", "controlnet", "embeddings"):
                 return 1.0  # small
             return 2.0
         if models:
-            # Sum the models that load into VRAM simultaneously: the diffusion
-            # model / checkpoint, the text encoder, and the VAE. LoRAs and
-            # upscalers are small and load lazily, so they add only headroom.
-            def _loads_together(m: dict[str, Any]) -> bool:
-                return (m.get("type") or "").lower() in (
-                    "diffusion_models", "checkpoints", "text_encoders", "vae",
-                )
-            concurrent = sum(_model_vram_gb(m) for m in models if _loads_together(m))
-            # If nothing matched the "loads together" set (e.g. only LoRAs),
-            # fall back to the largest single model so we never under-size.
+            # Sum EVERY queued model's VRAM footprint (all types). This is the
+            # conservative, user-mandated floor: it can never under-size, no
+            # matter which models are swapped in during a session.
+            concurrent = sum(_model_vram_gb(m) for m in models)
             if concurrent <= 0:
                 concurrent = max((_model_vram_gb(m) for m in models), default=0.0)
             min_vram = concurrent + 2.0  # headroom for activations + ComfyUI
@@ -780,7 +777,7 @@ class RunPodManager:
             dropped = before - len(options)
             if dropped:
                 logger.warning(
-                    "[PodManager] VRAM floor: %d GPU/cloud option(s) dropped (need >= %.0f GB VRAM for the queued models; %.1f GB loads at once). "
+                    "[PodManager] VRAM floor: %d GPU/cloud option(s) dropped (need >= %.0f GB VRAM for the queued models; %.1f GB total across ALL queued models). "
                     "This prevents deploying a model to a GPU too small to run it (seen live: 12.8 GB model on an 8 GB GPU).",
                     dropped, min_vram, concurrent,
                 )

@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-27 (twenty-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-27 (twenty-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3.
 
 ## 1. Project summary
@@ -13,6 +13,34 @@ do not duplicate them here.
 ## 2. Current state
 
 - Latest commit: `00c8351` (pushed). Exe in `dist/` REBUILT from that commit.
+- **2026-08-27 EXE REBUILD + VRAM FLOOR SUM-ALL (this session, pending user
+  verification).** Diagnosed the user's most recent app runs from
+  `dist/dashboard.log`:
+  - **Slow downloads were NOT a GPU problem.** The ladder correctly picked an
+    RTX 3090 · 24 GB ($0.22/hr) with a VRAM floor of "need ≥ 21 GB; 19.0 GB
+    loads at once". Download speed is network-bound, not GPU-bound — the
+    slowness was the recurring HuggingFace/Civitai CDN throttle (downloads
+    crawling at 0–2 MB/s, multiple `Download looks STALLED` warnings). The
+    stall detector (kills a download below 10 MB/s for 300 s) is in place.
+  - **The running exe was STALE — the path-normalization fix was NOT active.**
+    In the 08:12 run (pod `qkvyd8o9whwqyba`, RTX 3090) ComfyUI booted fine
+    (124 s) but generation STILL failed with
+    `unet_name: 'Krea2\\krea2_raw_int8_convrot.safetensors' not in [...]`.
+    The `[ComfyClient] Normalized ... model-name input(s)` log line was
+    MISSING, and even after the AI's `edit_workflow` fix was approved,
+    generation failed again with the same `Krea2\` prefix. Root cause: the
+    exe in `dist/` was not rebuilt with the fix (it is present in source at
+    `comfy_client.py`). **The exe was REBUILT this session so the fix is now
+    active.**
+  - **VRAM floor now SUMS ALL queued model sizes (user mandate 2026-08-27).**
+    `deploy_pod` in `runpod_manager.py` previously summed only the
+    concurrently-loaded types (diffusion/checkpoint + text encoder + vae) and
+    fell back to the largest single model. Per the user's explicit request, it
+    now sums EVERY queued model's size (all types) + 2 GB headroom, so a 19 GB
+    + 10 GB pair demands a ≥ 31 GB GPU. VERIFIED with a temp test (19+10 → 31
+    GB, Krea-2 stack → 20.1 GB, SD1.5 → 4 GB). `assistant_knowledge.md`
+    updated to document the sum-all rule. Exe REBUILT.
+  - Backend imports clean; `node --check frontend/app.js` passes. Exe REBUILT.
 - **2026-08-27 PATH-NORMALIZATION + AI-TARGETING FIX (commit `00c8351`, exe
   REBUILT, pending user verification).** A follow-up real run showed the
   model-type fix worked (files now download to `models/diffusion_models/` and
@@ -364,17 +392,20 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. FINISH the auto node-resolve + AI web-debug session (DONE — committed, exe REBUILT)
-The full plan in `plans/auto_node_resolve_and_ai_web_debug_plan.md` is complete:
-the READ-ONLY web-search half AND the custom-node auto-resolve half (built-in
-node filter, class-type wiring into recipe augmentation + generate pre-flight,
-and the `add_custom_node` AI fallback action) are all implemented, tested, and
-committed. The exe is REBUILT. See Section 2 for the full summary. The only
-remaining step is to VERIFY in the app (one run): click "Use" on the Krea-2
-recipe and confirm the Custom Nodes box pre-fills EVERY pack the graph needs
-(including the one providing `JWFloatDiv`) with no "missing pack" warning, and
-that a generation that hits a missing node now names the exact pack URL to
-install (and the assistant can propose `add_custom_node`).
+### A. VERIFY the path-normalization + model-type fixes in the APP (one run)
+The auto node-resolve + AI web-debug session is DONE and committed. The
+follow-up real-run fixes (model-type routing, bootstrap dirs, path
+normalization, AI edit_workflow targeting) are all committed (`0f8d537`,
+`00c8351`) and the exe is REBUILT. The remaining step is to VERIFY in the app:
+1. Click "Use" on the Krea-2 recipe. The Custom Nodes box must pre-fill every
+   pack; the model rows must keep their real type (`diffusion_models`/
+   `text_encoders`).
+2. Start the pod, generate. It must SUCCEED now — the `Krea2\` subfolder prefix
+   in the recipe graph is stripped at generate time so the model name matches
+   what's on the pod. Check `dist/dashboard.log` for the `[ComfyClient]
+   Normalized ... model-name input(s)` line.
+3. If it still fails, the error must name the exact pack/model; the AI panel
+   auto-opens and the AI's full proposed actions + your approve/deny are logged.
 
 ### B. Verify the boot-reliability fixes in the APP (one app run)
 The exe was REBUILT with all the boot-reliability fixes (commits `50dec55`,
@@ -524,11 +555,14 @@ found". Now verify:
   `rgthree-comfy` -> `rgthree/rgthree-comfy`. The recipe `rc_858fcb9f7e013e9a`
   failed at generate with "Node 'Patch Sage Attention KJ' not found" because
   `comfyui-kjnodes` had no local URL — now auto-resolved.
-- **Dynamic VRAM floor (2026-08-27):** the deploy ladder sums the models that
-  load into VRAM simultaneously (diffusion/checkpoint + text encoder + vae)
-  using real file sizes (size_mb from the frontend), +2 GB headroom. The Krea-2
-  set needs ~27 GB, so 16 GB GPUs are correctly rejected. Disk sizes up to fit
-  ComfyUI + all models.
+- **Dynamic VRAM floor = SUM OF ALL queued models (2026-08-27, user mandate):**
+  the deploy ladder computes the minimum GPU VRAM as the TOTAL of EVERY queued
+  model's file size (all types: diffusion/checkpoint + text encoder + vae +
+  LoRAs + others) using real file sizes (size_mb from the frontend), +2 GB
+  headroom — NOT just the largest single model. So a 19 GB + 10 GB pair demands
+  a ≥ 31 GB GPU. VERIFIED with a temp test (19+10 → 31 GB, Krea-2 stack →
+  20.1 GB, SD1.5 → 4 GB). The log line reads "need >= X GB ...; Y GB total
+  across ALL queued models". Disk sizes up to fit ComfyUI + all models.
 - **Read-only web search (2026-08-27, VERIFIED live):** `backend/web_search.py`
   provides `web_search()` and `fetch_url()`. Backends: Brave (`BRAVE_API_KEY`)
   → Serper (`SERPER_API_KEY`) → DuckDuckGo HTML (no key). The user's Serper key
@@ -619,8 +653,8 @@ found". Now verify:
 ## 5. Transfer sentence (for the user)
 
 Read HANDOFF.md and AGENTS.md in the project root, then continue with the
-pending modifications in HANDOFF.md section 3 (start with section 3B — verify
-the boot-reliability fixes in the app with one run, then the civitai.red fix,
-then the dynamic-sizing/auto-resolve fix, then the download-stall fix, then the
-custom-node install + AI error-feed fix; the auto node-resolve + AI web-debug
-session in section 3A is DONE and committed).
+pending modifications in HANDOFF.md section 3 (start with section 3A — verify
+the path-normalization + model-type fixes in the app with one run: click "Use"
+on the Krea-2 recipe, start the pod, and generate; it should now succeed because
+the `Krea2\` subfolder prefix in the recipe graph is stripped at generate time.
+Then continue with the remaining app-verification items in sections 3B onward).
