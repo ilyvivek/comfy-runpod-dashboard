@@ -811,6 +811,13 @@ does NOT launch pods or run builds):
    (`ghcr.io/<comfyrunpod>/comfy-base:latest`) WITH the `ENTRYPOINT []` fix, on a
    pod (buildah `--isolation=chroot --storage-driver=vfs`, no Docker daemon).
    The build pod is ALWAYS terminated ($0 idle).
+3. **AFTER the push, VERIFY the package is PUBLIC** (RunPod can only pull public
+   images — a private one fails with `IMAGE_AUTH_ERROR`). Check anonymously:
+   `.\venv\Scripts\python.exe -c "import httpx; print(httpx.get('https://ghcr.io/token?scope=repository:comfyrunpod/comfy-base:pull').status_code)"`
+   → 200 = public (OK), 401 = private (set it public at
+   `https://github.com/settings/packages` or run `scripts\make_image_public.py`).
+   The user already set the CURRENT image public manually (2026-08-28), but a
+   REBUILD may reset it — always re-verify after a push.
 - **The base image** carries ComfyUI + pip + the 11 baked custom nodes +
   pod_status_helper, NO models, so EVERY pod skips the ComfyUI clone + pip install
   floor. It downloads no models, so it is fast and uses little disk.
@@ -1071,6 +1078,15 @@ Verify in the app:
   were downloaded without auth, got 401, and every such download failed (seen
   live: 5 of 8 models failed to boot). The e2e harness now pre-flights every
   model URL (with the key) before creating a pod.
+- **GHCR image MUST be PUBLIC (verified live 2026-08-28):** RunPod has NO GitHub
+  credentials, so it can ONLY pull PUBLIC images. A private GHCR package fails
+  pod creation with `IMAGE_AUTH_ERROR: unauthorized to use image
+  ghcr.io/<user>/comfy-base:latest`. After any push, verify anonymous pull
+  returns HTTP 200: `httpx.get("https://ghcr.io/token?scope=repository:<user>/
+  comfy-base:pull")`. Set public at `https://github.com/settings/packages` (the
+  reliable path — a fine-grained PAT returns 404 on the visibility PATCH even
+  with read access). `scripts/make_image_public.py` automates it when the token
+  has `write:packages`.
 - **runpod/pytorch ENTRYPOINT conflict (verified live 2026-08-28):** the base
   image ships `ENTRYPOINT ["/opt/nvidia/nvidia_entrypoint.sh"]`. RunPod overrides
   CMD with our bootstrap (`dockerStartCmd`) but the ENTRYPOINT runs FIRST and
@@ -1309,7 +1325,9 @@ build, so pod build is now the ONLY option): the user runs
 the buildah+skopeo pipeline + GHCR push with a tiny busybox image), then
 `.\venv\Scripts\python.exe scripts\build_image_on_pod.py --base` to rebuild the
 ComfyUI-only base image WITH the `ENTRYPOINT []` fix (the pod currently EXITS
-immediately without it). No duplicate build processes. Then verify
+immediately without it). No duplicate build processes. **After the push, verify
+the package is PUBLIC** (RunPod can only pull public images — a private one
+fails with `IMAGE_AUTH_ERROR`; anonymous pull must return 200). Then verify
 `image_manifest.json` + the base image on GHCR, and the user verifies one pod
 boots from the base image (skipping the ComfyUI install floor, no EXITED error).
 The exe is already rebuilt. Then continue with the app-verification items in
