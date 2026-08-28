@@ -89,6 +89,13 @@ app.add_middleware(
 _active_client: ComfyClient | None = None
 _generation_task: asyncio.Task | None = None
 
+# Last recipe draft built from a civitai.red image-page link (TamperMonkey
+# bridge). The bridge POSTs the scraped model metadata here; the dashboard's
+# "Import from link" button then fetches this stored draft. Stored in memory
+# (not localStorage — that is per-origin and the app cannot read the civitai.red
+# origin's storage). Fix 2026-08-28.
+_last_url_import_draft: dict[str, Any] | None = None
+
 # WebSocket broadcast set for live progress events.
 _progress_sockets: set[WebSocket] = set()
 
@@ -1724,7 +1731,23 @@ async def recipes_import_from_url(req: RecipeImportFromUrlRequest) -> dict[str, 
         },
     }
     logger.info("[Server] Import-from-url built draft: %d model(s), %d problem(s).", len(models_out), len(problems))
+    # Store the draft so the dashboard's "Import from link" button can fetch it
+    # (the bridge posts to the backend; the app UI reads it back here — NOT via
+    # localStorage, which is per-origin and unreadable across origins).
+    global _last_url_import_draft
+    _last_url_import_draft = draft
     return {"ok": True, "draft": draft, "problems": problems, "auto_notes": []}
+
+
+@app.get("/api/recipes/import-from-url/latest")
+async def recipes_import_from_url_latest() -> dict[str, Any]:
+    """Return the most recent recipe draft built from a civitai.red image-page
+    link (posted by the TamperMonkey bridge). The dashboard's "Import from
+    link" button calls this to pull the metadata the bridge already sent.
+    Returns 404 if no draft has been received yet."""
+    if _last_url_import_draft is None:
+        raise HTTPException(status_code=404, detail="No image-page metadata received yet. Open the image on civitai.red and click the blue 'Send to Dashboard' button first.")
+    return {"ok": True, "draft": _last_url_import_draft, "problems": [], "auto_notes": []}
 
 
 @app.post("/api/recipes/autocomplete")
