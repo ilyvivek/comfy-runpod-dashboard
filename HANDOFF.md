@@ -1,16 +1,20 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-28 (thirty-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-28 (thirty-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3. **NEW (2026-08-28):
-the AI agent was re-engineered per the approved spec in `plans/ai_agent_redesign.md`
-— reactive event listeners (agent_listeners.py + /api/listeners + Active Listeners
-panel), guarded-actions enforcement, expert generation logic in the knowledge file,
-per-setting composition (never blind-apply a recipe), recipe source-image storage +
-working Edit button, AI-driven recipe auto-completion through the OpenRouter AI
-(web-search for missing model URLs), and delete-recipe now prunes orphaned
-models/workflows. The recipe database was cleaned to empty (0 models, 0 workflows,
-0 recipes). Exe REBUILT. Pending user verification of the import + AI-search flow
-and the delete-recipe pruning.** The full history is in Section 2.
+diagnosed the pod "EXITED ~2s after create" failure — the GHCR base image
+`ghcr.io/comfyrunpod/comfy-base:latest` was built 26 min BEFORE the `ENTRYPOINT []`
+fix was committed, so it still carries the NVIDIA entrypoint wrapper that conflicts
+with RunPod's dockerStartCmd. Added a Dockerfile-fingerprint staleness guard (a
+Dockerfile change now auto-detects a stale image and falls back to the full
+bootstrap), a "Use pre-built ComfyUI image" toggle in the GPU tier panel (default ON;
+OFF = classic download-everything flow), a `--base` mode to the pod-build tool
+(`scripts/build_image_on_pod.py --base`) so the base image can be rebuilt ON A POD
+(the user's PC crashes on the ~20 GB local build — pod build is now their ONLY
+option), and a small-image ENTRYPOINT test script (`scripts/test_entrypoint_fix.py`).
+Exe REBUILT. Pending: user runs the pod-build `--test` then `--base` to rebuild the
+base image with the fix, then verifies a pod boots from it.** The full history is in
+Section 2.
 
 ## 1. Project summary
 
@@ -792,43 +796,38 @@ run tests):
   Civitai search API intermittently answers HTTP 503 — the API pass may resolve
   fewer models on a given run; the AI web-search step then covers the rest.
 
-### B. REBUILD THE BASE IMAGE WITH `--force` + VERIFY the ComfyUI base image
+### B. REBUILD THE BASE IMAGE ON A POD (user's PC crashes on the local build) + VERIFY
 
-**IMMEDIATE TASK (2026-08-28):** the base image is already built + pushed to GHCR
-and the app now selects it (the `dist/.env` GHCR config was added). BUT the pod
-EXITS immediately (`desiredStatus=EXITED` ~2s after create) because the
-`runpod/pytorch` base image's ENTRYPOINT conflicts with RunPod's `dockerStartCmd`.
-The `ENTRYPOINT []` fix is in the Dockerfile generator, but the image on GHCR is
-the OLD one without it. The next chat must REBUILD the base image with `--force`:
-- `.\venv\Scripts\python.exe -m backend.build_image_cli --force`
-  (or `scripts\build_image.bat --force`), which rebuilds ONLY the ComfyUI-only
-  base image (`ghcr.io/<comfyrunpod>/comfy-base:latest`) with the ENTRYPOINT fix.
-  **No family/model images are built** — the user wants all models downloaded at
-  pod start, so only ComfyUI is baked.
+**IMMEDIATE TASK (2026-08-28):** the base image on GHCR is the OLD one WITHOUT the
+`ENTRYPOINT []` fix, so every pod EXITS ~2s after create. The user's PC CANNOT do
+the ~20 GB local build (it crashes), so the base image MUST be rebuilt ON A POD.
+The pod-build tool now has a `--base` mode. The USER runs (AGENTS.md 8a — the AI
+does NOT launch pods or run builds):
+1. `.\venv\Scripts\python.exe scripts\build_image_on_pod.py --test`
+   — proves the pod buildah+skopeo pipeline + GHCR push with a tiny busybox image
+   (pennies, ~3-5 min). If this fails, STOP and diagnose before the real build.
+2. `.\venv\Scripts\python.exe scripts\build_image_on_pod.py --base`
+   — builds + pushes the ComfyUI-only base image
+   (`ghcr.io/<comfyrunpod>/comfy-base:latest`) WITH the `ENTRYPOINT []` fix, on a
+   pod (buildah `--isolation=chroot --storage-driver=vfs`, no Docker daemon).
+   The build pod is ALWAYS terminated ($0 idle).
 - **The base image** carries ComfyUI + pip + the 11 baked custom nodes +
   pod_status_helper, NO models, so EVERY pod skips the ComfyUI clone + pip install
-  floor. It downloads no models, so it is fast and uses little disk (~5-15 min,
-  ~5-8 GB image).
-- **WATCH DISK:** keep >5 GB free (user mandate). Free space was ~87 GB after the
-  Docker data reset.
+  floor. It downloads no models, so it is fast and uses little disk.
 - **NO DUPLICATE PROCESSES:** before any build, confirm no
-  `build_image_on_pod.py --test` / `-m backend.build_image_cli` python processes are
+  `build_image_on_pod.py` / `-m backend.build_image_cli` python processes are
   already running (earlier duplicate runs looked "stuck" and fought over Docker).
 - After it completes: `image_manifest.json` next to the exe lists the base image
   (under the `"base"` key). The exe is ALREADY REBUILT with the base-image +
   pod-log-merge changes. The USER verifies one pod boots from the base image
   (AGENTS.md rule 8a).
 
-**POD-BASED BUILD = FUTURE/LONG-TERM goal (user wants the pod's fast datacenter
-downloads + server CPU, NOT their PC). Continues from this session's work:**
-- `scripts/build_image_on_pod.py` exists with the buildah+skopeo (no-docker) approach
-  + fail-fast waiter + ~$0.50/hr GPU ladder (L4 24GB→5080→4080 SUPER→4090).
-- KNOWN: dockerd cannot run in an unprivileged RunPod community pod
-  (`PODBUILD-DONE: FATAL dockerd`). Buildah `--isolation=chroot --storage-driver=vfs`
-  is the in-progress replacement — NOT yet proven end-to-end.
-- The next chat can keep improving it (e.g. verify the pod actually boots the buildah
-  path, or test on a RunPod SECURE pod which may allow more). **USER runs every
-  pod-build test** (AGENTS.md 8a — the AI must NOT launch pods or run --test itself).
+**POD-BASED BUILD = NOW THE ONLY OPTION (user mandate 2026-08-28 — their PC crashes
+on the ~20 GB local build).** `scripts/build_image_on_pod.py` uses buildah+skopeo
+(no Docker daemon) + fail-fast waiter + ~$0.50/hr GPU ladder (L4 24GB→5080→4080
+SUPER→4090). KNOWN: dockerd cannot run in an unprivileged RunPod community pod
+(`PODBUILD-DONE: FATAL dockerd`); buildah `--isolation=chroot --storage-driver=vfs`
+is the replacement. **USER runs every pod-build test** (AGENTS.md 8a).
 
 **Verify in the app (one pod boot from the baked image, AFTER the local build lands):**
 1. Launch the exe, open the "Baked Image" card → it must show the ComfyUI base image
@@ -1072,6 +1071,15 @@ Verify in the app:
   were downloaded without auth, got 401, and every such download failed (seen
   live: 5 of 8 models failed to boot). The e2e harness now pre-flights every
   model URL (with the key) before creating a pod.
+- **runpod/pytorch ENTRYPOINT conflict (verified live 2026-08-28):** the base
+  image ships `ENTRYPOINT ["/opt/nvidia/nvidia_entrypoint.sh"]`. RunPod overrides
+  CMD with our bootstrap (`dockerStartCmd`) but the ENTRYPOINT runs FIRST and
+  conflicts, so the container EXITS ~2s after create and the pod reports
+  `desiredStatus=EXITED`. The generated Dockerfile ends with `ENTRYPOINT []`.
+  **A stale image built before the fix still carries the NVIDIA entrypoint and
+  EXITS on every launch** — the image MUST be rebuilt after any Dockerfile change.
+  The manifest now records a `dockerfile_fp` so a Dockerfile change auto-detects
+  a stale image (falls back to the full bootstrap) and triggers a rebuild.
 - **civitai-red file metadata (verified live 2026-08-26 across 10 files):**
   PNGs carry `prompt` (executable API graph) + `workflow` (UI graph with
   `properties.models` download URLs) tEXt chunks. MP4s carry the SAME JSON in
@@ -1295,13 +1303,15 @@ the AI-driven recipe import + autocomplete flow: the user imports a civitai-red
 image, the details window shows the extracted data immediately, then the
 OpenRouter AI searches the web for missing model URLs and autofills them, and
 delete-recipe prunes orphaned models/workflows. Then continue with section 3B —
-REBUILD the base image with `--force` (proven path: `.\venv\Scripts\python.exe
--m backend.build_image_cli --force`, watch disk >5 GB, no duplicate processes)
-so the `ENTRYPOINT []` fix is baked in (the pod currently EXITS immediately
-without it); verify `image_manifest.json` + the base image on GHCR, then the
-user verifies one pod boots from the base image (skipping the ComfyUI install
-floor, no EXITED error). The exe is already rebuilt. The pod-based build
-(buildah) remains the LONG-TERM goal per the user and continues after the local
-build lands. Then continue with the app-verification items in sections 3C
-onward, including the AI generation-autonomy, AI-behavior-logging, and
-missing-custom-node-resolution verifications.
+REBUILD the base image ON A POD (the user's PC crashes on the ~20 GB local
+build, so pod build is now the ONLY option): the user runs
+`.\venv\Scripts\python.exe scripts\build_image_on_pod.py --test` first (proves
+the buildah+skopeo pipeline + GHCR push with a tiny busybox image), then
+`.\venv\Scripts\python.exe scripts\build_image_on_pod.py --base` to rebuild the
+ComfyUI-only base image WITH the `ENTRYPOINT []` fix (the pod currently EXITS
+immediately without it). No duplicate build processes. Then verify
+`image_manifest.json` + the base image on GHCR, and the user verifies one pod
+boots from the base image (skipping the ComfyUI install floor, no EXITED error).
+The exe is already rebuilt. Then continue with the app-verification items in
+sections 3C onward, including the AI generation-autonomy, AI-behavior-logging,
+and missing-custom-node-resolution verifications.

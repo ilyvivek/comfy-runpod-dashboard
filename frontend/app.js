@@ -709,6 +709,9 @@ async function startPod(fallbackStrategy = null) {
         // When the user has chosen a fallback strategy (via the sold-out modal),
         // pass it through so the backend builds the ladder accordingly.
         fallback_strategy: fallbackStrategy,
+        // Use the pre-built ComfyUI image toggle (2026-08-28). When OFF, the
+        // pod uses the default base image and downloads everything at boot.
+        use_baked_image: $("use-baked-image") ? $("use-baked-image").checked : true,
     };
     log(`Launching pod: gpu=${payload.gpu_label}, disk=${payload.container_disk_gb} GB, ${payload.models.length} model(s), ${payload.custom_nodes.length} custom node(s).`);
     $("btn-start").disabled = true;

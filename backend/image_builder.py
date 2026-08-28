@@ -357,6 +357,17 @@ def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
     # Use the ComfyUI-only base image for EVERY launch when it exists. No
     # models are baked, so every queued model downloads at boot.
     if base_manifest and base_manifest.get("image"):
+        # DOCKERFILE-FINGERPRINT STALENESS (2026-08-28, seen live): if the
+        # Dockerfile generation changed since the image was built (e.g. the
+        # ENTRYPOINT [] fix), the recorded image is STALE and must NOT be used —
+        # launching it would EXIT ~2s after create (the NVIDIA entrypoint
+        # wrapper runs first and conflicts with our bootstrap). Fall back to the
+        # default base image + full bootstrap instead of launching a broken pod.
+        recorded_fp = base_manifest.get("dockerfile_fp")
+        if recorded_fp and recorded_fp != _dockerfile_fp():
+            logger.error("[ImageBuilder] Base image %s is STALE (Dockerfile fingerprint %s != current %s) — falling back to the default base image + full bootstrap. Rebuild with scripts\\build_image.bat.",
+                         image, recorded_fp, _dockerfile_fp())
+            return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
         image = base_manifest["image"]
         logger.info("[ImageBuilder] Using the ComfyUI-only base image %s for %d queued model(s); all %d download at boot (no models baked).",
                     image, len(models), len(models))
@@ -795,6 +806,7 @@ def build_base_image() -> dict[str, Any]:
         "stale": False,
         "models": [],
         "custom_nodes": BAKED_CUSTOM_NODES,
+        "dockerfile_fp": _dockerfile_fp(),
     }
     save_manifest(manifest)
     if size_gb is not None:
@@ -831,6 +843,19 @@ def record_base_image() -> dict[str, Any]:
     save_manifest(manifest)
     logger.info("[ImageBuilder] Recorded existing base image %s in the manifest (no rebuild).", image)
     return {"ok": True, "image": image}
+
+
+def _dockerfile_fp() -> str:
+    """Fingerprint of the CURRENT generated base Dockerfile.
+
+    Stored in the manifest at build time. If the Dockerfile generation changes
+    (e.g. the ENTRYPOINT [] fix of 2026-08-28), the fingerprint changes and the
+    recorded image is detected as STALE — so a broken image can never silently
+    keep being used (seen live 2026-08-28: the base image was built 26 min
+    BEFORE the ENTRYPOINT fix was committed, and every pod since then EXITED
+    ~2s after create because the NVIDIA entrypoint wrapper ran first).
+    """
+    return hashlib.sha256(_generate_dockerfile([]).encode("utf-8")).hexdigest()[:16]
 
 
 def _generate_dockerfile(baked_entries: list[dict[str, Any]]) -> str:

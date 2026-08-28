@@ -10,12 +10,18 @@ script is the user-facing tool.
 
 Usage (from the project root, using the venv):
   .\\venv\\Scripts\\python.exe scripts\\build_image_on_pod.py --test
+  .\\venv\\Scripts\\python.exe scripts\\build_image_on_pod.py --base
   .\\venv\\Scripts\\python.exe scripts\\build_image_on_pod.py --family krea2-raw-int8-convrot
   .\\venv\\Scripts\\python.exe scripts\\build_image_on_pod.py            # all families
 
 --test builds a TINY busybox image and pushes it, proving "pod docker works"
 and "GHCR push works" end-to-end before any real models are touched. Run it
 first (it costs pennies and takes ~3-5 min).
+
+--base builds ONLY the ComfyUI-only base image (no models) on the pod. This is
+the image every pod launches from and the one that was broken by the ENTRYPOINT
+conflict (2026-08-28). Use this to rebuild it with the ENTRYPOINT [] fix without
+touching your local PC (which crashes on the ~20 GB local build).
 
 Secrets (never logged, never baked):
   - RUNPOD_API_KEY, CIVITAI_API_KEY, HF_TOKEN are read from dist/.env (the
@@ -281,6 +287,74 @@ def _test_bootstrap(env: dict[str, str]) -> str:
     )
 
 
+def _base_bootstrap(env: dict[str, str]) -> str:
+    """Build + push the ComfyUI-only BASE image (no models) ON the pod.
+
+    This is the image every pod launches from (it carries ComfyUI + pip + the
+    baked custom-node packs + pod_status_helper, NO models). It is the image
+    that was broken by the ENTRYPOINT conflict (2026-08-28) — the fix is
+    `ENTRYPOINT []` in _generate_dockerfile. Building it on a pod avoids the
+    local PC entirely (the user's PC crashes on the ~20 GB local build).
+
+    The base image name matches build_base_image() in backend/image_builder.py:
+        ghcr.io/<user>/<prefix>-base:<tag>
+    """
+    from backend.image_builder import BASE_FAMILY, BAKED_CUSTOM_NODES
+    from shlex import quote as shq
+
+    prefix = env.get("GHCR_IMAGE_PREFIX", "comfy")
+    tag = env.get("GHCR_TAG", "latest")
+    image = f"ghcr.io/{env['GHCR_USER'].lower()}/{prefix}-{BASE_FAMILY}:{tag}"
+
+    # The base Dockerfile (no model layers) — carries the ENTRYPOINT [] fix.
+    dockerfile = _generate_dockerfile([])
+    helper_src = _pod_status_helper_source()
+
+    setup_cmds = [
+        "# ---- write the base Dockerfile + helpers into the build context ----",
+        "mkdir -p /build",
+        "cat > /build/Dockerfile <<'DOCKERFILEEOF'",
+        dockerfile.rstrip("\n"),
+        "DOCKERFILEEOF",
+        "cat > /build/image_manifest.json <<'MANIFESTEOF'",
+        json.dumps({"family": BASE_FAMILY, "models": [], "custom_nodes": BAKED_CUSTOM_NODES}, indent=2),
+        "MANIFESTEOF",
+    ]
+    if helper_src:
+        setup_cmds += [
+            "cat > /build/pod_status_helper.py <<'HELPERSRC'",
+            helper_src.rstrip("\n"),
+            "HELPERSRC",
+        ]
+    setup_cmds += [
+        "# ---- secret scan: never bake a token into a public image ----",
+        "python3 - <<'SCANEOF'",
+        "import pathlib, re",
+        "ctx = pathlib.Path('/build')",
+        'patterns = [r"RUNPOD_API_KEY", r"CIVITAI_API_KEY", r"HF_TOKEN", r"SERPER_API_KEY",',
+        '             r"BRAVE_API_KEY", r"OPENROUTER_API_KEY", r"GHCR_TOKEN", r"ghp_[A-Za-z0-9]{36,}",',
+        '             r"Authorization\\s*:", r"Bearer\\s+[A-Za-z0-9_.-]+"]',
+        "bad = []",
+        "for p in ctx.rglob('*'):",
+        "    if not p.is_file(): continue",
+        "    if p.suffix in ('.safetensors','.ckpt','.pt','.pth','.gguf','.bin'): continue",
+        "    try: text = p.read_text(errors='ignore')",
+        "    except OSError: continue",
+        "    for pat in patterns:",
+        "        if re.search(pat, text): bad.append(f'{p.name}: {pat}')",
+        "if bad:",
+        "    print('SECRET SCAN FAILED:', bad[:5]); raise SystemExit(1)",
+        "print('secret scan: clean')",
+        "SCANEOF",
+    ]
+
+    build_cmds = [
+        "buildah bud --storage-driver=vfs --isolation=chroot -t " + image + " /build",
+        "buildah push --storage-driver=vfs " + image,
+    ]
+    return _pod_build_common_script(env, setup_cmds=setup_cmds, build_cmds=build_cmds)
+
+
 def _family_bootstrap(env: dict[str, str], family: str, models: list[dict]) -> str:
     """Real build: download the family's tier-2 models, generate the Dockerfile, build + push."""
     from shlex import quote as shq
@@ -409,6 +483,17 @@ def main() -> int:
         return 0 if result.get("ok") else 1
 
     import asyncio
+
+    # --base: build ONLY the ComfyUI-only base image (no models) on the pod.
+    # This is the image that was broken by the ENTRYPOINT conflict (2026-08-28)
+    # and the one every pod launches from. Building it on a pod avoids the local
+    # PC entirely (the user's PC crashes on the ~20 GB local build).
+    if "--base" in args:
+        print("[pod-build] --- BASE MODE: ComfyUI-only base image (no models, carries the ENTRYPOINT [] fix) ---")
+        result = asyncio.run(_run_build(env, _base_bootstrap(env), "comfy-build-base", timeout_s=1800))
+        print(f"[pod-build] base image result: {result}")
+        return 0 if result.get("ok") else 1
+
     family = None
     if "--family" in args:
         family = args[args.index("--family") + 1]

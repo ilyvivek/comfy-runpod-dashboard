@@ -727,6 +727,7 @@ class RunPodManager:
         gpu_candidates: list[dict[str, Any]] | None = None,
         on_boot: Optional[Any] = None,
         fallback_strategy: Optional[str] = None,
+        use_baked_image: bool = True,
     ) -> PodState:
         """Deploy a fresh on-demand pod. Refuses if a pod is already active.
 
@@ -763,17 +764,26 @@ class RunPodManager:
         # tier-2 models) and pass its manifest to the bootstrap so it skips the
         # install floor and only downloads the non-baked models. Otherwise fall
         # back to the default base image + full bootstrap (exactly as today).
+        #
+        # USE-BAKED-IMAGE TOGGLE (2026-08-28, user request): the GPU tier panel
+        # has a "Use pre-built ComfyUI image" toggle. When OFF, the pod uses the
+        # default base image and downloads EVERYTHING at boot (the old behavior
+        # before the image existed) — a safe fallback if the baked image is
+        # broken or the user simply wants the classic flow.
         baked_image: Optional[str] = None
         baked_manifest: Optional[dict[str, Any]] = None
-        try:
-            from backend.image_builder import select_image_for_models
-            sel = select_image_for_models(models)
-            baked_image = sel.get("image")
-            baked_manifest = sel.get("manifest")
-        except Exception as exc:
-            logger.warning("[PodManager] Baked-image selection failed (%s) — falling back to the default base image.", exc)
-            baked_image = None
-            baked_manifest = None
+        if use_baked_image:
+            try:
+                from backend.image_builder import select_image_for_models
+                sel = select_image_for_models(models)
+                baked_image = sel.get("image")
+                baked_manifest = sel.get("manifest")
+            except Exception as exc:
+                logger.warning("[PodManager] Baked-image selection failed (%s) — falling back to the default base image.", exc)
+                baked_image = None
+                baked_manifest = None
+        else:
+            logger.info("[PodManager] Baked image DISABLED by the user toggle — using the default base image + full bootstrap (everything downloads at boot).")
         if baked_image:
             logger.info("[PodManager] Launching pod from baked image %s (skips the ComfyUI install floor).", baked_image)
         try:

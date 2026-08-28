@@ -49,6 +49,11 @@
                 <label class="field-label" for="disk-input">Disk size (GB)</label>
                 <input id="disk-input" class="input" type="number" value="30" min="10" max="200">
 
+                <label class="toggle-row" for="use-baked-image" title="When ON, the pod launches from the pre-built ComfyUI image (faster boot). When OFF, everything downloads at pod start — the classic flow before the image existed.">
+                    <input type="checkbox" id="use-baked-image" checked>
+                    <span class="toggle-label">Use pre-built ComfyUI image</span>
+                </label>
+
                 <div class="field-label">Models to download at startup</div>
                 <div id="model-rows"></div>
                 <div class="civitai-resolve-row">

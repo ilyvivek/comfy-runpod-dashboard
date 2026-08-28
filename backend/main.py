@@ -211,6 +211,12 @@ class PodStartRequest(BaseModel):
     #   "same_grade"   -> only GPUs with >= the selected GPU's VRAM.
     #   "cheapest_fit" -> the cheapest GPU that can run the models.
     fallback_strategy: str | None = None
+    # Use the pre-built ComfyUI GHCR image (tiered boot acceleration). When
+    # False, the pod uses the default base image and downloads EVERYTHING at
+    # boot (the old behavior before the image existed). Default True so the
+    # image is used when available (fix 2026-08-28: the stale image EXITED
+    # ~2s after create; the toggle lets the user bypass it entirely).
+    use_baked_image: bool = True
 
 
 class GenerateRequest(BaseModel):
@@ -340,6 +346,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             gpu_candidates=[c.model_dump() for c in req.gpu_candidates],
             on_boot=_on_boot,
             fallback_strategy=req.fallback_strategy,
+            use_baked_image=req.use_baked_image,
         )
     except PodSoldOutError as exc:
         # The selected GPU is sold out and the user hasn't chosen a fallback
