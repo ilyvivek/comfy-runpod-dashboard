@@ -241,7 +241,13 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
         except Exception:
             pass  # transient — keep polling
 
-        # 2) Poll the reporter log.
+        # 2) Poll the reporter log (best-effort — the GHCR check above is the
+        #    RELIABLE completion signal; the reporter is flaky on build pods).
+        #    IMPORTANT (2026-08-28, seen live): do NOT abort on 404s while the
+        #    pod is RUNNING — the reporter came LIVE once (buildah 1.33.7) then
+        #    the proxy went 404/502 intermittently, and the old 240s-404 abort
+        #    killed the wait even though the build was progressing. Only abort
+        #    on EXITED/FAILED (above) or the overall timeout.
         try:
             async with httpx.AsyncClient(timeout=10.0) as c:
                 r = await c.get(f"{base}/bootstraplog")
@@ -264,20 +270,18 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
                     last_line = lines[-1].strip() if lines else "(no output yet)"
                     print(f"[{_ts()}] [pod-build] progress ({len(lines)} lines): {last_line[-200:]}")
             else:
-                if r.status_code == 404:
-                    if continuous_404_since is None:
-                        continuous_404_since = time.time()
-                        print(f"[{_ts()}] [pod-build] reporter not reachable yet (HTTP 404) — pod still booting (grace {int(boot_grace)}s)...")
-                    elif time.time() - continuous_404_since > boot_grace:
-                        print(f"[{_ts()}] [pod-build] FATAL: /bootstraplog stayed HTTP 404 for >{int(boot_grace)}s — the pod likely failed to start its reporter (check the RunPod console for pod {pod_id}).")
-                        return {"ok": False, "error": "reporter 404 too long — pod likely failed to start"}
-                else:
+                # Log the first 404 once, then stay quiet — the pod is RUNNING
+                # and the GHCR check is the real completion signal.
+                if r.status_code == 404 and continuous_404_since is None:
+                    continuous_404_since = time.time()
+                    print(f"[{_ts()}] [pod-build] reporter not reachable (HTTP 404) — relying on the GHCR image check for completion.")
+                elif r.status_code not in (404, 502):
                     print(f"[{_ts()}] [pod-build] /bootstraplog returned HTTP {r.status_code} (pod may still be booting).")
         except Exception as exc:
             print(f"[{_ts()}] [pod-build] reporter poll issue: {exc}")
         time.sleep(5)
-    print(f"[{_ts()}] [pod-build] FATAL: timed out after {int(timeout_s/60)} min — the build did not complete.")
-    return {"ok": False, "error": f"timed out after {int(timeout_s/60)} min"}
+    print(f"[{_ts()}] [pod-build] FATAL: timed out after {int(timeout_s/60)} min — the build did not complete (image {expected_image or '?'} never appeared in GHCR).")
+    return {"ok": False, "error": f"timed out after {int(timeout_s/60)} min — image never appeared in GHCR"}
 
 
 def _pod_build_common_script(env: dict[str, str], setup_cmds: list[str], build_cmds: list[str]) -> str:
