@@ -945,6 +945,17 @@ body.resizing .topbar { transition: none; }
 .recipe-problems[hidden] { display: none; }
 .recipe-problems ul { margin: 4px 0 0; padding-left: 18px; }
 
+/* ---------- Imported source image (user mandate 2026-08-28) ---------- */
+.recipe-import-image-wrap { margin-bottom: 14px; }
+.recipe-import-image-wrap[hidden] { display: none; }
+.recipe-import-image {
+    display: block;
+    max-width: 100%;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: rgba(0, 0, 0, 0.3);
+}
+
 /* ---------- In-window import message (fix 2026-08-28) ---------- */
 .recipe-import-message {
     margin-bottom: 14px;

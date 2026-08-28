@@ -98,6 +98,35 @@ def _terminate_pod_on_exit() -> None:
         logger.warning("[DesktopApp] Exit failsafe could not reach the server (%s) — if a pod was running, verify at runpod.io/console.", exc)
 
 
+import ctypes  # noqa: E402  (used by _OPENFILENAME at module level and the dialogs)
+
+
+class _OPENFILENAME(ctypes.Structure):
+    """Win32 OPENFILENAME struct for the legacy GetOpenFileNameW file dialog."""
+    _fields_ = [
+        ("lStructSize", ctypes.wintypes.DWORD),
+        ("hwndOwner", ctypes.wintypes.HWND),
+        ("hInstance", ctypes.wintypes.HINSTANCE),
+        ("lpstrFilter", ctypes.wintypes.LPCWSTR),
+        ("lpstrCustomFilter", ctypes.wintypes.LPWSTR),
+        ("nMaxCustFilter", ctypes.wintypes.DWORD),
+        ("nFilterIndex", ctypes.wintypes.DWORD),
+        ("lpstrFile", ctypes.wintypes.LPWSTR),
+        ("nMaxFile", ctypes.wintypes.DWORD),
+        ("lpstrFileTitle", ctypes.wintypes.LPWSTR),
+        ("nMaxFileTitle", ctypes.wintypes.DWORD),
+        ("lpstrInitialDir", ctypes.wintypes.LPCWSTR),
+        ("lpstrTitle", ctypes.wintypes.LPCWSTR),
+        ("Flags", ctypes.wintypes.DWORD),
+        ("nFileOffset", ctypes.wintypes.WORD),
+        ("nFileExtension", ctypes.wintypes.WORD),
+        ("lpstrDefExt", ctypes.wintypes.LPCWSTR),
+        ("lCustData", ctypes.wintypes.LPARAM),
+        ("lpfnHook", ctypes.wintypes.LPVOID),
+        ("lpTemplateName", ctypes.wintypes.LPCWSTR),
+    ]
+
+
 class ClipboardApi:
     """Bridge exposed to the page as `window.pywebview.api.clipboard`.
 
@@ -144,6 +173,70 @@ class ClipboardApi:
         except Exception as exc:
             logger.warning("[Clipboard] Copy failed: %s", exc)
             return False
+
+    def open_import_dialog(self) -> dict | None:
+        """Open a native file dialog in the user's civitai-red-downloads folder.
+
+        User mandate 2026-08-28: the user stores images to import in a
+        `civitai-red-downloads` folder next to the exe (user-only — the app
+        never writes app info into it). This opens the Windows file picker
+        there and returns {"path": <absolute path>, "name": <filename>} or None
+        if the user cancels. The frontend then reads the file and imports it.
+        """
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            # Resolve the civitai-red-downloads folder (verbatim name).
+            if getattr(sys, "frozen", False):
+                base = Path(sys.executable).resolve().parent
+            else:
+                base = Path(__file__).resolve().parent
+            folder = base / "civitai-red-downloads"
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass
+
+            # Use the modern IFileOpenDialog via COM for a proper folder-aware
+            # picker. Fall back to the legacy file dialog if COM fails.
+            try:
+                import comtypes.client  # type: ignore
+                from comtypes import GUID  # type: ignore
+
+                # CLSID_FileOpenDialog
+                dlg = comtypes.client.CreateObject(GUID("{DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7}"))
+                # FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST
+                dlg.SetOptions(0x40 | 0x800 | 0x1000)
+                dlg.SetDefaultFolder(str(folder))
+                dlg.SetTitle("Select a civitai-red image/video to import")
+                if dlg.Show(None) != 0:  # S_OK
+                    return None
+                item = dlg.GetResult()
+                path = item.GetDisplayName(0x80000000)  # SIGDN_FILESYSPATH
+                if path:
+                    return {"path": path, "name": Path(path).name}
+                return None
+            except Exception as exc:
+                logger.warning("[ImportDialog] COM dialog open failed (%s) — falling back to legacy.", exc)
+
+            # Legacy GetOpenFileName fallback.
+            buf = ctypes.create_unicode_buffer(1024)
+            ofn = _OPENFILENAME()
+            ofn.lStructSize = ctypes.sizeof(_OPENFILENAME)
+            ofn.lpstrFilter = "Images/Videos\0*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.mov;*.m4v\0All Files\0*.*\0\0"
+            ofn.lpstrFile = buf
+            ofn.nMaxFile = 1024
+            ofn.lpstrInitialDir = str(folder)
+            ofn.lpstrTitle = "Select a recipe image/video to import"
+            ofn.Flags = 0x00001000 | 0x00000004  # OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST
+            if ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
+                path = buf.value
+                return {"path": path, "name": Path(path).name}
+            return None
+        except Exception as exc:
+            logger.warning("[ImportDialog] Could not open the import dialog: %s", exc)
+            return None
 
     def paste(self) -> str:
         """Read text from the Windows clipboard. Returns "" if none/not text."""

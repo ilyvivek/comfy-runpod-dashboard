@@ -254,11 +254,11 @@
                 <!-- In-window import status/error (fix 2026-08-28): messages
                      must be visible inside the modal, not behind the blur. -->
                 <div class="recipe-import-message" id="recipe-import-message" hidden></div>
-                <div class="recipe-drop" id="recipe-drop">
-                    <div class="recipe-drop-icon">⤓</div>
-                    <p>Drop a civitai-red <strong>PNG image</strong> or <strong>MP4 video</strong> here,<br>or click to choose a file.</p>
-                    <p class="hint">The generation recipe is embedded inside the file — nothing is uploaded anywhere.</p>
-                    <input type="file" id="recipe-file" accept=".png,.mp4,.mov,.m4v" hidden>
+                <!-- Imported source image (user mandate 2026-08-28): shown with
+                     a dynamic aspect ratio like the feedback window. -->
+                <div class="recipe-import-image-wrap" id="recipe-import-image-wrap" hidden>
+                    <div class="field-label">Source image</div>
+                    <img id="recipe-import-image" class="recipe-import-image" alt="Source image" />
                 </div>
                 <div id="recipe-preview" hidden>
                     <label class="field-label" for="recipe-name">Recipe name</label>

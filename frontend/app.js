@@ -1175,7 +1175,6 @@ async function refreshRecipes() {
 
 function openRecipeModal() {
     recipeDraft = null;
-    $("recipe-drop").hidden = false;
     $("recipe-preview").hidden = true;
     $("recipe-overlay").hidden = false;
 }
@@ -1201,7 +1200,6 @@ async function importRecipeFile(file) {
     log(`[Dashboard] Importing recipe from ${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)...`);
     // Show the import window immediately so any message is visible in it.
     $("recipe-overlay").hidden = false;
-    $("recipe-drop").hidden = true;
     $("recipe-preview").hidden = true;
     showImportMessage("Reading the file's embedded recipe...", "info");
     const buf = new Uint8Array(await file.arrayBuffer());
@@ -1223,10 +1221,50 @@ async function importRecipeFile(file) {
         return;
     }
     recipeDraft = data.draft;
-    // Show the AI searching state while the backend resolves missing data.
+    // Show the imported image in the window (dynamic aspect ratio, like the
+    // feedback window) so the user sees what the recipe came from.
+    showImportImage(file);
+    // Show the AI searching state, then run the AI missing-data search as a
+    // SEPARATE visible step (fix 2026-08-28): the search must run immediately
+    // after the image is selected and autofill the preview BEFORE saving.
     showImportMessage("AI is searching for missing data...", "info");
-    renderRecipePreview(data.problems || [], data.auto_notes || []);
-    log(`[Dashboard] Recipe parsed: ${(recipeDraft.models || []).length} resource(s), ${(data.problems || []).length} item(s) need input, ${(data.auto_notes || []).length} AI auto-completion note(s).`);
+    try {
+        const auto = await api("/api/recipes/autocomplete", {
+            method: "POST",
+            body: JSON.stringify({ draft: recipeDraft }),
+        });
+        recipeDraft = auto.draft || recipeDraft;
+        renderRecipePreview(auto.problems || [], auto.auto_notes || []);
+        log(`[Dashboard] AI auto-completion done: ${(auto.auto_notes || []).length} note(s), ${(auto.problems || []).length} item(s) still need input.`);
+    } catch (err) {
+        const msg = err?.message || String(err);
+        showImportMessage(`AI search failed: ${msg}`, "error");
+        renderRecipePreview(data.problems || [], []);
+        log(`[Dashboard] AI auto-completion failed: ${msg}`, "err");
+    }
+}
+
+/* Show the imported image in the import window with a dynamic aspect ratio
+   (same approach as the feedback window) so the user sees the source image. */
+function showImportImage(file) {
+    const wrap = $("recipe-import-image-wrap");
+    const img = $("recipe-import-image");
+    if (!wrap || !img) return;
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+        wrap.hidden = false;
+        const maxH = 240;
+        const maxW = Math.max(200, (wrap.parentElement?.clientWidth || 400) - 40);
+        const ratio = img.naturalWidth / img.naturalHeight;
+        let h = maxH;
+        let w = h * ratio;
+        if (w > maxW) { w = maxW; h = w / ratio; }
+        img.style.width = `${Math.round(w)}px`;
+        img.style.height = `${Math.round(h)}px`;
+        log(`[Dashboard] Import image sized: ${img.naturalWidth}x${img.naturalHeight} -> ${Math.round(w)}x${Math.round(h)}.`);
+    };
+    img.onerror = () => { wrap.hidden = true; };
+    img.src = url;
 }
 
 /* Render the AI auto-completion notes (user mandate 2026-08-28): what the AI
@@ -1254,13 +1292,16 @@ function renderAutoNotes(notes) {
 }
 
 function renderRecipePreview(problems) {
-    $("recipe-drop").hidden = true;
     $("recipe-preview").hidden = false;
     // The AI finished searching — hide the status message (the preview + notes
     // now show the result in the window).
     const msgBox = $("recipe-import-message");
     if (msgBox) msgBox.hidden = true;
-    $("recipe-name").value = (recipeDraft.name || "").replace(/[-_]+/g, " ").slice(0, 60);
+    // Name the recipe the source filename WITHOUT the extension (user mandate
+    // 2026-08-28) so it's clear which image each recipe came from. The backend
+    // already sets draft.name = path.stem; keep it verbatim (no underscore/
+    // dash mangling).
+    $("recipe-name").value = (recipeDraft.name || "").slice(0, 60);
     $("recipe-prompt").value = recipeDraft.settings?.prompt || "";
     $("recipe-negative").value = recipeDraft.settings?.negative_prompt || "";
 
@@ -1433,22 +1474,35 @@ async function saveRecipeEdit() {
 }
 
 function wireRecipeImport() {
-    $("btn-recipe-import").addEventListener("click", openRecipeModal);
     $("recipe-close").addEventListener("click", closeRecipeModal);
     $("recipe-save").addEventListener("click", saveRecipeDraft);
     $("edit-recipe-close").addEventListener("click", closeRecipeEdit);
     $("edit-recipe-save").addEventListener("click", saveRecipeEdit);
-    const drop = $("recipe-drop");
     const fileInput = $("recipe-file");
-    drop.addEventListener("click", () => fileInput.click());
-    fileInput.addEventListener("change", () => { importRecipeFile(fileInput.files[0]); fileInput.value = ""; });
-    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("dragover"); });
-    drop.addEventListener("dragleave", () => drop.classList.remove("dragover"));
-    drop.addEventListener("drop", (e) => {
-        e.preventDefault();
-        drop.classList.remove("dragover");
-        importRecipeFile(e.dataTransfer.files[0]);
+    // The Import button opens the file picker in the user's civitai-red-downloads
+    // folder (user mandate 2026-08-28). Uses the pywebview native dialog when
+    // available (it can set a starting directory); otherwise falls back to the
+    // standard input. The drop box was removed — clicking another image just
+    // overrides the current import, so there is no reason to keep it.
+    $("btn-recipe-import").addEventListener("click", async () => {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.open_import_dialog) {
+            try {
+                const picked = await window.pywebview.api.open_import_dialog();
+                if (picked && picked.path) {
+                    const f = await fetch(picked.path).then((r) => r.blob()).catch(() => null);
+                    if (f) {
+                        const file = new File([f], picked.name || "import.png", { type: f.type || "image/png" });
+                        importRecipeFile(file);
+                        return;
+                    }
+                }
+            } catch (err) {
+                log(`[Dashboard] Native import dialog failed: ${err?.message || err} — falling back.`, "warn");
+            }
+        }
+        fileInput.click();
     });
+    fileInput.addEventListener("change", () => { importRecipeFile(fileInput.files[0]); fileInput.value = ""; });
 }
 
 

@@ -1521,8 +1521,13 @@ class RecipeImportRequest(BaseModel):
 
 
 class RecipeConfirmRequest(BaseModel):
-    """A user-confirmed import draft (links filled in where they were missing)."""
+    """A user-confirmed import draft (the draft returned by /api/recipes/import, with links filled in)."""
     draft: dict[str, Any] = Field(description="The draft returned by /api/recipes/import, with links filled in")
+
+
+class RecipeAutocompleteRequest(BaseModel):
+    """A parsed import draft to enrich with AI-driven missing-data search."""
+    draft: dict[str, Any] = Field(description="The draft returned by /api/recipes/import")
 
 
 class RecipeUpdateRequest(BaseModel):
@@ -1594,36 +1599,58 @@ async def recipes_import(req: RecipeImportRequest) -> dict[str, Any]:
         result["draft"]["source_image"] = stored_source
         logger.info("[Server] Recipe import stored source image -> %s", stored_source)
 
-    # AI-DRIVEN AUTO-COMPLETION (user mandate 2026-08-28): autonomously fill in
-    # missing data (research URLs, custom-node packs) so the user only reviews
-    # the AI's work instead of searching manually. The-only-source-of-models
-    # mandate is respected: the AI only resolves the SPECIFIC models already in
-    # the recipe (via a direct Civitai id or the user's own library) — it never
-    # searches for new models. Read-only enrichment of the draft — nothing is
-    # saved and no money is spent.
-    try:
-        from backend.recipe_autocomplete import autocomplete_draft
-        auto = await autocomplete_draft(result["draft"])
-        result["draft"] = auto["draft"]
-        result["auto_notes"] = auto.get("notes", [])
-        logger.info("[Server] Recipe auto-completion: %d note(s) about resolved/missing data.",
-                    len(result.get("auto_notes", [])))
-    except Exception as exc:
-        logger.warning("[Server] Recipe auto-completion FAILED (continuing with the raw draft): %s", exc)
+    # NOTE (2026-08-28): the AI-driven missing-data search is now a SEPARATE
+    # step (/api/recipes/autocomplete) so the frontend can show a visible
+    # "AI is searching for missing data..." state while it runs. The import
+    # endpoint returns the RAW parsed draft; the frontend then calls the
+    # autocomplete endpoint and re-renders with the filled-in data.
 
-    # RECOMPUTE PROBLEMS AFTER AUTO-COMPLETION (fix 2026-08-28): the problems
-    # list was built BEFORE the AI filled in missing links, so a model the AI
-    # just resolved still appeared in "Needs your attention". Rebuild it from
-    # the CURRENT draft so only genuinely-still-missing models are flagged.
     problems = []
     for m in result["draft"].get("models", []):
         if not isinstance(m, dict):
             continue
         if not str(m.get("url") or "").strip():
-            problems.append(f"'{m.get('filename')}' ({m.get('type')}): no download link — paste one from the civitai/HuggingFace page.")
+            problems.append(f"'{m.get('filename')}' ({m.get('type')}): no download URL — paste one from the civitai/HuggingFace page.")
     logger.info("[Server] Recipe import parsed %s: %d resource(s), %d item(s) still need the user's input.",
                 req.filename, len(result["draft"].get("models", [])), len(problems))
-    return {"ok": True, "draft": result["draft"], "problems": problems, "auto_notes": result.get("auto_notes", [])}
+    return {"ok": True, "draft": result["draft"], "problems": problems, "auto_notes": []}
+
+
+@app.post("/api/recipes/autocomplete")
+async def recipes_autocomplete(req: RecipeAutocompleteRequest) -> dict[str, Any]:
+    """AI-driven missing-data search for a parsed import draft (user mandate 2026-08-28).
+
+    The frontend calls this AFTER parsing an image, so the user sees a visible
+    "AI is searching for missing data..." state while it runs. The AI fills in
+    missing download URLs and custom-node packs, then the frontend re-renders
+    the preview with the completed data BEFORE the user saves.
+
+    The only-source-of-models mandate is respected: the AI only resolves the
+    SPECIFIC models already in the recipe (via a direct Civitai id or the
+    user's own library) — it NEVER searches for new models. Read-only — nothing
+    is saved and no money is spent.
+    """
+    from backend.recipe_autocomplete import autocomplete_draft
+
+    logger.info("[Server] Recipe AI auto-completion requested for %d model(s).",
+                len((req.draft or {}).get("models", [])))
+    try:
+        auto = await autocomplete_draft(req.draft or {})
+    except Exception as exc:
+        logger.warning("[Server] Recipe auto-completion FAILED (returning the raw draft): %s", exc)
+        return {"ok": True, "draft": req.draft or {}, "auto_notes": [], "error": str(exc)}
+
+    # Recompute problems AFTER the AI filled in missing links so only genuinely
+    # still-missing models are flagged (fix 2026-08-28).
+    problems = []
+    for m in auto["draft"].get("models", []):
+        if not isinstance(m, dict):
+            continue
+        if not str(m.get("url") or "").strip():
+            problems.append(f"'{m.get('filename')}' ({m.get('type')}): no download URL — paste one from the civitai/HuggingFace page.")
+    logger.info("[Server] Autocomplete finished: %d note(s), %d item(s) still need the user's input.",
+                len(auto.get("notes", [])), len(problems))
+    return {"ok": True, "draft": auto["draft"], "problems": problems, "auto_notes": auto.get("notes", [])}
 
 
 @app.post("/api/recipes/confirm")
@@ -1645,6 +1672,31 @@ async def recipes_confirm(req: RecipeConfirmRequest) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("[Server] Image stale-check after recipe import failed: %s", exc)
     return result
+
+
+@app.get("/api/recipes/import-folder")
+async def recipes_import_folder() -> dict[str, Any]:
+    """Resolve the user's civitai-downloads folder path (for the file picker).
+
+    The user stores images to import in a `civitai-downloads` folder in the
+    project (user mandate 2026-08-28). This folder is USER-ONLY — the app never
+    writes app data to it. The path is returned so the frontend can open the
+    file picker there. In frozen (exe) mode the folder is next to the exe.
+    """
+    import sys as _sys
+    from pathlib import Path as _Path
+
+    if getattr(_sys, "frozen", False):
+        base = _Path(_sys.executable).resolve().parent
+    else:
+        base = _Path(__file__).resolve().parent.parent
+    folder = base / "civitai-downloads"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("[Server] Could not create civitai-downloads folder %s: %s", folder, exc)
+    logger.info("[Server] Import folder resolved -> %s (exists=%s).", folder, folder.exists())
+    return {"ok": True, "path": str(folder)}
 
 
 @app.get("/api/recipes")
