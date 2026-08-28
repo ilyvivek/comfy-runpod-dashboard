@@ -678,9 +678,9 @@ def build_and_push(family: str, models: list[dict[str, Any]]) -> dict[str, Any]:
             return {"ok": False, "error": f"docker login failed: {login.stderr[-300:]}"}
 
         try:
-            push = _run(["docker", "push", image], 600)
+            push = _run(["docker", "push", image], 1800)
         except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "docker push exceeded 10 min (GHCR limit) — the image may be too large."}
+            return {"ok": False, "error": "docker push exceeded 30 min — the image may be too large or the upload is very slow."}
         if push.returncode != 0:
             logger.error("[ImageBuilder] docker push FAILED:\n%s", push.stderr[-2000:])
             return {"ok": False, "error": f"docker push failed: {push.stderr[-500:]}"}
@@ -768,9 +768,9 @@ def build_base_image() -> dict[str, Any]:
             return {"ok": False, "error": f"docker login failed: {login.stderr[-300:]}"}
 
         try:
-            push = _run(["docker", "push", image], 600)
+            push = _run(["docker", "push", image], 1800)
         except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "docker push exceeded 10 min (GHCR limit) — the image may be too large."}
+            return {"ok": False, "error": "docker push exceeded 30 min — the image may be too large or the upload is very slow."}
         if push.returncode != 0:
             logger.error("[ImageBuilder] docker push FAILED:\n%s", push.stderr[-2000:])
             return {"ok": False, "error": f"docker push failed: {push.stderr[-500:]}"}
