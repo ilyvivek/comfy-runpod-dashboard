@@ -5,7 +5,9 @@ Used by scripts/build_image.bat. Builds ONLY the ComfyUI-only base image
 All models download at pod start — nothing is baked into the image.
 
 Run from the project root:
-    .\\venv\\Scripts\\python.exe -m backend.build_image_cli
+    .\\venv\\Scripts\\python.exe -m backend.build_image_cli [--force]
+    --force  rebuild even if the manifest says it is already built (e.g. after
+             a Dockerfile change like the ENTRYPOINT fix).
 """
 from __future__ import annotations
 
@@ -15,13 +17,15 @@ from backend.image_builder import build_base_image, load_manifest
 
 
 def main(argv: list[str]) -> int:
+    force = "--force" in argv
     manifest = load_manifest()
     base = manifest.get("base") or {}
 
-    # Build the base image if it is missing or stale. (It is never "stale" from
-    # new models — it has no models — so this is effectively a one-time build.)
-    if base.get("image") and not base.get("stale"):
-        print(f"[build_image] ComfyUI base image already built: {base.get('image')} — nothing to do.")
+    # Build the base image if it is missing or stale, or --force was passed.
+    # (It is never "stale" from new models — it has no models — so without
+    # --force this is effectively a one-time build.)
+    if not force and base.get("image") and not base.get("stale"):
+        print(f"[build_image] ComfyUI base image already built: {base.get('image')} — nothing to do. (Use --force to rebuild.)")
         return 0
 
     print("[build_image] === Building the ComfyUI-only base image (no models) ===")
