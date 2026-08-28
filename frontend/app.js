@@ -1286,9 +1286,17 @@ async function saveRecipeDraft() {
 let recipeEditId = null;   // the recipe id currently being edited
 
 async function openRecipeEdit(recipeId) {
+    log(`[Dashboard] openRecipeEdit called for ${recipeId}.`);
     try {
         const recipe = await api(`/api/recipes/${encodeURIComponent(recipeId)}`);
+        log(`[Dashboard] Recipe ${recipeId} fetched OK (${(recipe.models || []).length} resource(s)).`);
         recipeEditId = recipeId;
+        const overlay = $("edit-recipe-overlay");
+        if (!overlay) {
+            log("[Dashboard] ERROR: edit-recipe-overlay element NOT FOUND in the DOM.", "err");
+            toast("Edit modal element is missing — please relaunch the app.", "error");
+            return;
+        }
         $("edit-recipe-name").value = recipe.name || "";
         $("edit-recipe-prompt").value = recipe.prompt || "";
         $("edit-recipe-negative").value = recipe.negative_prompt || "";
@@ -1319,9 +1327,10 @@ async function openRecipeEdit(recipeId) {
         $("edit-recipe-customnodes").innerHTML = packs.map((p) => `<span class="chip">${escapeHtml(p)}</span>`).join("");
         // Workflow info.
         $("edit-recipe-workflow").textContent = recipe.workflow_id || "(none)";
-        $("edit-recipe-overlay").hidden = false;
+        overlay.hidden = false;
         log(`[Dashboard] Opened recipe edit for ${recipeId} (${(recipe.models || []).length} resource(s)).`);
     } catch (err) {
+        log(`[Dashboard] openRecipeEdit FAILED for ${recipeId}: ${err?.message || err}`, "err");
         toast(`Could not open recipe: ${err?.message || err}`, "error");
     }
 }
