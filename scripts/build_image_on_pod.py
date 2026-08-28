@@ -88,15 +88,14 @@ async def _deploy_build_pod(env: dict[str, str], bootstrap: str, disk_gb: int, n
         sys.exit("[pod-build] GHCR_USER/GHCR_TOKEN missing — cannot push to GHCR.")
     auth = {"Authorization": f"Bearer {env['RUNPOD_API_KEY']}"}
     async with httpx.AsyncClient(timeout=30.0) as client:
-        # BUILD POD IMAGE (2026-08-28, seen live): the build pod does NOT need
-        # CUDA — it only installs buildah/skopeo and builds an image. Using the
-        # runpod/pytorch base image (BASE_IMAGE) caused the container to EXIT
-        # immediately because its NVIDIA ENTRYPOINT wrapper conflicts with
-        # RunPod's dockerStartCmd (the SAME bug that broke the ComfyUI base
-        # image). A plain Ubuntu image has NO NVIDIA ENTRYPOINT, so our
-        # bootstrap runs as the container's main process and the reporter
-        # (port 8189) comes up. buildah/skopeo are installed by the bootstrap.
-        build_image = "ubuntu:24.04"
+        # BUILD POD IMAGE (2026-08-28): the build pod does NOT need CUDA — it
+        # only builds an image. Use the pre-baked BUILDER image
+        # (ghcr.io/<user>/comfy-builder:latest = ubuntu + python3 + buildah +
+        # skopeo) so the pod SKIPS the slow apt-get install of buildah/skopeo
+        # (the real bottleneck). If the builder image isn't public yet, fall
+        # back to plain ubuntu:24.04 (the bootstrap then installs the tools).
+        builder_image = f"ghcr.io/{env['GHCR_USER'].lower()}/comfy-builder:latest"
+        build_image = builder_image if await _ghcr_has_image(builder_image) else "ubuntu:24.04"
         tpl = {
             "name": f"{name_tag}-{int(time.time())}",
             "imageName": build_image,
@@ -107,46 +106,70 @@ async def _deploy_build_pod(env: dict[str, str], bootstrap: str, disk_gb: int, n
             "env": {"GHCR_TOKEN": env["GHCR_TOKEN"]},
             "dockerStartCmd": ["bash", "-lc", bootstrap],
         }
-        print(f"[pod-build] build pod image: {build_image} (plain Ubuntu — no NVIDIA ENTRYPOINT, so the container stays up).")
+        if build_image == builder_image:
+            print(f"[pod-build] build pod image: {builder_image} (pre-baked builder — skips the slow buildah install).")
+        else:
+            print(f"[pod-build] build pod image: ubuntu:24.04 (builder image not public yet — the bootstrap will install buildah/skopeo).")
         r = await client.post(f"{REST_URL}/templates", json=tpl, headers=auth)
         if r.status_code not in (200, 201):
             sys.exit(f"[pod-build] template creation FAILED: HTTP {r.status_code} {_redact(r.text[:400])}")
         template_id = r.json().get("id")
         print(f"[pod-build] ephemeral template {template_id} created.")
 
-        # ~$0.50/hr GPU (user request 2026-08-27): the build is CPU/IO-heavy, so
-        # a mid-range card with plenty of RAM is ideal (L4 24GB / RTX 5080 16GB
-        # / RTX 4080 SUPER 16GB — all ~$0.50/hr community). Verified live against
-        # the RunPod GPU catalog:
-        gpu_ids = [
-            "NVIDIA L4",                              # comm $0.44, 24GB — top pick
-            "NVIDIA GeForce RTX 5080",                # comm $0.39 / sec $0.59
-            "NVIDIA GeForce RTX 4080 SUPER",          # comm $0.28 / sec $0.50
-            "NVIDIA GeForce RTX 4090",                # comm $0.34 / sec $0.74 (fallback)
-            "NVIDIA GeForce RTX 3090",                # comm $0.27 (last resort)
-        ]
+        # CPU-ONLY POD (2026-08-28, user decision): the build NEVER touches the
+        # GPU — it is pure CPU/disk/network work (apt-get install buildah, then
+        # buildah build + push). RunPod creates a CPU-only pod when gpuTypeIds is
+        # OMITTED. CPU-only pods are ~$0.10-0.20/hr vs ~$0.50/hr for the GPU
+        # cards — same speed, 3-5x cheaper. Try CPU-only FIRST; fall back to a
+        # cheap GPU only if CPU-only is unavailable.
         pod = None
         last_err = ""
-        for gpu in gpu_ids:
-            body = {
-                "name": f"{name_tag}-{int(time.time())}",
-                "templateId": template_id,
-                "gpuTypeIds": [gpu],
-                "cloudType": "COMMUNITY",
-                "containerDiskInGb": disk_gb,
-                "volumeInGb": 0,
-                "ports": [f"{STATUS_PORT}/http"],
-                "env": {"GHCR_TOKEN": env["GHCR_TOKEN"]},
-                "supportPublicIp": True,
-            }
-            rr = await client.post(f"{REST_URL}/pods", json=body, headers=auth)
-            if rr.status_code < 400:
-                pod = rr.json()
-                break
-            last_err = f"GPU {gpu}: {_redact(rr.text[:200])}"
-            print(f"[pod-build] deploy attempt on {gpu} rejected: {last_err}")
+        # 1) CPU-only (omit gpuTypeIds).
+        cpu_body = {
+            "name": f"{name_tag}-{int(time.time())}",
+            "templateId": template_id,
+            "cloudType": "COMMUNITY",
+            "containerDiskInGb": disk_gb,
+            "volumeInGb": 0,
+            "ports": [f"{STATUS_PORT}/http"],
+            "env": {"GHCR_TOKEN": env["GHCR_TOKEN"]},
+            "supportPublicIp": True,
+        }
+        rr = await client.post(f"{REST_URL}/pods", json=cpu_body, headers=auth)
+        if rr.status_code < 400:
+            pod = rr.json()
+            print("[pod-build] deployed a CPU-ONLY pod (no GPU — the build never needs one, and it is ~3-5x cheaper).")
+        else:
+            last_err = f"CPU-only: {_redact(rr.text[:200])}"
+            print(f"[pod-build] CPU-only deploy rejected ({last_err}) — falling back to a cheap GPU.")
+            # 2) GPU fallback (cheap cards, ~$0.50/hr).
+            gpu_ids = [
+                "NVIDIA L4",                              # comm $0.44, 24GB — top pick
+                "NVIDIA GeForce RTX 5080",                # comm $0.39 / sec $0.59
+                "NVIDIA GeForce RTX 4080 SUPER",          # comm $0.28 / sec $0.50
+                "NVIDIA GeForce RTX 4090",                # comm $0.34 / sec $0.74 (fallback)
+                "NVIDIA GeForce RTX 3090",                # comm $0.27 (last resort)
+            ]
+            for gpu in gpu_ids:
+                body = {
+                    "name": f"{name_tag}-{int(time.time())}",
+                    "templateId": template_id,
+                    "gpuTypeIds": [gpu],
+                    "cloudType": "COMMUNITY",
+                    "containerDiskInGb": disk_gb,
+                    "volumeInGb": 0,
+                    "ports": [f"{STATUS_PORT}/http"],
+                    "env": {"GHCR_TOKEN": env["GHCR_TOKEN"]},
+                    "supportPublicIp": True,
+                }
+                rr = await client.post(f"{REST_URL}/pods", json=body, headers=auth)
+                if rr.status_code < 400:
+                    pod = rr.json()
+                    break
+                last_err = f"GPU {gpu}: {_redact(rr.text[:200])}"
+                print(f"[pod-build] deploy attempt on {gpu} rejected: {last_err}")
         if not pod:
-            sys.exit(f"[pod-build] no GPU accepted: {last_err}")
+            sys.exit(f"[pod-build] no CPU-only or GPU accepted: {last_err}")
     return pod["id"], template_id
 
 
@@ -339,8 +362,16 @@ def _pod_build_common_script(env: dict[str, str], setup_cmds: list[str], build_c
             'python3 /tmp/pod_status.py stage "Installing build tool" 2>/dev/null || true',
         ]
     lines += [
-        "# ---- install the build tools (slow — reporter is already up) ----",
-        "apt-get install -y -qq buildah aria2 git skopeo >/dev/null 2>&1 || echo '[pod-build] WARN: apt install had issues (continuing)'",
+        "# ---- build tools (SKIP the slow install if the builder image already has them) ----",
+        "# 2026-08-28: the pre-baked builder image (comfy-builder) already contains",
+        "# python3 + buildah + skopeo, so a build pod using it skips this install",
+        "# entirely (the real speedup). Only install if buildah is missing.",
+        "if ! command -v buildah >/dev/null 2>&1; then",
+        "  echo '[pod-build] buildah not present — installing buildah + skopeo (slow, one-time)...'",
+        "  apt-get install -y -qq buildah aria2 git skopeo >/dev/null 2>&1 || echo '[pod-build] WARN: apt install had issues (continuing)'",
+        "else",
+        "  echo '[pod-build] buildah already present (builder image) — skipping the slow install.'",
+        "fi",
         "export BUILDAH_ISOLATION=chroot",
         "export STORAGE_DRIVER=vfs",
         # vfs storage needs a directory; buildah creates it. Ensure permissions.
@@ -374,6 +405,36 @@ def _pod_build_common_script(env: dict[str, str], setup_cmds: list[str], build_c
         "sleep 120  # keep the reporter alive so the local script reads completion",
     ]
     return "\n".join(lines) + "\n"
+
+
+def _builder_bootstrap(env: dict[str, str]) -> str:
+    """Build + push the small BUILDER image (ubuntu + python3 + buildah + skopeo).
+
+    This is the image every build pod pulls so it can SKIP the slow apt-get
+    install of buildah/skopeo (the real bottleneck — hundreds of MB of deps,
+    several minutes, CPU-bound). It is small (~1-2 GB, NO models, NO ComfyUI),
+    so it can be built ONCE on the local PC without crashing (the 20 GB crash
+    was from the models, not this).
+
+    Image name: ghcr.io/<user>/comfy-builder:latest
+    """
+    from shlex import quote as shq
+    img = "ghcr.io/" + env["GHCR_USER"].lower() + "/comfy-builder:latest"
+    return _pod_build_common_script(
+        env,
+        setup_cmds=[
+            "# ---- builder context ----",
+            "mkdir -p /build",
+            "cat > /build/Dockerfile <<'DOCKERFILEEOF'",
+            "FROM ubuntu:24.04",
+            "RUN apt-get update -qq && apt-get install -y -qq python3 buildah aria2 git skopeo >/dev/null 2>&1 || true",
+            "DOCKERFILEEOF",
+        ],
+        build_cmds=[
+            f"buildah bud --storage-driver=vfs --isolation=chroot -t {img} /build",
+            f"buildah push --storage-driver=vfs {img}",
+        ],
+    )
 
 
 def _test_bootstrap(env: dict[str, str]) -> str:
@@ -592,6 +653,16 @@ def main() -> int:
         return 0 if result.get("ok") else 1
 
     import asyncio
+
+    # --builder: build + push the small BUILDER image (ubuntu + python3 +
+    # buildah + skopeo). Build pods pull this so they SKIP the slow apt-get
+    # install. Small enough to build on the local PC (no models, no ComfyUI).
+    if "--builder" in args:
+        print("[pod-build] --- BUILDER MODE: small builder image (ubuntu + python3 + buildah + skopeo) ---")
+        builder_img = "ghcr.io/" + env["GHCR_USER"].lower() + "/comfy-builder:latest"
+        result = asyncio.run(_run_build(env, _builder_bootstrap(env), "comfy-build-builder", timeout_s=1200, expected_image=builder_img))
+        print(f"[pod-build] builder image result: {result}")
+        return 0 if result.get("ok") else 1
 
     # --base: build ONLY the ComfyUI-only base image (no models) on the pod.
     # This is the image that was broken by the ENTRYPOINT conflict (2026-08-28)
