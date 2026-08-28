@@ -1238,9 +1238,12 @@ async function importRecipeFromBase64(filename, dataBase64, file) {
     } else {
         showImportImageFromBase64(dataBase64);
     }
-    // Show the AI searching state, then run the AI missing-data search as a
-    // SEPARATE visible step (fix 2026-08-28): the search must run immediately
-    // after the image is selected and autofill the preview BEFORE saving.
+    // STEP 1 (fix 2026-08-28): render the EXTRACTED data IMMEDIATELY so the
+    // user always sees what was in the file, even before the AI search runs.
+    renderRecipePreview(data.problems || [], []);
+    // STEP 2: then run the AI missing-data search (via OpenRouter web search)
+    // and AUTOFILL the missing fields. The user sees the extracted data first,
+    // then the AI fills in the gaps.
     showImportMessage("AI is searching for missing data...", "info");
     try {
         const auto = await api("/api/recipes/autocomplete", {
@@ -1253,7 +1256,6 @@ async function importRecipeFromBase64(filename, dataBase64, file) {
     } catch (err) {
         const msg = err?.message || String(err);
         showImportMessage(`AI search failed: ${msg}`, "error");
-        renderRecipePreview(data.problems || [], []);
         log(`[Dashboard] AI auto-completion failed: ${msg}`, "err");
     }
 }
