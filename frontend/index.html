@@ -298,6 +298,11 @@
                 <div id="recipe-preview" hidden>
                     <label class="field-label" for="recipe-name">Recipe name</label>
                     <input id="recipe-name" class="input" placeholder="Name this recipe">
+                    <!-- Conflicting values between the file and the image page
+                         (user mandate 2026-08-28): each row offers a File /
+                         Image page choice. Shown only when the merge finds a
+                         conflict. -->
+                    <div id="recipe-conflicts" class="recipe-conflicts" hidden></div>
                     <!-- AI auto-completion notes (user mandate 2026-08-28) -->
                     <div id="recipe-auto-notes" class="recipe-auto-notes" hidden></div>
                     <div class="recipe-section">

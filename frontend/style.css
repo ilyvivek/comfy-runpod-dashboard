@@ -1089,6 +1089,34 @@ body.resizing .topbar { transition: none; }
 .recipe-auto-notes ul { margin: 4px 0 0; padding-left: 18px; }
 .recipe-auto-notes li { margin-bottom: 2px; }
 
+/* ---------- Import conflict resolution (user mandate 2026-08-28) ----------
+   When the file and the image page disagree (download link, prompt, negative
+   prompt, metadata), each conflicted value gets a File / Image page choice. */
+.recipe-conflicts {
+    margin-top: 12px;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    background: rgba(251, 191, 36, 0.06);
+    border: 1px solid rgba(251, 191, 36, 0.3);
+}
+.recipe-conflicts[hidden] { display: none; }
+.conflict-list { display: flex; flex-direction: column; gap: 8px; }
+.conflict-item {
+    display: flex; flex-direction: column; gap: 6px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+}
+.conflict-title { font-size: 12px; font-weight: 700; color: var(--text-1); }
+.conflict-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.conflict-row .btn { white-space: nowrap; }
+.conflict-val {
+    font-size: 11px; color: var(--text-2);
+    word-break: break-all; line-height: 1.4; flex: 1; min-width: 0;
+}
+.conflict-vs { font-size: 10px; color: var(--text-2); text-transform: uppercase; letter-spacing: 0.5px; }
+
 /* ---------- Active Listeners (reactive agent, user mandate 2026-08-28) ---------- */
 #listeners-list .recipe-model-row {
     grid-template-columns: minmax(140px, 1fr) auto auto;

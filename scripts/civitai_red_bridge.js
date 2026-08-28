@@ -1,124 +1,148 @@
-/* Civitai Red → Dashboard bridge (user mandate 2026-08-28, v2).
+/* Civitai Red -> Dashboard bridge (user mandate 2026-08-28, v3).
+ * Runs in the user's browser (passes Cloudflare). Extracts model metadata from
+ * a civitai.red image page and POSTs it to the dashboard.
  *
- * This file is served by the dashboard at /static/civitai_red_bridge.js and
- * @require'd by the TamperMonkey userscript (scripts/civitai_red_bridge.user.js).
- * It runs in the user's browser on the civitai.red image page — the browser
- * passes Cloudflare, so this script can read the page's model metadata that the
- * app's server-side requests cannot.
+ * v3 fixes (2026-08-28, from the user's live test of v2):
+ *   - "Show X more" in the Resources section: click the real clickable element
+ *     (nested <a>/<button>/<span>), not just the <p> that contains it.
+ *   - Prompt/negative "Show more": expand and read the [data-line-clamp] body
+ *     from the section headed "Prompt" / "Negative prompt". Never fall back to
+ *     "longest text block on the page" (that bug filled the prompt with a
+ *     model name).
+ *   - Dedupe models by model_id (kept from v2).
+ *   - Extract the "Other metadata" badges (cfg/steps/sampler/seed/denoise/
+ *     scheduler/engine), the ComfyUI workflow from page state if available,
+ *     and click the download button.
  *
- * v2 improvements (2026-08-28):
- *   - Dedupe models by model_id (the old version sent each model twice).
- *   - Click "Show X more" in the Resources section to reveal ALL models.
- *   - Expand the prompt / negative prompt "Show more" to get the FULL text.
- *   - Extract the "Other metadata" (cfg, steps, sampler, seed, denoise,
- *     scheduler, engine).
- *   - Extract the ComfyUI workflow/nodes (from page state if available, else
- *     via the copy button).
- *   - Click the download button to trigger the native download (the user then
- *     attaches the file in the app manually).
- *   - Send the image URL + all extracted data to the backend.
- *
- * The dashboard must be running for the POST to succeed. If it is not, the
- * script shows a toast and does nothing else.
- *
- * NOTE: this file is ALSO kept in scripts/civitai_red_bridge.js (the source of
- * truth for editing). The frontend/ copy is what the exe bundles and serves.
- * Keep them in sync.
+ * NOTE: this file is ALSO kept in frontend/civitai_red_bridge.js (bundled by
+ * the exe). These two copies are kept in sync; scripts/ is the edit source.
  */
 (function () {
     "use strict";
 
-    const APP_URL = "http://127.0.0.1:8777";
-    const ENDPOINT = APP_URL + "/api/recipes/import-from-url";
+    var APP_URL = "http://127.0.0.1:8777";
+    var ENDPOINT = APP_URL + "/api/recipes/import-from-url";
 
-    /* Extract the image id from the current page URL (civitai.red/images/<id>). */
     function currentImageId() {
-        const m = window.location.pathname.match(/\/images\/(\d+)/);
+        var m = window.location.pathname.match(/\/images\/(\d+)/);
         return m ? m[1] : null;
     }
 
-    /* Click every "Show X more" button inside the Resources section so all
-       models are revealed before scraping. Returns a promise that resolves
-       after the DOM has had a moment to update. */
+    /* Clickables in civitai.red are nested: "Show 4 more" is a <p> wrapping an
+       <a>/<button>. Click the inner interactive element, not the <p>. */
+    function realClickTarget(el) {
+        if (!el) return null;
+        var interactive = el.querySelector("a, button, [role='button'], span");
+        return interactive || el;
+    }
+
+    /* Click every "Show X more" near a "Resources" heading so ALL models are
+       revealed before scraping. */
     async function expandResources() {
-        // The Resources section is the "Resources used" list under "Generation
-        // data". We find the "Show X more" <p> elements that are siblings of
-        // the resource <ul> and click them.
-        const clickers = [];
-        document.querySelectorAll("p").forEach((p) => {
-            const t = (p.textContent || "").trim();
-            if (/^Show \d+ more$/i.test(t)) {
-                // Only click ones near a "Resources used" heading.
-                const section = p.closest("div");
-                if (section && /Resources used/i.test(section.textContent || "")) {
-                    clickers.push(p);
-                }
+        var clickers = [];
+        document.querySelectorAll("p, div, span, a, button").forEach(function (el) {
+            var t = (el.textContent || "").trim();
+            if (!/^Show\s+\d+\s+more$/i.test(t)) return;
+            var section = el.closest("div");
+            if (section && /Resources/i.test(section.textContent || "")) {
+                var target = realClickTarget(el);
+                if (target && clickers.indexOf(target) === -1) clickers.push(target);
             }
         });
-        for (const c of clickers) {
-            try { c.click(); } catch (e) { /* ignore */ }
-        }
-        if (clickers.length) {
-            await new Promise((r) => setTimeout(r, 800));
-        }
+        var clicked = 0;
+        clickers.forEach(function (c) { try { c.click(); clicked++; } catch (e) { } });
+        if (clicked) await new Promise(function (r) { setTimeout(r, 800); });
+        return clicked;
     }
 
-    /* Expand the prompt / negative prompt "Show more" so the full text is
-       readable. */
+    /* Expand the prompt / negative prompt "Show more" (the trigger is usually
+       nested inside the [data-line-clamp="true"] block). */
     async function expandPrompts() {
-        const clickers = [];
-        document.querySelectorAll("span").forEach((s) => {
-            const t = (s.textContent || "").trim();
-            if (t === "Show more") {
-                // Only expand ones near a "Prompt" or "Negative prompt" heading.
-                const section = s.closest("div");
-                if (section && /(Prompt|Negative prompt)/i.test(section.textContent || "")) {
-                    clickers.push(s);
-                }
+        var clickers = [];
+        document.querySelectorAll("[data-line-clamp='true']").forEach(function (blk) {
+            var trigger = blk.querySelector("button, a, span, p") || blk;
+            if (/Show more/i.test((trigger.textContent || ""))) {
+                var target = realClickTarget(trigger) || trigger;
+                if (clickers.indexOf(target) === -1) clickers.push(target);
             }
         });
-        for (const c of clickers) {
-            try { c.click(); } catch (e) { /* ignore */ }
-        }
-        if (clickers.length) {
-            await new Promise((r) => setTimeout(r, 500));
-        }
+        document.querySelectorAll("span, button, a, p").forEach(function (s) {
+            if ((s.textContent || "").trim() !== "Show more") return;
+            var section = s.closest("div");
+            if (section && /(Prompt|Negative prompt)/i.test(section.textContent || "")) {
+                var target = realClickTarget(s) || s;
+                if (clickers.indexOf(target) === -1) clickers.push(target);
+            }
+        });
+        var clicked = 0;
+        clickers.forEach(function (c) { try { c.click(); clicked++; } catch (e) { } });
+        if (clicked) await new Promise(function (r) { setTimeout(r, 500); });
+        return clicked;
     }
 
-    /* Extract the model resources. Dedupes by model_id, keeping the LATEST
-       version (highest modelVersionId) of each model. A model can appear
-       multiple times with different versions (e.g. "Realism Engine Ideogram 4 +
-       Krea 2" has v1.0/v2.0/v3.0); we keep the newest one. */
+    /* Read the prompt/negative from the sections headed "Prompt" / "Negative
+       prompt". No longest-block fallback. */
+    function extractPrompts() {
+        var prompt = "";
+        var negative = "";
+        document.querySelectorAll("div").forEach(function (d) {
+            var head = (d.textContent || "").trim();
+            var isPrompt = /^Prompt\s*$/.test(head) || /^Prompt\s*External Generator/.test(head);
+            var isNeg = /^Negative prompt\s*$/.test(head) || /^Negative\s*$/.test(head);
+            if (!isPrompt && !isNeg) return;
+            var parent = d.parentElement;
+            if (!parent) return;
+            var textDiv = parent.querySelector('[data-line-clamp="true"]');
+            var body = textDiv ? (textDiv.textContent || "").trim() : "";
+            if (isNeg) { if (body && body.length < 6000) negative = body; }
+            else if (body) { prompt = body; }
+        });
+        if (!prompt) {
+            var heads = Array.prototype.slice.call(document.querySelectorAll("div, h1, h2, h3, h4, p, span, strong"))
+                .filter(function (el) { return /^Prompt\s*$/.test((el.textContent || "").trim()); });
+            for (var hi = 0; hi < heads.length; hi++) {
+                var p = heads[hi];
+                for (var up = 0; up < 4 && p; up++) {
+                    p = p.parentElement;
+                    if (!p) break;
+                    var blk = p.querySelector('[data-line-clamp="true"]');
+                    var bod = blk ? (blk.textContent || "").trim() : "";
+                    if (bod) { prompt = bod; break; }
+                }
+                if (prompt) break;
+            }
+        }
+        return { prompt: prompt, negative: negative };
+    }
+
+    /* Extract model resources. Dedupes by model_id, keeping the LATEST
+       version (highest modelVersionId). */
     function extractModels() {
-        const found = new Map(); // model_id -> {model_id, version_id, version_name, name, type}
-        // 1. Model page links: /models/<id> or /models/<id>/<slug>?modelVersionId=<v>
-        document.querySelectorAll("a[href*='/models/']").forEach((a) => {
-            const href = a.getAttribute("href") || "";
-            const m = href.match(/\/models\/(\d+)(?:\/[^?]*)?(?:\?modelVersionId=(\d+))?/);
+        var found = new Map();
+        document.querySelectorAll("a[href*='/models/']").forEach(function (a) {
+            var href = a.getAttribute("href") || "";
+            var m = href.match(/\/models\/(\d+)(?:\/[^?]*)?(?:\?modelVersionId=(\d+))?/);
             if (!m) return;
-            const modelId = m[1];
-            const versionId = m[2] || "";
-            const name = (a.textContent || "").trim() || "";
-            // The type badge (Checkpoint/LoRA) is usually a sibling.
-            let type = "";
-            const li = a.closest("li");
+            var modelId = m[1];
+            var versionId = m[2] || "";
+            var name = (a.textContent || "").trim() || "";
+            var type = "";
+            var li = a.closest("li");
             if (li) {
-                const badge = li.querySelector(".mantine-Badge-label");
+                var badge = li.querySelector(".mantine-Badge-label");
                 if (badge) type = (badge.textContent || "").trim();
             }
-            // The version name (e.g. "Krea2 v3.0") is the second <a> in the <li>.
-            let versionName = "";
+            var versionName = "";
             if (li) {
-                const links = li.querySelectorAll("a[href*='/models/']");
+                var links = li.querySelectorAll("a[href*='/models/']");
                 if (links.length > 1) versionName = (links[1].textContent || "").trim();
             }
-            const existing = found.get(modelId);
+            var existing = found.get(modelId);
             if (!existing) {
-                found.set(modelId, { model_id: modelId, version_id: versionId, version_name: versionName, name, type });
+                found.set(modelId, { model_id: modelId, version_id: versionId, version_name: versionName, name: name, type: type });
             } else {
-                // Keep the LATEST version (highest numeric version_id).
-                const cur = parseInt(existing.version_id || "0", 10) || 0;
-                const next = parseInt(versionId || "0", 10) || 0;
+                var cur = parseInt(existing.version_id || "0", 10) || 0;
+                var next = parseInt(versionId || "0", 10) || 0;
                 if (next > cur) {
                     existing.version_id = versionId;
                     existing.version_name = versionName || existing.version_name;
@@ -127,70 +151,31 @@
                 }
             }
         });
-        // 2. Any bare model ids in the page (dedupe by model_id).
-        const html = document.documentElement.outerHTML;
-        const re = /\/models\/(\d+)/g;
-        let mm;
+        var html = document.documentElement.outerHTML;
+        var re = /\/models\/(\d+)/g;
+        var mm;
         while ((mm = re.exec(html)) !== null) {
-            const modelId = mm[1];
-            if (!found.has(modelId)) {
-                found.set(modelId, { model_id: modelId, version_id: "", version_name: "", name: "", type: "" });
+            var mid = mm[1];
+            if (!found.has(mid)) {
+                found.set(mid, { model_id: mid, version_id: "", version_name: "", name: "", type: "" });
             }
         }
         return Array.from(found.values());
     }
 
-    /* Extract the prompt / negative prompt from the page. */
-    function extractPrompts() {
-        let prompt = "";
-        let negative = "";
-        // Find the "Prompt" and "Negative prompt" sections and read their text.
-        document.querySelectorAll("div").forEach((d) => {
-            const txt = (d.textContent || "");
-            if (/^Prompt\s*$/.test(txt.trim()) || /^Prompt\s*External Generator/.test(txt.trim())) {
-                // The prompt text is in the next sibling div.
-                const parent = d.parentElement;
-                if (parent) {
-                    const textDiv = parent.querySelector('[data-line-clamp="true"]');
-                    if (textDiv) prompt = (textDiv.textContent || "").trim();
-                }
-            }
-            if (/^Negative prompt\s*$/.test(txt.trim())) {
-                const parent = d.parentElement;
-                if (parent) {
-                    const textDiv = parent.querySelector('[data-line-clamp="true"]');
-                    if (textDiv) negative = (textDiv.textContent || "").trim();
-                }
-            }
-        });
-        // Fallback: the longest text block is usually the prompt.
-        if (!prompt) {
-            const candidates = [];
-            document.querySelectorAll("p, div, span").forEach((el) => {
-                const t = (el.textContent || "").trim();
-                if (t.length > 80 && t.length < 4000 && !t.includes("http")) {
-                    candidates.push(t);
-                }
-            });
-            candidates.sort((a, b) => b.length - a.length);
-            prompt = candidates[0] || "";
-        }
-        return { prompt, negative };
-    }
-
     /* Extract the "Other metadata" badges (cfg, steps, sampler, seed, denoise,
        scheduler, engine). */
     function extractMetadata() {
-        const meta = {};
-        document.querySelectorAll(".mantine-Badge-root").forEach((b) => {
-            const label = b.querySelector(".mantine-Badge-label");
+        var meta = {};
+        document.querySelectorAll(".mantine-Badge-root").forEach(function (b) {
+            var label = b.querySelector(".mantine-Badge-label");
             if (!label) return;
-            const t = (label.textContent || "").trim();
-            const m = t.match(/^([A-Za-z]+)\s*:\s*(.+)$/);
+            var t = (label.textContent || "").trim();
+            var m = t.match(/^([A-Za-z]+)\s*:\s*(.+)$/);
             if (m) {
-                const key = m[1].toLowerCase();
-                const val = m[2].trim();
-                if (["cfgscale", "steps", "sampler", "seed", "denoise", "scheduler", "engine"].includes(key)) {
+                var key = m[1].toLowerCase();
+                var val = m[2].trim();
+                if (["cfgscale", "steps", "sampler", "seed", "denoise", "scheduler", "engine"].indexOf(key) !== -1) {
                     meta[key] = val;
                 }
             }
@@ -198,33 +183,27 @@
         return meta;
     }
 
-    /* Try to read the ComfyUI workflow/nodes from the page state. Civitai is a
-       Next.js app; the workflow JSON is often in __NEXT_DATA__ or React props.
-       If we can't find it, we return null (the app will get the graph from the
-       downloaded file instead). */
+    /* Try to read the ComfyUI workflow/nodes from the page state (Next.js
+       __NEXT_DATA__). Returns null if not found. */
     function extractWorkflow() {
         try {
-            const next = document.getElementById("__NEXT_DATA__");
+            var next = document.getElementById("__NEXT_DATA__");
             if (next) {
-                const data = JSON.parse(next.textContent);
-                const s = JSON.stringify(data);
-                // Look for a workflow graph (a dict of node id -> {class_type, inputs}).
-                const m = s.match(/\{"[0-9]+":\{"class_type":/);
+                var data = JSON.parse(next.textContent);
+                var s = JSON.stringify(data);
+                var m = s.match(/\{"[0-9]+":\{"class_type":/);
                 if (m) {
-                    // Try to extract the graph object.
-                    const idx = s.indexOf(m[0]);
-                    // Find the enclosing object by scanning braces.
-                    let depth = 0, start = -1;
-                    for (let i = idx; i >= 0; i--) {
+                    var idx = s.indexOf(m[0]);
+                    var depth = 0, start = -1;
+                    for (var i = idx; i >= 0; i--) {
                         if (s[i] === "}") depth++;
                         else if (s[i] === "{") { depth--; if (depth === 0) { start = i; break; } }
                     }
                     if (start >= 0) {
-                        // Find the matching close brace.
                         depth = 0;
-                        for (let i = start; i < s.length; i++) {
-                            if (s[i] === "{") depth++;
-                            else if (s[i] === "}") { depth--; if (depth === 0) { return JSON.parse(s.slice(start, i + 1)); } }
+                        for (var j = start; j < s.length; j++) {
+                            if (s[j] === "{") depth++;
+                            else if (s[j] === "}") { depth--; if (depth === 0) { return JSON.parse(s.slice(start, j + 1)); } }
                         }
                     }
                 }
@@ -235,11 +214,11 @@
 
     /* Click the download button to trigger the native download. */
     function clickDownload() {
-        const btns = document.querySelectorAll("button");
-        for (const b of btns) {
-            const svg = b.querySelector("svg");
-            if (svg && svg.innerHTML.includes("M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2")) {
-                try { b.click(); return true; } catch (e) { return false; }
+        var btns = document.querySelectorAll("button");
+        for (var i = 0; i < btns.length; i++) {
+            var svg = btns[i].querySelector("svg");
+            if (svg && svg.innerHTML.indexOf("M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2") !== -1) {
+                try { btns[i].click(); return true; } catch (e) { return false; }
             }
         }
         return false;
@@ -247,51 +226,48 @@
 
     /* Show a small toast on the page. */
     function toast(msg, color) {
-        const el = document.createElement("div");
+        var el = document.createElement("div");
         el.textContent = msg;
         el.style.cssText =
             "position:fixed;bottom:20px;right:20px;z-index:99999;background:" +
             (color || "#111") + ";color:#fff;padding:10px 16px;border-radius:8px;" +
             "font:13px sans-serif;box-shadow:0 4px 12px rgba(0,0,0,.4);max-width:340px;";
         document.body.appendChild(el);
-        setTimeout(() => el.remove(), 6000);
+        setTimeout(function () { el.remove(); }, 6000);
     }
 
     /* POST the extracted metadata to the dashboard. */
     async function sendToDashboard() {
-        const imageId = currentImageId();
         await expandResources();
         await expandPrompts();
-        const models = extractModels();
-        const { prompt, negative } = extractPrompts();
-        const meta = extractMetadata();
-        const workflow = extractWorkflow();
-        const downloaded = clickDownload();
+        var models = extractModels();
+        var prompts = extractPrompts();
+        var meta = extractMetadata();
+        var workflow = extractWorkflow();
+        var downloaded = clickDownload();
         if (!models.length) {
             toast("No model resources found on this page.", "#b45309");
             return;
         }
-        const payload = {
+        var payload = {
             image_url: window.location.href,
             models: models,
-            prompt: prompt,
-            negative_prompt: negative,
+            prompt: prompts.prompt,
+            negative_prompt: prompts.negative,
             metadata: meta,
-            workflow: workflow,
+            workflow: workflow
         };
         try {
-            const resp = await fetch(ENDPOINT, {
+            var resp = await fetch(ENDPOINT, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
+                body: JSON.stringify(payload)
             });
             if (!resp.ok) {
-                const body = await resp.text().catch(() => "");
+                var body = await resp.text().catch(function () { return ""; });
                 toast("Dashboard import failed: HTTP " + resp.status + " " + body.slice(0, 120), "#b91c1c");
                 return;
             }
-            const data = await resp.json();
-            const n = (data.draft && data.draft.models ? data.draft.models.length : 0);
             toast("✓ Sent " + models.length + " model(s) to the dashboard" + (downloaded ? " and started the download." : ".") + " Open the app's Import window.", "#15803d");
         } catch (err) {
             toast("Could not reach the dashboard at " + APP_URL + " — is the app running?", "#b91c1c");
@@ -301,7 +277,7 @@
     /* Add a floating button on the image page. */
     function addButton() {
         if (document.getElementById("civitai-red-bridge-btn")) return;
-        const btn = document.createElement("button");
+        var btn = document.createElement("button");
         btn.id = "civitai-red-bridge-btn";
         btn.textContent = "📥 Send to Dashboard";
         btn.style.cssText =
@@ -322,7 +298,7 @@
         init();
     }
     // Re-add after SPA route changes (Civitai is a Next.js SPA).
-    setInterval(() => {
+    setInterval(function () {
         if (!document.getElementById("civitai-red-bridge-btn")) addButton();
     }, 2000);
 })();

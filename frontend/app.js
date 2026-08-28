@@ -1178,9 +1178,14 @@ async function refreshRecipes() {
 
 function openRecipeModal() {
     recipeDraft = null;
+    recipeConflicts = [];
     // FIRST SCREEN: the drop box to select a file (user mandate 2026-08-28).
     $("recipe-drop").hidden = false;
     $("recipe-preview").hidden = true;
+    const msgBox = $("recipe-import-message");
+    if (msgBox) msgBox.hidden = true;
+    renderConflicts([]);
+    renderAutoNotes([]);
     $("recipe-overlay").hidden = false;
     // Load any drafts the TamperMonkey bridge sent (user mandate 2026-08-28).
     loadReceivedDrafts();
@@ -1247,6 +1252,9 @@ async function importDraftFromUrl(imageUrl) {
 function closeRecipeModal() {
     $("recipe-overlay").hidden = true;
     recipeDraft = null;
+    recipeConflicts = [];
+    renderConflicts([]);
+    renderAutoNotes([]);
 }
 
 /* Show a message INSIDE the import window (fix 2026-08-28): errors and status
@@ -1366,7 +1374,15 @@ async function importRecipeFromBase64(filename, dataBase64, file) {
 /* Merge the file-imported draft with a matching script-scraped draft (user
    mandate 2026-08-28). The file is the source of truth for the graph; the
    script is the source of truth for download URLs. Conflicts are surfaced for
-   the user to resolve. */
+   the user to resolve.
+
+   FIX 2026-08-28 (live test): the old code only chose the "most recent" script
+   draft when the file's source_url was EMPTY. But a file import always sets
+   `source_png` (the PNG's filename — e.g. "92cc395e....png" — which never
+   matches a civitai.red image URL), so the URL-match failed and the merge
+   silently never ran. The file's 7 URL-less models then replaced the script's
+   8 URL-bearing ones. Now we ALWAYS fall back to the most recent script draft
+   when no URL matches, so the merge runs and the script's data is preserved. */
 async function mergeWithScriptDraft() {
     if (!recipeDraft) return;
     // Find a script draft whose image URL matches this file's source (if any).
@@ -1374,14 +1390,20 @@ async function mergeWithScriptDraft() {
     try {
         const list = await api("/api/recipes/import-from-url/list");
         const drafts = Array.isArray(list.drafts) ? list.drafts : [];
-        // If the file has a source_image_url, match it; else use the most recent.
-        const fileUrl = recipeDraft.source_image_url || recipeDraft.source_png || "";
         if (drafts.length) {
+            // Best match: a script draft whose image_url matches the file's
+            // source url (if the file carries one).
+            const fileUrl = recipeDraft.source_image_url || recipeDraft.source_png || "";
             const match = fileUrl
                 ? drafts.find((d) => d.image_url && (d.image_url === fileUrl || d.image_url.endsWith(fileUrl) || fileUrl.endsWith(d.image_url)))
-                : drafts[drafts.length - 1];
-            if (match) {
-                const got = await api(`/api/recipes/import-from-url/latest?url=${encodeURIComponent(match.image_url)}`);
+                : null;
+            // ALWAYS fall back to the most recent script draft when no URL
+            // match exists (fix 2026-08-28). The user clicks "Import" right
+            // after the bridge sent the metadata, so the most recent IS the
+            // image they imported.
+            const chosen = match || drafts[drafts.length - 1];
+            if (chosen) {
+                const got = await api(`/api/recipes/import-from-url/latest?url=${encodeURIComponent(chosen.image_url)}`);
                 scriptDraft = got.draft;
             }
         }
@@ -1399,20 +1421,99 @@ async function mergeWithScriptDraft() {
         recipeDraft = merged.draft || recipeDraft;
         const conflicts = Array.isArray(merged.conflicts) ? merged.conflicts : [];
         if (conflicts.length) {
-            // Surface conflicts for the user to resolve.
+            // Surface conflicts for the user to resolve, with a "File wins"
+            // and "Image page wins" choice for every conflicted value. The
+            // draft ALREADY carries the file's value, so choosing "File wins"
+            // is a no-op; choosing "Image page wins" overwrites it.
             const lines = conflicts.map((c) => {
                 if (c.type === "model_url") return `'${c.filename}': the file and the image page have different download links.`;
                 if (c.type === "prompt") return "The prompt in the file differs from the one on the image page.";
+                if (c.type === "negative_prompt") return "The negative prompt in the file differs from the one on the image page.";
+                if (c.type === "metadata") return `Metadata '${c.key}' differs between the file and the image page.`;
                 return "A data conflict was found.";
             });
-            showImportMessage(`⚠ ${lines.length} conflict(s) found between the file and the image page:\n${lines.join("\n")}`, "warn");
+            showImportMessage(`⚠ ${lines.length} conflicting value(s) between the file and the image page. Review the resource rows below — the file's value is used by default; use the buttons to take the image page's value instead.`, "warn");
+            renderConflicts(conflicts);
             log(`[Dashboard] Merge conflicts: ${JSON.stringify(conflicts)}`, "warn");
         } else {
+            renderConflicts([]);
             log(`[Dashboard] Merge complete: ${(recipeDraft.models || []).length} model(s) after merge.`);
         }
     } catch (err) {
         log(`[Dashboard] Merge failed: ${err?.message || err}`, "warn");
     }
+}
+
+/* The conflict items currently being shown in the import window (module-level
+   so applyConflictChoice can re-render after applying a choice). */
+let recipeConflicts = [];
+
+/* Render a "conflicts" strip in the import window with a File / Image-page
+   choice for every conflicted value (model URL, prompt, negative prompt,
+   metadata). Choosing a side applies that side's value to recipeDraft
+   immediately. */
+function renderConflicts(conflicts) {
+    recipeConflicts = Array.isArray(conflicts) ? conflicts : [];
+    const box = $("recipe-conflicts");
+    if (!box) return;
+    if (!recipeConflicts.length) {
+        box.hidden = true;
+        box.innerHTML = "";
+        return;
+    }
+    box.hidden = false;
+    const wrap = document.createElement("div");
+    wrap.className = "conflict-list";
+    for (const c of recipeConflicts) {
+        const item = document.createElement("div");
+        item.className = "conflict-item";
+        const title = (c.type === "model_url")
+            ? `Download link for '${escapeHtml(c.filename || c.filename || "")}'`
+            : (c.type === "prompt" ? "Prompt"
+                : (c.type === "negative_prompt" ? "Negative prompt"
+                    : (c.type === "metadata" ? `Metadata '${escapeHtml(c.key || "")}'` : "Value")));
+        const fileLabel = truncateValue((c.type === "model_url") ? (c.file_url || "— (none)") : (c.file_value || "— (empty)"));
+        const scriptLabel = truncateValue((c.type === "model_url") ? (c.script_url || "— (none)") : (c.script_value || "— (empty)"));
+        item.innerHTML = `
+            <div class="conflict-title">${title} — file and image page disagree</div>
+            <div class="conflict-row">
+                <button class="btn btn-ghost btn-small conflict-file" title="Use the value from the file">File</button>
+                <span class="conflict-val">${escapeHtml(fileLabel)}</span>
+                <span class="conflict-vs">vs</span>
+                <span class="conflict-val">${escapeHtml(scriptLabel)}</span>
+                <button class="btn btn-ghost btn-small conflict-script" title="Use the value from the image page">Image page</button>
+            </div>`;
+        item.querySelector(".conflict-file").addEventListener("click", () => applyConflictChoice(c, "file"));
+        item.querySelector(".conflict-script").addEventListener("click", () => applyConflictChoice(c, "script"));
+        wrap.appendChild(item);
+    }
+    box.replaceChildren(wrap);
+    log(`[Dashboard] Shown ${recipeConflicts.length} conflict(s) in the import window.`);
+}
+
+function truncateValue(v) {
+    const s = String(v ?? "");
+    return s.length > 70 ? s.slice(0, 70) + "…" : s;
+}
+
+/* Apply a conflict choice: "file" keeps recipeDraft as-is; "script" overwrites
+   the conflicted value with the image page's value. Then re-renders. */
+function applyConflictChoice(c, side) {
+    if (!recipeDraft) return;
+    if (c.type === "model_url") {
+        const m = (recipeDraft.models || []).find((mm) => String(mm.filename || "") === String(c.filename || ""));
+        if (m && side === "script") m.url = c.script_url || m.url;
+    } else if (c.type === "prompt") {
+        recipeDraft.settings = recipeDraft.settings || {};
+        if (side === "script") recipeDraft.settings.prompt = c.script_value || recipeDraft.settings.prompt;
+    } else if (c.type === "negative_prompt") {
+        recipeDraft.settings = recipeDraft.settings || {};
+        if (side === "script") recipeDraft.settings.negative_prompt = c.script_value || recipeDraft.settings.negative_prompt;
+    } else if (c.type === "metadata") {
+        recipeDraft.metadata = recipeDraft.metadata || {};
+        if (side === "script") recipeDraft.metadata[c.key] = c.script_value;
+    }
+    showImportMessage(side === "script" ? "✓ Took the image page's value for this item." : "Kept the file's value for this item.", side === "script" ? "ok" : "info");
 }
 
 /* Show the imported image from a base64 data URL (native dialog path). */
@@ -1482,12 +1583,17 @@ function renderAutoNotes(notes) {
     box.replaceChildren(title, list);
 }
 
-function renderRecipePreview(problems) {
+function renderRecipePreview(problems, notes) {
     $("recipe-preview").hidden = false;
     // The AI finished searching — hide the status message (the preview + notes
     // now show the result in the window).
     const msgBox = $("recipe-import-message");
     if (msgBox) msgBox.hidden = true;
+    // Show the AI auto-completion notes (what it resolved and what it could
+    // not). Kept separate from the problems banner so the user can see the
+    // AI's work at a glance. (fix 2026-08-28: the notes arg was previously
+    // accepted but never rendered.)
+    renderAutoNotes(notes);
     // Name the recipe the source filename WITHOUT the extension (user mandate
     // 2026-08-28) so it's clear which image each recipe came from. The backend
     // already sets draft.name = path.stem; keep it verbatim (no underscore/

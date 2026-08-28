@@ -1,20 +1,23 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-28 (thirty-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-28 (thirty-sixth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3. **NEW (2026-08-28):
 diagnosed the pod "EXITED ~2s after create" failure — the GHCR base image
 `ghcr.io/comfyrunpod/comfy-base:latest` was built 26 min BEFORE the `ENTRYPOINT []`
 fix was committed, so it still carries the NVIDIA entrypoint wrapper that conflicts
-with RunPod's dockerStartCmd. Added a Dockerfile-fingerprint staleness guard (a
-Dockerfile change now auto-detects a stale image and falls back to the full
-bootstrap), a "Use pre-built ComfyUI image" toggle in the GPU tier panel (default ON;
-OFF = classic download-everything flow), a `--base` mode to the pod-build tool
-(`scripts/build_image_on_pod.py --base`) so the base image can be rebuilt ON A POD
-(the user's PC crashes on the ~20 GB local build — pod build is now their ONLY
-option), and a small-image ENTRYPOINT test script (`scripts/test_entrypoint_fix.py`).
-Exe REBUILT. Pending: user runs the pod-build `--test` then `--base` to rebuild the
-base image with the fix, then verifies a pod boots from it.** The full history is in
-Section 2.
+with RunPod's dockerStartCmd. Added a Dockerfile-fingerprint staleness guard, a
+"Use pre-built ComfyUI image" toggle in the GPU tier panel, a `--base` mode to the
+pod-build tool, and a small-image ENTRYPOINT test script. Also diagnosed + fixed the
+`IMAGE_AUTH_ERROR` (the GHCR image was PRIVATE — RunPod can only pull public images;
+the user set it public, verified anonymous pull = 200). Then re-engineered the
+pod-build for SPEED + COST: the build pod is now **CPU-ONLY** (~$0.10-0.20/hr vs
+~$0.50/hr GPU — the build never touches the GPU), and a small pre-baked **BUILDER
+image** (`comfy-builder:latest` = ubuntu + python3 + buildah + skopeo, ~1-2 GB) is
+built once via `--builder` so build pods SKIP the slow apt-get install. Completion
+is now detected by polling GHCR for the pushed image (reliable) instead of the flaky
+reporter. Exe REBUILT. Pending: user runs `--builder` → `--test` → `--base` to
+rebuild the base image with the fix, then verifies a pod boots from it.** The full
+history is in Section 2.
 
 ## 1. Project summary
 
@@ -25,6 +28,34 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-08-28 IMPORT RECIPE FIXES — BRIDGE v3 + SYMMETRIC MERGE (this session,
+  exe NOT yet rebuilt, pending user verification).** The user reported three
+  problems with the import recipe flow (tested with
+  `citivai-red-downloads/92cc395e3543441aae6fe6d90b20af53.png`):
+  - **File import overwrote the script data.** Root cause (from the log): the
+    frontend's `mergeWithScriptDraft()` only fell back to the "most recent"
+    script draft when the file's `source_url` was EMPTY — but a file import
+    always sets `source_png` (the PNG filename, e.g. `92cc395e....png`), which
+    never matches a civitai.red image URL, so the merge silently never ran and
+    the file's 7 URL-less models replaced the script's 8 URL-bearing ones.
+    FIXED: the merge now ALWAYS falls back to the most recent script draft when
+    no URL matches, and the backend merge is SYMMETRIC — models are matched by
+    NORMALIZED filename (lowercase, directory + extension stripped), the
+    script's URL fills a file model's missing link, script-only models are
+    ADDED (the old code dropped them), and conflicts (model URL, prompt,
+    negative prompt, metadata keys) are surfaced in the import window with a
+    File / Image-page choice per conflicted value. The file's graph, prompt,
+    and negative prompt remain the source of truth. Verified with a temp
+    in-process test (all merge cases passed; temp file deleted).
+  - **Bridge did not click "Show X more"** for models/prompt. Root cause: the
+    click target is a NESTED interactive element inside the `<p>` (clicking the
+    `<p>` alone did nothing). FIXED in bridge v3 (`realClickTarget`).
+  - **Prompt filled with a model name.** Root cause: the "longest text block"
+    fallback could outrank a short prompt. FIXED: the prompt/negative are read
+    from the section headed "Prompt" / "Negative prompt" only; no arbitrary
+    page-text fallback.
+  - `node --check` passes on the bridge and `app.js`; `ast.parse` passes on
+    `main.py`. `assistant_knowledge.md` updated. Exe NOT rebuilt yet.
 - **2026-08-28 TAMPERMONKEY BRIDGE v2 + DRAFT LIST + MERGE (this session, exe
   REBUILT, pending user verification).** Major upgrade to the civitai.red import
   flow (user mandate 2026-08-28):
@@ -763,7 +794,27 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### 3A. VERIFY the AI-driven recipe import + autocomplete flow (2026-08-28)
+### 3A. REBUILD THE EXE + USER-VERIFY THE IMPORT RECIPE FIXES (2026-08-28)
+
+The import-recipe fixes are committed in the source but the exe was NOT rebuilt
+(see Section 2 → "2026-08-28 IMPORT RECIPE FIXES"). The next chat must:
+1. Run `scripts\build_exe.bat` ONCE (per the standing "build once, at the end"
+   rule) so the running `dist/ComfyRunPodDashboard.exe` carries the bridge v3 +
+   symmetric merge behavior.
+2. Give the user the short test steps (AGENTS.md rule 8) to verify in the app:
+   - With the bridge: open a civitai.red image, click "📥 Send to Dashboard",
+     then Import → pick the received draft ("Images sent from the browser"),
+     confirm the prompt/negative are the image's actual prompt and all the
+     models are listed.
+   - File + link: Import → drop the downloaded PNG (`92cc395e...png`) → confirm
+     the details window now shows the MERGED data (the file's models + the
+     script's URLs), the "AI is searching..." run fills the remaining gaps, and
+     any conflict between the file and the image page shows a File / Image page
+     choice instead of resetting the whole window.
+3. Watch for: the conflict strip only appears when the file and image page
+   actually disagree; the prompt must NOT be a model name.
+
+### 3B. VERIFY the AI-driven recipe import + autocomplete flow (2026-08-28)
 
 **FIXED this session (exe REBUILT).** The user reported the import details
 window showed no extracted data/URLs. Root cause: the file itself has NO

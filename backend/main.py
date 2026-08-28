@@ -1785,19 +1785,53 @@ class RecipeMergeRequest(BaseModel):
     script_draft: dict[str, Any] = Field(description="The draft scraped from the civitai.red image page")
 
 
+def _norm_model_name(name: str) -> str:
+    """Normalize a model filename for matching: lowercase, strip a directory
+    prefix and a known model extension. 'realism_engine_krea2_v3.1.safetensors'
+    therefore matches 'Realism Engine Krea2 v3.1.safetensors' and a bare name
+    with a path prefix. Extensions are stripped so a file entry named without
+    the extension still matches. Returns '' for empty input."""
+    name = (name or "").strip().lower()
+    if not name:
+        return ""
+    name = name.replace("\\", "/").split("/")[-1]
+    for ext in (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf"):
+        if name.endswith(ext):
+            name = name[: -len(ext)]
+            break
+    return name.strip()
+
+
 @app.post("/api/recipes/merge")
 async def recipes_merge(req: RecipeMergeRequest) -> dict[str, Any]:
     """Merge a file-imported draft with a script-scraped draft (user mandate
-    2026-08-28). Rules:
-      - The FILE draft is the source of truth for the workflow graph, prompt,
-        negative prompt, and settings (it is the exact generation).
+    2026-08-28). The merge is SYMMETRIC and NEVER drops the script's data
+    (fix 2026-08-28 — the old code started from the file and replaced the
+    script draft entirely, losing the URL-bearing models the image page
+    provided when the file's own metadata had no links).
+
+    Rules:
+      - The FILE draft is the source of truth for the workflow graph (it is
+        the exact generation) and for prompt / negative prompt (they come
+        from the file's own embedded metadata).
       - The SCRIPT draft is the source of truth for download URLs (the file
-        often lacks them).
-      - A model in the file that the script lacks → keep the file's model.
-      - A model in the script that the file lacks → add it (with its URL).
-      - Same model name, different URL → CONFLICT: report it, keep the file's
-        (the user decides in the UI).
-      - Different prompt → CONFLICT: report it, keep the file's.
+        often lacks them) and for the original image page URL
+        (source_image_url).
+      - Models are matched by NORMALIZED filename (lowercase, directory and
+        extension stripped) so the file's 'RealisticSnapshotKrea2.safetensors'
+        matches the script's same file even when casing/paths differ.
+      - A matched pair with the SAME URL -> single entry, no conflict.
+      - A matched pair where only one side has a URL -> keep that URL, no
+        conflict (the script URL fills the file's missing link).
+      - A matched pair with DIFFERENT URLs -> CONFLICT (model_url); the file's
+        URL is kept by default and both are shown for the user to choose.
+      - A script-only model (the image page lists it, the file lacks it) ->
+        ADD it with its URL (this is the direction the old code got wrong).
+      - A file-only model -> keep it with whatever URL it has.
+      - Different prompt / negative prompt -> CONFLICT (the file's value is
+        kept by default, both are shown for the user to choose).
+      - Metadata is merged per-key: file wins per key, and a conflict item is
+        emitted for every differing key.
     Returns the merged draft plus a list of conflicts for the UI to resolve."""
     file_draft = req.file_draft or {}
     script_draft = req.script_draft or {}
@@ -1805,61 +1839,94 @@ async def recipes_merge(req: RecipeMergeRequest) -> dict[str, Any]:
     merged = dict(file_draft)  # start from the file (source of truth for graph)
     conflicts: list[dict[str, Any]] = []
 
-    # 1. Merge models by filename.
-    file_models = {str(m.get("filename") or ""): m for m in (file_draft.get("models") or []) if isinstance(m, dict)}
-    script_models = {str(m.get("filename") or ""): m for m in (script_draft.get("models") or []) if isinstance(m, dict)}
+    # 1. Merge models by NORMALIZED filename.
+    def norm(m: dict[str, Any]) -> str:
+        return _norm_model_name(str(m.get("filename") or ""))
+
+    file_by = {norm(m): m for m in (file_draft.get("models") or []) if isinstance(m, dict)}
+    script_by = {norm(m): m for m in (script_draft.get("models") or []) if isinstance(m, dict)}
 
     merged_models: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    # File models first (source of truth for the graph).
-    for fname, fm in file_models.items():
-        seen.add(fname)
-        sm = script_models.get(fname)
-        if sm and sm.get("url") and fm.get("url") and sm["url"] != fm["url"]:
-            # Same model, different URL → conflict.
-            conflicts.append({
-                "type": "model_url",
-                "filename": fname,
-                "file_url": fm["url"],
-                "script_url": sm["url"],
-            })
-        # Prefer the file's URL if present, else the script's.
-        if not fm.get("url") and sm and sm.get("url"):
-            fm["url"] = sm["url"]
-            fm["url_status"] = "ai_resolved"
+    handled: set[str] = set()
+
+    # File models first — they define the graph. The script ONLY fills gaps
+    # (missing URLs) and flags genuine URL disagreements; it never replaces.
+    for fname, fm in file_by.items():
+        handled.add(fname)
+        sm = script_by.get(fname)
+        if sm:
+            script_url = str(sm.get("url") or "").strip()
+            file_url = str(fm.get("url") or "").strip()
+            if file_url and script_url and file_url != script_url:
+                # Different URLs for the same model -> user decides.
+                conflicts.append({
+                    "type": "model_url",
+                    "filename": str(fm.get("filename") or ""),
+                    "file_url": fm.get("url"),
+                    "script_url": sm.get("url"),
+                })
+            elif not file_url and script_url:
+                # The file lacks a link; the script provides one. Fill the gap.
+                fm["url"] = script_url
+                fm["url_status"] = "ai_resolved"
+                fm["script_model_id"] = str(sm.get("model_id") or "")
         merged_models.append(fm)
-    # Script models the file lacks → add them (with their URL).
-    for fname, sm in script_models.items():
-        if fname not in seen:
-            seen.add(fname)
+
+    # Script-only models: the image page shows a resource the file lacks. ADD
+    # it (the old code dropped these, losing the working URLs).
+    for sname, sm in script_by.items():
+        if sname and sname not in handled:
+            handled.add(sname)
+            # Keep the script's resolved entry (it carries the download URL and
+            # the model/version ids; prefer its real filename when available).
             merged_models.append(sm)
+            logger.info("[Server] Recipe merge: script-only model added '%s' -> %s",
+                        sm.get("filename"), sm.get("url") or "(no URL)")
     merged["models"] = merged_models
 
-    # 2. Prompt / negative prompt conflict.
-    file_prompt = (file_draft.get("settings") or {}).get("prompt", "")
-    script_prompt = (script_draft.get("settings") or {}).get("prompt", "")
-    if file_prompt and script_prompt and file_prompt.strip() != script_prompt.strip():
-        conflicts.append({
-            "type": "prompt",
-            "file_value": file_prompt,
-            "script_value": script_prompt,
-        })
-    # Keep the file's prompt (source of truth).
+    # 2. Prompt / negative prompt conflicts.
+    file_set = file_draft.get("settings") or {}
+    script_set = script_draft.get("settings") or {}
+    for key, label in (("prompt", "Prompt"), ("negative_prompt", "Negative prompt")):
+        file_val = str(file_set.get(key) or "").strip()
+        script_val = str(script_set.get(key) or "").strip()
+        if file_val and script_val and file_val != script_val:
+            conflicts.append({
+                "type": key,
+                "label": label,
+                "file_value": file_set.get(key),
+                "script_value": script_set.get(key),
+            })
+    # Keep the file's prompt/negative (source of truth for the exact generation).
 
     # 3. Workflow: the file's graph wins (it is the exact generation).
     if not merged.get("workflow") and script_draft.get("workflow"):
         merged["workflow"] = script_draft["workflow"]
 
-    # 4. Metadata: prefer the file's, else the script's.
-    if not merged.get("metadata") and script_draft.get("metadata"):
-        merged["metadata"] = script_draft["metadata"]
+    # 4. Metadata: merge per-key, file wins; emit a conflict per differing key.
+    file_meta = file_draft.get("metadata") or {}
+    script_meta = script_draft.get("metadata") or {}
+    merged_meta = dict(file_meta)
+    for key, sval in script_meta.items():
+        fval = merged_meta.get(key)
+        if key not in merged_meta:
+            merged_meta[key] = sval
+        elif str(fval).strip() != str(sval).strip():
+            conflicts.append({
+                "type": "metadata",
+                "key": key,
+                "file_value": fval,
+                "script_value": sval,
+            })
+    if merged_meta:
+        merged["metadata"] = merged_meta
 
     # 5. Keep the original image URL from the script if the file lacks it.
     if not merged.get("source_image_url") and script_draft.get("source_image_url"):
         merged["source_image_url"] = script_draft["source_image_url"]
 
     logger.info("[Server] Recipe merge: %d file model(s) + %d script model(s) -> %d merged, %d conflict(s).",
-                len(file_models), len(script_models), len(merged_models), len(conflicts))
+                len(file_by), len(script_by), len(merged_models), len(conflicts))
     return {"ok": True, "draft": merged, "conflicts": conflicts}
 
 

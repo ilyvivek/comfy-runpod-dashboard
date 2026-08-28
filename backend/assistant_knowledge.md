@@ -398,7 +398,7 @@ not surfaced by civitai.red's search. The civitai.red WEBSITE search page AND
 image pages are blocked by Cloudflare (HTTP 403) to automated clients, so the
 app cannot scrape them server-side.
 
-**TamperMonkey bridge (added 2026-08-28, v2):** because civitai.red is
+**TamperMonkey bridge (added 2026-08-28, v3):** because civitai.red is
 Cloudflare-blocked to the app's server, a TamperMonkey userscript
 (`scripts/civitai_red_bridge.user.js`) runs in the user's BROWSER on the
 civitai.red image page (the browser passes Cloudflare). It `@require`s
@@ -412,15 +412,28 @@ search API does not surface the model). The bridge dedupes models by model_id,
 clicks "Show X more" in the Resources section to reveal ALL models, and expands
 the prompt/negative "Show more" for the full text.
 
-**Import window draft list + merge (added 2026-08-28):** the import window's
-first screen lists all drafts received from the bridge (via
+v3 fixes (2026-08-28, from the user's live test): the "Show X more" click now
+targets the REAL clickable element (civitai.red nests the click target inside
+the `<p>` — clicking the `<p>` alone did nothing), and the prompt/negative are
+read from the section headed "Prompt" / "Negative prompt" (the old "longest
+text block" fallback could fill the prompt with a model name). The prompt is
+NEVER auto-filled from arbitrary page text.
+
+**Import window draft list + merge (added 2026-08-28, merge fixed 2026-08-28):**
+the import window's first screen lists all drafts received from the bridge (via
 `GET /api/recipes/import-from-url/list`), each with an Import button, alongside
 the file selector. When the user imports a downloaded file, the app merges the
 file data (source of truth for the graph) with the matching script draft
-(source of truth for download URLs) via `POST /api/recipes/merge`. Conflicts
-(same model name with different URL, or different prompt) are surfaced for the
-user to resolve. The recipe saves the original image URL (`source_image_url`).
-CORS is enabled for the civitai.red/civitai.com origins.
+(source of truth for download URLs) via `POST /api/recipes/merge`. The merge is
+SYMMETRIC and NEVER drops the script's data: models are matched by NORMALIZED
+filename (lowercase, directory + extension stripped), the script's URL fills a
+file model's missing link, script-only models are ADDED (the old code dropped
+them — the reported data-loss bug), and conflicts (different model URL,
+different prompt, different negative prompt, differing metadata keys) are
+surfaced in the import window with a File / Image-page choice per conflicted
+value. The file's graph, prompt, and negative prompt remain the source of
+truth. The recipe saves the original image URL (`source_image_url`). CORS is
+enabled for the civitai.red/civitai.com origins.
 
 ### Civitai tools (added 2026-08-25 — used ONLY for link resolution, NOT model selection)
 
