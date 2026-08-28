@@ -801,23 +801,26 @@ run tests):
 **IMMEDIATE TASK (2026-08-28):** the base image on GHCR is the OLD one WITHOUT the
 `ENTRYPOINT []` fix, so every pod EXITS ~2s after create. The user's PC CANNOT do
 the ~20 GB local build (it crashes), so the base image MUST be rebuilt ON A POD.
-The pod-build tool now has a `--base` mode. The USER runs (AGENTS.md 8a — the AI
-does NOT launch pods or run builds):
-1. `.\venv\Scripts\python.exe scripts\build_image_on_pod.py --test`
-   — proves the pod buildah+skopeo pipeline + GHCR push with a tiny busybox image
-   (pennies, ~3-5 min). If this fails, STOP and diagnose before the real build.
-2. `.\venv\Scripts\python.exe scripts\build_image_on_pod.py --base`
+The pod-build tool now uses CPU-ONLY pods + a pre-baked BUILDER image for speed.
+The USER runs (AGENTS.md 8a — the AI does NOT launch pods or run builds):
+1. `.\venv\Scripts\python.exe scripts\build_image_on_pod.py --builder`
+   — build + push the small BUILDER image ONCE (`ghcr.io/<user>/comfy-builder:
+   latest` = ubuntu + python3 + buildah + skopeo, ~1-2 GB, NO models/ComfyUI).
+   This is the speedup: build pods pull it and SKIP the slow apt-get install.
+2. `.\venv\Scripts\python.exe scripts\build_image_on_pod.py --test`
+   — proves the pipeline with a tiny busybox image (now fast, ~1-2 min, because
+   the builder image skips the install). If this fails, STOP and diagnose.
+3. `.\venv\Scripts\python.exe scripts\build_image_on_pod.py --base`
    — builds + pushes the ComfyUI-only base image
    (`ghcr.io/<comfyrunpod>/comfy-base:latest`) WITH the `ENTRYPOINT []` fix, on a
-   pod (buildah `--isolation=chroot --storage-driver=vfs`, no Docker daemon).
-   The build pod is ALWAYS terminated ($0 idle).
-3. **AFTER the push, VERIFY the package is PUBLIC** (RunPod can only pull public
+   CPU-only pod (buildah `--isolation=chroot --storage-driver=vfs`, no Docker
+   daemon). The build pod is ALWAYS terminated ($0 idle).
+4. **AFTER each push, VERIFY the package is PUBLIC** (RunPod can only pull public
    images — a private one fails with `IMAGE_AUTH_ERROR`). Check anonymously:
    `.\venv\Scripts\python.exe -c "import httpx; print(httpx.get('https://ghcr.io/token?scope=repository:comfyrunpod/comfy-base:pull').status_code)"`
    → 200 = public (OK), 401 = private (set it public at
    `https://github.com/settings/packages` or run `scripts\make_image_public.py`).
-   The user already set the CURRENT image public manually (2026-08-28), but a
-   REBUILD may reset it — always re-verify after a push.
+   A REBUILD may reset visibility — always re-verify after a push.
 - **The base image** carries ComfyUI + pip + the 11 baked custom nodes +
   pod_status_helper, NO models, so EVERY pod skips the ComfyUI clone + pip install
   floor. It downloads no models, so it is fast and uses little disk.
@@ -831,10 +834,18 @@ does NOT launch pods or run builds):
 
 **POD-BASED BUILD = NOW THE ONLY OPTION (user mandate 2026-08-28 — their PC crashes
 on the ~20 GB local build).** `scripts/build_image_on_pod.py` uses buildah+skopeo
-(no Docker daemon) + fail-fast waiter + ~$0.50/hr GPU ladder (L4 24GB→5080→4080
-SUPER→4090). KNOWN: dockerd cannot run in an unprivileged RunPod community pod
-(`PODBUILD-DONE: FATAL dockerd`); buildah `--isolation=chroot --storage-driver=vfs`
-is the replacement. **USER runs every pod-build test** (AGENTS.md 8a).
+(no Docker daemon). **CPU-ONLY build pod** (2026-08-28, user decision): the build
+never touches the GPU, so the pod is CPU-only (~$0.10-0.20/hr vs ~$0.50/hr GPU) —
+RunPod creates a CPU-only pod when `gpuTypeIds` is omitted; falls back to a cheap
+GPU if unavailable. **BUILDER image** (2026-08-28): the slow part was
+`apt-get install buildah skopeo`; the small `comfy-builder` image is built once
+via `--builder` and build pods pull it to skip the install. **Completion
+detection** (2026-08-28): the reporter on 8189 is FLAKY on build pods, so the
+script detects completion by polling GHCR for the pushed image (reliable) OR the
+DONE marker, and does NOT abort on 404s while the pod is RUNNING. KNOWN: dockerd
+cannot run in an unprivileged RunPod community pod (`PODBUILD-DONE: FATAL
+dockerd`); buildah `--isolation=chroot --storage-driver=vfs` is the replacement.
+**USER runs every pod-build test** (AGENTS.md 8a).
 
 **Verify in the app (one pod boot from the baked image, AFTER the local build lands):**
 1. Launch the exe, open the "Baked Image" card → it must show the ComfyUI base image
@@ -1320,16 +1331,18 @@ image, the details window shows the extracted data immediately, then the
 OpenRouter AI searches the web for missing model URLs and autofills them, and
 delete-recipe prunes orphaned models/workflows. Then continue with section 3B —
 REBUILD the base image ON A POD (the user's PC crashes on the ~20 GB local
-build, so pod build is now the ONLY option): the user runs
-`.\venv\Scripts\python.exe scripts\build_image_on_pod.py --test` first (proves
-the buildah+skopeo pipeline + GHCR push with a tiny busybox image), then
-`.\venv\Scripts\python.exe scripts\build_image_on_pod.py --base` to rebuild the
-ComfyUI-only base image WITH the `ENTRYPOINT []` fix (the pod currently EXITS
-immediately without it). No duplicate build processes. **After the push, verify
-the package is PUBLIC** (RunPod can only pull public images — a private one
-fails with `IMAGE_AUTH_ERROR`; anonymous pull must return 200). Then verify
-`image_manifest.json` + the base image on GHCR, and the user verifies one pod
-boots from the base image (skipping the ComfyUI install floor, no EXITED error).
-The exe is already rebuilt. Then continue with the app-verification items in
-sections 3C onward, including the AI generation-autonomy, AI-behavior-logging,
-and missing-custom-node-resolution verifications.
+build, so pod build is now the ONLY option; the build pod is CPU-ONLY + uses a
+pre-baked BUILDER image for speed): the user runs
+`.\venv\Scripts\python.exe scripts\build_image_on_pod.py --builder` first (build
+the small builder image once), then `--test` (proves the pipeline with a tiny
+busybox image), then `.\venv\Scripts\python.exe scripts\build_image_on_pod.py
+--base` to rebuild the ComfyUI-only base image WITH the `ENTRYPOINT []` fix (the
+pod currently EXITS immediately without it). No duplicate build processes.
+**After each push, verify the package is PUBLIC** (RunPod can only pull public
+images — a private one fails with `IMAGE_AUTH_ERROR`; anonymous pull must return
+200). Then verify `image_manifest.json` + the base image on GHCR, and the user
+verifies one pod boots from the base image (skipping the ComfyUI install floor,
+no EXITED error). The exe is already rebuilt. Then continue with the
+app-verification items in sections 3C onward, including the AI
+generation-autonomy, AI-behavior-logging, and missing-custom-node-resolution
+verifications.
