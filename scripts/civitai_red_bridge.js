@@ -85,9 +85,12 @@
         }
     }
 
-    /* Extract the model resources. Dedupes by model_id. */
+    /* Extract the model resources. Dedupes by model_id, keeping the LATEST
+       version (highest modelVersionId) of each model. A model can appear
+       multiple times with different versions (e.g. "Realism Engine Ideogram 4 +
+       Krea 2" has v1.0/v2.0/v3.0); we keep the newest one. */
     function extractModels() {
-        const found = new Map(); // model_id -> {model_id, version_id, name, type}
+        const found = new Map(); // model_id -> {model_id, version_id, version_name, name, type}
         // 1. Model page links: /models/<id> or /models/<id>/<slug>?modelVersionId=<v>
         document.querySelectorAll("a[href*='/models/']").forEach((a) => {
             const href = a.getAttribute("href") || "";
@@ -103,10 +106,25 @@
                 const badge = li.querySelector(".mantine-Badge-label");
                 if (badge) type = (badge.textContent || "").trim();
             }
-            if (!found.has(modelId)) {
-                found.set(modelId, { model_id: modelId, version_id: versionId, name, type });
-            } else if (versionId && !found.get(modelId).version_id) {
-                found.get(modelId).version_id = versionId;
+            // The version name (e.g. "Krea2 v3.0") is the second <a> in the <li>.
+            let versionName = "";
+            if (li) {
+                const links = li.querySelectorAll("a[href*='/models/']");
+                if (links.length > 1) versionName = (links[1].textContent || "").trim();
+            }
+            const existing = found.get(modelId);
+            if (!existing) {
+                found.set(modelId, { model_id: modelId, version_id: versionId, version_name: versionName, name, type });
+            } else {
+                // Keep the LATEST version (highest numeric version_id).
+                const cur = parseInt(existing.version_id || "0", 10) || 0;
+                const next = parseInt(versionId || "0", 10) || 0;
+                if (next > cur) {
+                    existing.version_id = versionId;
+                    existing.version_name = versionName || existing.version_name;
+                    existing.name = name || existing.name;
+                    existing.type = type || existing.type;
+                }
             }
         });
         // 2. Any bare model ids in the page (dedupe by model_id).
@@ -116,7 +134,7 @@
         while ((mm = re.exec(html)) !== null) {
             const modelId = mm[1];
             if (!found.has(modelId)) {
-                found.set(modelId, { model_id: modelId, version_id: "", name: "", type: "" });
+                found.set(modelId, { model_id: modelId, version_id: "", version_name: "", name: "", type: "" });
             }
         }
         return Array.from(found.values());
