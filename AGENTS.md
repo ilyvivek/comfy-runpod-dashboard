@@ -47,6 +47,7 @@ The user is **NOT a coder**. Every explanation, log message, test instruction, e
 - Generated assets go to `outputs/YYYY-MM-DD/` (never committed). Saved filenames are `<HHMMSS>_<original>` so same-day sessions can never collide.
 - Windows packaging: PyInstaller build via [`scripts/build_exe.bat`](scripts/build_exe.bat); shortcuts via [`scripts/create_shortcuts.ps1`](scripts/create_shortcuts.ps1).
 - **REBUILD AFTER CHANGES (standing rule, 2026-08):** the user runs the PACKAGED EXE, not the source. After ANY change to backend/, frontend/, workflows/, or anything the exe bundles, RUN `scripts\build_exe.bat` IN THE SAME TASK before reporting completion — pushing code alone leaves the user running stale behavior. Verify the build finished OK; if it cannot run (e.g. no PyInstaller in this environment), say so explicitly in the completion summary.
+- **BUILD ONCE, AT THE END (added 2026-08-28, user mandate):** the exe bundles backend/, frontend/, workflows/, AND the assistant knowledge/guidelines files. To avoid rebuilding the exe multiple times per task, make ALL code + knowledge + doc edits FIRST, then run `scripts\build_exe.bat` exactly ONCE at the end (just before commit/push). Do NOT build mid-task and then edit a bundled file (e.g. `assistant_knowledge.md`) afterward — that forces a second build. If you catch yourself about to edit a bundled file after already building, finish the edit and rebuild once more, but avoid this pattern going forward.
 
 ## 5. Core Product Constraint
 

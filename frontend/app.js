@@ -1383,6 +1383,39 @@ function renderRecipePreview(problems) {
     }
 }
 
+/* Re-run the AI missing-data search for ONLY the resources still missing a
+   download URL (user mandate 2026-08-28). The user clicks the "Search for
+   Missing Resources with AI" button to repeat the search — useful when there
+   were many URLs to find and some were missed on the first pass. It only
+   touches models with an empty url; anything already filled is left alone. */
+async function searchMissingResources() {
+    if (!recipeDraft) return;
+    const missing = (recipeDraft.models || []).filter((m) => m && !String(m.url || "").trim());
+    if (missing.length === 0) {
+        showImportMessage("All resources already have a download link — nothing to search for.", "info");
+        return;
+    }
+    const btn = $("recipe-search-missing");
+    if (btn) { btn.disabled = true; btn.textContent = "Searching..."; }
+    showImportMessage(`AI is searching for ${missing.length} missing resource(s)...`, "info");
+    log(`[Dashboard] Re-running AI search for ${missing.length} missing resource(s).`);
+    try {
+        const auto = await api("/api/recipes/autocomplete", {
+            method: "POST",
+            body: JSON.stringify({ draft: recipeDraft }),
+        });
+        recipeDraft = auto.draft || recipeDraft;
+        renderRecipePreview(auto.problems || [], auto.auto_notes || []);
+        log(`[Dashboard] Re-search done: ${(auto.auto_notes || []).length} note(s), ${(auto.problems || []).length} item(s) still need input.`);
+    } catch (err) {
+        const msg = err?.message || String(err);
+        showImportMessage(`AI search failed: ${msg}`, "error");
+        log(`[Dashboard] Re-search failed: ${msg}`, "err");
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "🔍 Search for Missing Resources with AI"; }
+    }
+}
+
 async function saveRecipeDraft() {
     if (!recipeDraft) return;
     recipeDraft.name = $("recipe-name").value.trim() || recipeDraft.name;
@@ -1515,6 +1548,9 @@ function wireRecipeImport() {
     $("recipe-save").addEventListener("click", saveRecipeDraft);
     $("edit-recipe-close").addEventListener("click", closeRecipeEdit);
     $("edit-recipe-save").addEventListener("click", saveRecipeEdit);
+    // "Search for Missing Resources with AI" (user mandate 2026-08-28): re-run
+    // the AI search for ONLY the resources still missing a download URL.
+    $("recipe-search-missing").addEventListener("click", searchMissingResources);
     const drop = $("recipe-drop");
     const fileInput = $("recipe-file");
     // FIRST SCREEN: the drop box. Clicking it opens the file picker in the

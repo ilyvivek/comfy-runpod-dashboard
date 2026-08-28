@@ -900,6 +900,14 @@ body.resizing .topbar { transition: none; }
 .recipe-section { margin-top: 16px; }
 .recipe-section .field-label { margin-top: 10px; }
 .hint-inline { font-weight: 400; color: var(--text-2); font-size: 11px; letter-spacing: 0; }
+/* Resources header: label on the left, "Search for Missing Resources with AI"
+   button on the right (user mandate 2026-08-28). */
+.recipe-resources-header {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; margin-top: 10px;
+}
+.recipe-resources-header .field-label { margin-top: 0; }
+.recipe-resources-header .btn { white-space: nowrap; }
 .recipe-model-row {
     display: grid;
     grid-template-columns: minmax(140px, 1.1fr) 84px minmax(180px, 1.6fr) 20px;

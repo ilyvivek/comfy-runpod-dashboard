@@ -349,13 +349,20 @@ download URLs in TWO steps, in this order:
    web-searches ONLY the models still missing a URL after step 1.
 
 USER MANDATE (2026-08-28): the autocomplete ONLY fills an EMPTY url field. It
-NEVER overrides or renames anything the file already provides — the model
+NEVER overrides or renames anything the user already provides — the model
 filename always stays exactly as the file names it (the workflow graph
 references it). When the resolved source is a DIFFERENT filename than the
 file's, the filename is still applied (the pod saves it under the file's name)
 but marked `mismatch` so the user can verify it is the same model. The AI step
 only matches models by their exact filename already in the draft and only sets
 `url`/`url_status` — it never touches `filename`.
+
+**"Search for Missing Resources with AI" button (added 2026-08-28):** the
+import details window has a button next to the Resources header that re-runs
+the autocomplete for ONLY the resources still missing a download URL at the
+time of clicking. This lets the user repeat the search when there were many
+URLs to find and some were missed on the first pass. It only touches models
+with an empty `url`; anything already filled is left alone.
 
 ### Civitai tools (added 2026-08-25 — used ONLY for link resolution, NOT model selection)
 

@@ -21,9 +21,20 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-08-28 "SEARCH FOR MISSING RESOURCES WITH AI" BUTTON (this session, exe
+  REBUILT, pending user verification).** The user reported that after the
+  improved resolver, some URLs were still not found (there were many to search
+  for). Added a **"🔍 Search for Missing Resources with AI"** button next to the
+  Resources header in the import details window (right side, above the first URL
+  field). Clicking it re-runs the autocomplete (`/api/recipes/autocomplete`)
+  for ONLY the resources still missing a download URL at that moment — it never
+  touches models that already have a link. Wired in `wireRecipeImport` →
+  `searchMissingResources()` in `app.js`; button + `.recipe-resources-header`
+  layout in `index.html` + `style.css`. `node --check` passes. Exe REBUILT.
+  `assistant_knowledge.md` updated.
 - **2026-08-28 IMPORT AUTO-COMPLETE FIX (this session, exe REBUILT, pending user
   verification).** The user reported that importing a civitai-red image no longer
-  extracted/displayed any data or URLs in the details window. Diagnosed with
+  extracted/displayed any data or URLs in the details window. Diagnosed:
   evidence from `dist/dashboard.log` + a live probe of the user's file
   `rgthree.compare._temp_rdhnv_00016_.png`:
   - **The file itself has NO embedded URLs.** It carries only `prompt` +
