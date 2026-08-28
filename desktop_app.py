@@ -180,10 +180,12 @@ class ClipboardApi:
         User mandate 2026-08-28: the user stores images to import in a
         `civitai-red-downloads` folder next to the exe (user-only — the app
         never writes app info into it). This opens the Windows file picker
-        there and returns {"path": <absolute path>, "name": <filename>} or None
-        if the user cancels. The frontend then reads the file and imports it.
+        there and returns {"name": <filename>, "data_base64": <file bytes>} or
+        None if the user cancels. The file bytes are returned as base64 so the
+        frontend can import them directly (it cannot read a local path).
         """
         try:
+            import base64
             import ctypes
             from ctypes import wintypes
 
@@ -198,6 +200,7 @@ class ClipboardApi:
             except OSError:
                 pass
 
+            path = None
             # Use the modern IFileOpenDialog via COM for a proper folder-aware
             # picker. Fall back to the legacy file dialog if COM fails.
             try:
@@ -210,30 +213,37 @@ class ClipboardApi:
                 dlg.SetOptions(0x40 | 0x800 | 0x1000)
                 dlg.SetDefaultFolder(str(folder))
                 dlg.SetTitle("Select a civitai-red image/video to import")
-                if dlg.Show(None) != 0:  # S_OK
-                    return None
-                item = dlg.GetResult()
-                path = item.GetDisplayName(0x80000000)  # SIGDN_FILESYSPATH
-                if path:
-                    return {"path": path, "name": Path(path).name}
-                return None
+                if dlg.Show(None) == 0:  # S_OK
+                    item = dlg.GetResult()
+                    path = item.GetDisplayName(0x80000000)  # SIGDN_FILESYSPATH
             except Exception as exc:
                 logger.warning("[ImportDialog] COM dialog open failed (%s) — falling back to legacy.", exc)
 
-            # Legacy GetOpenFileName fallback.
-            buf = ctypes.create_unicode_buffer(1024)
-            ofn = _OPENFILENAME()
-            ofn.lStructSize = ctypes.sizeof(_OPENFILENAME)
-            ofn.lpstrFilter = "Images/Videos\0*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.mov;*.m4v\0All Files\0*.*\0\0"
-            ofn.lpstrFile = buf
-            ofn.nMaxFile = 1024
-            ofn.lpstrInitialDir = str(folder)
-            ofn.lpstrTitle = "Select a recipe image/video to import"
-            ofn.Flags = 0x00001000 | 0x00000004  # OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST
-            if ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
-                path = buf.value
-                return {"path": path, "name": Path(path).name}
-            return None
+            if not path:
+                # Legacy GetOpenFileName fallback.
+                buf = ctypes.create_unicode_buffer(1024)
+                ofn = _OPENFILENAME()
+                ofn.lStructSize = ctypes.sizeof(_OPENFILENAME)
+                ofn.lpstrFilter = "Images/Videos\0*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.mov;*.m4v\0All Files\0*.*\0\0"
+                ofn.lpstrFile = buf
+                ofn.nMaxFile = 1024
+                ofn.lpstrInitialDir = str(folder)
+                ofn.lpstrTitle = "Select a recipe image/video to import"
+                ofn.Flags = 0x00001000 | 0x00000004  # OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST
+                if ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
+                    path = buf.value
+
+            if not path:
+                return None
+            # Read the file and return it as base64 so the frontend can import
+            # it directly (it cannot fetch a local filesystem path).
+            try:
+                raw = Path(path).read_bytes()
+            except OSError as exc:
+                logger.warning("[ImportDialog] Could not read %s: %s", path, exc)
+                return None
+            logger.info("[ImportDialog] Selected %s (%d bytes).", Path(path).name, len(raw))
+            return {"name": Path(path).name, "data_base64": base64.b64encode(raw).decode("ascii")}
         except Exception as exc:
             logger.warning("[ImportDialog] Could not open the import dialog: %s", exc)
             return None

@@ -1175,6 +1175,8 @@ async function refreshRecipes() {
 
 function openRecipeModal() {
     recipeDraft = null;
+    // FIRST SCREEN: the drop box to select a file (user mandate 2026-08-28).
+    $("recipe-drop").hidden = false;
     $("recipe-preview").hidden = true;
     $("recipe-overlay").hidden = false;
 }
@@ -1194,36 +1196,48 @@ function showImportMessage(message, kind = "info") {
     box.textContent = message;
 }
 
+/* Import a recipe from a File object (drop box / standard file input). */
 async function importRecipeFile(file) {
     if (!file) return;
-    recipeFileKind = recipeKindOf(file.name);
-    log(`[Dashboard] Importing recipe from ${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)...`);
-    // Show the import window immediately so any message is visible in it.
-    $("recipe-overlay").hidden = false;
-    $("recipe-preview").hidden = true;
-    showImportMessage("Reading the file's embedded recipe...", "info");
     const buf = new Uint8Array(await file.arrayBuffer());
     let bin = "";
     const CHUNK = 0x8000;
     for (let i = 0; i < buf.length; i += CHUNK) {
         bin += String.fromCharCode.apply(null, buf.subarray(i, i + CHUNK));
     }
+    await importRecipeFromBase64(file.name, btoa(bin), file);
+}
+
+/* Import a recipe from base64 content (native dialog returns this directly).
+   `file` is optional — when present it is used to show the source image. */
+async function importRecipeFromBase64(filename, dataBase64, file) {
+    recipeFileKind = recipeKindOf(filename);
+    log(`[Dashboard] Importing recipe from ${filename}...`);
+    // Hide the drop box (first screen) and show the details window.
+    $("recipe-drop").hidden = true;
+    $("recipe-preview").hidden = true;
+    $("recipe-overlay").hidden = false;
+    showImportMessage("Reading the file's embedded recipe...", "info");
     let data;
     try {
         data = await api("/api/recipes/import", {
             method: "POST",
-            body: JSON.stringify({ filename: file.name, data_base64: btoa(bin) }),
+            body: JSON.stringify({ filename, data_base64: dataBase64 }),
         });
     } catch (err) {
         const msg = err?.message || String(err);
         showImportMessage(`Import failed: ${msg}`, "error");
-        log(`[Dashboard] Recipe import failed for ${file.name}: ${msg}`, "err");
+        log(`[Dashboard] Recipe import failed for ${filename}: ${msg}`, "err");
         return;
     }
     recipeDraft = data.draft;
     // Show the imported image in the window (dynamic aspect ratio, like the
     // feedback window) so the user sees what the recipe came from.
-    showImportImage(file);
+    if (file) {
+        showImportImage(file);
+    } else {
+        showImportImageFromBase64(dataBase64);
+    }
     // Show the AI searching state, then run the AI missing-data search as a
     // SEPARATE visible step (fix 2026-08-28): the search must run immediately
     // after the image is selected and autofill the preview BEFORE saving.
@@ -1242,6 +1256,26 @@ async function importRecipeFile(file) {
         renderRecipePreview(data.problems || [], []);
         log(`[Dashboard] AI auto-completion failed: ${msg}`, "err");
     }
+}
+
+/* Show the imported image from a base64 data URL (native dialog path). */
+function showImportImageFromBase64(dataBase64) {
+    const wrap = $("recipe-import-image-wrap");
+    const img = $("recipe-import-image");
+    if (!wrap || !img) return;
+    img.onload = () => {
+        wrap.hidden = false;
+        const maxH = 240;
+        const maxW = Math.max(200, (wrap.parentElement?.clientWidth || 400) - 40);
+        const ratio = img.naturalWidth / img.naturalHeight;
+        let h = maxH;
+        let w = h * ratio;
+        if (w > maxW) { w = maxW; h = w / ratio; }
+        img.style.width = `${Math.round(w)}px`;
+        img.style.height = `${Math.round(h)}px`;
+    };
+    img.onerror = () => { wrap.hidden = true; };
+    img.src = `data:image/png;base64,${dataBase64}`;
 }
 
 /* Show the imported image in the import window with a dynamic aspect ratio
@@ -1474,27 +1508,25 @@ async function saveRecipeEdit() {
 }
 
 function wireRecipeImport() {
+    $("btn-recipe-import").addEventListener("click", openRecipeModal);
     $("recipe-close").addEventListener("click", closeRecipeModal);
     $("recipe-save").addEventListener("click", saveRecipeDraft);
     $("edit-recipe-close").addEventListener("click", closeRecipeEdit);
     $("edit-recipe-save").addEventListener("click", saveRecipeEdit);
+    const drop = $("recipe-drop");
     const fileInput = $("recipe-file");
-    // The Import button opens the file picker in the user's civitai-red-downloads
-    // folder (user mandate 2026-08-28). Uses the pywebview native dialog when
-    // available (it can set a starting directory); otherwise falls back to the
-    // standard input. The drop box was removed — clicking another image just
-    // overrides the current import, so there is no reason to keep it.
-    $("btn-recipe-import").addEventListener("click", async () => {
+    // FIRST SCREEN: the drop box. Clicking it opens the file picker in the
+    // user's civitai-red-downloads folder (user mandate 2026-08-28). Uses the
+    // pywebview native dialog when available (it can set a starting directory
+    // and returns the file as base64); otherwise falls back to the standard
+    // input. The drop box is hidden once the details window shows.
+    drop.addEventListener("click", async () => {
         if (window.pywebview && window.pywebview.api && window.pywebview.api.open_import_dialog) {
             try {
                 const picked = await window.pywebview.api.open_import_dialog();
-                if (picked && picked.path) {
-                    const f = await fetch(picked.path).then((r) => r.blob()).catch(() => null);
-                    if (f) {
-                        const file = new File([f], picked.name || "import.png", { type: f.type || "image/png" });
-                        importRecipeFile(file);
-                        return;
-                    }
+                if (picked && picked.data_base64) {
+                    importRecipeFromBase64(picked.name || "import.png", picked.data_base64);
+                    return;
                 }
             } catch (err) {
                 log(`[Dashboard] Native import dialog failed: ${err?.message || err} — falling back.`, "warn");
@@ -1503,6 +1535,13 @@ function wireRecipeImport() {
         fileInput.click();
     });
     fileInput.addEventListener("change", () => { importRecipeFile(fileInput.files[0]); fileInput.value = ""; });
+    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("dragover"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("dragover"));
+    drop.addEventListener("drop", (e) => {
+        e.preventDefault();
+        drop.classList.remove("dragover");
+        importRecipeFile(e.dataTransfer.files[0]);
+    });
 }
 
 
