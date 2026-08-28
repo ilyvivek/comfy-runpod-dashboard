@@ -45,6 +45,13 @@ async def autocomplete_draft(draft: dict[str, Any]) -> dict[str, Any]:
     changed = False
 
     # 1. Resolve missing model download URLs.
+    # USER MANDATE (2026-08-28): the autocomplete ONLY fills a MISSING url — it
+    # NEVER overrides or renames anything the file already provides. The model
+    # filename comes from the file (and the workflow graph references it), so we
+    # always keep the file's filename. When the resolved model's filename differs
+    # from the file's, we still apply the URL (the pod saves it under the file's
+    # name) but mark it "mismatch" so the user can verify — the same wrong-variant
+    # guard import_from_png already uses for embedded URLs (seen live 2026-08-26).
     for m in models:
         if not isinstance(m, dict):
             continue
@@ -56,12 +63,18 @@ async def autocomplete_draft(draft: dict[str, Any]) -> dict[str, Any]:
             continue
         resolved = await _resolve_model_url(filename, m.get("type") or "models")
         if resolved and resolved.get("url"):
+            resolved_name = str(resolved.get("filename") or "").strip()
             m["url"] = resolved["url"]
             m["url_status"] = "ai_resolved"
-            if resolved.get("filename") and resolved["filename"] != filename:
-                m["filename"] = resolved["filename"]
             changed = True
-            note = f"Resolved download link for '{filename}' -> {resolved['url']}"
+            if resolved_name and resolved_name.lower() != filename.lower():
+                # Different filename — the URL may point to a different variant.
+                # Keep the file's filename, flag it for the user to verify.
+                m["url_status"] = "mismatch"
+                note = (f"Resolved a link for '{filename}' -> {resolved['url']} "
+                        f"(note: the source names it '{resolved_name}' — verify it is the same model).")
+            else:
+                note = f"Resolved download link for '{filename}' -> {resolved['url']}"
             logger.info("[RecipeAuto] %s", note)
             notes.append({"model": filename, "note": note})
         else:

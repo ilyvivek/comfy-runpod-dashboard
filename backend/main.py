@@ -1621,40 +1621,62 @@ async def recipes_autocomplete(req: RecipeAutocompleteRequest) -> dict[str, Any]
     """AI-driven missing-data search for a parsed import draft (user mandate 2026-08-28).
 
     The frontend calls this AFTER parsing an image, so the user sees a visible
-    "AI is searching for missing data..." state while it runs. The AI fills in
-    missing download URLs and custom-node packs, then the frontend re-renders
-    the preview with the completed data BEFORE the user saves.
+    "AI is searching for missing data..." state while it runs. The autocomplete
+    fills in missing download URLs and custom-node packs, then the frontend
+    re-renders the preview with the completed data BEFORE the user saves.
 
-    The only-source-of-models mandate is respected: the AI only resolves the
-    SPECIFIC models already in the recipe (via a direct Civitai id or the
-    user's own library) — it NEVER searches for new models. Read-only — nothing
-    is saved and no money is spent.
+    USER MANDATE (2026-08-28): the autocomplete ONLY fills fields that are
+    MISSING from the file's own metadata — it NEVER overrides or replaces any
+    URL/info the file already provides. It only resolves the SPECIFIC models
+    already in the recipe (never new models). Read-only — nothing is saved and
+    no money is spent.
+
+    Resolution order (high-confidence first, then the AI web search):
+      1. The reliable Civitai/HuggingFace API resolver (recipe_autocomplete)
+         fills what it can from the model names already in the file.
+      2. The OpenRouter AI (autocomplete_recipe) web-searches ONLY the models
+         still missing a URL after step 1.
+    Both only touch empty url fields, so the file's own data is never changed.
     """
-    # USER MANDATE (2026-08-28): the AI search must go through the OpenRouter AI
-    # (the app's default AI model), which uses its web-search tool to find the
-    # missing download URLs. The AI only resolves the SPECIFIC models already in
-    # the recipe — never new ones.
-    from backend.assistant import autocomplete_recipe
+    draft = req.draft or {}
 
-    logger.info("[Server] Recipe AI auto-completion requested for %d model(s).",
-                len((req.draft or {}).get("models", [])))
+    logger.info("[Server] Recipe auto-completion requested for %d model(s).",
+                len((draft or {}).get("models", [])))
+
+    # STEP 1: the reliable Civitai/HF API resolver (this is what "used to work"
+    # before the OpenRouter switch — it fills URLs from the model names in the
+    # file). It only fills empty URLs, never overrides existing ones.
+    notes: list[dict[str, Any]] = []
     try:
-        auto = await autocomplete_recipe(req.draft or {})
+        from backend.recipe_autocomplete import autocomplete_draft
+        api_result = await autocomplete_draft(draft)
+        draft = api_result.get("draft") or draft
+        notes.extend(api_result.get("notes") or [])
+        logger.info("[Server] API autocomplete resolved %d note(s).", len(api_result.get("notes") or []))
     except Exception as exc:
-        logger.warning("[Server] Recipe auto-completion FAILED (returning the raw draft): %s", exc)
-        return {"ok": True, "draft": req.draft or {}, "auto_notes": [], "error": str(exc)}
+        logger.warning("[Server] API autocomplete failed (continuing to AI search): %s", exc)
 
-    # Recompute problems AFTER the AI filled in missing links so only genuinely
-    # still-missing models are flagged (fix 2026-08-28).
+    # --- STEP 2: the OpenRouter AI web-search for the models STILL missing a
+    # URL after the API pass. It only sees the remaining empty fields.
+    try:
+        from backend.assistant import autocomplete_recipe
+        ai_result = await autocomplete_recipe(draft)
+        draft = ai_result.get("draft") or draft
+        notes.extend(ai_result.get("notes") or [])
+    except Exception as exc:
+        logger.warning("[Server] AI auto-completion FAILED (returning the API-filled draft): %s", exc)
+
+    # Recompute problems ONLY after both passes filled missing links, so only
+    # genuinely still-missing models are flagged (fix 2026-08-28).
     problems = []
-    for m in auto["draft"].get("models", []):
+    for m in draft.get("models", []):
         if not isinstance(m, dict):
             continue
         if not str(m.get("url") or "").strip():
             problems.append(f"'{m.get('filename')}' ({m.get('type')}): no download URL — paste one from the civitai/HuggingFace page.")
     logger.info("[Server] Autocomplete finished: %d note(s), %d item(s) still need the user's input.",
-                len(auto.get("notes", [])), len(problems))
-    return {"ok": True, "draft": auto["draft"], "problems": problems, "auto_notes": auto.get("notes", [])}
+                len(notes), len(problems))
+    return {"ok": True, "draft": draft, "problems": problems, "auto_notes": notes}
 
 
 @app.post("/api/recipes/confirm")

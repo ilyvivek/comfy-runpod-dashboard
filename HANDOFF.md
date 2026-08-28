@@ -1,14 +1,16 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-28 (thirty-second handoff). Next chat: read `AGENTS.md` (auto-loaded)
+Written 2026-08-28 (thirty-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded)
 plus this file, then continue with the pending work in Section 3. **NEW (2026-08-28):
 the AI agent was re-engineered per the approved spec in `plans/ai_agent_redesign.md`
-— added reactive event listeners (agent_listeners.py + /api/listeners + Active
-Listeners panel), guarded-actions enforcement, expert generation logic in the
-knowledge file, per-setting composition (never blind-apply a recipe), recipe
-source-image storage + working Edit button, and AI-driven recipe auto-completion
-on import. Exe REBUILT. Pending user verification of all new features.** The full
-history is in Section 2.
+— reactive event listeners (agent_listeners.py + /api/listeners + Active Listeners
+panel), guarded-actions enforcement, expert generation logic in the knowledge file,
+per-setting composition (never blind-apply a recipe), recipe source-image storage +
+working Edit button, AI-driven recipe auto-completion through the OpenRouter AI
+(web-search for missing model URLs), and delete-recipe now prunes orphaned
+models/workflows. The recipe database was cleaned to empty (0 models, 0 workflows,
+0 recipes). Exe REBUILT. Pending user verification of the import + AI-search flow
+and the delete-recipe pruning.** The full history is in Section 2.
 
 ## 1. Project summary
 
@@ -19,6 +21,33 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-08-28 IMPORT AUTO-COMPLETE FIX (this session, exe REBUILT, pending user
+  verification).** The user reported that importing a civitai-red image no longer
+  extracted/displayed any data or URLs in the details window. Diagnosed with
+  evidence from `dist/dashboard.log` + a live probe of the user's file
+  `rgthree.compare._temp_rdhnv_00016_.png`:
+  - **The file itself has NO embedded URLs.** It carries only `prompt` +
+    `workflow` chunks; a model-level search found ZERO `http(s)://` strings. It
+    stores model NAMES, settings, and custom-node packs — not download URLs. So
+    the app was never going to show URLs "from the file" for this file; the URLs
+    always came from the Civitai/HF API resolver.
+  - **The regression:** commit `2378434` switched `/api/recipes/autocomplete`
+    from the reliable Civitai/HF API resolver (`recipe_autocomplete.py`) to the
+    OpenRouter-AI path (`assistant.autocomplete_recipe`) ONLY. The log shows the
+    AI path resolved **0 URLs** for the user's file ("1 note, 5 still missing"),
+    while the old API path resolved them (e.g. `qwen_image_vae` → a real link).
+  - **Fix (two-step, never overrides the file):** `recipes_autocomplete` in
+    `main.py` now runs BOTH passes in order — (1) the reliable Civitai/HF API
+    resolver fills what it can from the model names already in the file, then
+    (2) the OpenRouter AI autocomplete web-searches ONLY the models still
+    missing a URL. Both only fill an empty `url` field; they never override or
+    rename anything the file provides. `recipe_autocomplete.py` now always keeps
+    the file's filename (no renaming) and marks a resolved URL `mismatch` when
+    the source names a different file, so the user can verify. VERIFIED with a
+    temp test: the API pass filled missing URLs, preserved the file's filename,
+    and did NOT override a file-provided URL. Backend imports clean; `node
+    --check` passes. Exe REBUILT. `assistant_knowledge.md` updated with the
+    two-step rule.
 - **2026-08-27 (TWENTY-NINTH SESSION, handoff written — many GHCR-build
   changes since the last handoff).** Commit trail this session: `338f989` →
   `4cfdbda` (3A implementation) → `7617c6b` (read exe library + ignore tokens)
@@ -632,7 +661,40 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. REBUILD THE BASE IMAGE WITH `--force` + VERIFY the ComfyUI base image
+### 3A. VERIFY the AI-driven recipe import + autocomplete flow (2026-08-28)
+
+**FIXED this session (exe REBUILT).** The user reported the import details
+window showed no extracted data/URLs. Root cause: the file itself has NO
+embedded URLs (only model names/settings/packs), and commit `2378434` had
+switched `/api/recipes/autocomplete` to the OpenRouter-AI path ONLY, which
+resolved 0 URLs. The fix restores the reliable Civitai/HF API resolver FIRST,
+then the OpenRouter AI web-search for only the still-missing URLs. Both only
+fill empty `url` fields — they never override or rename anything the file
+provides. The user must verify in the app (AGENTS.md rule 8a — the AI does NOT
+run tests):
+
+- **Import flow:** Import → drop box (first screen) → select a civitai-red
+  image → the details window shows the EXTRACTED data immediately (model names,
+  settings, custom-node packs), then "AI is searching for missing data..." →
+  the two-step autocomplete fills the missing model download URLs → user
+  reviews and saves.
+- **Two-step autocomplete:** `recipes_autocomplete` in `main.py` runs (1) the
+  reliable Civitai/HF API resolver (`recipe_autocomplete.py`) to fill URLs from
+  the model names already in the file, then (2) the OpenRouter AI
+  (`assistant.autocomplete_recipe`) web-searches ONLY the models still missing
+  a URL. Both only fill empty `url` fields; the file's filename is always kept
+  (never renamed), and a resolved URL whose source names a different file is
+  marked `mismatch` for the user to verify.
+- **Delete-recipe pruning:** `delete_recipe` now removes orphaned models and
+  workflows (those not used by any remaining recipe). The recipe database was
+  cleaned to empty (0 models, 0 workflows, 0 recipes).
+- **Watch items:** the AI autocomplete depends on `OPENROUTER_API_KEY` being
+  set and the model being reachable. The web-search tool is proven working
+  (tested live with `JessicaV1.safetensors` → found the Civitai model). The
+  Civitai search API intermittently answers HTTP 503 — the API pass may resolve
+  fewer models on a given run; the AI web-search step then covers the rest.
+
+### B. REBUILD THE BASE IMAGE WITH `--force` + VERIFY the ComfyUI base image
 
 **IMMEDIATE TASK (2026-08-28):** the base image is already built + pushed to GHCR
 and the app now selects it (the `dist/.env` GHCR config was added). BUT the pod
@@ -1130,19 +1192,18 @@ Verify in the app:
 ## 5. Transfer sentence (for the user)
 
 Read HANDOFF.md and AGENTS.md in the project root, then continue with the
-pending modifications in HANDOFF.md section 3. START with section 3A — REBUILD
-the base image with `--force` (proven path: `.\venv\Scripts\python.exe -m
-backend.build_image_cli --force`, watch disk >5 GB, no duplicate processes) so
-the `ENTRYPOINT []` fix is baked in (the pod currently EXITS immediately without
-it); verify `image_manifest.json` + the base image on GHCR, then the user
-verifies one pod boots from the base image (skipping the ComfyUI install floor,
-no EXITED error). The exe is already rebuilt. The pod-based build (buildah)
-remains the LONG-TERM goal per the user and continues after the local build
-lands. Then
-continue with the app-verification items in sections 3B onward, including 3I
-(verify the AI now runs the FULL generation autonomously after one approval —
-it sees real model URLs, composes one best combination, and the plan runs
-start-to-finish with no pause and no GPU selection), 3J (verify the AI's full
-behavior — thinking, reply, actions, plan — is logged in dashboard.log), and
-3K (verify the AI resolves missing custom nodes via the node_pack tool + web
-search, and that a manual GPU pick still shows the sold-out confirmation popup).
+pending modifications in HANDOFF.md section 3. START with section 3A — VERIFY
+the AI-driven recipe import + autocomplete flow: the user imports a civitai-red
+image, the details window shows the extracted data immediately, then the
+OpenRouter AI searches the web for missing model URLs and autofills them, and
+delete-recipe prunes orphaned models/workflows. Then continue with section 3B —
+REBUILD the base image with `--force` (proven path: `.\venv\Scripts\python.exe
+-m backend.build_image_cli --force`, watch disk >5 GB, no duplicate processes)
+so the `ENTRYPOINT []` fix is baked in (the pod currently EXITS immediately
+without it); verify `image_manifest.json` + the base image on GHCR, then the
+user verifies one pod boots from the base image (skipping the ComfyUI install
+floor, no EXITED error). The exe is already rebuilt. The pod-based build
+(buildah) remains the LONG-TERM goal per the user and continues after the local
+build lands. Then continue with the app-verification items in sections 3C
+onward, including the AI generation-autonomy, AI-behavior-logging, and
+missing-custom-node-resolution verifications.

@@ -315,6 +315,28 @@ do NOT invent alternative URLs:
    selection. The library is the only model source.
 4. If a URL fails twice, stop guessing entirely and ask the user for the link.
 
+### Recipe import auto-completion (added 2026-08-28 — two-step, never overrides the file)
+
+When the user imports a civitai-red PNG/MP4, the app parses the embedded
+metadata into a draft (models, settings, custom-node packs) and shows it
+IMMEDIATELY. Then `POST /api/recipes/autocomplete` fills ONLY the missing
+download URLs in TWO steps, in this order:
+
+1. **Civitai/HuggingFace API resolver** (`backend/recipe_autocomplete.py`) —
+   takes each model NAME already in the file and searches Civitai/HF for its
+   real download URL. This is the reliable path that "used to work".
+2. **OpenRouter AI web-search** (`backend/assistant.autocomplete_recipe`) —
+   web-searches ONLY the models still missing a URL after step 1.
+
+USER MANDATE (2026-08-28): the autocomplete ONLY fills an EMPTY url field. It
+NEVER overrides or renames anything the file already provides — the model
+filename always stays exactly as the file names it (the workflow graph
+references it). When the resolved source names a DIFFERENT file than the
+recipe's, the URL is still applied (the pod saves it under the file's name) but
+marked `mismatch` so the user can verify it is the same model. The AI step only
+matches models by their exact filename already in the draft and only sets
+`url`/`url_status` — it never touches `filename`.
+
 ### Civitai tools (added 2026-08-25 — used ONLY for link resolution, NOT model selection)
 
 NOTE (user mandate 2026-08-26): Civitai/HuggingFace are used ONLY to resolve a
