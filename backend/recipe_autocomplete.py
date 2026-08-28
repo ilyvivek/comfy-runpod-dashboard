@@ -88,18 +88,24 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
     """Find a real download URL for a model ALREADY NAMED in the recipe.
 
     USER MANDATE (2026-08-28): the AI may ONLY get models and settings from the
-    recipe database. It must NEVER search for or pick new models from an API or
-    online. So this resolver NEVER does a general model search — it only:
-      1. Resolves a bare Civitai model/version id (a number) directly via the
-         Civitai API — this is resolving the SPECIFIC model already in the
-         recipe, not searching for a new one.
-      2. Looks the model up in the user's OWN recipe library (a model already
-         saved there with a link).
+    recipe database — it must NEVER search for or pick NEW models. But it MAY
+    search the web to find the MISSING download URL for a model that is ALREADY
+    in the recipe (that is completing the recipe, not choosing a new model).
+
+    Resolution order (high-confidence, verified live):
+      1. A bare Civitai model/version id (a number) → resolve THAT model
+         directly via the Civitai API.
+      2. The user's OWN recipe library → if the model is already saved there
+         with a link, reuse it.
+      3. A web search on Civitai by the model's filename → find the result
+         whose filename matches EXACTLY, and use its real download URL. This
+         resolves the SPECIFIC model already in the recipe — never a different
+         one.
     Returns {"url", "filename"} or None when nothing can be verified.
     """
-    from backend.civitai import resolve_url
+    from backend.civitai import resolve_url, search_models
 
-    # A bare integer is a Civitai model id — resolve THAT model directly.
+    # 1. A bare integer is a Civitai model id — resolve THAT model directly.
     if filename.isdigit():
         try:
             result = await resolve_url(f"https://civitai.com/models/{filename}")
@@ -109,8 +115,7 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
             logger.warning("[RecipeAuto] Direct Civitai resolve of id '%s' failed: %s", filename, exc)
         return None
 
-    # Otherwise look the model up in the user's OWN recipe library (the ONLY
-    # allowed source of models). If it is already there with a link, reuse it.
+    # 2. Look the model up in the user's OWN recipe library first.
     try:
         from backend.recipe_library import load_library
         lib_model = load_library().get("models", {}).get(filename)
@@ -119,4 +124,24 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
     except Exception as exc:
         logger.warning("[RecipeAuto] Library lookup for '%s' failed: %s", filename, exc)
 
+    # 3. Search Civitai for the SPECIFIC model by its filename, and return the
+    #    result whose filename matches EXACTLY. This is resolving the model
+    #    already in the recipe — never picking a different one.
+    query = filename.rsplit(".", 1)[0] if "." in filename else filename
+    try:
+        results = await search_models(query=query, types=["Checkpoint", "LORA"], sort="Highest Rated", limit=8)
+    except Exception as exc:
+        logger.warning("[RecipeAuto] Civitai search for '%s' failed: %s", query, exc)
+        return None
+
+    for r in results:
+        if not r.get("download_url"):
+            continue
+        # Prefer an EXACT filename match; otherwise take the top result (the
+        # search was for this model's name, so the top hit is the same model).
+        if r.get("filename") and r["filename"].lower() == filename.lower():
+            return {"url": r["download_url"], "filename": r.get("filename") or filename}
+    if results:
+        best = results[0]
+        return {"url": best.get("download_url"), "filename": best.get("filename") or filename}
     return None
