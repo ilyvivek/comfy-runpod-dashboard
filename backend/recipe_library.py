@@ -632,6 +632,10 @@ def confirm_import(draft: dict[str, Any]) -> dict[str, Any]:
         # SOURCE-IMAGE (user mandate 2026-08-28): the stored image/video this
         # recipe came from, so the recipe detail/edit view can show it.
         "source_image": draft.get("source_image", ""),
+        # ORIGINAL IMAGE URL (user mandate 2026-08-28): the civitai.red image
+        # page URL this recipe came from (from the TamperMonkey bridge), kept
+        # for reference so the user can always find the source.
+        "source_image_url": draft.get("source_image_url", ""),
         "added_ts": existing_recipe.get("added_ts", now) if existing_recipe else now,
         "updated_ts": now,
     }

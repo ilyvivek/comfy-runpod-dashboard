@@ -1561,6 +1561,14 @@ class RecipeImportFromUrlRequest(BaseModel):
     )
     prompt: str = Field(default="", description="The image's prompt, if scraped")
     negative_prompt: str = Field(default="", description="The image's negative prompt, if scraped")
+    metadata: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Other metadata badges (cfgScale, steps, sampler, seed, denoise, scheduler, engine)",
+    )
+    workflow: dict[str, Any] | None = Field(
+        default=None,
+        description="The ComfyUI workflow graph scraped from the page, if available",
+    )
 
 
 class RecipeConfirmRequest(BaseModel):
@@ -1722,14 +1730,19 @@ async def recipes_import_from_url(req: RecipeImportFromUrlRequest) -> dict[str, 
     draft = {
         "content_hash": f"url_{abs(hash(req.image_url)) % 10**16:016x}",
         "source_png": req.image_url,
+        # ORIGINAL IMAGE URL (user mandate 2026-08-28): keep the civitai.red
+        # image page URL on the recipe so the user can always find the source.
+        "source_image_url": req.image_url,
         "name": f"civitai-red image {req.image_url.rstrip('/').split('/')[-1]}",
-        "workflow": {},
+        "workflow": req.workflow or {},
         "custom_nodes": [],
         "models": models_out,
         "settings": {
             "prompt": req.prompt or "",
             "negative_prompt": req.negative_prompt or "",
         },
+        # Other metadata badges (cfg/steps/sampler/seed/denoise/scheduler/engine).
+        "metadata": req.metadata or {},
     }
     logger.info("[Server] Import-from-url built draft: %d model(s), %d problem(s).", len(models_out), len(problems))
     # Store the draft keyed by its image URL so the dashboard's "Import from
@@ -1738,6 +1751,109 @@ async def recipes_import_from_url(req: RecipeImportFromUrlRequest) -> dict[str, 
     # localStorage, which is per-origin and unreadable across origins).
     _url_import_drafts[req.image_url] = draft
     return {"ok": True, "draft": draft, "problems": problems, "auto_notes": []}
+
+
+@app.get("/api/recipes/import-from-url/list")
+async def recipes_import_from_url_list() -> dict[str, Any]:
+    """Return ALL recipe drafts received from the TamperMonkey bridge (keyed by
+    image URL). The import window's first screen lists these so the user can
+    pick which image's metadata to import, alongside the file selector."""
+    items = []
+    for url, draft in _url_import_drafts.items():
+        items.append({
+            "image_url": url,
+            "name": draft.get("name") or url,
+            "model_count": len(draft.get("models") or []),
+            "prompt": (draft.get("settings") or {}).get("prompt", ""),
+        })
+    logger.info("[Server] Import-from-url list: %d draft(s) available.", len(items))
+    return {"ok": True, "drafts": items}
+
+
+class RecipeMergeRequest(BaseModel):
+    """Combine a file-imported draft with a script-scraped draft, detecting
+    conflicts. The file draft is the source of truth for the graph; the script
+    draft is the source of truth for download URLs."""
+    file_draft: dict[str, Any] = Field(description="The draft parsed from the downloaded file")
+    script_draft: dict[str, Any] = Field(description="The draft scraped from the civitai.red image page")
+
+
+@app.post("/api/recipes/merge")
+async def recipes_merge(req: RecipeMergeRequest) -> dict[str, Any]:
+    """Merge a file-imported draft with a script-scraped draft (user mandate
+    2026-08-28). Rules:
+      - The FILE draft is the source of truth for the workflow graph, prompt,
+        negative prompt, and settings (it is the exact generation).
+      - The SCRIPT draft is the source of truth for download URLs (the file
+        often lacks them).
+      - A model in the file that the script lacks → keep the file's model.
+      - A model in the script that the file lacks → add it (with its URL).
+      - Same model name, different URL → CONFLICT: report it, keep the file's
+        (the user decides in the UI).
+      - Different prompt → CONFLICT: report it, keep the file's.
+    Returns the merged draft plus a list of conflicts for the UI to resolve."""
+    file_draft = req.file_draft or {}
+    script_draft = req.script_draft or {}
+
+    merged = dict(file_draft)  # start from the file (source of truth for graph)
+    conflicts: list[dict[str, Any]] = []
+
+    # 1. Merge models by filename.
+    file_models = {str(m.get("filename") or ""): m for m in (file_draft.get("models") or []) if isinstance(m, dict)}
+    script_models = {str(m.get("filename") or ""): m for m in (script_draft.get("models") or []) if isinstance(m, dict)}
+
+    merged_models: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    # File models first (source of truth for the graph).
+    for fname, fm in file_models.items():
+        seen.add(fname)
+        sm = script_models.get(fname)
+        if sm and sm.get("url") and fm.get("url") and sm["url"] != fm["url"]:
+            # Same model, different URL → conflict.
+            conflicts.append({
+                "type": "model_url",
+                "filename": fname,
+                "file_url": fm["url"],
+                "script_url": sm["url"],
+            })
+        # Prefer the file's URL if present, else the script's.
+        if not fm.get("url") and sm and sm.get("url"):
+            fm["url"] = sm["url"]
+            fm["url_status"] = "ai_resolved"
+        merged_models.append(fm)
+    # Script models the file lacks → add them (with their URL).
+    for fname, sm in script_models.items():
+        if fname not in seen:
+            seen.add(fname)
+            merged_models.append(sm)
+    merged["models"] = merged_models
+
+    # 2. Prompt / negative prompt conflict.
+    file_prompt = (file_draft.get("settings") or {}).get("prompt", "")
+    script_prompt = (script_draft.get("settings") or {}).get("prompt", "")
+    if file_prompt and script_prompt and file_prompt.strip() != script_prompt.strip():
+        conflicts.append({
+            "type": "prompt",
+            "file_value": file_prompt,
+            "script_value": script_prompt,
+        })
+    # Keep the file's prompt (source of truth).
+
+    # 3. Workflow: the file's graph wins (it is the exact generation).
+    if not merged.get("workflow") and script_draft.get("workflow"):
+        merged["workflow"] = script_draft["workflow"]
+
+    # 4. Metadata: prefer the file's, else the script's.
+    if not merged.get("metadata") and script_draft.get("metadata"):
+        merged["metadata"] = script_draft["metadata"]
+
+    # 5. Keep the original image URL from the script if the file lacks it.
+    if not merged.get("source_image_url") and script_draft.get("source_image_url"):
+        merged["source_image_url"] = script_draft["source_image_url"]
+
+    logger.info("[Server] Recipe merge: %d file model(s) + %d script model(s) -> %d merged, %d conflict(s).",
+                len(file_models), len(script_models), len(merged_models), len(conflicts))
+    return {"ok": True, "draft": merged, "conflicts": conflicts}
 
 
 @app.get("/api/recipes/import-from-url/latest")

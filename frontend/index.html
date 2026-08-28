@@ -260,6 +260,12 @@
                     <div class="field-label">Source image</div>
                     <img id="recipe-import-image" class="recipe-import-image" alt="Source image" />
                 </div>
+                <!-- FIRST SCREEN: received drafts from the TamperMonkey bridge
+                     (user mandate 2026-08-28). Each has an Import button. -->
+                <div class="recipe-drafts" id="recipe-drafts" hidden>
+                    <div class="field-label">Images sent from the browser <span class="hint-inline">(click Import to use that image's metadata)</span></div>
+                    <div id="recipe-drafts-list" class="recipe-drafts-list"></div>
+                </div>
                 <!-- FIRST SCREEN: the drop box to select a file. It is hidden
                      once the details/preview window shows (user mandate 2026-08-28:
                      the first window is the drop box; the details window has none). -->

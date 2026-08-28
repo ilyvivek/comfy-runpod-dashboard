@@ -906,6 +906,18 @@ body.resizing .topbar { transition: none; }
 .recipe-url-row { display: flex; gap: 8px; margin-top: 6px; }
 .recipe-url-row .input { flex: 1; }
 .recipe-url-row .btn { white-space: nowrap; }
+/* Received drafts from the TamperMonkey bridge (user mandate 2026-08-28). */
+.recipe-drafts { margin-bottom: 14px; }
+.recipe-drafts-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.recipe-draft-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+    background: rgba(255, 255, 255, 0.03);
+}
+.recipe-draft-item .draft-info { min-width: 0; flex: 1; }
+.recipe-draft-item .draft-name { font-size: 12px; color: var(--text-1); word-break: break-all; }
+.recipe-draft-item .draft-meta { font-size: 11px; color: var(--text-2); margin-top: 2px; }
+.recipe-draft-item .btn { white-space: nowrap; }
 /* Resources header: label on the left, "Search for Missing Resources with AI"
    button on the right (user mandate 2026-08-28). */
 .recipe-resources-header {

@@ -21,6 +21,30 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-08-28 TAMPERMONKEY BRIDGE v2 + DRAFT LIST + MERGE (this session, exe
+  REBUILT, pending user verification).** Major upgrade to the civitai.red import
+  flow (user mandate 2026-08-28):
+  - **Bridge v2** (`frontend/civitai_red_bridge.js` + `scripts/` copy): dedupes
+    models by model_id (fixes the double-send), clicks "Show X more" in the
+    Resources section to reveal ALL models, expands the prompt/negative "Show
+    more" for the full text, extracts the "Other metadata" badges
+    (cfg/steps/sampler/seed/denoise/scheduler/engine), extracts the ComfyUI
+    workflow from page state (if available), and clicks the download button to
+    trigger the native download (the user attaches the file manually in the
+    app). Sends image_url + models + prompt + negative_prompt + metadata +
+    workflow to `POST /api/recipes/import-from-url`.
+  - **Backend**: the draft now stores `source_image_url` (the original image
+    URL, saved on the recipe), plus `metadata` and `workflow`. New
+    `GET /api/recipes/import-from-url/list` returns ALL received drafts. New
+    `POST /api/recipes/merge` combines a file-imported draft (source of truth
+    for the graph) with a script draft (source of truth for download URLs),
+    detecting conflicts (same model name + different URL, or different prompt).
+  - **Frontend**: the import window's first screen lists all received drafts
+    (each with an Import button) alongside the file selector. When a file is
+    imported, the app merges it with the matching script draft and surfaces
+    conflicts. The recipe save persists `source_image_url`.
+  - Backend imports clean; `node --check` passes. Exe REBUILT.
+    `assistant_knowledge.md` updated.
 - **2026-08-28 TAMPERMONKEY BRIDGE + WRONG-LINK FIX (this session, exe REBUILT,
   pending user verification).** Two additions:
   - **WRONG-LINK FIX:** the resolver gave a WRONG link for the

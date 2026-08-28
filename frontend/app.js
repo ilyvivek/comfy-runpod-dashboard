@@ -1179,6 +1179,66 @@ function openRecipeModal() {
     $("recipe-drop").hidden = false;
     $("recipe-preview").hidden = true;
     $("recipe-overlay").hidden = false;
+    // Load any drafts the TamperMonkey bridge sent (user mandate 2026-08-28).
+    loadReceivedDrafts();
+}
+
+/* Load the list of recipe drafts received from the TamperMonkey bridge and
+   render them on the import window's first screen, each with an Import button. */
+async function loadReceivedDrafts() {
+    const box = $("recipe-drafts");
+    const list = $("recipe-drafts-list");
+    if (!box || !list) return;
+    try {
+        const data = await api("/api/recipes/import-from-url/list");
+        const drafts = Array.isArray(data.drafts) ? data.drafts : [];
+        if (!drafts.length) {
+            box.hidden = true;
+            list.innerHTML = "";
+            return;
+        }
+        box.hidden = false;
+        list.innerHTML = "";
+        for (const d of drafts) {
+            const item = document.createElement("div");
+            item.className = "recipe-draft-item";
+            const name = d.name || d.image_url || "Image";
+            const meta = `${d.model_count || 0} model(s)` + (d.prompt ? ` · ${String(d.prompt).slice(0, 60)}…` : "");
+            item.innerHTML = `
+                <div class="draft-info">
+                    <div class="draft-name" title="${escapeHtml(d.image_url || "")}">${escapeHtml(name)}</div>
+                    <div class="draft-meta">${escapeHtml(meta)}</div>
+                </div>
+                <button class="btn btn-ghost btn-small" data-url="${escapeHtml(d.image_url || "")}">Import</button>`;
+            item.querySelector("button").addEventListener("click", () => importDraftFromUrl(d.image_url));
+            list.appendChild(item);
+        }
+        log(`[Dashboard] Loaded ${drafts.length} received draft(s) from the bridge.`);
+    } catch (err) {
+        box.hidden = true;
+        log(`[Dashboard] Could not load received drafts: ${err?.message || err}`, "warn");
+    }
+}
+
+/* Import a specific received draft (from the bridge) by its image URL. */
+async function importDraftFromUrl(imageUrl) {
+    if (!imageUrl) return;
+    showImportMessage("Pulling model metadata from the image page...", "info");
+    log(`[Dashboard] Importing received draft for: ${imageUrl}`);
+    try {
+        const data = await api(`/api/recipes/import-from-url/latest?url=${encodeURIComponent(imageUrl)}`);
+        recipeDraft = data.draft;
+        $("recipe-drop").hidden = true;
+        $("recipe-preview").hidden = true;
+        $("recipe-overlay").hidden = false;
+        renderRecipePreview(data.problems || [], []);
+        showImportMessage("Metadata pulled from the image page. Review the resources below, then run the AI search for any missing links.", "info");
+        log(`[Dashboard] Draft import done: ${(data.draft.models || []).length} model(s), ${(data.problems || []).length} problem(s).`);
+    } catch (err) {
+        const msg = err?.message || String(err);
+        showImportMessage(`Import failed: ${msg}`, "error");
+        log(`[Dashboard] Draft import FAILED: ${msg}`, "err");
+    }
 }
 
 function closeRecipeModal() {
@@ -1273,6 +1333,11 @@ async function importRecipeFromBase64(filename, dataBase64, file) {
     } else {
         showImportImageFromBase64(dataBase64);
     }
+    // MERGE (user mandate 2026-08-28): if the TamperMonkey bridge sent a draft
+    // for this image, combine the file data (source of truth for the graph)
+    // with the script data (source of truth for download URLs). Conflicts are
+    // reported for the user to resolve.
+    await mergeWithScriptDraft();
     // STEP 1 (fix 2026-08-28): render the EXTRACTED data IMMEDIATELY so the
     // user always sees what was in the file, even before the AI search runs.
     renderRecipePreview(data.problems || [], []);
@@ -1292,6 +1357,58 @@ async function importRecipeFromBase64(filename, dataBase64, file) {
         const msg = err?.message || String(err);
         showImportMessage(`AI search failed: ${msg}`, "error");
         log(`[Dashboard] AI auto-completion failed: ${msg}`, "err");
+    }
+}
+
+/* Merge the file-imported draft with a matching script-scraped draft (user
+   mandate 2026-08-28). The file is the source of truth for the graph; the
+   script is the source of truth for download URLs. Conflicts are surfaced for
+   the user to resolve. */
+async function mergeWithScriptDraft() {
+    if (!recipeDraft) return;
+    // Find a script draft whose image URL matches this file's source (if any).
+    let scriptDraft = null;
+    try {
+        const list = await api("/api/recipes/import-from-url/list");
+        const drafts = Array.isArray(list.drafts) ? list.drafts : [];
+        // If the file has a source_image_url, match it; else use the most recent.
+        const fileUrl = recipeDraft.source_image_url || recipeDraft.source_png || "";
+        if (drafts.length) {
+            const match = fileUrl
+                ? drafts.find((d) => d.image_url && (d.image_url === fileUrl || d.image_url.endsWith(fileUrl) || fileUrl.endsWith(d.image_url)))
+                : drafts[drafts.length - 1];
+            if (match) {
+                const got = await api(`/api/recipes/import-from-url/latest?url=${encodeURIComponent(match.image_url)}`);
+                scriptDraft = got.draft;
+            }
+        }
+    } catch (err) {
+        log(`[Dashboard] Could not find a matching script draft to merge: ${err?.message || err}`, "warn");
+    }
+    if (!scriptDraft) return;
+
+    log(`[Dashboard] Merging file draft with script draft (${(scriptDraft.models || []).length} script model(s)).`);
+    try {
+        const merged = await api("/api/recipes/merge", {
+            method: "POST",
+            body: JSON.stringify({ file_draft: recipeDraft, script_draft: scriptDraft }),
+        });
+        recipeDraft = merged.draft || recipeDraft;
+        const conflicts = Array.isArray(merged.conflicts) ? merged.conflicts : [];
+        if (conflicts.length) {
+            // Surface conflicts for the user to resolve.
+            const lines = conflicts.map((c) => {
+                if (c.type === "model_url") return `'${c.filename}': the file and the image page have different download links.`;
+                if (c.type === "prompt") return "The prompt in the file differs from the one on the image page.";
+                return "A data conflict was found.";
+            });
+            showImportMessage(`⚠ ${lines.length} conflict(s) found between the file and the image page:\n${lines.join("\n")}`, "warn");
+            log(`[Dashboard] Merge conflicts: ${JSON.stringify(conflicts)}`, "warn");
+        } else {
+            log(`[Dashboard] Merge complete: ${(recipeDraft.models || []).length} model(s) after merge.`);
+        }
+    } catch (err) {
+        log(`[Dashboard] Merge failed: ${err?.message || err}`, "warn");
     }
 }
 

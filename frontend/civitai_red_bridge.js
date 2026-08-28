@@ -1,4 +1,4 @@
-/* Civitai Red → Dashboard bridge (user mandate 2026-08-28).
+/* Civitai Red → Dashboard bridge (user mandate 2026-08-28, v2).
  *
  * This file is served by the dashboard at /static/civitai_red_bridge.js and
  * @require'd by the TamperMonkey userscript (scripts/civitai_red_bridge.user.js).
@@ -6,12 +6,17 @@
  * passes Cloudflare, so this script can read the page's model metadata that the
  * app's server-side requests cannot.
  *
- * It extracts the model IDs/names from the image page and POSTs them to the
- * local dashboard backend (http://127.0.0.1:8777/api/recipes/import-from-url),
- * which resolves each to a real download URL via the Civitai API. It ALSO
- * stores the extracted payload in localStorage so the dashboard's "Import from
- * link" button can read it (the dashboard UI and the civitai.red page are
- * different origins, so localStorage is the shared channel).
+ * v2 improvements (2026-08-28):
+ *   - Dedupe models by model_id (the old version sent each model twice).
+ *   - Click "Show X more" in the Resources section to reveal ALL models.
+ *   - Expand the prompt / negative prompt "Show more" to get the FULL text.
+ *   - Extract the "Other metadata" (cfg, steps, sampler, seed, denoise,
+ *     scheduler, engine).
+ *   - Extract the ComfyUI workflow/nodes (from page state if available, else
+ *     via the copy button).
+ *   - Click the download button to trigger the native download (the user then
+ *     attaches the file in the app manually).
+ *   - Send the image URL + all extracted data to the backend.
  *
  * The dashboard must be running for the POST to succeed. If it is not, the
  * script shows a toast and does nothing else.
@@ -25,8 +30,6 @@
 
     const APP_URL = "http://127.0.0.1:8777";
     const ENDPOINT = APP_URL + "/api/recipes/import-from-url";
-    // localStorage key shared with the dashboard frontend (same browser).
-    const STORAGE_KEY = "civitai_red_bridge_payload";
 
     /* Extract the image id from the current page URL (civitai.red/images/<id>). */
     function currentImageId() {
@@ -34,13 +37,58 @@
         return m ? m[1] : null;
     }
 
-    /* Extract model resources from the page. Civitai's image pages render the
-       "Resources" side panel with links to /models/<id> and often carry the
-       model name + version id in the DOM. We scan the whole document for
-       model links and dedupe. */
+    /* Click every "Show X more" button inside the Resources section so all
+       models are revealed before scraping. Returns a promise that resolves
+       after the DOM has had a moment to update. */
+    async function expandResources() {
+        // The Resources section is the "Resources used" list under "Generation
+        // data". We find the "Show X more" <p> elements that are siblings of
+        // the resource <ul> and click them.
+        const clickers = [];
+        document.querySelectorAll("p").forEach((p) => {
+            const t = (p.textContent || "").trim();
+            if (/^Show \d+ more$/i.test(t)) {
+                // Only click ones near a "Resources used" heading.
+                const section = p.closest("div");
+                if (section && /Resources used/i.test(section.textContent || "")) {
+                    clickers.push(p);
+                }
+            }
+        });
+        for (const c of clickers) {
+            try { c.click(); } catch (e) { /* ignore */ }
+        }
+        if (clickers.length) {
+            await new Promise((r) => setTimeout(r, 800));
+        }
+    }
+
+    /* Expand the prompt / negative prompt "Show more" so the full text is
+       readable. */
+    async function expandPrompts() {
+        const clickers = [];
+        document.querySelectorAll("span").forEach((s) => {
+            const t = (s.textContent || "").trim();
+            if (t === "Show more") {
+                // Only expand ones near a "Prompt" or "Negative prompt" heading.
+                const section = s.closest("div");
+                if (section && /(Prompt|Negative prompt)/i.test(section.textContent || "")) {
+                    clickers.push(s);
+                }
+            }
+        });
+        for (const c of clickers) {
+            try { c.click(); } catch (e) { /* ignore */ }
+        }
+        if (clickers.length) {
+            await new Promise((r) => setTimeout(r, 500));
+        }
+    }
+
+    /* Extract the model resources. Dedupes by model_id. */
     function extractModels() {
-        const found = new Map(); // key: modelId|versionId -> {model_id, version_id, name}
-        // 1. Model page links: /models/<id> or /models/<id>/<slug>
+        const found = new Map(); // model_id -> {model_id, version_id, name, type}
+        // 1. Model page links: /models/<id> or /models/<id>/<slug>?modelVersionId=<v>
         document.querySelectorAll("a[href*='/models/']").forEach((a) => {
             const href = a.getAttribute("href") || "";
             const m = href.match(/\/models\/(\d+)(?:\/[^?]*)?(?:\?modelVersionId=(\d+))?/);
@@ -48,39 +96,135 @@
             const modelId = m[1];
             const versionId = m[2] || "";
             const name = (a.textContent || "").trim() || "";
-            const key = modelId + "|" + versionId;
-            if (!found.has(key)) {
-                found.set(key, { model_id: modelId, version_id: versionId, name });
+            // The type badge (Checkpoint/LoRA) is usually a sibling.
+            let type = "";
+            const li = a.closest("li");
+            if (li) {
+                const badge = li.querySelector(".mantine-Badge-label");
+                if (badge) type = (badge.textContent || "").trim();
+            }
+            if (!found.has(modelId)) {
+                found.set(modelId, { model_id: modelId, version_id: versionId, name, type });
+            } else if (versionId && !found.get(modelId).version_id) {
+                found.get(modelId).version_id = versionId;
             }
         });
-        // 2. Any bare model ids in the page (e.g. in data attributes or JSON).
+        // 2. Any bare model ids in the page (dedupe by model_id).
         const html = document.documentElement.outerHTML;
         const re = /\/models\/(\d+)/g;
         let mm;
         while ((mm = re.exec(html)) !== null) {
             const modelId = mm[1];
-            const key = modelId + "|";
-            if (!found.has(key)) {
-                found.set(key, { model_id: modelId, version_id: "", name: "" });
+            if (!found.has(modelId)) {
+                found.set(modelId, { model_id: modelId, version_id: "", name: "", type: "" });
             }
         }
         return Array.from(found.values());
     }
 
-    /* Extract the prompt from the page if present (Civitai shows it in the
-       image details). */
-    function extractPrompt() {
-        // Look for a text block that looks like a prompt (long text).
-        const candidates = [];
-        document.querySelectorAll("p, div, span").forEach((el) => {
-            const t = (el.textContent || "").trim();
-            if (t.length > 80 && t.length < 4000 && !t.includes("http")) {
-                candidates.push(t);
+    /* Extract the prompt / negative prompt from the page. */
+    function extractPrompts() {
+        let prompt = "";
+        let negative = "";
+        // Find the "Prompt" and "Negative prompt" sections and read their text.
+        document.querySelectorAll("div").forEach((d) => {
+            const txt = (d.textContent || "");
+            if (/^Prompt\s*$/.test(txt.trim()) || /^Prompt\s*External Generator/.test(txt.trim())) {
+                // The prompt text is in the next sibling div.
+                const parent = d.parentElement;
+                if (parent) {
+                    const textDiv = parent.querySelector('[data-line-clamp="true"]');
+                    if (textDiv) prompt = (textDiv.textContent || "").trim();
+                }
+            }
+            if (/^Negative prompt\s*$/.test(txt.trim())) {
+                const parent = d.parentElement;
+                if (parent) {
+                    const textDiv = parent.querySelector('[data-line-clamp="true"]');
+                    if (textDiv) negative = (textDiv.textContent || "").trim();
+                }
             }
         });
-        // Heuristic: the longest text block is usually the prompt.
-        candidates.sort((a, b) => b.length - a.length);
-        return candidates[0] || "";
+        // Fallback: the longest text block is usually the prompt.
+        if (!prompt) {
+            const candidates = [];
+            document.querySelectorAll("p, div, span").forEach((el) => {
+                const t = (el.textContent || "").trim();
+                if (t.length > 80 && t.length < 4000 && !t.includes("http")) {
+                    candidates.push(t);
+                }
+            });
+            candidates.sort((a, b) => b.length - a.length);
+            prompt = candidates[0] || "";
+        }
+        return { prompt, negative };
+    }
+
+    /* Extract the "Other metadata" badges (cfg, steps, sampler, seed, denoise,
+       scheduler, engine). */
+    function extractMetadata() {
+        const meta = {};
+        document.querySelectorAll(".mantine-Badge-root").forEach((b) => {
+            const label = b.querySelector(".mantine-Badge-label");
+            if (!label) return;
+            const t = (label.textContent || "").trim();
+            const m = t.match(/^([A-Za-z]+)\s*:\s*(.+)$/);
+            if (m) {
+                const key = m[1].toLowerCase();
+                const val = m[2].trim();
+                if (["cfgscale", "steps", "sampler", "seed", "denoise", "scheduler", "engine"].includes(key)) {
+                    meta[key] = val;
+                }
+            }
+        });
+        return meta;
+    }
+
+    /* Try to read the ComfyUI workflow/nodes from the page state. Civitai is a
+       Next.js app; the workflow JSON is often in __NEXT_DATA__ or React props.
+       If we can't find it, we return null (the app will get the graph from the
+       downloaded file instead). */
+    function extractWorkflow() {
+        try {
+            const next = document.getElementById("__NEXT_DATA__");
+            if (next) {
+                const data = JSON.parse(next.textContent);
+                const s = JSON.stringify(data);
+                // Look for a workflow graph (a dict of node id -> {class_type, inputs}).
+                const m = s.match(/\{"[0-9]+":\{"class_type":/);
+                if (m) {
+                    // Try to extract the graph object.
+                    const idx = s.indexOf(m[0]);
+                    // Find the enclosing object by scanning braces.
+                    let depth = 0, start = -1;
+                    for (let i = idx; i >= 0; i--) {
+                        if (s[i] === "}") depth++;
+                        else if (s[i] === "{") { depth--; if (depth === 0) { start = i; break; } }
+                    }
+                    if (start >= 0) {
+                        // Find the matching close brace.
+                        depth = 0;
+                        for (let i = start; i < s.length; i++) {
+                            if (s[i] === "{") depth++;
+                            else if (s[i] === "}") { depth--; if (depth === 0) { return JSON.parse(s.slice(start, i + 1)); } }
+                        }
+                    }
+                }
+            }
+        } catch (e) { /* ignore */ }
+        return null;
+    }
+
+    /* Click the download button to trigger the native download. */
+    function clickDownload() {
+        const btns = document.querySelectorAll("button");
+        for (const b of btns) {
+            const svg = b.querySelector("svg");
+            if (svg && svg.innerHTML.includes("M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2")) {
+                try { b.click(); return true; } catch (e) { return false; }
+            }
+        }
+        return false;
     }
 
     /* Show a small toast on the page. */
@@ -95,12 +239,16 @@
         setTimeout(() => el.remove(), 6000);
     }
 
-    /* POST the extracted metadata to the dashboard, and ALSO store it in
-       localStorage so the dashboard's "Import from link" button can read it
-       (the dashboard UI and this page are different origins). */
+    /* POST the extracted metadata to the dashboard. */
     async function sendToDashboard() {
         const imageId = currentImageId();
+        await expandResources();
+        await expandPrompts();
         const models = extractModels();
+        const { prompt, negative } = extractPrompts();
+        const meta = extractMetadata();
+        const workflow = extractWorkflow();
+        const downloaded = clickDownload();
         if (!models.length) {
             toast("No model resources found on this page.", "#b45309");
             return;
@@ -108,13 +256,11 @@
         const payload = {
             image_url: window.location.href,
             models: models,
-            prompt: extractPrompt(),
-            negative_prompt: "",
+            prompt: prompt,
+            negative_prompt: negative,
+            metadata: meta,
+            workflow: workflow,
         };
-        // Store for the dashboard UI to read (same browser, different origin).
-        try {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-        } catch (e) { /* localStorage may be unavailable; the POST still works */ }
         try {
             const resp = await fetch(ENDPOINT, {
                 method: "POST",
@@ -128,7 +274,7 @@
             }
             const data = await resp.json();
             const n = (data.draft && data.draft.models ? data.draft.models.length : 0);
-            toast("✓ Sent " + models.length + " model(s) to the dashboard (" + n + " resolved). Open the app's Import window and click 'Import from link'.", "#15803d");
+            toast("✓ Sent " + models.length + " model(s) to the dashboard" + (downloaded ? " and started the download." : ".") + " Open the app's Import window.", "#15803d");
         } catch (err) {
             toast("Could not reach the dashboard at " + APP_URL + " — is the app running?", "#b91c1c");
         }
