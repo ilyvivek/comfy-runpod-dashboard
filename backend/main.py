@@ -1595,9 +1595,12 @@ async def recipes_import(req: RecipeImportRequest) -> dict[str, Any]:
         logger.info("[Server] Recipe import stored source image -> %s", stored_source)
 
     # AI-DRIVEN AUTO-COMPLETION (user mandate 2026-08-28): autonomously fill in
-    # missing data (download URLs, custom-node packs) so the user only reviews
-    # the AI's work instead of searching manually. Read-only enrichment of the
-    # draft — nothing is saved and no money is spent.
+    # missing data (research URLs, custom-node packs) so the user only reviews
+    # the AI's work instead of searching manually. The-only-source-of-models
+    # mandate is respected: the AI only resolves the SPECIFIC models already in
+    # the recipe (via a direct Civitai id or the user's own library) — it never
+    # searches for new models. Read-only enrichment of the draft — nothing is
+    # saved and no money is spent.
     try:
         from backend.recipe_autocomplete import autocomplete_draft
         auto = await autocomplete_draft(result["draft"])
@@ -1608,8 +1611,17 @@ async def recipes_import(req: RecipeImportRequest) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("[Server] Recipe auto-completion FAILED (continuing with the raw draft): %s", exc)
 
-    problems = result.get("problems", [])
-    logger.info("[Server] Recipe import parsed %s: %d resource(s), %d item(s) need the user's input.",
+    # RECOMPUTE PROBLEMS AFTER AUTO-COMPLETION (fix 2026-08-28): the problems
+    # list was built BEFORE the AI filled in missing links, so a model the AI
+    # just resolved still appeared in "Needs your attention". Rebuild it from
+    # the CURRENT draft so only genuinely-still-missing models are flagged.
+    problems = []
+    for m in result["draft"].get("models", []):
+        if not isinstance(m, dict):
+            continue
+        if not str(m.get("url") or "").strip():
+            problems.append(f"'{m.get('filename')}' ({m.get('type')}): no download link — paste one from the civitai/HuggingFace page.")
+    logger.info("[Server] Recipe import parsed %s: %d resource(s), %d item(s) still need the user's input.",
                 req.filename, len(result["draft"].get("models", [])), len(problems))
     return {"ok": True, "draft": result["draft"], "problems": problems, "auto_notes": result.get("auto_notes", [])}
 

@@ -1185,11 +1185,25 @@ function closeRecipeModal() {
     recipeDraft = null;
 }
 
+/* Show a message INSIDE the import window (fix 2026-08-28): errors and status
+   must be visible in the modal itself, not behind the blurred background. */
+function showImportMessage(message, kind = "info") {
+    const box = $("recipe-import-message");
+    if (!box) return;
+    box.hidden = false;
+    box.className = `recipe-import-message ${kind}`;
+    box.textContent = message;
+}
+
 async function importRecipeFile(file) {
     if (!file) return;
     recipeFileKind = recipeKindOf(file.name);
     log(`[Dashboard] Importing recipe from ${file.name} (${(file.size / 1024 / 1024).toFixed(1)} MB)...`);
-    toast("Reading the file's embedded recipe...");
+    // Show the import window immediately so any message is visible in it.
+    $("recipe-overlay").hidden = false;
+    $("recipe-drop").hidden = true;
+    $("recipe-preview").hidden = true;
+    showImportMessage("Reading the file's embedded recipe...", "info");
     const buf = new Uint8Array(await file.arrayBuffer());
     let bin = "";
     const CHUNK = 0x8000;
@@ -1203,11 +1217,14 @@ async function importRecipeFile(file) {
             body: JSON.stringify({ filename: file.name, data_base64: btoa(bin) }),
         });
     } catch (err) {
-        toast(`Import failed: ${err?.message || err}`, "error");
-        log(`[Dashboard] Recipe import failed for ${file.name}: ${err?.message || err}`, "err");
+        const msg = err?.message || String(err);
+        showImportMessage(`Import failed: ${msg}`, "error");
+        log(`[Dashboard] Recipe import failed for ${file.name}: ${msg}`, "err");
         return;
     }
     recipeDraft = data.draft;
+    // Show the AI searching state while the backend resolves missing data.
+    showImportMessage("AI is searching for missing data...", "info");
     renderRecipePreview(data.problems || [], data.auto_notes || []);
     log(`[Dashboard] Recipe parsed: ${(recipeDraft.models || []).length} resource(s), ${(data.problems || []).length} item(s) need input, ${(data.auto_notes || []).length} AI auto-completion note(s).`);
 }
@@ -1239,6 +1256,10 @@ function renderAutoNotes(notes) {
 function renderRecipePreview(problems) {
     $("recipe-drop").hidden = true;
     $("recipe-preview").hidden = false;
+    // The AI finished searching — hide the status message (the preview + notes
+    // now show the result in the window).
+    const msgBox = $("recipe-import-message");
+    if (msgBox) msgBox.hidden = true;
     $("recipe-name").value = (recipeDraft.name || "").replace(/[-_]+/g, " ").slice(0, 60);
     $("recipe-prompt").value = recipeDraft.settings?.prompt || "";
     $("recipe-negative").value = recipeDraft.settings?.negative_prompt || "";
@@ -1250,19 +1271,21 @@ function renderRecipePreview(problems) {
         .join("");
     $("recipe-settings-summary").innerHTML = chips || `<span class="chip">no sampler settings found — they stay "workflow default"</span>`;
 
-    // Resource rows: name, type badge, link input.
+    // Resource rows. A model is LINKED if it has a URL (embedded OR resolved by
+    // the AI) — only a genuinely empty URL is MISSING (fix 2026-08-28).
     const rows = $("recipe-model-rows");
     rows.innerHTML = "";
     for (const m of recipeDraft.models || []) {
         const row = document.createElement("div");
         row.className = "recipe-model-row";
-        const status = m.url_status === "embedded" ? "ok" : (m.url_status === "mismatch" ? "warn" : "warn");
-        const statusText = m.url_status === "embedded" ? "LINKED" : (m.url_status === "mismatch" ? "CHECK" : "MISSING");
+        const hasUrl = Boolean(String(m.url || "").trim());
+        const status = hasUrl ? "ok" : "warn";
+        const statusText = hasUrl ? "LINKED" : "MISSING";
         row.innerHTML = `
             <span class="model-name" title="${escapeHtml(m.filename)}">${escapeHtml(m.filename)}</span>
             <span class="model-type ${status}" title="${statusText}">${escapeHtml(m.type)}</span>
             <input class="input model-url" placeholder="Paste download link" value="${escapeHtml(m.url || "")}">
-            <span title="${statusText}">${m.url_status === "embedded" ? "✓" : "⚠"}</span>`;
+            <span title="${statusText}">${hasUrl ? "✓" : "⚠"}</span>`;
         row.querySelector(".model-url").addEventListener("input", (e) => { m.url = e.target.value.trim(); });
         rows.appendChild(row);
     }

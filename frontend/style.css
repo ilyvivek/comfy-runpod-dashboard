@@ -945,6 +945,25 @@ body.resizing .topbar { transition: none; }
 .recipe-problems[hidden] { display: none; }
 .recipe-problems ul { margin: 4px 0 0; padding-left: 18px; }
 
+/* ---------- In-window import message (fix 2026-08-28) ---------- */
+.recipe-import-message {
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+    line-height: 1.5;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-1);
+}
+.recipe-import-message[hidden] { display: none; }
+.recipe-import-message.info { color: var(--text-1); }
+.recipe-import-message.error {
+    color: var(--danger);
+    background: var(--danger-dim);
+    border-color: rgba(248, 113, 113, 0.4);
+}
+
 /* ---------- Recipe source image (user mandate 2026-08-28) ---------- */
 .recipe-source-image-wrap { margin-bottom: 14px; }
 .recipe-source-image {
