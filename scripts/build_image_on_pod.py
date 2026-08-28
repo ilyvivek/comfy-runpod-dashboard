@@ -150,6 +150,11 @@ async def _deploy_build_pod(env: dict[str, str], bootstrap: str, disk_gb: int, n
     return pod["id"], template_id
 
 
+def _ts() -> str:
+    """Local timestamp prefix for every log line (user request 2026-08-28)."""
+    return time.strftime("%H:%M:%S")
+
+
 async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 1500) -> dict:
     """Poll the pod's /bootstraplog for the DONE marker (no new endpoint needed).
 
@@ -162,6 +167,7 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
     2026-08-28 (user request): much more logging so a stall/failure is obvious —
     logs the pod's RunPod status transitions, when the reporter first becomes
     reachable, the last log line on every heartbeat, and the full tail on failure.
+    Every line is prefixed with a local timestamp.
     """
     auth = {"Authorization": f"Bearer {env['RUNPOD_API_KEY']}"}
     base = f"https://{pod_id}-{STATUS_PORT}.proxy.runpod.net"
@@ -174,7 +180,7 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
     # A fresh pod can take a couple minutes before the reporter answers — wait
     # that long on 404s before declaring it stuck.
     boot_grace = 240.0
-    print(f"[pod-build] watching {base}/bootstraplog for '{DONE_MARKER}' (max {int(timeout_s/60)} min)...")
+    print(f"[{_ts()}] [pod-build] watching {base}/bootstraplog for '{DONE_MARKER}' (max {int(timeout_s/60)} min)...")
     while time.time() < deadline:
         # 1) Check the pod's RunPod status — EXITED/FAILED means fail fast.
         try:
@@ -186,13 +192,13 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
                 runtime = data.get("runtime") or {}
                 uptime = runtime.get("uptimeInSeconds", 0)
                 if desired in ("EXITED", "FAILED"):
-                    print(f"[pod-build] FATAL: pod reported desiredStatus={desired} (uptime {uptime}s) — the container exited before completing.")
+                    print(f"[{_ts()}] [pod-build] FATAL: pod reported desiredStatus={desired} (uptime {uptime}s) — the container exited before completing.")
                     # Dump the last log tail so the failure is diagnosable.
                     try:
                         async with httpx.AsyncClient(timeout=10.0) as c2:
                             r2 = await c2.get(f"{base}/bootstraplog")
                         if r2.status_code == 200:
-                            print(f"[pod-build] --- last bootstraplog tail on failure ---\n{r2.text[-1500:]}")
+                            print(f"[{_ts()}] [pod-build] --- last bootstraplog tail on failure ---\n{r2.text[-1500:]}")
                     except Exception:
                         pass
                     return {"ok": False, "error": f"pod entered {desired} state"}
@@ -200,11 +206,11 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
                 if desired != last_status:
                     last_status = desired
                     last_status_change = time.time()
-                    print(f"[pod-build] pod status -> {desired} (uptime {uptime}s)")
+                    print(f"[{_ts()}] [pod-build] pod status -> {desired} (uptime {uptime}s)")
                 elif desired == "RUNNING" and time.time() - last_status_change > 60:
                     # Re-announce RUNNING every 60s so a long build doesn't look dead.
                     last_status_change = time.time()
-                    print(f"[pod-build] still RUNNING (uptime {uptime}s) — build in progress...")
+                    print(f"[{_ts()}] [pod-build] still RUNNING (uptime {uptime}s) — build in progress...")
         except Exception:
             pass  # transient — keep polling
 
@@ -215,12 +221,12 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
             if r.status_code == 200:
                 if not reporter_first_seen:
                     reporter_first_seen = True
-                    print(f"[pod-build] reporter is LIVE on {base}/bootstraplog — setup output will stream below.")
+                    print(f"[{_ts()}] [pod-build] reporter is LIVE on {base}/bootstraplog — setup output will stream below.")
                 continuous_404_since = None
                 text = r.text
                 if DONE_MARKER in text:
                     line = next((ln for ln in text.splitlines() if DONE_MARKER in ln), "")
-                    print(f"[pod-build] *** BUILD COMPLETE *** {line}")
+                    print(f"[{_ts()}] [pod-build] *** BUILD COMPLETE *** {line}")
                     return {"ok": True, "line": line}
                 now = time.time()
                 if now - last_heartbeat > 20:
@@ -229,21 +235,21 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
                     # user sees the current step, not just a raw tail.
                     lines = [ln for ln in text.splitlines() if ln.strip()]
                     last_line = lines[-1].strip() if lines else "(no output yet)"
-                    print(f"[pod-build] progress ({len(lines)} lines): {last_line[-200:]}")
+                    print(f"[{_ts()}] [pod-build] progress ({len(lines)} lines): {last_line[-200:]}")
             else:
                 if r.status_code == 404:
                     if continuous_404_since is None:
                         continuous_404_since = time.time()
-                        print(f"[pod-build] reporter not reachable yet (HTTP 404) — pod still booting (grace {int(boot_grace)}s)...")
+                        print(f"[{_ts()}] [pod-build] reporter not reachable yet (HTTP 404) — pod still booting (grace {int(boot_grace)}s)...")
                     elif time.time() - continuous_404_since > boot_grace:
-                        print(f"[pod-build] FATAL: /bootstraplog stayed HTTP 404 for >{int(boot_grace)}s — the pod likely failed to start its reporter (check the RunPod console for pod {pod_id}).")
+                        print(f"[{_ts()}] [pod-build] FATAL: /bootstraplog stayed HTTP 404 for >{int(boot_grace)}s — the pod likely failed to start its reporter (check the RunPod console for pod {pod_id}).")
                         return {"ok": False, "error": "reporter 404 too long — pod likely failed to start"}
                 else:
-                    print(f"[pod-build] /bootstraplog returned HTTP {r.status_code} (pod may still be booting).")
+                    print(f"[{_ts()}] [pod-build] /bootstraplog returned HTTP {r.status_code} (pod may still be booting).")
         except Exception as exc:
-            print(f"[pod-build] reporter poll issue: {exc}")
+            print(f"[{_ts()}] [pod-build] reporter poll issue: {exc}")
         time.sleep(5)
-    print(f"[pod-build] FATAL: timed out after {int(timeout_s/60)} min — the build did not complete.")
+    print(f"[{_ts()}] [pod-build] FATAL: timed out after {int(timeout_s/60)} min — the build did not complete.")
     return {"ok": False, "error": f"timed out after {int(timeout_s/60)} min"}
 
 
@@ -269,7 +275,20 @@ def _pod_build_common_script(env: dict[str, str], setup_cmds: list[str], build_c
             "cat > /tmp/pod_status.py <<'PODSTATUSPYEOF'",
             helper_src.rstrip("\n"),
             "PODSTATUSPYEOF",
-            "setsid nohup python3 /tmp/pod_status.py server >/dev/null 2>&1 &",
+            # REPORTER STARTUP (2026-08-28, seen live): the reporter silently
+            # failed to start on the build pod (port 8189 stayed 404 for 240s
+            # while the pod was clearly running + doing work). Log its startup
+            # and VERIFY it is alive so a failure is visible in bootstrap.log
+            # instead of a blind 404. Also log to /tmp/reporter.log for detail.
+            "python3 /tmp/pod_status.py server >/tmp/reporter.log 2>&1 &",
+            "REPORTER_PID=$!",
+            "sleep 2",
+            "if kill -0 $REPORTER_PID 2>/dev/null; then",
+            '  echo "[pod-build] reporter started (pid $REPORTER_PID) on port 8189"',
+            "else",
+            '  echo "[pod-build] WARNING: reporter FAILED to start — see /tmp/reporter.log:"',
+            "  cat /tmp/reporter.log 2>/dev/null || true",
+            "fi",
             'python3 /tmp/pod_status.py stage "Installing build tool" 2>/dev/null || true',
         ]
     lines += [
