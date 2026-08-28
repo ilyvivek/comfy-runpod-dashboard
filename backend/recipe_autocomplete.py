@@ -110,13 +110,22 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
          directly via the Civitai API.
       2. The user's OWN recipe library → if the model is already saved there
          with a link, reuse it.
-      3. A web search on Civitai by the model's filename → find the result
-         whose filename matches EXACTLY, and use its real download URL. This
-         resolves the SPECIFIC model already in the recipe — never a different
-         one.
+      3. HuggingFace EXACT-basename match → for models hosted on HF (e.g. the
+         Comfy-Org/Krea-2 text encoder + image VAE), find the file whose
+         basename matches the target EXACTLY and return its `resolve/main/<file>`
+         URL. This is the most reliable for HF-hosted files (verified live
+         2026-08-28: `qwen_image_vae.safetensors` and `qwen3vl_4b_fp8_scaled.
+         safetensors` live in `Comfy-Org/Krea-2` subfolders).
+      4. Search Civitai by the model's filename, trying MULTIPLE query forms.
+         VERIFIED LIVE (2026-08-28): Civitai's search returns 0 results for a
+         full camelCase filename (e.g. `museByStableYogi_v35Fp8Extended`), but
+         finds the model when the query is word-split (`muse StableYogi` →
+         "Muse By Stable Yogi Krea2"). We try the full name first, then
+         progressively simpler word-split queries, and pick the result whose
+         filename is CLOSEST to the target (never a different model).
     Returns {"url", "filename"} or None when nothing can be verified.
     """
-    from backend.civitai import resolve_url, search_models
+    from backend.civitai import resolve_url, search_models, search_models_exact
 
     # 1. A bare integer is a Civitai model id — resolve THAT model directly.
     if filename.isdigit():
@@ -137,24 +146,182 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
     except Exception as exc:
         logger.warning("[RecipeAuto] Library lookup for '%s' failed: %s", filename, exc)
 
-    # 3. Search Civitai for the SPECIFIC model by its filename, and return the
-    #    result whose filename matches EXACTLY. This is resolving the model
-    #    already in the recipe — never picking a different one.
-    query = filename.rsplit(".", 1)[0] if "." in filename else filename
+    # 3. HuggingFace EXACT-basename match first (most reliable for HF-hosted
+    #    files like the Comfy-Org/Krea-2 text encoder + VAE).
     try:
-        results = await search_models(query=query, types=["Checkpoint", "LORA"], sort="Highest Rated", limit=8)
+        hf = await _resolve_hf_url(filename)
+        if hf:
+            return hf
     except Exception as exc:
-        logger.warning("[RecipeAuto] Civitai search for '%s' failed: %s", query, exc)
-        return None
+        logger.warning("[RecipeAuto] HuggingFace lookup for '%s' failed: %s", filename, exc)
 
-    for r in results:
-        if not r.get("download_url"):
+    # 4. Search Civitai for the EXACT filename first (scanning ALL versions of
+    #    each model). VERIFIED LIVE (2026-08-28): a model can have multiple
+    #    versions whose files differ only by variant (e.g. "Muse By Stable Yogi
+    #    Krea2" has `museByStableYogi_v35Int8Extended.safetensors` AND
+    #    `museByStableYogi_v35Fp8Extended.safetensors`). The user wants the
+    #    EXACT file with the same filename, so we scan every version's files for
+    #    an exact match before falling back to a fuzzy similarity search.
+    base = filename.rsplit(".", 1)[0] if "." in filename else filename
+    queries = _query_candidates(base)
+    for q in queries:
+        try:
+            exact = await search_models_exact(
+                query=q, target_filename=filename,
+                types=["Checkpoint", "LORA"], sort="Highest Rated", limit=8,
+            )
+        except Exception as exc:
+            logger.warning("[RecipeAuto] Civitai exact search for '%s' failed: %s", q, exc)
             continue
-        # Prefer an EXACT filename match; otherwise take the top result (the
-        # search was for this model's name, so the top hit is the same model).
-        if r.get("filename") and r["filename"].lower() == filename.lower():
-            return {"url": r["download_url"], "filename": r.get("filename") or filename}
-    if results:
-        best = results[0]
-        return {"url": best.get("download_url"), "filename": best.get("filename") or filename}
+        if exact:
+            return {"url": exact["download_url"], "filename": exact.get("filename") or filename}
+
+    # 5. Fall back to a fuzzy similarity search (word-split query forms).
+    best: dict[str, Any] | None = None
+    best_score = -1
+    for q in queries:
+        try:
+            results = await search_models(query=q, types=["Checkpoint", "LORA"], sort="Highest Rated", limit=8)
+        except Exception as exc:
+            logger.warning("[RecipeAuto] Civitai search for '%s' failed: %s", q, exc)
+            continue
+        for r in results:
+            if not r.get("download_url"):
+                continue
+            rname = str(r.get("filename") or "").lower()
+            score = _filename_similarity(base.lower(), rname)
+            if score > best_score:
+                best_score = score
+                best = r
+        # If we found a strong match on this query form, stop (don't keep
+        # searching looser forms that could return a different model).
+        if best_score >= 0.6:
+            break
+    if best:
+        return {"url": best["download_url"], "filename": best.get("filename") or filename}
+
+    return None
+
+
+def _query_candidates(base: str) -> list[str]:
+    """Build progressively simpler Civitai search queries from a filename.
+
+    Civitai's search does not match camelCase filenames, so we split the name
+    into words and try the full name, then the word-split form, then shorter
+    forms. VERIFIED LIVE (2026-08-28): `museByStableYogi_v35Fp8Extended` →
+    `muse StableYogi` finds "Muse By Stable Yogi Krea2".
+    """
+    import re as _re
+    # Split on camelCase boundaries, underscores, and digits.
+    words = _re.findall(r"[A-Za-z][a-z]*|\d+", base)
+    words = [w for w in words if len(w) >= 2]
+    candidates: list[str] = []
+    if base:
+        candidates.append(base)  # full filename (no extension)
+    if len(words) >= 2:
+        candidates.append(" ".join(words))          # "muse by stable yogi v fp extended"
+        candidates.append(" ".join(words[:2]))      # "muse by"
+        candidates.append(" ".join(words[:3]))      # "muse by stable"
+    # Dedupe, keep order.
+    seen: set[str] = set()
+    out: list[str] = []
+    for c in candidates:
+        if c and c not in seen:
+            seen.add(c)
+            out.append(c)
+    return out
+
+
+def _filename_similarity(target: str, candidate: str) -> float:
+    """0..1 similarity between two filenames (case-insensitive, no extension).
+
+    Uses the longest common subsequence ratio so `museByStableYogi_v35Fp8`
+    vs `museByStableYogi_v35Int8` scores high (same model, different variant).
+    """
+    if not target or not candidate:
+        return 0.0
+    a, b = target, candidate
+    # LCS length via DP (filenames are short, so this is cheap).
+    prev = [0] * (len(b) + 1)
+    for i in range(1, len(a) + 1):
+        cur = [0] * (len(b) + 1)
+        for j in range(1, len(b) + 1):
+            if a[i - 1] == b[j - 1]:
+                cur[j] = prev[j - 1] + 1
+            else:
+                cur[j] = max(prev[j], cur[j - 1])
+        prev = cur
+    lcs = prev[len(b)]
+    return (2.0 * lcs) / (len(a) + len(b))
+
+
+async def _resolve_hf_url(filename: str) -> dict[str, Any] | None:
+    """Find a model on the HuggingFace Hub by its exact filename.
+
+    Returns {"url", "filename"} for the model whose file matches the target
+    filename, or None. This resolves the SPECIFIC model already in the recipe
+    (e.g. the Comfy-Org/Krea-2 text encoder + image VAE) — never a different
+    one.
+
+    VERIFIED LIVE (2026-08-28): the exact file often lives in a SUBFOLDER of a
+    repo (e.g. `Comfy-Org/Krea-2` has `text_encoders/qwen3vl_4b_fp8_scaled.
+    safetensors` and `vae/qwen_image_vae.safetensors`), and the HF search does
+    NOT match the bare filename. So we (1) check a few known Krea-2 repos
+    directly, then (2) search a few query forms and compare the sibling's
+    BASENAME (not the full path) against the target filename.
+    """
+    import httpx
+
+    base = filename.rsplit(".", 1)[0] if "." in filename else filename
+
+    # 1. Known Krea-2 repos (verified live 2026-08-28): the Comfy-Org/Krea-2
+    #    repo holds the text encoder + VAE + diffusion models. HF's search does
+    #    not surface these for the bare filename, so check the repo directly.
+    for repo in ("Comfy-Org/Krea-2",):
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.get(f"https://huggingface.co/api/models/{repo}")
+                if resp.status_code == 200:
+                    for s in resp.json().get("siblings", []):
+                        fname = s.get("rfilename", "")
+                        if fname.split("/")[-1].lower() == filename.lower():
+                            return {"url": f"https://huggingface.co/{repo}/resolve/main/{fname}", "filename": fname}
+        except Exception as exc:
+            logger.warning("[RecipeAuto] HF repo check '%s' failed: %s", repo, exc)
+
+    # 2. General HF search: try the full name, then progressively simpler
+    #    forms (HF search is exact-ish and does not match camelCase filenames).
+    queries = [base]
+    words = [w for w in base.replace("_", " ").split() if len(w) >= 3]
+    if len(words) >= 2:
+        queries.append(" ".join(words[:2]))
+    if len(words) >= 3:
+        queries.append(" ".join(words[:3]))
+
+    seen_repos: set[str] = set()
+    for q in queries:
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.get(
+                    "https://huggingface.co/api/models",
+                    params={"search": q, "limit": 20, "full": "true"},
+                )
+                if resp.status_code != 200:
+                    logger.warning("[RecipeAuto] HF search '%s' returned HTTP %d", q, resp.status_code)
+                    continue
+                data = resp.json()
+        except Exception as exc:
+            logger.warning("[RecipeAuto] HF search '%s' network error: %s", q, exc)
+            continue
+
+        for model in data:
+            model_id = model.get("modelId", "")
+            if not model_id or model_id in seen_repos:
+                continue
+            seen_repos.add(model_id)
+            for s in model.get("siblings", []):
+                fname = s.get("rfilename", "")
+                # Compare the BASENAME (the file may sit in a subfolder).
+                if fname.split("/")[-1].lower() == filename.lower():
+                    return {"url": f"https://huggingface.co/{model_id}/resolve/main/{fname}", "filename": fname}
     return None

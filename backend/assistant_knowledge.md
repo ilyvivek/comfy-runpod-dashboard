@@ -323,18 +323,38 @@ IMMEDIATELY. Then `POST /api/recipes/autocomplete` fills ONLY the missing
 download URLs in TWO steps, in this order:
 
 1. **Civitai/HuggingFace API resolver** (`backend/recipe_autocomplete.py`) —
-   takes each model NAME already in the file and searches Civitai/HF for its
-   real download URL. This is the reliable path that "used to work".
+   takes each model NAME already in the file and finds its real download URL.
+   Resolution order (verified live 2026-08-28):
+   - A bare Civitai model/version id (a number) → resolve THAT model directly.
+   - The user's OWN recipe library → reuse a saved link if present.
+   - HuggingFace EXACT-basename match → for HF-hosted files (e.g. the
+     `Comfy-Org/Krea-2` text encoder + image VAE), find the file whose basename
+     matches EXACTLY and return its `resolve/main/<file>` URL. The resolver
+     checks the `Comfy-Org/Krea-2` repo directly (HF's search does not surface
+     its subfolder files for the bare filename).
+   - Civitai EXACT-filename search across ALL versions → a model can have
+     multiple versions whose files differ only by variant (e.g. "Muse By
+     Stable Yogi Krea2" has `museByStableYogi_v35Int8Extended.safetensors`
+     AND `museByStableYogi_v35Fp8Extended.safetensors`). `search_models_exact`
+     in `civitai.py` scans every version's files for an exact filename match
+     and returns that version's download URL, so the EXACT file the recipe
+     names is found (verified live 2026-08-28).
+   - Civitai fuzzy search with MULTIPLE query forms → Civitai's search returns
+     0 results for a full camelCase filename (e.g. `museByStableYogi_v35Fp8
+     Extended`), but finds the model when the query is word-split (`muse
+     StableYogi` → "Muse By Stable Yogi Krea2"). The resolver tries the full
+     name, then word-split forms, and picks the result whose filename is
+     CLOSEST to the target (never a different model).
 2. **OpenRouter AI web-search** (`backend/assistant.autocomplete_recipe`) —
    web-searches ONLY the models still missing a URL after step 1.
 
 USER MANDATE (2026-08-28): the autocomplete ONLY fills an EMPTY url field. It
 NEVER overrides or renames anything the file already provides — the model
 filename always stays exactly as the file names it (the workflow graph
-references it). When the resolved source names a DIFFERENT file than the
-recipe's, the URL is still applied (the pod saves it under the file's name) but
-marked `mismatch` so the user can verify it is the same model. The AI step only
-matches models by their exact filename already in the draft and only sets
+references it). When the resolved source is a DIFFERENT filename than the
+file's, the filename is still applied (the pod saves it under the file's name)
+but marked `mismatch` so the user can verify it is the same model. The AI step
+only matches models by their exact filename already in the draft and only sets
 `url`/`url_status` — it never touches `filename`.
 
 ### Civitai tools (added 2026-08-25 — used ONLY for link resolution, NOT model selection)

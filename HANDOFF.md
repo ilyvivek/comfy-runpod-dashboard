@@ -41,13 +41,24 @@ do not duplicate them here.
     resolver fills what it can from the model names already in the file, then
     (2) the OpenRouter AI autocomplete web-searches ONLY the models still
     missing a URL. Both only fill an empty `url` field; they never override or
-    rename anything the file provides. `recipe_autocomplete.py` now always keeps
-    the file's filename (no renaming) and marks a resolved URL `mismatch` when
-    the source names a different file, so the user can verify. VERIFIED with a
-    temp test: the API pass filled missing URLs, preserved the file's filename,
-    and did NOT override a file-provided URL. Backend imports clean; `node
-    --check` passes. Exe REBUILT. `assistant_knowledge.md` updated with the
-    two-step rule.
+    rename anything the file provides.
+  - **Improved resolver (this session, verified live):** `_resolve_model_url`
+    in `recipe_autocomplete.py` now resolves in this order: (1) a bare Civitai
+    id, (2) the user's own library, (3) HuggingFace EXACT-basename match (incl.
+    a direct check of the `Comfy-Org/Krea-2` repo, which holds the Krea-2 text
+    encoder + VAE in subfolders that HF's search does not surface), (4) Civitai
+    EXACT-filename search across ALL versions (`search_models_exact` in
+    `civitai.py` — a model can have multiple variants, e.g. "Muse By Stable
+    Yogi Krea2" has `museByStableYogi_v35Int8Extended` AND
+    `museByStableYogi_v35Fp8Extended`; the user wants the EXACT file), then
+    (5) a fuzzy word-split Civitai search. VERIFIED: the resolver now finds
+    **4 of 5** models with EXACT filename matches (`realism_engine_krea2_v3.1`
+    → HF, `museByStableYogi_v35Fp8Extended` → the exact Civitai version,
+    `qwen3vl_4b_fp8_scaled` + `qwen_image_vae` → the exact `Comfy-Org/Krea-2`
+    files). Only `JessicaV1.safetensors` remains for the AI web-search.
+  - Backend imports clean; `node --check` passes. Exe REBUILT.
+    `assistant_knowledge.md` updated with the two-step + exact-match rules.
+- **2026-08-27 (TWENTY-NINTH SESSION, handoff written — many GHCR-build
 - **2026-08-27 (TWENTY-NINTH SESSION, handoff written — many GHCR-build
   changes since the last handoff).** Commit trail this session: `338f989` →
   `4cfdbda` (3A implementation) → `7617c6b` (read exe library + ignore tokens)

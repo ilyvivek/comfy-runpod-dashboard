@@ -383,3 +383,52 @@ async def search_models(
                     r["name"], r["civitai_type"], r["base_model"], r["size_mb"],
                     r["nsfw_label"], r["download_url"])
     return results
+
+
+async def search_models_exact(
+    query: str,
+    target_filename: str,
+    types: list[str] | None = None,
+    sort: str = "Highest Rated",
+    limit: int = 8,
+) -> dict[str, Any] | None:
+    """Search Civitai and return the result whose FILE matches `target_filename`
+    EXACTLY (case-insensitive), scanning ALL versions of each model.
+
+    VERIFIED LIVE (2026-08-28): a model can have multiple versions whose files
+    differ only by variant (e.g. "Muse By Stable Yogi Krea2" has
+    `museByStableYogi_v35Int8Extended.safetensors` AND
+    `museByStableYogi_v35Fp8Extended.safetensors`). `search_models` only returns
+    the FIRST version's file, so it can miss the exact variant the recipe uses.
+    This helper scans every version's files for an exact filename match and
+    returns that version's download URL. Returns None if no exact match.
+    """
+    allowed_types = sorted({t for t in (types or ["Checkpoint", "LORA"]) if t in TYPE_TO_FOLDER})
+    if not allowed_types:
+        allowed_types = ["Checkpoint", "LORA"]
+    limit = max(1, min(limit, 20))
+    params: list[tuple[str, str]] = [("query", query), ("sort", sort), ("limit", str(limit))]
+    for t in allowed_types:
+        params.append(("types", t))
+
+    data = await _get_json("/models", params=params)
+    items = data.get("items") or []
+    target = target_filename.lower()
+    for item in items:
+        for version in item.get("modelVersions") or []:
+            for f in version.get("files") or []:
+                fname = str(f.get("name") or "")
+                if fname.lower() == target:
+                    described = _describe(
+                        model_name=item.get("name") or f"model {item.get('id')}",
+                        model_type=item.get("type") or "",
+                        version=version,
+                        source_url=f"https://civitai.com/models/{item.get('id')}",
+                        model_id=item.get("id"),
+                    )
+                    if described["comfy_folder"] and described["download_url"]:
+                        logger.info("[Civitai] Exact filename match for '%s': %s -> %s",
+                                    target_filename, fname, described["download_url"])
+                        return described
+    logger.info("[Civitai] No exact filename match for '%s' in search '%s'.", target_filename, query)
+    return None
