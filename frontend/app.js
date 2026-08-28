@@ -1520,19 +1520,31 @@ function wireRecipeImport() {
     // pywebview native dialog when available (it can set a starting directory
     // and returns the file as base64); otherwise falls back to the standard
     // input. The drop box is hidden once the details window shows.
-    drop.addEventListener("click", async () => {
-        if (window.pywebview && window.pywebview.api && window.pywebview.api.open_import_dialog) {
-            try {
-                const picked = await window.pywebview.api.open_import_dialog();
-                if (picked && picked.data_base64) {
-                    importRecipeFromBase64(picked.name || "import.png", picked.data_base64);
-                    return;
+    // RE-ENTRY GUARD (fix 2026-08-28, seen live): the file input's programmatic
+    // click() used to bubble up to this drop handler and reopen the dialog in a
+    // loop. The input now lives OUTSIDE the drop box, and we also guard here so
+    // a stray event can never re-trigger the dialog.
+    let _openingDialog = false;
+    drop.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (_openingDialog) return;
+        _openingDialog = true;
+        try {
+            if (window.pywebview && window.pywebview.api && window.pywebview.api.open_import_dialog) {
+                try {
+                    const picked = await window.pywebview.api.open_import_dialog();
+                    if (picked && picked.data_base64) {
+                        importRecipeFromBase64(picked.name || "import.png", picked.data_base64);
+                        return;
+                    }
+                } catch (err) {
+                    log(`[Dashboard] Native import dialog failed: ${err?.message || err} — falling back.`, "warn");
                 }
-            } catch (err) {
-                log(`[Dashboard] Native import dialog failed: ${err?.message || err} — falling back.`, "warn");
             }
+            fileInput.click();
+        } finally {
+            _openingDialog = false;
         }
-        fileInput.click();
     });
     fileInput.addEventListener("change", () => { importRecipeFile(fileInput.files[0]); fileInput.value = ""; });
     drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("dragover"); });
