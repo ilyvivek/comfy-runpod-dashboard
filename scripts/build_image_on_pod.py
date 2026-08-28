@@ -275,29 +275,18 @@ def _pod_build_common_script(env: dict[str, str], setup_cmds: list[str], build_c
             "cat > /tmp/pod_status.py <<'PODSTATUSPYEOF'",
             helper_src.rstrip("\n"),
             "PODSTATUSPYEOF",
-            # REPORTER STARTUP (2026-08-28, seen live): the reporter silently
-            # failed to start on the build pod (port 8189 stayed 404 for 240s
-            # while the pod was clearly running + doing work). Log its startup
-            # and VERIFY it is alive so a failure is visible in bootstrap.log
-            # instead of a blind 404. Also log to /tmp/reporter.log for detail.
-            "python3 /tmp/pod_status.py server >/tmp/reporter.log 2>&1 &",
-            "REPORTER_PID=$!",
-            "sleep 2",
-            "if kill -0 $REPORTER_PID 2>/dev/null; then",
-            '  echo "[pod-build] reporter started (pid $REPORTER_PID) on port 8189"',
-            "else",
-            '  echo "[pod-build] WARNING: reporter FAILED to start — see /tmp/reporter.log:"',
-            "  cat /tmp/reporter.log 2>/dev/null || true",
-            "fi",
-            'python3 /tmp/pod_status.py stage "Installing build tool" 2>/dev/null || true',
         ]
     lines += [
         "",
-        "# ---- install tools (NO docker daemon — buildah with chroot isolation) ----",
+        "# ---- install tools FIRST (NO docker daemon — buildah with chroot isolation) ----",
         "# dockerd is IMPOSSIBLE in an unprivileged RunPod container (verified live",
         "# 2026-08-27: 'FATAL dockerd'). Buildah + vfs storage + chroot isolation",
         "# builds OCI images without any daemon or privileged mode.",
-        "apt-get update -qq && apt-get install -y -qq buildah aria2 git skopeo >/dev/null 2>&1 || echo '[pod-build] WARN: apt install had issues (continuing)'",
+        "# 2026-08-28 (seen live): the reporter was started with python3 BEFORE any",
+        "# install, but plain ubuntu:24.04 may not ship python3 — so the reporter",
+        "# silently failed and the script was blind. Install python3 + the build",
+        "# tools FIRST, THEN start the reporter.",
+        "apt-get update -qq && apt-get install -y -qq python3 buildah aria2 git skopeo >/dev/null 2>&1 || echo '[pod-build] WARN: apt install had issues (continuing)'",
         "export BUILDAH_ISOLATION=chroot",
         "export STORAGE_DRIVER=vfs",
         # vfs storage needs a directory; buildah creates it. Ensure permissions.
@@ -309,13 +298,31 @@ def _pod_build_common_script(env: dict[str, str], setup_cmds: list[str], build_c
         "  echo '" + DONE_MARKER + " FATAL buildah-missing'",
         "  sleep 120; exit 1",
         "fi",
-        "python3 /tmp/pod_status.py stage \"Logging into GHCR\" 2>/dev/null || true",
+    ]
+    if helper_src:
+        lines += [
+            "# REPORTER STARTUP (2026-08-28, seen live): start it AFTER python3 is",
+            "# installed. Log its startup and VERIFY it is alive so a failure is",
+            "# visible in bootstrap.log instead of a blind 404.",
+            "python3 /tmp/pod_status.py server >/tmp/reporter.log 2>&1 &",
+            "REPORTER_PID=$!",
+            "sleep 2",
+            "if kill -0 $REPORTER_PID 2>/dev/null; then",
+            '  echo "[pod-build] reporter started (pid $REPORTER_PID) on port 8189"',
+            "else",
+            '  echo "[pod-build] WARNING: reporter FAILED to start — see /tmp/reporter.log:"',
+            "  cat /tmp/reporter.log 2>/dev/null || true",
+            "fi",
+            'python3 /tmp/pod_status.py stage "Logging into GHCR" 2>/dev/null || true',
+        ]
+    lines += [
         # GHCR login via skopeo's auth file (buildah reads $XDG_RUNTIME_DIR/containers/auth.json by default).
         f'echo "$GHCR_TOKEN" | skopeo login ghcr.io -u {env["GHCR_USER"].lower()} --password-stdin >/dev/null',
         "if [ ! -f \"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/containers/auth.json\" ]; then",
         "  echo '[pod-build] note: GHCR auth file location is not the default — buildah will use its own auth search.'",
         "fi",
     ]
+    # The rest of the original function (setup_cmds + build_cmds) is appended below.
     lines += setup_cmds
     lines += [
         "",
@@ -329,7 +336,7 @@ def _pod_build_common_script(env: dict[str, str], setup_cmds: list[str], build_c
         f'echo "{DONE_MARKER} success"',
         "sleep 120  # keep the reporter alive so the local script reads completion",
     ]
-    return "\n".join(lines)
+    return "\n".join(lines) + "\n"
 
 
 def _test_bootstrap(env: dict[str, str]) -> str:
