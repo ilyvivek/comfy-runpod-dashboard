@@ -148,11 +148,18 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
     Now it ALSO checks the RunPod pod status via REST (EXITED/FAILED abort fast),
     and gives up after a graceful window of continuous 404s with a clear error
     instead of looping until the timeout.
+
+    2026-08-28 (user request): much more logging so a stall/failure is obvious —
+    logs the pod's RunPod status transitions, when the reporter first becomes
+    reachable, the last log line on every heartbeat, and the full tail on failure.
     """
     auth = {"Authorization": f"Bearer {env['RUNPOD_API_KEY']}"}
     base = f"https://{pod_id}-{STATUS_PORT}.proxy.runpod.net"
     deadline = time.time() + timeout_s
     last_heartbeat = 0.0
+    last_status = ""
+    last_status_change = 0.0
+    reporter_first_seen = False
     continuous_404_since: float | None = None
     # A fresh pod can take a couple minutes before the reporter answers — wait
     # that long on 404s before declaring it stuck.
@@ -164,10 +171,30 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
             async with httpx.AsyncClient(timeout=10.0) as c:
                 rp = await c.get(f"{REST_URL}/pods/{pod_id}", headers=auth)
             if rp.status_code == 200:
-                desired = (rp.json() or {}).get("desiredStatus", "")
+                data = rp.json() or {}
+                desired = data.get("desiredStatus", "")
+                runtime = data.get("runtime") or {}
+                uptime = runtime.get("uptimeInSeconds", 0)
                 if desired in ("EXITED", "FAILED"):
-                    print(f"[pod-build] FATAL: pod reported desiredStatus={desired} — the container exited before completing.")
+                    print(f"[pod-build] FATAL: pod reported desiredStatus={desired} (uptime {uptime}s) — the container exited before completing.")
+                    # Dump the last log tail so the failure is diagnosable.
+                    try:
+                        async with httpx.AsyncClient(timeout=10.0) as c2:
+                            r2 = await c2.get(f"{base}/bootstraplog")
+                        if r2.status_code == 200:
+                            print(f"[pod-build] --- last bootstraplog tail on failure ---\n{r2.text[-1500:]}")
+                    except Exception:
+                        pass
                     return {"ok": False, "error": f"pod entered {desired} state"}
+                # Log status transitions (RUNNING, etc.) so the user sees the pod boot.
+                if desired != last_status:
+                    last_status = desired
+                    last_status_change = time.time()
+                    print(f"[pod-build] pod status -> {desired} (uptime {uptime}s)")
+                elif desired == "RUNNING" and time.time() - last_status_change > 60:
+                    # Re-announce RUNNING every 60s so a long build doesn't look dead.
+                    last_status_change = time.time()
+                    print(f"[pod-build] still RUNNING (uptime {uptime}s) — build in progress...")
         except Exception:
             pass  # transient — keep polling
 
@@ -176,6 +203,9 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
             async with httpx.AsyncClient(timeout=10.0) as c:
                 r = await c.get(f"{base}/bootstraplog")
             if r.status_code == 200:
+                if not reporter_first_seen:
+                    reporter_first_seen = True
+                    print(f"[pod-build] reporter is LIVE on {base}/bootstraplog — setup output will stream below.")
                 continuous_404_since = None
                 text = r.text
                 if DONE_MARKER in text:
@@ -183,14 +213,18 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
                     print(f"[pod-build] *** BUILD COMPLETE *** {line}")
                     return {"ok": True, "line": line}
                 now = time.time()
-                if now - last_heartbeat > 30:
+                if now - last_heartbeat > 20:
                     last_heartbeat = now
-                    tail = text[-300:].strip()
-                    print(f"[pod-build] progress: {tail[-250:]}")
+                    # Show the LAST meaningful line (skip empty/whitespace) so the
+                    # user sees the current step, not just a raw tail.
+                    lines = [ln for ln in text.splitlines() if ln.strip()]
+                    last_line = lines[-1].strip() if lines else "(no output yet)"
+                    print(f"[pod-build] progress ({len(lines)} lines): {last_line[-200:]}")
             else:
                 if r.status_code == 404:
                     if continuous_404_since is None:
                         continuous_404_since = time.time()
+                        print(f"[pod-build] reporter not reachable yet (HTTP 404) — pod still booting (grace {int(boot_grace)}s)...")
                     elif time.time() - continuous_404_since > boot_grace:
                         print(f"[pod-build] FATAL: /bootstraplog stayed HTTP 404 for >{int(boot_grace)}s — the pod likely failed to start its reporter (check the RunPod console for pod {pod_id}).")
                         return {"ok": False, "error": "reporter 404 too long — pod likely failed to start"}
@@ -199,6 +233,7 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
         except Exception as exc:
             print(f"[pod-build] reporter poll issue: {exc}")
         time.sleep(5)
+    print(f"[pod-build] FATAL: timed out after {int(timeout_s/60)} min — the build did not complete.")
     return {"ok": False, "error": f"timed out after {int(timeout_s/60)} min"}
 
 
