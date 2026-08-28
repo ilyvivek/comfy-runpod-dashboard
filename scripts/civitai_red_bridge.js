@@ -1,22 +1,32 @@
 /* Civitai Red → Dashboard bridge (user mandate 2026-08-28).
  *
- * This file is @require'd by the TamperMonkey userscript (see
- * civitai_red_bridge.user.js). It runs in the user's browser on the
- * civitai.red image page — the browser passes Cloudflare, so this script can
- * read the page's model metadata that the app's server-side requests cannot.
+ * This file is served by the dashboard at /static/civitai_red_bridge.js and
+ * @require'd by the TamperMonkey userscript (scripts/civitai_red_bridge.user.js).
+ * It runs in the user's browser on the civitai.red image page — the browser
+ * passes Cloudflare, so this script can read the page's model metadata that the
+ * app's server-side requests cannot.
  *
  * It extracts the model IDs/names from the image page and POSTs them to the
  * local dashboard backend (http://127.0.0.1:8777/api/recipes/import-from-url),
- * which resolves each to a real download URL via the Civitai API.
+ * which resolves each to a real download URL via the Civitai API. It ALSO
+ * stores the extracted payload in localStorage so the dashboard's "Import from
+ * link" button can read it (the dashboard UI and the civitai.red page are
+ * different origins, so localStorage is the shared channel).
  *
  * The dashboard must be running for the POST to succeed. If it is not, the
  * script shows a toast and does nothing else.
+ *
+ * NOTE: this file is ALSO kept in scripts/civitai_red_bridge.js (the source of
+ * truth for editing). The frontend/ copy is what the exe bundles and serves.
+ * Keep them in sync.
  */
 (function () {
     "use strict";
 
     const APP_URL = "http://127.0.0.1:8777";
     const ENDPOINT = APP_URL + "/api/recipes/import-from-url";
+    // localStorage key shared with the dashboard frontend (same browser).
+    const STORAGE_KEY = "civitai_red_bridge_payload";
 
     /* Extract the image id from the current page URL (civitai.red/images/<id>). */
     function currentImageId() {
@@ -85,7 +95,9 @@
         setTimeout(() => el.remove(), 6000);
     }
 
-    /* POST the extracted metadata to the dashboard. */
+    /* POST the extracted metadata to the dashboard, and ALSO store it in
+       localStorage so the dashboard's "Import from link" button can read it
+       (the dashboard UI and this page are different origins). */
     async function sendToDashboard() {
         const imageId = currentImageId();
         const models = extractModels();
@@ -99,6 +111,10 @@
             prompt: extractPrompt(),
             negative_prompt: "",
         };
+        // Store for the dashboard UI to read (same browser, different origin).
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        } catch (e) { /* localStorage may be unavailable; the POST still works */ }
         try {
             const resp = await fetch(ENDPOINT, {
                 method: "POST",
@@ -112,7 +128,7 @@
             }
             const data = await resp.json();
             const n = (data.draft && data.draft.models ? data.draft.models.length : 0);
-            toast("✓ Sent " + models.length + " model(s) to the dashboard (" + n + " resolved). Open the app's Import window to review.", "#15803d");
+            toast("✓ Sent " + models.length + " model(s) to the dashboard (" + n + " resolved). Open the app's Import window and click 'Import from link'.", "#15803d");
         } catch (err) {
             toast("Could not reach the dashboard at " + APP_URL + " — is the app running?", "#b91c1c");
         }

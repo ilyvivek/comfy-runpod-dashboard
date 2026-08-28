@@ -1225,10 +1225,31 @@ async function importRecipeFromUrl() {
     }
     showImportMessage("Pulling model metadata from the image page...", "info");
     log(`[Dashboard] Importing recipe from image URL: ${url}`);
+    // The TamperMonkey bridge stores the scraped payload in localStorage
+    // (same browser, different origin). Read it so the backend gets the real
+    // model IDs — NOT an empty list (fix 2026-08-28, seen live: the app sent
+    // models:[] and the backend returned 422).
+    let models = [];
+    try {
+        const raw = localStorage.getItem("civitai_red_bridge_payload");
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed.models) && parsed.models.length) {
+                models = parsed.models;
+                log(`[Dashboard] Read ${models.length} model(s) from the TamperMonkey bridge (localStorage).`);
+            }
+        }
+    } catch (e) {
+        log(`[Dashboard] Could not read bridge payload from localStorage: ${e?.message || e}`, "warn");
+    }
+    if (!models.length) {
+        showImportMessage("No model metadata found. Open the image on civitai.red and click the blue 'Send to Dashboard' button first, then try again.", "warn");
+        return;
+    }
     try {
         const data = await api("/api/recipes/import-from-url", {
             method: "POST",
-            body: JSON.stringify({ image_url: url, models: [], prompt: "", negative_prompt: "" }),
+            body: JSON.stringify({ image_url: url, models: models, prompt: "", negative_prompt: "" }),
         });
         recipeDraft = data.draft;
         $("recipe-drop").hidden = true;
