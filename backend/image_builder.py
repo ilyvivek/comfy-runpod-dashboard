@@ -806,6 +806,33 @@ def build_base_image() -> dict[str, Any]:
     return {"ok": True, "image": image, "baked": 0, "size_gb": size_gb}
 
 
+def record_base_image() -> dict[str, Any]:
+    """Record the EXISTING base image into the manifest WITHOUT rebuilding.
+
+    Used when the image was already built + pushed (e.g. a manual `docker push`
+    after the script's push timed out) but the manifest was never written — so
+    the app doesn't know the base image exists and falls back to re-cloning
+    ComfyUI at boot (seen live 2026-08-28). This writes the manifest entry so
+    the next pod launches from the base image.
+
+    Returns {"ok": bool, "image": str, "error": str?}.
+    """
+    if not GHCR_ENABLED or not GHCR_USER:
+        return {"ok": False, "error": "GHCR is not enabled (set GHCR_ENABLED=1 and GHCR_USER in .env)."}
+    image = f"ghcr.io/{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{BASE_FAMILY}:{GHCR_TAG}"
+    manifest = load_manifest()
+    manifest["base"] = {
+        "image": image,
+        "built_at": time.time(),
+        "stale": False,
+        "models": [],
+        "custom_nodes": BAKED_CUSTOM_NODES,
+    }
+    save_manifest(manifest)
+    logger.info("[ImageBuilder] Recorded existing base image %s in the manifest (no rebuild).", image)
+    return {"ok": True, "image": image}
+
+
 def _generate_dockerfile(baked_entries: list[dict[str, Any]]) -> str:
     """Generate the Dockerfile for one family image.
 

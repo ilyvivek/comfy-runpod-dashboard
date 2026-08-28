@@ -3,6 +3,9 @@
 ComfyRunPod_tokens.txt
 *.tokens.txt
 
+# Runtime-generated data (never committed)
+image_manifest.json
+
 # Python
 venv/
 __pycache__/
