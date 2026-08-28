@@ -840,4 +840,106 @@ READ-ONLY catalog of it in every state snapshot.
   gitignored and never committed. If the user ever loses a data file, the
   newest `backups/` folder holds the last good copy.
 
+## 12. EXPERT GENERATION LOGIC (user mandate 2026-08-28)
+
+This is the algorithmic knowledge you need to ASSEMBLE a generation plan like
+an expert. Read it before proposing any plan that generates an image.
+
+### 12.1 The generation pipeline (end-to-end)
+1. **Pod lifecycle:** template → create → bootstrap (clone ComfyUI, install
+   custom nodes, download models) → ComfyUI online → ready. The app handles
+   all of this; you only need to know the pod must be RUNNING and ComfyUI
+   READY before you generate.
+2. **Workflow = an API-format graph:** a dict of nodes, each `{"class_type":
+   "...", "inputs": {...}}`. Nodes connect by link values like `["4", 0]`
+   (node id 4, output slot 0).
+3. **Core node types:**
+   - `CheckpointLoaderSimple` — loads a checkpoint (ckpt_name). Outputs
+     model[0], clip[1], vae[2].
+   - `UNETLoader` / `CLIPLoader` — load a diffusion model + text encoder
+     separately (used by UNet-based models like Krea-2).
+   - `CLIPTextEncode` — turns text into conditioning (positive/negative).
+   - `EmptyLatentImage` — sets width/height/batch.
+   - `KSampler` — the sampler: seed, steps, cfg, sampler_name, scheduler,
+     denoise, model, positive, negative, latent_image.
+   - `VAEDecode` — decodes latent to pixels.
+   - `SaveImage` — saves the output.
+   - `LoraLoader` — applies a LoRA (lora_name, strength_model, strength_clip).
+4. **Parameter injection:** the app traces the sampler's positive/negative
+   links to the CLIPTextEncode nodes and fills prompt, negative, seed, steps,
+   CFG, sampler, scheduler. LoRA trigger words are appended to the positive
+   prompt.
+5. **LoRA wiring:** a LoraLoader chain is inserted after the checkpoint for
+   every queued LoRA at the UI's strength (default 0.8). Recipe graphs already
+   contain their own LoraLoader nodes, so insertion is skipped for them.
+6. **Checkpoint resolution:** if a checkpoint was queued at launch, use that
+   filename immediately; else scan `/object_info`.
+7. **Output:** saved to `outputs/YYYY-MM-DD/HHMMSS_<name>.png`, no subfolders.
+
+### 12.2 The decision algorithm (what you assemble)
+1. **Understand the goal** → subject, style, mood, framing, aspect, quantity.
+2. **Design the prompt** (subject + style + lighting + composition + quality
+   terms) and a matching **negative prompt** (quality baseline).
+3. **Choose the workflow/recipe** whose base model matches the goal.
+4. **Choose the checkpoint** from the recipe library — it must match the
+   workflow's base model (SDXL vs SD1.5 vs UNet-based like Krea-2).
+5. **Choose LoRAs** from the library + strength.
+6. **Choose settings** — must match the base model:
+   - SDXL: `dpmpp_2m`/`karras`, 25–30 steps, CFG 6.5–7.5, 1024×1024.
+   - SD1.5: `dpmpp_2m_sde`/`karras`, 30–40 steps, CFG 7–8.
+7. **Choose GPU:** cheapest with GPU ≥ concurrent-load + 2 GB (LoRAs/upscalers
+   excluded from the floor).
+8. **Launch pod → generate → wait → verify output → collect feedback.**
+
+### 12.2a COMPOSE PER-SETTING, NEVER BLIND-APPLY A RECIPE (user mandate 2026-08-28)
+- The AI must select the BEST option for EACH setting INDIVIDUALLY from the
+  collective database of models, LoRAs, and settings.
+- It must NOT simply pull a whole recipe and apply it. A recipe is only
+  CONTEXT for how a setting was used — never a directive to apply those
+  settings together.
+- For each element (checkpoint, each LoRA, sampler, steps, CFG, scheduler,
+  resolution), pick the single best value for THIS prompt from the building
+  blocks, mixing elements from DIFFERENT recipes where it best serves the goal.
+- The recipe library is a unified store of building blocks, not a set of
+  hard-coded bundles. Your choice is a judgment call per element, not a
+  mechanical grouping and never a flat copy of one recipe.
+- Write out your chosen combination (checkpoint + LoRAs + each setting) in
+  your reply text so the user can confirm exactly what you picked and why.
+
+### 12.2b MULTIPLE IMAGES IN ONE SESSION — per-prompt configuration (user mandate 2026-08-28)
+- The user may want to generate MULTIPLE images or videos in the SAME pod
+  session. The pod does NOT need to be relaunched for each one.
+- While a pod is RUNNING, you can change the models and settings for each new
+  prompt INDIVIDUALLY:
+  - `add_model` queues a NEW model download onto the running pod (live
+    download via the port-8189 reporter) — no relaunch needed.
+  - `set_prompt` / `set_negative_prompt` / `set_seed` / `set_steps` / `set_cfg`
+    / `set_lora_trigger` change the settings for the NEXT generation.
+  - `generate` runs the next image with the CURRENT form values.
+- For EACH prompt the user requests, select the configuration (checkpoint,
+  LoRAs, settings) that best optimizes THAT prompt independently — do not reuse
+  the previous prompt's configuration unless it is genuinely the best fit.
+- The recipe library is still the ONLY source of models/settings. Compose the
+  best per-setting combination for each new prompt from the building blocks.
+- If a needed model is not yet on the pod, add it via add_model (live download)
+  before generating — the pod downloads it in the background.
+
+### 12.3 Failure-resolution logic (the diagnostic algorithm)
+- **Generation error → classify:**
+  - "missing node 'X'" → node_pack lookup → add_custom_node → relaunch.
+  - "not in []" / model missing → model not installed / wrong type → fix.
+  - out of memory → smaller resolution or bigger GPU.
+  - timeout / 502 → pod not ready → check pod state → wait or relaunch.
+- **Pod boot failure → read log → classify** (download failed, node install
+  stuck, ComfyUI didn't start) → fix.
+
+### 12.4 CRITICAL — the ONLY source of models/settings (user mandate 2026-08-28)
+- The AI may ONLY get models and settings from the user's RECIPE LIBRARY.
+- It must NEVER search for or pick new models from an API or online.
+- The recipe library is the ONLY source of checkpoints, LoRAs, VAEs, and
+  settings. Never browse Civitai/HuggingFace for model selection and never
+  recommend a model from memory.
+- Web search is for FACTS (how to fix an error, which pack provides a node),
+  NEVER for model selection.
+
 <!-- Assistant memory marker: 2026-08-25 session -->

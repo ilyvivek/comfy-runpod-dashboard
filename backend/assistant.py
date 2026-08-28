@@ -70,6 +70,41 @@ def set_active_model(model_id: str) -> None:
 KNOWLEDGE_FILENAME = "assistant_knowledge.md"
 GUIDELINES_FILENAME = "assistant_guidelines.md"
 
+# GUARDED ACTIONS (user mandate 2026-08-28): these ALWAYS require explicit user
+# approval, even inside an already-approved algorithm or a listener. They cost
+# money, delete data, modify memory, install code, or change cost. The backend
+# enforces this by refusing to auto-apply them — they must surface as approval
+# cards. Read-only actions (state queries, form pre-fill, research) are never
+# guarded.
+GUARDED_ACTIONS = {
+    # Money / irreversible
+    "launch_pod",
+    "terminate_pod",
+    "generate",
+    "rebuild_image",
+    # Data-loss / destructive
+    "delete_recipe",
+    "clear_models",
+    "edit_workflow",
+    "edit_knowledge",
+    "edit_guidelines",
+    "update_preferences",
+    # Sensitive / installs code / changes cost
+    "add_custom_node",
+    "add_model",
+    "request_raw_access",
+    "import_recipe",
+    "set_disk",
+    # Reactive listeners (registering a listener is a persistent change)
+    "add_listener",
+    "remove_listener",
+}
+
+
+def is_guarded(action_type: str) -> bool:
+    """Return True if an action type always requires explicit user approval."""
+    return action_type in GUARDED_ACTIONS
+
 
 def _guidelines_path() -> Path:
     """Locate the LIVE guidelines file next to the exe (frozen) or backend dir.
@@ -297,6 +332,26 @@ Available action types:
                                                     tracking file (e.g. "prefers cinematic
                                                     lighting", "likes realistic skin texture").
                                                     Use this to remember what the user likes.
+- {"type": "add_listener", "condition": {"event": "pod_ready" | "generation_error" | "generation_done" | "pod_idle" | "gpu_available", "params": {...}}, "response": "what you will do when it fires"}
+                                                    — register a REACTIVE event listener so
+                                                    you act autonomously when the condition
+                                                    fires (user mandate 2026-08-28). The user
+                                                    approves it once; it then runs on its own.
+                                                    Billing actions inside the response still
+                                                    need approval. Example: {"event":
+                                                    "generation_error", "params": {}} with
+                                                    response "diagnose the error and propose a
+                                                    fix plan".
+- {"type": "remove_listener", "listener_id": "lst_..."}
+                                                    — remove a previously-approved listener.
+                                                    GUARDED: always requires approval.
+- GUARDED ACTIONS (user mandate 2026-08-28): the following ALWAYS require
+  explicit user approval, even inside an already-approved algorithm or a
+  listener: launch_pod, terminate_pod, generate, rebuild_image, delete_recipe,
+  clear_models, edit_workflow, edit_knowledge, edit_guidelines,
+  update_preferences, add_custom_node, add_model, request_raw_access,
+  import_recipe, set_disk, add_listener, remove_listener. Never claim you
+  applied a guarded action — you only PROPOSE it and the user approves.
 
 Rules for edit_knowledge: "find" must be copied VERBATIM — character-for-
 character — from the reference manual below (which IS the knowledge file).

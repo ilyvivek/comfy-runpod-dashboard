@@ -1,11 +1,14 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-27 (thirtieth handoff). Next chat: read `AGENTS.md` (auto-loaded)
-plus this file, then continue with the pending work in Section 3. **NEW (2026-08-27):
-the ComfyUI-only BASE image is IMPLEMENTED (used for EVERY launch when it exists,
-skipping the ComfyUI clone + pip install floor), the Pod Logs card was merged
-into the Live Progress panel, and the next chat runs the LOCAL base-image build
-and verifies one pod boots from it.** The full history is in Section 2.
+Written 2026-08-28 (thirty-second handoff). Next chat: read `AGENTS.md` (auto-loaded)
+plus this file, then continue with the pending work in Section 3. **NEW (2026-08-28):
+the AI agent was re-engineered per the approved spec in `plans/ai_agent_redesign.md`
+— added reactive event listeners (agent_listeners.py + /api/listeners + Active
+Listeners panel), guarded-actions enforcement, expert generation logic in the
+knowledge file, per-setting composition (never blind-apply a recipe), recipe
+source-image storage + working Edit button, and AI-driven recipe auto-completion
+on import. Exe REBUILT. Pending user verification of all new features.** The full
+history is in Section 2.
 
 ## 1. Project summary
 
@@ -121,6 +124,32 @@ do not duplicate them here.
   - Backend imports clean; `node --check frontend/app.js` passes. **Exe REBUILT.**
     The user runs `scripts\build_image.bat` to build the base image and verifies
     one pod boots from it (skipping the ComfyUI install floor).
+- **2026-08-28 BASE-IMAGE DEBUG SESSION (this session, commits `a039e22` →
+  `ff027ce` → `a203700` → `ba15db9`, exe REBUILT).** Diagnosed + fixed several
+  issues the user hit while testing the base image:
+  - **`dist/.env` lacked GHCR config** (the exe reads `dist/.env`, not the root
+    `.env`). Without `GHCR_ENABLED=1` the app never selected the base image and
+    re-cloned ComfyUI every boot. FIXED by adding the GHCR lines to `dist/.env`.
+    The log then showed "Using the ComfyUI-only base image" + "Skipping the
+    ComfyUI clone + pip + custom-node install floor" — the base image IS now
+    selected.
+  - **Pod EXITS immediately (`desiredStatus=EXITED` ~2s after create):** the
+    `runpod/pytorch` base image ships an ENTRYPOINT wrapper that conflicts with
+    RunPod's `dockerStartCmd` (our bootstrap), so the container exits at once.
+    FIXED by adding `ENTRYPOINT []` to the generated Dockerfile in
+    `_generate_dockerfile()`. **The image on GHCR must be REBUILT with
+    `--force`** to bake this fix (the CLI now supports `--force`).
+  - **Recipe Edit modal not visible:** raised `.feedback-overlay` z-index from
+    200 to 1000 so it always renders on top of every panel; added logging to
+    `openRecipeEdit()` so a failure is diagnosable from the log.
+  - **`record_base_image()`** helper added (writes the existing base image into
+    the manifest without rebuilding) + `image_manifest.json` added to `.gitignore`.
+  - **Recipe model links:** BOTH recipes have ALL models with MISSING URLs
+    (verified in `dist/recipe_library.json`) — the pod couldn't download models
+    → 0 checkpoints → generation delayed + prompt not followed. The user must
+    fill the links via the Edit modal.
+  - **SECURITY:** the user's GHCR token (`ghp_...`) was pasted into the chat —
+    they MUST rotate it (regenerate on GitHub, update `.env` + `dist/.env`).
 - Latest commit: `338f989` (pushed). Exe in `dist/` REBUILT from that commit.
 - **2026-08-27 BOOT SUB-STAGE PROGRESS (option C, this session, pending user
   verification).** The user approved clearer boot progress so a slow boot reads
@@ -603,15 +632,19 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### A. RUN THE LOCAL IMAGE BUILD (proven path) + VERIFY the ComfyUI base image
+### A. REBUILD THE BASE IMAGE WITH `--force` + VERIFY the ComfyUI base image
 
-**IMMEDIATE TASK (user decision 2026-08-27: build LOCALLY now, base image ONLY):**
-the local Docker build is proven (a tiny busybox image pushed to `ghcr.io/comfyrunpod`
-successfully with the classic token). The next chat should run the local build:
-- `.\venv\Scripts\python.exe -m backend.build_image_cli` (or `scripts\build_image.bat`),
-  which builds ONLY the ComfyUI-only BASE image (`ghcr.io/<comfyrunpod>/comfy-base:latest`).
-  **No family/model images are built** — the user wants all models downloaded at pod
-  start, so only ComfyUI is baked.
+**IMMEDIATE TASK (2026-08-28):** the base image is already built + pushed to GHCR
+and the app now selects it (the `dist/.env` GHCR config was added). BUT the pod
+EXITS immediately (`desiredStatus=EXITED` ~2s after create) because the
+`runpod/pytorch` base image's ENTRYPOINT conflicts with RunPod's `dockerStartCmd`.
+The `ENTRYPOINT []` fix is in the Dockerfile generator, but the image on GHCR is
+the OLD one without it. The next chat must REBUILD the base image with `--force`:
+- `.\venv\Scripts\python.exe -m backend.build_image_cli --force`
+  (or `scripts\build_image.bat --force`), which rebuilds ONLY the ComfyUI-only
+  base image (`ghcr.io/<comfyrunpod>/comfy-base:latest`) with the ENTRYPOINT fix.
+  **No family/model images are built** — the user wants all models downloaded at
+  pod start, so only ComfyUI is baked.
 - **The base image** carries ComfyUI + pip + the 11 baked custom nodes +
   pod_status_helper, NO models, so EVERY pod skips the ComfyUI clone + pip install
   floor. It downloads no models, so it is fast and uses little disk (~5-15 min,
@@ -1097,14 +1130,15 @@ Verify in the app:
 ## 5. Transfer sentence (for the user)
 
 Read HANDOFF.md and AGENTS.md in the project root, then continue with the
-pending modifications in HANDOFF.md section 3. START with section 3A — run the
-LOCAL image build (proven path: `.\venv\Scripts\python.exe -m backend.build_image_cli`,
-watch disk >5 GB, no duplicate processes), which builds ONLY the ComfyUI-only
-BASE image (no family/model images — all models download at pod start); verify
-`image_manifest.json` + the base image on GHCR, then the user verifies one pod
-boots from the base image (skipping the ComfyUI install floor). The exe is
-already rebuilt. The pod-based build (buildah) remains the LONG-TERM goal per
-the user and continues after the local build lands. Then
+pending modifications in HANDOFF.md section 3. START with section 3A — REBUILD
+the base image with `--force` (proven path: `.\venv\Scripts\python.exe -m
+backend.build_image_cli --force`, watch disk >5 GB, no duplicate processes) so
+the `ENTRYPOINT []` fix is baked in (the pod currently EXITS immediately without
+it); verify `image_manifest.json` + the base image on GHCR, then the user
+verifies one pod boots from the base image (skipping the ComfyUI install floor,
+no EXITED error). The exe is already rebuilt. The pod-based build (buildah)
+remains the LONG-TERM goal per the user and continues after the local build
+lands. Then
 continue with the app-verification items in sections 3B onward, including 3I
 (verify the AI now runs the FULL generation autonomously after one approval —
 it sees real model URLs, composes one best combination, and the plan runs

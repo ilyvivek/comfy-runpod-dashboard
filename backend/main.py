@@ -86,6 +86,63 @@ async def broadcast(event: dict[str, Any]) -> None:
     if dead:
         logger.info("[Server] Removed %d closed dashboard connection(s); %d remain.", len(dead), len(_progress_sockets))
 
+    # REACTIVE AGENT (user mandate 2026-08-28): when a relevant event is
+    # broadcast, fire any matching approved listeners. The listener's stored
+    # response is handed to the agent as a new chat turn so it can act.
+    _fire_listeners_for_event(event)
+
+
+def _fire_listeners_for_event(event: dict[str, Any]) -> None:
+    """Fire any approved listeners whose condition matches a broadcast event.
+
+    The listener's stored response is queued as a new agent turn (a background
+    task) so the AI can act on the event. Billing actions inside the response
+    still require approval (guarded actions). Never raises — a listener failure
+    must not break the broadcast.
+    """
+    try:
+        from backend.agent_listeners import matching_listeners
+        from backend.assistant import build_debug_state
+
+        etype = event.get("type", "")
+        event_map = {
+            "pod_ready": "pod_ready",
+            "generation_error": "generation_error",
+            "generation_done": "generation_done",
+        }
+        cond_event = event_map.get(etype)
+        if not cond_event:
+            return
+        state = build_debug_state()
+        matches = matching_listeners(cond_event, state)
+        if not matches:
+            return
+        for listener in matches:
+            logger.info("[Server] Firing agent listener %s (event=%s).", listener.get("id"), cond_event)
+            asyncio.create_task(_run_listener(listener, event))
+    except Exception as exc:
+        logger.warning("[Server] Listener evaluation failed: %s", exc)
+
+
+async def _run_listener(listener: dict[str, Any], event: dict[str, Any]) -> None:
+    """Run one listener's stored response as a new agent turn (background)."""
+    try:
+        from backend.assistant import chat_stream
+        response = listener.get("response") or ""
+        if not response:
+            return
+        message = (
+            f"[EVENT TRIGGERED — listener {listener.get('id')}]\n"
+            f"Event: {event.get('type')}\n"
+            f"Your stored response for this event: {response}\n\n"
+            "Read the live app state and act on this event. Propose any changes "
+            "as an app-actions/app-plan block (guarded actions still need approval)."
+        )
+        async for _evt in chat_stream(message, [], None):
+            pass
+    except Exception as exc:
+        logger.warning("[Server] Listener %s run failed: %s", listener.get("id"), exc)
+
 
 # ------------------------------------------------------------------ Models (request bodies)
 
@@ -161,6 +218,13 @@ async def index() -> FileResponse:
 
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 app.mount("/outputs", StaticFiles(directory=str(OUTPUT_DIR)), name="outputs")
+# Recipe SOURCE images (user mandate 2026-08-28): the imported image/video each
+# recipe came from, served so the recipe detail/edit view can display it.
+try:
+    from backend.recipe_library import _sources_dir
+    app.mount("/recipe_sources", StaticFiles(directory=str(_sources_dir())), name="recipe_sources")
+except Exception as exc:
+    logger.warning("[Server] Could not mount /recipe_sources: %s", exc)
 
 
 # ------------------------------------------------------------------ Pod endpoints
@@ -818,6 +882,54 @@ async def assistant_model_set(req: AssistantModelSetRequest) -> dict[str, Any]:
     return {"ok": True, "active": get_active_model()}
 
 
+class ListenerAddRequest(BaseModel):
+    condition: dict[str, Any] = {}
+    response: str = ""
+
+
+class ListenerIdRequest(BaseModel):
+    listener_id: str
+
+
+@app.get("/api/listeners")
+async def listeners_list() -> dict[str, Any]:
+    """List all reactive agent listeners (for the UI panel)."""
+    from backend.agent_listeners import list_listeners
+    return {"ok": True, "listeners": list_listeners()}
+
+
+@app.post("/api/listeners")
+async def listeners_add(req: ListenerAddRequest) -> dict[str, Any]:
+    """Register a new reactive agent event listener (user-approved)."""
+    from backend.agent_listeners import add_listener
+    if not req.condition:
+        raise HTTPException(status_code=422, detail="A listener needs a condition (event + params).")
+    listener = add_listener(req.condition, req.response)
+    logger.info("[Server] Agent listener added: %s (event=%s).", listener["id"], req.condition.get("event"))
+    return {"ok": True, "listener": listener}
+
+
+@app.delete("/api/listeners/{listener_id}")
+async def listeners_delete(listener_id: str) -> dict[str, Any]:
+    """Remove an agent event listener."""
+    from backend.agent_listeners import remove_listener
+    result = remove_listener(listener_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=404, detail=result.get("error") or "Listener not found.")
+    return result
+
+
+@app.post("/api/listeners/{listener_id}/toggle")
+async def listeners_toggle(listener_id: str, req: dict[str, Any]) -> dict[str, Any]:
+    """Enable/disable an agent event listener."""
+    from backend.agent_listeners import set_enabled
+    enabled = bool(req.get("enabled", True))
+    result = set_enabled(listener_id, enabled)
+    if not result.get("ok"):
+        raise HTTPException(status_code=404, detail=result.get("error") or "Listener not found.")
+    return result
+
+
 class ModelsDownloadRequest(BaseModel):
     models: list[dict[str, Any]]
 
@@ -1473,10 +1585,33 @@ async def recipes_import(req: RecipeImportRequest) -> dict[str, Any]:
         logger.warning("[Server] Recipe import FAILED for %s: %s", req.filename, detail)
         raise HTTPException(status_code=422, detail=detail)
 
+    # SOURCE-IMAGE STORAGE (user mandate 2026-08-28): persist the imported
+    # image/video so the recipe can always show what it came from. The stored
+    # filename is carried on the draft and saved with the recipe on confirm.
+    from backend.recipe_library import save_source_image
+    stored_source = save_source_image(raw, req.filename)
+    if stored_source:
+        result["draft"]["source_image"] = stored_source
+        logger.info("[Server] Recipe import stored source image -> %s", stored_source)
+
+    # AI-DRIVEN AUTO-COMPLETION (user mandate 2026-08-28): autonomously fill in
+    # missing data (download URLs, custom-node packs) so the user only reviews
+    # the AI's work instead of searching manually. Read-only enrichment of the
+    # draft — nothing is saved and no money is spent.
+    try:
+        from backend.recipe_autocomplete import autocomplete_draft
+        auto = await autocomplete_draft(result["draft"])
+        result["draft"] = auto["draft"]
+        result["auto_notes"] = auto.get("notes", [])
+        logger.info("[Server] Recipe auto-completion: %d note(s) about resolved/missing data.",
+                    len(result.get("auto_notes", [])))
+    except Exception as exc:
+        logger.warning("[Server] Recipe auto-completion FAILED (continuing with the raw draft): %s", exc)
+
     problems = result.get("problems", [])
     logger.info("[Server] Recipe import parsed %s: %d resource(s), %d item(s) need the user's input.",
                 req.filename, len(result["draft"].get("models", [])), len(problems))
-    return {"ok": True, "draft": result["draft"], "problems": problems}
+    return {"ok": True, "draft": result["draft"], "problems": problems, "auto_notes": result.get("auto_notes", [])}
 
 
 @app.post("/api/recipes/confirm")
@@ -1533,6 +1668,10 @@ async def recipes_list() -> dict[str, Any]:
         missing = list(dict.fromkeys(resolved["missing"] + class_resolved["missing"]))
         recipe["custom_node_urls"] = urls
         recipe["custom_node_missing"] = missing
+        # SOURCE-IMAGE URL (user mandate 2026-08-28): expose the stored source
+        # image so the recipe card/detail can show what the recipe came from.
+        if recipe.get("source_image"):
+            recipe["source_image_url"] = f"/recipe_sources/{recipe['source_image']}"
     return lib
 
 
@@ -1595,6 +1734,10 @@ async def recipes_detail(recipe_id: str) -> dict[str, Any]:
     missing = list(dict.fromkeys(resolved["missing"] + class_resolved["missing"]))
     recipe["custom_node_urls"] = urls
     recipe["custom_node_missing"] = missing
+    # SOURCE-IMAGE URL (user mandate 2026-08-28): expose the stored source image
+    # so the recipe detail/edit view can show what the recipe came from.
+    if recipe.get("source_image"):
+        recipe["source_image_url"] = f"/recipe_sources/{recipe['source_image']}"
     return recipe
 
 

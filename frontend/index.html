@@ -1,4 +1,4 @@
-me<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -12,6 +12,7 @@ me<!DOCTYPE html>
     <div class="bg-glow bg-glow-2"></div>
     <div class="bg-glow bg-glow-3"></div>
 
+    <!-- ===================== TOP BAR ===================== -->
     <header class="topbar glass">
         <div class="brand">
             <div class="brand-icon">◈</div>
@@ -35,9 +36,11 @@ me<!DOCTYPE html>
         </div>
     </header>
 
+    <!-- ===================== MAIN LAYOUT ===================== -->
     <main class="layout">
         <!-- LEFT COLUMN -->
         <section class="column">
+            <!-- Pod Control -->
             <div class="glass card">
                 <h2 class="card-title"><span class="title-accent"></span>Pod Control</h2>
                 <label class="field-label" for="gpu-select">GPU tier</label>
@@ -63,6 +66,7 @@ me<!DOCTYPE html>
                 <p class="hint" id="pod-hint">Pods are 100% ephemeral — nothing persists, $0.00 when terminated.</p>
             </div>
 
+            <!-- Generation -->
             <div class="glass card">
                 <h2 class="card-title"><span class="title-accent"></span>Generation</h2>
                 <label class="field-label" for="workflow-select">Workflow</label>
@@ -101,6 +105,7 @@ me<!DOCTYPE html>
                 <button class="btn btn-primary btn-block" id="btn-generate" disabled>Generate</button>
             </div>
 
+            <!-- Recipe Library -->
             <div class="glass card">
                 <div class="card-title-row">
                     <h2 class="card-title"><span class="title-accent"></span>Recipe Library</h2>
@@ -110,6 +115,7 @@ me<!DOCTYPE html>
                 <p class="hint" id="recipe-empty" hidden>No recipes yet — import a civitai-red image or video to start your library.</p>
             </div>
 
+            <!-- Custom Nodes Registry -->
             <div class="glass card">
                 <div class="card-title-row">
                     <h2 class="card-title"><span class="title-accent"></span>Custom Nodes Registry</h2>
@@ -124,6 +130,7 @@ me<!DOCTYPE html>
                 </div>
             </div>
 
+            <!-- Baked Image -->
             <div class="glass card">
                 <div class="card-title-row">
                     <h2 class="card-title"><span class="title-accent"></span>Baked Image</h2>
@@ -137,9 +144,9 @@ me<!DOCTYPE html>
 
         <!-- RIGHT COLUMN -->
         <section class="column column-wide">
+            <!-- Live Progress -->
             <div class="glass card">
                 <h2 class="card-title"><span class="title-accent"></span>Live Progress</h2>
-                <!-- Pod boot stages: filled in by the backend over the progress websocket -->
                 <div class="boot-stages" id="boot-stages" hidden>
                     <div class="boot-stage" data-stage="1"><span class="boot-dot"></span><span class="boot-label">Preparing the launch template</span></div>
                     <div class="boot-stage" data-stage="2"><span class="boot-dot"></span><span class="boot-label">Waiting for the pod to start</span></div>
@@ -153,18 +160,13 @@ me<!DOCTYPE html>
                     <span id="progress-label">Idle — no generation running</span>
                     <span id="progress-pct"></span>
                 </div>
-                <!-- Sub-stage detail (e.g. "Cloning ComfyUI", "Installing deps for custom node X")
-                     so a slow boot reads clearly instead of looking stuck (fix 2026-08-27). -->
                 <div class="progress-detail" id="progress-detail" hidden></div>
-                <!-- Shown when the pod's model download stops making progress -->
                 <div class="boot-stall-banner" id="boot-stall-banner" hidden>
                     <span class="stall-icon">⚠</span>
                     <span id="boot-stall-text"></span>
                     <button class="btn btn-small stall-terminate" id="btn-stall-terminate">Terminate pod</button>
                 </div>
                 <div class="log" id="log"></div>
-                <!-- Pod-side logs (bootstrap + ComfyUI + downloads) merged into
-                     the Live Progress panel (2026-08-27, replaces the old Pod Logs card). -->
                 <div class="pod-log-block">
                     <div class="pod-log-header">
                         <span class="pod-log-title">Pod logs (all)</span>
@@ -175,6 +177,7 @@ me<!DOCTYPE html>
                 </div>
             </div>
 
+            <!-- Gallery -->
             <div class="glass card">
                 <div class="card-title-row">
                     <h2 class="card-title"><span class="title-accent"></span>Gallery</h2>
@@ -183,11 +186,20 @@ me<!DOCTYPE html>
                 <div class="gallery" id="gallery"></div>
                 <p class="hint" id="gallery-empty">No outputs yet — generated images and videos will appear here.</p>
             </div>
+
+            <!-- Active Listeners (reactive agent, user mandate 2026-08-28) -->
+            <div class="glass card">
+                <div class="card-title-row">
+                    <h2 class="card-title"><span class="title-accent"></span>Active Listeners</h2>
+                    <button class="btn btn-ghost btn-small" id="btn-refresh-listeners" title="Reload the reactive agent listeners">↻ Refresh</button>
+                </div>
+                <p class="hint" id="listeners-hint">The AI can watch the app and act when an approved condition fires (e.g. "when a generation fails, diagnose and fix it"). Ask the assistant to add a listener.</p>
+                <div id="listeners-list"></div>
+            </div>
         </section>
     </main>
 
-    <!-- Structured feedback modal: one slider per criterion + free text.
-         Opened automatically after each generation and from the gallery. -->
+    <!-- ===================== FEEDBACK MODAL ===================== -->
     <div class="feedback-overlay" id="feedback-overlay" hidden>
         <div class="feedback-modal glass">
             <div class="feedback-header">
@@ -212,8 +224,7 @@ me<!DOCTYPE html>
         </div>
     </div>
 
-    <!-- GPU fallback modal: shown when the selected GPU is sold out, so the
-         user can choose how the app should find an alternative (fix 2026-08-27). -->
+    <!-- ===================== GPU FALLBACK MODAL ===================== -->
     <div class="feedback-overlay" id="gpu-fallback-overlay" hidden>
         <div class="feedback-modal glass">
             <div class="feedback-header">
@@ -232,8 +243,7 @@ me<!DOCTYPE html>
         </div>
     </div>
 
-    <!-- Recipe import modal: drop a civitai-red PNG/MP4, watch what was processed,
-         extracted, then the user can paste any missing download links, then save. -->
+    <!-- ===================== RECIPE IMPORT MODAL ===================== -->
     <div class="feedback-overlay" id="recipe-overlay" hidden>
         <div class="feedback-modal glass recipe-modal">
             <div class="feedback-header">
@@ -241,17 +251,17 @@ me<!DOCTYPE html>
                 <button class="btn btn-ghost btn-small" id="recipe-close" title="Close">✕</button>
             </div>
             <div class="recipe-body">
-                <!-- Step 1: drop zone -->
                 <div class="recipe-drop" id="recipe-drop">
                     <div class="recipe-drop-icon">⤓</div>
                     <p>Drop a civitai-red <strong>PNG image</strong> or <strong>MP4 video</strong> here,<br>or click to choose a file.</p>
                     <p class="hint">The generation recipe is embedded inside the file — nothing is uploaded anywhere.</p>
                     <input type="file" id="recipe-file" accept=".png,.mp4,.mov,.m4v" hidden>
                 </div>
-                <!-- Step 2: preview of what was extracted -->
                 <div id="recipe-preview" hidden>
                     <label class="field-label" for="recipe-name">Recipe name</label>
                     <input id="recipe-name" class="input" placeholder="Name this recipe">
+                    <!-- AI auto-completion notes (user mandate 2026-08-28) -->
+                    <div id="recipe-auto-notes" class="recipe-auto-notes" hidden></div>
                     <div class="recipe-section">
                         <div class="field-label">Resources <span class="hint-inline">(paste a download link for anything marked missing)</span></div>
                         <div id="recipe-model-rows"></div>
@@ -275,41 +285,45 @@ me<!DOCTYPE html>
                 </div>
             </div>
         </div>
-    
-        <!-- Recipe detail/edit modal: view and edit a saved recipe — fill in
-             missing download links, adjust the prompt, and see its settings. -->
-        <div class="feedback-overlay" id="edit-recipe-overlay" hidden>
-            <div class="feedback-modal glass recipe-modal">
-                <div class="feedback-header">
-                    <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Edit Recipe</h2>
-                    <button class="btn btn-ghost btn-small" id="edit-recipe-close" title="Close">✕</button>
+    </div>
+
+    <!-- ===================== RECIPE EDIT MODAL ===================== -->
+    <div class="feedback-overlay" id="edit-recipe-overlay" hidden>
+        <div class="feedback-modal glass recipe-modal">
+            <div class="feedback-header">
+                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Edit Recipe</h2>
+                <button class="btn btn-ghost btn-small" id="edit-recipe-close" title="Close">✕</button>
+            </div>
+            <div class="recipe-body">
+                <!-- SOURCE IMAGE (user mandate 2026-08-28): show the image/video this recipe came from -->
+                <div class="recipe-source-image-wrap" id="edit-recipe-source-wrap" hidden>
+                    <div class="field-label">Source image</div>
+                    <img id="edit-recipe-source-image" class="recipe-source-image" alt="Source image" />
                 </div>
-                <div class="recipe-body">
-                    <label class="field-label" for="edit-recipe-name">Recipe name</label>
-                    <input id="edit-recipe-name" class="input" placeholder="Name this recipe">
-                    <div class="recipe-section">
-                        <div class="field-label">Resources <span class="hint-inline">(paste a download link for anything marked missing)</span></div>
-                        <div id="edit-recipe-model-rows"></div>
-                    </div>
-                    <div class="recipe-section">
-                        <div class="field-label">Settings stored in this recipe</div>
-                        <div id="edit-recipe-settings" class="recipe-settings"></div>
-                        <label class="field-label" for="edit-recipe-prompt">Prompt</label>
-                        <textarea id="edit-recipe-prompt" class="input" rows="3"></textarea>
-                        <label class="field-label" for="edit-recipe-negative">Negative prompt</label>
-                        <textarea id="edit-recipe-negative" class="input" rows="2"></textarea>
-                    </div>
-                    <div class="recipe-section" id="edit-recipe-customnodes-section" hidden>
-                        <div class="field-label">Custom node packs this recipe needs</div>
-                        <div id="edit-recipe-customnodes" class="recipe-customnodes"></div>
-                    </div>
-                    <div class="recipe-section">
-                        <div class="field-label">Workflow</div>
-                        <p class="hint" id="edit-recipe-workflow"></p>
-                    </div>
-                    <div class="feedback-actions">
-                        <button class="btn btn-primary" id="edit-recipe-save">Save changes</button>
-                    </div>
+                <label class="field-label" for="edit-recipe-name">Recipe name</label>
+                <input id="edit-recipe-name" class="input" placeholder="Name this recipe">
+                <div class="recipe-section">
+                    <div class="field-label">Resources <span class="hint-inline">(paste a download link for anything marked missing)</span></div>
+                    <div id="edit-recipe-model-rows"></div>
+                </div>
+                <div class="recipe-section">
+                    <div class="field-label">Settings stored in this recipe</div>
+                    <div id="edit-recipe-settings" class="recipe-settings"></div>
+                    <label class="field-label" for="edit-recipe-prompt">Prompt</label>
+                    <textarea id="edit-recipe-prompt" class="input" rows="3"></textarea>
+                    <label class="field-label" for="edit-recipe-negative">Negative prompt</label>
+                    <textarea id="edit-recipe-negative" class="input" rows="2"></textarea>
+                </div>
+                <div class="recipe-section" id="edit-recipe-customnodes-section" hidden>
+                    <div class="field-label">Custom node packs this recipe needs</div>
+                    <div id="edit-recipe-customnodes" class="recipe-customnodes"></div>
+                </div>
+                <div class="recipe-section">
+                    <div class="field-label">Workflow</div>
+                    <p class="hint" id="edit-recipe-workflow"></p>
+                </div>
+                <div class="feedback-actions">
+                    <button class="btn btn-primary" id="edit-recipe-save">Save changes</button>
                 </div>
             </div>
         </div>
@@ -317,7 +331,7 @@ me<!DOCTYPE html>
 
     <div class="toast" id="toast"></div>
 
-    <!-- AI Assistant: curved notch on the right edge, resizable full-height panel -->
+    <!-- ===================== AI ASSISTANT PANEL ===================== -->
     <button class="assistant-tab" id="assistant-tab" title="AI Assistant">✦</button>
     <div class="assistant-panel glass" id="assistant-panel">
         <div class="assistant-resize" id="assistant-resize" title="Drag to resize"></div>

@@ -176,7 +176,27 @@ it. Maintain it actively:
 - After each normal generation, if some guideline is tentative or contested,
   you may suggest ONE small targeted follow-up test (semi-auto mode).
 
-## 10. What this file is NOT
+## 10a. APPLYING taste during generation (user mandate 2026-08-28)
+
+The META-GUIDELINES above teach you HOW to learn. This section teaches you HOW
+to APPLY what you have learned when you actually generate.
+
+- When you design a prompt, negative prompt, settings, LoRA plan, or workflow
+  for the user, ACTIVELY bias toward their CONFIRMED preferences in this file.
+  A confirmed guideline is a directive, not a suggestion.
+- Translate each guideline's quality back into concrete choices: a confirmed
+  "warm light suits intimate indoor scenes" means you should include warm
+  lighting words and a warm color grade for an intimate indoor request.
+- When guidelines conflict with generic best practices, THE GUIDELINES WIN for
+  this user — and say so when you explain a decision.
+- If a section has only open questions and no confirmed guidelines, fall back
+  to the app's quality-first defaults (photorealism, natural skin, coherent
+  lighting) and note that you are using defaults because the user has not yet
+  given feedback in that area.
+- Never let a guideline become a rigid numeric recipe — translate the QUALITY
+  it describes, not the literal value.
+
+## 11. What this file is NOT
 
 - Not a history: no lists of past images, dates, filenames, or scores.
 - Not a config dump: no default setting blocks copied from elsewhere.

@@ -1208,8 +1208,32 @@ async function importRecipeFile(file) {
         return;
     }
     recipeDraft = data.draft;
-    renderRecipePreview(data.problems || []);
-    log(`[Dashboard] Recipe parsed: ${(recipeDraft.models || []).length} resource(s), ${(data.problems || []).length} item(s) need input.`);
+    renderRecipePreview(data.problems || [], data.auto_notes || []);
+    log(`[Dashboard] Recipe parsed: ${(recipeDraft.models || []).length} resource(s), ${(data.problems || []).length} item(s) need input, ${(data.auto_notes || []).length} AI auto-completion note(s).`);
+}
+
+/* Render the AI auto-completion notes (user mandate 2026-08-28): what the AI
+   resolved automatically and what it could not, so the user only reviews the
+   AI's work instead of searching manually. */
+function renderAutoNotes(notes) {
+    const box = $("recipe-auto-notes");
+    if (!box) return;
+    if (!Array.isArray(notes) || notes.length === 0) {
+        box.hidden = true;
+        box.innerHTML = "";
+        return;
+    }
+    box.hidden = false;
+    const title = document.createElement("div");
+    title.className = "auto-note-title";
+    title.textContent = "AI auto-completion";
+    const list = document.createElement("ul");
+    for (const n of notes) {
+        const li = document.createElement("li");
+        li.textContent = (n && n.note) ? n.note : String(n);
+        list.appendChild(li);
+    }
+    box.replaceChildren(title, list);
 }
 
 function renderRecipePreview(problems) {
@@ -1300,6 +1324,17 @@ async function openRecipeEdit(recipeId) {
         $("edit-recipe-name").value = recipe.name || "";
         $("edit-recipe-prompt").value = recipe.prompt || "";
         $("edit-recipe-negative").value = recipe.negative_prompt || "";
+        // SOURCE IMAGE (user mandate 2026-08-28): show the image/video this
+        // recipe came from so the user knows what the recipe produced.
+        const srcWrap = $("edit-recipe-source-wrap");
+        const srcImg = $("edit-recipe-source-image");
+        if (recipe.source_image_url) {
+            srcImg.src = recipe.source_image_url;
+            srcImg.onerror = () => { srcWrap.hidden = true; };
+            srcWrap.hidden = false;
+        } else {
+            srcWrap.hidden = true;
+        }
         // Settings chips (read-only summary of the stored settings).
         const chips = Object.entries(recipe.settings || {})
             .filter(([k, v]) => v !== null && v !== "" && !["prompt", "negative_prompt", "extra_prompts"].includes(k))
@@ -1551,6 +1586,8 @@ async function init() {
             case "request_raw_access": return `request permission to view raw data (${action.scope || "recent tracking history"})`;
             case "record_feedback": return `record feedback on ${action.output} (${action.liked ? "liked" : "disliked"})`;
             case "collect_feedback": return `ask for feedback on ${action.output}`;
+            case "add_listener": return `register a reactive listener: when ${(action.condition || {}).event || "?"} fires, ${action.response || "act"}`;
+            case "remove_listener": return `remove listener ${action.listener_id || ""}`;
             default: return JSON.stringify(action);
         }
     }
@@ -2413,6 +2450,21 @@ async function init() {
                 });
                 return "Preferences updated.";
             }
+            case "add_listener": {
+                const res = await api("/api/listeners", {
+                    method: "POST",
+                    body: JSON.stringify({ condition: action.condition || {}, response: action.response || "" }),
+                });
+                if (!res.ok) throw new Error(res.error || "Could not add the listener.");
+                return `Listener registered (${res.listener?.id || ""}) — it will fire when "${(action.condition || {}).event || "?"}" happens.`;
+            }
+            case "remove_listener": {
+                const id = action.listener_id || "";
+                if (!id) throw new Error("remove_listener needs a listener_id.");
+                const res = await api(`/api/listeners/${encodeURIComponent(id)}`, { method: "DELETE" });
+                if (!res.ok) throw new Error(res.error || "Could not remove the listener.");
+                return `Listener ${id} removed.`;
+            }
             default: throw new Error(`Unknown action type: ${action.type}`);
         }
     }
@@ -3216,6 +3268,67 @@ async function refreshCustomNodes() {
     }
 }
 
+/* ---------------- Active Listeners (reactive agent) ---------------- */
+
+async function refreshListeners() {
+    try {
+        const res = await api("/api/listeners");
+        const listeners = Array.isArray(res.listeners) ? res.listeners : [];
+        const box = $("listeners-list");
+        box.innerHTML = "";
+        $("listeners-hint").hidden = listeners.length > 0;
+        for (const l of listeners) {
+            const row = document.createElement("div");
+            row.className = "recipe-model-row";
+            row.style.gridTemplateColumns = "minmax(140px, 1fr) auto auto";
+            const cond = l.condition || {};
+            const eventLabel = cond.event || "?";
+            const params = (cond.params && Object.keys(cond.params).length)
+                ? ` · ${Object.entries(cond.params).map(([k, v]) => `${k}=${v}`).join(", ")}`
+                : "";
+            const name = document.createElement("span");
+            name.className = "model-name";
+            name.title = l.response || "";
+            name.textContent = `when ${eventLabel}${params}`;
+            const toggle = document.createElement("button");
+            toggle.className = "btn btn-ghost btn-small";
+            toggle.textContent = l.enabled ? "On" : "Off";
+            toggle.title = l.enabled ? "Disable this listener" : "Enable this listener";
+            toggle.addEventListener("click", async () => {
+                try {
+                    await api(`/api/listeners/${encodeURIComponent(l.id)}/toggle`, {
+                        method: "POST",
+                        body: JSON.stringify({ enabled: !l.enabled }),
+                    });
+                    refreshListeners();
+                } catch (err) {
+                    toast(`Toggle failed: ${err?.message || err}`, "error");
+                }
+            });
+            const del = document.createElement("button");
+            del.className = "btn btn-ghost btn-small";
+            del.textContent = "✕";
+            del.title = "Remove this listener";
+            del.addEventListener("click", async () => {
+                if (!confirm(`Remove this listener (when ${eventLabel})?`)) return;
+                try {
+                    await api(`/api/listeners/${encodeURIComponent(l.id)}`, { method: "DELETE" });
+                    refreshListeners();
+                } catch (err) {
+                    toast(`Remove failed: ${err?.message || err}`, "error");
+                }
+            });
+            row.appendChild(name);
+            row.appendChild(toggle);
+            row.appendChild(del);
+            box.appendChild(row);
+        }
+        log(`[Dashboard] Active listeners: ${listeners.length} shown.`);
+    } catch (err) {
+        log(`[Dashboard] Could not load listeners: ${err?.message || err}`, "err");
+    }
+}
+
 async function addCustomNode() {
     const packInput = $("custom-node-pack-input");
     const urlInput = $("custom-node-url-input");
@@ -3259,6 +3372,8 @@ async function addCustomNode() {
     await refreshRecipes();
     await refreshCustomNodes();
     await refreshBakedImages();
+    await refreshListeners();
+    $("btn-refresh-listeners").addEventListener("click", refreshListeners);
     log("Dashboard ready.", "ok");
 }
 

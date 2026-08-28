@@ -49,6 +49,12 @@ VIDEO_EXTENSIONS = (".mp4", ".mov", ".m4v")
 
 LIBRARY_FILENAME = "recipe_library.json"
 
+# Folder (next to the exe / project root) where imported recipe SOURCE images
+# are stored so a recipe can always show the image it came from (user mandate
+# 2026-08-28). Kept out of the library JSON so the JSON stays small and the
+# images are served as static files.
+RECIPE_SOURCES_DIRNAME = "recipe_sources"
+
 
 # ------------------------------------------------------------------ metadata readers
 
@@ -129,6 +135,40 @@ def _library_path() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent / LIBRARY_FILENAME
     return Path(__file__).resolve().parent.parent / LIBRARY_FILENAME
+
+
+def _sources_dir() -> Path:
+    """Folder where imported recipe SOURCE images are stored (next to the exe)."""
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).resolve().parent
+    else:
+        base = Path(__file__).resolve().parent.parent
+    d = base / RECIPE_SOURCES_DIRNAME
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("[RecipeLib] Could not create recipe sources dir %s: %s", d, exc)
+    return d
+
+
+def save_source_image(raw: bytes, original_name: str) -> str:
+    """Persist an imported recipe's source image and return its stored filename.
+
+    The file is saved as <timestamp>_<sanitized-original> so same-day imports
+    can never collide. Returns the stored basename ('' on failure). The stored
+    file is served by the backend at /recipe_sources/<name>.
+    """
+    import re as _re
+
+    safe = _re.sub(r"[^A-Za-z0-9._-]", "_", Path(original_name or "source").name)
+    stored = f"{int(time.time())}_{safe}"
+    try:
+        (_sources_dir() / stored).write_bytes(raw)
+        logger.info("[RecipeLib] Saved recipe source image -> %s (%d bytes).", stored, len(raw))
+        return stored
+    except OSError as exc:
+        logger.error("[RecipeLib] Could not save recipe source image %s: %s", stored, exc)
+        return ""
 
 
 def _empty_store() -> dict[str, Any]:
@@ -589,6 +629,9 @@ def confirm_import(draft: dict[str, Any]) -> dict[str, Any]:
         "custom_nodes": draft.get("custom_nodes") or [],
         "missing_links": [m["filename"] for m in models if not str(m.get("url", "") or "").strip()],
         "source_png": draft.get("source_png", ""),
+        # SOURCE-IMAGE (user mandate 2026-08-28): the stored image/video this
+        # recipe came from, so the recipe detail/edit view can show it.
+        "source_image": draft.get("source_image", ""),
         "added_ts": existing_recipe.get("added_ts", now) if existing_recipe else now,
         "updated_ts": now,
     }
