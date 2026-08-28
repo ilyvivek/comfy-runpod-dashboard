@@ -88,9 +88,18 @@ async def _deploy_build_pod(env: dict[str, str], bootstrap: str, disk_gb: int, n
         sys.exit("[pod-build] GHCR_USER/GHCR_TOKEN missing — cannot push to GHCR.")
     auth = {"Authorization": f"Bearer {env['RUNPOD_API_KEY']}"}
     async with httpx.AsyncClient(timeout=30.0) as client:
+        # BUILD POD IMAGE (2026-08-28, seen live): the build pod does NOT need
+        # CUDA — it only installs buildah/skopeo and builds an image. Using the
+        # runpod/pytorch base image (BASE_IMAGE) caused the container to EXIT
+        # immediately because its NVIDIA ENTRYPOINT wrapper conflicts with
+        # RunPod's dockerStartCmd (the SAME bug that broke the ComfyUI base
+        # image). A plain Ubuntu image has NO NVIDIA ENTRYPOINT, so our
+        # bootstrap runs as the container's main process and the reporter
+        # (port 8189) comes up. buildah/skopeo are installed by the bootstrap.
+        build_image = "ubuntu:24.04"
         tpl = {
             "name": f"{name_tag}-{int(time.time())}",
-            "imageName": BASE_IMAGE,
+            "imageName": build_image,
             "ports": [f"{STATUS_PORT}/http"],
             "containerDiskInGb": disk_gb,
             "volumeInGb": 0,  # NO network volume — ever.
@@ -98,6 +107,7 @@ async def _deploy_build_pod(env: dict[str, str], bootstrap: str, disk_gb: int, n
             "env": {"GHCR_TOKEN": env["GHCR_TOKEN"]},
             "dockerStartCmd": ["bash", "-lc", bootstrap],
         }
+        print(f"[pod-build] build pod image: {build_image} (plain Ubuntu — no NVIDIA ENTRYPOINT, so the container stays up).")
         r = await client.post(f"{REST_URL}/templates", json=tpl, headers=auth)
         if r.status_code not in (200, 201):
             sys.exit(f"[pod-build] template creation FAILED: HTTP {r.status_code} {_redact(r.text[:400])}")
