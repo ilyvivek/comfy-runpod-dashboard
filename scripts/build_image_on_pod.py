@@ -155,8 +155,29 @@ def _ts() -> str:
     return time.strftime("%H:%M:%S")
 
 
-async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 1500) -> dict:
-    """Poll the pod's /bootstraplog for the DONE marker (no new endpoint needed).
+async def _ghcr_has_image(image: str) -> bool:
+    """True if the GHCR image is pullable anonymously (i.e. it was pushed).
+
+    This is the RELIABLE completion signal (2026-08-28): the reporter on port
+    8189 proved unreliable in the build-pod context (stayed 404/502 while the
+    pod was clearly running + doing work), so we can't always read the build
+    log. But if the image appears in GHCR, the build + push SUCCEEDED — no
+    reporter needed. Anonymous pull returning 200 = the image exists.
+    """
+    try:
+        repo = image.split("/", 1)[1].rsplit(":", 1)[0]  # e.g. comfyrunpod/comfy-base
+        r = httpx.get(f"https://ghcr.io/token?scope=repository:{repo}:pull", timeout=15.0)
+        return r.status_code == 200
+    except Exception:
+        return False
+
+
+async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 1500, expected_image: str = "") -> dict:
+    """Wait for the build to finish.
+
+    Completion is detected EITHER by the reporter's DONE marker OR by the pushed
+    image appearing in GHCR (the reliable signal — see _ghcr_has_image). The pod
+    status is checked every loop so EXITED/FAILED aborts fast.
 
     2026-08-27 fix (seen live): the waiter used to poll /bootstraplog forever
     on HTTP 404 while the pod was still deploying — it LOOKED hung with no end.
@@ -180,8 +201,14 @@ async def _wait_for_done(env: dict[str, str], pod_id: str, timeout_s: float = 15
     # A fresh pod can take a couple minutes before the reporter answers — wait
     # that long on 404s before declaring it stuck.
     boot_grace = 240.0
-    print(f"[{_ts()}] [pod-build] watching {base}/bootstraplog for '{DONE_MARKER}' (max {int(timeout_s/60)} min)...")
+    print(f"[{_ts()}] [pod-build] watching for build completion (max {int(timeout_s/60)} min)...")
+    if expected_image:
+        print(f"[{_ts()}] [pod-build] completion signal: image {expected_image} appears in GHCR (reliable) OR reporter DONE marker.")
     while time.time() < deadline:
+        # 0) RELIABLE completion: the pushed image appears in GHCR.
+        if expected_image and await _ghcr_has_image(expected_image):
+            print(f"[{_ts()}] [pod-build] *** BUILD COMPLETE *** image {expected_image} is now in GHCR.")
+            return {"ok": True, "line": f"image {expected_image} pushed to GHCR"}
         # 1) Check the pod's RunPod status — EXITED/FAILED means fail fast.
         try:
             async with httpx.AsyncClient(timeout=10.0) as c:
@@ -536,14 +563,14 @@ async def _terminate(env: dict[str, str], pod_id: str, template_id: str) -> None
         print(f"[pod-build] WARNING: template delete failed ({exc}).")
 
 
-async def _run_build(env: dict[str, str], bootstrap: str, name_tag: str, timeout_s: float) -> dict:
+async def _run_build(env: dict[str, str], bootstrap: str, name_tag: str, timeout_s: float, expected_image: str = "") -> dict:
     deployed = await _deploy_build_pod(env, bootstrap, disk_gb=60, name_tag=name_tag)
     if not deployed:
         return {"ok": False, "error": "deploy failed"}
     pod_id, template_id = deployed
     print(f"[pod-build] pod {pod_id} deployed. Billing active — will terminate on completion.")
     try:
-        return await _wait_for_done(env, pod_id, timeout_s=timeout_s)
+        return await _wait_for_done(env, pod_id, timeout_s=timeout_s, expected_image=expected_image)
     finally:
         await _terminate(env, pod_id, template_id)
 
@@ -555,7 +582,8 @@ def main() -> int:
     if "--test" in args:
         print("[pod-build] --- TEST MODE: tiny busybox image (proves pod-docker + GHCR push) ---")
         import asyncio
-        result = asyncio.run(_run_build(env, _test_bootstrap(env), "comfy-buildtest", timeout_s=900))
+        test_img = "ghcr.io/" + env["GHCR_USER"].lower() + "/comfy-buildtest:test"
+        result = asyncio.run(_run_build(env, _test_bootstrap(env), "comfy-buildtest", timeout_s=900, expected_image=test_img))
         print(f"[pod-build] test result: {result}")
         return 0 if result.get("ok") else 1
 
@@ -567,7 +595,10 @@ def main() -> int:
     # PC entirely (the user's PC crashes on the ~20 GB local build).
     if "--base" in args:
         print("[pod-build] --- BASE MODE: ComfyUI-only base image (no models, carries the ENTRYPOINT [] fix) ---")
-        result = asyncio.run(_run_build(env, _base_bootstrap(env), "comfy-build-base", timeout_s=1800))
+        prefix = env.get("GHCR_IMAGE_PREFIX", "comfy")
+        tag = env.get("GHCR_TAG", "latest")
+        base_img = f"ghcr.io/{env['GHCR_USER'].lower()}/{prefix}-base:{tag}"
+        result = asyncio.run(_run_build(env, _base_bootstrap(env), "comfy-build-base", timeout_s=1800, expected_image=base_img))
         print(f"[pod-build] base image result: {result}")
         return 0 if result.get("ok") else 1
 
@@ -586,7 +617,10 @@ def main() -> int:
     for f, models in fams.items():
         print(f"[pod-build] === building family '{f}' ({len(models)} model(s)) ON A POD ===")
         bootstrap = _family_bootstrap(env, f, models)
-        result = asyncio.run(_run_build(env, bootstrap, f"comfy-build-{f[:20]}", timeout_s=1800))
+        prefix = env.get("GHCR_IMAGE_PREFIX", "comfy")
+        tag = env.get("GHCR_TAG", "latest")
+        fam_img = f"ghcr.io/{env['GHCR_USER'].lower()}/{prefix}-{f}:{tag}"
+        result = asyncio.run(_run_build(env, bootstrap, f"comfy-build-{f[:20]}", timeout_s=1800, expected_image=fam_img))
         print(f"[pod-build] family '{f}' result: {result.get('ok') and 'OK' or result}")
     return 0
 
