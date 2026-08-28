@@ -364,6 +364,15 @@ time of clicking. This lets the user repeat the search when there were many
 URLs to find and some were missed on the first pass. It only touches models
 with an empty `url`; anything already filled is left alone.
 
+**Per-row "Resolve" button in the import window (added 2026-08-28):** each
+model row in the import details window has a Resolve button. Pasting an
+archive/Civitai/HF download link and clicking Resolve calls
+`POST /api/civitai/resolve`, which fills the row's type + filename from the
+live source. This is how the user adds models that Civitai's search does not
+surface (e.g. removed/NSFW models found via the civarchive.com SHA256 page or
+a direct civitai.red link) — the app resolves the link to the exact file even
+when the auto-search cannot find it by name.
+
 ### Civitai tools (added 2026-08-25 — used ONLY for link resolution, NOT model selection)
 
 NOTE (user mandate 2026-08-26): Civitai/HuggingFace are used ONLY to resolve a

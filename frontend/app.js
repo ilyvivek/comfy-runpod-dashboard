@@ -1362,8 +1362,39 @@ function renderRecipePreview(problems) {
             <span class="model-name" title="${escapeHtml(m.filename)}">${escapeHtml(m.filename)}</span>
             <span class="model-type ${status}" title="${statusText}">${escapeHtml(m.type)}</span>
             <input class="input model-url" placeholder="Paste download link" value="${escapeHtml(m.url || "")}">
+            <button class="btn btn-ghost btn-small btn-resolve" title="Look this link up and fill the type + filename">Resolve</button>
             <span title="${statusText}">${hasUrl ? "✓" : "⚠"}</span>`;
-        row.querySelector(".model-url").addEventListener("input", (e) => { m.url = e.target.value.trim(); });
+        const urlInput = row.querySelector(".model-url");
+        urlInput.addEventListener("input", (e) => { m.url = e.target.value.trim(); });
+        // Resolve button (user mandate 2026-08-28): paste an archive/Civitai/HF
+        // link and click Resolve to fill the type + filename from the live source.
+        row.querySelector(".btn-resolve").addEventListener("click", async () => {
+            const link = urlInput.value.trim();
+            if (!link) { showImportMessage("Paste a download link first, then click Resolve.", "warn"); return; }
+            const btn = row.querySelector(".btn-resolve");
+            btn.disabled = true; btn.textContent = "...";
+            try {
+                const res = await api("/api/civitai/resolve", { method: "POST", body: JSON.stringify({ url: link }) });
+                if (!res.ok) {
+                    showImportMessage(res.error || "Could not resolve that link.", "warn");
+                    log(`[Dashboard] Import resolve refused: ${res.error}`, "warn");
+                    return;
+                }
+                m.url = res.download_url || link;
+                m.type = res.comfy_folder || m.type;
+                m.filename = res.filename || m.filename;
+                m.size_mb = res.size_mb || 0;
+                renderRecipePreview(problems);
+                showImportMessage(`✓ Resolved ${res.name || m.filename} (${res.civitai_type || m.type}).`, "ok");
+                log(`[Dashboard] Import row resolved: ${res.name} -> ${res.comfy_folder}/${res.filename}`, "ok");
+            } catch (err) {
+                const msg = err?.message || String(err);
+                showImportMessage(`Resolve failed: ${msg}`, "error");
+                log(`[Dashboard] Import row resolve FAILED: ${msg}`, "err");
+            } finally {
+                btn.disabled = false; btn.textContent = "Resolve";
+            }
+        });
         rows.appendChild(row);
     }
 

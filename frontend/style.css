@@ -910,7 +910,7 @@ body.resizing .topbar { transition: none; }
 .recipe-resources-header .btn { white-space: nowrap; }
 .recipe-model-row {
     display: grid;
-    grid-template-columns: minmax(140px, 1.1fr) 84px minmax(180px, 1.6fr) 20px;
+    grid-template-columns: minmax(140px, 1.1fr) 84px minmax(180px, 1.6fr) auto 20px;
     gap: 8px; align-items: center;
     margin-bottom: 6px;
 }
@@ -923,6 +923,13 @@ body.resizing .topbar { transition: none; }
 .recipe-model-row .model-type.ok { color: var(--accent); background: var(--accent-dim); border-color: rgba(52, 211, 153, 0.3); }
 .recipe-model-row .model-type.warn { color: var(--warn); background: rgba(251, 191, 36, 0.08); border-color: rgba(251, 191, 36, 0.35); }
 .recipe-model-row input { font-size: 12px; }
+/* Resolve button on each import-window model row (user mandate 2026-08-28):
+   pasting an archive/Civitai/HF link and clicking Resolve fills the type +
+   filename from the live source. */
+.recipe-model-row .btn-resolve {
+    font-size: 11px; padding: 3px 8px; white-space: nowrap;
+}
+.recipe-model-row .btn-resolve:disabled { opacity: 0.5; cursor: default; }
 /* Baked-image status badges (tiered GHCR boot acceleration, 2026-08-27) */
 .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: 0.4px; }
 .badge-ok { color: var(--accent); background: var(--accent-dim); border: 1px solid rgba(52, 211, 153, 0.3); }

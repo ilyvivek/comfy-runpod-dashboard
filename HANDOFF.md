@@ -21,17 +21,30 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- **2026-08-28 "SEARCH FOR MISSING RESOURCES WITH AI" BUTTON (this session, exe
-  REBUILT, pending user verification).** The user reported that after the
-  improved resolver, some URLs were still not found (there were many to search
-  for). Added a **"🔍 Search for Missing Resources with AI"** button next to the
-  Resources header in the import details window (right side, above the first URL
-  field). Clicking it re-runs the autocomplete (`/api/recipes/autocomplete`)
-  for ONLY the resources still missing a download URL at that moment — it never
-  touches models that already have a link. Wired in `wireRecipeImport` →
-  `searchMissingResources()` in `app.js`; button + `.recipe-resources-header`
-  layout in `index.html` + `style.css`. `node --check` passes. Exe REBUILT.
-  `assistant_knowledge.md` updated.
+- **2026-08-28 "SEARCH FOR MISSING RESOURCES WITH AI" BUTTON + PER-ROW RESOLVE
+  (this session, exe REBUILT, pending user verification).** The user reported
+  that after the improved resolver, some URLs were still not found (there were
+  many to search for), and that some models (e.g. `SBBT_B_e46`, `snofs_krea_v1_
+  nostrip`) are NOT surfaced by Civitai's search at all — the user found them by
+  browsing civitai.red / the civarchive.com SHA256 page. Two additions:
+  - **"🔍 Search for Missing Resources with AI"** button next to the Resources
+    header in the import details window (right side, above the first URL field).
+    Clicking it re-runs the autocomplete (`/api/recipes/autocomplete`) for ONLY
+    the models still missing a download URL at that moment — it never touches
+    models that already have a link. Wired in `wireRecipeImport` →
+    `searchMissingResources()` in `app.js`; button + `.recipe-resources-header`
+    layout in `index.html` + `style.css`.
+  - **Per-row "Resolve" button** on each import-window model row. Pasting an
+    archive/Civitai/HF download link and clicking Resolve calls
+    `POST /api/civitai/resolve`, which fills the row's type + filename from the
+    live source. This is how the user adds models that Civitai's search does
+    not surface (removed/NSFW models found via civarchive.com or a direct
+    civitai.red link) — the app resolves the link to the exact file even when
+    the auto-search cannot find it by name. VERIFIED: the archive's
+    `civitai.com/api/download/models/3089248` resolves to the exact
+    `snobf_krea_v1_nostrip.safetensors`; the civitai.red link for SBBT resolves
+    to the exact `SBBT_B_e46.safetensors`.
+  - `node --check` passes. Exe REBUILT. `assistant_knowledge.md` updated.
 - **2026-08-28 IMPORT AUTO-COMPLETE FIX (this session, exe REBUILT, pending user
   verification).** The user reported that importing a civitai-red image no longer
   extracted/displayed any data or URLs in the details window. Diagnosed:
