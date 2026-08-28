@@ -1226,11 +1226,11 @@ async function importRecipeFromUrl() {
     showImportMessage("Pulling model metadata from the image page...", "info");
     log(`[Dashboard] Importing recipe from image URL: ${url}`);
     // The TamperMonkey bridge POSTs the scraped metadata to the backend, which
-    // stores the built draft. Fetch that stored draft here (NOT localStorage —
-    // that is per-origin and the app cannot read the civitai.red origin's
-    // storage; fix 2026-08-28, seen live).
+    // stores the built draft keyed by the image URL. Fetch the draft matching
+    // the URL the user pasted (NOT localStorage — that is per-origin and the
+    // app cannot read the civitai.red origin's storage; fix 2026-08-28).
     try {
-        const data = await api("/api/recipes/import-from-url/latest");
+        const data = await api(`/api/recipes/import-from-url/latest?url=${encodeURIComponent(url)}`);
         recipeDraft = data.draft;
         $("recipe-drop").hidden = true;
         $("recipe-preview").hidden = true;

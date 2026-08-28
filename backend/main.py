@@ -89,12 +89,13 @@ app.add_middleware(
 _active_client: ComfyClient | None = None
 _generation_task: asyncio.Task | None = None
 
-# Last recipe draft built from a civitai.red image-page link (TamperMonkey
-# bridge). The bridge POSTs the scraped model metadata here; the dashboard's
-# "Import from link" button then fetches this stored draft. Stored in memory
-# (not localStorage — that is per-origin and the app cannot read the civitai.red
-# origin's storage). Fix 2026-08-28.
-_last_url_import_draft: dict[str, Any] | None = None
+# Recipe drafts built from civitai.red image-page links (TamperMonkey bridge),
+# keyed by the image URL. The bridge POSTs the scraped model metadata here; the
+# dashboard's "Import from link" button then fetches the draft whose URL matches
+# the one the user pasted. Stored in memory (not localStorage — that is
+# per-origin and the app cannot read the civitai.red origin's storage).
+# Fix 2026-08-28.
+_url_import_drafts: dict[str, dict[str, Any]] = {}
 
 # WebSocket broadcast set for live progress events.
 _progress_sockets: set[WebSocket] = set()
@@ -1731,23 +1732,36 @@ async def recipes_import_from_url(req: RecipeImportFromUrlRequest) -> dict[str, 
         },
     }
     logger.info("[Server] Import-from-url built draft: %d model(s), %d problem(s).", len(models_out), len(problems))
-    # Store the draft so the dashboard's "Import from link" button can fetch it
-    # (the bridge posts to the backend; the app UI reads it back here — NOT via
+    # Store the draft keyed by its image URL so the dashboard's "Import from
+    # link" button can fetch the draft matching the URL the user pasted (the
+    # bridge posts to the backend; the app UI reads it back here — NOT via
     # localStorage, which is per-origin and unreadable across origins).
-    global _last_url_import_draft
-    _last_url_import_draft = draft
+    _url_import_drafts[req.image_url] = draft
     return {"ok": True, "draft": draft, "problems": problems, "auto_notes": []}
 
 
 @app.get("/api/recipes/import-from-url/latest")
-async def recipes_import_from_url_latest() -> dict[str, Any]:
-    """Return the most recent recipe draft built from a civitai.red image-page
-    link (posted by the TamperMonkey bridge). The dashboard's "Import from
-    link" button calls this to pull the metadata the bridge already sent.
-    Returns 404 if no draft has been received yet."""
-    if _last_url_import_draft is None:
+async def recipes_import_from_url_latest(url: str = "") -> dict[str, Any]:
+    """Return the recipe draft built from a civitai.red image-page link (posted
+    by the TamperMonkey bridge) that matches the given `url`. The dashboard's
+    "Import from link" button passes the URL the user pasted so the metadata is
+    matched to the right image. Returns 404 if no matching draft exists."""
+    if url:
+        # Normalize: strip trailing slash / query so a pasted URL matches the
+        # one the bridge sent.
+        norm = url.rstrip("/")
+        if norm in _url_import_drafts:
+            return {"ok": True, "draft": _url_import_drafts[norm], "problems": [], "auto_notes": []}
+        # Fall back to a suffix match (e.g. pasted without the full domain).
+        for stored_url, draft in _url_import_drafts.items():
+            if stored_url.rstrip("/").endswith(norm) or norm.endswith(stored_url.rstrip("/")):
+                return {"ok": True, "draft": draft, "problems": [], "auto_notes": []}
+        raise HTTPException(status_code=404, detail="No image-page metadata for that URL. Open the image on civitai.red and click the blue 'Send to Dashboard' button first.")
+    # No URL given — return the most recent draft (backward compatible).
+    if not _url_import_drafts:
         raise HTTPException(status_code=404, detail="No image-page metadata received yet. Open the image on civitai.red and click the blue 'Send to Dashboard' button first.")
-    return {"ok": True, "draft": _last_url_import_draft, "problems": [], "auto_notes": []}
+    latest = list(_url_import_drafts.values())[-1]
+    return {"ok": True, "draft": latest, "problems": [], "auto_notes": []}
 
 
 @app.post("/api/recipes/autocomplete")
