@@ -1210,6 +1210,40 @@ async function importRecipeFile(file) {
 
 /* Import a recipe from base64 content (native dialog returns this directly).
    `file` is optional — when present it is used to show the source image. */
+/* Import a recipe from a civitai.red IMAGE PAGE LINK (user mandate 2026-08-28).
+   The TamperMonkey bridge (frontend/civitai_red_bridge.js) runs in the browser
+   on the image page, extracts the model metadata, and POSTs it to
+   /api/recipes/import-from-url. This button lets the user paste the image URL
+   and pull that metadata into the import window as a FALLBACK — it never
+   replaces the file-import path. */
+async function importRecipeFromUrl() {
+    const input = $("recipe-image-url");
+    const url = (input.value || "").trim();
+    if (!url) {
+        showImportMessage("Paste a civitai.red image link first (e.g. https://civitai.red/images/123456).", "warn");
+        return;
+    }
+    showImportMessage("Pulling model metadata from the image page...", "info");
+    log(`[Dashboard] Importing recipe from image URL: ${url}`);
+    try {
+        const data = await api("/api/recipes/import-from-url", {
+            method: "POST",
+            body: JSON.stringify({ image_url: url, models: [], prompt: "", negative_prompt: "" }),
+        });
+        recipeDraft = data.draft;
+        $("recipe-drop").hidden = true;
+        $("recipe-preview").hidden = true;
+        $("recipe-overlay").hidden = false;
+        renderRecipePreview(data.problems || [], []);
+        showImportMessage("Metadata pulled from the image page. Review the resources below, then run the AI search for any missing links.", "info");
+        log(`[Dashboard] Image-URL import done: ${(data.draft.models || []).length} model(s), ${(data.problems || []).length} problem(s).`);
+    } catch (err) {
+        const msg = err?.message || String(err);
+        showImportMessage(`Import from link failed: ${msg}`, "error");
+        log(`[Dashboard] Image-URL import FAILED: ${msg}`, "err");
+    }
+}
+
 async function importRecipeFromBase64(filename, dataBase64, file) {
     recipeFileKind = recipeKindOf(filename);
     log(`[Dashboard] Importing recipe from ${filename}...`);
@@ -1582,6 +1616,12 @@ function wireRecipeImport() {
     // "Search for Missing Resources with AI" (user mandate 2026-08-28): re-run
     // the AI search for ONLY the resources still missing a download URL.
     $("recipe-search-missing").addEventListener("click", searchMissingResources);
+    // "Import from link" (user mandate 2026-08-28): pull model metadata from a
+    // civitai.red image page via the TamperMonkey bridge.
+    $("recipe-import-url").addEventListener("click", importRecipeFromUrl);
+    $("recipe-image-url").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") importRecipeFromUrl();
+    });
     const drop = $("recipe-drop");
     const fileInput = $("recipe-file");
     // FIRST SCREEN: the drop box. Clicking it opens the file picker in the

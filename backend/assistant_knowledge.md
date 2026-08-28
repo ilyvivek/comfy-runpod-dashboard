@@ -373,6 +373,34 @@ surface (e.g. removed/NSFW models found via the civarchive.com SHA256 page or
 a direct civitai.red link) — the app resolves the link to the exact file even
 when the auto-search cannot find it by name.
 
+**WRONG-VARIANT GUARD (added 2026-08-28, seen live):** the fuzzy Civitai search
+fallback now ONLY accepts a result whose filename is genuinely similar to the
+target (similarity >= 0.6). The old code returned the best result even when its
+similarity was low, so a completely different model was wrongly accepted (e.g.
+`Tee_Watt_Kaa_Star_Wars...` was returned for the `TeeKaysTittyTime_SkiSlope
+Tiddies...` LoRA). Now a low-similarity result is NOT auto-filled — it is left
+for the user to paste the correct link via the Resolve button.
+
+**civitai.red search (verified 2026-08-28):** civitai.red exposes the SAME
+`/api/v1/models` search API as civitai.com and returns the SAME results — it is
+not a separate, less-restrictive index. Models that civitai.com's search does
+not surface (e.g. `SkiSlopeTiddies`, `snofs_krea_v1_nostrip`, `SBBT`) are also
+not surfaced by civitai.red's search. The civitai.red WEBSITE search page AND
+image pages are blocked by Cloudflare (HTTP 403) to automated clients, so the
+app cannot scrape them server-side.
+
+**TamperMonkey bridge (added 2026-08-28):** because civitai.red is
+Cloudflare-blocked to the app's server, a TamperMonkey userscript
+(`scripts/civitai_red_bridge.user.js`) runs in the user's BROWSER on the
+civitai.red image page (the browser passes Cloudflare). It `@require`s
+`frontend/civitai_red_bridge.js` (served at `/static/civitai_red_bridge.js`),
+extracts the model IDs/names from the image page, and POSTs them to
+`POST /api/recipes/import-from-url`. The backend resolves each model ID to a
+real download URL via the Civitai API (direct ID resolution works even when the
+search API does not surface the model). The import window has an "Import from
+link" field to paste the image URL. This is a FALLBACK — it never replaces the
+file-import path. CORS is enabled for the civitai.red/civitai.com origins.
+
 ### Civitai tools (added 2026-08-25 — used ONLY for link resolution, NOT model selection)
 
 NOTE (user mandate 2026-08-26): Civitai/HuggingFace are used ONLY to resolve a

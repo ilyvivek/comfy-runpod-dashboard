@@ -268,6 +268,17 @@
                     <p>Drop a civitai-red <strong>PNG image</strong> or <strong>MP4 video</strong> here,<br>or click to choose a file.</p>
                     <p class="hint">The generation recipe is embedded inside the file — nothing is uploaded anywhere.</p>
                 </div>
+                <!-- Image-URL fallback (user mandate 2026-08-28): paste the
+                     civitai.red image page link to pull the model metadata via
+                     the TamperMonkey bridge (which passes Cloudflare). This is
+                     a FALLBACK — it never replaces the file-import path. -->
+                <div class="recipe-url-fallback">
+                    <div class="field-label">…or paste a civitai.red image link <span class="hint-inline">(needs the TamperMonkey bridge)</span></div>
+                    <div class="recipe-url-row">
+                        <input id="recipe-image-url" class="input" placeholder="https://civitai.red/images/123456">
+                        <button class="btn btn-ghost btn-small" id="recipe-import-url" title="Pull the model metadata from this image page">Import from link</button>
+                    </div>
+                </div>
                 <!-- The fallback file input lives OUTSIDE the drop box so its
                      programmatic click() does NOT bubble up to the drop box's
                      click handler (which would reopen the file dialog in a

@@ -900,6 +900,12 @@ body.resizing .topbar { transition: none; }
 .recipe-section { margin-top: 16px; }
 .recipe-section .field-label { margin-top: 10px; }
 .hint-inline { font-weight: 400; color: var(--text-2); font-size: 11px; letter-spacing: 0; }
+/* Image-URL fallback row (user mandate 2026-08-28): paste a civitai.red image
+   link to pull the model metadata via the TamperMonkey bridge. */
+.recipe-url-fallback { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.recipe-url-row { display: flex; gap: 8px; margin-top: 6px; }
+.recipe-url-row .input { flex: 1; }
+.recipe-url-row .btn { white-space: nowrap; }
 /* Resources header: label on the left, "Search for Missing Resources with AI"
    button on the right (user mandate 2026-08-28). */
 .recipe-resources-header {

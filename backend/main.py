@@ -64,6 +64,27 @@ FRONTEND_DIR = resource_dir("frontend")
 
 app = FastAPI(title="Comfy RunPod Dashboard")
 
+# CORS: allow the civitai.red / civitai.com browser pages (where the
+# TamperMonkey bridge runs) to POST extracted image metadata to this app.
+# The bridge runs in the user's browser (which passes Cloudflare) and sends the
+# model IDs it scrapes from the image page to the local backend. Only these
+# origins are allowed; the local dashboard origin is always allowed.
+from fastapi.middleware.cors import CORSMiddleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://127.0.0.1:8777",
+        "http://localhost:8777",
+        "https://civitai.red",
+        "https://www.civitai.red",
+        "https://civitai.com",
+        "https://www.civitai.com",
+    ],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 # Active generation session (one at a time — the pod is a single session).
 _active_client: ComfyClient | None = None
 _generation_task: asyncio.Task | None = None
@@ -1520,6 +1541,20 @@ class RecipeImportRequest(BaseModel):
     data_base64: str = Field(description="The PNG file's bytes, base64-encoded")
 
 
+class RecipeImportFromUrlRequest(BaseModel):
+    """Model metadata scraped from a civitai.red image page by the TamperMonkey
+    bridge (which runs in the browser and passes Cloudflare). The bridge sends
+    the model IDs/names it found; the backend resolves each to a real download
+    URL via the Civitai API."""
+    image_url: str = Field(description="The civitai.red image page URL")
+    models: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="List of {model_id or version_id, name, filename} scraped from the page",
+    )
+    prompt: str = Field(default="", description="The image's prompt, if scraped")
+    negative_prompt: str = Field(default="", description="The image's negative prompt, if scraped")
+
+
 class RecipeConfirmRequest(BaseModel):
     """A user-confirmed import draft (the draft returned by /api/recipes/import, with links filled in)."""
     draft: dict[str, Any] = Field(description="The draft returned by /api/recipes/import, with links filled in")
@@ -1614,6 +1649,82 @@ async def recipes_import(req: RecipeImportRequest) -> dict[str, Any]:
     logger.info("[Server] Recipe import parsed %s: %d resource(s), %d item(s) still need the user's input.",
                 req.filename, len(result["draft"].get("models", [])), len(problems))
     return {"ok": True, "draft": result["draft"], "problems": problems, "auto_notes": []}
+
+
+@app.post("/api/recipes/import-from-url")
+async def recipes_import_from_url(req: RecipeImportFromUrlRequest) -> dict[str, Any]:
+    """Build an UNSAVED recipe draft from model metadata scraped off a
+    civitai.red image page by the TamperMonkey bridge (user mandate 2026-08-28).
+
+    The bridge runs in the user's browser (which passes Cloudflare) and sends
+    the model IDs/names it found on the image page. The backend resolves each
+    model to a real download URL via the Civitai API (direct ID resolution
+    works even when the search API does not surface the model). This is a
+    FALLBACK — it never replaces the file-import path; it only fills in what
+    the file's own metadata could not provide.
+    """
+    from backend.civitai import resolve_url
+
+    logger.info("[Server] Recipe import-from-url requested: %s (%d model(s) scraped).",
+                req.image_url, len(req.models or []))
+
+    models_out: list[dict[str, Any]] = []
+    problems: list[str] = []
+    for m in req.models or []:
+        if not isinstance(m, dict):
+            continue
+        name = str(m.get("name") or "").strip()
+        filename = str(m.get("filename") or "").strip()
+        model_id = str(m.get("model_id") or "").strip()
+        version_id = str(m.get("version_id") or "").strip()
+        # Resolve by version id first (most precise), then model id.
+        resolved = None
+        if version_id:
+            try:
+                resolved = await resolve_url(f"https://civitai.com/models/{model_id}?modelVersionId={version_id}" if model_id else f"https://civitai.com/api/download/models/{version_id}")
+            except Exception as exc:
+                logger.warning("[Server] Import-from-url resolve version %s failed: %s", version_id, exc)
+        if not resolved and model_id:
+            try:
+                resolved = await resolve_url(f"https://civitai.com/models/{model_id}")
+            except Exception as exc:
+                logger.warning("[Server] Import-from-url resolve model %s failed: %s", model_id, exc)
+        if resolved and resolved.get("ok") and resolved.get("download_url"):
+            models_out.append({
+                "filename": resolved.get("filename") or filename or name,
+                "type": resolved.get("comfy_folder") or "models",
+                "url": resolved["download_url"],
+                "url_status": "ai_resolved",
+                "strength": None,
+            })
+            logger.info("[Server] Import-from-url resolved '%s' -> %s", name, resolved["download_url"])
+        else:
+            problems.append(f"'{name or filename}': could not resolve a download link from the image page — paste it manually.")
+            models_out.append({
+                "filename": filename or name,
+                "type": "models",
+                "url": "",
+                "url_status": "missing",
+                "strength": None,
+            })
+
+    if not models_out:
+        raise HTTPException(status_code=422, detail="The image page did not expose any model resources — try importing the file directly instead.")
+
+    draft = {
+        "content_hash": f"url_{abs(hash(req.image_url)) % 10**16:016x}",
+        "source_png": req.image_url,
+        "name": f"civitai-red image {req.image_url.rstrip('/').split('/')[-1]}",
+        "workflow": {},
+        "custom_nodes": [],
+        "models": models_out,
+        "settings": {
+            "prompt": req.prompt or "",
+            "negative_prompt": req.negative_prompt or "",
+        },
+    }
+    logger.info("[Server] Import-from-url built draft: %d model(s), %d problem(s).", len(models_out), len(problems))
+    return {"ok": True, "draft": draft, "problems": problems, "auto_notes": []}
 
 
 @app.post("/api/recipes/autocomplete")

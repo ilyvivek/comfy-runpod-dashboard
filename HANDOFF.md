@@ -21,10 +21,49 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-08-28 TAMPERMONKEY BRIDGE + WRONG-LINK FIX (this session, exe REBUILT,
+  pending user verification).** Two additions:
+  - **WRONG-LINK FIX:** the resolver gave a WRONG link for the
+    `TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2` LoRA
+    (`2100448` = "Tee Watt Kaa Star Wars" instead of the correct `3112303`).
+    Root cause: the fuzzy Civitai search fallback returned the best result even
+    when its similarity was LOW. FIXED: the fuzzy fallback now ONLY accepts a
+    result with similarity >= 0.6 (wrong-variant guard); otherwise it returns
+    None. VERIFIED: the resolver now returns None (not the wrong link) for the
+    SkiSlopeTiddies model.
+  - **TAMPERMONKEY BRIDGE (user mandate 2026-08-28):** civitai.red is
+    Cloudflare-blocked to the app's server (search + image pages return 403),
+    and its `/api/v1` search returns the SAME results as civitai.com (not a
+    separate index). To give the app access to civitai.red image-page metadata,
+    a TamperMonkey userscript (`scripts/civitai_red_bridge.user.js`) runs in
+    the user's BROWSER (which passes Cloudflare), `@require`s
+    `frontend/civitai_red_bridge.js` (served at `/static/civitai_red_bridge.js`),
+    extracts the model IDs/names from the image page, and POSTs them to
+    `POST /api/recipes/import-from-url`. The backend resolves each model ID via
+    the Civitai API (direct ID resolution works even when search does not
+    surface the model). The import window has an "Import from link" field to
+    paste the image URL. CORS added for civitai.red/civitai.com origins.
+    Backend imports clean; `node --check` passes. Exe REBUILT.
+    `assistant_knowledge.md` updated.
+- **2026-08-28 WRONG-LINK FIX + CIVITAI.RED PROBE (this session, exe REBUILT,
+  pending user verification).** The user reported the resolver gave a WRONG
+  link for the `TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2`
+  LoRA (`https://civitai.com/api/download/models/2100448` = "Tee Watt Kaa Star
+  Wars" instead of the correct `3112303`). Root cause: the fuzzy Civitai search
+  fallback returned the best result even when its similarity was LOW, so a
+  completely different model was wrongly accepted. FIXED: the fuzzy fallback now
+  ONLY accepts a result with similarity >= 0.6 (wrong-variant guard); otherwise
+  it returns None and leaves the model for the user to paste the correct link
+  via the Resolve button. VERIFIED: the resolver now returns None (not the wrong
+  link) for the SkiSlopeTiddies model. Also probed whether civitai.red has a
+  less-restrictive search: it exposes the SAME `/api/v1/models` API and returns
+  the SAME results as civitai.com — not a separate index, so no benefit. Models
+  civitai.com's search misses are also missed by civitai.red's search; the
+  reliable path is the per-row Resolve button with a direct link.
 - **2026-08-28 "SEARCH FOR MISSING RESOURCES WITH AI" BUTTON + PER-ROW RESOLVE
   (this session, exe REBUILT, pending user verification).** The user reported
   that after the improved resolver, some URLs were still not found (there were
-  many to search for), and that some models (e.g. `SBBT_B_e46`, `snofs_krea_v1_
+  many to search for), and that some models (e.g. `SBBT_X_e46`, `snofs_krea_v1_
   nostrip`) are NOT surfaced by Civitai's search at all — the user found them by
   browsing civitai.red / the civarchive.com SHA256 page. Two additions:
   - **"🔍 Search for Missing Resources with AI"** button next to the Resources

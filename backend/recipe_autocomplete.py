@@ -177,6 +177,13 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
             return {"url": exact["download_url"], "filename": exact.get("filename") or filename}
 
     # 5. Fall back to a fuzzy similarity search (word-split query forms).
+    # WRONG-VARIANT GUARD (seen live 2026-08-28): the fuzzy search must ONLY
+    # accept a result whose filename is CLOSE to the target. The old code
+    # returned the best result even when its similarity was low, so a completely
+    # different model (e.g. "Tee_Watt_Kaa_Star_Wars..." for the SkiSlopeTiddies
+    # LoRA) was wrongly accepted. We now require a HIGH similarity (>= 0.6)
+    # before accepting; otherwise we return None and leave it for the user / AI
+    # web-search.
     best: dict[str, Any] | None = None
     best_score = -1
     for q in queries:
@@ -197,7 +204,9 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
         # searching looser forms that could return a different model).
         if best_score >= 0.6:
             break
-    if best:
+    # Only accept a fuzzy result if it is genuinely similar to the target —
+    # never a different model (wrong-variant guard, seen live 2026-08-28).
+    if best and best_score >= 0.6:
         return {"url": best["download_url"], "filename": best.get("filename") or filename}
 
     return None
