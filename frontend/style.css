@@ -721,7 +721,10 @@ body.resizing .topbar { transition: none; }
     display: flex;
     align-items: center;
     justify-content: center;
-    z-index: 200;
+    /* Very high so the modal ALWAYS renders on top of every panel (assistant
+       panel is z-index 100, sidebar 70/65). Fix 2026-08-28: the edit-recipe
+       modal was not visibly on top. */
+    z-index: 1000;
     padding: 24px;
 }
 /* The `hidden` attribute MUST win over `display: flex` above — otherwise the
