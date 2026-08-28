@@ -646,14 +646,52 @@ def confirm_import(draft: dict[str, Any]) -> dict[str, Any]:
 
 
 def delete_recipe(recipe_id: str) -> dict[str, Any]:
-    """Remove one recipe. Models/workflows stay (other recipes may use them)."""
+    """Remove one recipe, then prune any models/workflows it no longer uses.
+
+    USER MANDATE (2026-08-28): the storage must ALWAYS reflect the recipes shown
+    in the app panel. When a recipe is deleted, its models and workflow are
+    removed UNLESS another recipe still uses them. NEVER delete a model or
+    workflow that is used by another recipe. This keeps the database free of
+    orphaned data (models/workflows with no recipe card).
+    """
     data = load_library()
     removed = data["recipes"].pop(recipe_id, None)
     if not removed:
         return {"ok": False, "error": f"Recipe '{recipe_id}' not found."}
+
+    # Collect every model filename and workflow id still used by REMAINING recipes.
+    used_models: set[str] = set()
+    used_workflows: set[str] = set()
+    for r in data["recipes"].values():
+        if not isinstance(r, dict):
+            continue
+        for m in r.get("models") or []:
+            if isinstance(m, dict) and m.get("filename"):
+                used_models.add(str(m["filename"]))
+        if r.get("workflow_id"):
+            used_workflows.add(str(r["workflow_id"]))
+
+    # Remove models no longer used by any recipe.
+    removed_models = []
+    for fname in list(data["models"].keys()):
+        if fname not in used_models:
+            removed_models.append(fname)
+            del data["models"][fname]
+
+    # Remove workflows no longer used by any recipe.
+    removed_workflows = []
+    for wid in list(data["workflows"].keys()):
+        if wid not in used_workflows:
+            removed_workflows.append(wid)
+            del data["workflows"][wid]
+
     save_library(data)
-    logger.info("[RecipeLib] Deleted recipe %s '%s'.", recipe_id, removed.get("name"))
-    return {"ok": True}
+    logger.info(
+        "[RecipeLib] Deleted recipe %s '%s'; removed %d orphaned model(s) and %d orphaned workflow(s) (kept %d model(s), %d workflow(s) still in use).",
+        recipe_id, removed.get("name"), len(removed_models), len(removed_workflows),
+        len(used_models), len(used_workflows),
+    )
+    return {"ok": True, "removed_models": removed_models, "removed_workflows": removed_workflows}
 
 
 # ------------------------------------------------------- library-sourced combos
