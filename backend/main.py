@@ -1630,12 +1630,16 @@ async def recipes_autocomplete(req: RecipeAutocompleteRequest) -> dict[str, Any]
     user's own library) — it NEVER searches for new models. Read-only — nothing
     is saved and no money is spent.
     """
-    from backend.recipe_autocomplete import autocomplete_draft
+    # USER MANDATE (2026-08-28): the AI search must go through the OpenRouter AI
+    # (the app's default AI model), which uses its web-search tool to find the
+    # missing download URLs. The AI only resolves the SPECIFIC models already in
+    # the recipe — never new ones.
+    from backend.assistant import autocomplete_recipe
 
     logger.info("[Server] Recipe AI auto-completion requested for %d model(s).",
                 len((req.draft or {}).get("models", [])))
     try:
-        auto = await autocomplete_draft(req.draft or {})
+        auto = await autocomplete_recipe(req.draft or {})
     except Exception as exc:
         logger.warning("[Server] Recipe auto-completion FAILED (returning the raw draft): %s", exc)
         return {"ok": True, "draft": req.draft or {}, "auto_notes": [], "error": str(exc)}

@@ -1304,6 +1304,118 @@ async def _run_web_tools(tools: list[dict[str, Any]]) -> str:
     return "\n\n".join(parts)
 
 
+async def autocomplete_recipe(draft: dict[str, Any]) -> dict[str, Any]:
+    """Use the OpenRouter AI to find missing download URLs for an import draft.
+
+    USER MANDATE (2026-08-28): when an image is imported and its data extracted,
+    the AI must AUTOMATICALLY search the web (via its web-tool) to find the
+    missing download URLs for the models already in the recipe. The AI only
+    resolves the SPECIFIC models already in the recipe — it never picks new
+    models (the recipe database is the only source of models/settings).
+
+    Returns {"draft": <filled-in draft>, "notes": [human-readable notes]}.
+    Never raises — on any failure it returns the draft unchanged with a note.
+    """
+    if not OPENROUTER_API_KEY:
+        logger.warning("[Assistant] Recipe autocomplete requested but OPENROUTER_API_KEY is not set.")
+        return {"draft": draft, "notes": [{"note": "AI autocomplete skipped — OPENROUTER_API_KEY is not set."}]}
+
+    # Collect the models that are MISSING a download URL.
+    missing = []
+    for m in (draft.get("models") or []):
+        if not isinstance(m, dict):
+            continue
+        if not str(m.get("url") or "").strip():
+            missing.append({
+                "filename": m.get("filename"),
+                "type": m.get("type"),
+            })
+    if not missing:
+        return {"draft": draft, "notes": []}
+
+    prompt = (
+        "You are completing an imported image recipe. The following models are in the recipe "
+        "but have NO download URL. For EACH one, use your web-tool to search the web (Civitai "
+        "is the best source) and find the REAL download URL for that EXACT model (match by "
+        "filename). Do NOT pick a different model — only resolve the ones listed. "
+        "Return ONLY a JSON object like:\n"
+        '{"resolved": [{"filename": "...", "url": "https://...", "note": "short note"}]}\n'
+        "Models to resolve:\n" + json.dumps(missing, ensure_ascii=False)
+    )
+
+    messages = [
+        {"role": "system", "content": "You resolve missing model download URLs for imported image recipes. You use web-tool blocks to search the web. You only resolve the exact models given — never pick different ones. Return ONLY valid JSON."},
+        {"role": "user", "content": prompt},
+    ]
+    payload = {"model": _active_model, "messages": messages}
+    notes: list[dict[str, Any]] = []
+    try:
+        async with httpx.AsyncClient(timeout=90.0) as client:
+            for _attempt in range(3):
+                resp = await client.post(
+                    OPENROUTER_URL,
+                    json=payload,
+                    headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
+                )
+                if resp.status_code != 200:
+                    notes.append({"note": f"AI autocomplete returned HTTP {resp.status_code}."})
+                    break
+                data = resp.json()
+                if "error" in data:
+                    notes.append({"note": f"AI autocomplete error: {data.get('error')}"})
+                    break
+                try:
+                    reply = data["choices"][0]["message"].get("content") or ""
+                except (KeyError, IndexError):
+                    notes.append({"note": "AI autocomplete returned an unexpected response."})
+                    break
+                # Execute any web-tool blocks the AI emitted (read-only).
+                _clean, tools = _extract_web_tools(reply)
+                if tools:
+                    results = await _run_web_tools(tools)
+                    messages.append({"role": "assistant", "content": reply})
+                    messages.append({"role": "user", "content": (
+                        "Web tool results (read-only, already executed):\n\n" + (results or "(no results)") +
+                        "\n\nUse these to find the download URLs and return the JSON."
+                    )})
+                    continue
+                # No web-tool — the AI gave its final answer. Parse the JSON.
+                parsed = _repair_actions_json(_clean or reply)
+                if isinstance(parsed, dict) and isinstance(parsed.get("resolved"), list):
+                    for item in parsed["resolved"]:
+                        if not isinstance(item, dict):
+                            continue
+                        fname = str(item.get("filename") or "").strip()
+                        url = str(item.get("url") or "").strip()
+                        if fname and url.startswith("http"):
+                            for m in (draft.get("models") or []):
+                                if isinstance(m, dict) and str(m.get("filename") or "").strip() == fname:
+                                    m["url"] = url
+                                    m["url_status"] = "ai_resolved"
+                                    notes.append({"model": fname, "note": f"AI found the download URL for '{fname}'."})
+                                    break
+                break
+    except Exception as exc:
+        logger.warning("[Assistant] Recipe autocomplete failed: %s", exc)
+        notes.append({"note": f"AI autocomplete failed: {exc}"})
+    return {"draft": draft, "notes": notes}
+
+
+def _parse_actions_json(raw: str) -> Any:
+    """Best-effort parse of a JSON object from the AI's reply."""
+    s = (raw or "").strip()
+    s = re.sub(r"^`{3,}(?:json)?\s*", "", s)
+    s = re.sub(r"`{3,}\s*$", "", s)
+    try:
+        return json.loads(s)
+    except (json.JSONDecodeError, ValueError):
+        try:
+            obj, _ = json.JSONDecoder().raw_decode(s)
+            return obj
+        except (json.JSONDecodeError, ValueError):
+            return None
+
+
 async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
     """Send one assistant turn to OpenRouter. Returns {reply, actions}."""
     if not OPENROUTER_API_KEY:
