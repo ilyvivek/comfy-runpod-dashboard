@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -458,14 +459,23 @@ def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
     terminal after "Building the ComfyUI-only base image" — it looked stuck
     (user report 2026-08-27). Now each line is printed live as it arrives
     (redacted) while still being captured for the return value / error tail.
+
+    BUILDKIT_PROGRESS=plain (2026-08-27): Docker's BuildKit suppresses its
+    progress output when stdout is NOT a terminal (which is the case when
+    Python captures it via PIPE). The user still saw silence after the
+    "Building..." line even with streaming. Forcing `plain` makes BuildKit
+    print ordinary text lines that stream correctly through the pipe.
     """
     logger.info("[ImageBuilder] Running: %s", " ".join(_redact_cmd(cmd)))
+    env = dict(os.environ)
+    env["BUILDKIT_PROGRESS"] = "plain"
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         bufsize=1,
+        env=env,
     )
     out_lines: list[str] = []
     assert proc.stdout is not None
