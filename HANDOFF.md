@@ -3,10 +3,11 @@
 Written 2026-08-29 (forty-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-29, session 44 — AGENT APPROVAL + PANEL + GPU FIXES, exe REBUILT,
-pending user verification):** the user reported two problems from the agent runs:
-(1) the agent asked for approval for EACH model, and (2) the models never appeared
-in the Pod Control panel and the agent auto-picked a 6 GB GPU. FIXED:
+**NEW (2026-08-29, session 44 — AGENT APPROVAL + PANEL + GPU FIXES + STUCK-FLAG
+FIX, exe REBUILT, pending user verification):** the user reported two problems
+from the agent runs: (1) the agent asked for approval for EACH model, and (2) the
+models never appeared in the Pod Control panel and the agent auto-picked a 6 GB
+GPU. FIXED:
 - **No more per-model approval.** `add_model` and `use_recipe` were removed from
   `GUARDED_ACTIONS` (`backend/assistant.py`) — they only QUEUE models (no money),
   so they now run automatically with NO approval card. The billing steps
@@ -178,6 +179,16 @@ do not duplicate them here.
     manual ladder (`_min_vram_for_models`) and picks the CHEAPEST GPU that can
     run the queued models. Verified: Krea-2 set → 20.1 GB floor (picks 16 GB+),
     SD1.5 → 4 GB, size-less AI payloads → 15 GB conservative.
+  - **STUCK `_creating` FLAG FIX (from the user's next test run ag_e94270b612a1,
+    seen live):** the agent's launch_pod hung at template creation and then
+    EVERY manual pod start was refused with "Refusing to create pod: ...
+    creating=True". Root cause: `_create_ephemeral_template` in
+    `backend/runpod_manager.py` was OUTSIDE the try/except that resets
+    `_creating`. When the RunPod template API failed/timed out, the exception
+    propagated WITHOUT resetting `_creating`, so the flag stayed True forever
+    and blocked all future pod starts. FIXED: wrapped the template creation in
+    its own try/except that resets `_creating` + sets status=error on any
+    failure. All `_creating = True` paths now have a matching reset.
   - Verified: backend imports clean, `node --check` passes, fix smoke tests
     pass, exe REBUILT. User must re-verify per Section 3D.
 - **2026-08-29 TRUE AUTONOMOUS AGENT — SERVER-SIDE AGENT LOOP (this session,

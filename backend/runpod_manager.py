@@ -792,7 +792,18 @@ class RunPodManager:
             self._creating = False
             self.state.status = "error"
             raise
-        template_id = await self._create_ephemeral_template(bootstrap, container_disk_gb, image_name=baked_image)
+        # CRITICAL (fix 2026-08-29, seen live): _create_ephemeral_template was
+        # OUTSIDE the try/except that resets _creating. When the RunPod template
+        # API failed or timed out, the exception propagated WITHOUT resetting
+        # _creating, so every later pod start was refused with "creating=True"
+        # (the run ag_e94270b612a1 hung at template creation, then the user's
+        # manual starts were blocked). Wrap it so ANY failure resets the flag.
+        try:
+            template_id = await self._create_ephemeral_template(bootstrap, container_disk_gb, image_name=baked_image)
+        except Exception:
+            self._creating = False
+            self.state.status = "error"
+            raise
 
         # Boot stage 1 of 4: the launch template now exists.
         if on_boot:
