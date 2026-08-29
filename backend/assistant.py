@@ -1238,15 +1238,37 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
     plan: list[dict[str, Any]] = []
     if plan_match:
         raw_plan = plan_match.group(1)
+        error_text = ""
+        parsed_plan: Any = None
         try:
             parsed_plan = json.loads(raw_plan)
-            if isinstance(parsed_plan, dict) and isinstance(parsed_plan.get("plan", []), list):
-                plan = parsed_plan.get("plan", [])
-                logger.info("[Assistant] Reply proposes an agent PLAN with %d step(s).", len(plan))
         except (json.JSONDecodeError, ValueError) as exc:
-            logger.warning("[Assistant] Plan block was invalid JSON (%s) — ignoring it.", exc)
+            error_text = str(exc)
+            # Same best-effort repair the actions path uses (fix 2026-08-29,
+            # seen live): the model emitted a plan block with trailing content
+            # after the closing brace ("Extra data: line 15 column 1"), which
+            # json.loads rejects. Repair it so the plan is NOT silently dropped
+            # (a dropped plan = no approval card = the user can't approve).
+            repaired = _repair_actions_json(raw_plan)
+            if isinstance(repaired, dict):
+                parsed_plan = repaired
+                logger.info("[Assistant] Plan JSON REPAIRED (original parser error: %s).", error_text)
+                error_text = ""
+        invalid_plan = False
+        if isinstance(parsed_plan, dict) and isinstance(parsed_plan.get("plan", []), list):
+            plan = parsed_plan.get("plan", [])
+            logger.info("[Assistant] Reply proposes an agent PLAN with %d step(s).", len(plan))
+        else:
+            # A plan block was present but unusable — flag it so the caller can
+            # ask the model to resend (a silently-dropped plan means the user
+            # never sees an approval card, seen live 2026-08-29).
+            invalid_plan = True
+            logger.warning(
+                "[Assistant] Plan block was invalid JSON (%s) — flagging for a retry. Raw: %.300s",
+                error_text or "not a JSON object with a plan list", raw_plan,
+            )
         cleaned = _PLAN_RE.sub("", reply).strip()
-        return cleaned, [], False, "", plan
+        return cleaned, [], invalid_plan, error_text, plan
 
     match = _ACTIONS_RE.search(reply)
     if not match:
@@ -1727,18 +1749,19 @@ async def chat_stream(
                             continue
                     if invalid_block and not retried_invalid_json:
                         retried_invalid_json = True
-                        logger.warning("[Assistant] Asking the model to resend its actions block (previous one was invalid JSON: %s).", json_error)
+                        logger.warning("[Assistant] Asking the model to resend its actions/plan block (previous one was invalid JSON: %s).", json_error)
                         messages.append({"role": "assistant", "content": reply})
                         messages.append({"role": "user", "content": (
-                            "Your previous reply ended with an app-actions block that was NOT valid "
-                            f"JSON (the parser said: {json_error}), so it was dropped. Send your reply again: "
-                            "keep the same explanation and the same proposals, and make sure the "
-                            "app-actions fenced block contains exactly ONE complete JSON object like "
-                            '{"actions": [ ... ]} with no text and no extra braces after the final closing brace.'
+                            "Your previous reply ended with an app-actions or app-plan block that was NOT "
+                            f"valid JSON (the parser said: {json_error}), so it was dropped. Send your reply "
+                            "again: keep the same explanation and the same proposals, and make sure the "
+                            "fenced block contains exactly ONE complete JSON object like "
+                            '{"actions": [ ... ]} or {"plan": [ ... ]} with no text and no extra braces '
+                            "after the final closing brace."
                         )})
                         continue
                     if invalid_block:
-                        logger.error("[Assistant] Actions block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
+                        logger.error("[Assistant] Actions/plan block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
                     # EMPTY-REPLY GUARD (seen live 2026-08-25): reasoning-only,
                     # zero-content replies get ONE polite retry.
                     if not clean_reply.strip() and not actions and not plan and not retried_empty:

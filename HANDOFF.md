@@ -4,10 +4,10 @@ Written 2026-08-29 (forty-fourth handoff). Next chat: read `AGENTS.md` (auto-loa
 now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
 **NEW (2026-08-29, session 44 — AGENT APPROVAL + PANEL + GPU FIXES + STUCK-FLAG
-FIX, exe REBUILT, pending user verification):** the user reported two problems
-from the agent runs: (1) the agent asked for approval for EACH model, and (2) the
-models never appeared in the Pod Control panel and the agent auto-picked a 6 GB
-GPU. FIXED:
+FIX + PLAN-PARSE FIX, exe REBUILT, pending user verification):** the user
+reported two problems from the agent runs: (1) the agent asked for approval for
+EACH model, and (2) the models never appeared in the Pod Control panel and the
+agent auto-picked a 6 GB GPU. FIXED:
 - **No more per-model approval.** `add_model` and `use_recipe` were removed from
   `GUARDED_ACTIONS` (`backend/assistant.py`) — they only QUEUE models (no money),
   so they now run automatically with NO approval card. The billing steps
@@ -189,6 +189,20 @@ do not duplicate them here.
     and blocked all future pod starts. FIXED: wrapped the template creation in
     its own try/except that resets `_creating` + sets status=error on any
     failure. All `_creating = True` paths now have a matching reset.
+  - **PLAN-PARSE FIX (from the user's next test run, seen live):** the plan
+    approval card did NOT appear. Root cause: the AI emitted an `app-plan`
+    block that was malformed JSON (`Extra data: line 15 column 1 (char 3001)` —
+    trailing content after the closing brace), and the plan path in
+    `_extract_actions` (`backend/assistant.py`) did NOT use the
+    `_repair_actions_json` fallback that the actions path uses, and did NOT set
+    `invalid_block` — so the malformed plan was SILENTLY DROPPED (no plan, no
+    approval card, no retry). On the retry the AI produced only prose (0 plan
+    steps), so still no card. FIXED: the plan path now uses
+    `_repair_actions_json` (repairs trailing-junk / extra-brace plans) and sets
+    `invalid_block` when the plan is genuinely unusable, so the model is asked
+    to resend instead of the plan being dropped. Verified with smoke tests:
+    trailing-junk plan → repaired (2 steps), extra-brace plan → repaired (1
+    step), truly-invalid plan → flagged for retry, no-plan reply → clean.
   - Verified: backend imports clean, `node --check` passes, fix smoke tests
     pass, exe REBUILT. User must re-verify per Section 3D.
 - **2026-08-29 TRUE AUTONOMOUS AGENT — SERVER-SIDE AGENT LOOP (this session,
