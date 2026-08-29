@@ -702,10 +702,25 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     wanted, available, available[0],
                 )
         else:
-            logger.error(
-                "[Server] Pod lists 0 checkpoints (expected >= 1) and none were queued — the queued model download likely FAILED. "
-                "Generation will probably be rejected by ComfyUI."
+            # EXPECTED for UNETLoader graphs (fix 2026-08-29, seen live: the
+            # Krea-2 recipes queue NO checkpoints-type model — the graph loads
+            # its diffusion model via UNETLoader from models/diffusion_models/
+            # — so "0 checkpoints" is normal, not a failed download. Only warn
+            # when the graph actually has a CheckpointLoaderSimple.)
+            graph_uses_ckpt_loader = any(
+                "ckpt_name" in (n.get("inputs", {}) or {})
+                for n in workflow.values()
+                if isinstance(n, dict)
             )
+            if graph_uses_ckpt_loader:
+                logger.error(
+                    "[Server] Pod lists 0 checkpoints (expected >= 1) and none were queued — the queued model download likely FAILED. "
+                    "Generation will probably be rejected by ComfyUI."
+                )
+            else:
+                logger.info(
+                    "[Server] Pod lists 0 checkpoints — EXPECTED: this graph loads its diffusion model via UNETLoader (models/diffusion_models/), no checkpoint is needed."
+                )
 
     # QUEUED DIFFUSION MODEL (fix 2026-08-29, seen live): a UNETLoader graph
     # (Krea-2 style) reads models/diffusion_models/, NOT models/checkpoints/.

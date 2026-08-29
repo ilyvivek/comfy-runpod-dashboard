@@ -847,6 +847,36 @@ nested LoRA names stripped; strengths/links/header untouched; temp file
 deleted). Seed handling intentionally left as-is (user decision 2026-08-29).
 NOTE: the first pod start of the 19:25 run was an INTENTIONAL user stop (they
 did not want the baked image) — not an inefficiency.
+**THIRD ROUND OF FIXES (2026-08-29, from the 20:18 + 20:26 runs, exe REBUILT,
+pending user verification):** Run 1 (recipe tmpl9evj_kd) SUCCEEDED and the deep
+normalization worked (log: "Normalized 7 model-name input(s) ... including
+nested widget values") — image much closer to the import BUT grainy. Run 2
+(recipe tmpqc6s117l) first attempt failed 400 (clip_name Huihui-... not on pod
+— that recipe's library filename differs from the URL basename the graph
+expects); the AI auto-fixed it in real time (edit_workflow clip_name ->
+qwen3vl_4b_fp8_scaled.safetensors) and the retry SUCCEEDED
+(203406_Krea2_turbo_00001_.png). Diagnosed + fixed:
+(1) SIMPLE-PARAM INJECTION now targets ONLY the PRIMARY (first) KSampler in
+[`backend/comfy_client.py`](backend/comfy_client.py) — the old all-nodes
+injection overwrote the refine sampler (4 steps, denoise 0.5, er_sde, own
+seed) to 12 steps + seed 0 — the "12 steps twice" the user saw and the likely
+grain source (verified with a temp test; deleted).
+(2) "Use" now CLEARS the model rows first (`queueGraphModels` in
+[`frontend/app.js`](frontend/app.js)) — switching recipes used to ACCUMULATE
+the previous recipe's models (run 2 queued 12 models / 31 GB including a
+12.8 GB diffusion model its graph never loads).
+(3) "Pod lists 0 checkpoints" is now INFO (not an error) when the graph uses
+UNETLoader and no checkpoints-type model is queued ([`backend/main.py`]
+(backend/main.py)) — normal for Krea-2 recipes.
+KNOWN REMAINING ISSUES: (a) recipe tmpqc6s117l's abliterated text encoder has
+a library filename (qwen3-vl-4b-instruct-abliterated-fp8) that differs from
+the URL basename (Huihui-Qwen3-VL-4B-Instruct-abliterated-fp8_scaled) the
+graph references — the AI worked around it by pointing the graph at the
+standard encoder, which CHANGES output character (the abliterated encoder is
+what made the original NSFW prompt adhere). Proper fix: align the library
+filename with the URL basename (or download under the graph's name).
+(b) that recipe's graph applies RealisticSnapshotKrea2 TWICE (nodes 4 and 5,
+both strength 1) — an import artifact that distorts output.
 
 ### 3A. REBUILD THE EXE + USER-VERIFY THE IMPORT RECIPE FIXES (2026-08-28)
 

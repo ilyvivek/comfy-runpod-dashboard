@@ -1179,6 +1179,11 @@ async function refreshRecipes() {
 // Falls back to the full list when the backend didn't send
 // graph_model_filenames (older exe / version skew).
 function queueGraphModels(recipe) {
+    // CLEAR previous rows first (fix 2026-08-29, seen live: switching recipes
+    // ACCUMULATED the previous recipe's models — the second test run queued 12
+    // models / 31 GB including a 12.8 GB diffusion model the active graph
+    // never loads, because rows from the first recipe were still in the box).
+    $("model-rows").replaceChildren();
     const models = (state.recipeLibrary?.models || {});
     const graphFiles = Array.isArray(recipe.graph_model_filenames) ? recipe.graph_model_filenames : null;
     const wanted = (recipe.models || []).filter((m) => {

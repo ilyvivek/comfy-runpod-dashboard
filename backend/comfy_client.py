@@ -86,6 +86,22 @@ class ComfyClient:
             else:
                 logger.warning("[ComfyClient] Could not trace a negative prompt node (expected a sampler 'negative' link) — negative prompt not injected.")
 
+        # Simple params (seed/steps/cfg/sampler/scheduler/denoise) go ONLY into
+        # the PRIMARY sampler — the FIRST KSampler-class node in graph order
+        # (fix 2026-08-29, seen live: recipe tmpl9evj_kd has a base sampler
+        # (12 steps) plus a refine sampler (4 steps, denoise 0.5, er_sde), and
+        # the old all-nodes injection overwrote the refine stage to 12 steps
+        # and gave both stages the same seed — the "12 steps twice" the user
+        # saw, and a likely source of the grainy output). Secondary samplers
+        # (refine passes) keep the creator's graph values.
+        primary_sampler_id = next(
+            (
+                node_id
+                for node_id, node in wf.items()
+                if isinstance(node, dict) and "sampler" in str(node.get("class_type", "")).lower()
+            ),
+            None,
+        )
         simple_fields = {
             "seed": ("seed", "noise_seed"),
             "steps": ("steps",),
@@ -99,14 +115,16 @@ class ComfyClient:
             if value is None:
                 continue
             hits = 0
-            for node in wf.values():
+            for node_id, node in wf.items():
+                if primary_sampler_id is not None and node_id != primary_sampler_id:
+                    continue
                 inputs = node.get("inputs", {})
                 for field_name in candidate_inputs:
                     if field_name in inputs:
                         inputs[field_name] = value
                         hits += 1
             if hits:
-                injected.append(f"{param}={value} -> {hits} node(s)")
+                injected.append(f"{param}={value} -> {hits} node(s) (primary sampler {primary_sampler_id})")
             else:
                 logger.warning("[ComfyClient] Parameter %s=%s had no matching node input (expected one of %s) — workflow left unchanged for it.", param, value, list(candidate_inputs))
 
