@@ -396,6 +396,36 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
 
     if action_type == "launch_pod":
         models = [dict(m) for m in (runpod_manager.state.queued_models or [])]
+        # If the queue is empty but a recipe is selected, queue the recipe's
+        # graph-referenced models so the launch is never blocked (seen live
+        # 2026-08-29: terminate -> use_recipe -> launch stalled because
+        # terminate cleared the queue and use_recipe only recorded the id).
+        if not models and _server_selected_recipe:
+            from backend.recipe_library import get_recipe_full, load_library
+            recipe = get_recipe_full(_server_selected_recipe)
+            if recipe:
+                lib_models = load_library().get("models", {})
+                graph_files = recipe.get("graph_model_filenames") or []
+                for ref in recipe.get("models") or []:
+                    filename = str(ref.get("filename") or "").strip()
+                    if not filename:
+                        continue
+                    if graph_files and filename not in graph_files:
+                        continue
+                    lib_model = lib_models.get(filename) or {}
+                    url = str(lib_model.get("url") or ref.get("url") or "").strip()
+                    if not url:
+                        continue
+                    mtype = str(ref.get("type") or lib_model.get("type") or "checkpoints")
+                    if mtype == "models":
+                        mtype = "checkpoints"
+                    models.append({
+                        "type": mtype,
+                        "url": url,
+                        "filename": filename,
+                        "size_mb": float(lib_model.get("size_mb") or 0),
+                    })
+                runpod_manager.state.queued_models = models
         if not models:
             raise RuntimeError("No models are queued. Add a model (add_model) before launching — a pod with no models cannot generate.")
         gpu_id = str(action.get("gpu_id") or "").strip()
@@ -466,13 +496,51 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         return await _execute_generate(action)
 
     if action_type == "use_recipe":
-        # Recipe selection mainly matters for the generate step (recipe_id).
-        # The frontend applies the DOM side; we record the selection server-side.
+        # Queue the recipe's graph-referenced models AND record the selection.
+        # CRITICAL (seen live 2026-08-29): terminate_pod resets PodState, which
+        # CLEARS queued_models. So a plan of terminate -> use_recipe -> launch
+        # must re-queue the recipe's models here, or launch_pod finds an empty
+        # queue and refuses to start (the run stalled exactly there).
         recipe_id = str(action.get("value") or action.get("recipe_id") or "").strip()
         if not recipe_id:
             raise RuntimeError("use_recipe needs a recipe id.")
+        from backend.recipe_library import get_recipe_full, load_library
+        recipe = get_recipe_full(recipe_id)
+        if not recipe:
+            raise RuntimeError(f"Recipe '{recipe_id}' not found in the library.")
+        lib_models = load_library().get("models", {})
+        graph_files = recipe.get("graph_model_filenames") or []
+        queued = runpod_manager.state.queued_models or []
+        queued_names = {str(m.get("filename") or "").strip() for m in queued}
+        added = 0
+        for ref in recipe.get("models") or []:
+            filename = str(ref.get("filename") or "").strip()
+            if not filename:
+                continue
+            # Only queue models the recipe's graph actually loads (mirror of the
+            # frontend queueGraphModels) so boots stay fast and cheap.
+            if graph_files and filename not in graph_files:
+                continue
+            if filename in queued_names:
+                continue
+            lib_model = lib_models.get(filename) or {}
+            url = str(lib_model.get("url") or ref.get("url") or "").strip()
+            if not url:
+                continue  # missing link — leave for the user/AI to complete
+            mtype = str(ref.get("type") or lib_model.get("type") or "checkpoints")
+            if mtype == "models":
+                mtype = "checkpoints"
+            queued.append({
+                "type": mtype,
+                "url": url,
+                "filename": filename,
+                "size_mb": float(lib_model.get("size_mb") or 0),
+            })
+            queued_names.add(filename)
+            added += 1
+        runpod_manager.state.queued_models = queued
         _server_selected_recipe = recipe_id
-        return f"Recipe selected: {recipe_id}."
+        return f"Recipe '{recipe.get('name') or recipe_id}' selected — queued {added} graph-referenced model(s)."
 
     if action_type == "save_workflow":
         from backend.recipe_library import save_ai_workflow
@@ -602,7 +670,18 @@ async def _execute_generate(action: dict[str, Any]) -> str:
     from backend.assistant import get_last_generation_error
     from backend.main import GenerateRequest, generate as generate_endpoint
 
-    if runpod_manager.state.status != "running":
+    # WAIT-FOR-READY GUARANTEE (user report 2026-08-29): the agent must fire
+    # generate once ComfyUI is up, not error out if the pod is still booting.
+    # If a pod is running/creating/starting, wait for ComfyUI readiness (up to
+    # ~15 min) before submitting. Only hard-fail if there is genuinely no pod.
+    if runpod_manager.state.status in ("running", "creating", "starting"):
+        if not runpod_manager.state.comfy_ready:
+            logger.info("[AgentLoop] Generate requested but ComfyUI is not ready yet (status=%s) — waiting for it to come up before generating.", runpod_manager.state.status)
+            ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0)
+            if not ready:
+                raise RuntimeError("ComfyUI did not become ready in time — generation cancelled.")
+            logger.info("[AgentLoop] ComfyUI is ready — proceeding with generation.")
+    elif runpod_manager.state.status != "running":
         raise RuntimeError(
             f"Pod is not running (status: {runpod_manager.state.status}). Launch the pod first — a pod must be running before generating."
         )

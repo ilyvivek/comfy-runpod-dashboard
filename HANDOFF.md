@@ -1,9 +1,28 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-29 (thirty-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-29 (fortieth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-29, session 39 — AGENT LOOP BUGFIX from the first live run):** the
+**NEW (2026-08-29, session 40 — AGENT AUTONOMY + LAUNCH-BLOCK FIX from run
+ag_eef0327ac2b0):** the second live run exposed a launch-block: the plan was
+terminate_pod -> use_recipe -> launch_pod -> generate, but `terminate_pod`
+resets PodState (CLEARS queued_models) and the old `use_recipe` executor only
+recorded the recipe_id — so `launch_pod` found an empty queue and refused
+("No models are queued"), the run stalled, and the user's manual Generate got
+409 "Pod is not running". FIXED: (1) `use_recipe` now actually QUEUES the
+recipe's graph-referenced models (resolving URLs from the library's models
+map, mirroring the frontend queueGraphModels); (2) `launch_pod` re-queues the
+selected recipe's models if the queue is empty; (3) `_execute_generate` now
+WAITS for ComfyUI readiness (up to 15 min) instead of erroring if the pod is
+still booting — so generate fires once ComfyUI is up. Also enforced AUTONOMY
+(user mandate): the system prompt now says the AI must select models
+AUTONOMOUSLY via propose_combos/use_recipe (never present 3 combos for the
+user to pick), source models ONLY from the recipe library (no online/Civitai/
+HF browsing for selection), and MIX AND MATCH building blocks across recipes.
+Verified: use_recipe smoke test queued 12 real models from the library (launch
+unblocked), backend imports clean, exe REBUILT. User must re-verify per
+Section 3D.
+**EARLIER (2026-08-29, session 39 — AGENT LOOP BUGFIX from the first live run):** the
 first real agent run (`ag_821759883291`, 22:02) exposed a crash: `_wait_for_form_ack`
 called `asyncio.create_task(asyncio.shield(future))` — `create_task` needs a
 coroutine, not a Future — so every form-fill step (set_prompt, set_negative_prompt)
