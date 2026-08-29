@@ -665,84 +665,34 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # downloading at 15:01:54, ComfyUI came up at 15:02:22, but the scan still
     # reported 0 checkpoints and the first generate attempt blocked for a full
     # minute before the fallback kicked in).
-    queued_ckpt = next(
-        (
-            (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
-            for m in (runpod_manager.state.queued_models or [])
-            if m.get("type") == "checkpoints"
-        ),
-        None,
+    # GRAPH-DRIVEN MODEL-LOADER ALIGNMENT (redesigned 2026-08-29, seen live) —
+    # see _align_graph_loader_names(). Safe with accumulated model rows.
+    substituted = _align_graph_loader_names(
+        workflow,
+        runpod_manager.state.queued_models or [],
+        recipe if is_recipe else None,
     )
-    # Only trust the queued filename if it looks like a real model file. A bare
-    # Civitai version id (e.g. "1041855") is NOT a filename — in that case fall
-    # back to the live probe so we don't submit a bogus checkpoint name.
-    if queued_ckpt and queued_ckpt.lower().endswith((".safetensors", ".ckpt", ".bin", ".pt", ".pth")):
-        params["checkpoint"] = queued_ckpt
+    if substituted:
         logger.info(
-            "[Server] Using queued checkpoint filename '%s' directly (bootstrap guarantees it is on the pod) — skipping the /object_info scan.",
-            queued_ckpt,
+            "[Server] Graph-driven loader alignment: %s (the graph's own files were already queued and left untouched).",
+            "; ".join(substituted),
         )
-    else:
-        # No usable queued checkpoint (pod launched with 0 models, or the model
-        # was added post-launch). Ask ComfyUI what it actually has so the prompt
-        # validates against a real name.
+    # If a checkpoint loader was left with its own (non-queued) name because
+    # nothing of that type is queued, probe the pod like before so generation
+    # validates against a real name.
+    ckpt_name = next(
+        (str(n.get("inputs", {}).get("ckpt_name", "")).strip()
+         for n in workflow.values() if isinstance(n, dict) and n.get("inputs", {}).get("ckpt_name")),
+        "",
+    )
+    if ckpt_name and ckpt_name.lower() not in {f.lower() for f in queued_by_type.get("checkpoints", [])}:
         available = await _active_client.list_checkpoints()
-        if available:
-            wanted = params.get("checkpoint")
-            if not wanted:
-                for node in workflow.values():
-                    inputs = node.get("inputs", {})
-                    wanted = inputs.get("ckpt_name") or inputs.get("unet_name")
-                    if wanted:
-                        break
-            if wanted and wanted not in available:
-                params["checkpoint"] = available[0]
-                logger.warning(
-                    "[Server] Checkpoint '%s' is NOT on the pod (available: %s) — substituting '%s' so the prompt validates.",
-                    wanted, available, available[0],
-                )
-        else:
-            # EXPECTED for UNETLoader graphs (fix 2026-08-29, seen live: the
-            # Krea-2 recipes queue NO checkpoints-type model — the graph loads
-            # its diffusion model via UNETLoader from models/diffusion_models/
-            # — so "0 checkpoints" is normal, not a failed download. Only warn
-            # when the graph actually has a CheckpointLoaderSimple.)
-            graph_uses_ckpt_loader = any(
-                "ckpt_name" in (n.get("inputs", {}) or {})
-                for n in workflow.values()
-                if isinstance(n, dict)
+        if available and ckpt_name not in available:
+            params["checkpoint"] = available[0]
+            logger.warning(
+                "[Server] Checkpoint '%s' is NOT on the pod (available: %s) — substituting '%s' so the prompt validates.",
+                ckpt_name, available, available[0],
             )
-            if graph_uses_ckpt_loader:
-                logger.error(
-                    "[Server] Pod lists 0 checkpoints (expected >= 1) and none were queued — the queued model download likely FAILED. "
-                    "Generation will probably be rejected by ComfyUI."
-                )
-            else:
-                logger.info(
-                    "[Server] Pod lists 0 checkpoints — EXPECTED: this graph loads its diffusion model via UNETLoader (models/diffusion_models/), no checkpoint is needed."
-                )
-
-    # QUEUED DIFFUSION MODEL (fix 2026-08-29, seen live): a UNETLoader graph
-    # (Krea-2 style) reads models/diffusion_models/, NOT models/checkpoints/.
-    # The old code only ever injected the queued CHECKPOINT, and the injection
-    # wrote it into unet_name too — ComfyUI rejected the prompt with
-    # "unet_name: '<checkpoint>' not in ['<diffusion model>']". Now the queued
-    # diffusion_models filename is passed separately so inject_parameters can
-    # put each filename into the loader type it belongs to.
-    queued_diffusion = next(
-        (
-            (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
-            for m in (runpod_manager.state.queued_models or [])
-            if m.get("type") == "diffusion_models"
-        ),
-        None,
-    )
-    if queued_diffusion and queued_diffusion.lower().endswith((".safetensors", ".ckpt", ".bin", ".pt", ".pth")):
-        params["diffusion_model"] = queued_diffusion
-        logger.info(
-            "[Server] Using queued diffusion-model filename '%s' for UNETLoader node(s) (bootstrap guarantees it is on the pod).",
-            queued_diffusion,
-        )
 
     # LoRA support: the workflow templates ship WITHOUT LoraLoader nodes, so
     # queued LoRAs used to silently do nothing. Insert a loader chain for
@@ -2121,6 +2071,69 @@ async def recipes_import_folder() -> dict[str, Any]:
 
 
 _MODEL_FILE_EXTS = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".sft", ".gguf")
+
+# Which loader input field loads from which models/ folder.
+_LOADER_FIELD_TYPE = {
+    "ckpt_name": "checkpoints",
+    "unet_name": "diffusion_models",
+    "clip_name": "text_encoders",
+    "vae_name": "vae",
+    "lora_name": "loras",
+    "lora": "loras",
+}
+
+
+def _align_graph_loader_names(
+    workflow: dict[str, Any],
+    queued_models: list[dict[str, Any]],
+    active_recipe: dict[str, Any] | None,
+) -> list[str]:
+    """Make every loader input in the graph point at a file that is queued.
+
+    Safe with ACCUMULATED model rows (user mandate 2026-08-29): the bootstrap
+    downloads everything queued, so "the first queued X-type file" is NOT
+    necessarily the model THIS graph needs — that first-match injection was the
+    root cause of run-2's terrible output (recipe B's UNETLoader got
+    overwritten with recipe A's diffusion model). Rules:
+      - If the graph's OWN loader filename is queued, LEAVE IT ALONE.
+      - Only when it names a file NOT queued, substitute a queued file of the
+        matching type, preferring one from the active recipe's model list.
+    Returns human-readable substitutions for logging.
+    """
+    queued_by_type: dict[str, list[str]] = {}
+    for _m in queued_models:
+        _fn = ((_m.get("filename") or "").strip() or (_m.get("url") or "").rsplit("/", 1)[-1])
+        _fn = _fn.replace("\\", "/").rsplit("/", 1)[-1].strip()
+        if _fn and _fn.lower().endswith(_MODEL_FILE_EXTS):
+            queued_by_type.setdefault((_m.get("type") or "").lower(), []).append(_fn)
+    queued_all = {f.lower() for fns in queued_by_type.values() for f in fns}
+    recipe_files = {
+        (m.get("filename") or "").replace("\\", "/").rsplit("/", 1)[-1].strip().lower()
+        for m in (active_recipe.get("models") or [])
+        if m.get("filename")
+    } if active_recipe else set()
+
+    substituted: list[str] = []
+    for _node in workflow.values():
+        if not isinstance(_node, dict):
+            continue
+        _inputs = _node.get("inputs", {}) or {}
+        for _field, _mtype in _LOADER_FIELD_TYPE.items():
+            _cur = _inputs.get(_field)
+            if not isinstance(_cur, str) or not _cur.strip():
+                continue
+            _base = _cur.replace("\\", "/").rsplit("/", 1)[-1].strip()
+            if not _base.lower().endswith(_MODEL_FILE_EXTS):
+                continue
+            if _base.lower() in queued_all:
+                continue  # the graph's own file is on the pod — leave it
+            _cands = queued_by_type.get(_mtype, [])
+            if not _cands:
+                continue
+            _choice = next((c for c in _cands if c.lower() in recipe_files), _cands[0])
+            _inputs[_field] = _choice
+            substituted.append(f"{_field}:['{_base}'->'{_choice}']")
+    return substituted
 
 
 def _graph_model_filenames(graph: dict[str, Any]) -> list[str]:
