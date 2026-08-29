@@ -91,7 +91,6 @@ GUARDED_ACTIONS = {
     "update_preferences",
     # Sensitive / installs code / changes cost
     "add_custom_node",
-    "add_model",
     "request_raw_access",
     "import_recipe",
     "set_disk",
@@ -363,9 +362,13 @@ Available action types:
   explicit user approval, even inside an already-approved algorithm or a
   listener: launch_pod, terminate_pod, generate, rebuild_image, delete_recipe,
   clear_models, edit_workflow, edit_knowledge, edit_guidelines,
-  update_preferences, add_custom_node, add_model, request_raw_access,
-  import_recipe, set_disk, add_listener, remove_listener. Never claim you
-  applied a guarded action — you only PROPOSE it and the user approves.
+  update_preferences, add_custom_node, request_raw_access, import_recipe,
+  set_disk, add_listener, remove_listener. Never claim you applied a guarded
+  action — you only PROPOSE it and the user approves.
+- NOT GUARDED (2026-08-29): add_model and use_recipe only QUEUE models for a
+  launch — they do not spend money or change data, so they NEVER need their own
+  approval card. The launch_pod / generate steps that actually spend money
+  still get their own cards.
 
 Rules for edit_knowledge: "find" must be copied VERBATIM — character-for-
 character — from the reference manual below (which IS the knowledge file).
@@ -483,9 +486,10 @@ loop then runs each step, OBSERVES the result, and on a failure re-calls you
 with the error + live app state so you can DIAGNOSE and emit the fix (guarded
 steps still ask the user). So:
 - Emit a complete, concrete app-plan block (as below) — the loop executes it.
-- Guarded actions (launch_pod, generate, add_model, add_custom_node,
-  edit_workflow, terminate_pod, etc.) each get their OWN approval card even
-  inside an approved plan — that is by design, never a bug.
+- Guarded actions (launch_pod, generate, add_custom_node, edit_workflow,
+  terminate_pod, etc.) each get their OWN approval card even inside an
+  approved plan — that is by design, never a bug. add_model / use_recipe are
+  NOT guarded: they only queue models (no money) and run automatically.
 - If a step fails, the loop will ask you to fix it; you may emit a web-tool
   block to research first, then an app-actions block with the fix, or say
   "give up" if the goal cannot be reached.
@@ -554,7 +558,7 @@ Full-plan example:
   {"step": 2, "action": {"type": "set_negative_prompt", "value": "the matching negative prompt"}, "note": "Negative prompt"},
   {"step": 3, "action": {"type": "add_model", "model_type": "checkpoints", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the checkpoint you chose"},
   {"step": 4, "action": {"type": "add_model", "model_type": "loras", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the LoRA you chose"},
-  {"step": 5, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING) — GPU auto-selected"},
+  {"step": 5, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING) — GPU auto-selected to fit the queued models"},
   {"step": 6, "action": {"type": "generate"}, "note": "Generate the image"}
 ]}
 ```

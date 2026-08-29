@@ -1,9 +1,44 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-29 (forty-second handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-29 (forty-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-29, session 42 — SELF-CORRECT JSON CRASH FIX from run
+**NEW (2026-08-29, session 44 — AGENT APPROVAL + PANEL + GPU FIXES, exe REBUILT,
+pending user verification):** the user reported two problems from the agent runs:
+(1) the agent asked for approval for EACH model, and (2) the models never appeared
+in the Pod Control panel and the agent auto-picked a 6 GB GPU. FIXED:
+- **No more per-model approval.** `add_model` and `use_recipe` were removed from
+  `GUARDED_ACTIONS` (`backend/assistant.py`) — they only QUEUE models (no money),
+  so they now run automatically with NO approval card. The billing steps
+  (launch_pod, generate, terminate_pod, rebuild_image) still each get their own
+  card. System prompt + `assistant_knowledge.md` updated.
+- **Pod Control panel now mirrors the agent's queue.** The agent runs add_model /
+  use_recipe / clear_models SERVER-SIDE, so its queue never touched the DOM rows.
+  Added an `agent_model_queue` websocket broadcast (`backend/agent_loop.py`) after
+  each queue mutation, and a frontend handler (`frontend/app.js`) that rebuilds the
+  panel's model rows from it.
+- **VRAM-aware GPU auto-pick.** The agent's launch_pod used to pick `candidates[0]`
+  (the bare cheapest — an RTX A2000 · 6 GB for a Krea-2 set, seen live). It now
+  computes the same concurrent-load VRAM floor as the manual ladder
+  (`_min_vram_for_models`) and picks the CHEAPEST GPU that can run the queued
+  models. Verified: Krea-2 set → 20.1 GB floor (picks 16 GB+), SD1.5 → 4 GB,
+  size-less AI payloads → 15 GB conservative.
+Verified: backend imports clean, `node --check` passes, fix smoke tests pass, exe
+REBUILT. The user must re-verify the full autonomous flow per Section 3D.
+**EARLIER (2026-08-29, session 43 — CONTINUE TESTING THE AI AGENT):** the user is
+continuing to test the AI agent. The last several sessions built and iterated on
+the server-side AgentLoop (`backend/agent_loop.py`): plan execution, guarded-step
+approval cards, self-correction, listener-as-visible-run, autonomy (AI picks the
+best recipe combo itself — no user model choice), recipe-database-only model
+selection, pre-generate model verification, and a JSON-serialization crash fix.
+The exe is REBUILT and pushed (`d89093c`). The user's next step is to run the
+agent in the app and verify the full autonomous flow (Section 3D). The most
+recent run (`ag_585b7710db50`) got through plan approval + model queueing +
+launch + bootstrap generation but crashed in self-correct on a JSON-serialization
+error — that crash is now FIXED (session 42). Remaining known risk: model-download
+reliability (diffusion model / text encoder occasionally not landing on the pod),
+now caught by the pre-generate verification with a clear message.
+**EARLIER (2026-08-29, session 42 — SELF-CORRECT JSON CRASH FIX from run
 ag_585b7710db50):** the run got much further (14-step plan approved, models
 queued, launch started, bootstrap generated) but the SELF-CORRECT path crashed
 with `Object of type function is not JSON serializable` — a stray function value
@@ -123,6 +158,28 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-08-29 AGENT APPROVAL + PANEL + GPU FIXES (this session, exe REBUILT,
+  pending user verification).** The user reported two problems from the agent
+  runs: (1) the agent asked for approval for EACH model, and (2) the models
+  never appeared in the Pod Control panel and the agent auto-picked a 6 GB GPU.
+  - **No more per-model approval.** `add_model` and `use_recipe` were removed
+    from `GUARDED_ACTIONS` (`backend/assistant.py`) — they only QUEUE models
+    (no money), so they now run automatically with NO approval card. The
+    billing steps (launch_pod, generate, terminate_pod, rebuild_image) still
+    each get their own card. System prompt + `assistant_knowledge.md` updated.
+  - **Pod Control panel now mirrors the agent's queue.** The agent runs
+    add_model / use_recipe / clear_models SERVER-SIDE, so its queue never
+    touched the DOM rows. Added an `agent_model_queue` websocket broadcast
+    (`backend/agent_loop.py`) after each queue mutation, and a frontend handler
+    (`frontend/app.js`) that rebuilds the panel's model rows from it.
+  - **VRAM-aware GPU auto-pick.** The agent's launch_pod used to pick
+    `candidates[0]` (the bare cheapest — an RTX A2000 · 6 GB for a Krea-2 set,
+    seen live). It now computes the same concurrent-load VRAM floor as the
+    manual ladder (`_min_vram_for_models`) and picks the CHEAPEST GPU that can
+    run the queued models. Verified: Krea-2 set → 20.1 GB floor (picks 16 GB+),
+    SD1.5 → 4 GB, size-less AI payloads → 15 GB conservative.
+  - Verified: backend imports clean, `node --check` passes, fix smoke tests
+    pass, exe REBUILT. User must re-verify per Section 3D.
 - **2026-08-29 TRUE AUTONOMOUS AGENT — SERVER-SIDE AGENT LOOP (this session,
   exe REBUILT, pending user verification).** The built-in assistant is now a
   real agent. New `backend/agent_loop.py` hosts a server-side AgentLoop that
@@ -1327,24 +1384,36 @@ The built-in assistant is now a TRUE agent: plans run in a SERVER-SIDE loop
 (`backend/agent_loop.py`) that executes steps with the SAME server code paths,
 OBSERVES each result, and on a failure re-calls the model with the error +
 live state to SELF-CORRECT (instead of stopping). Guarded actions (launch_pod,
-generate, add_model, …) each get their OWN approval card even inside an
-approved plan. Reactive listeners now start a VISIBLE agent run (progress +
+generate, terminate_pod, rebuild_image, …) each get their OWN approval card
+even inside an approved plan. **add_model and use_recipe are NOT guarded
+(2026-08-29): they only QUEUE models (no money), so they run automatically with
+NO approval card.** Reactive listeners now start a VISIBLE agent run (progress +
 approval cards in the UI) instead of an invisible one-shot turn. New endpoints:
 `/api/agent/start`, `/api/agent/runs`, `/api/agent/status/{run_id}`,
 `/api/agent/{run}/approval`, `/api/agent/{run}/form-result`,
 `/api/agent/{run}/cancel`. The frontend sends a proposed plan to
 `/api/agent/start`; the authoritative approval card comes from the
-`agent_approval_needed` websocket event. Verified: backend imports clean, all 6
-routes registered, approval round-trip smoke test passed (approve=True / deny=
-False / cancel=False), `node --check` passes, exe REBUILT.
+`agent_approval_needed` websocket event. The agent's server-side model queue is
+broadcast to the dashboard (`agent_model_queue` event) so the Pod Control panel
+mirrors it, and the agent's GPU auto-pick now honors the VRAM floor (never a
+6 GB card for a Krea-2 set). Verified: backend imports clean, all 6 routes
+registered, approval round-trip smoke test passed (approve=True / deny=False /
+cancel=False), `node --check` passes, fix smoke tests pass, exe REBUILT.
 
 THE USER MUST VERIFY IN THE APP (rule 8a — the AI does NOT run tests):
 - **Minimal-input generation:** type "generate a cinematic portrait of a woman
   in warm evening light, photorealistic" → the AI asks nothing (or one
   question), proposes a full plan, the plan card appears as read-only + an
-  "Approve Plan" card appears; approve once → each guarded step (launch_pod,
-  generate) shows its own approval card; the loop streams step status lines
-  and finishes with a saved image.
+  "Approve Plan" card appears; approve once → the models queue AUTOMATICALLY
+  (NO per-model approval cards), then each guarded step (launch_pod, generate)
+  shows its own approval card; the loop streams step status lines and finishes
+  with a saved image.
+- **Pod Control panel mirrors the agent's models:** as the agent queues models
+  (add_model / use_recipe), the Pod Control panel's model rows should populate
+  on their own (agent_model_queue sync) — no manual "Add" clicks needed.
+- **GPU auto-pick is VRAM-aware:** when the agent launches without a manual GPU
+  pick, the plan card / log should show a GPU that can actually run the queued
+  models (e.g. 16 GB+ for a Krea-2 set), NOT a 6 GB RTX A2000.
 - **Self-correction:** use a workflow that will fail (missing node/model);
   expect an "agent_step_failed" line, then the agent auto-diagnoses and
   proposes a fix approval card — approve it and the run continues WITHOUT a
@@ -1615,28 +1684,19 @@ THE USER MUST VERIFY IN THE APP (rule 8a — the AI does NOT run tests):
 ## 5. Transfer sentence (for the user)
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/AGENTS.md`) in the project root,
-then continue with the pending work in HANDOFF.md section 3. START with section
-3A — VERIFY the generation-quality fixes from session 37: the user reruns the
-tmpl9evj_kd recipe with the rebuilt exe and confirms (a) the image is no longer
-grainy (the refine-stage fix — simple params now inject into the primary
-sampler only), (b) the LoRAs still apply (deep path normalization), and (c)
-switching recipes accumulates model rows safely (graph-driven loader alignment
-— each generation uses only the models the active graph references). Then
-review the known-remaining items in section 3A (tmpqc6s117l's double-stacked
-RealisticSnapshot LoRA; optional SageAttention enable for speed; baked-image
-toggle now persists). Then continue with section 3B — REBUILD the base image ON
-A POD (the user's PC crashes on the ~20 GB local build, so pod build is now the
-ONLY option; the build pod is CPU-ONLY + uses a pre-baked BUILDER image for
-speed): the user runs `.\venv\Scripts\python.exe scripts\build_image_on_pod.py
---builder` first (build the small builder image once), then `--test` (proves
-the pipeline with a tiny busybox image), then
-`.\venv\Scripts\python.exe scripts\build_image_on_pod.py --base` to rebuild the
-ComfyUI-only base image WITH the `ENTRYPOINT []` fix (the pod currently EXITS
-immediately without it). No duplicate build processes. **After each push,
-verify the package is PUBLIC** (RunPod can only pull public images — a private
-one fails with `IMAGE_AUTH_ERROR`; anonymous pull must return 200). Then verify
-`image_manifest.json` + the base image on GHCR, and the user verifies one pod
-boots from the base image (skipping the ComfyUI install floor, no EXITED
-error). The exe is already rebuilt. Then continue with the app-verification
-items in sections 3C onward, including the AI generation-autonomy,
-AI-behavior-logging, and missing-custom-node-resolution verifications.
+then continue with the pending work in HANDOFF.md section 3. The user is
+CONTINUING TO TEST THE AI AGENT. START with section 3D — VERIFY THE SERVER-SIDE
+AGENT LOOP: the user runs the agent in the app and confirms the full autonomous
+flow (type a prompt → approve the plan once → the agent queues the recipe's
+models, launches, waits for ComfyUI, verifies the models are on the pod, and
+generates → a saved image, with no manual Generate click and no "not JSON
+serializable" crash). The most recent run (`ag_585b7710db50`) got through plan
+approval + model queueing + launch + bootstrap generation but crashed in
+self-correct on a JSON-serialization error — that crash is FIXED (session 42,
+commit `d89093c`, exe REBUILT). If a run still fails, watch for: (a) the
+pre-generate model verification message naming a missing diffusion model / text
+encoder (the known model-download reliability risk — the new per-file download
+log shows which file failed), and (b) any `[AgentLoop]` self-correct error. The
+default AI model is now `deepseek/deepseek-v4-flash-0731`. After the agent flow
+is verified, continue with the remaining app-verification items in sections 3A-3C
+(generation-quality, base-image pod build, import-recipe fixes) as needed.

@@ -617,13 +617,22 @@ downloading ("Pod lists 0 checkpoints").
 **Server-side AgentLoop (2026-08-29):** the plan runs in `backend/agent_loop.py`.
 Form-fill steps (set_prompt, set_seed, set_gpu, …) are applied to the dashboard
 by the frontend bridge; backend steps (launch_pod, generate, add_model,
-add_custom_node, edit_workflow, memory writes, listeners) run server-side.
-Guarded actions ALWAYS require approval, even inside an approved plan or a
-listener. On a step failure the loop re-calls the assistant with the error +
-live snapshot; the assistant may emit a web-tool block to research, then an
-app-actions block with the fix, or say "give up". Reactive listeners now start
-a VISIBLE agent run (progress + approval cards in the UI) instead of an
-invisible one-shot turn.
+use_recipe, add_custom_node, edit_workflow, memory writes, listeners) run
+server-side. Guarded actions ALWAYS require approval, even inside an approved
+plan or a listener. **add_model and use_recipe are NOT guarded (2026-08-29):
+they only QUEUE models for a launch — they never spend money or change data,
+so they run automatically with NO approval card.** The billing steps that
+matter — launch_pod, generate, terminate_pod, rebuild_image — each still get
+their OWN approval card. The agent's server-side model queue is broadcast to
+the dashboard (agent_model_queue event), so the Pod Control panel mirrors what
+the agent queues. When the agent auto-selects a GPU (no explicit gpu_id), it
+uses the same VRAM floor as the manual launch ladder — it picks the CHEAPEST
+GPU that can run the queued models (never a 6 GB card for a Krea-2 set). On a
+step failure the loop re-calls the assistant with the error + live snapshot;
+the assistant may emit a web-tool block to research, then an app-actions block
+with the fix, or say "give up". Reactive listeners now start a VISIBLE agent
+run (progress + approval cards in the UI) instead of an invisible one-shot
+turn.
 
 **MODEL SELECTION IS MANDATORY (user mandate 2026-08-25):** ANY plan that
 generates an image MUST include a model-selection step BEFORE `launch_pod`. A

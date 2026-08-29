@@ -421,6 +421,63 @@ async def _build_launch_candidates() -> list[dict[str, Any]]:
     ]
 
 
+def _min_vram_for_models(models: list[dict[str, Any]]) -> float:
+    """Compute the minimum GPU VRAM (GB) the queued models need, mirroring the
+    deploy ladder's CONCURRENT-LOAD floor (2026-08-27): only the models that
+    load into VRAM AT THE SAME TIME count — diffusion/checkpoint + text encoder
+    + vae — using the real file size when known (size_mb -> GB), else a
+    conservative per-type default, plus 2 GB headroom. LoRAs/upscale/controlnet/
+    embeddings swap in/out one at a time and are EXCLUDED. Returns 0 when
+    nothing concrete is known (caller may then skip the floor)."""
+    CONCURRENT_TYPES = ("diffusion_models", "checkpoints", "text_encoders", "vae")
+
+    def _model_vram_gb(m: dict[str, Any]) -> float:
+        mtype = (m.get("type") or "").lower()
+        size_mb = m.get("size_mb") or 0.0
+        if size_mb > 0:
+            return size_mb / 1024.0
+        if mtype in ("diffusion_models", "checkpoints"):
+            return 13.0  # large diffusion model / checkpoint (~12.8 GB)
+        if mtype in ("text_encoders",):
+            return 5.0   # qwen3vl 4B fp16 (~4.8 GB)
+        if mtype in ("vae",):
+            return 1.0
+        return 0.0
+
+    if not models:
+        return 0.0
+    concurrent = sum(
+        _model_vram_gb(m) for m in models
+        if (m.get("type") or "").lower() in CONCURRENT_TYPES
+    )
+    if concurrent <= 0:
+        # No real sizes and no concurrent types known — use the largest single
+        # model so we never under-size.
+        concurrent = max((_model_vram_gb(m) for m in models), default=0.0)
+    return concurrent + 2.0 if concurrent > 0 else 0.0
+
+
+async def _broadcast_model_queue() -> None:
+    """Tell every connected dashboard what the agent's server-side model queue
+    currently contains, so the Pod Control panel can mirror it. The agent's
+    add_model / use_recipe / clear_models mutate runpod_manager.state directly —
+    the frontend's DOM rows are a separate list that never saw them (seen live
+    2026-08-29: the agent queued 5+ models that never appeared in the panel)."""
+    try:
+        from backend.runpod_manager import runpod_manager
+        queued = [_sanitize(dict(m)) for m in (runpod_manager.state.queued_models or [])]
+    except Exception as exc:
+        logger.warning("[AgentLoop] Could not read the model queue for broadcast: %s", exc)
+        return
+    try:
+        await _broadcast({
+            "type": "agent_model_queue",
+            "data": {"models": queued},
+        })
+    except Exception as exc:
+        logger.warning("[AgentLoop] Could not broadcast the model queue: %s", exc)
+
+
 async def _execute_backend_action(action: dict[str, Any]) -> str:
     """Execute ONE action server-side using the same code paths the endpoints
     use. Returns a human-readable result string. Raises on failure so the loop
@@ -468,10 +525,28 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         if gpu_id:
             chosen = next((g for g in candidates if g.get("id") == gpu_id), None)
         if not chosen:
-            chosen = candidates[0] if candidates else None
+            # VRAM-AWARE AUTO-PICK (fix 2026-08-29): never auto-select the bare
+            # cheapest GPU. The old code picked candidates[0] blind, so a plan
+            # that queued a Krea-2/Flux set nominated an RTX A2000 · 6 GB (seen
+            # live). Apply the same concurrent-load floor the deploy ladder uses
+            # and pick the CHEAPEST candidate that can actually run the models.
+            min_vram = _min_vram_for_models(models)
+            eligible = [g for g in candidates if (g.get("vram_gb") or 0) >= min_vram] if min_vram > 0 else candidates
+            chosen = eligible[0] if eligible else None
+            if not chosen and min_vram > 0:
+                # No catalog GPU meets the floor — log clearly and fall back to
+                # the largest vram candidate so the deploy ladder can still try.
+                logger.warning(
+                    "[AgentLoop] No candidate GPU has >= %.0f GB VRAM for the queued models — falling back to the largest-vram candidate; create_pod will enforce the floor.",
+                    min_vram,
+                )
+                chosen = max(candidates, key=lambda g: g.get("vram_gb") or 0) if candidates else None
             if not chosen:
                 raise RuntimeError("No available GPUs were found. Check your RunPod configuration.")
-            logger.info("[AgentLoop] Auto-selecting the cheapest available GPU for the plan: %s.", chosen.get("label"))
+            logger.info(
+                "[AgentLoop] Auto-selecting the cheapest GPU that can run the queued models (need >= %.0f GB VRAM): %s.",
+                min_vram, chosen.get("label"),
+            )
         state = await runpod_manager.create_pod(
             gpu_id=chosen["id"],
             gpu_label=chosen.get("label") or chosen["id"],
@@ -508,10 +583,15 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         if not dupe:
             queued.append(model)
             runpod_manager.state.queued_models = queued
+        # Let the Pod Control panel mirror the agent's server-side queue (the
+        # two lists are otherwise separate — the panel never saw agent-queued
+        # models, seen live 2026-08-29).
+        await _broadcast_model_queue()
         return f"Model queued: {model['filename'] or url.rsplit('/', 1)[-1]} ({model['type']})."
 
     if action_type == "clear_models":
         runpod_manager.state.queued_models = []
+        await _broadcast_model_queue()
         return "Model queue cleared."
 
     if action_type == "add_custom_node":
@@ -574,6 +654,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             added += 1
         runpod_manager.state.queued_models = queued
         _server_selected_recipe = recipe_id
+        # Mirror the recipe's models into the Pod Control panel too.
+        await _broadcast_model_queue()
         return f"Recipe '{recipe.get('name') or recipe_id}' selected — queued {added} graph-referenced model(s)."
 
     if action_type == "save_workflow":

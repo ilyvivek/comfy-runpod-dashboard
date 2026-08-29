@@ -522,6 +522,20 @@ function handleProgressEvent(event) {
         appendAgentLine(`  ✕ ${(data && data.error) || "failed"}`, "err");
     } else if (type === "agent_approval_needed") {
         handleAgentApproval(data || {});
+    } else if (type === "agent_model_queue") {
+        // Mirror the agent's SERVER-SIDE model queue into the Pod Control panel.
+        // The agent runs add_model / use_recipe / clear_models backend-side, so
+        // its queue never touched the DOM rows before (seen live 2026-08-29:
+        // the agent queued 5+ models that never appeared in the panel). When
+        // the backend broadcasts the current queue, rebuild the rows from it.
+        const models = Array.isArray(data && data.models) ? data.models : [];
+        log(`[Agent] Model queue updated by the agent (${models.length} queued). Syncing the Pod Control panel.`, "ok");
+        const container = $("model-rows");
+        if (container) container.innerHTML = "";
+        for (const m of models) {
+            const type = m.type === "models" ? "checkpoints" : (m.type || "checkpoints");
+            addModelRow(type, m.url || "", m.filename || "", parseFloat(m.size_mb) || 0);
+        }
     } else if (type === "agent_form_update") {
         // Form-fill bridge: apply the action via the existing applyAction path
         // and report the result back to the loop.
