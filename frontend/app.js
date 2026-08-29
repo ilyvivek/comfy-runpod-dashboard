@@ -501,7 +501,183 @@ function handleProgressEvent(event) {
         // Surface the error to the assistant panel so the agent can propose a
         // fix (e.g. add a model) instead of the plan silently stopping.
         if (window.__assistantError) window.__assistantError(String(data.error || "unknown error"));
+    } else if (type === "agent_run_started") {
+        // Bind the run id to the matching plan card so status updates reach it.
+        const runId = data && data.run_id;
+        if (runId && window.__agentPlanCards) {
+            for (const [card] of window.__agentPlanCards) {
+                if (card._runId === undefined || card._runId === runId) {
+                    card._runId = runId;
+                }
+            }
+        }
+        log(`[Agent] Run ${runId || "?"} started (goal: ${(data && data.goal) || ""}).`, "ok");
+    } else if (type === "agent_step_start") {
+        const stepIdx = (data && data.step_index) ?? 0;
+        const note = (data && data.note) || JSON.stringify((data && data.step && data.step.action) || {});
+        appendAgentLine(`▶ Step ${stepIdx + 1}: ${note}`);
+    } else if (type === "agent_step_done") {
+        appendAgentLine(`  ✓ ${(data && data.result) || "done"}`);
+    } else if (type === "agent_step_failed") {
+        appendAgentLine(`  ✕ ${(data && data.error) || "failed"}`, "err");
+    } else if (type === "agent_approval_needed") {
+        handleAgentApproval(data || {});
+    } else if (type === "agent_form_update") {
+        // Form-fill bridge: apply the action via the existing applyAction path
+        // and report the result back to the loop.
+        const action = data && data.action;
+        const runId = data && data.run_id;
+        if (!action || !runId) return;
+        (async () => {
+            try {
+                const applyFn = window.__applyAgentAction || (() => { throw new Error("Assistant panel not ready."); });
+                const result = await applyFn(action);
+                await api(`/api/agent/${encodeURIComponent(runId)}/form-result`, {
+                    method: "POST",
+                    body: JSON.stringify({ result: result || "done" }),
+                });
+            } catch (err) {
+                await api(`/api/agent/${encodeURIComponent(runId)}/form-result`, {
+                    method: "POST",
+                    body: JSON.stringify({ result: "", error: err?.message || String(err) }),
+                });
+            }
+        })();
+    } else if (type === "agent_run_done") {
+        const runId = data && data.run_id;
+        const outcome = (data && data.outcome) || "done";
+        let msg = `[Agent] Run ${runId || "?"} finished: ${outcome}.`;
+        if (outcome === "done" && data.done_count !== undefined) msg += ` (${data.done_count} step(s) succeeded)`;
+        if (data && data.error) msg += ` Error: ${data.error}`;
+        appendAgentLine(msg, outcome === "done" ? "ok" : "err");
+        if (window.__agentPlanCards && runId) {
+            for (const [card, meta] of window.__agentPlanCards) {
+                if (card._runId === runId) {
+                    card._markStatus(outcome === "done" ? "ok" : "no",
+                        outcome === "done" ? "✓ Agent run finished." : `✕ Agent run ${outcome}.`);
+                    window.__agentPlanCards.delete(card);
+                }
+            }
+        }
     }
+}
+
+/* Agent live-run line appended into the assistant messages pane. */
+function appendAgentLine(text, kind = "") {
+    try {
+        const box = $("assistant-messages");
+        const line = document.createElement("div");
+        line.className = "msg msg-agent" + (kind === "err" ? " msg-err" : "");
+        line.textContent = text;
+        box.appendChild(line);
+        box.scrollTop = box.scrollHeight;
+    } catch (err) { /* panel may not be mounted */ }
+}
+
+/* Render one approval card (plan approval or a guarded step approval) that
+   round-trips to the backend AgentLoop. */
+function handleAgentApproval(data) {
+    const runId = data.run_id || "";
+    const approvalId = data.approval_id || "";
+    const kind = data.kind || "action";
+    const action = data.action || {};
+    if (!runId || !approvalId) return;
+
+    const box = $("assistant-messages");
+    const card = document.createElement("div");
+    card.className = "action-card";
+    card.dataset.runId = runId;
+    card.dataset.approvalId = approvalId;
+
+    const title = document.createElement("div");
+    title.className = "action-title";
+    title.textContent = kind === "plan" ? "Agent plan — approval needed" : `Approval needed: ${action.type || "action"}`;
+    card.appendChild(title);
+
+    if (kind === "plan" && Array.isArray(data.plan)) {
+        const list = document.createElement("ol");
+        list.className = "plan-list";
+        data.plan.forEach((step, i) => {
+            const li = document.createElement("li");
+            const a = step.action || {};
+            const descFn = window.__describeAgentAction || describeAction;
+            li.textContent = step.note || (i + 1) + ". " + (descFn(a) || a.type || "step");
+            const sub = document.createElement("div");
+            sub.className = "action-note";
+            sub.textContent = `→ ${a.type || "?"}${a.value ? `: "${a.value}"` : ""}${a.url ? ` — ${a.url.slice(0, 60)}` : ""}`;
+            li.appendChild(sub);
+            list.appendChild(li);
+        });
+        card.appendChild(list);
+    } else if (kind === "action") {
+        const sub = document.createElement("div");
+        sub.className = "action-note";
+        sub.textContent = (data.reason || "") + (action.url ? ` — ${action.url.slice(0, 80)}` : "");
+        card.appendChild(sub);
+    }
+
+    const buttons = document.createElement("div");
+    buttons.className = "action-buttons";
+    const approve = document.createElement("button");
+    approve.className = "btn btn-primary btn-small";
+    approve.textContent = kind === "plan" ? "Approve Plan" : "Approve Step";
+    const deny = document.createElement("button");
+    deny.className = "btn btn-ghost btn-small";
+    deny.textContent = "Deny";
+    buttons.appendChild(approve);
+    buttons.appendChild(deny);
+    card.appendChild(buttons);
+
+    const status = document.createElement("div");
+    status.className = "action-status";
+    card.appendChild(status);
+
+    const finish = (kind2, text) => {
+        status.className = `action-status ${kind2}`;
+        status.textContent = text;
+        approve.disabled = true;
+        deny.disabled = true;
+    };
+
+    approve.addEventListener("click", async () => {
+        approve.disabled = true;
+        try {
+            const res = await api(`/api/agent/${encodeURIComponent(runId)}/approval`, {
+                method: "POST",
+                body: JSON.stringify({ approval_id: approvalId, approved: true }),
+            });
+            if (!res.ok) throw new Error(res.error || "Approval failed");
+            finish("ok", "✓ Approved — continuing.");
+            // Bind the runId to the plan card (if not already) so its status
+            // stays in sync.
+            if (window.__agentPlanCards) {
+                for (const [pc] of window.__agentPlanCards) {
+                    if (!pc._runId) { pc._runId = runId; pc._pendingApprovalId = approvalId; }
+                }
+            }
+        } catch (err) {
+            approve.disabled = false;
+            status.textContent = `⚠ ${err?.message || err}`;
+        }
+    });
+
+    deny.addEventListener("click", async () => {
+        deny.disabled = true;
+        try {
+            const res = await api(`/api/agent/${encodeURIComponent(runId)}/approval`, {
+                method: "POST",
+                body: JSON.stringify({ approval_id: approvalId, approved: false }),
+            });
+            if (!res.ok) throw new Error(res.error || "Deny failed");
+            finish("no", "✕ Denied.");
+        } catch (err) {
+            deny.disabled = false;
+            status.textContent = `⚠ ${err?.message || err}`;
+        }
+    });
+
+    box.appendChild(card);
+    box.scrollTop = box.scrollHeight;
 }
 
 /* ---------------- Pod control ---------------- */
@@ -2956,6 +3132,13 @@ async function init() {
         }
     }
 
+    /* Export the closure-scoped action executor + action labeler so the
+       module-level agent websocket handlers (handleAgentApproval, the
+       agent_form_update bridge) can use them. AgentLoop form-fill steps are
+       applied through this same applyAction path. */
+    window.__applyAgentAction = applyAction;
+    window.__describeAgentAction = describeAction;
+
     /* Stateful agent helpers: poll the app state until a condition is met.
        These let the agent WAIT for the pod to boot and models to install
        before proceeding — fixing the "generated before models installed"
@@ -3071,12 +3254,13 @@ async function init() {
        whole. Approving executes each step in sequence via applyAction. Steps
        that need a decision (e.g. picking a model from browse results) are
        marked and pause for the user. */
-    function renderPlanCard(plan) {
+    function renderPlanCard(plan, opts = {}) {
+        const serverDriven = !!opts.serverDriven;
         const card = document.createElement("div");
         card.className = "action-card";
         const title = document.createElement("div");
         title.className = "action-title";
-        title.textContent = `Proposed plan (${plan.length} step${plan.length === 1 ? "" : "s"})`;
+        title.textContent = `Proposed plan (${plan.length} step${plan.length === 1 ? "" : "s"})` + (serverDriven ? " — agent mode" : "");
         card.appendChild(title);
 
         const list = document.createElement("ol");
@@ -3119,6 +3303,9 @@ async function init() {
             card.appendChild(status);
             status.offsetHeight;
         };
+        // Expose the status updater so the chat block can mark the read-only
+        // plan card as "sent to the agent engine" / "run started".
+        card._markStatus = markStatus;
 
         /* PER-STEP PREREQUISITE CHECK (user mandate 2026-08-25): each step
            only verifies its DIRECT prerequisite — nothing more. The chain is
@@ -3152,6 +3339,9 @@ async function init() {
             return [];
         }
 
+        // LEGACY FRONTEND-DRIVEN MODE — kept for direct chat plans that are
+        // NOT routed through the server AgentLoop. New agent plans are sent to
+        // /api/agent/start and approved via the agent_approval_needed card.
         approve.addEventListener("click", async () => {
             approve.disabled = true;
             deny.disabled = true;
@@ -3167,14 +3357,9 @@ async function init() {
                     }
                     const action = step.action || {};
                     log(`[Dashboard] Executing plan step: ${action.type} — ${step.note || ""}`, "ok");
-                    // Guard: never generate with no model queued — a pod with
-                    // 0 checkpoints rejects every generation (seen live).
                     if (action.type === "generate" && collectModels().length === 0) {
                         throw new Error("No model is queued. Add a model (browse_models → add_model) before generating — a pod with no checkpoint rejects every image.");
                     }
-                    // Guard (user report 2026-08-25): never generate until the
-                    // pod is FULLY ready, even if the plan skipped launch_pod
-                    // (e.g. the pod was launched earlier and is still booting).
                     if (action.type === "generate") {
                         const st = await api("/api/pod/status");
                         if (!st || !st.comfy_ready) {
@@ -3184,41 +3369,20 @@ async function init() {
                             markStatus("ok", "✓ Pod is ready — generating now.");
                         }
                     }
-                    // Skip add_model steps that carry a placeholder URL (e.g.
-                    // "<from step 1 pick>") — the user already queued real
-                    // models by picking a combination, so these would add a
-                    // broken model row and waste the pod (seen live 2026-08-25).
                     if (action.type === "add_model" && /<.*>/.test(action.url || "")) {
                         log(`[Dashboard] Skipping placeholder add_model step (${action.url}) — real models already queued.`, "warn");
                         continue;
                     }
-                    // CRITICAL: for launch_pod, check the pod status BEFORE
-                    // calling startPod. If a pod is already running (e.g. the
-                    // user clicked "Launch pod with this combination"), do NOT
-                    // launch a second one — that doubles the cost (seen live
-                    // 2026-08-25). The backend also guards against this, but
-                    // we never want to even attempt a second launch.
                     if (action.type === "launch_pod") {
                         const st = await api("/api/pod/status");
                         if (st && (st.status === "running" || st.status === "creating" || st.status === "starting")) {
-                            markStatus("ok", "✓ Pod is already running — skipping the duplicate launch.");
+                            markStatus("ok", "✓ Pod is already running — continuing the plan.");
                             await waitForPodReady(900);
-                            markStatus("ok", "✓ Pod is ready — continuing the plan.");
                             continue;
                         }
                     }
-                    // Baseline BEFORE browsing, so the pause below waits for a
-                    // genuinely NEW pick instead of pre-existing queue rows.
-                    const modelBaseline = collectModels().length;
                     await applyAction(action);
-                    // Stateful waiting: after launching a pod, WAIT for it to
-                    // be running and ComfyUI ready before the next step. After
-                    // queuing models, WAIT for the model probe to confirm
-                    // checkpoints exist. This fixes the "generated before
-                    // models installed" bug (observed 2026-08-25).
                     if (action.type === "launch_pod") {
-                        // If the user already launched via "Launch pod with
-                        // this combination", skip the duplicate launch.
                         const st = await api("/api/pod/status");
                         if (st && (st.status === "running" || st.status === "creating" || st.status === "starting")) {
                             markStatus("ok", "✓ Pod is already running — continuing the plan.");
@@ -3229,21 +3393,16 @@ async function init() {
                             markStatus("ok", "✓ Pod is ready — continuing the plan.");
                         }
                     } else if (action.type === "add_model") {
-                        // If a pod is already running, wait for the new model
-                        // to appear before generating.
                         const st = await api("/api/pod/status");
                         if (st && st.status === "running") {
                             markStatus("ok", "⏳ Waiting for the new model to install...");
                             await waitForModelInstalled(action.filename || "", 300);
                         }
                     } else if (action.type === "generate") {
-                        // WAIT for the generation to finish and detect the
-                        // saved output, so the plan can then ask for feedback.
                         markStatus("ok", "⏳ Generating — waiting for the image to finish...");
                         const output = await waitForGenerationDone(600);
                         if (output) {
                             markStatus("ok", `✓ Image saved: ${output.name}`);
-                            // Auto-open the feedback form for the new image.
                             openFeedbackModal(output.name, output.url);
                         } else {
                             throw new Error("The generation did not produce an output in time.");
@@ -3473,11 +3632,43 @@ async function init() {
                 transcriptLines.push(`   [Thinking]\n${reasoningText}`);
             }
             transcriptLines.push(`Assistant: ${replyText}`);
-            // Agent-mode plan: render as a single approvable checklist card.
+            // Agent-mode plan: hand it to the SERVER-SIDE AgentLoop. The plan
+            // is rendered READ-ONLY here; the authoritative approval card comes
+            // from the agent_approval_needed websocket event (it carries the
+            // real approval id). The backend executes each step, observes
+            // results, self-corrects on failure, and streams progress.
             if (plan.length) {
                 const planCard = renderPlanCard(plan);
+                // Strip the legacy Approve/Deny buttons (frontend execution is
+                // replaced by the server loop — approving here would be wrong).
+                const btns = planCard.querySelector(".action-buttons");
+                if (btns) btns.hidden = true;
+                planCard.classList.add("agent-readonly");
+                planCard._markStatus("ok", "⏳ Sending this plan to the agent engine…");
                 box.appendChild(planCard);
-                transcriptLines.push(`   [Proposed plan: ${plan.length} step(s)]`);
+                transcriptLines.push(`   [Proposed plan: ${plan.length} step(s) — sent to the agent engine]`);
+                // Register so agent_run_started / agent_run_done can reach it.
+                window.__agentPlanCards = window.__agentPlanCards || new Map();
+                window.__agentPlanCards.set(planCard, { plan, card: planCard });
+                try {
+                    const res = await api("/api/agent/start", {
+                        method: "POST",
+                        body: JSON.stringify({
+                            goal: text,
+                            plan,
+                            messages: assistantHistory.slice(-12),
+                        }),
+                    });
+                    if (res && res.run_id) {
+                        planCard._runId = res.run_id;
+                        planCard._markStatus("ok", `✓ Agent run ${res.run_id} started — approve it in the card above.`);
+                        log(`[Dashboard] Agent run started: ${res.run_id} (${plan.length} step(s)).`, "ok");
+                    } else {
+                        planCard._markStatus("fail", `⚠ Could not start the agent run: ${(res && res.error) || "unknown error"}`);
+                    }
+                } catch (err) {
+                    planCard._markStatus("fail", `⚠ Could not start the agent run: ${err?.message || err}`);
+                }
             }
             for (const action of actions) {
                 const card = renderActionCard(action);

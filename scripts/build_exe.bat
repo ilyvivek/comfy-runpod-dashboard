@@ -43,6 +43,8 @@ echo [INFO] Building standalone executable with PyInstaller ...
     --hidden-import uvicorn.protocols.websockets.auto ^
     --hidden-import uvicorn.protocols.websockets.wsproto_impl ^
     --hidden-import uvicorn.lifespan.on ^
+    --hidden-import backend.agent_loop ^
+    --hidden-import backend.agent_listeners ^
     desktop_app.py
 
 if errorlevel 1 (

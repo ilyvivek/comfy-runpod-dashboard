@@ -154,21 +154,29 @@ def _fire_listeners_for_event(event: dict[str, Any]) -> None:
 
 
 async def _run_listener(listener: dict[str, Any], event: dict[str, Any]) -> None:
-    """Run one listener's stored response as a new agent turn (background)."""
+    """Run one listener's stored response as a VISIBLE AgentLoop run.
+
+    The listener's stored response becomes the agent's goal. The loop proposes
+    its plan for approval and streams progress to the UI (agent_run_started /
+    agent_step_* / agent_approval_needed / agent_run_done), so the user SEES
+    what the reactive agent is doing instead of an invisible one-shot turn.
+    Billing actions inside the run still require approval (guarded actions).
+    """
     try:
-        from backend.assistant import chat_stream
+        from backend.agent_loop import start_agent_run
         response = listener.get("response") or ""
         if not response:
             return
-        message = (
+        goal = (
             f"[EVENT TRIGGERED — listener {listener.get('id')}]\n"
             f"Event: {event.get('type')}\n"
-            f"Your stored response for this event: {response}\n\n"
-            "Read the live app state and act on this event. Propose any changes "
-            "as an app-actions/app-plan block (guarded actions still need approval)."
+            f"Your stored response for this event: {response}"
         )
-        async for _evt in chat_stream(message, [], None):
-            pass
+        # Start a run with an EMPTY plan: the loop's first self-correct call
+        # asks the model to assemble the plan from the goal + live state.
+        result = await start_agent_run(goal, [], [])
+        logger.info("[Server] Listener %s fired -> agent run %s (visible in the UI).",
+                    listener.get("id"), result.get("run_id"))
     except Exception as exc:
         logger.warning("[Server] Listener %s run failed: %s", listener.get("id"), exc)
 
@@ -229,14 +237,19 @@ class GenerateRequest(BaseModel):
 
 @app.on_event("shutdown")
 async def on_shutdown() -> None:
-    """Server shutting down — kill any live pod so idle cost is $0.00, and back
-    up the user's live data files so a lost/corrupt file never costs them their
-    library."""
+    """Server shutting down — kill any live pod so idle cost is $0.00, cancel
+    any in-flight agent runs, and back up the user's live data files so a
+    lost/corrupt file never costs them their library."""
     logger.info("[Server] Shutdown event: firing pod termination failsafe...")
     try:
         await runpod_manager.terminate_pod(reason="server shutdown")
     except Exception as exc:
         logger.error("[Server] Shutdown failsafe terminate FAILED: %s — check the RunPod console manually!", exc)
+    try:
+        from backend.agent_loop import cancel_all_runs
+        await cancel_all_runs()
+    except Exception as exc:
+        logger.warning("[Server] Could not cancel in-flight agent runs on shutdown: %s", exc)
     try:
         from backend.data_backup import backup_data_files
         backup_data_files()
@@ -923,6 +936,88 @@ async def assistant_model_set(req: AssistantModelSetRequest) -> dict[str, Any]:
     set_active_model(req.model.strip())
     logger.info("[Server] Assistant model set to: %s", req.model.strip())
     return {"ok": True, "active": get_active_model()}
+
+
+# ------------------------------------------------------------------ Agent runs
+
+
+class AgentRunStartRequest(BaseModel):
+    """Start a server-side AgentLoop run from an already-proposed plan."""
+    goal: str = ""
+    plan: list[dict[str, Any]] = []
+    messages: list[dict[str, str]] = []
+
+
+class AgentApprovalRequest(BaseModel):
+    approval_id: str
+    approved: bool
+
+
+class AgentFormResultRequest(BaseModel):
+    result: str = ""
+    error: str = ""
+
+
+@app.post("/api/agent/start")
+async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
+    """Start a new AgentLoop run. The plan is proposed for approval; the user
+    approves once, then guarded steps get their own per-step cards."""
+    from backend.agent_loop import start_agent_run
+
+    if not req.plan:
+        raise HTTPException(status_code=422, detail="An agent plan is required.")
+    result = await start_agent_run(req.goal, req.plan, req.messages)
+    logger.info("[Server] Agent run started: %s (%d step(s), goal=%.60s).",
+                result.get("run_id"), len(req.plan), req.goal)
+    return result
+
+
+@app.get("/api/agent/runs")
+async def agent_runs() -> dict[str, Any]:
+    """List all in-flight agent runs (for the UI status panel)."""
+    from backend.agent_loop import list_sessions
+    return {"ok": True, "runs": list_sessions()}
+
+
+@app.get("/api/agent/status/{run_id}")
+async def agent_run_status(run_id: str) -> dict[str, Any]:
+    """One agent run's current status."""
+    from backend.agent_loop import get_session
+    session = get_session(run_id)
+    if not session:
+        raise HTTPException(status_code=404, detail=f"No agent run '{run_id}'.")
+    return {"ok": True, "run": session.to_dict()}
+
+
+@app.post("/api/agent/{run_id}/approval")
+async def agent_approval(run_id: str, req: AgentApprovalRequest) -> dict[str, Any]:
+    """Resolve a pending approval card (plan approval or a guarded step)."""
+    from backend.agent_loop import approve
+    result = await approve(run_id, req.approval_id, bool(req.approved))
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("error") or "Approval failed.")
+    return result
+
+
+@app.post("/api/agent/{run_id}/form-result")
+async def agent_form_result(run_id: str, req: AgentFormResultRequest) -> dict[str, Any]:
+    """Receives a form-fill action outcome from the frontend bridge."""
+    from backend.agent_loop import report_form_result
+    result = await report_form_result(run_id, req.result, req.error)
+    if not result.get("ok"):
+        raise HTTPException(status_code=409, detail=result.get("error") or "No form action pending.")
+    return result
+
+
+@app.post("/api/agent/{run_id}/cancel")
+async def agent_cancel(run_id: str) -> dict[str, Any]:
+    """Cancel an in-flight agent run (loop stops; the pod failsafe still owns
+    termination on shutdown)."""
+    from backend.agent_loop import cancel_session
+    result = await cancel_session(run_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=404, detail=result.get("error") or "Run not found.")
+    return result
 
 
 class ListenerAddRequest(BaseModel):

@@ -593,16 +593,16 @@ the structured rating form for an image), and `update_preferences` (merge
 learned preferences into tracking). The assistant never claims anything was
 applied — approval happens in the UI.
 
-### Agent mode (multi-step plans, added 2026-08-25)
+### Agent mode (multi-step plans, added 2026-08-25, updated 2026-08-29)
 
 The assistant can act as an AGENT: when a request needs multiple steps (e.g.
 "create an image" when no pod is running), it proposes an ordered PLAN in a
-```app-plan block. The user approves the whole plan at once, and the app
-executes the steps in sequence, pausing at any step that needs a decision
-(e.g. picking a model from browse results). Billing steps (launch_pod,
-generate) are always visible in the plan and require approval — the agent
-never auto-launches a pod. If a step fails, the app stops and the assistant
-can propose a revised plan.
+```app-plan block. The user approves the whole plan at once, and a SERVER-SIDE
+AgentLoop engine executes the steps in sequence, OBSERVES each result, and on
+a failure re-calls the assistant with the error + live app state to DIAGNOSE
+and emit the fix (self-correcting — it no longer just stops). Billing steps
+(launch_pod, generate) are always visible and each gets its OWN approval card
+even inside an approved plan — the agent never auto-launches a pod.
 
 **Stateful execution (fixed 2026-08-25):** the app is STATEFUL — after a
 `launch_pod` step it automatically WAITS for the pod to boot and models to
@@ -613,6 +613,17 @@ step); Phase 2 (after the pick) = [set_workflow if base mismatch] → set_gpu �
 launch_pod → generate. This fixed
 a real bug where the agent generated before the 6.6 GB model finished
 downloading ("Pod lists 0 checkpoints").
+
+**Server-side AgentLoop (2026-08-29):** the plan runs in `backend/agent_loop.py`.
+Form-fill steps (set_prompt, set_seed, set_gpu, …) are applied to the dashboard
+by the frontend bridge; backend steps (launch_pod, generate, add_model,
+add_custom_node, edit_workflow, memory writes, listeners) run server-side.
+Guarded actions ALWAYS require approval, even inside an approved plan or a
+listener. On a step failure the loop re-calls the assistant with the error +
+live snapshot; the assistant may emit a web-tool block to research, then an
+app-actions block with the fix, or say "give up". Reactive listeners now start
+a VISIBLE agent run (progress + approval cards in the UI) instead of an
+invisible one-shot turn.
 
 **MODEL SELECTION IS MANDATORY (user mandate 2026-08-25):** ANY plan that
 generates an image MUST include a model-selection step BEFORE `launch_pod`. A

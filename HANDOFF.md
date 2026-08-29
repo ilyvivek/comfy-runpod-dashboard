@@ -1,8 +1,38 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-28 (thirty-sixth handoff). Next chat: read `AGENTS.md` (auto-loaded)
-plus this file, then continue with the pending work in Section 3. **NEW (2026-08-28):
-diagnosed the pod "EXITED ~2s after create" failure — the GHCR base image
+Written 2026-08-29 (thirty-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
+`.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**NEW (2026-08-29, session 38 — TRUE AUTONOMOUS AGENT):** implemented and exe-REBUILT
+the server-side AgentLoop engine. The assistant's plans now run in a SERVER-SIDE
+loop (`backend/agent_loop.py`) that executes each step reusing the same server code
+paths, OBSERVES the result, and on a failure re-calls the model with the error +
+live state to SELF-CORRECT (capped at 4 consecutive failures). Guarded actions
+(launch_pod, generate, add_model, etc.) get their OWN approval card even inside an
+approved plan. Reactive listeners now start a VISIBLE agent run in the UI. New
+`/api/agent/*` endpoints; frontend routes plans to `/api/agent/start` and renders
+live step status + approval cards from `agent_*` websocket events. Verified:
+backend imports clean, 6 routes registered, approval round-trip smoke test passed,
+`node --check` passes, exe REBUILT. THE USER MUST VERIFY per Section 3D. See
+`plans/true_agent_loop_plan.md` for the full design.
+**EARLIER (2026-08-29, session 37):** three rounds of generation-quality fixes were
+diagnosed, implemented, tested, the EXE REBUILT, and pushed (`c3c9b25` → `f99d69d`
+→ `37c1735` → `3eb1672`). Summary: (1) type-aware checkpoint injection + deep
+path normalization (recursive) so ALL nested rgthree Power Lora Loader entries
+resolve — the silent-LoRA-skip bug that produced the first terrible images;
+(2) graph-driven loader alignment so queued-model ACCUMULATION across recipes
+(user's explicit preference) is safe — each generation uses only the models the
+ACTIVE graph references (never the wrong base model); (3) simple params
+(steps/cfg/seed) now inject into the PRIMARY sampler ONLY, so the refine stage
+of two-stage workflows keeps its creator's 4 steps / denoise 0.5 / own seed —
+this was the "12 steps twice" and is the likely grain fix; (4) model rows
+accumulate by design, arenas cleared never; (5) the baked-image toggle persists
+(localStorage); stale pod-readiness waiters are cancelled. `AGENTS.md` MOVED to
+`.roo/AGENTS.md`. Pending user verification: rerun the tmpl9evj_kd recipe to
+confirm the grain is gone, and review the known-remaining issues in Section 3A
+(0-checkpoints message is now INFO for UNETLoader graphs; tmpqc6s117l double-
+stacked LoRA remains a data artifact). Full history in Section 2.
+**EARLIER (2026-08-28, thirty-sixth):** diagnosed the pod "EXITED ~2s after create" failure — the GHCR base image
 `ghcr.io/comfyrunpod/comfy-base:latest` was built 26 min BEFORE the `ENTRYPOINT []`
 fix was committed, so it still carries the NVIDIA entrypoint wrapper that conflicts
 with RunPod's dockerStartCmd. Added a Dockerfile-fingerprint staleness guard, a
@@ -28,6 +58,23 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-08-29 TRUE AUTONOMOUS AGENT — SERVER-SIDE AGENT LOOP (this session,
+  exe REBUILT, pending user verification).** The built-in assistant is now a
+  real agent. New `backend/agent_loop.py` hosts a server-side AgentLoop that
+  executes a proposed plan step-by-step using the SAME server code paths
+  (runpod_manager, generate, recipe/memory writers, listeners), OBSERVES each
+  result, and on a failure re-calls the model with the error + live snapshot to
+  SELF-CORRECT (capped at 4 consecutive failures). Guarded actions get their
+  OWN approval card even inside an approved plan. Reactive listeners now start
+  a VISIBLE agent run. New endpoints: `/api/agent/start`, `/api/agent/runs`,
+  `/api/agent/status/{run_id}`, `/api/agent/{run}/approval`,
+  `/api/agent/{run}/form-result`, `/api/agent/{run}/cancel`. Frontend routes
+  plans to `/api/agent/start` and renders live step status + approval cards
+  from `agent_*` websocket events; form-fill steps bridge through the existing
+  `applyAction`. Shutdown cancels all runs. Verified: backend imports clean, 6
+  routes registered, approval round-trip smoke test passed, `node --check`
+  passes, exe REBUILT. Design in `plans/true_agent_loop_plan.md`. User must
+  verify per Section 3D.
 - **2026-08-28 IMPORT RECIPE FIXES — BRIDGE v3 + SYMMETRIC MERGE (this session,
   exe NOT yet rebuilt, pending user verification).** The user reported three
   problems with the import recipe flow (tested with
@@ -852,31 +899,37 @@ pending user verification):** Run 1 (recipe tmpl9evj_kd) SUCCEEDED and the deep
 normalization worked (log: "Normalized 7 model-name input(s) ... including
 nested widget values") — image much closer to the import BUT grainy. Run 2
 (recipe tmpqc6s117l) first attempt failed 400 (clip_name Huihui-... not on pod
-— that recipe's library filename differs from the URL basename the graph
-expects); the AI auto-fixed it in real time (edit_workflow clip_name ->
+); the AI auto-fixed it in real time (edit_workflow clip_name ->
 qwen3vl_4b_fp8_scaled.safetensors) and the retry SUCCEEDED
 (203406_Krea2_turbo_00001_.png). Diagnosed + fixed:
 (1) SIMPLE-PARAM INJECTION now targets ONLY the PRIMARY (first) KSampler in
 [`backend/comfy_client.py`](backend/comfy_client.py) — the old all-nodes
 injection overwrote the refine sampler (4 steps, denoise 0.5, er_sde, own
-seed) to 12 steps + seed 0 — the "12 steps twice" the user saw and the likely
+seed) to 12 steps + seed 0 — the "12 steps twce" the user saw and the likely
 grain source (verified with a temp test; deleted).
-(2) "Use" now CLEARS the model rows first (`queueGraphModels` in
-[`frontend/app.js`](frontend/app.js)) — switching recipes used to ACCUMULATE
-the previous recipe's models (run 2 queued 12 models / 31 GB including a
-12.8 GB diffusion model its graph never loads).
+(2) USER PREFERENCE (2026-08-29): model rows now ACCUMULATE by desgn — "Use"
+does NOT clear previous rows, so one pod session can generate from several
+recipes with different model sets. The backup for this is the GRAPH-DRIVEN
+LOADER ALIGNMENT in [`backend/main.py`](backend/main.py) (lines ~668-745):
+each generation substitutes/leaves the queued model the ACTIVE graph actually
+references, so extra rowsare disk-only,neverinjected into the wrong loader
+(fix 2026-08-29, seen live: run2 queued the previous recipe's diffusion model
+ahead of the active one and generated with the WRONG BASE MODEL — that was the
+"nothing like the import" image, NOT the LoRA fix failing).
 (3) "Pod lists 0 checkpoints" is now INFO (not an error) when the graph uses
 UNETLoader and no checkpoints-type model is queued ([`backend/main.py`]
 (backend/main.py)) — normal for Krea-2 recipes.
-KNOWN REMAINING ISSUES: (a) recipe tmpqc6s117l's abliterated text encoder has
-a library filename (qwen3-vl-4b-instruct-abliterated-fp8) that differs from
-the URL basename (Huihui-Qwen3-VL-4B-Instruct-abliterated-fp8_scaled) the
-graph references — the AI worked around it by pointing the graph at the
-standard encoder, which CHANGES output character (the abliterated encoder is
-what made the original NSFW prompt adhere). Proper fix: align the library
-filename with the URL basename (or download under the graph's name).
-(b) that recipe's graph applies RealisticSnapshotKrea2 TWICE (nodes 4 and 5,
-both strength 1) — an import artifact that distorts output.
+KNOWN REMAINING ISSUES (user-accepted / deferred):
+(a) recipe tmpqc6s117l's abliterated text encoder was never findable online or
+in the Civitai metadata — the AI substituted the standard Qwen3-VL encoder and
+the user ACCEPTED this as intended (no further action); (b) that recipe's
+graph applies RealisticSnapshotKrea2 TWICE (nodes 4 and 5, both strength 1) —
+an import artifact that distorts output; optional future fix via import-time
+duplicate-LoRA detection; (c) GRAIN FIX PENDING VERIFICATION — rerun the
+tmpl9evj_kd recipe with the rebuilt exe to confirm the refine-stage fix clears
+the speckle; (d) GPU boot time (110-213 s) is RunPod availability variance,
+not a bug; optional: enable the graph's SageAttention patch (currently
+"disabled") for a 20-40% sampler speedup, and use the baked base image.
 
 ### 3A. REBUILD THE EXE + USER-VERIFY THE IMPORT RECIPE FIXES (2026-08-28)
 
@@ -1203,6 +1256,43 @@ Verify in the app:
 4. Pick a GPU manually, then launch. If it's sold out, the confirmation popup
    must appear (never silently downgrade to a smaller GPU).
 
+### 3D. VERIFY THE SERVER-SIDE AGENT LOOP (2026-08-29, exe REBUILT, pending user verification)
+
+The built-in assistant is now a TRUE agent: plans run in a SERVER-SIDE loop
+(`backend/agent_loop.py`) that executes steps with the SAME server code paths,
+OBSERVES each result, and on a failure re-calls the model with the error +
+live state to SELF-CORRECT (instead of stopping). Guarded actions (launch_pod,
+generate, add_model, …) each get their OWN approval card even inside an
+approved plan. Reactive listeners now start a VISIBLE agent run (progress +
+approval cards in the UI) instead of an invisible one-shot turn. New endpoints:
+`/api/agent/start`, `/api/agent/runs`, `/api/agent/status/{run_id}`,
+`/api/agent/{run}/approval`, `/api/agent/{run}/form-result`,
+`/api/agent/{run}/cancel`. The frontend sends a proposed plan to
+`/api/agent/start`; the authoritative approval card comes from the
+`agent_approval_needed` websocket event. Verified: backend imports clean, all 6
+routes registered, approval round-trip smoke test passed (approve=True / deny=
+False / cancel=False), `node --check` passes, exe REBUILT.
+
+THE USER MUST VERIFY IN THE APP (rule 8a — the AI does NOT run tests):
+- **Minimal-input generation:** type "generate a cinematic portrait of a woman
+  in warm evening light, photorealistic" → the AI asks nothing (or one
+  question), proposes a full plan, the plan card appears as read-only + an
+  "Approve Plan" card appears; approve once → each guarded step (launch_pod,
+  generate) shows its own approval card; the loop streams step status lines
+  and finishes with a saved image.
+- **Self-correction:** use a workflow that will fail (missing node/model);
+  expect an "agent_step_failed" line, then the agent auto-diagnoses and
+  proposes a fix approval card — approve it and the run continues WITHOUT a
+  manual retry.
+- **Listener as a visible run:** add a "when generation_error fires, diagnose
+  and propose a fix" listener; fail a generation; expect an agent run to
+  appear in the UI (agent_run_started) with progress lines + a proposed fix
+  card.
+- **Cancel:** click the agent run's cancel; expect the run to stop and, if a
+  pod is up, the existing terminate flow to fire (no idle cost).
+- **Regression:** a normal Q&A chat turn and single-action proposals still work
+  exactly as before.
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - RunPod deploy MUST use REST (`https://rest.runpod.io/v1/pods`); GraphQL
@@ -1459,25 +1549,29 @@ Verify in the app:
 
 ## 5. Transfer sentence (for the user)
 
-Read HANDOFF.md and AGENTS.md in the project root, then continue with the
-pending modifications in HANDOFF.md section 3. START with section 3A — VERIFY
-the AI-driven recipe import + autocomplete flow: the user imports a civitai-red
-image, the details window shows the extracted data immediately, then the
-OpenRouter AI searches the web for missing model URLs and autofills them, and
-delete-recipe prunes orphaned models/workflows. Then continue with section 3B —
-REBUILD the base image ON A POD (the user's PC crashes on the ~20 GB local
-build, so pod build is now the ONLY option; the build pod is CPU-ONLY + uses a
-pre-baked BUILDER image for speed): the user runs
-`.\venv\Scripts\python.exe scripts\build_image_on_pod.py --builder` first (build
-the small builder image once), then `--test` (proves the pipeline with a tiny
-busybox image), then `.\venv\Scripts\python.exe scripts\build_image_on_pod.py
---base` to rebuild the ComfyUI-only base image WITH the `ENTRYPOINT []` fix (the
-pod currently EXITS immediately without it). No duplicate build processes.
-**After each push, verify the package is PUBLIC** (RunPod can only pull public
-images — a private one fails with `IMAGE_AUTH_ERROR`; anonymous pull must return
-200). Then verify `image_manifest.json` + the base image on GHCR, and the user
-verifies one pod boots from the base image (skipping the ComfyUI install floor,
-no EXITED error). The exe is already rebuilt. Then continue with the
-app-verification items in sections 3C onward, including the AI
-generation-autonomy, AI-behavior-logging, and missing-custom-node-resolution
-verifications.
+Read HANDOFF.md and AGENTS.md (now at `.roo/AGENTS.md`) in the project root,
+then continue with the pending work in HANDOFF.md section 3. START with section
+3A — VERIFY the generation-quality fixes from session 37: the user reruns the
+tmpl9evj_kd recipe with the rebuilt exe and confirms (a) the image is no longer
+grainy (the refine-stage fix — simple params now inject into the primary
+sampler only), (b) the LoRAs still apply (deep path normalization), and (c)
+switching recipes accumulates model rows safely (graph-driven loader alignment
+— each generation uses only the models the active graph references). Then
+review the known-remaining items in section 3A (tmpqc6s117l's double-stacked
+RealisticSnapshot LoRA; optional SageAttention enable for speed; baked-image
+toggle now persists). Then continue with section 3B — REBUILD the base image ON
+A POD (the user's PC crashes on the ~20 GB local build, so pod build is now the
+ONLY option; the build pod is CPU-ONLY + uses a pre-baked BUILDER image for
+speed): the user runs `.\venv\Scripts\python.exe scripts\build_image_on_pod.py
+--builder` first (build the small builder image once), then `--test` (proves
+the pipeline with a tiny busybox image), then
+`.\venv\Scripts\python.exe scripts\build_image_on_pod.py --base` to rebuild the
+ComfyUI-only base image WITH the `ENTRYPOINT []` fix (the pod currently EXITS
+immediately without it). No duplicate build processes. **After each push,
+verify the package is PUBLIC** (RunPod can only pull public images — a private
+one fails with `IMAGE_AUTH_ERROR`; anonymous pull must return 200). Then verify
+`image_manifest.json` + the base image on GHCR, and the user verifies one pod
+boots from the base image (skipping the ComfyUI install floor, no EXITED
+error). The exe is already rebuilt. Then continue with the app-verification
+items in sections 3C onward, including the AI generation-autonomy,
+AI-behavior-logging, and missing-custom-node-resolution verifications.

@@ -1,0 +1,856 @@
+"""Server-side AgentLoop engine (user-approved redesign 2026-08-29).
+
+This is the core upgrade from "chat" to "true autonomous agent": the plan the
+model proposes is executed SERVER-SIDE in a loop that observes each step's
+result and, on failure, re-calls the model to diagnose and self-correct —
+instead of the old frontend `for` loop that stopped dead on the first error.
+
+Lifecycle of one run:
+
+1. `start_agent_run(goal, plan, messages)` spawns an asyncio task.
+2. The loop broadcasts `agent_run_started`.
+3. The PLAN is approved by the user via the web UI (`agent_approval_needed` ->
+   `approve()`). Guarded actions inside the plan get their OWN approval card and
+   pause the loop with an asyncio.Event (user mandate: billing/destructive
+   actions ALWAYS require approval, even inside an approved algorithm).
+4. Each step is executed server-side via the SAME code paths the endpoints use
+   (runpod_manager, generate logic, recipe/memory writers, listeners). Steps
+   that only fill frontend form fields are broadcast as `agent_form_update`
+   and applied by the frontend's existing `applyAction` bridge, which POSTs
+   back a result.
+5. On failure the loop appends `[STEP FAILED] <error> +live snapshot` to the
+   model conversation and asks it for the fix (or "give up"). Capped at
+   `MAX_CONSECUTIVE_FAILURES`.
+6. `agent_run_done` event carries the summary.
+
+Guard: `GUARDED_ACTIONS` from assistant.py stays authority. Secrets never
+logged. Cancelling a run never leaves a pod billing on its own — app-shutdown
+cancels ALL runs and the existing shutdown failsafe terminates the pod.
+
+All log lines are prefixed [AgentLoop] and written in plain English.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+
+logger = logging.getLogger("AgentLoop")
+
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_TIMEOUT = 180.0
+MAX_CONSECUTIVE_FAILURES = 4
+
+# A step is "backend-executable" when the server can perform it without the
+# frontend DOM. Form-fill-only actions are bridged to the frontend instead.
+BACKEND_EXECUTABLE = {
+    "launch_pod",
+    "terminate_pod",
+    "generate",
+    "add_model",
+    "clear_models",
+    "add_custom_node",
+    "use_recipe",
+    "save_workflow",
+    "edit_workflow",
+    "edit_knowledge",
+    "edit_guidelines",
+    "record_feedback",
+    "update_preferences",
+    "add_listener",
+    "remove_listener",
+    "request_raw_access",
+    "rebuild_image",
+    "set_disk",
+    "delete_recipe",
+    "import_recipe",
+    "delete_resolved_url",
+}
+
+# Actions that are pure frontend form fills — the backend broadcasts them and
+# the frontend applies via its existing applyAction bridge.
+FORM_FILL_ONLY = {
+    "set_prompt",
+    "set_negative_prompt",
+    "set_seed",
+    "set_steps",
+    "set_cfg",
+    "set_sampler",
+    "set_scheduler",
+    "set_resolution",
+    "set_lora_trigger",
+    "set_lora_strength",
+    "set_workflow",
+    "set_gpu",
+    "set_gpu_label",
+    "collect_feedback",
+}
+
+
+@dataclass
+class AgentSession:
+    """Working memory for one agent run."""
+
+    run_id: str
+    goal: str
+    plan: list[dict[str, Any]] = field(default_factory=list)
+    messages: list[dict[str, str]] = field(default_factory=list)
+    results: list[dict[str, Any]] = field(default_factory=list)  # per-step results
+    step_index: int = 0
+    status: str = "proposing"  # proposing|awaiting_approval|running|done|failed|cancelled
+    consecutive_failures: int = 0
+    created_ts: float = field(default_factory=time.time)
+    # The asyncio.Event an approval card waits on; cleared while waiting,
+    # set when the user answers via POST /api/agent/{run}/approval.
+    approval_event: asyncio.Event | None = None
+    approval_pending: dict[str, Any] | None = None  # {approval_id, action, reason}
+    last_error: str = ""
+    cancelled_event: asyncio.Event = field(default_factory=asyncio.Event)
+    done_event: asyncio.Event = field(default_factory=asyncio.Event)
+    # Future for the frontend form-fill bridge (set while a form ack is awaited).
+    _form_future: asyncio.Future | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "goal": self.goal,
+            "plan": self.plan,
+            "step_index": self.step_index,
+            "status": self.status,
+            "results": self.results,
+            "last_error": self.last_error,
+            "created_ts": self.created_ts,
+        }
+
+
+# ------------------------------------------------------------------ Registry
+
+_SESSIONS: dict[str, AgentSession] = {}
+_LOCK = asyncio.Lock()
+
+
+def list_sessions() -> list[dict[str, Any]]:
+    return [s.to_dict() for s in _SESSIONS.values()]
+
+
+def get_session(run_id: str) -> AgentSession | None:
+    return _SESSIONS.get(run_id)
+
+
+async def register_session(session: AgentSession) -> None:
+    async with _LOCK:
+        _SESSIONS[session.run_id] = session
+
+
+async def drop_session(run_id: str) -> None:
+    async with _LOCK:
+        _SESSIONS.pop(run_id, None)
+
+
+async def cancel_session(run_id: str) -> dict[str, Any]:
+    session = _SESSIONS.get(run_id)
+    if not session:
+        return {"ok": False, "error": f"No agent run '{run_id}'."}
+    session.cancelled_event.set()
+    session.status = "cancelled"
+    logger.info("[AgentLoop] Run %s cancelled by the user.", run_id)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Broadcast
+
+async def _broadcast(event: dict[str, Any]) -> None:
+    """Send an agent_* event to every connected dashboard (imported lazily to
+    avoid a circular import with main.py)."""
+    try:
+        from backend.main import broadcast
+        await broadcast(event)
+    except Exception as exc:
+        logger.warning("[AgentLoop] Could not broadcast %s: %s", event.get("type"), exc)
+
+
+# ------------------------------------------------------------------ Approval
+
+async def _wait_for_approval(session: AgentSession, approval: dict[str, Any]) -> bool:
+    """Pause the loop until the user approves/denies the given approval card.
+
+    Returns True if approved, False if denied. A cancellation also resolves as
+    denied. Never raises.
+    """
+    session.status = "awaiting_approval"
+    session.approval_pending = approval
+    session.approval_event = asyncio.Event()
+    await _broadcast({
+        "type": "agent_approval_needed",
+        "data": {
+            "run_id": session.run_id,
+            "approval_id": approval["approval_id"],
+            "action": approval.get("action"),
+            "reason": approval.get("reason", ""),
+            "kind": approval.get("kind", "action"),  # "plan" | "action"
+            "plan": session.plan if approval.get("kind") == "plan" else None,
+        },
+    })
+    # Wait for the user's answer OR a cancellation.
+    waiters = {
+        asyncio.create_task(session.approval_event.wait()),
+        asyncio.create_task(session.cancelled_event.wait()),
+    }
+    done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+    # Capture the decision BEFORE clearing the pending record.
+    approved_flag = bool(session.approval_pending and session.approval_pending.get("approved"))
+    session.approval_event = None
+    session.approval_pending = None
+    if session.cancelled_event.is_set():
+        return False
+    return approved_flag
+
+
+async def approve(run_id: str, approval_id: str, approved: bool) -> dict[str, Any]:
+    """Resolve a pending approval card. Called by POST /api/agent/{run}/approval."""
+    session = _SESSIONS.get(run_id)
+    if not session:
+        return {"ok": False, "error": f"No agent run '{run_id}'."}
+    if not session.approval_event or not session.approval_pending:
+        return {"ok": False, "error": "No approval is currently pending for this run."}
+    if session.approval_pending.get("approval_id") != approval_id:
+        return {"ok": False, "error": "Approval id mismatch — the card may be stale."}
+    session.approval_pending["approved"] = bool(approved)
+    session.approval_event.set()
+    logger.info("[AgentLoop] Run %s approval %s %s.", run_id, approval_id, "APPROVED" if approved else "DENIED")
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Model call
+
+async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
+    """One non-streaming OpenRouter call for the loop's self-correction.
+
+    Returns {"reply", "actions", "plan", "error"}. Never raises — on failure
+    returns an error dict so the loop can decide.
+    """
+    from backend.assistant import (
+        _active_model,
+        _extract_actions,
+        _extract_web_tools,
+        _run_web_tools,
+        load_guidelines,
+        load_knowledge,
+        SYSTEM_PROMPT,
+    )
+    from backend.config import OPENROUTER_API_KEY
+
+    if not OPENROUTER_API_KEY:
+        return {"error": "OPENROUTER_API_KEY is not set."}
+
+    system = SYSTEM_PROMPT + load_guidelines() + load_knowledge()
+    messages = [{"role": "system", "content": system}, *session.messages, {"role": "user", "content": user_text}]
+    payload = {"model": _active_model, "messages": messages}
+
+    web_calls = 0
+    try:
+        async with httpx.AsyncClient(timeout=OPENROUTER_TIMEOUT) as client:
+            for _attempt in range(3):
+                resp = await client.post(
+                    OPENROUTER_URL,
+                    json=payload,
+                    headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
+                )
+                if resp.status_code != 200:
+                    return {"error": f"OpenRouter HTTP {resp.status_code}."}
+                data = resp.json()
+                if "error" in data:
+                    return {"error": str(data.get("error"))}
+                try:
+                    reply = data["choices"][0]["message"].get("content") or ""
+                except (KeyError, IndexError):
+                    return {"error": "Unexpected OpenRouter response."}
+                # Read-only web-tool loop (research may loop until confident).
+                if web_calls < 6:
+                    _clean, tools = _extract_web_tools(reply)
+                    if tools:
+                        web_calls += 1
+                        results = await _run_web_tools(tools)
+                        messages.append({"role": "assistant", "content": reply})
+                        messages.append({"role": "user", "content": (
+                            "Web tool results (read-only, already executed):\n\n" + (results or "(no results)") +
+                            "\n\nUse these to continue. You may emit another web-tool block or give your final answer."
+                        )})
+                        continue
+                clean, actions, _invalid, _jerr, plan = _extract_actions(reply)
+                return {"reply": clean, "actions": actions, "plan": plan}
+    except Exception as exc:
+        logger.warning("[AgentLoop] Model call failed: %s", exc)
+        return {"error": str(exc)}
+    return {"error": "Model call exhausted retries."}
+
+
+# ------------------------------------------------------------------ Form bridge
+
+async def _wait_for_form_ack(session: AgentSession, action: dict[str, Any]) -> str:
+    """Broadcast an agent_form_update and wait for the frontend's result ack.
+
+    The frontend applies the action via its existing applyAction bridge and
+    POSTs the outcome to /api/agent/{run}/form-result. The loop resumes as soon
+    as that arrives. On cancellation, the waiter resolves with an error.
+    """
+    session.status = "running"
+    session._form_future = asyncio.get_running_loop().create_future()
+    await _broadcast({
+        "type": "agent_form_update",
+        "data": {"run_id": session.run_id, "action": action},
+    })
+    waiters = {
+        asyncio.create_task(asyncio.shield(session._form_future)),
+        asyncio.create_task(session.cancelled_event.wait()),
+    }
+    done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
+    if session.cancelled_event.is_set():
+        raise RuntimeError("Agent run was cancelled while waiting for the form.")
+    try:
+        return str(session._form_future.result())
+    except Exception as exc:
+        raise RuntimeError(f"Form action {action.get('type')} failed: {exc}") from exc
+
+
+async def report_form_result(run_id: str, result: str, error: str = "") -> dict[str, Any]:
+    """Receives a form-fill result from the frontend bridge."""
+    session = _SESSIONS.get(run_id)
+    if not session or not getattr(session, "_form_future", None):
+        return {"ok": False, "error": "No form action is pending for this run."}
+    if error:
+        session._form_future.set_exception(RuntimeError(error))
+    else:
+        session._form_future.set_result(result)
+    session._form_future = None
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ Live context
+
+async def _live_snapshot_text() -> str:
+    """A compact, secret-free snapshot for the self-correct prompt."""
+    try:
+        from backend.assistant import _build_state_snapshot
+        return await _build_state_snapshot(None)
+    except Exception as exc:
+        return f"(snapshot unavailable: {exc})"
+
+
+async def _pod_log_text() -> str:
+    """Tail of the pod log for the self-correct prompt."""
+    try:
+        from backend.main import pod_logs
+        res = await pod_logs("all")
+        return str(res.get("logs") or "(no pod log)")
+    except Exception:
+        return "(pod log unavailable)"
+
+
+# ------------------------------------------------------------------ Action executors
+
+async def _build_launch_candidates() -> list[dict[str, Any]]:
+    """Cheapest-first GPU catalog for a server-side launch (mirror of the
+    frontend startPod candidate building)."""
+    try:
+        from backend.runpod_manager import runpod_manager
+        gpus = await runpod_manager.list_gpu_types()
+    except Exception:
+        gpus = []
+    priced = [g for g in gpus if (g.get("cost_per_hr") or 0) > 0]
+    priced.sort(key=lambda g: min(g.get("community_price") or g.get("cost_per_hr") or 0,
+                                   g.get("security_price") or g.get("cost_per_hr") or 0))
+    return [
+        {
+            "id": g.get("id") or g.get("gpuTypeId") or "",
+            "label": g.get("label") or g.get("displayName") or "",
+            "cost_per_hr": g.get("cost_per_hr") or 0,
+            "community_price": g.get("community_price") or 0,
+            "secure_price": g.get("secure_price") or 0,
+            "vram_gb": g.get("vram_gb") or 0,
+        }
+        for g in priced
+    ]
+
+
+async def _execute_backend_action(action: dict[str, Any]) -> str:
+    """Execute ONE action server-side using the same code paths the endpoints
+    use. Returns a human-readable result string. Raises on failure so the loop
+    can self-correct."""
+    action_type = str(action.get("type") or "")
+    from backend.runpod_manager import runpod_manager
+
+    if action_type == "launch_pod":
+        models = [dict(m) for m in (runpod_manager.state.queued_models or [])]
+        if not models:
+            raise RuntimeError("No models are queued. Add a model (add_model) before launching — a pod with no models cannot generate.")
+        gpu_id = str(action.get("gpu_id") or "").strip()
+        chosen = None
+        candidates = await _build_launch_candidates()
+        if gpu_id:
+            chosen = next((g for g in candidates if g.get("id") == gpu_id), None)
+        if not chosen:
+            chosen = candidates[0] if candidates else None
+            if not chosen:
+                raise RuntimeError("No available GPUs were found. Check your RunPod configuration.")
+            logger.info("[AgentLoop] Auto-selecting the cheapest available GPU for the plan: %s.", chosen.get("label"))
+        state = await runpod_manager.create_pod(
+            gpu_id=chosen["id"],
+            gpu_label=chosen.get("label") or chosen["id"],
+            cost_per_hr=chosen.get("cost_per_hr") or 0,
+            models=models,
+            custom_nodes=_server_custom_nodes(),
+            container_disk_gb=_server_disk_gb(),
+            gpu_candidates=candidates,
+            on_boot=None,
+            fallback_strategy="cheapest_fit",
+            use_baked_image=True,
+        )
+        return f"Pod launch started ({state.gpu_label or state.gpu_id}) — waiting for it to boot."
+
+    if action_type == "terminate_pod":
+        await runpod_manager.terminate_pod(reason="agent plan")
+        return "Pod terminated. Billing stopped."
+
+    if action_type == "add_model":
+        url = str(action.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            raise RuntimeError(f"'{url[:60]}' is not a real download link. Never queue a placeholder.")
+        model = {
+            "type": str(action.get("model_type") or action.get("type") or "checkpoints"),
+            "url": url,
+            "filename": str(action.get("filename") or "").strip(),
+            "size_mb": float(action.get("size_mb") or 0),
+        }
+        queued = runpod_manager.state.queued_models or []
+        dupe = any(
+            m.get("url") == url or (model["filename"] and str(m.get("filename") or "") == model["filename"])
+            for m in queued
+        )
+        if not dupe:
+            queued.append(model)
+            runpod_manager.state.queued_models = queued
+        return f"Model queued: {model['filename'] or url.rsplit('/', 1)[-1]} ({model['type']})."
+
+    if action_type == "clear_models":
+        runpod_manager.state.queued_models = []
+        return "Model queue cleared."
+
+    if action_type == "add_custom_node":
+        pack = str(action.get("pack") or "").strip()
+        url = str(action.get("url") or "").strip()
+        if not pack or not url:
+            raise RuntimeError("Both a pack name and a git URL are required for add_custom_node.")
+        if not url.startswith(("http://", "https://")):
+            raise RuntimeError(f"'{url[:60]}' is not a valid git URL.")
+        from backend.custom_node_registry import add_registry_entry
+        add_registry_entry(pack, url)
+        _server_custom_nodes_append(url)
+        return f"Custom node pack '{pack}' added to the registry + launch list."
+
+    if action_type == "generate":
+        return await _execute_generate(action)
+
+    if action_type == "use_recipe":
+        # Recipe selection mainly matters for the generate step (recipe_id).
+        # The frontend applies the DOM side; we record the selection server-side.
+        recipe_id = str(action.get("value") or action.get("recipe_id") or "").strip()
+        if not recipe_id:
+            raise RuntimeError("use_recipe needs a recipe id.")
+        _server_selected_recipe = recipe_id
+        return f"Recipe selected: {recipe_id}."
+
+    if action_type == "save_workflow":
+        from backend.recipe_library import save_ai_workflow
+        result = save_ai_workflow(
+            name=str(action.get("name") or ""),
+            graph=action.get("graph") or {},
+            context=str(action.get("context") or ""),
+            custom_nodes=action.get("custom_nodes") or [],
+        )
+        if isinstance(result, dict) and not result.get("ok", True) and result.get("error"):
+            raise RuntimeError(result["error"])
+        wid = result.get("workflow_id") if isinstance(result, dict) else ""
+        return f"Workflow saved to the library ({wid})."
+
+    if action_type == "edit_workflow":
+        from backend.recipe_library import edit_workflow as edit_lib_workflow
+        result = edit_lib_workflow(str(action.get("workflow") or ""), action.get("edits") or [])
+        if not result.get("ok"):
+            raise RuntimeError(result.get("error") or "Workflow edit rejected.")
+        return f"Workflow updated ({result.get('applied', 0)} field(s))."
+
+    if action_type in ("edit_knowledge", "edit_guidelines"):
+        from backend.main import assistant_guidelines_apply, assistant_knowledge_apply
+        payload = {
+            "find": str(action.get("find") or ""),
+            "replace": str(action.get("replace") or ""),
+        }
+        if action_type == "edit_knowledge":
+            from backend.main import KnowledgeEditRequest
+            req = KnowledgeEditRequest(**payload)
+            res = await assistant_knowledge_apply(req)
+            return str(res.get("message") or "Knowledge updated.")
+        payload["episodes"] = [str(e) for e in (action.get("episodes") or [])]
+        from backend.main import GuidelinesEditRequest
+        req = GuidelinesEditRequest(**payload)
+        res = await assistant_guidelines_apply(req)
+        return str(res.get("message") or "Guidelines updated.")
+
+    if action_type == "record_feedback":
+        from backend.main import TrackingFeedbackRequest, tracking_feedback
+        req = TrackingFeedbackRequest(
+            output=str(action.get("output") or ""),
+            liked=bool(action.get("liked")),
+            note=str(action.get("note") or ""),
+            ratings=dict(action.get("ratings") or {}),
+        )
+        await tracking_feedback(req)
+        return "Feedback recorded."
+
+    if action_type == "update_preferences":
+        from backend.main import TrackingPrefsRequest, tracking_preferences
+        req = TrackingPrefsRequest(preferences=dict(action.get("preferences") or {}))
+        await tracking_preferences(req)
+        return "Preferences updated."
+
+    if action_type == "add_listener":
+        from backend.agent_listeners import add_listener
+        listener = add_listener(dict(action.get("condition") or {}), str(action.get("response") or ""))
+        return f"Listener registered ({listener.get('id')})."
+
+    if action_type == "remove_listener":
+        from backend.agent_listeners import remove_listener
+        res = remove_listener(str(action.get("listener_id") or ""))
+        if not res.get("ok"):
+            raise RuntimeError(res.get("error") or "Could not remove the listener.")
+        return "Listener removed."
+
+    if action_type == "rebuild_image":
+        from backend.main import image_rebuild
+        await image_rebuild()
+        return "ComfyUI base image rebuild started in the background."
+
+    if action_type == "set_disk":
+        _server_disk_gb_value = max(int(action.get("disk_gb") or action.get("value") or 30), 10)
+        return f"Container disk set to {_server_disk_gb_value} GB for the next launch."
+
+    if action_type == "delete_recipe":
+        from backend.recipe_library import delete_recipe
+        recipe_id = str(action.get("recipe_id") or action.get("value") or "")
+        result = delete_recipe(recipe_id)
+        if not result.get("ok"):
+            raise RuntimeError(result.get("error") or "Could not delete the recipe.")
+        return f"Recipe '{recipe_id}' deleted."
+
+    if action_type == "import_recipe":
+        from backend.recipe_library import add_recipe
+        recipe = dict(action.get("recipe") or {})
+        recipe_id = add_recipe(recipe)
+        return f"Recipe imported ({recipe_id})."
+
+    if action_type == "request_raw_access":
+        from backend.assistant import load_knowledge
+        try:
+            from backend.model_tracking import get_summary
+            digest = json.dumps(get_summary(), ensure_ascii=False)[:4000]
+        except Exception:
+            digest = "(tracking unavailable)"
+        return f"[RAW DATA ACCESS — the user APPROVED your request]\n{digest}\n(scope: {action.get('scope') or 'recent tracking'})"
+
+    raise RuntimeError(f"AgentLoop cannot execute action type '{action_type}' server-side.")
+
+
+# Module-level server-side launch state (mirror of the frontend's form inputs,
+# so a backend-driven plan does not depend on the DOM).
+_server_custom_nodes_list: list[str] = []
+_server_disk_gb: int = 30
+_server_selected_recipe: str = ""
+
+
+def _server_custom_nodes() -> list[str]:
+    return list(_server_custom_nodes_list)
+
+
+def _server_custom_nodes_append(url: str) -> None:
+    if url and url not in _server_custom_nodes_list:
+        _server_custom_nodes_list.append(url)
+
+
+def _server_disk_gb() -> int:
+    return _server_disk_gb
+
+
+async def _execute_generate(action: dict[str, Any]) -> str:
+    """Run a generation against the pod and OBSERVE the output (or the exact
+    error), mirroring the frontend's waitForGenerationDone behavior."""
+    from backend.runpod_manager import runpod_manager
+    from backend.assistant import get_last_generation_error
+    from backend.main import GenerateRequest, generate as generate_endpoint
+
+    if runpod_manager.state.status != "running":
+        raise RuntimeError(
+            f"Pod is not running (status: {runpod_manager.state.status}). Launch the pod first — a pod must be running before generating."
+        )
+
+    payload = {
+        "workflow": str(action.get("workflow") or _server_workflow_name()),
+        "recipe_id": str(action.get("recipe_id") or _server_selected_recipe or ""),
+        "params": dict(action.get("params") or {}),
+    }
+    before_error = get_last_generation_error()
+    req = GenerateRequest(**payload)
+    try:
+        result = await generate_endpoint(req)
+    except Exception as exc:
+        # The endpoint already records the error for the assistant snapshot.
+        raise RuntimeError(f"Generation rejected: {exc}") from exc
+
+    prompt_id = str(result.get("prompt_id") or "")
+    return await _observe_generation(prompt_id, before_error)
+
+
+async def _observe_generation(prompt_id: str, before_error: str) -> str:
+    """Wait for the generation to produce a new output (or surface the error)."""
+    from backend.config import OUTPUT_DIR
+    from backend.assistant import get_last_generation_error
+
+    def newest_output() -> str | None:
+        try:
+            files = [
+                (f, f.stat().st_mtime_ns)
+                for f in OUTPUT_DIR.rglob("*") if f.is_file()
+            ]
+            if not files:
+                return None
+            files.sort(key=lambda x: x[1], reverse=True)
+            return files[0][0].name
+        except Exception:
+            return None
+
+    before = newest_output()
+    deadline = asyncio.get_running_loop().time() + 600
+    while asyncio.get_running_loop().time() < deadline:
+        if get_last_generation_error() and get_last_generation_error() != before_error:
+            raise RuntimeError(f"Generation failed: {get_last_generation_error()}")
+        after = newest_output()
+        if after and after != before:
+            return f"Image saved: {after}"
+        await asyncio.sleep(5)
+    raise RuntimeError("Generation did not produce an output in time.")
+
+
+def _server_workflow_name() -> str:
+    """Default workflow name — falls back to the library's first workflow."""
+    try:
+        from backend.recipe_library import load_library
+        wf = load_library().get("workflows", {})
+        if wf:
+            first = next(iter(wf.values()))
+            return str(first.get("id") or first.get("name") or "")
+    except Exception:
+        pass
+    return ""
+
+
+# ------------------------------------------------------------------ Step routing
+
+async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
+    """Execute one plan step, routing between backend-executable and form-bridge."""
+    action = step.get("action") or (step if (step.get("type")) else {})
+    action_type = str(action.get("type") or "")
+    if not action_type:
+        raise RuntimeError("Plan step has no action type.")
+
+    # Guarded actions always require approval — even inside an approved plan.
+    from backend.assistant import GUARDED_ACTIONS
+    if action_type in GUARDED_ACTIONS:
+        approval_id = f"ap_{uuid.uuid4().hex[:10]}"
+        ok = await _wait_for_approval(session, {
+            "approval_id": approval_id,
+            "action": action,
+            "reason": f"Guarded action '{action_type}' — this can spend money or change data, so it always needs your explicit approval.",
+            "kind": "action",
+        })
+        if not ok:
+            raise RuntimeError(f"The '{action_type}' step was denied.")
+        session.status = "running"
+
+    if action_type in BACKEND_EXECUTABLE:
+        return await _execute_backend_action(action)
+    if action_type in FORM_FILL_ONLY:
+        return await _wait_for_form_ack(session, action)
+    # Unknown action — ask the model loop to resolve (treated as a failure).
+    raise RuntimeError(f"Unknown action type '{action_type}'.")
+
+
+# ------------------------------------------------------------------ Main loop
+
+async def start_agent_run(goal: str, plan: list[dict[str, Any]], messages: list[dict[str, str]]) -> dict[str, Any]:
+    """Create and start an AgentLoop run. Returns {ok, run_id}."""
+    run_id = f"ag_{uuid.uuid4().hex[:12]}"
+    session = AgentSession(
+        run_id=run_id,
+        goal=str(goal or ""),
+        plan=[dict(s) for s in (plan or [])],
+        messages=[dict(m) for m in (messages or [])],
+    )
+    await register_session(session)
+    asyncio.create_task(_run_agent(session))
+    logger.info("[AgentLoop] Run %s started (goal=%.80s, %d plan step(s)).", run_id, session.goal, len(session.plan))
+    return {"ok": True, "run_id": run_id}
+
+
+async def _run_agent(session: AgentSession) -> None:
+    """Drive the execute→observe→decide→act loop."""
+    try:
+        await _broadcast({"type": "agent_run_started", "data": session.to_dict()})
+
+        # 0) PLAN ASSEMBLY — when no plan was supplied (e.g. a listener fired),
+        # ask the model to assemble one from the goal + live state.
+        if not session.plan:
+            assemble = await _call_model(session, (
+                f"Your goal: {session.goal}\n\n"
+                "Assemble an ordered plan (an app-plan block) of building-block "
+                "actions to reach this goal. Read the live app state first. "
+                "Guarded actions (launch_pod, generate, add_model, etc.) are "
+                "fine to include — they will each ask the user for approval. "
+                "Return ONLY the app-plan block."
+            ))
+            if assemble.get("error"):
+                session.status = "failed"
+                session.last_error = assemble["error"]
+                await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "assemble_failed", "error": assemble["error"]}})
+                return
+            if not assemble.get("plan"):
+                session.status = "failed"
+                session.last_error = "The agent could not assemble a plan for this goal."
+                await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "assemble_failed", "error": session.last_error}})
+                return
+            session.plan = [dict(s) for s in assemble["plan"]]
+            session.messages.append({"role": "assistant", "content": assemble.get("reply") or ""})
+            logger.info("[AgentLoop] Run %s assembled a %d-step plan from the goal.", session.run_id, len(session.plan))
+
+        # 1) PLAN APPROVAL — one card for the whole plan (user mandate).
+        approval_id = f"ap_{uuid.uuid4().hex[:10]}"
+        ok = await _wait_for_approval(session, {
+            "approval_id": approval_id,
+            "action": {"type": "plan_approve"},
+            "reason": f"Approve this {len(session.plan)}-step plan to let the agent run it. Billing/destructive steps each get their own approval card.",
+            "kind": "plan",
+        })
+        if not ok:
+            session.status = "cancelled"
+            await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "plan_denied"}})
+            return
+        session.status = "running"
+
+        # 2) EXECUTE STEPS with the self-correct loop.
+        while session.step_index < len(session.plan):
+            if session.cancelled_event.is_set():
+                session.status = "cancelled"
+                await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "cancelled"}})
+                return
+            step = session.plan[session.step_index]
+            step_num = session.step_index + 1
+            await _broadcast({"type": "agent_step_start", "data": {
+                "run_id": session.run_id,
+                "step_index": session.step_index,
+                "step": step,
+                "note": step.get("note") or "",
+            }})
+            try:
+                result = await _execute_step(session, step)
+                session.results.append({"step_num": step_num, "action": step.get("action", {}), "result": result, "ok": True})
+                session.consecutive_failures = 0
+                await _broadcast({"type": "agent_step_done", "data": {"run_id": session.run_id, "step_index": session.step_index, "result": result}})
+                session.step_index += 1
+            except Exception as exc:
+                err = str(exc)
+                session.consecutive_failures += 1
+                session.last_error = err
+                session.results.append({"step_num": step_num, "action": step.get("action", {}), "result": err, "ok": False})
+                await _broadcast({"type": "agent_step_failed", "data": {"run_id": session.run_id, "step_index": session.step_index, "error": err}})
+
+                if session.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+                    session.status = "failed"
+                    await _broadcast({"type": "agent_run_done", "data": {
+                        **session.to_dict(),
+                        "outcome": "too_many_failures",
+                        "error": err,
+                    }})
+                    return
+
+                # SELF-CORRECT: re-call the model with the failure + live state.
+                prompt = (
+                    f"[STEP {step_num} FAILED]\nGoal: {session.goal}\n\n"
+                    f"The step {json.dumps(step.get('action') or {}, ensure_ascii=False)[:600]} failed with:\n{err}\n\n"
+                    "Diagnose the root cause from the error and the live app state below. "
+                    "Then emit ONE of:\n"
+                    "1) an app-actions block with the fix step(s) to continue toward the goal "
+                    "(guarded steps will ask the user), and the loop will run them; or\n"
+                    "2) a web-tool block if you need to research first; or\n"
+                    "3) the text 'give up' if the goal cannot be reached.\n\n"
+                    "[Live app state]\n" + await _live_snapshot_text() +
+                    "\n\n[Pod log tail]\n" + (await _pod_log_text())[:1500]
+                )
+                fix = await _call_model(session, prompt)
+                if fix.get("error"):
+                    session.last_error = fix["error"]
+                    logger.error("[AgentLoop] Run %s self-correct model failed: %s", session.run_id, fix["error"])
+                    continue
+                if "give up" in (fix.get("reply") or "").lower():
+                    session.status = "failed"
+                    await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "gave_up", "error": err}})
+                    return
+                # Execute the fix action(s) inline (they count as results too).
+                fix_actions = fix.get("actions") or []
+                if not fix_actions:
+                    # The model replied but proposed nothing — treat as a retry.
+                    logger.info("[AgentLoop] Run %s self-correct reply had no actions — retrying the failed step.", session.run_id)
+                    continue
+                session.messages.append({"role": "assistant", "content": fix.get("reply") or ""})
+                for fix_action in fix_actions:
+                    if session.cancelled_event.is_set():
+                        break
+                    try:
+                        fix_result = await _execute_step(session, {"action": fix_action, "note": "self-correct fix"})
+                        session.results.append({"step_num": step_num, "action": fix_action, "result": fix_result, "ok": True, "fix": True})
+                        await _broadcast({"type": "agent_step_done", "data": {"run_id": session.run_id, "step_index": session.step_index, "result": fix_result, "fix": True}})
+                    except Exception as fexc:
+                        session.last_error = str(fexc)
+                        logger.warning("[AgentLoop] Run %s self-correct fix failed: %s", session.run_id, fexc)
+                        break
+
+        # 3) DONE.
+        session.status = "done"
+        done_count = sum(1 for r in session.results if r.get("ok"))
+        await _broadcast({"type": "agent_run_done", "data": {
+            **session.to_dict(),
+            "outcome": "done",
+            "done_count": done_count,
+            "errors": [r.get("result") for r in session.results if not r.get("ok")],
+        }})
+    except Exception as exc:
+        session.status = "failed"
+        session.last_error = str(exc)
+        logger.error("[AgentLoop] Run %s crashed: %s", session.run_id, exc)
+        await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "crash", "error": str(exc)}})
+    finally:
+        session.done_event.set()
+        await drop_session(run_id=session.run_id)
+        logger.info("[AgentLoop] Run %s finished with status '%s' (%d result(s)).", session.run_id, session.status, len(session.results))
+
+
+async def cancel_all_runs() -> None:
+    """Cancel every in-flight agent run (called on app shutdown). Never leaves a
+    pod billing on its own — the shutdown failsafe terminates the pod."""
+    for run_id in list(_SESSIONS.keys()):
+        await cancel_session(run_id)
+    logger.info("[AgentLoop] Cancelled all in-flight agent runs.")
