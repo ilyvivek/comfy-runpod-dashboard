@@ -147,6 +147,21 @@ desktop_app.py (pywebview window)
    variant. Also: a recipe's generation graph IS its linked library workflow
    (looked up by workflow_id), so editing that workflow DOES change what the
    recipe runs.
+   **DEEP PATH NORMALIZATION (fixed 2026-08-29, seen live):** model names inside
+   NESTED widget objects are normalized too — e.g. the rgthree "Power Lora
+   Loader" stores each entry as {"on": ..., "lora": "Krea2\\<file>.safetensors",
+   "strength": ...}. The 2026-08-27 fix only handled top-level inputs, so ALL 7
+   LoRAs in recipe tmpl9evj_kd were silently skipped by rgthree (prefix did not
+   match the pod's root-of-type-folder layout) and the image generated from the
+   RAW base model with no LoRAs — destroying realism/nudity fidelity. Now every
+   model-file string at any nesting depth is stripped to its basename.
+   **GRAPH-DRIVEN MODEL QUEUE (2026-08-29):** "Use" on a recipe queues ONLY the
+   models the graph actually references (`graph_model_filenames` from
+   GET /api/recipes, collected at any nesting depth) — unused models (e.g. an
+   AI-resolved checkpoint the graph never loads) are no longer downloaded on
+   every boot. The baked-image toggle is remembered across sessions
+   (localStorage), and a stale pod-readiness waiter is cancelled on
+   terminate/restart (no more duplicate "COMFYUI FULLY BOOTED" lines).
 3. `POST /prompt` with a random `client_id`; ComfyUI returns a `prompt_id`.
 3. A WebSocket to `/ws?clientId=...` streams `progress`, `executing` (node),
    `execution_error`, and `execution_success` events. IMPORTANT (verified from

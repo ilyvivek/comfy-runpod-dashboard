@@ -389,13 +389,33 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
         ready = await runpod_manager.wait_until_comfy_ready(timeout=float(est_seconds), on_boot=_on_boot, on_progress=_on_boot_progress)
         await broadcast({"type": "pod_ready", "data": {"ready": ready, "comfy_url": runpod_manager.state.proxy_base_url}})
 
-    asyncio.create_task(_wait_ready())
+    # STALE READINESS LOOP (fix 2026-08-29, seen live 2026-08-28 19:25 run):
+    # the old loop was fire-and-forget — terminating a pod and starting a new
+    # one left the OLD waiter running alongside the new one, producing duplicate
+    # "COMFYUI FULLY BOOTED" lines and racing boot-progress events. Cancel any
+    # previous waiter before starting a new one.
+    global _readiness_task
+    if _readiness_task and not _readiness_task.done():
+        _readiness_task.cancel()
+        logger.info("[Server] Cancelled the previous pod-readiness waiter before starting a new one.")
+    _readiness_task = asyncio.create_task(_wait_ready())
     return state.to_dict()
+
+
+# The background pod-readiness waiter started by /api/pod/start (cancelled and
+# replaced on every new start / terminate so stale loops never race — fix
+# 2026-08-29, seen live: duplicate "COMFYUI FULLY BOOTED" lines).
+_readiness_task: asyncio.Task | None = None
 
 
 @app.post("/api/pod/terminate")
 async def pod_terminate() -> dict[str, Any]:
     logger.info("[Server] Terminate requested from the dashboard (or app exit failsafe).")
+    global _readiness_task
+    if _readiness_task and not _readiness_task.done():
+        _readiness_task.cancel()
+        logger.info("[Server] Cancelled the pod-readiness waiter (pod terminated).")
+        _readiness_task = None
     state = await runpod_manager.terminate_pod(reason="dashboard request")
     # END-OF-SESSION REBUILD (2026-08-27, tiered GHCR design): when a family
     # image is stale (a new tier-2 model appeared since the last build), rebuild
@@ -2085,6 +2105,39 @@ async def recipes_import_folder() -> dict[str, Any]:
     return {"ok": True, "path": str(folder)}
 
 
+_MODEL_FILE_EXTS = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".sft", ".gguf")
+
+
+def _graph_model_filenames(graph: dict[str, Any]) -> list[str]:
+    """Every model FILENAME the graph actually loads, at any nesting depth.
+
+    Walks all node inputs (including nested widget objects like the rgthree
+    "Power Lora Loader" entries, whose lora names sit inside
+    {"on": ..., "lora": "Krea2\\<file>.safetensors", "strength": ...} dicts) and
+    collects every string that looks like a model file. Used so "Use" queues
+    ONLY what the graph references instead of every model attached to the
+    recipe (fix 2026-08-29, seen live: an unused 8 GB checkpoint was queued and
+    downloaded on every boot).
+    """
+    found: set[str] = set()
+
+    def _walk(container: Any) -> None:
+        if isinstance(container, dict):
+            for val in container.values():
+                _walk(val)
+        elif isinstance(container, list):
+            for val in container:
+                _walk(val)
+        elif isinstance(container, str):
+            if container.lower().endswith(_MODEL_FILE_EXTS):
+                found.add(container.replace("\\", "/").rsplit("/", 1)[-1].strip())
+
+    for node in (graph or {}).values():
+        if isinstance(node, dict):
+            _walk(node.get("inputs", {}))
+    return sorted(found)
+
+
 @app.get("/api/recipes")
 async def recipes_list() -> dict[str, Any]:
     """The full library (models + workflows + recipes) for the management UI.
@@ -2118,6 +2171,11 @@ async def recipes_list() -> dict[str, Any]:
         missing = list(dict.fromkeys(resolved["missing"] + class_resolved["missing"]))
         recipe["custom_node_urls"] = urls
         recipe["custom_node_missing"] = missing
+        # GRAPH-REFERENCED MODELS (fix 2026-08-29): the exact filenames the
+        # recipe's graph loads — the frontend queues ONLY these on "Use", so
+        # unused models (e.g. an AI-resolved checkpoint the graph never loads)
+        # are not downloaded on every boot.
+        recipe["graph_model_filenames"] = _graph_model_filenames(graph)
         # SOURCE-IMAGE URL (user mandate 2026-08-28): expose the stored source
         # image so the recipe card/detail can show what the recipe came from.
         if recipe.get("source_image"):
@@ -2184,6 +2242,8 @@ async def recipes_detail(recipe_id: str) -> dict[str, Any]:
     missing = list(dict.fromkeys(resolved["missing"] + class_resolved["missing"]))
     recipe["custom_node_urls"] = urls
     recipe["custom_node_missing"] = missing
+    # GRAPH-REFERENCED MODELS (fix 2026-08-29) — mirrors recipes_list.
+    recipe["graph_model_filenames"] = _graph_model_filenames(graph)
     # SOURCE-IMAGE URL (user mandate 2026-08-28): expose the stored source image
     # so the recipe detail/edit view can show what the recipe came from.
     if recipe.get("source_image"):

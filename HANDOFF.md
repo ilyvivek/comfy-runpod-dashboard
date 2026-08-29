@@ -826,6 +826,27 @@ queued-models list or building blocks; if it is not there, the AI must ask
 instead of guessing. `assistant_knowledge.md` updated with both facts.
 AGENTS.md moved to `.roo/AGENTS.md` (root copy deleted). Exe REBUILD REQUIRED
 (bundled assistant_knowledge.md + backend changed).
+**FOLLOW-UP FIXES (2026-08-29, same day, exe REBUILT, pending user
+verification):** the 19:29 run after the injection fix SUCCEEDED but the image
+quality was terrible — ROOT CAUSE: the recipe's rgthree "Power Lora Loader"
+stores each LoRA as {"on": ..., "lora": "Krea2\\<file>.safetensors", ...} and
+the 2026-08-27 path normalization only handled TOP-LEVEL inputs, so ALL 7 LoRAs
+were silently skipped and the image generated from the RAW base model with no
+LoRAs at cfg=1/12 steps. FIXED: (1) DEEP path normalization walks the whole
+inputs tree (dicts/lists, any depth) in [`backend/comfy_client.py`]
+(backend/comfy_client.py); (2) GRAPH-DRIVEN MODEL QUEUE — "Use" queues ONLY the
+models the graph references (`graph_model_filenames` added to GET /api/recipes
+and /api/recipes/{id} in [`backend/main.py`](backend/main.py), consumed by
+`queueGraphModels()` in [`frontend/app.js`](frontend/app.js)) so the unused
+8 GB checkpoint is no longer downloaded every boot; (3) the baked-image toggle
+is persisted in localStorage (user request — it now remembers across
+sessions); (4) the pod-readiness waiter is cancelled on terminate/restart
+(`_readiness_task` in main.py — no more duplicate "COMFYUI FULLY BOOTED"
+lines). VERIFIED with a temp test mirroring the exact rgthree structure (all 7
+nested LoRA names stripped; strengths/links/header untouched; temp file
+deleted). Seed handling intentionally left as-is (user decision 2026-08-29).
+NOTE: the first pod start of the 19:25 run was an INTENTIONAL user stop (they
+did not want the baked image) — not an inefficiency.
 
 ### 3A. REBUILD THE EXE + USER-VERIFY THE IMPORT RECIPE FIXES (2026-08-28)
 

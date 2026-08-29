@@ -1129,15 +1129,12 @@ async function refreshRecipes() {
                 $("negative-input").value = recipe.negative_prompt || "";
                 if (recipe.settings?.steps) $("steps-input").value = recipe.settings.steps;
                 if (recipe.settings?.cfg) $("cfg-input").value = recipe.settings.cfg;
-                // Model rows: look up each model's download URL from the shared
-                // library models collection (the recipe refs carry filename/type
-                // but not the URL).
-                const models = (state.recipeLibrary?.models || {});
-                for (const m of recipe.models || []) {
-                    const libModel = models[m.filename] || {};
-                    const type = m.type === "models" ? "checkpoints" : (m.type || "checkpoints");
-                    addModelRow(type, libModel.url || "", m.filename);
-                }
+                // Model rows: ONLY the models the recipe's GRAPH actually loads
+                // (fix 2026-08-29, seen live: an unused 8 GB checkpoint was
+                // queued and downloaded on every boot because the whole model
+                // list was queued). Falls back to the full list on older
+                // backends that don't send graph_model_filenames.
+                queueGraphModels(recipe);
                 // Custom-node git URLs into the nodes box (resolved by the
                 // backend from the registry). Any pack without a URL is flagged.
                 const nodeUrls = recipe.custom_node_urls || [];
@@ -1173,6 +1170,29 @@ async function refreshRecipes() {
         console.log(`[Dashboard] Recipe library: ${recipes.length} recipe(s) shown.`);
     } catch (err) {
         log(`[Dashboard] Could not load the recipe library: ${err?.message || err}`, "err");
+    }
+}
+
+// Queue model rows for a recipe — ONLY the models its graph actually loads
+// (fix 2026-08-29, seen live: an unused 8 GB checkpoint was queued and
+// downloaded on every boot because the recipe's WHOLE model list was queued).
+// Falls back to the full list when the backend didn't send
+// graph_model_filenames (older exe / version skew).
+function queueGraphModels(recipe) {
+    const models = (state.recipeLibrary?.models || {});
+    const graphFiles = Array.isArray(recipe.graph_model_filenames) ? recipe.graph_model_filenames : null;
+    const wanted = (recipe.models || []).filter((m) => {
+        if (!graphFiles) return true; // defensive fallback: queue everything
+        return graphFiles.includes(m.filename);
+    });
+    const skipped = (recipe.models || []).length - wanted.length;
+    for (const m of wanted) {
+        const libModel = models[m.filename] || {};
+        const type = m.type === "models" ? "checkpoints" : (m.type || "checkpoints");
+        addModelRow(type, libModel.url || "", m.filename);
+    }
+    if (skipped > 0) {
+        log(`Recipe "${recipe.name}": queued ${wanted.length} graph-referenced model(s), skipped ${skipped} the graph never loads (faster + cheaper boots).`);
     }
 }
 
@@ -2803,12 +2823,8 @@ async function init() {
                 $("negative-input").value = recipe.negative_prompt || "";
                 if (recipe.settings?.steps) $("steps-input").value = recipe.settings.steps;
                 if (recipe.settings?.cfg) $("cfg-input").value = recipe.settings.cfg;
-                const models = (state.recipeLibrary?.models || {});
-                for (const m of recipe.models || []) {
-                    const libModel = models[m.filename] || {};
-                    const type = m.type === "models" ? "checkpoints" : (m.type || "checkpoints");
-                    addModelRow(type, libModel.url || "", m.filename);
-                }
+                // ONLY the models the recipe's graph loads (fix 2026-08-29).
+                queueGraphModels(recipe);
                 state.selectedRecipe = recipe.id;
                 const hint = $("recipe-source-hint");
                 hint.hidden = false;
@@ -3836,6 +3852,18 @@ async function addCustomNode() {
     await refreshRecipes();
     await refreshCustomNodes();
     await refreshBakedImages();
+    // BAKED-IMAGE TOGGLE PERSISTENCE (fix 2026-08-29, user request): remember
+    // the "Use pre-built ComfyUI image" choice across sessions instead of
+    // always resetting to the HTML default (on) at every launch.
+    const bakedToggle = $("use-baked-image");
+    if (bakedToggle) {
+        const saved = localStorage.getItem("use_baked_image");
+        if (saved !== null) bakedToggle.checked = saved === "1";
+        bakedToggle.addEventListener("change", () => {
+            localStorage.setItem("use_baked_image", bakedToggle.checked ? "1" : "0");
+            log(`Baked-image toggle saved: ${bakedToggle.checked ? "ON" : "OFF"} (remembered across sessions).`);
+        });
+    }
     await refreshListeners();
     $("btn-refresh-listeners").addEventListener("click", refreshListeners);
     log("Dashboard ready.", "ok");

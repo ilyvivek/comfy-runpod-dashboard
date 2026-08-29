@@ -147,30 +147,57 @@ class ComfyClient:
             else:
                 logger.info("[ComfyClient] diffusion_model=%s had no unet_name loader input (graph does not use a UNETLoader) — nothing to do.", diffusion_model)
 
-        # PATH-NORMALIZATION (fix 2026-08-27, seen live): recipe graphs exported
-        # from ComfyUI store model names WITH a subfolder prefix, e.g.
-        # unet_name: "Krea2\\krea2_raw_int8_convrot.safetensors". But the app
-        # downloads every model to the ROOT of its type folder
+        # PATH-NORMALIZATION (fix 2026-08-27, DEEPENED 2026-08-29, seen live):
+        # recipe graphs exported from ComfyUI store model names WITH a subfolder
+        # prefix, e.g. unet_name: "Krea2\\krea2_raw_int8_convrot.safetensors".
+        # But the app downloads every model to the ROOT of its type folder
         # (models/diffusion_models/krea2_raw_int8_convrot.safetensors), so the
-        # prefixed name never matches and ComfyUI rejects the graph with
-        # "unet_name: 'Krea2\\...' not in ['krea2_raw_int8_convrot.safetensors']".
-        # Strip any leading subfolder path from every model-name input so it
-        # matches what is actually on the pod. This runs even when no checkpoint
-        # param was set (the queued model may be a diffusion_models/text_encoders,
-        # not a "checkpoint", so params["checkpoint"] is empty).
+        # prefixed name never matches. The 2026-08-27 fix only handled TOP-LEVEL
+        # inputs — it missed NESTED widget objects like the rgthree
+        # "Power Lora Loader" node, whose entries look like
+        #   "lora_1": {"on": true, "lora": "Krea2\\<file>.safetensors", "strength": 1}
+        # (seen live 2026-08-28 19:29 run: ALL 7 LoRAs were silently skipped by
+        # rgthree because of the prefix — the image generated from the RAW base
+        # model with no LoRAs, destroying realism/nudity fidelity). Now the
+        # normalization walks the ENTIRE inputs tree (dicts + lists, any depth)
+        # and strips the prefix from EVERY model-file string it finds.
+        _MODEL_EXT = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".sft", ".gguf")
+
+        def _strip_prefix(value: str) -> str | None:
+            if not (isinstance(value, str) and value.lower().endswith(_MODEL_EXT)):
+                return None
+            if "\\" not in value and "/" not in value:
+                return None
+            base = value.replace("\\", "/").rsplit("/", 1)[-1].strip()
+            return base if base and base != value else None
+
+        def _deep_normalize(container: Any) -> int:
+            hits = 0
+            if isinstance(container, dict):
+                for key, val in list(container.items()):
+                    if isinstance(val, str):
+                        base = _strip_prefix(val)
+                        if base:
+                            container[key] = base
+                            hits += 1
+                    elif isinstance(val, (dict, list)):
+                        hits += _deep_normalize(val)
+            elif isinstance(container, list):
+                for idx, val in enumerate(container):
+                    if isinstance(val, str):
+                        base = _strip_prefix(val)
+                        if base:
+                            container[idx] = base
+                            hits += 1
+                    elif isinstance(val, (dict, list)):
+                        hits += _deep_normalize(val)
+            return hits
+
         norm_hits = 0
         for node in wf.values():
-            inputs = node.get("inputs", {})
-            for field_name in ("ckpt_name", "unet_name", "clip_name", "vae_name", "lora_name"):
-                val = inputs.get(field_name)
-                if isinstance(val, str) and ("\\" in val or "/" in val):
-                    # Take only the basename after the last path separator.
-                    base = val.replace("\\", "/").rsplit("/", 1)[-1].strip()
-                    if base and base != val:
-                        inputs[field_name] = base
-                        norm_hits += 1
+            norm_hits += _deep_normalize(node.get("inputs", {}))
         if norm_hits:
-            logger.info("[ComfyClient] Normalized %d model-name input(s) by stripping subfolder prefixes (e.g. 'Krea2\\model.safetensors' -> 'model.safetensors') so they match the pod's root-of-type-folder layout.", norm_hits)
+            logger.info("[ComfyClient] Normalized %d model-name input(s) by stripping subfolder prefixes (e.g. 'Krea2\\model.safetensors' -> 'model.safetensors') so they match the pod's root-of-type-folder layout — including nested widget values (rgthree Power Lora Loader etc.).", norm_hits)
 
         # LoRA trigger words appended to the positive prompt, if provided.
         trigger = params.get("lora_trigger")
