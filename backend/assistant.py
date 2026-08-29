@@ -492,6 +492,14 @@ steps still ask the user). So:
 - Form-fill steps (set_prompt, set_seed, set_gpu, etc.) are applied to the
   dashboard by the frontend bridge; backend steps (launch_pod, generate,
   add_model, edit_workflow, memory writes, listeners) run server-side.
+- ALWAYS include the SETTINGS steps in a generation plan: set_steps,
+  set_cfg, set_sampler, set_scheduler (chosen for the base model — e.g. Krea/
+  Flux ≈ steps 8-12, cfg 1, euler/simple). A plan that launches and generates
+  with only a prompt but no sampler/settings leaves the settings at defaults.
+- Pick models ONLY via propose_combos (builds 3 combos from the recipe
+  library) or add_model with a REAL URL that came from the library / Civitai
+  resolve — never hand-pick a URL from memory, and never omit the model step
+  (seen live: a plan launched with 0 models and generated nothing).
 
 PLAN, NOT SINGLE ACTIONS (user mandate 2026-08-25): when the user asks you to
 create/generate an image, ALWAYS reply with an app-plan — NEVER a bare

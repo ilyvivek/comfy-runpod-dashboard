@@ -3651,10 +3651,29 @@ async function init() {
                 window.__agentPlanCards = window.__agentPlanCards || new Map();
                 window.__agentPlanCards.set(planCard, { plan, card: planCard });
                 try {
+                    // The run's "goal" should be the user's SUBSTANTIVE request,
+                    // not the throwaway confirmation that just got sent. Use the
+                    // last real user goal in history when the latest message is a
+                    // short ack like "sounds good" / "yes" / "ok" (seen live:
+                    // the run's goal was literally "Sounds good").
+                    let goalText = String(text || "").trim();
+                    const isShortAck = /^(yes|yep|yeah|ok|okay|sounds? good|perfect|great|go ahead|do it|sure)\b/i.test(goalText) && goalText.split(/\s+/).length <= 4;
+                    if (isShortAck) {
+                        for (let i = assistantHistory.length - 1; i >= 0; i--) {
+                            const h = assistantHistory[i];
+                            if (h && h.role === "user" && typeof h.content === "string") {
+                                const c = h.content.trim();
+                                if (c && c.length > 20 && !/^\[FEEDBACK/.test(c)) {
+                                    goalText = c.slice(0, 500);
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     const res = await api("/api/agent/start", {
                         method: "POST",
                         body: JSON.stringify({
-                            goal: text,
+                            goal: goalText,
                             plan,
                             messages: assistantHistory.slice(-12),
                         }),

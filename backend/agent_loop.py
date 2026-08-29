@@ -301,22 +301,30 @@ async def _wait_for_form_ack(session: AgentSession, action: dict[str, Any]) -> s
     as that arrives. On cancellation, the waiter resolves with an error.
     """
     session.status = "running"
-    session._form_future = asyncio.get_running_loop().create_future()
-    await _broadcast({
-        "type": "agent_form_update",
-        "data": {"run_id": session.run_id, "action": action},
-    })
-    waiters = {
-        asyncio.create_task(asyncio.shield(session._form_future)),
-        asyncio.create_task(session.cancelled_event.wait()),
-    }
-    done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
-    if session.cancelled_event.is_set():
-        raise RuntimeError("Agent run was cancelled while waiting for the form.")
+    loop = asyncio.get_running_loop()
+    future = loop.create_future()
+    session._form_future = future
+    cancelled_waiter = loop.create_task(session.cancelled_event.wait())
     try:
-        return str(session._form_future.result())
-    except Exception as exc:
-        raise RuntimeError(f"Form action {action.get('type')} failed: {exc}") from exc
+        await _broadcast({
+            "type": "agent_form_update",
+            "data": {"run_id": session.run_id, "action": action},
+        })
+        done, _ = await asyncio.wait(
+            {future, cancelled_waiter},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if session.cancelled_event.is_set():
+            raise RuntimeError("Agent run was cancelled while waiting for the form.")
+        try:
+            return str(future.result())
+        except Exception as exc:
+            raise RuntimeError(f"Form action {action.get('type')} failed: {exc}") from exc
+    finally:
+        session._form_future = None
+        # Ensure the run's own state is clean and the cancelled waiter is done.
+        if not cancelled_waiter.done():
+            cancelled_waiter.cancel()
 
 
 async def report_form_result(run_id: str, result: str, error: str = "") -> dict[str, Any]:
@@ -788,9 +796,14 @@ async def _run_agent(session: AgentSession) -> None:
                     return
 
                 # SELF-CORRECT: re-call the model with the failure + live state.
+                # Give it the ORIGINAL plan too, so it can see the remaining
+                # steps (seen live: a failing form-fill step lost all context).
+                plan_preview = json.dumps(session.plan, ensure_ascii=False)[:1200]
                 prompt = (
-                    f"[STEP {step_num} FAILED]\nGoal: {session.goal}\n\n"
-                    f"The step {json.dumps(step.get('action') or {}, ensure_ascii=False)[:600]} failed with:\n{err}\n\n"
+                    f"[STEP {step_num} FAILED]\nGoal: {session.goal or '(none captured)'}\n\n"
+                    f"The step that failed: {json.dumps(step.get('action') or {}, ensure_ascii=False)[:600]}\n"
+                    f"Error: {err}\n\n"
+                    f"[The ORIGINAL {len(session.plan)}-step plan]\n{plan_preview}\n\n"
                     "Diagnose the root cause from the error and the live app state below. "
                     "Then emit ONE of:\n"
                     "1) an app-actions block with the fix step(s) to continue toward the goal "

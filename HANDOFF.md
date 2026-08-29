@@ -1,9 +1,23 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-29 (thirty-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-29 (thirty-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-29, session 38 — TRUE AUTONOMOUS AGENT):** implemented and exe-REBUILT
+**NEW (2026-08-29, session 39 — AGENT LOOP BUGFIX from the first live run):** the
+first real agent run (`ag_821759883291`, 22:02) exposed a crash: `_wait_for_form_ack`
+called `asyncio.create_task(asyncio.shield(future))` — `create_task` needs a
+coroutine, not a Future — so every form-fill step (set_prompt, set_negative_prompt)
+raised "a coroutine was expected", the self-correct loop kept re-failing, and the run
+ended `failed` (4 results) after an OpenRouter 502. FIXED: the waiter now awaits the
+Future directly (no create_task on a Future) and clears `_form_future` in a `finally`
+(no more dangling 409s). Also fixed: (1) the run's goal was literally "Sounds good" —
+the frontend now passes the last SUBSTANTIVE user request instead of the throwaway
+confirmation; (2) the self-correct prompt now includes the ORIGINAL plan so a failing
+step keeps context; (3) the system prompt now REQUIRES set_steps/cfg/sampler/scheduler
+steps and propose_combos for model picks (the run skipped settings and hand-picked
+URLs). Verified: form-bridge smoke test passed (ack round-trip + error path + state
+cleanup), `node --check` passes, exe REBUILT. User must re-verify per Section 3D.
+**EARLIER (2026-08-29, session 38 — TRUE AUTONOMOUS AGENT):** implemented and exe-REBUILT
 the server-side AgentLoop engine. The assistant's plans now run in a SERVER-SIDE
 loop (`backend/agent_loop.py`) that executes each step reusing the same server code
 paths, OBSERVES the result, and on a failure re-calls the model with the error +
