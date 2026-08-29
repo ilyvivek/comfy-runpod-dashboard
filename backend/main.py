@@ -104,7 +104,18 @@ _progress_sockets: set[WebSocket] = set()
 async def broadcast(event: dict[str, Any]) -> None:
     """Send one progress event to every connected dashboard."""
     dead: list[WebSocket] = []
-    payload = json.dumps(event)
+    # SAFE SERIALIZE (fix 2026-08-29): a stray non-serializable value in an
+    # event (e.g. a function object that slipped into a plan step) must never
+    # crash the broadcast — convert it to its string form instead.
+    def _default(o: Any) -> Any:
+        try:
+            return str(o)
+        except Exception:
+            return "<unserializable>"
+    try:
+        payload = json.dumps(event, default=_default)
+    except Exception:
+        payload = json.dumps({"type": event.get("type", "unknown"), "data": {"error": "event not serializable"}})
     for ws in _progress_sockets:
         try:
             await ws.send_text(payload)

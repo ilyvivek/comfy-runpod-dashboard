@@ -1,9 +1,22 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-29 (forty-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-29 (forty-second handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-29, session 41 — MISSING-MODEL FIX + DEFAULT MODEL + LOGGING from
+**NEW (2026-08-29, session 42 — SELF-CORRECT JSON CRASH FIX from run
+ag_585b7710db50):** the run got much further (14-step plan approved, models
+queued, launch started, bootstrap generated) but the SELF-CORRECT path crashed
+with `Object of type function is not JSON serializable` — a stray function value
+in a plan/action hit `json.dumps` in the self-correct prompt builder. FIXED:
+(1) added `_safe_json` (default= str) and `_sanitize` (recursive, converts any
+non-serializable value to its string form) helpers in `backend/agent_loop.py`;
+(2) sanitize the plan at ingest (`start_agent_run` + assembled plan) and each
+fix action before execute; (3) hardened `broadcast()` in `backend/main.py` with
+a safe serializer so a non-serializable event value can never crash the
+websocket. Verified: `_sanitize`/`_safe_json` convert a lambda to a string
+without crashing, backend imports clean, exe REBUILT. User must re-verify per
+Section 3D.
+**EARLIER (2026-08-29, session 41 — MISSING-MODEL FIX + DEFAULT MODEL + LOGGING from
 run 23:17):** the run got past launch (pod booted in 86s, checkpoint + LoRAs
 downloaded) but EVERY generate failed with `value_not_in_list` because the
 DIFFUSION MODEL and TEXT ENCODER were MISSING on the pod (empty [] lists) —

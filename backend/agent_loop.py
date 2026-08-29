@@ -43,6 +43,40 @@ import httpx
 
 logger = logging.getLogger("AgentLoop")
 
+
+def _sanitize(obj: Any) -> Any:
+    """Recursively convert any non-JSON-serializable value (e.g. a function
+    object that slipped into a model-returned action) to its string form, so it
+    can never crash a later json.dumps or websocket broadcast. Returns a
+    JSON-safe copy. Never raises."""
+    if isinstance(obj, dict):
+        return {k: _sanitize(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize(v) for v in obj]
+    if isinstance(obj, (str, int, float, bool)) or obj is None:
+        return obj
+    try:
+        return str(obj)
+    except Exception:
+        return "<unserializable>"
+
+
+def _safe_json(obj: Any) -> str:
+    """JSON-serialize an object, converting any non-serializable value (e.g. a
+    function object that slipped into a plan step) to its string form. The
+    self-correct path json.dumps the plan, and a stray function once crashed the
+    run with 'Object of type function is not JSON serializable' (seen live
+    2026-08-29). Never raises."""
+    def _default(o: Any) -> Any:
+        try:
+            return str(o)
+        except Exception:
+            return "<unserializable>"
+    try:
+        return json.dumps(obj, ensure_ascii=False, default=_default)
+    except Exception:
+        return str(obj)
+
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_TIMEOUT = 180.0
 MAX_CONSECUTIVE_FAILURES = 4
@@ -836,7 +870,7 @@ async def start_agent_run(goal: str, plan: list[dict[str, Any]], messages: list[
     session = AgentSession(
         run_id=run_id,
         goal=str(goal or ""),
-        plan=[dict(s) for s in (plan or [])],
+        plan=[_sanitize(dict(s)) for s in (plan or [])],
         messages=[dict(m) for m in (messages or [])],
     )
     await register_session(session)
@@ -871,7 +905,7 @@ async def _run_agent(session: AgentSession) -> None:
                 session.last_error = "The agent could not assemble a plan for this goal."
                 await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "assemble_failed", "error": session.last_error}})
                 return
-            session.plan = [dict(s) for s in assemble["plan"]]
+            session.plan = [_sanitize(dict(s)) for s in assemble["plan"]]
             session.messages.append({"role": "assistant", "content": assemble.get("reply") or ""})
             logger.info("[AgentLoop] Run %s assembled a %d-step plan from the goal.", session.run_id, len(session.plan))
 
@@ -928,10 +962,10 @@ async def _run_agent(session: AgentSession) -> None:
                 # SELF-CORRECT: re-call the model with the failure + live state.
                 # Give it the ORIGINAL plan too, so it can see the remaining
                 # steps (seen live: a failing form-fill step lost all context).
-                plan_preview = json.dumps(session.plan, ensure_ascii=False)[:1200]
+                plan_preview = _safe_json(session.plan)[:1200]
                 prompt = (
                     f"[STEP {step_num} FAILED]\nGoal: {session.goal or '(none captured)'}\n\n"
-                    f"The step that failed: {json.dumps(step.get('action') or {}, ensure_ascii=False)[:600]}\n"
+                    f"The step that failed: {_safe_json(step.get('action') or {})[:600]}\n"
                     f"Error: {err}\n\n"
                     f"[The ORIGINAL {len(session.plan)}-step plan]\n{plan_preview}\n\n"
                     "Diagnose the root cause from the error and the live app state below. "
@@ -963,6 +997,9 @@ async def _run_agent(session: AgentSession) -> None:
                     if session.cancelled_event.is_set():
                         break
                     try:
+                        # Sanitize so a stray function value can never crash a
+                        # later json.dumps / broadcast (seen live 2026-08-29).
+                        fix_action = _sanitize(fix_action)
                         fix_result = await _execute_step(session, {"action": fix_action, "note": "self-correct fix"})
                         session.results.append({"step_num": step_num, "action": fix_action, "result": fix_result, "ok": True, "fix": True})
                         await _broadcast({"type": "agent_step_done", "data": {"run_id": session.run_id, "step_index": session.step_index, "result": fix_result, "fix": True}})
