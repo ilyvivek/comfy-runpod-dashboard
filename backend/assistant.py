@@ -288,15 +288,29 @@ Available action types:
                                                     RECIPE is the active generation source, edit
                                                     the workflow_id shown in the snapshot's
                                                     "ACTIVE generation source: RECIPE <id>"
-                                                    line — NOT a random workflow. Editing the
-                                                    wrong workflow does nothing because
-                                                    generation uses the recipe's OWN stored
-                                                    graph. If the snapshot does not show a
+                                                    line — NOT a random workflow. A recipe's
+                                                    generation graph IS its linked library
+                                                    workflow (looked up by workflow_id), so
+                                                    editing that workflow DOES change what the
+                                                    recipe runs. If the snapshot does not show a
                                                     recipe as active, prefer use_recipe to select
                                                     the recipe first, then edit its workflow.
                                                     (Note: subfolder-prefixed model names in the
                                                     graph are now auto-stripped at generate time,
                                                     so you usually do NOT need to edit them.)
+                                                    CRITICAL (fix 2026-08-29, seen live): every
+                                                    edit VALUE for a model-name field
+                                                    (ckpt_name/unet_name/clip_name/vae_name/
+                                                    lora_name) MUST be an EXACT filename that
+                                                    appears in the snapshot's queued-models list
+                                                    or building blocks — NEVER a name you
+                                                    guessed or half-remembered. Inventing a
+                                                    filename (e.g. a plausible-looking variant)
+                                                    makes ComfyUI reject the whole prompt with
+                                                    "value not in list" and wastes a paid pod
+                                                    minute. If the correct filename is not in
+                                                    the snapshot, say so and ask the user
+                                                    instead of guessing.
 - {"type": "save_workflow", "name": "short name", "graph": {...}, "context": "plain-English description of the prompt/use-case this workflow was built for", "custom_nodes": ["pack1"]}
                                                     — save an AI-composed workflow into the
                                                     library so it can be reused and studied

@@ -132,6 +132,21 @@ desktop_app.py (pywebview window)
    workflow..." before the fallback kicked in. The scan is only used when NO
    checkpoint was queued (pod launched with 0 models, or a model added
    post-launch).
+   **TYPE-AWARE INJECTION (fixed 2026-08-29, seen live):** the queued checkpoint
+   is injected ONLY into `ckpt_name` inputs (CheckpointLoaderSimple), and the
+   queued `diffusion_models` filename is injected ONLY into `unet_name` inputs
+   (UNETLoader). The old code wrote the checkpoint into BOTH, which made
+   ComfyUI reject every Krea-2-style generation with
+   `unet_name: '<checkpoint>' not in ['<diffusion model>']` (seen live
+   2026-08-28 18:38 run, recipe tmpl9evj_kd). A UNETLoader reads
+   `models/diffusion_models/`, NOT `models/checkpoints/` — the two loader types
+   are never interchangeable.
+   **edit_workflow values (2026-08-29):** every model-name edit value
+   (ckpt_name/unet_name/clip_name/vae_name/lora_name) MUST be an EXACT filename
+   from the snapshot's queued-models list or building blocks — never a guessed
+   variant. Also: a recipe's generation graph IS its linked library workflow
+   (looked up by workflow_id), so editing that workflow DOES change what the
+   recipe runs.
 3. `POST /prompt` with a random `client_id`; ComfyUI returns a `prompt_id`.
 3. A WebSocket to `/ws?clientId=...` streams `progress`, `executing` (node),
    `execution_error`, and `execution_success` events. IMPORTANT (verified from

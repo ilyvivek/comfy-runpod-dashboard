@@ -687,6 +687,28 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 "Generation will probably be rejected by ComfyUI."
             )
 
+    # QUEUED DIFFUSION MODEL (fix 2026-08-29, seen live): a UNETLoader graph
+    # (Krea-2 style) reads models/diffusion_models/, NOT models/checkpoints/.
+    # The old code only ever injected the queued CHECKPOINT, and the injection
+    # wrote it into unet_name too — ComfyUI rejected the prompt with
+    # "unet_name: '<checkpoint>' not in ['<diffusion model>']". Now the queued
+    # diffusion_models filename is passed separately so inject_parameters can
+    # put each filename into the loader type it belongs to.
+    queued_diffusion = next(
+        (
+            (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
+            for m in (runpod_manager.state.queued_models or [])
+            if m.get("type") == "diffusion_models"
+        ),
+        None,
+    )
+    if queued_diffusion and queued_diffusion.lower().endswith((".safetensors", ".ckpt", ".bin", ".pt", ".pth")):
+        params["diffusion_model"] = queued_diffusion
+        logger.info(
+            "[Server] Using queued diffusion-model filename '%s' for UNETLoader node(s) (bootstrap guarantees it is on the pod).",
+            queued_diffusion,
+        )
+
     # LoRA support: the workflow templates ship WITHOUT LoraLoader nodes, so
     # queued LoRAs used to silently do nothing. Insert a loader chain for
     # every LoRA that was queued at pod start AND is actually on the pod now.

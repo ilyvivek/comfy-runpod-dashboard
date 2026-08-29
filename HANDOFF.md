@@ -794,6 +794,39 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 0. CHECKPOINT-INJECTION BUG FROM THE 2026-08-28 18:38 RUN — FIXED 2026-08-29, exe REBUILD PENDING, USER MUST VERIFY
+
+The most recent test run (pod `gq77f7x68xeueo` then `7joebgtna6udvu`, A40 48 GB,
+2026-08-28 18:38-18:54) booted fine (126-145 s) but EVERY generation failed with
+HTTP 400 `unet_name: 'krea2TurboOfficialComfy_krea2TurboInt8.safetensors' not in
+['krea2_raw_int8_convrot.safetensors']` on UNETLoader node 52 of recipe
+`rc_858fcb9f7e013e9a` (tmpl9evj_kd). ROOT CAUSE (verified in source):
+`inject_parameters` in [`backend/comfy_client.py`](backend/comfy_client.py)
+wrote the queued checkpoint into BOTH `ckpt_name` AND `unet_name` inputs. The
+recipe's graph uses a UNETLoader whose valid list is the DIFFUSION model
+`krea2_raw_int8_convrot.safetensors`, but the app force-wrote the queued
+CHECKPOINT into it, so ComfyUI rejected the value.
+**FIXED (2026-08-29):** the injection is now TYPE-AWARE — the queued checkpoint
+goes ONLY into `ckpt_name` (CheckpointLoaderSimple) and the queued
+`diffusion_models` filename (new `params["diffusion_model"]`, set in
+[`backend/main.py`](backend/main.py) generate()) goes ONLY into `unet_name`
+(UNETLoader). VERIFIED with a temp test (4 cases: UNETLoader graph keeps its
+diffusion model, CheckpointLoaderSimple still swaps, mixed graph, path
+normalization intact; temp file deleted).
+SECOND GAP (why the AI could not fix it): the AI's `edit_workflow` edits DID
+apply (a recipe's generation graph IS its linked library workflow, looked up by
+workflow_id — the earlier "own stored graph copy" theory was WRONG), but the AI
+INVENTED a clip_name filename not on the pod
+(`Huihui-Qwen3-VL-4B-Instruct-abliterated-fp8_scaled.safetensors`), so the edit
+itself was invalid. **FIXED (2026-08-29):** the edit_workflow instructions in
+[`backend/assistant.py`](backend/assistant.py) now (a) correct the
+recipe/workflow relationship and (b) FORBID invented filenames — every
+model-name edit value must be an EXACT filename from the snapshot's
+queued-models list or building blocks; if it is not there, the AI must ask
+instead of guessing. `assistant_knowledge.md` updated with both facts.
+AGENTS.md moved to `.roo/AGENTS.md` (root copy deleted). Exe REBUILD REQUIRED
+(bundled assistant_knowledge.md + backend changed).
+
 ### 3A. REBUILD THE EXE + USER-VERIFY THE IMPORT RECIPE FIXES (2026-08-28)
 
 The import-recipe fixes are committed in the source but the exe was NOT rebuilt

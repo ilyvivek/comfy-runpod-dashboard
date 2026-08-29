@@ -110,24 +110,42 @@ class ComfyClient:
             else:
                 logger.warning("[ComfyClient] Parameter %s=%s had no matching node input (expected one of %s) — workflow left unchanged for it.", param, value, list(candidate_inputs))
 
-        # Checkpoint/model name: applied to any loader node that takes a
-        # ckpt_name/unet_name input. Without this, swapping models in the UI
-        # left the workflow pointing at the OLD hardcoded file and ComfyUI
-        # rejected the whole prompt ("ckpt_name ... not in []" — seen live
-        # 2026-08-24).
+        # Checkpoint/model name: TYPE-AWARE (fix 2026-08-29, seen live). The old
+        # code wrote the queued checkpoint into BOTH ckpt_name AND unet_name
+        # inputs. A UNETLoader reads models/diffusion_models/, NOT models/
+        # checkpoints/ — force-writing a checkpoint filename into it made
+        # ComfyUI reject the whole prompt with
+        # "unet_name: 'X' not in ['Y']" (seen live 2026-08-28 18:38 run: recipe
+        # tmpl9evj_kd's UNETLoader wanted krea2_raw_int8_convrot.safetensors
+        # but was force-fed the queued checkpoint instead). Now each value only
+        # goes into the loader type it actually belongs to:
+        #   - params["checkpoint"]      -> ONLY ckpt_name (CheckpointLoaderSimple)
+        #   - params["diffusion_model"] -> ONLY unet_name (UNETLoader)
         checkpoint = params.get("checkpoint")
         if checkpoint:
             hits = 0
             for node in wf.values():
                 inputs = node.get("inputs", {})
-                for field_name in ("ckpt_name", "unet_name"):
-                    if field_name in inputs:
-                        inputs[field_name] = checkpoint
-                        hits += 1
+                if "ckpt_name" in inputs:
+                    inputs["ckpt_name"] = checkpoint
+                    hits += 1
             if hits:
-                injected.append(f"checkpoint={checkpoint} -> {hits} loader node(s)")
+                injected.append(f"checkpoint={checkpoint} -> {hits} ckpt_name loader node(s)")
             else:
-                logger.warning("[ComfyClient] checkpoint=%s had no matching loader input (expected ckpt_name/unet_name) — workflow left unchanged for it.", checkpoint)
+                logger.warning("[ComfyClient] checkpoint=%s had no ckpt_name loader input (expected a CheckpointLoaderSimple node) — workflow left unchanged for it (a UNETLoader graph correctly keeps its own diffusion model).", checkpoint)
+
+        diffusion_model = params.get("diffusion_model")
+        if diffusion_model:
+            hits = 0
+            for node in wf.values():
+                inputs = node.get("inputs", {})
+                if "unet_name" in inputs:
+                    inputs["unet_name"] = diffusion_model
+                    hits += 1
+            if hits:
+                injected.append(f"diffusion_model={diffusion_model} -> {hits} unet_name loader node(s)")
+            else:
+                logger.info("[ComfyClient] diffusion_model=%s had no unet_name loader input (graph does not use a UNETLoader) — nothing to do.", diffusion_model)
 
         # PATH-NORMALIZATION (fix 2026-08-27, seen live): recipe graphs exported
         # from ComfyUI store model names WITH a subfolder prefix, e.g.
