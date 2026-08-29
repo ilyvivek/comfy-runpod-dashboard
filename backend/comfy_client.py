@@ -336,6 +336,35 @@ class ComfyClient:
         )
         return inserted
 
+    async def list_models_by_type(self, model_type: str) -> list[str]:
+        """Ask ComfyUI which files it can ACTUALLY see for a model type.
+
+        `model_type` is a ComfyUI models/ subfolder: checkpoints, diffusion_models,
+        text_encoders, vae, loras, upscale_models, controlnet, clip, embeddings.
+
+        RETRY-AWARE (same reason as list_checkpoints): ComfyUI's /object_info
+        response is built from a FOLDER SCAN that lags the actual file write by
+        a moment. Loops up to 6 times over ~60 s so a just-finished download is
+        re-scanned and seen before we give up. Returns [] when unreachable or
+        when nothing is installed.
+        """
+        import asyncio
+        import time as _time
+
+        deadline = _time.time() + 60
+        while _time.time() < deadline:
+            for endpoint in (f"/api/object_info/{model_type}", f"/object_info/{model_type}"):
+                try:
+                    resp = await self._http.get(f"{self.base_url}{endpoint}")
+                    if resp.status_code == 200:
+                        names = sorted((resp.json() or {}).keys())
+                        if names:
+                            return names
+                except Exception as exc:
+                    logger.info("[ComfyClient] %s list %s failed: %s.", model_type, endpoint, exc)
+            await asyncio.sleep(10)
+        return []
+
     async def list_checkpoints(self) -> list[str]:
         """Ask ComfyUI which checkpoint files it can ACTUALLY see on the pod.
 

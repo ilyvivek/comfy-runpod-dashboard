@@ -1,9 +1,28 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-29 (fortieth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-29 (forty-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-29, session 40 — AGENT AUTONOMY + LAUNCH-BLOCK FIX from run
+**NEW (2026-08-29, session 41 — MISSING-MODEL FIX + DEFAULT MODEL + LOGGING from
+run 23:17):** the run got past launch (pod booted in 86s, checkpoint + LoRAs
+downloaded) but EVERY generate failed with `value_not_in_list` because the
+DIFFUSION MODEL and TEXT ENCODER were MISSING on the pod (empty [] lists) —
+the bootstrap downloaded the checkpoint but not the diffusion_models/text_encoders
+files. FIXED: (1) added `ComfyClient.list_models_by_type()` and a PRE-GENERATE
+MODEL VERIFICATION in `_execute_generate` that resolves the graph's required
+model files and confirms each is visible on the pod (waiting for ComfyUI's
+folder scan) before submitting — so the agent never submits a doomed workflow
+and fails with a clear "missing model(s)" message instead of a 400. (2) DEFAULT
+AI MODEL set to `deepseek/deepseek-v4-flash-0731` (config.py + .env.example) —
+the old default was `google/gemini-2.0-flash-001`; the log's
+`nvidia/nemotron-3-ultra-550b-a55b:free` was a per-session selector pick (the
+model choice is in-memory only, resets each launch). (3) LOGGING: added a
+per-file "Model download COMPLETE" log and a clearer failed-files log in
+`_on_boot_progress` so a future diagnosis sees exactly which files made it onto
+the pod vs. failed (the pod's own download log is NOT captured in the dashboard
+log — that was the diagnosability gap). Verified: backend imports clean, exe
+REBUILT. User must re-verify per Section 3D.
+**EARLIER (2026-08-29, session 40 — AGENT AUTONOMY + LAUNCH-BLOCK FIX from run
 ag_eef0327ac2b0):** the second live run exposed a launch-block: the plan was
 terminate_pod -> use_recipe -> launch_pod -> generate, but `terminate_pod`
 resets PodState (CLEARS queued_models) and the old `use_recipe` executor only

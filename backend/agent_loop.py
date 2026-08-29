@@ -686,6 +686,57 @@ async def _execute_generate(action: dict[str, Any]) -> str:
             f"Pod is not running (status: {runpod_manager.state.status}). Launch the pod first — a pod must be running before generating."
         )
 
+    # PRE-GENERATE MODEL VERIFICATION (seen live 2026-08-29): the pod booted
+    # with the checkpoint + LoRAs but the diffusion model and text encoder were
+    # MISSING (empty [] lists), so every generate failed with value_not_in_list.
+    # Before submitting, resolve the graph's required model files and confirm
+    # each is visible on the pod (waiting for ComfyUI's folder scan to catch
+    # up). Fail with a clear message naming the missing file instead of a
+    # doomed 400.
+    try:
+        from backend.comfy_client import ComfyClient
+        from backend.recipe_library import get_recipe_full, get_workflow_full
+        from backend.main import _LOADER_FIELD_TYPE
+        recipe_id = str(action.get("recipe_id") or _server_selected_recipe or "")
+        workflow = None
+        if recipe_id:
+            recipe = get_recipe_full(recipe_id)
+            workflow = (recipe or {}).get("workflow_graph")
+        if not workflow:
+            wf = get_workflow_full(str(action.get("workflow") or _server_workflow_name()))
+            workflow = (wf or {}).get("graph")
+        if workflow:
+            required: dict[str, list[str]] = {}
+            for node in workflow.values():
+                if not isinstance(node, dict):
+                    continue
+                for field, mtype in _LOADER_FIELD_TYPE.items():
+                    val = (node.get("inputs", {}) or {}).get(field)
+                    if isinstance(val, str) and val.strip():
+                        base = val.replace("\\", "/").rsplit("/", 1)[-1].strip()
+                        if base.lower().endswith((".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".sft", ".gguf")):
+                            required.setdefault(mtype, []).append(base)
+            if required:
+                client = ComfyClient(runpod_manager.state.proxy_base_url)
+                missing = []
+                for mtype, files in required.items():
+                    visible = await client.list_models_by_type(mtype)
+                    visible_lower = {f.lower() for f in visible}
+                    for f in files:
+                        if f.lower() not in visible_lower:
+                            missing.append(f"{f} ({mtype})")
+                await client.close()
+                if missing:
+                    raise RuntimeError(
+                        "The pod is missing model(s) the workflow needs: " + ", ".join(missing) +
+                        ". The downloads may have failed or not finished. The agent should re-queue the recipe's models and relaunch, or complete the missing download links."
+                    )
+                logger.info("[AgentLoop] Pre-generate model check passed: %d required model(s) visible on the pod.", sum(len(v) for v in required.values()))
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        logger.warning("[AgentLoop] Pre-generate model check could not run (%s) — proceeding anyway.", exc)
+
     payload = {
         "workflow": str(action.get("workflow") or _server_workflow_name()),
         "recipe_id": str(action.get("recipe_id") or _server_selected_recipe or ""),

@@ -65,7 +65,7 @@ IDLE_TERMINATE_MINUTES: int = int(os.getenv("IDLE_TERMINATE_MINUTES", "15"))
 # --- Built-in AI assistant (OpenRouter) ---
 # Get a key at https://openrouter.ai/keys — many models have free tiers.
 OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "").strip()
-OPENROUTER_MODEL: str = os.getenv("OPENROUTER_MODEL", "google/gemini-2.0-flash-001").strip()
+OPENROUTER_MODEL: str = os.getenv("OPENROUTER_MODEL", "deepseek/deepseek-v4-flash-0731").strip()
 
 # Ensure output directory exists at import time.
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)

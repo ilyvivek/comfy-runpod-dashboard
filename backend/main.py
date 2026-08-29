@@ -344,8 +344,18 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             data.get("downloaded_mb"), data.get("total_mb"), data.get("overall_percent"),
             data.get("speed_mbs"), data.get("eta_seconds"), data.get("stalled"),
         )
+        # PER-FILE COMPLETION LOG (added 2026-08-29): log clearly when a model
+        # download finishes so a future diagnosis can see exactly which files
+        # made it onto the pod vs. which failed. The pod's own download log is
+        # NOT captured in the dashboard log, so this is the only per-file record.
+        if data.get("stage") == "Downloading models" and data.get("overall_percent") == 100:
+            logger.info("[Server] Model download COMPLETE: %s (%s MB).", data.get("current_file") or "-", data.get("downloaded_mb"))
         if data.get("failed_files"):
-            logger.error("[Server] Boot progress reports FAILED download(s): %s (expected all queued models to succeed).", data["failed_files"])
+            logger.error(
+                "[Server] Boot progress reports FAILED download(s): %s (expected all queued models to succeed). "
+                "These files will be MISSING on the pod and generation will fail with 'not in []'.",
+                data["failed_files"],
+            )
         await broadcast({"type": "boot_progress", "data": data})
 
     try:
