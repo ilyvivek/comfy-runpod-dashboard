@@ -1,8 +1,22 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-31 (forty-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-31 (forty-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**NEW (2026-08-31, session 48 — STALE-WORKFLOW-ID FIX from the 00:24 run, exe
+REBUILD PENDING, pending user verification):** the user's 00:24 AI-agent run
+(`ag_a19ad1d772ba`) showed the AI DID build its own workflow
+(`wf_192395223a45c8d9 'midnight_unwrapping'`, 12 nodes, from the queued models)
+but the generate step submitted the OLD workflow (`wf_900e844370777fd4
+'tmp471k_f21'`) instead. Root cause: the plan's `generate` action carried a
+STALE `workflow` field (the workflow the AI was thinking about before it built
+its own), and `_execute_generate` in `backend/agent_loop.py` used
+`action.get("workflow")` FIRST — so the freshly-built server-side workflow was
+ignored. The fail-fast validation correctly caught the mismatch (409) and the
+AI self-corrected, but the run never generated. FIXED: `_execute_generate` now
+prefers `_server_workflow_id` (the server-side built/selected workflow) over
+the action's stale field, in BOTH the pre-generate model check and the payload.
+Verified: `backend.agent_loop` imports clean. **Exe REBUILD REQUIRED.**
 **NEW (2026-08-31, session 47 — AI-AGENT WORKFLOW↔MODEL-MATCH FIXES, exe REBUILD
 PENDING, pending user verification):** the user's most recent AI-agent run
 (2026-08-30 23:48–23:56) failed twice: (1) the AI proposed launch_pod + generate

@@ -859,7 +859,13 @@ async def _execute_generate(action: dict[str, Any]) -> str:
             recipe = get_recipe_full(recipe_id)
             workflow = (recipe or {}).get("workflow_graph")
         if not workflow:
-            wf = get_workflow_full(str(action.get("workflow") or _server_workflow_name()))
+            # PREFER the server-side built/selected workflow (fix 2026-08-31,
+            # seen live 00:24 run): the AI built a fresh workflow via
+            # build_workflow (wf_192395223a45c8d9) but the plan's generate step
+            # still carried a STALE workflow id (wf_900e844370777fd4), so the
+            # freshly-built workflow was ignored and the old one was submitted.
+            # The server-side _server_workflow_id is authoritative when set.
+            wf = get_workflow_full(str(_server_workflow_id or action.get("workflow") or _server_workflow_name()))
             workflow = (wf or {}).get("graph")
         if workflow:
             required: dict[str, list[str]] = {}
@@ -894,7 +900,11 @@ async def _execute_generate(action: dict[str, Any]) -> str:
         logger.warning("[AgentLoop] Pre-generate model check could not run (%s) — proceeding anyway.", exc)
 
     payload = {
-        "workflow": str(action.get("workflow") or _server_workflow_name()),
+        # PREFER the server-side built/selected workflow (fix 2026-08-31, seen
+        # live 00:24 run): the plan's generate step can carry a STALE workflow
+        # id from before the AI built its own. _server_workflow_id is
+        # authoritative when set.
+        "workflow": str(_server_workflow_id or action.get("workflow") or _server_workflow_name()),
         "recipe_id": str(action.get("recipe_id") or _server_selected_recipe or ""),
         "params": dict(action.get("params") or {}),
     }
