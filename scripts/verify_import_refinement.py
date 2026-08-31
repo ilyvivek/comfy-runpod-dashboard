@@ -108,8 +108,42 @@ def test_personal_notes_roundtrip():
     print("PASS: personal_notes round-trips through confirm/get/update/catalog")
 
 
+def test_image_only_import():
+    """A metadata-less image builds an image-only draft and saves as a reference
+    recipe (user mandate 2026-08-31: expanded format support)."""
+    import tempfile
+    import pathlib
+
+    data = rl._empty_store()
+    tmp = pathlib.Path(tempfile.mkdtemp()) / "recipe_library.json"
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    rl._library_path = lambda: tmp
+
+    # import_image_only builds a minimal draft.
+    draft = rl.import_image_only("my_reference.jpg")
+    assert draft.get("ok"), draft
+    d = draft["draft"]
+    assert d["models"] == [], d
+    assert d["workflow"] == {}, d
+    assert d["name"] == "my_reference", d
+    assert draft["problems"], "should carry a no-metadata note"
+
+    # Saving it requires a source_image (the caller stores it).
+    d["source_image"] = "123_my_reference.jpg"
+    res = rl.confirm_import(d)
+    assert res.get("ok"), res
+    rid = res["recipe_id"]
+
+    full = rl.get_recipe_full(rid)
+    assert full["models"] == [], full
+    assert full["workflow_id"] == "", full
+    assert full["source_image"] == "123_my_reference.jpg", full
+    print("PASS: image-only import builds a reference recipe (no models/workflow, image stored)")
+
+
 if __name__ == "__main__":
     test_get_recipe_full_joins_urls()
     test_remove_endpoint_logic()
     test_personal_notes_roundtrip()
+    test_image_only_import()
     print("ALL BACKEND CHECKS PASSED")

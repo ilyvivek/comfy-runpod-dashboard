@@ -1738,27 +1738,39 @@ async def recipes_import(req: RecipeImportRequest) -> dict[str, Any]:
     Everything extractable is pre-filled; anything missing (usually download
     links for civitai-hosted LoRAs) is listed in `problems` for the user to
     fill in. Nothing is saved until /api/recipes/confirm is called.
+
+    FORMAT SUPPORT (user mandate 2026-08-31): accepts ANY common image format
+    (PNG/JPG/JPEG/WebP/GIF/BMP) plus MP4/MOV/M4V videos. When the file carries
+    NO embedded ComfyUI metadata, the import does NOT fail — it returns a
+    minimal draft (the image is stored so it can be viewed/thumbnailed) with
+    empty models/workflow, and the user can still save it as a reference recipe
+    or merge it with a browser-sent draft.
     """
     import base64
     import tempfile
-    from backend.recipe_library import import_from_png
+    from backend.recipe_library import import_from_png, import_image_only
 
     try:
         raw = base64.b64decode(req.data_base64, validate=True)
     except Exception:
-        raise HTTPException(status_code=400, detail="The file data is not valid base64 — please re-select the PNG.")
+        raise HTTPException(status_code=400, detail="The file data is not valid base64 — please re-select the file.")
 
-    # Accept ComfyUI PNGs AND MP4/MOV videos (verified 2026-08-26: civitai-red
-    # videos carry the same embedded ComfyUI graph JSON inside the container).
+    # Detect the file kind by magic bytes (not extension — the extension can be
+    # wrong). Accept PNG, JPEG, WebP, GIF, BMP, and MP4/MOV/M4V (ftyp box).
     is_png = raw.startswith(b"\x89PNG")
+    is_jpeg = raw.startswith(b"\xff\xd8\xff")
+    is_webp = raw.startswith(b"RIFF") and raw[8:12] == b"WEBP"
+    is_gif = raw.startswith(b"GIF8")
+    is_bmp = raw.startswith(b"BM")
     is_mp4 = len(raw) > 12 and raw[4:8] == b"ftyp"
-    if not (is_png or is_mp4):
-        raise HTTPException(status_code=400, detail="That file is not a PNG or MP4. Recipe import needs the ORIGINAL file from civitai red — JPGs and re-encoded files have their metadata stripped.")
+    if not (is_png or is_jpeg or is_webp or is_gif or is_bmp or is_mp4):
+        raise HTTPException(status_code=400, detail="That file is not a supported image (PNG/JPG/WebP/GIF/BMP) or video (MP4/MOV/M4V).")
 
     logger.info("[Server] Recipe import requested: %s (%.1f KB).", req.filename, len(raw) / 1024)
-    # Parse from a temp file so the parser can treat it like any on-disk PNG.
+    # Parse from a temp file so the parser can treat it like any on-disk file.
     # The temp copy is deleted immediately after parsing.
-    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
+    suffix = ".mp4" if is_mp4 else ".png"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(raw)
         tmp_path = Path(tmp.name)
     try:
@@ -1769,10 +1781,13 @@ async def recipes_import(req: RecipeImportRequest) -> dict[str, Any]:
         except OSError:
             pass
 
+    # NO-METADATA FALLBACK (user mandate 2026-08-31): the file is a valid image
+    # but has no embedded ComfyUI graph. Build a minimal draft (image only) so
+    # the user can still save it as a reference recipe or merge it with a
+    # browser-sent draft. The image is stored for the thumbnail/edit view.
     if not result.get("ok"):
-        detail = result.get("error") or "Could not read the PNG's embedded metadata."
-        logger.warning("[Server] Recipe import FAILED for %s: %s", req.filename, detail)
-        raise HTTPException(status_code=422, detail=detail)
+        logger.info("[Server] Recipe import: %s has no embedded ComfyUI metadata — building an image-only draft (user mandate 2026-08-31).", req.filename)
+        result = import_image_only(req.filename)
 
     # SOURCE-IMAGE STORAGE (user mandate 2026-08-28): persist the imported
     # image/video so the recipe can always show what it came from. The stored

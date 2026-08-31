@@ -444,6 +444,44 @@ def _extract_custom_nodes(workflow: dict[str, Any], active_types: set[str]) -> l
 
 # ------------------------------------------------------------------- import
 
+def import_image_only(filename: str) -> dict[str, Any]:
+    """Build a minimal UNSAVED recipe draft for an image with NO embedded
+    ComfyUI metadata (user mandate 2026-08-31).
+
+    Previously a metadata-less image was REJECTED. Now the user can import any
+    image format and either (a) save it as a reference recipe (the image is
+    stored, shown in the thumbnail and the Edit window), or (b) merge it with a
+    browser-sent draft so the browser metadata + image combine. The draft has
+    no workflow graph and no models — the AI autocomplete step simply finds
+    nothing to fill, and the user can add personal notes.
+
+    The SOURCE IMAGE is stored by the caller (save_source_image) on the draft's
+    `source_image` field, exactly like the metadata path.
+    """
+    stem = Path(filename).stem if filename else "image"
+    return {
+        "ok": True,
+        "draft": {
+            "content_hash": "",
+            "source_png": filename,
+            "name": stem,
+            "workflow": {},
+            "custom_nodes": [],
+            "models": [],
+            "settings": {"prompt": "", "negative_prompt": ""},
+        },
+        # The user is told this image carried no embedded recipe — they can
+        # still save it as a reference, add notes, or merge it with a browser
+        # draft.
+        "problems": [
+            f"This image has no embedded ComfyUI metadata (not saved by ComfyUI, or the metadata was stripped). "
+            "It is saved as a reference image only — no models or workflow were extracted. "
+            "You can still add personal notes, or merge it with a browser-sent draft via the file selector in the second window."
+        ],
+        "auto_notes": [],
+    }
+
+
 def import_from_png(path: Path) -> dict[str, Any]:
     """Parse a civitai-red PNG into an UNSAVED recipe draft.
 
@@ -564,7 +602,10 @@ def confirm_import(draft: dict[str, Any]) -> dict[str, Any]:
     now = time.time()
 
     models = draft.get("models") or []
-    if not models:
+    # IMAGE-ONLY DRAFT (user mandate 2026-08-31): a metadata-less image is saved
+    # as a REFERENCE recipe (the image is stored for the thumbnail/edit view).
+    # It has no models and no workflow graph — that is intentional, not an error.
+    if not models and not draft.get("source_image"):
         return {"ok": False, "error": "The draft has no models — nothing to import."}
 
     # 1. Merge models into the shared collection (one entry per filename).
@@ -597,22 +638,26 @@ def confirm_import(draft: dict[str, Any]) -> dict[str, Any]:
             ref["strength"] = m["strength"]
         model_refs.append(ref)
 
-    # 2. Store the workflow once (dedup by graph content hash).
+    # 2. Store the workflow once (dedup by graph content hash). An IMAGE-ONLY
+    # draft (no metadata) has an empty graph — skip creating an empty workflow
+    # and leave workflow_id empty (user mandate 2026-08-31).
     graph = draft.get("workflow") or {}
-    workflow_hash = hashlib.sha256(json.dumps(graph, sort_keys=True).encode("utf-8")).hexdigest()[:16]
-    workflow_id = f"wf_{workflow_hash}"
-    if workflow_id not in data["workflows"]:
-        data["workflows"][workflow_id] = {
-            "id": workflow_id,
-            "name": draft.get("name") or workflow_id,
-            "graph": graph,
-            "custom_nodes": draft.get("custom_nodes") or [],
-            "added_ts": now,
-        }
-        logger.info("[RecipeLib] Added workflow %s (%d node pack(s) required).", workflow_id, len(draft.get("custom_nodes") or []))
+    workflow_id = ""
+    if graph:
+        workflow_hash = hashlib.sha256(json.dumps(graph, sort_keys=True).encode("utf-8")).hexdigest()[:16]
+        workflow_id = f"wf_{workflow_hash}"
+        if workflow_id not in data["workflows"]:
+            data["workflows"][workflow_id] = {
+                "id": workflow_id,
+                "name": draft.get("name") or workflow_id,
+                "graph": graph,
+                "custom_nodes": draft.get("custom_nodes") or [],
+                "added_ts": now,
+            }
+            logger.info("[RecipeLib] Added workflow %s (%d node pack(s) required).", workflow_id, len(draft.get("custom_nodes") or []))
 
     # 3. Same PNG re-imported -> UPDATE the existing recipe, never duplicate.
-    content_hash = draft.get("content_hash") or workflow_hash
+    content_hash = draft.get("content_hash") or (workflow_hash if graph else hashlib.sha256((draft.get("source_image") or draft.get("source_png") or "").encode("utf-8")).hexdigest()[:16])
     recipe_id = f"rc_{content_hash}"
     existing_recipe = data["recipes"].get(recipe_id)
     recipe = {

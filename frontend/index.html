@@ -270,14 +270,14 @@
                      the first window is the drop box; the details window has none). -->
                 <div class="recipe-drop" id="recipe-drop">
                     <div class="recipe-drop-icon">⤓</div>
-                    <p>Drop a civitai-red <strong>PNG image</strong> or <strong>MP4 video</strong> here,<br>or click to choose a file.</p>
-                    <p class="hint">The generation recipe is embedded inside the file — nothing is uploaded anywhere.</p>
+                    <p>Drop an <strong>image</strong> (PNG/JPG/WebP/GIF) or <strong>video</strong> (MP4/MOV) here,<br>or click to choose a file.</p>
+                    <p class="hint">Images saved by ComfyUI carry the recipe inside them. Other images are saved as reference recipes (no models extracted).</p>
                 </div>
                 <!-- The fallback file input lives OUTSIDE the drop box so its
                      programmatic click() does NOT bubble up to the drop box's
                      click handler (which would reopen the file dialog in a
                      loop — seen live 2026-08-28). -->
-                <input type="file" id="recipe-file" accept=".png,.mp4,.mov,.m4v" hidden>
+                <input type="file" id="recipe-file" accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.mp4,.mov,.m4v" hidden>
                 <!-- DETAILS WINDOW (user mandate 2026-08-31): split-screen like
                      the Rate window — source image on the LEFT (sized to its
                      true aspect ratio by JS), the editable form on the RIGHT.
@@ -302,7 +302,7 @@
                                     <span class="hint-inline" id="recipe-merge-file-name"></span>
                                 </div>
                             </div>
-                            <input type="file" id="recipe-merge-file-input" accept=".png,.mp4,.mov,.m4v" hidden>
+                            <input type="file" id="recipe-merge-file-input" accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.mp4,.mov,.m4v" hidden>
                             <!-- Conflicting values between the file and the image page
                                  (user mandate 2026-08-28): each row offers a File /
                                  Image page choice. Shown only when the merge finds a

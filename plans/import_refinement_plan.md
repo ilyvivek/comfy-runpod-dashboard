@@ -63,6 +63,23 @@ the browser draft). FIXED:
   "Search for Missing Resources with AI" button now changes to "Searching..."
   immediately and back when done (all three autocomplete call sites).
 
+### FOLLOW-UP 3 (2026-08-31, user request): expanded image format support
+
+The import previously rejected any file that was not a PNG/MP4 with embedded
+ComfyUI metadata. Now (user mandate 2026-08-31):
+- **Backend `POST /api/recipes/import`** accepts ANY common image format by
+  magic bytes: PNG, JPEG, WebP, GIF, BMP, plus MP4/MOV/M4V. When the file has
+  NO embedded metadata, it no longer fails — it builds an image-only draft via
+  the new `import_image_only()` helper (image stored, no models/workflow).
+- **`confirm_import()`** allows an image-only draft (no models) when it has a
+  `source_image` — saved as a REFERENCE recipe (thumbnail + edit view show the
+  image). Empty workflows are skipped (no `wf_` entry for an empty graph).
+- **Frontend:** the file inputs accept the new formats; the drop box text
+  mentions them; `showImportImageFromBase64()` takes a MIME type (from the
+  filename) so JPG/WebP/GIF display in the split pane.
+- The user can still merge an image-only draft with a browser-sent draft via
+  the file selector in the second window.
+
 ### Frontend JS (`frontend/app.js`) — DONE
 
 - **Shared helper** `sizeImageToFit(img, panelWidth)` — the exact ratio logic from the Rate window (maxH = 80% viewport, maxW = 96% viewport − panel width, fit largest rectangle). Used in `openFeedbackModal`, `showImportImage`, `showImportImageFromBase64`, and `openRecipeEdit`.

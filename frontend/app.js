@@ -1676,7 +1676,9 @@ async function importRecipeFromBase64(filename, dataBase64, file) {
     if (file) {
         showImportImage(file);
     } else {
-        showImportImageFromBase64(dataBase64);
+        // MIME from the filename so JPG/WebP/GIF imports display correctly
+        // (user mandate 2026-08-31: expanded format support).
+        showImportImageFromBase64(dataBase64, mimeFromFilename(filename));
     }
     // MERGE (user mandate 2026-08-28): if the TamperMonkey bridge sent a draft
     // for this image, combine the file data (source of truth for the graph)
@@ -1857,8 +1859,10 @@ function applyConflictChoice(c, side) {
 
 /* Show the imported image from a base64 data URL (native dialog path). The
    image lives in the split-screen image pane and is sized to its true aspect
-   ratio by the shared helper (user mandate 2026-08-31). */
-function showImportImageFromBase64(dataBase64) {
+   ratio by the shared helper (user mandate 2026-08-31). `mime` defaults to
+   image/png but is set from the filename so JPG/WebP/GIF imports display too
+   (user mandate 2026-08-31: expanded format support). */
+function showImportImageFromBase64(dataBase64, mime = "image/png") {
     const wrap = $("recipe-import-image-wrap");
     const img = $("recipe-import-image");
     if (!wrap || !img) return;
@@ -1868,7 +1872,21 @@ function showImportImageFromBase64(dataBase64) {
         log(`[Dashboard] Import image sized: ${img.naturalWidth}x${img.naturalHeight} -> ${w}x${h}.`);
     };
     img.onerror = () => { wrap.hidden = true; };
-    img.src = `data:image/png;base64,${dataBase64}`;
+    img.src = `data:${mime};base64,${dataBase64}`;
+}
+
+/* Map a filename to a display MIME type for the base64 data URL (user mandate
+   2026-08-31: expanded image format support). */
+function mimeFromFilename(filename) {
+    const ext = String(filename || "").toLowerCase().split(".").pop();
+    switch (ext) {
+        case "jpg": case "jpeg": return "image/jpeg";
+        case "webp": return "image/webp";
+        case "gif": return "image/gif";
+        case "bmp": return "image/bmp";
+        case "mp4": case "mov": case "m4v": return "video/mp4";
+        default: return "image/png";
+    }
 }
 
 /* Show the imported image in the import window with a dynamic aspect ratio

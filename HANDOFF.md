@@ -167,6 +167,14 @@ do not duplicate them here.
 - **2026-08-31 IMPORT-FUNCTIONALITY REFINEMENTS (this session, exe REBUILT,
   pending user verification).** The user requested 8 import refinements; all
   implemented and the exe was rebuilt (`dist\ComfyRunPodDashboard.exe`):
+  - **EXPANDED IMAGE FORMAT SUPPORT (user request):** the import now accepts
+    ANY common image format (PNG/JPG/WebP/GIF/BMP) + MP4/MOV/M4V by magic
+    bytes. A file with NO embedded ComfyUI metadata no longer fails — it builds
+    an image-only draft via `import_image_only()` (image stored, no
+    models/workflow) and can be saved as a REFERENCE recipe (thumbnail + edit
+    view show the image) or merged with a browser-sent draft. `confirm_import`
+    allows image-only drafts (skips empty workflows). Frontend file inputs
+    accept the new formats; the base64 preview uses the right MIME type.
   - **PERSONAL NOTES + AI GUIDANCE + 10-LINE TEXTAREAS + SEARCH UX (user
     request).** (a) Added a `personal_notes` field to recipes: stored in
     `confirm_import`/`update_recipe`, editable in the import preview window and
@@ -1047,8 +1055,9 @@ do not duplicate them here.
 ### 3E. USER MUST VERIFY THE IMPORT-FUNCTIONALITY REFINEMENTS (2026-08-31, exe REBUILT)
 
 The exe was rebuilt with all 8 import refinements PLUS the follow-up file-merge
-fix PLUS the Personal Notes feature. The user must test in the app (per the
-test instructions in the completion summary):
+fix PLUS the Personal Notes feature PLUS expanded image format support. The
+user must test in the app (per the test instructions in the completion
+summary):
 1. Recipe Library cards show a thumbnail of the source image.
 2. Importing a browser-sent draft clears its card.
 3. Edit shows the real stored URLs and editable settings; saving persists them.
@@ -1067,6 +1076,9 @@ test instructions in the completion summary):
 10. **SEARCH UX:** clicking "Search for Missing Resources with AI" changes the
     button to "Searching..." immediately (no full-width message) and back when
     done.
+11. **EXPANDED FORMATS:** importing a JPG/WebP/GIF (even without metadata)
+    succeeds — the image is stored, shown in the thumbnail and Edit window, and
+    can be saved as a reference recipe or merged with a browser draft.
 If any check fails, the returned data should be sufficient to diagnose without
 another round-trip.
 
