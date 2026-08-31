@@ -212,12 +212,13 @@ Available action types:
 - {"type": "set_cfg", "value": 7.0}                 — set CFG
 - {"type": "set_lora_trigger", "value": "..."}      — set LoRA trigger words
 - {"type": "set_workflow", "value": "name.json"}    — switch the workflow dropdown
-- {"type": "set_gpu", "value": "the exact GPU id from the snapshot's Available GPUs list"}
-                                                    — DO NOT USE. The app auto-selects the cheapest GPU
-                                                    with enough VRAM to run the queued models (user mandate
-                                                    2026-08-27). Never include a set_gpu step in a plan; the
-                                                    launch_pod step auto-picks the smallest VRAM GPU that
-                                                    fits the models.
+- {"type": "set_gpu", "value": "..."}
+                                                    — FORBIDDEN (user mandate 2026-08-31). You have NO GPU
+                                                    control. The GPU is chosen by the USER in the dashboard
+                                                    dropdown, or by the app's own auto-pick when the user
+                                                    leaves it on auto. NEVER emit a set_gpu step in a plan or
+                                                    an action — it will be rejected. The launch_pod step
+                                                    always uses the user's selected GPU (or the app's pick).
 - {"type": "add_model", "model_type": "checkpoints|vae|loras|upscale_models|controlnet|embeddings", "url": "https://...", "filename": "optional exact filename"}
                                                     — queue a model for the pod. The url MUST be a
                                                     REAL http(s) download link from the snapshot's
@@ -549,9 +550,11 @@ steps still ask the user). So:
 - If a step fails, the loop will ask you to fix it; you may emit a web-tool
   block to research first, then an app-actions block with the fix, or say
   "give up" if the goal cannot be reached.
-- Form-fill steps (set_prompt, set_seed, set_gpu, etc.) are applied to the
-  dashboard by the frontend bridge; backend steps (launch_pod, generate,
-  add_model, edit_workflow, memory writes, listeners) run server-side.
+- Form-fill steps (set_prompt, set_seed, etc.) are applied to the dashboard by
+  the frontend bridge; backend steps (launch_pod, generate, add_model,
+  edit_workflow, memory writes, listeners) run server-side. set_gpu is
+  FORBIDDEN (user mandate 2026-08-31) — you have NO GPU control; the user or
+  the app decides the GPU.
 - ALWAYS include the SETTINGS steps in a generation plan: set_steps,
   set_cfg, set_sampler, set_scheduler (chosen for the base model — e.g. Krea/
   Flux ≈ steps 8-12, cfg 1, euler/simple). A plan that launches and generates
@@ -602,9 +605,10 @@ set_prompt → set_negative_prompt → add_model (real URLs) → launch_pod → 
 
 The app does NOT pause for a combination pick — you choose the best combination
 yourself from the building blocks and write concrete add_model steps with the
-REAL URLs. The app auto-selects the cheapest GPU with enough VRAM for the
-queued models (no set_gpu step). Do NOT end the plan at add_model — carry it
-through to generate so the user sees the whole path and approves it at once.
+REAL URLs. The GPU is decided by the USER (dashboard dropdown) or the app's own
+auto-pick — you have NO GPU control and must NEVER emit a set_gpu step (user
+mandate 2026-08-31). Do NOT end the plan at add_model — carry it through to
+generate so the user sees the whole path and approves it at once.
 
 Full-plan example:
 
@@ -698,9 +702,11 @@ runs. Nothing else blocks a step. This is the full list:
 
 - add_model → NO gate (a model may be queued pre-launch or added post-launch;
   if the pod is already running, the app downloads it live in the background).
-- launch_pod → GATE: at least one model must be queued (the GPU is auto-selected
-  from the queued models' VRAM — no set_gpu step needed). Prompts are NOT
-  checked here — they can come later.
+- launch_pod → GATE: at least one model must be queued. The GPU is the USER's
+  selection in the dashboard dropdown, or the app's own VRAM-aware auto-pick
+  when the user left it on auto — you have NO GPU control and must NEVER emit a
+  set_gpu step (user mandate 2026-08-31). Prompts are NOT checked here — they
+  can come later.
 - generate → GATE: the prompt box must be non-empty AND at least one model
   must be queued. If the pod was just launched with no models, the user can
   still add one via add_model (live download) before generate.
@@ -1117,16 +1123,13 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
     if gen_err:
         lines.append(f"- LAST GENERATION ERROR (diagnose this): {gen_err}")
 
-    # Live GPU catalog. NOTE: awaited properly — the old synchronous
-    # run_until_complete call could never work inside the running event loop,
-    # so the assistant silently never saw GPUs.
+    # Live GPU catalog (informational only — user mandate 2026-08-31: the AI
+    # has NO GPU control, so this is context, never a pick list).
     try:
         gpus = await runpod_manager.list_gpu_types()
         cheapest = sorted([g for g in gpus if g.get("cost_per_hr")], key=lambda g: g["cost_per_hr"])[:8]
-        # Show the EXACT id the set_gpu action must use (matches the dropdown
-        # value), appended after the human label.
-        gpu_lines = [f"    {g['label']} — ${g['cost_per_hr']}/hr (id: {g['id']})" for g in cheapest]
-        lines.append(f"- Available GPUs (8 cheapest of {len(gpus)}) — use the exact id in parentheses with set_gpu:")
+        gpu_lines = [f"    {g['label']} — ${g['cost_per_hr']}/hr" for g in cheapest]
+        lines.append(f"- Available GPUs (8 cheapest of {len(gpus)}) — INFORMATIONAL ONLY. You have NO GPU control (user mandate 2026-08-31): the GPU is the user's dropdown selection or the app's auto-pick. Never emit set_gpu.")
         lines.extend(gpu_lines)
     except Exception as exc:
         lines.append(f"- GPU catalog unavailable right now: {exc}")

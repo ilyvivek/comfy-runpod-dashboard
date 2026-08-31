@@ -744,6 +744,16 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # If a checkpoint loader was left with its own (non-queued) name because
     # nothing of that type is queued, probe the pod like before so generation
     # validates against a real name.
+    # Build the queued-by-type map here (fix 2026-08-31, seen live 08:02:44):
+    # the old code referenced `queued_by_type` which was only defined inside
+    # _align_graph_loader_names, so EVERY generate that reached this line
+    # crashed with `NameError: name 'queued_by_type' is not defined`.
+    queued_by_type: dict[str, list[str]] = {}
+    for _m in (runpod_manager.state.queued_models or []):
+        _fn = ((_m.get("filename") or "").strip() or (_m.get("url") or "").rsplit("/", 1)[-1])
+        _fn = _fn.replace("\\", "/").rsplit("/", 1)[-1].strip()
+        if _fn:
+            queued_by_type.setdefault((_m.get("type") or "").lower(), []).append(_fn)
     ckpt_name = next(
         (str(n.get("inputs", {}).get("ckpt_name", "")).strip()
          for n in workflow.values() if isinstance(n, dict) and n.get("inputs", {}).get("ckpt_name")),
@@ -997,6 +1007,10 @@ class AgentRunStartRequest(BaseModel):
     goal: str = ""
     plan: list[dict[str, Any]] = []
     messages: list[dict[str, str]] = []
+    # USER GPU CONTROL (user mandate 2026-08-31): the GPU the user selected in
+    # the dashboard dropdown. The AI has NO GPU control — launch_pod uses ONLY
+    # this (or the app's VRAM-aware auto-pick when empty).
+    user_gpu_id: str = ""
 
 
 class AgentApprovalRequest(BaseModel):
@@ -1017,9 +1031,11 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
 
     if not req.plan:
         raise HTTPException(status_code=422, detail="An agent plan is required.")
-    result = await start_agent_run(req.goal, req.plan, req.messages)
-    logger.info("[Server] Agent run started: %s (%d step(s), goal=%.60s).",
-                result.get("run_id"), len(req.plan), req.goal)
+    # USER GPU CONTROL (user mandate 2026-08-31): pass the user's selected GPU
+    # so launch_pod uses it — the AI can never choose a GPU.
+    result = await start_agent_run(req.goal, req.plan, req.messages, user_gpu_id=req.user_gpu_id)
+    logger.info("[Server] Agent run started: %s (%d step(s), goal=%.60s, user GPU: %s).",
+                result.get("run_id"), len(req.plan), req.goal, req.user_gpu_id or "(auto)")
     return result
 
 

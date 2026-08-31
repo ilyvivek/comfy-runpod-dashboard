@@ -122,10 +122,14 @@ FORM_FILL_ONLY = {
     "set_lora_trigger",
     "set_lora_strength",
     "set_workflow",
-    "set_gpu",
-    "set_gpu_label",
     "collect_feedback",
 }
+# NOTE (user mandate 2026-08-31): set_gpu / set_gpu_label are DELIBERATELY
+# absent. The AI has NO GPU control — only the user (via the dashboard GPU
+# dropdown) and the app (auto-pick when the user has not chosen) decide which
+# GPU a pod launches on. If the model ever emits a set_gpu step, it falls
+# through to the "Unknown action type" error and the self-correct loop tells
+# it to drop it.
 
 
 @dataclass
@@ -141,6 +145,13 @@ class AgentSession:
     status: str = "proposing"  # proposing|awaiting_approval|running|done|failed|cancelled
     consecutive_failures: int = 0
     created_ts: float = field(default_factory=time.time)
+    # USER GPU CONTROL (user mandate 2026-08-31): the AI has NO GPU control.
+    # These carry the GPU the USER selected in the dashboard dropdown (or "" if
+    # they left it on auto). launch_pod uses ONLY these — never an AI-provided
+    # gpu_id. The app auto-picks when the user has not chosen.
+    user_gpu_id: str = ""
+    user_gpu_label: str = ""
+    user_gpu_cost: float = 0.0
     # The asyncio.Event an approval card waits on; cleared while waiting,
     # set when the user answers via POST /api/agent/{run}/approval.
     approval_event: asyncio.Event | None = None
@@ -520,17 +531,24 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 runpod_manager.state.queued_models = models
         if not models:
             raise RuntimeError("No models are queued. Add a model (add_model) before launching — a pod with no models cannot generate.")
-        gpu_id = str(action.get("gpu_id") or "").strip()
+        # USER GPU CONTROL (user mandate 2026-08-31): the AI has NO GPU control.
+        # The GPU is decided by the USER (dashboard dropdown) or the APP (the
+        # VRAM-aware auto-pick below when the user left it on auto). Any gpu_id
+        # the model put in the action is DELIBERATELY IGNORED.
+        gpu_id = str(_server_user_gpu_id or "").strip()
         chosen = None
         candidates = await _build_launch_candidates()
         if gpu_id:
             chosen = next((g for g in candidates if g.get("id") == gpu_id), None)
+            if chosen:
+                logger.info(
+                    "[AgentLoop] Launching on the USER-SELECTED GPU: %s (the AI cannot choose a GPU).",
+                    chosen.get("label") or gpu_id,
+                )
         if not chosen:
-            # VRAM-AWARE AUTO-PICK (fix 2026-08-29): never auto-select the bare
-            # cheapest GPU. The old code picked candidates[0] blind, so a plan
-            # that queued a Krea-2/Flux set nominated an RTX A2000 · 6 GB (seen
-            # live). Apply the same concurrent-load floor the deploy ladder uses
-            # and pick the CHEAPEST candidate that can actually run the models.
+            # APP AUTO-PICK (the app decides, not the AI): VRAM-aware cheapest
+            # GPU that can run the queued models (fix 2026-08-29 — never the
+            # bare cheapest; a Krea-2/Flux set must not land on a 6 GB card).
             min_vram = _min_vram_for_models(models)
             eligible = [g for g in candidates if (g.get("vram_gb") or 0) >= min_vram] if min_vram > 0 else candidates
             chosen = eligible[0] if eligible else None
@@ -545,7 +563,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             if not chosen:
                 raise RuntimeError("No available GPUs were found. Check your RunPod configuration.")
             logger.info(
-                "[AgentLoop] Auto-selecting the cheapest GPU that can run the queued models (need >= %.0f GB VRAM): %s.",
+                "[AgentLoop] App auto-selecting the cheapest GPU that can run the queued models (need >= %.0f GB VRAM): %s.",
                 min_vram, chosen.get("label"),
             )
         state = await runpod_manager.create_pod(
@@ -804,6 +822,10 @@ _server_selected_recipe: str = ""
 # The workflow the agent last built/selected server-side (build_workflow /
 # set_workflow). Used as the generate source when no recipe is active.
 _server_workflow_id: str = ""
+# USER GPU CONTROL (user mandate 2026-08-31): the GPU the USER selected in the
+# dashboard dropdown, passed into start_agent_run. The AI can NEVER change it.
+# Empty = the user left it on auto — the app auto-picks (VRAM-aware).
+_server_user_gpu_id: str = ""
 
 
 def _server_custom_nodes() -> list[str]:
@@ -1008,18 +1030,35 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
 
 # ------------------------------------------------------------------ Main loop
 
-async def start_agent_run(goal: str, plan: list[dict[str, Any]], messages: list[dict[str, str]]) -> dict[str, Any]:
-    """Create and start an AgentLoop run. Returns {ok, run_id}."""
+async def start_agent_run(
+    goal: str,
+    plan: list[dict[str, Any]],
+    messages: list[dict[str, str]],
+    user_gpu_id: str = "",
+) -> dict[str, Any]:
+    """Create and start an AgentLoop run. Returns {ok, run_id}.
+
+    user_gpu_id (user mandate 2026-08-31): the GPU the USER selected in the
+    dashboard dropdown. The AI has NO GPU control — launch_pod uses ONLY this
+    (or the app's VRAM-aware auto-pick when it is empty). The AI can never
+    change it.
+    """
+    global _server_user_gpu_id
+    _server_user_gpu_id = str(user_gpu_id or "").strip()
     run_id = f"ag_{uuid.uuid4().hex[:12]}"
     session = AgentSession(
         run_id=run_id,
         goal=str(goal or ""),
         plan=[_sanitize(dict(s)) for s in (plan or [])],
         messages=[dict(m) for m in (messages or [])],
+        user_gpu_id=_server_user_gpu_id,
     )
     await register_session(session)
     asyncio.create_task(_run_agent(session))
-    logger.info("[AgentLoop] Run %s started (goal=%.80s, %d plan step(s)).", run_id, session.goal, len(session.plan))
+    logger.info(
+        "[AgentLoop] Run %s started (goal=%.80s, %d plan step(s), user GPU: %s).",
+        run_id, session.goal, len(session.plan), _server_user_gpu_id or "(auto — app picks)",
+    )
     return {"ok": True, "run_id": run_id}
 
 

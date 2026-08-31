@@ -2492,7 +2492,7 @@ async function init() {
             case "set_cfg": return `set CFG to ${action.value}`;
             case "set_lora_trigger": return `set LoRA trigger to "${action.value}"`;
             case "set_workflow": return `switch workflow to ${action.value}`;
-            case "set_gpu": return `select GPU: ${action.value}`;
+            case "set_gpu": return `select GPU: ${action.value} (FORBIDDEN — the AI has no GPU control)`;
             case "add_model": return `add ${action.model_type} model from ${action.url}`;
             case "add_custom_node": return `add custom node pack "${action.pack}" from ${action.url}`;
             case "propose_combos": return `build 3 combinations from the recipe library for "${action.prompt || ""}"`;
@@ -2784,7 +2784,7 @@ async function init() {
         } else if (action.type === "set_gpu") {
             const info = document.createElement("div");
             info.className = "diff-box";
-            info.textContent = `+ Select GPU: ${action.value}`;
+            info.textContent = `⛔ Select GPU: ${action.value} — FORBIDDEN (user mandate 2026-08-31: the AI has no GPU control)`;
             card.appendChild(info);
         } else if (action.type === "terminate_pod") {
             const info = document.createElement("div");
@@ -2976,12 +2976,10 @@ async function init() {
                 return "Workflow switched.";
             }
             case "set_gpu": {
-                // The GPU dropdown options store the GPU id as their value; the
-                // assistant must pass an id from the snapshot's Available GPUs.
-                const opt = [...$("gpu-select").options].find((o) => o.value === action.value);
-                if (!opt) throw new Error(`GPU '${action.value}' not found in the dropdown. Pick from the Available GPUs list.`);
-                $("gpu-select").value = action.value;
-                return `GPU selected: ${action.value}.`;
+                // FORBIDDEN (user mandate 2026-08-31): the AI has NO GPU
+                // control. Only the user (dropdown) and the app (auto-pick)
+                // decide the GPU. Reject any attempt loudly.
+                throw new Error("set_gpu is FORBIDDEN — the AI has no GPU control. The GPU is chosen by you in the dropdown or by the app's auto-pick.");
             }
             case "add_model": {
                 // PLACEHOLDER GUARD (live failure 2026-08-25): an AI plan once
@@ -3947,12 +3945,17 @@ async function init() {
                             }
                         }
                     }
+                    // USER GPU CONTROL (user mandate 2026-08-31): send the GPU
+                    // the user has selected in the dropdown so the agent's
+                    // launch_pod uses it. The AI can never choose a GPU.
+                    const userGpuId = $("gpu-select") ? $("gpu-select").value || "" : "";
                     const res = await api("/api/agent/start", {
                         method: "POST",
                         body: JSON.stringify({
                             goal: goalText,
                             plan,
                             messages: assistantHistory.slice(-12),
+                            user_gpu_id: userGpuId,
                         }),
                     });
                     if (res && res.run_id) {

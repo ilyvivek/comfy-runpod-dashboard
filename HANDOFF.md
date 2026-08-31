@@ -1,8 +1,29 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-31 (forty-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-31 (forty-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**NEW (2026-08-31, session 49 — GENERATE NameError FIX + AI GPU CONTROL REMOVED,
+exe REBUILD PENDING, pending user verification):** the user's 08:00 AI-agent run
+booted a pod successfully (RTX A6000, ComfyUI ready in 141 s) but EVERY generate
+crashed with `NameError: name 'queued_by_type' is not defined` at
+`backend/main.py` line 752 — the generate function referenced `queued_by_type`
+which was only defined inside `_align_graph_loader_names`, so every generate
+that passed the pre-checks died. FIXED: the generate function now builds its own
+`queued_by_type` map from the queued models before the checkpoint check.
+**USER MANDATE (2026-08-31): the AI has NO GPU control.** Removed `set_gpu` /
+`set_gpu_label` from `FORM_FILL_ONLY` in `backend/agent_loop.py` (a model-emitted
+set_gpu now falls through to "Unknown action type" and the self-correct loop
+tells it to drop it); the AI's `launch_pod` now uses the GPU the USER selected
+in the dashboard dropdown (passed to `/api/agent/start` as `user_gpu_id`, stored
+in `AgentSession.user_gpu_id` / module `_server_user_gpu_id`) or the app's own
+VRAM-aware auto-pick when the user left it on auto — any `gpu_id` the model put
+in the action is DELIBERATELY IGNORED. Frontend: `applyAction` rejects set_gpu
+with a loud error; the plan card + describeAction mark it FORBIDDEN; the agent
+start request sends `user_gpu_id`. Assistant prompt + snapshot + knowledge file
+updated (set_gpu FORBIDDEN, GPU list is informational only). Verified: backend
+imports clean, `node --check` passes, `start_agent_run` signature has
+`user_gpu_id`. **Exe REBUILD REQUIRED.**
 **NEW (2026-08-31, session 48 — STALE-WORKFLOW-ID FIX from the 00:24 run, exe
 REBUILD PENDING, pending user verification):** the user's 00:24 AI-agent run
 (`ag_a19ad1d772ba`) showed the AI DID build its own workflow
@@ -1620,8 +1641,40 @@ user verifies in the app (rule 8a — the AI does NOT run tests):
 - **Self-correct retry:** if a generation still fails with a mismatch, the agent
   should auto-diagnose, build_workflow from the queued models, and retry.
 
+### 3G. VERIFY THE GENERATE NameError FIX + AI GPU-CONTROL REMOVAL (2026-08-31, exe REBUILD PENDING)
+
+The 08:00 run booted a pod fine but EVERY generate crashed with
+`NameError: name 'queued_by_type' is not defined` (fixed in `backend/main.py`).
+Also, per user mandate, the AI now has NO GPU control. The user verifies in the
+app (rule 8a — the AI does NOT run tests):
+
+- **Generate no longer crashes:** ask the AI to create an image, approve the
+  plan, let it launch + generate. The generate step must NOT throw the
+  `NameError: queued_by_type` 500 — it should produce a saved image.
+- **AI cannot pick a GPU:** in the dashboard GPU dropdown, select a specific GPU
+  (e.g. an A40). Ask the AI to create an image. When it launches, the pod must
+  use YOUR selected GPU (log: "Launching on the USER-SELECTED GPU: ..."), NOT
+  the AI's own pick. The AI's plan must NOT contain a set_gpu step.
+- **Auto-pick when you leave it on auto:** clear the GPU dropdown (auto). Ask
+  the AI to create an image. The app must auto-pick a VRAM-adequate GPU (log:
+  "App auto-selecting the cheapest GPU ..."), never a 6 GB card for a Krea-2 set.
+- **set_gpu is rejected:** if the AI ever emits a set_gpu action, the card shows
+  "FORBIDDEN" and approving it throws a clear error (never changes the GPU).
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
+- **Generate NameError (2026-08-31, VERIFIED live 08:02:44):** the generate
+  function in `backend/main.py` referenced `queued_by_type` which was only
+  defined inside `_align_graph_loader_names`, so EVERY generate that passed the
+  pre-checks crashed with `NameError: name 'queued_by_type' is not defined`
+  (HTTP 500). FIXED: generate now builds its own `queued_by_type` map from the
+  queued models before the checkpoint check. If a future generate 500s, check
+  for an undefined variable in the generate function first.
+- **AI has NO GPU control (user mandate 2026-08-31):** `set_gpu`/`set_gpu_label`
+  are removed from `FORM_FILL_ONLY` in `backend/agent_loop.py`; the AI's
+  `launch_pod` uses the user's dropdown GPU (passed to `/api/agent/start` as
+  `user_gpu_id`) or the app's VRAM-aware auto-pick. Any `gpu_id` the model puts
+  in the action is ignored. The frontend rejects set_gpu with a loud error.
 - RunPod deploy MUST use REST (`https://rest.runpod.io/v1/pods`); GraphQL
   mutation broken. Details in AGENTS.md 18.
 - Port 8189/http MUST stay in BOTH template ports AND pod deploy body.
@@ -1878,25 +1931,18 @@ user verifies in the app (rule 8a — the AI does NOT run tests):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/AGENTS.md`) in the project root,
 then continue with the pending work in HANDOFF.md section 3. The user is
-CONTINUING TO TEST THE AI AGENT. START with section 3D — VERIFY THE SERVER-SIDE
-AGENT LOOP: the user runs the agent in the app and confirms the full autonomous
-flow (type a prompt → approve the plan once → the agent queues the recipe's
-models, launches, waits for ComfyUI, verifies the models are on the pod, and
-generates → a saved image, with no manual Generate click and no "not JSON
-serializable" crash). Session 44 fixed the issues the user hit while testing:
-(1) no more per-model approval (add_model/use_recipe un-guarded), (2) the Pod
-Control panel now mirrors the agent's queue (agent_model_queue broadcast), (3)
-VRAM-aware GPU auto-pick (never a 6 GB card for a Krea-2 set), (4) the stuck
-`_creating` flag that blocked every pod start after a template-API failure, and
-(5) the plan approval card not appearing (malformed app-plan JSON is now
-repaired/retried instead of silently dropped). Exe REBUILT (commits `713a247`,
-`d051957`, `c14b271`). If a run still fails, watch for: (a) the pre-generate
-model verification message naming a missing diffusion model / text encoder (the
-known model-download reliability risk — the new per-file download log shows
-which file failed), and (b) any `[AgentLoop]` self-correct error. The default AI
-model is now `deepseek/deepseek-v4-flash-0731`. After the agent flow is
-verified, continue with the remaining app-verification items in sections 3A-3C
-(generation-quality, base-image pod build, import-recipe fixes) as needed.
+CONTINUING TO TEST THE AI AGENT. **START with section 3G — VERIFY THE GENERATE
+NameError FIX + AI GPU-CONTROL REMOVAL (2026-08-31, exe REBUILD PENDING):** the
+08:00 run booted a pod fine but EVERY generate crashed with `NameError: name
+'queued_by_type' is not defined` (fixed in `backend/main.py`), and per user
+mandate the AI now has NO GPU control (set_gpu removed; launch_pod uses the
+user's dropdown GPU or the app's VRAM-aware auto-pick). The user verifies in
+the app: (1) generate no longer 500s with the NameError — it produces a saved
+image; (2) selecting a GPU in the dropdown makes the agent launch on THAT GPU
+(log "Launching on the USER-SELECTED GPU"); (3) leaving it on auto makes the
+app auto-pick a VRAM-adequate GPU; (4) a set_gpu action is rejected as
+FORBIDDEN. After that, continue with the remaining app-verification items in
+sections 3D-3F (server-side agent loop, workflow↔model-match fixes) as needed.
 **NEW (2026-08-31, session 46):** the import-functionality refinements are
 implemented and the exe is REBUILT — the user must verify them per Section 3E
 (recipe card thumbnails, browser-draft cards clearing after Import, Edit showing

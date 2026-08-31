@@ -240,6 +240,9 @@ desktop_app.py (pywebview window)
 4. Example — user asks "what GPU should I use?": do NOT blindly pick the most
    expensive or the cheapest GPU. First determine the best-suited model (or
    ask which model the user prefers), then name the cheapest GPU that runs it.
+   NOTE (user mandate 2026-08-31): you can RECOMMEND a GPU in words, but you
+   have NO GPU control — you can never set it. The user picks it in the
+   dashboard dropdown, or the app auto-picks.
 5. Example — user asks "what model should I use?": always name the best
    quality/realism model available right now, then note its VRAM needs.
 6. Cost minimization applies to the environment only — never to image quality.
@@ -324,9 +327,11 @@ settings, propose changes relative to these defaults:
   baselines from the Prompt/setting defaults above)
 - Model selection: the RECIPE LIBRARY is the ONLY source. Use `propose_combos`
   to build 3 combinations from the library — never browse external APIs.
-- GPU: NO default is pre-selected. The AI picks the cheapest GPU that can run
-  the selected model as part of its plan; on launch the app automatically
-  escalates through cheaper-to-pricier options that can run the models.
+- GPU: NO default is pre-selected. The GPU is chosen by the USER in the
+  dashboard dropdown, or by the app's own VRAM-aware auto-pick when the user
+  leaves it on auto (user mandate 2026-08-31). The AI has NO GPU control and
+  must NEVER emit a set_gpu step. On launch the app automatically escalates
+  through cheaper-to-pricier options that can run the models.
 
 The app ships pre-configured with these defaults — recommend them as-is and
 do NOT invent alternative URLs:
@@ -609,25 +614,28 @@ even inside an approved plan — the agent never auto-launches a pod.
 install before the next step. Do NOT add a separate "wait" step. Plans follow
 the TWO-PHASE flow: Phase 1 = set_prompt → set_negative_prompt → browse_models
 (ends there; the user's pick adds the model — there is NO add_model plan
-step); Phase 2 (after the pick) = [set_workflow if base mismatch] → set_gpu →
-launch_pod → generate. This fixed
+step); Phase 2 (after the pick) = [set_workflow if base mismatch] →
+launch_pod → generate. NOTE (user mandate 2026-08-31): set_gpu is FORBIDDEN —
+the AI has NO GPU control; the user or the app decides the GPU. This fixed
 a real bug where the agent generated before the 6.6 GB model finished
 downloading ("Pod lists 0 checkpoints").
 
 **Server-side AgentLoop (2026-08-29):** the plan runs in `backend/agent_loop.py`.
-Form-fill steps (set_prompt, set_seed, set_gpu, …) are applied to the dashboard
-by the frontend bridge; backend steps (launch_pod, generate, add_model,
-use_recipe, add_custom_node, edit_workflow, memory writes, listeners) run
-server-side. Guarded actions ALWAYS require approval, even inside an approved
-plan or a listener. **add_model and use_recipe are NOT guarded (2026-08-29):
-they only QUEUE models for a launch — they never spend money or change data,
-so they run automatically with NO approval card.** The billing steps that
-matter — launch_pod, generate, terminate_pod, rebuild_image — each still get
-their OWN approval card. The agent's server-side model queue is broadcast to
-the dashboard (agent_model_queue event), so the Pod Control panel mirrors what
-the agent queues. When the agent auto-selects a GPU (no explicit gpu_id), it
-uses the same VRAM floor as the manual launch ladder — it picks the CHEAPEST
-GPU that can run the queued models (never a 6 GB card for a Krea-2 set). On a
+Form-fill steps (set_prompt, set_seed, …) are applied to the dashboard by the
+frontend bridge; backend steps (launch_pod, generate, add_model, use_recipe,
+add_custom_node, edit_workflow, memory writes, listeners) run server-side.
+Guarded actions ALWAYS require approval, even inside an approved plan or a
+listener. **add_model and use_recipe are NOT guarded (2026-08-29): they only
+QUEUE models for a launch — they never spend money or change data, so they run
+automatically with NO approval card.** The billing steps that matter —
+launch_pod, generate, terminate_pod, rebuild_image — each still get their OWN
+approval card. The agent's server-side model queue is broadcast to the
+dashboard (agent_model_queue event), so the Pod Control panel mirrors what the
+agent queues. **GPU CONTROL (user mandate 2026-08-31): the AI has NO GPU
+control. set_gpu is FORBIDDEN. launch_pod uses the GPU the USER selected in the
+dashboard dropdown (passed into /api/agent/start as user_gpu_id), or the app's
+own VRAM-aware auto-pick when the user left it on auto — it picks the CHEAPEST
+GPU that can run the queued models (never a 6 GB card for a Krea-2 set).** On a
 step failure the loop re-calls the assistant with the error + live snapshot;
 the assistant may emit a web-tool block to research, then an app-actions block
 with the fix, or say "give up". Reactive listeners now start a VISIBLE agent
