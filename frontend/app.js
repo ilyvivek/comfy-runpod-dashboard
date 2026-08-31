@@ -463,26 +463,12 @@ function handleBootProgress(data) {
     // growth; the backend auto-terminates at 5 minutes to stop billing.
     const banner = $("boot-stall-banner");
     if (data.stalled || data.terminating) {
-        const modelName = data.current_file || "unknown model";
         $("boot-stall-text").textContent = data.terminating
-            ? `The download of "${modelName}" made no progress for 5 minutes — the pod was auto-terminated to stop billing.`
-            : `No download progress for ${Math.round(data.stall_minutes || 0)} minute(s) on "${modelName}" — it may be stuck. You can terminate the pod, or try to resolve the stalled model below.`;
-        // Show the stalled model name so the user knows exactly which resource is causing the delay.
-        const modelEl = $("boot-stall-model");
-        if (modelEl) {
-            modelEl.textContent = `Stalled: ${modelName}`;
-            modelEl.hidden = false;
-        }
-        // Reset the paste row and search results when a new stall is shown.
-        const pasteRow = $("stall-paste-row");
-        if (pasteRow) pasteRow.hidden = true;
-        const searchResults = $("stall-search-results");
-        if (searchResults) { searchResults.hidden = true; searchResults.innerHTML = ""; }
+            ? "The download made no progress for 5 minutes — the pod was auto-terminated to stop billing."
+            : `No download progress for ${Math.round(data.stall_minutes || 0)} minute(s) — it may be stuck. You can terminate the pod to stop billing.`;
         banner.hidden = false;
     } else {
         banner.hidden = true;
-        const modelEl = $("boot-stall-model");
-        if (modelEl) modelEl.hidden = true;
     }
 
     // Log only on meaningful change so the log stays readable.
@@ -952,7 +938,7 @@ async function startPod(fallbackStrategy = null) {
         fallback_strategy: fallbackStrategy,
         // Use the pre-built ComfyUI image toggle (2026-08-28). When OFF, the
         // pod uses the default base image and downloads everything at boot.
-        use_baked_image: $("use-baked-image") ? $("use-baked-image").checked : false,
+        use_baked_image: $("use-baked-image") ? $("use-baked-image").checked : true,
     };
     log(`Launching pod: gpu=${payload.gpu_label}, disk=${payload.container_disk_gb} GB, ${payload.models.length} model(s), ${payload.custom_nodes.length} custom node(s).`);
     $("btn-start").disabled = true;
@@ -2533,110 +2519,6 @@ async function init() {
     $("btn-start").addEventListener("click", () => startPod());
     $("btn-terminate").addEventListener("click", terminatePod);
     $("btn-stall-terminate").addEventListener("click", terminatePod);
-    // Stall banner: "Search alternative" — searches Civitai for the stalled model name.
-    $("btn-stall-search")?.addEventListener("click", async () => {
-        const modelName = $("boot-stall-model")?.textContent.replace(/^Stalled:\s*/, "") || "";
-        if (!modelName) return;
-        const resultsEl = $("stall-search-results");
-        if (!resultsEl) return;
-        resultsEl.hidden = false;
-        resultsEl.innerHTML = '<span class="hint">Searching Civitai for alternatives…</span>';
-        try {
-            const res = await api("/api/civitai/search", {
-                method: "POST",
-                body: JSON.stringify({ query: modelName, types: ["Checkpoint", "LORA", "VAE"], limit: 5 }),
-            });
-            const results = res?.results || [];
-            if (!results.length) {
-                resultsEl.innerHTML = '<span class="hint">No alternatives found on Civitai for this model name.</span>';
-                return;
-            }
-            resultsEl.innerHTML = results
-                .map(
-                    (r) => `
-                <div class="stall-search-result">
-                    <span class="model-name">${escapeHtml(r.name || "")}</span>
-                    <span class="hint">${escapeHtml(r.civitai_type || "")} · ${r.size_mb ? r.size_mb.toFixed(1) + " MB" : ""} · NSFW: ${escapeHtml(r.nsfw_label || "?")}</span>
-                    <button class="btn btn-small btn-ghost stall-use-result" data-url="${escapeHtml(r.download_url || "")}" data-filename="${escapeHtml(r.filename || "")}" data-type="${escapeHtml(r.comfy_folder || r.civitai_type || "")}">Use this URL</button>
-                </div>
-            `
-                )
-                .join("");
-            // Wire up "Use this URL" buttons — replace the stalled model's URL in the queue.
-            resultsEl.querySelectorAll(".stall-use-result").forEach((btn) => {
-                btn.addEventListener("click", () => {
-                    const url = btn.dataset.url;
-                    const filename = btn.dataset.filename;
-                    const type = btn.dataset.type;
-                    if (!url) return;
-                    // Find the stalled model row and update its URL.
-                    const rows = $("model-rows").children;
-                    for (const row of rows) {
-                        const rowName = row.dataset.filename || "";
-                        if (rowName === modelName || row.children[1]?.value?.includes(modelName)) {
-                            row.children[1].value = url;
-                            row.dataset.filename = filename;
-                            log(`Stall resolution: updated URL for "${modelName}" → ${url}`, "ok");
-                            toast(`Updated URL for "${modelName}"`, "success");
-                            break;
-                        }
-                    }
-                    resultsEl.hidden = true;
-                    resultsEl.innerHTML = "";
-                    log(`Stall resolution: replaced URL for "${modelName}" with a Civitai alternative.`, "ok");
-                });
-            });
-        } catch (err) {
-            resultsEl.innerHTML = `<span class="hint">Search failed: ${err?.message || err}</span>`;
-        }
-    });
-    // Stall banner: "Paste URL manually" — shows an inline input for the user to paste a new URL.
-    $("btn-stall-paste")?.addEventListener("click", () => {
-        const pasteRow = $("stall-paste-row");
-        if (pasteRow) pasteRow.hidden = !pasteRow.hidden;
-    });
-    $("btn-stall-paste-apply")?.addEventListener("click", () => {
-        const input = $("stall-paste-input");
-        const url = input?.value.trim();
-        if (!url) return;
-        const modelName = $("boot-stall-model")?.textContent.replace(/^Stalled:\s*/, "") || "";
-        // Find the stalled model row and update its URL.
-        const rows = $("model-rows").children;
-        for (const row of rows) {
-            const rowName = row.dataset.filename || "";
-            if (rowName === modelName || row.children[1]?.value?.includes(modelName)) {
-                row.children[1].value = url;
-                log(`Stall resolution: pasted new URL for "${modelName}"`, "ok");
-                toast(`Updated URL for "${modelName}"`, "success");
-                break;
-            }
-        }
-        const pasteRow = $("stall-paste-row");
-        if (pasteRow) pasteRow.hidden = true;
-        if (input) input.value = "";
-    });
-    $("btn-stall-paste-cancel")?.addEventListener("click", () => {
-        const pasteRow = $("stall-paste-row");
-        if (pasteRow) pasteRow.hidden = true;
-        const input = $("stall-paste-input");
-        if (input) input.value = "";
-    });
-    // Stall banner: "Blacklist this model" — removes the stalled model from the queue.
-    $("btn-stall-blacklist")?.addEventListener("click", () => {
-        const modelName = $("boot-stall-model")?.textContent.replace(/^Stalled:\s*/, "") || "";
-        if (!modelName) return;
-        // Find and remove the stalled model row from the DOM.
-        const rows = $("model-rows").children;
-        for (const row of rows) {
-            const rowName = row.dataset.filename || "";
-            if (rowName === modelName || row.children[1]?.value?.includes(modelName)) {
-                row.remove();
-                log(`Stall resolution: blacklisted "${modelName}" — removed from the download queue.`, "warn");
-                toast(`Blacklisted "${modelName}" — removed from queue`, "warn");
-                break;
-            }
-        }
-    });
     $("btn-generate").addEventListener("click", generate);
     $("btn-refresh-pod-log").addEventListener("click", refreshPodLog);
     $("btn-add-model").addEventListener("click", () => addModelRow());
@@ -4579,17 +4461,10 @@ async function addCustomNode() {
     // BAKED-IMAGE TOGGLE PERSISTENCE (fix 2026-08-29, user request): remember
     // the "Use pre-built ComfyUI image" choice across sessions instead of
     // always resetting to the HTML default (on) at every launch.
-    // DEFAULT OFF (2026-08-31): the app opens with the toggle OFF so the
-    // user explicitly opts in to the pre-built image. It only turns ON when
-    // the user toggles it on or requests it from the AI.
     const bakedToggle = $("use-baked-image");
     if (bakedToggle) {
         const saved = localStorage.getItem("use_baked_image");
-        if (saved !== null) {
-            bakedToggle.checked = saved === "1";
-        } else {
-            bakedToggle.checked = false;
-        }
+        if (saved !== null) bakedToggle.checked = saved === "1";
         bakedToggle.addEventListener("change", () => {
             localStorage.setItem("use_baked_image", bakedToggle.checked ? "1" : "0");
             log(`Baked-image toggle saved: ${bakedToggle.checked ? "ON" : "OFF"} (remembered across sessions).`);

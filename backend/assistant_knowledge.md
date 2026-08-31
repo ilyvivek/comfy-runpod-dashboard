@@ -1,4 +1,4 @@
-# Comfy RunPod Dashboard — Assistant Knowledge File
+not# Comfy RunPod Dashboard — Assistant Knowledge File
 
 This file is the assistant's reference manual. It is loaded into every
 conversation so the assistant can answer "how does X work?" questions

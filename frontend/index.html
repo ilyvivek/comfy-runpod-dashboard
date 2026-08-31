@@ -50,7 +50,7 @@
                 <input id="disk-input" class="input" type="number" value="30" min="10" max="200">
 
                 <label class="toggle-row" for="use-baked-image" title="When ON, the pod launches from the pre-built ComfyUI image (faster boot). When OFF, everything downloads at pod start — the classic flow before the image existed.">
-                    <input type="checkbox" id="use-baked-image">
+                    <input type="checkbox" id="use-baked-image" checked>
                     <span class="toggle-label">Use pre-built ComfyUI image</span>
                 </label>
 
@@ -169,18 +169,6 @@
                 <div class="boot-stall-banner" id="boot-stall-banner" hidden>
                     <span class="stall-icon">⚠</span>
                     <span id="boot-stall-text"></span>
-                    <span id="boot-stall-model" class="stall-model"></span>
-                    <div class="stall-actions" id="stall-actions">
-                        <button class="btn btn-small stall-search" id="btn-stall-search" title="Search Civitai for an alternative download URL for this model">🔍 Search alternative</button>
-                        <button class="btn btn-small stall-paste" id="btn-stall-paste" title="Paste a new download URL for this model">📋 Paste URL</button>
-                        <button class="btn btn-small stall-blacklist" id="btn-stall-blacklist" title="Remove this model from the queue so it is not downloaded again">🚫 Blacklist</button>
-                    </div>
-                    <div class="stall-paste-row" id="stall-paste-row" hidden>
-                        <input type="text" id="stall-paste-input" class="input" placeholder="Paste new download URL here...">
-                        <button class="btn btn-small" id="btn-stall-paste-apply">Apply</button>
-                        <button class="btn btn-small btn-ghost" id="btn-stall-paste-cancel">Cancel</button>
-                    </div>
-                    <div class="stall-search-results" id="stall-search-results" hidden></div>
                     <button class="btn btn-small stall-terminate" id="btn-stall-terminate">Terminate pod</button>
                 </div>
                 <div class="log" id="log"></div>

@@ -1,18 +1,9 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-31 (fifty-sixth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-31 (fifty-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-31, session 56 — PRE-BUILT IMAGE TOGGLE DEFAULT OFF + STALL NOTIFICATION ENHANCEMENT, exe
-REBUILT, pending user verification):** two user-requested features implemented and the exe rebuilt:
-1. **Pre-built image toggle defaults OFF** (`frontend/index.html`, `frontend/app.js`): the "Use pre-built ComfyUI image" toggle now defaults to OFF on app start. The HTML checkbox is unchecked by default, `localStorage` persistence defaults to `false` when no saved value exists, and the `startPod` fallback is `false`. The toggle only turns ON when the user explicitly flips it or requests it from the AI.
-2. **Stall notification with user actions** (`frontend/index.html`, `frontend/app.js`, `frontend/style.css`): when a model download stalls (no progress for 1+ minute), the banner now shows the specific stalled model name and offers four actions:
-   - **🔍 Search alternative** — searches Civitai for the same model name and displays results with "Use this URL" buttons to swap in an alternative download URL
-   - **📋 Paste URL** — shows an inline input for the user to paste a manual download URL for the stalled model
-   - **🚫 Blacklist** — removes the stalled model from the download queue entirely
-   - **Terminate pod** — existing button, now stays alongside the new actions
-Also fixed a field name bug: `civitai_folder` → `comfy_folder` in the search results handler (the Civitai API returns `comfy_folder`, not `civitai_folder`).
-**EARLIER (2026-08-31, session 55 — NEW CHAT HANDOFF; session 54's fixes are in, exe
+**NEW (2026-08-31, session 55 — NEW CHAT HANDOFF; session 54's fixes are in, exe
 REBUILT, pending user verification):** this is a handoff-only session (the user
 started a new chat). Session 54's fixes are committed and the exe is REBUILT —
 the user must verify them per Section 3H. No new code changes this session.
