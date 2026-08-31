@@ -80,6 +80,16 @@ ComfyUI metadata. Now (user mandate 2026-08-31):
 - The user can still merge an image-only draft with a browser-sent draft via
   the file selector in the second window.
 
+### FOLLOW-UP 4 (2026-08-31, user report): metadata-less file must NOT wipe browser data
+
+When the user selects a metadata-less image file in the second window (after a
+browser import), the merge endpoint started from the EMPTY file draft and
+replaced the browser's data. FIXED in `mergeRecipeWithFile()`: if the file has
+no models and no workflow graph, the merge is SKIPPED — the browser draft is
+kept untouched and only the file's stored `source_image` is attached (so the
+thumbnail/edit view shows the image). A clear message tells the user the image
+had no embedded recipe and the browser data was kept.
+
 ### Frontend JS (`frontend/app.js`) — DONE
 
 - **Shared helper** `sizeImageToFit(img, panelWidth)` — the exact ratio logic from the Rate window (maxH = 80% viewport, maxW = 96% viewport − panel width, fit largest rectangle). Used in `openFeedbackModal`, `showImportImage`, `showImportImageFromBase64`, and `openRecipeEdit`.

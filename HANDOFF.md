@@ -167,6 +167,11 @@ do not duplicate them here.
 - **2026-08-31 IMPORT-FUNCTIONALITY REFINEMENTS (this session, exe REBUILT,
   pending user verification).** The user requested 8 import refinements; all
   implemented and the exe was rebuilt (`dist\ComfyRunPodDashboard.exe`):
+  - **METADATA-LESS FILE NO LONGER WIPES BROWSER DATA (user report):** when a
+    metadata-less image is selected in the second window after a browser
+    import, the merge is SKIPPED — the browser draft is kept untouched and only
+    the file's stored `source_image` is attached (thumbnail/edit view show the
+    image). Fixed in `mergeRecipeWithFile()`.
   - **EXPANDED IMAGE FORMAT SUPPORT (user request):** the import now accepts
     ANY common image format (PNG/JPG/WebP/GIF/BMP) + MP4/MOV/M4V by magic
     bytes. A file with NO embedded ComfyUI metadata no longer fails — it builds
@@ -1055,9 +1060,9 @@ do not duplicate them here.
 ### 3E. USER MUST VERIFY THE IMPORT-FUNCTIONALITY REFINEMENTS (2026-08-31, exe REBUILT)
 
 The exe was rebuilt with all 8 import refinements PLUS the follow-up file-merge
-fix PLUS the Personal Notes feature PLUS expanded image format support. The
-user must test in the app (per the test instructions in the completion
-summary):
+fix PLUS the Personal Notes feature PLUS expanded image format support PLUS the
+metadata-preservation fix. The user must test in the app (per the test
+instructions in the completion summary):
 1. Recipe Library cards show a thumbnail of the source image.
 2. Importing a browser-sent draft clears its card.
 3. Edit shows the real stored URLs and editable settings; saving persists them.
@@ -1079,6 +1084,9 @@ summary):
 11. **EXPANDED FORMATS:** importing a JPG/WebP/GIF (even without metadata)
     succeeds — the image is stored, shown in the thumbnail and Edit window, and
     can be saved as a reference recipe or merged with a browser draft.
+12. **METADATA PRESERVATION:** after a browser import, selecting a
+    metadata-less image file must NOT wipe the browser data — the models/URLs/
+    prompt stay, and only the image is attached.
 If any check fails, the returned data should be sufficient to diagnose without
 another round-trip.
 

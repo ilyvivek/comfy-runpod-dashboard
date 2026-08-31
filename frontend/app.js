@@ -1553,7 +1553,12 @@ async function importDraftFromUrl(imageUrl) {
    browser, (2) click Import on the browser card, (3) select the downloaded
    image file in the second window so its embedded ComfyUI graph merges with
    the browser's metadata (URLs, prompt). The file is the source of truth for
-   the graph; the browser draft is the source of truth for download URLs. */
+   the graph; the browser draft is the source of truth for download URLs.
+
+   NO-METADATA FILE (fix 2026-08-31, user report): when the selected file has
+   NO embedded ComfyUI metadata (an image-only draft), the merge must NOT run —
+   the empty file draft would replace the browser's data. Instead we keep the
+   browser draft untouched and only attach the file's stored source image. */
 async function mergeRecipeWithFile(file) {
     if (!file || !recipeDraft) return;
     showImportMessage("Reading the image file's embedded recipe...", "info");
@@ -1572,6 +1577,17 @@ async function mergeRecipeWithFile(file) {
         const fileDraft = data.draft;
         // Show the file's image in the split-screen pane.
         showImportImage(file);
+        // NO-METADATA FILE: keep the browser draft as-is, only attach the
+        // file's stored source image (fix 2026-08-31, user report).
+        const fileHasMetadata = (fileDraft.models || []).length > 0 || Object.keys(fileDraft.workflow || {}).length > 0;
+        if (!fileHasMetadata) {
+            if (fileDraft.source_image) recipeDraft.source_image = fileDraft.source_image;
+            $("recipe-merge-file-name").textContent = file.name;
+            renderRecipePreview(data.problems || [], []);
+            showImportMessage("The image has no embedded recipe — the browser data was kept unchanged and the image was attached.", "info");
+            log(`[Dashboard] Image-only file attached to the browser draft (no metadata to merge).`);
+            return;
+        }
         // Merge: file = graph source, browser draft = URL source.
         const merged = await api("/api/recipes/merge", {
             method: "POST",
