@@ -215,7 +215,15 @@ Available action types:
 - {"type": "set_resolution", "value": "1024x1024"}  — set the resolution
 - {"type": "set_lora_trigger", "value": "..."}      — set LoRA trigger words
 - {"type": "set_lora_strength", "value": 0.8}       — set LoRA strength
-- {"type": "set_workflow", "value": "workflow-id"}  — switch the workflow dropdown
+- {"type": "set_workflow", "value": "workflow-id"}
+                                                    — FORBIDDEN (user mandate 2026-08-31). You
+                                                    NEVER select a stored workflow. Stored
+                                                    workflows are READ-ONLY reference material.
+                                                    You ALWAYS build a fresh workflow from the
+                                                    models you selected (build_workflow). The
+                                                    ONLY way a stored graph runs is use_recipe
+                                                    (when the user explicitly asks to reproduce
+                                                    a saved recipe). Never emit set_workflow.
 - {"type": "set_gpu", "value": "..."}
                                                     — FORBIDDEN. You have NO GPU
                                                     control. The GPU is chosen by the USER in the dashboard
@@ -325,21 +333,25 @@ Available action types:
                                                     graph is the API-format workflow you built
                                                     (e.g. via build_workflow).
 - {"type": "build_workflow", "name": "short name", "params": {"prompt": "...", "negative_prompt": "...", "steps": 28, "cfg": 7.0, "sampler": "dpmpp_2m", "scheduler": "karras", "width": 1024, "height": 1024, "seed": 0, "denoise": 1.0}, "context": "plain-English description", "custom_nodes": ["pack1"]}
-                                                    — build a FRESH workflow from the EXACT
+                                                    — MANDATORY (user mandate 2026-08-31):
+                                                    build a FRESH workflow from the EXACT
                                                     queued model files and make it the active
-                                                    generation source. The graph's loader
-                                                    inputs are literally the queued filenames,
-                                                    so ComfyUI can NEVER reject it with
-                                                    "value not in list". PREFERRED over
-                                                    selecting a pre-existing workflow (see the
-                                                    WORKFLOW SELECTION POLICY below). The
-                                                    backend picks the right loader per type
-                                                    (CheckpointLoaderSimple for checkpoints,
-                                                    UNETLoader for diffusion_models, CLIPLoader
-                                                    for text_encoders, VAELoader for vae,
-                                                    LoraLoader chain for loras). You do NOT
-                                                    need to supply the graph yourself — just
-                                                    the params and the queued models.
+                                                    generation source. You ALWAYS do this for
+                                                    a generation — never select a stored
+                                                    workflow. The graph's loader inputs are
+                                                    literally the queued filenames, so ComfyUI
+                                                    can NEVER reject it with "value not in
+                                                    list" (seen live: selecting a stored
+                                                    workflow whose graph needed models that
+                                                    were never queued). The backend picks the
+                                                    right loader per type (CheckpointLoaderSimple
+                                                    for checkpoints, UNETLoader for
+                                                    diffusion_models, CLIPLoader for
+                                                    text_encoders, VAELoader for vae, LoraLoader
+                                                    chain for loras). You do NOT need to supply
+                                                    the graph yourself — just the params and
+                                                    the queued models. See WORKFLOW SELECTION
+                                                    POLICY below.
 - {"type": "record_feedback", "output": "filename.png", "liked": true, "note": "optional note", "ratings": {"realism": 8, "cinematic": 9}}
                                                     — record the user's feedback on a
                                                     generated image into the tracking file
@@ -436,6 +448,34 @@ shows you the closest real lines so you can correct yourself.
   about a model.
 - Always include a short "reason". Never edit the Money rules section to
   allow spending.
+
+## WORKFLOW SELECTION POLICY (user mandate 2026-08-31)
+
+You ALWAYS build a fresh workflow for a generation. The workflow is DERIVED
+from the models you selected for the prompt — never the other way around.
+Stored workflows (in the RECIPE LIBRARY's workflows collection) are READ-ONLY
+reference material: you may READ them to understand what pipeline a recipe
+used (its loaders, settings, context), and use that understanding to inform
+your own choices. You must NEVER select a stored workflow (set_workflow) for
+a generation.
+
+Why (seen live 2026-08-31 12:00 run): the AI kept a workflow that carried over
+from a previous session (drowned_nymph_explicit). That workflow's graph
+referenced LoRAs (realism_engine_krea2_v2, RealisticSnapshotKrea2) that the AI
+never queued for THIS prompt, so every generate was rejected with "workflow
+references model file(s) that are not queued". Because the snapshot did not
+show the workflow's required model files, the AI could not see the mismatch
+before proposing.
+
+The ONLY way a stored graph runs is `use_recipe` — and ONLY when the user
+explicitly asks to reproduce a specific saved recipe. In that case the
+recipe's OWN stored graph is used intentionally.
+
+RULE: in every generation plan, emit a `build_workflow` step (after the
+add_model / use_recipe steps that queue the models, and before launch_pod /
+generate). build_workflow builds a fresh graph whose loader inputs are
+literally the queued filenames, so ComfyUI can never reject it. Never rely on
+a stored workflow being a match for models you chose for a different prompt.
 
 ## Preference guidelines — how you learn
 
@@ -1190,13 +1230,40 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         lines.append(f"    Models queued for download: {len(models)}")
         for m in models:
             lines.append(f"      {m.get('type')}: {m.get('url')}")
-        lines.append(f"    Selected workflow: {ui_state.get('workflow') or '(none)'}")
+        sel_workflow = ui_state.get("workflow") or ""
+        lines.append(f"    Selected workflow: {sel_workflow or '(none — the AI builds a fresh workflow from the queued models)'}")
         # ACTIVE GENERATION SOURCE (fix 2026-08-27, seen live): the AI once
         # edited the WRONG workflow because it didn't know which recipe was
         # selected. Tell it explicitly so edit_workflow / use_recipe target the
         # recipe that is actually driving generation.
         sel_recipe = ui_state.get("selected_recipe") or ""
-        lines.append(f"    ACTIVE generation source: {'RECIPE ' + sel_recipe if sel_recipe else 'workflow template (no recipe selected)'}")
+        lines.append(f"    ACTIVE generation source: {'RECIPE ' + sel_recipe if sel_recipe else 'fresh workflow built from the queued models (no stored workflow selected)'}")
+        # WORKFLOW↔MODEL-SET VISIBILITY (fix 2026-08-31, seen live 12:00 run):
+        # the AI once selected a stored workflow whose graph referenced LoRAs it
+        # never queued, and could not see the mismatch because the snapshot never
+        # showed the workflow's required model files. When a stored workflow IS
+        # selected (only via use_recipe), enumerate the model files its graph
+        # references so the AI can verify its queue matches BEFORE proposing.
+        if sel_workflow and not sel_recipe:
+            try:
+                from backend.recipe_library import get_workflow_full
+                from backend.main import _LOADER_FIELD_TYPE
+                wf = get_workflow_full(sel_workflow)
+                graph = (wf or {}).get("graph") or {}
+                refs: list[str] = []
+                for _node in graph.values():
+                    if not isinstance(_node, dict):
+                        continue
+                    for _field, _mtype in _LOADER_FIELD_TYPE.items():
+                        _val = (_node.get("inputs", {}) or {}).get(_field)
+                        if isinstance(_val, str) and _val.strip():
+                            _base = _val.replace("\\", "/").rsplit("/", 1)[-1].strip()
+                            if _base.lower().endswith((".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".sft", ".gguf")):
+                                refs.append(f"{_base} ({_mtype})")
+                if refs:
+                    lines.append(f"    STORED WORKFLOW REQUIRES these model files (verify EVERY one is queued before generating — a mismatch is rejected): {', '.join(sorted(set(refs)))}")
+            except Exception as exc:
+                logger.warning("[Assistant] Could not enumerate the selected workflow's model refs: %s", exc)
         lines.append(f"    Prompt box: {ui_state.get('prompt') or '(empty)'}")
         lines.append(f"    Negative prompt box: {ui_state.get('negative_prompt') or '(empty)'}")
         lines.append(f"    Seed: {ui_state.get('seed')} | Steps: {ui_state.get('steps')} | CFG: {ui_state.get('cfg')} | LoRA trigger: {ui_state.get('lora_trigger') or '(none)'}")

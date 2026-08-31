@@ -658,14 +658,55 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         logger.info("[Server] Generation from RECIPE %s '%s' (%d node(s)) — using the recipe's own stored graph, not a template.",
                     req.recipe_id, recipe.get("name") or req.recipe_id, len(workflow))
     else:
-        from backend.recipe_library import get_workflow_full
-        lib_workflow = get_workflow_full(req.workflow)
-        if not lib_workflow or not lib_workflow.get("graph"):
-            logger.error("[Server] Library workflow not found or has no graph: %s (expected a saved library workflow id).", req.workflow)
-            raise HTTPException(status_code=404, detail=f"Workflow '{req.workflow}' not found in the library.")
-        workflow = lib_workflow["graph"]
-        logger.info("[Server] Generation from LIBRARY WORKFLOW %s '%s' (%d node(s)).",
-                    req.workflow, lib_workflow.get("name") or req.workflow, len(workflow))
+        # NO PRESELECTED WORKFLOW (user mandate 2026-08-31): the app starts
+        # with no workflow selected — the AI ALWAYS builds a fresh workflow
+        # from the queued models for the prompt. Stored workflows are read-only
+        # reference material and are only run through use_recipe (a recipe's own
+        # stored graph). So when req.workflow is empty, build a fresh graph from
+        # the queued models + the submitted params. This also makes the manual
+        # Generate button work after the AI queues models.
+        if not req.workflow:
+            from backend.recipe_library import build_workflow_from_models
+            _p = dict(req.params or {})
+            queued = [dict(m) for m in (runpod_manager.state.queued_models or [])]
+            if not queued:
+                logger.error("[Server] No workflow selected and no models queued — cannot build a workflow. Queue models first (add_model / use_recipe).")
+                raise HTTPException(status_code=409, detail="No workflow is selected and no models are queued. Queue models first (add_model / use_recipe) — a pod with no models cannot generate.")
+            # REQUIRED-TYPE CHECK (fix 2026-08-31, seen live): a diffusion-model
+            # set MUST also have a text encoder + vae queued, or the fresh graph
+            # would be incomplete. Fail fast with a clear message.
+            types = {str(m.get("type") or "").lower() for m in queued}
+            if "diffusion_models" in types:
+                missing = [t for t in ("text_encoders", "vae") if t not in types]
+                if missing:
+                    logger.error("[Server] A diffusion-model set requires text_encoders + vae queued too — missing: %s. Queue them first.", missing)
+                    raise HTTPException(
+                        status_code=409,
+                        detail="A diffusion model (UNETLoader) REQUIRES a text encoder (CLIPLoader) AND a vae (VAELoader) to be queued too. Queue the missing type(s) first: " + ", ".join(missing),
+                    )
+            workflow = build_workflow_from_models(
+                models=queued,
+                prompt=str(_p.get("prompt") or ""),
+                negative_prompt=str(_p.get("negative_prompt") or ""),
+                steps=int(_p.get("steps") or 28),
+                cfg=float(_p.get("cfg") or 7.0),
+                sampler=str(_p.get("sampler") or "dpmpp_2m"),
+                scheduler=str(_p.get("scheduler") or "karras"),
+                width=int(_p.get("width") or 1024),
+                height=int(_p.get("height") or 1024),
+                seed=int(_p.get("seed") or 0),
+                denoise=float(_p.get("denoise") or 1.0),
+            )
+            logger.info("[Server] Generation from FRESH WORKFLOW built from the %d queued model(s) (no pre-existing workflow selected).", len(queued))
+        else:
+            from backend.recipe_library import get_workflow_full
+            lib_workflow = get_workflow_full(req.workflow)
+            if not lib_workflow or not lib_workflow.get("graph"):
+                logger.error("[Server] Library workflow not found or has no graph: %s (expected a saved library workflow id).", req.workflow)
+                raise HTTPException(status_code=404, detail=f"Workflow '{req.workflow}' not found in the library.")
+            workflow = lib_workflow["graph"]
+            logger.info("[Server] Generation from LIBRARY WORKFLOW %s '%s' (%d node(s)).",
+                        req.workflow, lib_workflow.get("name") or req.workflow, len(workflow))
 
     # WORKFLOW↔MODEL-SET PRE-FLIGHT (fix 2026-08-31, seen live 2026-08-30
     # 23:54:31): the AI queued a checkpoint + LoRAs + VAE but selected a
@@ -1200,12 +1241,46 @@ async def models_download(req: ModelsDownloadRequest) -> dict[str, Any]:
     This is what makes model selection NOT a launch prerequisite: the pod can
     be launched first (or with some models), then more models are downloaded
     live through the port-8189 reporter without re-deploying the pod.
+
+    QUEUE SYNC (fix 2026-08-31, seen live 12:00 run): the frontend's add_model
+    calls this endpoint, but it used to ONLY download onto the pod — it never
+    appended to runpod_manager.state.queued_models. So after the user approved
+    an add_model for a running pod, the server's queue still lacked the model
+    and the next generate was rejected with "workflow references model file(s)
+    that are not queued". Now every model downloaded here is ALSO added to the
+    server queue, so the generate-time workflow↔model validation sees it.
     """
     if runpod_manager.state.status not in ("running", "starting", "creating"):
         raise HTTPException(status_code=409, detail=f"Pod is not available for downloads (status: {runpod_manager.state.status}). Start a pod first.")
     result = await runpod_manager.download_models_live([m for m in (req.models or []) if isinstance(m, dict)])
-    logger.info("[Server] Live model download request: %d model(s) -> started=%s errors=%s",
-                len(req.models or []), result.get("started"), result.get("errors"))
+    # APPEND THE DOWNLOADED MODELS TO THE SERVER QUEUE (fix 2026-08-31).
+    queued = runpod_manager.state.queued_models or []
+    added = 0
+    for m in (req.models or []):
+        if not isinstance(m, dict):
+            continue
+        url = str(m.get("url") or "").strip()
+        if not url:
+            continue
+        filename = str(m.get("filename") or "").strip()
+        dupe = any(
+            q.get("url") == url or (filename and str(q.get("filename") or "").strip() == filename)
+            for q in queued
+        )
+        if not dupe:
+            queued.append({
+                "type": str(m.get("type") or m.get("model_type") or "checkpoints"),
+                "url": url,
+                "filename": filename,
+                "size_mb": float(m.get("size_mb") or 0),
+            })
+            added += 1
+    runpod_manager.state.queued_models = queued
+    logger.info(
+        "[Server] Live model download appended %d model(s) to the server queue — queue now %d model(s): %s",
+        added, len(queued),
+        ", ".join(str(q.get("filename") or q.get("url", "").rsplit("/", 1)[-1]) for q in queued) or "(empty)",
+    )
     return result
 
 

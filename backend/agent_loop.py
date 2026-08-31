@@ -1217,7 +1217,12 @@ async def _run_agent(session: AgentSession) -> None:
                     "the queued filenames, then generate again. If the queued set is "
                     "missing a required type (e.g. a diffusion model needs a text "
                     "encoder + vae), queue the missing model(s) FIRST with add_model, "
-                    "then build_workflow, then generate.\n\n"
+                    "then build_workflow, then generate. REMEMBER (user mandate "
+                    "2026-08-31): you ALWAYS build a fresh workflow — never select a "
+                    "stored workflow (set_workflow is FORBIDDEN). Stored workflows are "
+                    "read-only reference material; use_recipe is the only way a stored "
+                    "graph runs, and only when the user asks to reproduce a saved "
+                    "recipe.\n\n"
                     "[Live app state]\n" + await _live_snapshot_text() +
                     "\n\n[Pod log tail]\n" + (await _pod_log_text())[:1500]
                 )

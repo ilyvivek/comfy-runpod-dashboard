@@ -6,6 +6,16 @@
 
 const $ = (id) => document.getElementById(id);
 
+// Parse an AI-provided resolution string like "1024x1024" or "1152x896" into
+// a width/height number. Returns the Nth dimension (0=width, 1=height), or 0
+// when the string is not a valid "WxH" pair. Used by generate() when the AI
+// sets a resolution via set_resolution (fix 2026-08-31).
+function parseResolution(res, index) {
+    const m = /^\s*(\d+)\s*[xX]\s*(\d+)\s*$/.exec(String(res || ""));
+    if (!m) return 0;
+    return index === 0 ? parseInt(m[1], 10) : parseInt(m[2], 10);
+}
+
 const state = {
     gpus: [],
     podStatus: { status: "offline" },
@@ -13,6 +23,16 @@ const state = {
     ws: null,
     selectedRecipe: null,   // the recipe id currently driving generation (null = use the workflow template)
     recipeLibrary: null,    // the full library (models + workflows + recipes) for URL lookups
+    // AI-set generation settings that have no dedicated input field (the
+    // sampler/scheduler/resolution live inside the workflow graph). The AI
+    // sets them via set_sampler / set_scheduler / set_resolution; they are
+    // passed through to build_workflow / generate so a fresh workflow is
+    // built with the AI's chosen values (fix 2026-08-31, seen live 12:00 run:
+    // these actions failed with "Unknown action type" because the frontend
+    // had no handlers for them).
+    sampler: "",
+    scheduler: "",
+    resolution: "",
 };
 
 function log(message, level = "info") {
@@ -1009,6 +1029,16 @@ async function generate() {
             cfg: parseFloat($("cfg-input").value) || 7,
             lora_trigger: $("trigger-input").value.trim() || undefined,
             lora_strength: parseFloat($("lora-strength-input").value) || 0.8,
+            // AI-set settings carried through to the fresh-workflow builder
+            // (fix 2026-08-31): the AI may set sampler/scheduler/resolution via
+            // set_sampler/set_scheduler/set_resolution — pass them so a fresh
+            // workflow is built with the AI's chosen values.
+            sampler: state.sampler || undefined,
+            scheduler: state.scheduler || undefined,
+            ...(state.resolution ? {
+                width: parseResolution(state.resolution, 0),
+                height: parseResolution(state.resolution, 1),
+            } : {}),
         },
     };
     if (!payload.params.prompt) { toast("Enter a prompt first.", "error"); return; }
@@ -2409,6 +2439,17 @@ async function init() {
         const workflows = await api("/api/workflows");
         const sel = $("workflow-select");
         sel.replaceChildren();
+        // NO PRESELECTED WORKFLOW (user mandate 2026-08-31): the AI agent must
+        // ALWAYS build a fresh workflow from the models it selects for the
+        // prompt. Stored workflows are READ-ONLY reference material — they are
+        // never selected directly (only use_recipe runs a stored graph). The
+        // dropdown's default is a placeholder that means "the AI will build a
+        // fresh workflow"; a stored workflow is only shown for the user's
+        // reference and is never auto-selected.
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "— AI builds a fresh workflow from the queued models —";
+        sel.appendChild(placeholder);
         for (const wf of workflows) {
             const opt = document.createElement("option");
             // The dropdown value is the library workflow id; the label shows
@@ -2419,7 +2460,8 @@ async function init() {
             opt.textContent = (wf.name || wf.id || "workflow") + (ctx ? ` — ${ctx.slice(0, 60)}` : "");
             sel.appendChild(opt);
         }
-        log(`Loaded ${workflows.length} library workflow(s).`);
+        sel.value = ""; // ensure the placeholder is selected, never a stored workflow
+        log(`Loaded ${workflows.length} library workflow(s) — none pre-selected (the AI builds a fresh workflow per generation).`);
     } catch (err) {
         log(`Could not load workflows: ${err.message}`, "err");
     }
@@ -2508,6 +2550,10 @@ async function init() {
             case "set_steps": return `set steps to ${action.value}`;
             case "set_cfg": return `set CFG to ${action.value}`;
             case "set_lora_trigger": return `set LoRA trigger to "${action.value}"`;
+            case "set_lora_strength": return `set LoRA strength to ${action.value}`;
+            case "set_sampler": return `set sampler to ${action.value}`;
+            case "set_scheduler": return `set scheduler to ${action.value}`;
+            case "set_resolution": return `set resolution to ${action.value}`;
             case "set_workflow": return `switch workflow to ${action.value}`;
             case "set_gpu": return `select GPU: ${action.value} (FORBIDDEN — the AI has no GPU control)`;
             case "add_model": return `add ${action.model_type} model from ${action.url}`;
@@ -2986,6 +3032,10 @@ async function init() {
             case "set_steps": $("steps-input").value = action.value; return "Steps updated.";
             case "set_cfg": $("cfg-input").value = action.value; return "CFG updated.";
             case "set_lora_trigger": $("trigger-input").value = action.value; return "LoRA trigger updated.";
+            case "set_lora_strength": $("lora-strength-input").value = action.value; return "LoRA strength updated.";
+            case "set_sampler": state.sampler = String(action.value || ""); return "Sampler set (used when building a fresh workflow).";
+            case "set_scheduler": state.scheduler = String(action.value || ""); return "Scheduler set (used when building a fresh workflow).";
+            case "set_resolution": state.resolution = String(action.value || ""); return "Resolution set (used when building a fresh workflow).";
             case "set_workflow": {
                 const opt = [...$("workflow-select").options].find((o) => o.value === action.value);
                 if (!opt) throw new Error(`Workflow '${action.value}' not found`);

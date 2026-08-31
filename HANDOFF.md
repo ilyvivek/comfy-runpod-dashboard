@@ -1,9 +1,50 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-31 (fifty-second handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-31 (fifty-third handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-31, session 52 — AI-AGENT INPUT FILES RESTRUCTURED, exe REBUILT, pending
+**NEW (2026-08-31, session 53 — ALWAYS-BUILD-FRESH WORKFLOW POLICY + 12:00 RUN FIXES,
+exe REBUILT, pending user verification):** the user's 12:00 AI-agent run failed
+repeatedly with "workflow references model file(s) that are not queued" because
+(1) the AI kept a workflow that carried over from a previous session
+(`drowned_nymph_explicit`) whose graph referenced LoRAs never queued for the new
+prompt, and (2) the frontend's add_model never synced to the server queue, so
+retries validated against a stale 5-model queue. The user decided the strategy:
+**the AI ALWAYS builds a fresh workflow from the models it selects; stored
+workflows are READ-ONLY reference material; set_workflow is FORBIDDEN; use_recipe
+is the ONLY way a stored graph runs (only when the user asks to reproduce a saved
+recipe).** Implemented (all in this session, exe REBUILT):
+- **No preselected workflow on app start** (`frontend/app.js`): the workflow
+  dropdown now defaults to a placeholder "— AI builds a fresh workflow from the
+  queued models —" (value ""), never a stored workflow.
+- **Backend builds fresh when workflow=""** (`backend/main.py` generate): when no
+  workflow is selected and no recipe, the endpoint builds a fresh graph from the
+  queued models + params via `build_workflow_from_models`, with a required-type
+  check (a diffusion-model set MUST have text_encoders + vae queued).
+- **set_workflow FORBIDDEN** in the AI instructions (`backend/assistant.py`
+  ACTION_INSTRUCTIONS + `backend/assistant_knowledge.md`): the AI must NEVER
+  select a stored workflow; build_workflow is MANDATORY in every generation plan.
+- **Snapshot shows the active workflow's required model files** (`backend/assistant.py`
+  `_build_state_snapshot`): when a stored workflow IS selected (only via
+  use_recipe), the snapshot enumerates the model files its graph references so
+  the AI can verify its queue matches BEFORE proposing.
+- **Queue sync on live download** (`backend/main.py` `/api/models/download`): the
+  frontend's add_model calls this endpoint; it now ALSO appends the downloaded
+  models to `runpod_manager.state.queued_models`, so the generate-time
+  workflow↔model validation sees them (fixes the stale-5-model retry loop).
+- **4 missing frontend action handlers** (`frontend/app.js`): set_sampler,
+  set_scheduler, set_resolution, set_lora_strength now store values in `state`
+  and pass them through to generate/build_workflow (previously "Unknown action
+  type" failures in the log).
+- **AgentLoop self-correct prompt** (`backend/agent_loop.py`) reinforced the
+  always-build-fresh policy.
+- Verified: backend imports clean, `node --check` passes, fresh-workflow smoke
+  test passes (11-node graph built from a Krea-2 set, validation passes, stale
+  graph correctly flagged), exe REBUILT. The user must verify the full autonomous
+  flow per Section 3D: ask the AI to create an image → it must build a fresh
+  workflow (never select a stored one), queue a COMPLETE model set, and generate
+  without a workflow↔model mismatch.
+**EARLIER (2026-08-31, session 52 — AI-AGENT INPUT FILES RESTRUCTURED, exe REBUILT, pending
 user verification):** the user asked to load ALL the AI agent's input files, analyze
 contradictions, and reformat/restructure them so the agent knows exactly what to do.
 The goal: the agent autonomously takes user input → runs the full generation →
