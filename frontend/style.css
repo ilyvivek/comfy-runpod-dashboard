@@ -924,7 +924,19 @@ body.resizing .topbar { transition: none; }
     background: rgba(255, 255, 255, 0.03);
     margin-bottom: 8px;
 }
-.recipe-item-title { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+/* Thumbnail preview of the source image (user mandate 2026-08-31): a small
+   image/video at the top of each recipe card so the user can quickly see which
+   image that recipe came from. */
+.recipe-item-head { display: flex; align-items: center; gap: 10px; }
+.recipe-thumb {
+    width: 56px; height: 56px;
+    flex-shrink: 0;
+    object-fit: cover;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(0, 0, 0, 0.3);
+}
+.recipe-item-title { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .recipe-item-title .recipe-kind {
     font-size: 10px; font-weight: 700; letter-spacing: 0.5px;
     padding: 2px 7px; border-radius: 999px;
@@ -938,12 +950,59 @@ body.resizing .topbar { transition: none; }
 .recipe-item-meta .missing { color: var(--warn); }
 .recipe-item-actions { display: flex; gap: 8px; margin-top: 8px; }
 
-/* Import modal — reuses the feedback modal shell (.feedback-overlay/.feedback-modal) */
-.recipe-modal { width: min(680px, 92vw); max-height: 88vh; }
-.recipe-body { padding: 18px 20px; overflow-y: auto; }
+/* Import/Edit modal — reuses the feedback modal shell (.feedback-overlay/.feedback-modal).
+   DYNAMIC WIDTH (user mandate 2026-08-31): width: fit-content so the modal hugs
+   the source image at its true aspect ratio, exactly like the Rate window. The
+   image pane is flex:0 0 auto and the form pane keeps a guaranteed width. */
+.recipe-modal { width: fit-content; max-width: 96vw; max-height: 88vh; }
+/* .recipe-body is a flex column (like .feedback-modal) so the split-screen
+   fills the modal height; the form pane scrolls internally. */
+.recipe-body { padding: 0; overflow: hidden; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+/* The details window is a flex column too, so its .recipe-split child can fill
+   the modal height (the split relies on flex:1 up the chain). The `hidden`
+   attribute MUST win over `display: flex` (same bug class as the overlay). */
+#recipe-preview { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#recipe-preview[hidden] { display: none; }
+/* Split-screen: image on the left, form on the right (mirrors .feedback-main). */
+.recipe-split { flex: 1; min-height: 0; }
+.recipe-image-pane {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px;
+    background: rgba(0, 0, 0, 0.25);
+    border-right: 1px solid var(--border);
+}
+/* The `hidden` attribute MUST win over `display: flex` above — otherwise the
+   image pane is always visible with a broken image (same bug class as the
+   feedback overlay, fixed 2026-08-25). */
+.recipe-image-pane[hidden] { display: none; }
+.recipe-image-pane img {
+    display: block;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    /* Exact pixel width/height are set by JS after load (aspect-true). */
+}
+/* The form pane is wider than the Rate window's because these forms carry
+   model rows + prompts — never squeezed. */
+.recipe-form-pane {
+    flex: 1 1 560px;
+    min-width: 500px;
+    max-width: 680px;
+    padding: 16px 20px 20px;
+    overflow-y: auto;
+}
+@media (max-width: 720px) {
+    .recipe-split { flex-direction: column; }
+    .recipe-image-pane { border-right: none; border-bottom: 1px solid var(--border); }
+}
 .recipe-drop {
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     gap: 8px; text-align: center;
+    /* .recipe-body has padding:0 for the split-screen, so the first-screen
+       elements carry their own margins (user mandate 2026-08-31). */
+    margin: 18px 20px;
     padding: 42px 20px;
     border: 2px dashed var(--border-bright);
     border-radius: var(--radius-sm);
@@ -951,6 +1010,9 @@ body.resizing .topbar { transition: none; }
     cursor: pointer;
     transition: border-color 0.15s ease, background 0.15s ease;
 }
+/* The `hidden` attribute MUST win over `display: flex` above — otherwise the
+   drop box stays visible once the details window shows. */
+.recipe-drop[hidden] { display: none; }
 .recipe-drop:hover, .recipe-drop.dragover {
     border-color: var(--accent);
     background: var(--accent-dim);
@@ -961,15 +1023,12 @@ body.resizing .topbar { transition: none; }
 .recipe-section { margin-top: 16px; }
 .recipe-section .field-label { margin-top: 10px; }
 .hint-inline { font-weight: 400; color: var(--text-2); font-size: 11px; letter-spacing: 0; }
-/* Image-URL fallback row (user mandate 2026-08-28): paste a civitai.red image
-   link to pull the model metadata via the TamperMonkey bridge. */
-.recipe-url-fallback { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
-.recipe-url-row { display: flex; gap: 8px; margin-top: 6px; }
-.recipe-url-row .input { flex: 1; }
-.recipe-url-row .btn { white-space: nowrap; }
 /* Received drafts from the TamperMonkey bridge (user mandate 2026-08-28). */
-.recipe-drafts { margin-bottom: 14px; }
-.recipe-drafts-list { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.recipe-drafts { margin: 18px 20px 0; }
+.recipe-drafts-list {
+    display: flex; flex-direction: column; gap: 8px; margin-top: 6px;
+    max-height: 220px; overflow-y: auto;
+}
 .recipe-draft-item {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
@@ -993,7 +1052,15 @@ body.resizing .topbar { transition: none; }
     gap: 8px; align-items: center;
     margin-bottom: 6px;
 }
-.recipe-model-row .model-name { font-size: 12px; color: var(--text-1); word-break: break-all; line-height: 1.35; }
+/* Model names are SELECTABLE and CLICK-TO-COPY (user mandate 2026-08-31): the
+   user copies the real model name to search for it in their browser. */
+.recipe-model-row .model-name {
+    font-size: 12px; color: var(--text-1); word-break: break-all; line-height: 1.35;
+    user-select: text; -webkit-user-select: text;
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+.recipe-model-row .model-name:hover { color: var(--accent); }
 .recipe-model-row .model-type {
     font-size: 10px; font-weight: 700; letter-spacing: 0.5px; text-align: center;
     padding: 3px 0; border-radius: 6px;
@@ -1022,6 +1089,17 @@ body.resizing .topbar { transition: none; }
     color: var(--text-1); background: rgba(255, 255, 255, 0.05); border: 1px solid var(--border);
 }
 .recipe-settings .chip b { color: var(--accent); font-weight: 700; }
+/* Editable settings grid in the Edit Recipe modal (user mandate 2026-08-31):
+   the ACTUAL stored values are shown as editable inputs, not read-only chips. */
+.edit-settings-grid {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 8px 12px;
+    margin-bottom: 10px;
+}
+.edit-setting-cell .field-label { margin: 0 0 4px; }
+.edit-setting-cell .input { font-size: 12.5px; padding: 8px 10px; }
 .recipe-customnodes { display: flex; flex-wrap: wrap; gap: 6px; }
 .recipe-customnodes .chip {
     font-size: 11px; font-weight: 600;
@@ -1039,12 +1117,11 @@ body.resizing .topbar { transition: none; }
 .recipe-problems[hidden] { display: none; }
 .recipe-problems ul { margin: 4px 0 0; padding-left: 18px; }
 
-/* ---------- Imported source image (user mandate 2026-08-28) ---------- */
-.recipe-import-image-wrap { margin-bottom: 14px; }
-.recipe-import-image-wrap[hidden] { display: none; }
+/* ---------- Imported source image (user mandate 2026-08-28) ----------
+   The image now lives in the split-screen image pane (.recipe-image-pane);
+   its exact pixel size is set by JS after load (aspect-true). */
 .recipe-import-image {
     display: block;
-    max-width: 100%;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: rgba(0, 0, 0, 0.3);
@@ -1052,7 +1129,9 @@ body.resizing .topbar { transition: none; }
 
 /* ---------- In-window import message (fix 2026-08-28) ---------- */
 .recipe-import-message {
-    margin-bottom: 14px;
+    /* .recipe-body has padding:0 for the split-screen, so the message carries
+       its own margins (user mandate 2026-08-31). */
+    margin: 18px 20px 0;
     padding: 10px 14px;
     border-radius: var(--radius-sm);
     font-size: 12.5px;
@@ -1069,16 +1148,19 @@ body.resizing .topbar { transition: none; }
     border-color: rgba(248, 113, 113, 0.4);
 }
 
-/* ---------- Recipe source image (user mandate 2026-08-28) ---------- */
-.recipe-source-image-wrap { margin-bottom: 14px; }
+/* ---------- Recipe source image (user mandate 2026-08-28) ----------
+   Lives in the split-screen image pane; exact pixel size set by JS. */
 .recipe-source-image {
-    width: 100%;
-    max-height: 260px;
-    object-fit: contain;
+    display: block;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: rgba(0, 0, 0, 0.3);
 }
+
+/* ---------- Confirm modal (recipe delete, user mandate 2026-08-31) ---------- */
+.confirm-modal { width: min(440px, 92vw); }
+.confirm-body { padding: 20px 22px; }
+.confirm-message { font-size: 13.5px; line-height: 1.55; color: var(--text-1); }
 
 /* ---------- AI auto-completion notes (user mandate 2026-08-28) ---------- */
 .recipe-auto-notes {

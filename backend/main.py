@@ -2053,6 +2053,34 @@ async def recipes_merge(req: RecipeMergeRequest) -> dict[str, Any]:
     return {"ok": True, "draft": merged, "conflicts": conflicts}
 
 
+@app.post("/api/recipes/import-from-url/remove")
+async def recipes_import_from_url_remove(req: dict[str, Any]) -> dict[str, Any]:
+    """Remove a consumed browser-sent recipe draft (user mandate 2026-08-31).
+
+    When the user clicks "Import" on an "Images sent from the browser" card,
+    the draft is consumed — it must disappear from the import window's first
+    screen so it does not clutter the UI on the next open. This pops the draft
+    keyed by its image URL (exact, then suffix match) from the in-memory store.
+    """
+    url = str((req or {}).get("url") or "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="A draft image URL is required.")
+    norm = url.rstrip("/")
+    removed = False
+    if norm in _url_import_drafts:
+        del _url_import_drafts[norm]
+        removed = True
+    else:
+        for stored_url in list(_url_import_drafts.keys()):
+            if stored_url.rstrip("/").endswith(norm) or norm.endswith(stored_url.rstrip("/")):
+                del _url_import_drafts[stored_url]
+                removed = True
+                break
+    logger.info("[Server] Import-from-url remove: %s (removed=%s, %d draft(s) remain).",
+                url, removed, len(_url_import_drafts))
+    return {"ok": True, "removed": removed}
+
+
 @app.get("/api/recipes/import-from-url/latest")
 async def recipes_import_from_url_latest(url: str = "") -> dict[str, Any]:
     """Return the recipe draft built from a civitai.red image-page link (posted

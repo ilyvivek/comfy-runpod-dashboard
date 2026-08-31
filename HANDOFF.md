@@ -1,29 +1,34 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-29 (forty-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-29 (forty-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-29, session 44 — AGENT APPROVAL + PANEL + GPU FIXES + STUCK-FLAG
-FIX + PLAN-PARSE FIX, exe REBUILT, pending user verification):** the user
-reported two problems from the agent runs: (1) the agent asked for approval for
-EACH model, and (2) the models never appeared in the Pod Control panel and the
-agent auto-picked a 6 GB GPU. FIXED:
+**NEW (2026-08-29, session 45 — CONTINUE TESTING THE AI AGENT; session 44's fixes
+are in, exe REBUILT, pending user verification):** the user is continuing to test
+the AI agent. Session 44 fixed three things the user hit while testing:
 - **No more per-model approval.** `add_model` and `use_recipe` were removed from
   `GUARDED_ACTIONS` (`backend/assistant.py`) — they only QUEUE models (no money),
-  so they now run automatically with NO approval card. The billing steps
-  (launch_pod, generate, terminate_pod, rebuild_image) still each get their own
-  card. System prompt + `assistant_knowledge.md` updated.
-- **Pod Control panel now mirrors the agent's queue.** The agent runs add_model /
-  use_recipe / clear_models SERVER-SIDE, so its queue never touched the DOM rows.
-  Added an `agent_model_queue` websocket broadcast (`backend/agent_loop.py`) after
-  each queue mutation, and a frontend handler (`frontend/app.js`) that rebuilds the
-  panel's model rows from it.
-- **VRAM-aware GPU auto-pick.** The agent's launch_pod used to pick `candidates[0]`
-  (the bare cheapest — an RTX A2000 · 6 GB for a Krea-2 set, seen live). It now
-  computes the same concurrent-load VRAM floor as the manual ladder
-  (`_min_vram_for_models`) and picks the CHEAPEST GPU that can run the queued
-  models. Verified: Krea-2 set → 20.1 GB floor (picks 16 GB+), SD1.5 → 4 GB,
-  size-less AI payloads → 15 GB conservative.
+  so they run automatically with NO approval card. The billing steps (launch_pod,
+  generate, terminate_pod, rebuild_image) still each get their own card.
+- **Pod Control panel now mirrors the agent's queue.** Added an `agent_model_queue`
+  websocket broadcast (`backend/agent_loop.py`) after each queue mutation, and a
+  frontend handler (`frontend/app.js`) that rebuilds the panel's model rows from it.
+- **VRAM-aware GPU auto-pick.** The agent's launch_pod now computes the same
+  concurrent-load VRAM floor as the manual ladder (`_min_vram_for_models`) and
+  picks the CHEAPEST GPU that can run the queued models (never a 6 GB card for a
+  Krea-2 set). Verified: Krea-2 set → 20.1 GB floor, SD1.5 → 4 GB, size-less AI
+  payloads → 15 GB conservative.
+- **STUCK `_creating` FLAG FIX (from run ag_e94270b612a1):** `_create_ephemeral_template`
+  in `backend/runpod_manager.py` was OUTSIDE the try/except that resets `_creating`,
+  so a template-API failure left the flag True forever and blocked EVERY pod start
+  ("Refusing to create pod: ... creating=True"). FIXED: wrapped it so any failure
+  resets `_creating` + sets status=error.
+- **PLAN-PARSE FIX (from the next test run):** the plan approval card did NOT
+  appear because the AI's `app-plan` block was malformed JSON (`Extra data: line 15
+  column 1`) and the plan path in `_extract_actions` (`backend/assistant.py`) did
+  NOT use the `_repair_actions_json` fallback nor set `invalid_block` — so the plan
+  was SILENTLY DROPPED (no card, no retry). FIXED: the plan path now repairs
+  trailing-junk/extra-brace plans and flags genuinely-invalid plans for a retry.
 Verified: backend imports clean, `node --check` passes, fix smoke tests pass, exe
 REBUILT. The user must re-verify the full autonomous flow per Section 3D.
 **EARLIER (2026-08-29, session 43 — CONTINUE TESTING THE AI AGENT):** the user is
@@ -159,6 +164,34 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-08-31 IMPORT-FUNCTIONALITY REFINEMENTS (this session, exe REBUILT,
+  pending user verification).** The user requested 8 import refinements; all
+  implemented and the exe was rebuilt (`dist\ComfyRunPodDashboard.exe`):
+  - **Recipe card thumbnails** — each Recipe Library card now shows a 56px
+    thumbnail of the source image/video (`recipe.source_image_url`).
+  - **Browser-sent draft cards clear after Import** — new
+    `POST /api/recipes/import-from-url/remove` endpoint; `importDraftFromUrl()`
+    consumes the draft and re-renders the list.
+  - **Edit modal shows real stored URLs + editable settings** —
+    `get_recipe_full()` now joins model refs with the shared models collection
+    (URLs + sizes); `openRecipeEdit()` renders settings as editable inputs and
+    `saveRecipeEdit()` sends them back (numeric-coerced).
+  - **Split-screen layout in Edit + Import modals** — both now use the Rate
+    window's `.feedback-main` structure (image left sized to true aspect ratio
+    via the shared `sizeImageToFit()` helper, form right); modal width is
+    `fit-content` so it hugs any image ratio.
+  - **Delete confirmation** — new `#confirm-overlay` + `confirmAction()` helper;
+    Delete asks before removing.
+  - **Copyable model names** — model names in import preview + edit are
+    selectable and click-to-copy via the WebView2-safe clipboard bridge.
+  - **Removed the "…or paste a civitai.red image link" section** — HTML block,
+    `importRecipeFromUrl()`, and its listeners removed (the browser bridge
+    handles that flow).
+  - **AGENTS.md hardened** — the exe rebuild is now a mandatory completion gate
+    (user mandate: "always rebuild the exe whenever you make a mod").
+  - Verified: Python + JS syntax, backend logic tests
+    (`scripts/verify_import_refinement.py`), frontend ID consistency
+    (`scripts/verify_frontend_ids.js`). **USER MUST TEST per Section 3E.**
 - **2026-08-29 AGENT APPROVAL + PANEL + GPU FIXES (this session, exe REBUILT,
   pending user verification).** The user reported two problems from the agent
   runs: (1) the agent asked for approval for EACH model, and (2) the models
@@ -988,6 +1021,21 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3E. USER MUST VERIFY THE IMPORT-FUNCTIONALITY REFINEMENTS (2026-08-31, exe REBUILT)
+
+The exe was rebuilt with all 8 import refinements. The user must test in the
+app (per the test instructions in the completion summary):
+1. Recipe Library cards show a thumbnail of the source image.
+2. Importing a browser-sent draft clears its card.
+3. Edit shows the real stored URLs and editable settings; saving persists them.
+4. Edit + Import windows show the split-screen layout (image left, form right)
+   with the dynamic ratio sizing.
+5. Delete asks for confirmation first.
+6. Model names are click-to-copy.
+7. The "…or paste a civitai.red image link" section is gone.
+If any check fails, the returned data should be sufficient to diagnose without
+another round-trip.
+
 ### 0. CHECKPOINT-INJECTION BUG FROM THE 2026-08-28 18:38 RUN — FIXED 2026-08-29, exe REBUILD PENDING, USER MUST VERIFY
 
 The most recent test run (pod `gq77f7x68xeueo` then `7joebgtna6udvu`, A40 48 GB,
@@ -1715,13 +1763,23 @@ AGENT LOOP: the user runs the agent in the app and confirms the full autonomous
 flow (type a prompt → approve the plan once → the agent queues the recipe's
 models, launches, waits for ComfyUI, verifies the models are on the pod, and
 generates → a saved image, with no manual Generate click and no "not JSON
-serializable" crash). The most recent run (`ag_585b7710db50`) got through plan
-approval + model queueing + launch + bootstrap generation but crashed in
-self-correct on a JSON-serialization error — that crash is FIXED (session 42,
-commit `d89093c`, exe REBUILT). If a run still fails, watch for: (a) the
-pre-generate model verification message naming a missing diffusion model / text
-encoder (the known model-download reliability risk — the new per-file download
-log shows which file failed), and (b) any `[AgentLoop]` self-correct error. The
-default AI model is now `deepseek/deepseek-v4-flash-0731`. After the agent flow
-is verified, continue with the remaining app-verification items in sections 3A-3C
+serializable" crash). Session 44 fixed the issues the user hit while testing:
+(1) no more per-model approval (add_model/use_recipe un-guarded), (2) the Pod
+Control panel now mirrors the agent's queue (agent_model_queue broadcast), (3)
+VRAM-aware GPU auto-pick (never a 6 GB card for a Krea-2 set), (4) the stuck
+`_creating` flag that blocked every pod start after a template-API failure, and
+(5) the plan approval card not appearing (malformed app-plan JSON is now
+repaired/retried instead of silently dropped). Exe REBUILT (commits `713a247`,
+`d051957`, `c14b271`). If a run still fails, watch for: (a) the pre-generate
+model verification message naming a missing diffusion model / text encoder (the
+known model-download reliability risk — the new per-file download log shows
+which file failed), and (b) any `[AgentLoop]` self-correct error. The default AI
+model is now `deepseek/deepseek-v4-flash-0731`. After the agent flow is
+verified, continue with the remaining app-verification items in sections 3A-3C
 (generation-quality, base-image pod build, import-recipe fixes) as needed.
+**NEW (2026-08-31, session 46):** the import-functionality refinements are
+implemented and the exe is REBUILT — the user must verify them per Section 3E
+(recipe card thumbnails, browser-draft cards clearing after Import, Edit showing
+real URLs + editable settings, split-screen Edit/Import modals, delete
+confirmation, copyable model names, and the removed "paste a civitai.red image
+link" section).

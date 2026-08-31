@@ -259,12 +259,6 @@
                 <!-- In-window import status/error (fix 2026-08-28): messages
                      must be visible inside the modal, not behind the blur. -->
                 <div class="recipe-import-message" id="recipe-import-message" hidden></div>
-                <!-- Imported source image (user mandate 2026-08-28): shown with
-                     a dynamic aspect ratio like the feedback window. -->
-                <div class="recipe-import-image-wrap" id="recipe-import-image-wrap" hidden>
-                    <div class="field-label">Source image</div>
-                    <img id="recipe-import-image" class="recipe-import-image" alt="Source image" />
-                </div>
                 <!-- FIRST SCREEN: received drafts from the TamperMonkey bridge
                      (user mandate 2026-08-28). Each has an Import button. -->
                 <div class="recipe-drafts" id="recipe-drafts" hidden>
@@ -279,54 +273,54 @@
                     <p>Drop a civitai-red <strong>PNG image</strong> or <strong>MP4 video</strong> here,<br>or click to choose a file.</p>
                     <p class="hint">The generation recipe is embedded inside the file — nothing is uploaded anywhere.</p>
                 </div>
-                <!-- Image-URL fallback (user mandate 2026-08-28): paste the
-                     civitai.red image page link to pull the model metadata via
-                     the TamperMonkey bridge (which passes Cloudflare). This is
-                     a FALLBACK — it never replaces the file-import path. -->
-                <div class="recipe-url-fallback">
-                    <div class="field-label">…or paste a civitai.red image link <span class="hint-inline">(needs the TamperMonkey bridge)</span></div>
-                    <div class="recipe-url-row">
-                        <input id="recipe-image-url" class="input" placeholder="https://civitai.red/images/123456">
-                        <button class="btn btn-ghost btn-small" id="recipe-import-url" title="Pull the model metadata from this image page">Import from link</button>
-                    </div>
-                </div>
                 <!-- The fallback file input lives OUTSIDE the drop box so its
                      programmatic click() does NOT bubble up to the drop box's
                      click handler (which would reopen the file dialog in a
                      loop — seen live 2026-08-28). -->
                 <input type="file" id="recipe-file" accept=".png,.mp4,.mov,.m4v" hidden>
+                <!-- DETAILS WINDOW (user mandate 2026-08-31): split-screen like
+                     the Rate window — source image on the LEFT (sized to its
+                     true aspect ratio by JS), the editable form on the RIGHT.
+                     The modal width is fit-content so it hugs the image. -->
                 <div id="recipe-preview" hidden>
-                    <label class="field-label" for="recipe-name">Recipe name</label>
-                    <input id="recipe-name" class="input" placeholder="Name this recipe">
-                    <!-- Conflicting values between the file and the image page
-                         (user mandate 2026-08-28): each row offers a File /
-                         Image page choice. Shown only when the merge finds a
-                         conflict. -->
-                    <div id="recipe-conflicts" class="recipe-conflicts" hidden></div>
-                    <!-- AI auto-completion notes (user mandate 2026-08-28) -->
-                    <div id="recipe-auto-notes" class="recipe-auto-notes" hidden></div>
-                    <div class="recipe-section">
-                        <div class="recipe-resources-header">
-                            <div class="field-label">Resources <span class="hint-inline">(paste a download link for anything marked missing)</span></div>
-                            <button class="btn btn-ghost btn-small" id="recipe-search-missing" title="Re-run the AI search for the resources still missing a download link">🔍 Search for Missing Resources with AI</button>
+                    <div class="feedback-main recipe-split">
+                        <div class="feedback-image-wrap recipe-image-pane" id="recipe-import-image-wrap" hidden>
+                            <img id="recipe-import-image" class="recipe-import-image" alt="Source image" />
                         </div>
-                        <div id="recipe-model-rows"></div>
-                    </div>
-                    <div class="recipe-section">
-                        <div class="field-label">Settings found in the file</div>
-                        <div id="recipe-settings-summary" class="recipe-settings"></div>
-                        <label class="field-label" for="recipe-prompt">Prompt</label>
-                        <textarea id="recipe-prompt" class="input" rows="3"></textarea>
-                        <label class="field-label" for="recipe-negative">Negative prompt</label>
-                        <textarea id="recipe-negative" class="input" rows="2"></textarea>
-                    </div>
-                    <div class="recipe-section" id="recipe-customnodes-section" hidden>
-                        <div class="field-label">Custom node packs this recipe needs</div>
-                        <div id="recipe-customnodes" class="recipe-customnodes"></div>
-                    </div>
-                    <div class="recipe-problems" id="recipe-problems" hidden></div>
-                    <div class="feedback-actions">
-                        <button class="btn btn-primary" id="recipe-save">Save to library</button>
+                        <div class="feedback-body recipe-form-pane">
+                            <label class="field-label" for="recipe-name">Recipe name</label>
+                            <input id="recipe-name" class="input" placeholder="Name this recipe">
+                            <!-- Conflicting values between the file and the image page
+                                 (user mandate 2026-08-28): each row offers a File /
+                                 Image page choice. Shown only when the merge finds a
+                                 conflict. -->
+                            <div id="recipe-conflicts" class="recipe-conflicts" hidden></div>
+                            <!-- AI auto-completion notes (user mandate 2026-08-28) -->
+                            <div id="recipe-auto-notes" class="recipe-auto-notes" hidden></div>
+                            <div class="recipe-section">
+                                <div class="recipe-resources-header">
+                                    <div class="field-label">Resources <span class="hint-inline">(paste a download link for anything marked missing)</span></div>
+                                    <button class="btn btn-ghost btn-small" id="recipe-search-missing" title="Re-run the AI search for the resources still missing a download link">🔍 Search for Missing Resources with AI</button>
+                                </div>
+                                <div id="recipe-model-rows"></div>
+                            </div>
+                            <div class="recipe-section">
+                                <div class="field-label">Settings found in the file</div>
+                                <div id="recipe-settings-summary" class="recipe-settings"></div>
+                                <label class="field-label" for="recipe-prompt">Prompt</label>
+                                <textarea id="recipe-prompt" class="input" rows="3"></textarea>
+                                <label class="field-label" for="recipe-negative">Negative prompt</label>
+                                <textarea id="recipe-negative" class="input" rows="2"></textarea>
+                            </div>
+                            <div class="recipe-section" id="recipe-customnodes-section" hidden>
+                                <div class="field-label">Custom node packs this recipe needs</div>
+                                <div id="recipe-customnodes" class="recipe-customnodes"></div>
+                            </div>
+                            <div class="recipe-problems" id="recipe-problems" hidden></div>
+                            <div class="feedback-actions">
+                                <button class="btn btn-primary" id="recipe-save">Save to library</button>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -341,35 +335,57 @@
                 <button class="btn btn-ghost btn-small" id="edit-recipe-close" title="Close">✕</button>
             </div>
             <div class="recipe-body">
-                <!-- SOURCE IMAGE (user mandate 2026-08-28): show the image/video this recipe came from -->
-                <div class="recipe-source-image-wrap" id="edit-recipe-source-wrap" hidden>
-                    <div class="field-label">Source image</div>
-                    <img id="edit-recipe-source-image" class="recipe-source-image" alt="Source image" />
+                <!-- SPLIT-SCREEN (user mandate 2026-08-31): source image on the
+                     LEFT (sized to its true aspect ratio by JS, like the Rate
+                     window), the editable form on the RIGHT. -->
+                <div class="feedback-main recipe-split">
+                    <div class="feedback-image-wrap recipe-image-pane" id="edit-recipe-source-wrap" hidden>
+                        <img id="edit-recipe-source-image" class="recipe-source-image" alt="Source image" />
+                    </div>
+                    <div class="feedback-body recipe-form-pane">
+                        <label class="field-label" for="edit-recipe-name">Recipe name</label>
+                        <input id="edit-recipe-name" class="input" placeholder="Name this recipe">
+                        <div class="recipe-section">
+                            <div class="field-label">Resources <span class="hint-inline">(paste a download link for anything marked missing)</span></div>
+                            <div id="edit-recipe-model-rows"></div>
+                        </div>
+                        <div class="recipe-section">
+                            <div class="field-label">Settings stored in this recipe</div>
+                            <div id="edit-recipe-settings" class="recipe-settings"></div>
+                            <label class="field-label" for="edit-recipe-prompt">Prompt</label>
+                            <textarea id="edit-recipe-prompt" class="input" rows="3"></textarea>
+                            <label class="field-label" for="edit-recipe-negative">Negative prompt</label>
+                            <textarea id="edit-recipe-negative" class="input" rows="2"></textarea>
+                        </div>
+                        <div class="recipe-section" id="edit-recipe-customnodes-section" hidden>
+                            <div class="field-label">Custom node packs this recipe needs</div>
+                            <div id="edit-recipe-customnodes" class="recipe-customnodes"></div>
+                        </div>
+                        <div class="recipe-section">
+                            <div class="field-label">Workflow</div>
+                            <p class="hint" id="edit-recipe-workflow"></p>
+                        </div>
+                        <div class="feedback-actions">
+                            <button class="btn btn-primary" id="edit-recipe-save">Save changes</button>
+                        </div>
+                    </div>
                 </div>
-                <label class="field-label" for="edit-recipe-name">Recipe name</label>
-                <input id="edit-recipe-name" class="input" placeholder="Name this recipe">
-                <div class="recipe-section">
-                    <div class="field-label">Resources <span class="hint-inline">(paste a download link for anything marked missing)</span></div>
-                    <div id="edit-recipe-model-rows"></div>
-                </div>
-                <div class="recipe-section">
-                    <div class="field-label">Settings stored in this recipe</div>
-                    <div id="edit-recipe-settings" class="recipe-settings"></div>
-                    <label class="field-label" for="edit-recipe-prompt">Prompt</label>
-                    <textarea id="edit-recipe-prompt" class="input" rows="3"></textarea>
-                    <label class="field-label" for="edit-recipe-negative">Negative prompt</label>
-                    <textarea id="edit-recipe-negative" class="input" rows="2"></textarea>
-                </div>
-                <div class="recipe-section" id="edit-recipe-customnodes-section" hidden>
-                    <div class="field-label">Custom node packs this recipe needs</div>
-                    <div id="edit-recipe-customnodes" class="recipe-customnodes"></div>
-                </div>
-                <div class="recipe-section">
-                    <div class="field-label">Workflow</div>
-                    <p class="hint" id="edit-recipe-workflow"></p>
-                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================== CONFIRM MODAL (recipe delete, user mandate 2026-08-31) ===================== -->
+    <div class="feedback-overlay" id="confirm-overlay" hidden>
+        <div class="feedback-modal glass confirm-modal">
+            <div class="feedback-header">
+                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Confirm</h2>
+                <button class="btn btn-ghost btn-small" id="confirm-close" title="Close">✕</button>
+            </div>
+            <div class="confirm-body">
+                <p class="confirm-message" id="confirm-message"></p>
                 <div class="feedback-actions">
-                    <button class="btn btn-primary" id="edit-recipe-save">Save changes</button>
+                    <button class="btn btn-ghost" id="confirm-cancel">Cancel</button>
+                    <button class="btn btn-danger" id="confirm-ok">Delete</button>
                 </div>
             </div>
         </div>

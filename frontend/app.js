@@ -1058,6 +1058,23 @@ async function loadFeedbackCriteria() {
     }
 }
 
+/* Size an image to fit the largest possible rectangle inside the viewport
+   while leaving room for a fixed-width form panel beside it (the Rate window's
+   dynamic aspect-ratio logic, shared by the feedback, import, and edit modals).
+   The pane then hugs the image with zero empty space and zero cropping.
+   `panelWidth` is the width reserved for the form column beside the image. */
+function sizeImageToFit(img, panelWidth = 420) {
+    const maxH = window.innerHeight * 0.80;  // leave room for header/overlay
+    const maxW = Math.max(320, window.innerWidth * 0.96 - panelWidth);
+    const ratio = img.naturalWidth / img.naturalHeight;
+    let h = maxH;
+    let w = h * ratio;
+    if (w > maxW) { w = maxW; h = w / ratio; }
+    img.style.width = `${Math.round(w)}px`;
+    img.style.height = `${Math.round(h)}px`;
+    return { w: Math.round(w), h: Math.round(h), ratio };
+}
+
 /* Open the feedback modal for a given output image. `liked` is optional and
    only used by the quick Dislike button. `existing` (optional) is a previously
    saved feedback object (from the PNG metadata or tracking) used to pre-fill
@@ -1077,22 +1094,11 @@ function openFeedbackModal(output, url, liked, existing) {
         img.style.display = "none";
         log(`[Dashboard] Feedback image failed to load: ${url || output}`, "warn");
     };
-    // Size the image EXACTLY to its aspect ratio once loaded: fit the largest
-    // possible rectangle inside the viewport while leaving a fixed-width
-    // feedback panel beside it. The pane then hugs the image with zero empty
-    // space and zero cropping.
+    // Size the image EXACTLY to its aspect ratio once loaded (shared helper).
     img.onload = () => {
         img.style.display = "";
-        const PANEL = 420;                       // feedback panel + margins
-        const maxH = window.innerHeight * 0.80;  // leave room for header/overlay
-        const maxW = Math.max(320, window.innerWidth * 0.96 - PANEL);
-        const ratio = img.naturalWidth / img.naturalHeight;
-        let h = maxH;
-        let w = h * ratio;
-        if (w > maxW) { w = maxW; h = w / ratio; }
-        img.style.width = `${Math.round(w)}px`;
-        img.style.height = `${Math.round(h)}px`;
-        console.log(`[Dashboard] Feedback image sized: ${img.naturalWidth}x${img.naturalHeight} -> ${Math.round(w)}x${Math.round(h)} (ratio ${ratio.toFixed(3)}).`);
+        const { w, h, ratio } = sizeImageToFit(img, 420);
+        console.log(`[Dashboard] Feedback image sized: ${img.naturalWidth}x${img.naturalHeight} -> ${w}x${h} (ratio ${ratio.toFixed(3)}).`);
     };
     $("feedback-note").value = (prev && prev.note) ? String(prev.note) : "";
     // Remember which image we're rating.
@@ -1281,6 +1287,30 @@ function recipeKindOf(filename) {
     return /\.(mp4|mov|m4v)$/i.test(filename || "") ? "video" : "image";
 }
 
+/* Generic styled confirmation modal (user mandate 2026-08-31): shows a message
+   with Cancel / <okLabel> buttons. `onConfirm` runs only when the user clicks
+   the confirm button. Used for recipe deletion so nothing is ever deleted
+   without an explicit confirmation. */
+function confirmAction(message, onConfirm, okLabel = "Confirm") {
+    const overlay = $("confirm-overlay");
+    if (!overlay) return;
+    $("confirm-message").textContent = message;
+    const okBtn = $("confirm-ok");
+    okBtn.textContent = okLabel;
+    // One-shot handlers: re-wire on every open so a stale closure can never
+    // fire the previous action.
+    const close = () => { overlay.hidden = true; };
+    const onOk = async () => {
+        close();
+        try { await onConfirm(); } catch (err) { /* caller handles */ }
+    };
+    okBtn.onclick = onOk;
+    $("confirm-cancel").onclick = close;
+    $("confirm-close").onclick = close;
+    overlay.onclick = (e) => { if (e.target === overlay) close(); };
+    overlay.hidden = false;
+}
+
 async function refreshRecipes() {
     try {
         const lib = await api("/api/recipes");
@@ -1297,14 +1327,28 @@ async function refreshRecipes() {
             const settingsBits = Object.entries(recipe.settings || {})
                 .filter(([k]) => ["steps", "cfg", "sampler", "scheduler"].includes(k))
                 .map(([k, v]) => `${k}=${v}`).join(" · ");
+            // THUMBNAIL PREVIEW (user mandate 2026-08-31): a small image/video at
+            // the top of each card so the user can quickly see which image that
+            // recipe came from. Uses the stored source image when available.
+            const thumbSrc = recipe.source_image_url || "";
+            const thumb = thumbSrc
+                ? (isVideo
+                    ? `<video class="recipe-thumb" src="${escapeHtml(thumbSrc)}" muted preload="metadata" title="${escapeHtml(recipe.name || recipe.id)}"></video>`
+                    : `<img class="recipe-thumb" src="${escapeHtml(thumbSrc)}" alt="" loading="lazy" title="${escapeHtml(recipe.name || recipe.id)}">`)
+                : "";
             item.innerHTML = `
-                <div class="recipe-item-title">
-                    <span class="recipe-kind ${isVideo ? "video" : ""}">${isVideo ? "VIDEO" : "IMAGE"}</span>
-                    <span>${escapeHtml(recipe.name || recipe.id)}</span>
-                </div>
-                <div class="recipe-item-meta">
-                    ${(recipe.models || []).length} resource(s) · ${settingsBits || "settings in file"}
-                    ${missing ? `<span class="missing">· ${missing} link(s) missing</span>` : "· all links set"}
+                <div class="recipe-item-head">
+                    ${thumb}
+                    <div style="min-width:0; flex:1;">
+                        <div class="recipe-item-title">
+                            <span class="recipe-kind ${isVideo ? "video" : ""}">${isVideo ? "VIDEO" : "IMAGE"}</span>
+                            <span>${escapeHtml(recipe.name || recipe.id)}</span>
+                        </div>
+                        <div class="recipe-item-meta">
+                            ${(recipe.models || []).length} resource(s) · ${settingsBits || "settings in file"}
+                            ${missing ? `<span class="missing">· ${missing} link(s) missing</span>` : "· all links set"}
+                        </div>
+                    </div>
                 </div>
                 <div class="recipe-item-actions">
                     <button class="btn btn-ghost btn-small recipe-use">Use</button>
@@ -1345,14 +1389,23 @@ async function refreshRecipes() {
                 toast(`Recipe "${recipe.name}" selected. Generation will use its own graph.${warn}`, warnBits.length ? "warn" : "success");
                 log(`Recipe "${recipe.name}" selected (id=${recipe.id}): ${(recipe.models || []).length} resource(s) queued, ${nodeUrls.length} custom-node URL(s), prompt/settings filled.${warn}`);
             });
-            item.querySelector(".recipe-delete").addEventListener("click", async () => {
-                try {
-                    await api(`/api/recipes/${encodeURIComponent(recipe.id)}`, { method: "DELETE" });
-                    log(`Recipe "${recipe.name}" deleted.`);
-                    refreshRecipes();
-                } catch (err) {
-                    toast(`Delete failed: ${err?.message || err}`, "error");
-                }
+            item.querySelector(".recipe-delete").addEventListener("click", () => {
+                // CONFIRMATION (user mandate 2026-08-31): never delete a recipe
+                // immediately — ask first with a styled modal.
+                confirmAction(
+                    `Delete recipe "${recipe.name}"?\n\nThis removes the recipe card and any models/workflows no longer used by other recipes. This cannot be undone.`,
+                    async () => {
+                        try {
+                            await api(`/api/recipes/${encodeURIComponent(recipe.id)}`, { method: "DELETE" });
+                            log(`Recipe "${recipe.name}" deleted.`);
+                            toast(`Recipe "${recipe.name}" deleted.`, "success");
+                            refreshRecipes();
+                        } catch (err) {
+                            toast(`Delete failed: ${err?.message || err}`, "error");
+                        }
+                    },
+                    "Delete",
+                );
             });
             item.querySelector(".recipe-edit").addEventListener("click", () => openRecipeEdit(recipe.id));
             box.appendChild(item);
@@ -1403,6 +1456,10 @@ function openRecipeModal() {
     if (msgBox) msgBox.hidden = true;
     renderConflicts([]);
     renderAutoNotes([]);
+    // Reset the split-screen image pane so a stale source image from a previous
+    // import never lingers (user mandate 2026-08-31).
+    const imgWrap = $("recipe-import-image-wrap");
+    if (imgWrap) imgWrap.hidden = true;
     $("recipe-overlay").hidden = false;
     // Load any drafts the TamperMonkey bridge sent (user mandate 2026-08-28).
     loadReceivedDrafts();
@@ -1459,6 +1516,18 @@ async function importDraftFromUrl(imageUrl) {
         renderRecipePreview(data.problems || [], []);
         showImportMessage("Metadata pulled from the image page. Review the resources below, then run the AI search for any missing links.", "info");
         log(`[Dashboard] Draft import done: ${(data.draft.models || []).length} model(s), ${(data.problems || []).length} problem(s).`);
+        // CONSUME THE DRAFT (user mandate 2026-08-31): the card was imported —
+        // remove it from the backend store so it does not clutter the import
+        // window's first screen on the next open.
+        try {
+            await api("/api/recipes/import-from-url/remove", {
+                method: "POST",
+                body: JSON.stringify({ url: imageUrl }),
+            });
+            loadReceivedDrafts();
+        } catch (err) {
+            log(`[Dashboard] Could not remove the consumed draft: ${err?.message || err}`, "warn");
+        }
     } catch (err) {
         const msg = err?.message || String(err);
         showImportMessage(`Import failed: ${msg}`, "error");
@@ -1498,40 +1567,6 @@ async function importRecipeFile(file) {
 
 /* Import a recipe from base64 content (native dialog returns this directly).
    `file` is optional — when present it is used to show the source image. */
-/* Import a recipe from a civitai.red IMAGE PAGE LINK (user mandate 2026-08-28).
-   The TamperMonkey bridge (frontend/civitai_red_bridge.js) runs in the browser
-   on the image page, extracts the model metadata, and POSTs it to
-   /api/recipes/import-from-url. This button lets the user paste the image URL
-   and pull that metadata into the import window as a FALLBACK — it never
-   replaces the file-import path. */
-async function importRecipeFromUrl() {
-    const input = $("recipe-image-url");
-    const url = (input.value || "").trim();
-    if (!url) {
-        showImportMessage("Paste a civitai.red image link first (e.g. https://civitai.red/images/123456).", "warn");
-        return;
-    }
-    showImportMessage("Pulling model metadata from the image page...", "info");
-    log(`[Dashboard] Importing recipe from image URL: ${url}`);
-    // The TamperMonkey bridge POSTs the scraped metadata to the backend, which
-    // stores the built draft keyed by the image URL. Fetch the draft matching
-    // the URL the user pasted (NOT localStorage — that is per-origin and the
-    // app cannot read the civitai.red origin's storage; fix 2026-08-28).
-    try {
-        const data = await api(`/api/recipes/import-from-url/latest?url=${encodeURIComponent(url)}`);
-        recipeDraft = data.draft;
-        $("recipe-drop").hidden = true;
-        $("recipe-preview").hidden = true;
-        $("recipe-overlay").hidden = false;
-        renderRecipePreview(data.problems || [], []);
-        showImportMessage("Metadata pulled from the image page. Review the resources below, then run the AI search for any missing links.", "info");
-        log(`[Dashboard] Image-URL import done: ${(data.draft.models || []).length} model(s), ${(data.problems || []).length} problem(s).`);
-    } catch (err) {
-        const msg = err?.message || String(err);
-        showImportMessage(`Import from link failed: ${msg}`, "error");
-        log(`[Dashboard] Image-URL import FAILED: ${msg}`, "err");
-    }
-}
 
 async function importRecipeFromBase64(filename, dataBase64, file) {
     recipeFileKind = recipeKindOf(filename);
@@ -1733,21 +1768,17 @@ function applyConflictChoice(c, side) {
     showImportMessage(side === "script" ? "✓ Took the image page's value for this item." : "Kept the file's value for this item.", side === "script" ? "ok" : "info");
 }
 
-/* Show the imported image from a base64 data URL (native dialog path). */
+/* Show the imported image from a base64 data URL (native dialog path). The
+   image lives in the split-screen image pane and is sized to its true aspect
+   ratio by the shared helper (user mandate 2026-08-31). */
 function showImportImageFromBase64(dataBase64) {
     const wrap = $("recipe-import-image-wrap");
     const img = $("recipe-import-image");
     if (!wrap || !img) return;
     img.onload = () => {
         wrap.hidden = false;
-        const maxH = 240;
-        const maxW = Math.max(200, (wrap.parentElement?.clientWidth || 400) - 40);
-        const ratio = img.naturalWidth / img.naturalHeight;
-        let h = maxH;
-        let w = h * ratio;
-        if (w > maxW) { w = maxW; h = w / ratio; }
-        img.style.width = `${Math.round(w)}px`;
-        img.style.height = `${Math.round(h)}px`;
+        const { w, h } = sizeImageToFit(img, 560);
+        log(`[Dashboard] Import image sized: ${img.naturalWidth}x${img.naturalHeight} -> ${w}x${h}.`);
     };
     img.onerror = () => { wrap.hidden = true; };
     img.src = `data:image/png;base64,${dataBase64}`;
@@ -1762,15 +1793,8 @@ function showImportImage(file) {
     const url = URL.createObjectURL(file);
     img.onload = () => {
         wrap.hidden = false;
-        const maxH = 240;
-        const maxW = Math.max(200, (wrap.parentElement?.clientWidth || 400) - 40);
-        const ratio = img.naturalWidth / img.naturalHeight;
-        let h = maxH;
-        let w = h * ratio;
-        if (w > maxW) { w = maxW; h = w / ratio; }
-        img.style.width = `${Math.round(w)}px`;
-        img.style.height = `${Math.round(h)}px`;
-        log(`[Dashboard] Import image sized: ${img.naturalWidth}x${img.naturalHeight} -> ${Math.round(w)}x${Math.round(h)}.`);
+        const { w, h } = sizeImageToFit(img, 560);
+        log(`[Dashboard] Import image sized: ${img.naturalWidth}x${img.naturalHeight} -> ${w}x${h}.`);
     };
     img.onerror = () => { wrap.hidden = true; };
     img.src = url;
@@ -1837,11 +1861,17 @@ function renderRecipePreview(problems, notes) {
         const status = hasUrl ? "ok" : "warn";
         const statusText = hasUrl ? "LINKED" : "MISSING";
         row.innerHTML = `
-            <span class="model-name" title="${escapeHtml(m.filename)}">${escapeHtml(m.filename)}</span>
+            <span class="model-name" title="Click to copy: ${escapeHtml(m.filename)}">${escapeHtml(m.filename)}</span>
             <span class="model-type ${status}" title="${statusText}">${escapeHtml(m.type)}</span>
             <input class="input model-url" placeholder="Paste download link" value="${escapeHtml(m.url || "")}">
             <button class="btn btn-ghost btn-small btn-resolve" title="Look this link up and fill the type + filename">Resolve</button>
             <span title="${statusText}">${hasUrl ? "✓" : "⚠"}</span>`;
+        // CLICK-TO-COPY MODEL NAME (user mandate 2026-08-31): the user copies
+        // the real model name to search for it in their browser.
+        row.querySelector(".model-name").addEventListener("click", async () => {
+            const ok = await copyToClipboard(m.filename || "");
+            toast(ok ? `Copied "${m.filename}" to the clipboard.` : "Copy failed — the clipboard is unavailable.", ok ? "success" : "error");
+        });
         const urlInput = row.querySelector(".model-url");
         urlInput.addEventListener("input", (e) => { m.url = e.target.value.trim(); });
         // Resolve button (user mandate 2026-08-28): paste an archive/Civitai/HF
@@ -1950,6 +1980,10 @@ async function saveRecipeDraft() {
 
 /* ---- Recipe detail/edit panel ---- */
 let recipeEditId = null;   // the recipe id currently being edited
+// Editable settings collected from the edit modal (user mandate 2026-08-31):
+// key -> value, populated as the user types in the setting inputs. Sent with
+// the save payload so edited settings actually persist.
+let recipeEditSettings = {};
 
 async function openRecipeEdit(recipeId) {
     log(`[Dashboard] openRecipeEdit called for ${recipeId}.`);
@@ -1967,23 +2001,53 @@ async function openRecipeEdit(recipeId) {
         $("edit-recipe-prompt").value = recipe.prompt || "";
         $("edit-recipe-negative").value = recipe.negative_prompt || "";
         // SOURCE IMAGE (user mandate 2026-08-28): show the image/video this
-        // recipe came from so the user knows what the recipe produced.
+        // recipe came from so the user knows what the recipe produced. Sized to
+        // its true aspect ratio by the shared helper (split-screen, 2026-08-31).
         const srcWrap = $("edit-recipe-source-wrap");
         const srcImg = $("edit-recipe-source-image");
         if (recipe.source_image_url) {
-            srcImg.src = recipe.source_image_url;
+            srcImg.onload = () => {
+                srcWrap.hidden = false;
+                const { w, h } = sizeImageToFit(srcImg, 560);
+                log(`[Dashboard] Edit source image sized: ${srcImg.naturalWidth}x${srcImg.naturalHeight} -> ${w}x${h}.`);
+            };
             srcImg.onerror = () => { srcWrap.hidden = true; };
-            srcWrap.hidden = false;
+            srcImg.src = recipe.source_image_url;
         } else {
             srcWrap.hidden = true;
         }
-        // Settings chips (read-only summary of the stored settings).
-        const chips = Object.entries(recipe.settings || {})
-            .filter(([k, v]) => v !== null && v !== "" && !["prompt", "negative_prompt", "extra_prompts"].includes(k))
-            .map(([k, v]) => `<span class="chip">${escapeHtml(k)}: <b>${escapeHtml(String(v))}</b></span>`)
-            .join("");
-        $("edit-recipe-settings").innerHTML = chips || `<span class="chip">no sampler settings stored</span>`;
-        // Model rows: name, type, editable download link.
+        // SETTINGS (user mandate 2026-08-31): render the ACTUAL stored values as
+        // editable inputs so the user can see and change them — the old code
+        // showed read-only chips and never saved them back.
+        recipeEditSettings = {};
+        const settingsBox = $("edit-recipe-settings");
+        settingsBox.innerHTML = "";
+        const settingEntries = Object.entries(recipe.settings || {})
+            .filter(([k, v]) => v !== null && v !== "" && !["prompt", "negative_prompt", "extra_prompts"].includes(k));
+        if (settingEntries.length === 0) {
+            settingsBox.innerHTML = `<span class="chip">no sampler settings stored — they stay "workflow default"</span>`;
+        } else {
+            const grid = document.createElement("div");
+            grid.className = "edit-settings-grid";
+            for (const [key, value] of settingEntries) {
+                const cell = document.createElement("div");
+                cell.className = "edit-setting-cell";
+                const label = document.createElement("label");
+                label.className = "field-label";
+                label.textContent = key;
+                const input = document.createElement("input");
+                input.className = "input";
+                input.value = String(value);
+                input.dataset.settingKey = key;
+                input.addEventListener("input", () => { recipeEditSettings[key] = input.value; });
+                cell.appendChild(label);
+                cell.appendChild(input);
+                grid.appendChild(cell);
+            }
+            settingsBox.appendChild(grid);
+        }
+        // Model rows: name, type, editable download link. The name is
+        // click-to-copy (user mandate 2026-08-31).
         const rows = $("edit-recipe-model-rows");
         rows.innerHTML = "";
         for (const m of recipe.models || []) {
@@ -1991,10 +2055,14 @@ async function openRecipeEdit(recipeId) {
             row.className = "recipe-model-row";
             const hasLink = m.url ? "ok" : "warn";
             row.innerHTML = `
-                <span class="model-name" title="${escapeHtml(m.filename)}">${escapeHtml(m.filename)}</span>
+                <span class="model-name" title="Click to copy: ${escapeHtml(m.filename)}">${escapeHtml(m.filename)}</span>
                 <span class="model-type ${hasLink}" title="${m.url ? "LINKED" : "MISSING"}">${escapeHtml(m.type)}</span>
                 <input class="input model-url" placeholder="Paste download link" value="${escapeHtml(m.url || "")}">
                 <span title="${m.url ? "LINKED" : "MISSING"}">${m.url ? "✓" : "⚠"}</span>`;
+            row.querySelector(".model-name").addEventListener("click", async () => {
+                const ok = await copyToClipboard(m.filename || "");
+                toast(ok ? `Copied "${m.filename}" to the clipboard.` : "Copy failed — the clipboard is unavailable.", ok ? "success" : "error");
+            });
             row.querySelector(".model-url").addEventListener("input", (e) => { m.url = e.target.value.trim(); });
             rows.appendChild(row);
         }
@@ -2005,7 +2073,7 @@ async function openRecipeEdit(recipeId) {
         // Workflow info.
         $("edit-recipe-workflow").textContent = recipe.workflow_id || "(none)";
         overlay.hidden = false;
-        log(`[Dashboard] Opened recipe edit for ${recipeId} (${(recipe.models || []).length} resource(s)).`);
+        log(`[Dashboard] Opened recipe edit for ${recipeId} (${(recipe.models || []).length} resource(s), ${settingEntries.length} setting(s)).`);
     } catch (err) {
         log(`[Dashboard] openRecipeEdit FAILED for ${recipeId}: ${err?.message || err}`, "err");
         toast(`Could not open recipe: ${err?.message || err}`, "error");
@@ -2028,10 +2096,20 @@ async function saveRecipeEdit() {
         const url = row.querySelector(".model-url").value.trim();
         models.push({ filename: name, type, url });
     });
+    // SETTINGS (user mandate 2026-08-31): merge the edited setting inputs into
+    // the stored settings so changes actually persist. Numeric-looking values
+    // are coerced back to numbers so the stored types match the originals
+    // (e.g. steps: 30 stays a number, not "30").
+    const settings = { ...recipeEditSettings };
+    for (const input of $("edit-recipe-settings").querySelectorAll("input[data-setting-key]")) {
+        const raw = input.value;
+        settings[input.dataset.settingKey] = (raw.trim() !== "" && !isNaN(Number(raw))) ? Number(raw) : raw;
+    }
     const payload = {
         name: $("edit-recipe-name").value.trim(),
         prompt: $("edit-recipe-prompt").value,
         negative_prompt: $("edit-recipe-negative").value,
+        settings,
         models,
     };
     try {
@@ -2060,12 +2138,9 @@ function wireRecipeImport() {
     // "Search for Missing Resources with AI" (user mandate 2026-08-28): re-run
     // the AI search for ONLY the resources still missing a download URL.
     $("recipe-search-missing").addEventListener("click", searchMissingResources);
-    // "Import from link" (user mandate 2026-08-28): pull model metadata from a
-    // civitai.red image page via the TamperMonkey bridge.
-    $("recipe-import-url").addEventListener("click", importRecipeFromUrl);
-    $("recipe-image-url").addEventListener("keydown", (e) => {
-        if (e.key === "Enter") importRecipeFromUrl();
-    });
+    // NOTE (2026-08-31): the "…or paste a civitai.red image link" fallback was
+    // REMOVED — the TamperMonkey bridge handles that inside the browser, and
+    // the received drafts appear in the "Images sent from the browser" list.
     const drop = $("recipe-drop");
     const fileInput = $("recipe-file");
     // FIRST SCREEN: the drop box. Clicking it opens the file picker in the

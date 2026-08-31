@@ -910,13 +910,31 @@ def catalog_for_assistant() -> dict[str, Any]:
 
 
 def get_recipe_full(recipe_id: str) -> dict[str, Any] | None:
-    """Full recipe detail INCLUDING the workflow graph (backend use only)."""
+    """Full recipe detail INCLUDING the workflow graph (backend use only).
+
+    Each model ref is joined with the shared models collection so the returned
+    refs carry the REAL stored download URL and size (fix 2026-08-31, user
+    report: the edit window showed empty URL fields because the refs only held
+    filename/type — the URL lives in the shared models map keyed by filename).
+    """
     data = load_library()
     recipe = data.get("recipes", {}).get(recipe_id)
     if not recipe:
         return None
     workflow = data.get("workflows", {}).get(recipe.get("workflow_id", ""), {})
-    return {**recipe, "workflow_graph": workflow.get("graph", {})}
+    models = data.get("models", {})
+    joined_models = []
+    for ref in recipe.get("models") or []:
+        if not isinstance(ref, dict):
+            continue
+        entry = dict(ref)
+        lib_model = models.get(str(ref.get("filename") or "")) or {}
+        if isinstance(lib_model, dict):
+            entry["url"] = lib_model.get("url") or ""
+            entry["size_mb"] = lib_model.get("size_mb") or 0
+            entry["url_status"] = lib_model.get("url_status") or ""
+        joined_models.append(entry)
+    return {**recipe, "models": joined_models, "workflow_graph": workflow.get("graph", {})}
 
 
 def get_workflow_full(workflow_id: str) -> dict[str, Any] | None:
