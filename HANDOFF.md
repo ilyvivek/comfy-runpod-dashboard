@@ -1,9 +1,22 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-31 (fifty-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-31 (fifty-sixth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-31, session 54 — "USE" RECIPE QUEUE-SYNC FIX + PLAN-THROUGH + NO LORA
+**NEW (2026-08-31, session 56 — PRE-BUILT IMAGE TOGGLE DEFAULT OFF + STALL NOTIFICATION ENHANCEMENT, exe
+REBUILT, pending user verification):** two user-requested features implemented and the exe rebuilt:
+1. **Pre-built image toggle defaults OFF** (`frontend/index.html`, `frontend/app.js`): the "Use pre-built ComfyUI image" toggle now defaults to OFF on app start. The HTML checkbox is unchecked by default, `localStorage` persistence defaults to `false` when no saved value exists, and the `startPod` fallback is `false`. The toggle only turns ON when the user explicitly flips it or requests it from the AI.
+2. **Stall notification with user actions** (`frontend/index.html`, `frontend/app.js`, `frontend/style.css`): when a model download stalls (no progress for 1+ minute), the banner now shows the specific stalled model name and offers four actions:
+   - **🔍 Search alternative** — searches Civitai for the same model name and displays results with "Use this URL" buttons to swap in an alternative download URL
+   - **📋 Paste URL** — shows an inline input for the user to paste a manual download URL for the stalled model
+   - **🚫 Blacklist** — removes the stalled model from the download queue entirely
+   - **Terminate pod** — existing button, now stays alongside the new actions
+Also fixed a field name bug: `civitai_folder` → `comfy_folder` in the search results handler (the Civitai API returns `comfy_folder`, not `civitai_folder`).
+**EARLIER (2026-08-31, session 55 — NEW CHAT HANDOFF; session 54's fixes are in, exe
+REBUILT, pending user verification):** this is a handoff-only session (the user
+started a new chat). Session 54's fixes are committed and the exe is REBUILT —
+the user must verify them per Section 3H. No new code changes this session.
+**EARLIER (2026-08-31, session 54 — "USE" RECIPE QUEUE-SYNC FIX + PLAN-THROUGH + NO LORA
 LIMIT, exe REBUILT, pending user verification):** the user's 13:06 run failed when
 clicking "Use" on recipe `tmp471k_f21` after a pod was already running — the recipe
 referenced 2 models that were "not queued" even though they appeared in the UI.
@@ -1835,6 +1848,26 @@ app (rule 8a — the AI does NOT run tests):
 - **set_gpu is rejected:** if the AI ever emits a set_gpu action, the card shows
   "FORBIDDEN" and approving it throws a clear error (never changes the GPU).
 
+### 3H. VERIFY THE "USE" QUEUE-SYNC FIX + PLAN-THROUGH + NO LORA LIMIT (2026-08-31, exe REBUILT, pending user verification)
+
+Session 54's fixes are committed and the exe is REBUILT. The user verifies in
+the app (rule 8a — the AI does NOT run tests):
+
+- **"Use" a recipe while a pod is running:** start a pod, wait for it to boot,
+  then click "Use" on a DIFFERENT recipe and Generate. Expected: the log shows
+  "Server model queue synced: N model(s)" and generation SUCCEEDS without a
+  "recipe references model file(s) that are not queued" rejection. What failure
+  looks like: the "not queued" error still appears (the sync did not fire).
+- **AI plan runs all the way through:** ask the AI to create an image. Expected:
+  the plan includes build_workflow + launch_pod + generate (the mandatory shape
+  set_prompt → set_negative_prompt → add_model → build_workflow → launch_pod →
+  generate). What failure looks like: the plan stops at add_model/settings cards.
+- **No LoRA/resource limit:** ask the AI to compose a combination. Expected: it
+  may queue any number of LoRAs without being told to limit them.
+- **Boot time:** 69-174 s is RunPod node cold-start variance (image pull), not a
+  code bug — the downloads run at 77-84 MB/s. The baked image does not reliably
+  speed this up; it is fine to leave it on or off.
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - **Generate NameError (2026-08-31, VERIFIED live 08:02:44):** the generate
@@ -2105,26 +2138,21 @@ app (rule 8a — the AI does NOT run tests):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
 root, then continue with the pending work in HANDOFF.md section 3. The user is
-CONTINUING TO TEST THE AI AGENT. **START with session 51 — the 10:30 RUN
-BOOT-TIMEOUT FIX (2026-08-31, exe REBUILT):** the 10:30 run failed because the
-queued-download size estimate fell back to a flat 2 GB per model (a 28.4 GB
-checkpoint estimated as 2 GB), so the boot budget (222 s) killed a healthy pod
-mid-download AND the container disk was under-sized. Fixed: per-model size now
-comes from stored size_mb → HEAD of the pre-resolved URL (with auth headers) →
-conservative per-type fallback (13 GB checkpoint / 5 GB text encoder / 1 GB
-small); the disk sizing uses the same helper; and the wait deadline is extended
-when the live reporter shows a larger total. The user should run the app once
-and confirm a large-model pod (e.g. the Krea-2 set) boots to "COMFYUI FULLY
-BOOTED" without a false timeout, and that the log shows the new per-model
-"Size HEAD" lines + the "extending the boot deadline" line when the estimate
-was low. **The 8:53 core issue is STILL NOT fixed** (deferred per user
-direction): the run generated with the pre-existing `wf_6c64e1a75ae6be49
-'drowned_opera'` instead of the AI-built `wf_e240dc686e84f818
-'drowned_nymph_explicit'`, and the self-correct add_model of 2 LoRAs never made
-it into the queue the generate validated against. After the boot fix is
-verified, continue with the remaining app-verification items in sections 3D-3G
-(server-side agent loop, workflow↔model-match fixes, generate NameError fix +
-AI GPU-control removal) as needed.
+CONTINUING TO TEST THE AI AGENT. **START with session 54's fixes — the "USE"
+RECIPE QUEUE-SYNC FIX + PLAN-THROUGH + NO LORA LIMIT (2026-08-31, exe REBUILT,
+pending user verification):** the user's 13:06 run failed when clicking "Use" on
+a recipe while a pod was running — the recipe referenced 2 models that were "not
+queued" even though they appeared in the UI. Root cause: the frontend's "Use"
+button only adds DOM model rows, never the server queue. Fixed: a new
+`POST /api/pod/models` endpoint + frontend `syncServerQueue()` (called after
+Use/add_model/clear_models) now keep the server queue in sync. Also: the AI's
+plan must now run all the way through (set_prompt → set_negative_prompt →
+add_model → build_workflow → launch_pod → generate), and there is NO limit on
+models/LoRAs/resources. The user must verify per Section 3H: (1) "Use" a recipe
+while a pod is running → Generate succeeds without a "not queued" rejection;
+(2) the AI's plan includes build_workflow + launch_pod + generate; (3) the AI
+may queue any number of LoRAs. Boot time (69-174 s) is RunPod node cold-start
+variance, not a code bug — the downloads run at 77-84 MB/s.
 **NEW (2026-08-31, session 46):** the import-functionality refinements are
 implemented and the exe is REBUILT — the user must verify them per Section 3E
 (recipe card thumbnails, browser-draft cards clearing after Import, Edit showing
