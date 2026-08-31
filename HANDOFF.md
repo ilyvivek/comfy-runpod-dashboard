@@ -167,6 +167,18 @@ do not duplicate them here.
 - **2026-08-31 IMPORT-FUNCTIONALITY REFINEMENTS (this session, exe REBUILT,
   pending user verification).** The user requested 8 import refinements; all
   implemented and the exe was rebuilt (`dist\ComfyRunPodDashboard.exe`):
+  - **PERSONAL NOTES + AI GUIDANCE + 10-LINE TEXTAREAS + SEARCH UX (user
+    request).** (a) Added a `personal_notes` field to recipes: stored in
+    `confirm_import`/`update_recipe`, editable in the import preview window and
+    the edit window, and exposed to the AI via `catalog_for_assistant`,
+    `propose_combos`, and the state snapshot. (b) Updated the AI system prompt
+    (`assistant.py`), the knowledge file, and the guidelines file to instruct
+    the AI to READ each recipe's personal notes and use them to weigh each
+    recipe's strengths/weaknesses when composing combinations. (c) Prompt,
+    negative prompt, and personal notes textareas are now 10 lines tall by
+    default in both windows. (d) The full-width "AI is searching..." message is
+    removed — the "Search for Missing Resources with AI" button now changes to
+    "Searching..." immediately and back when done.
   - **FOLLOW-UP (user report): file selector in the second window.** The user's
     import workflow is: send metadata from the browser → click Import on the
     browser card → select the downloaded image file in the SECOND window so its
@@ -1035,8 +1047,8 @@ do not duplicate them here.
 ### 3E. USER MUST VERIFY THE IMPORT-FUNCTIONALITY REFINEMENTS (2026-08-31, exe REBUILT)
 
 The exe was rebuilt with all 8 import refinements PLUS the follow-up file-merge
-fix. The user must test in the app (per the test instructions in the completion
-summary):
+fix PLUS the Personal Notes feature. The user must test in the app (per the
+test instructions in the completion summary):
 1. Recipe Library cards show a thumbnail of the source image.
 2. Importing a browser-sent draft clears its card.
 3. Edit shows the real stored URLs and editable settings; saving persists them.
@@ -1049,6 +1061,12 @@ summary):
    browser-sent card, the second window shows "Add the downloaded image file" —
    selecting the downloaded image merges its embedded graph with the browser's
    metadata (URLs, prompt) and re-renders the combined result.
+9. **PERSONAL NOTES:** the import preview and edit windows show a "Personal
+   notes" textarea (10 lines tall, like prompt/negative). Saving a recipe with
+   notes persists them; reopening Edit shows them; the AI can read them.
+10. **SEARCH UX:** clicking "Search for Missing Resources with AI" changes the
+    button to "Searching..." immediately (no full-width message) and back when
+    done.
 If any check fails, the returned data should be sufficient to diagnose without
 another round-trip.
 

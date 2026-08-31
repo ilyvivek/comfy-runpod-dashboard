@@ -45,6 +45,24 @@ the browser draft). FIXED:
 - Wired the selector in `wireRecipeImport()` (native dialog when available,
   hidden input fallback). Hidden on modal open/close.
 
+### FOLLOW-UP 2 (2026-08-31, user request): Personal Notes + AI guidance + 10-line textareas + search UX
+
+- **Personal Notes field** (`personal_notes`): added to the recipe storage
+  (`confirm_import`), the edit path (`update_recipe` + `RecipeUpdateRequest` +
+  the update endpoint), the import draft (save/load), and the edit modal
+  (open/save). Visible in both the import preview window and the edit window.
+- **AI access + instructions:** `personal_notes` exposed to the AI via
+  `catalog_for_assistant`, `propose_combos`, and the assistant state snapshot
+  (rendered as "PERSONAL NOTES (user's own words — treat as authoritative)").
+  The system prompt in `assistant.py`, the knowledge file, and the guidelines
+  file all now instruct the AI to READ each recipe's personal notes and use
+  them to weigh strengths/weaknesses when composing combinations.
+- **10-line textareas:** prompt, negative prompt, and personal notes are all
+  `rows="10"` by default in both windows.
+- **Search UX:** the full-width "AI is searching..." message is removed; the
+  "Search for Missing Resources with AI" button now changes to "Searching..."
+  immediately and back when done (all three autocomplete call sites).
+
 ### Frontend JS (`frontend/app.js`) — DONE
 
 - **Shared helper** `sizeImageToFit(img, panelWidth)` — the exact ratio logic from the Rate window (maxH = 80% viewport, maxW = 96% viewport − panel width, fit largest rectangle). Used in `openFeedbackModal`, `showImportImage`, `showImportImageFromBase64`, and `openRecipeEdit`.

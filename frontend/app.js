@@ -1588,7 +1588,10 @@ async function mergeRecipeWithFile(file) {
         // Re-render with the merged data, then run the AI missing-data search.
         renderRecipePreview(data.problems || [], []);
         $("recipe-merge-file-name").textContent = file.name;
-        showImportMessage("File merged with the browser data. AI is searching for missing data...", "info");
+        // UX (user mandate 2026-08-31): no full-width status message — the
+        // "Search for Missing Resources" button shows "Searching..." instead.
+        const searchBtn = $("recipe-search-missing");
+        if (searchBtn) { searchBtn.disabled = true; searchBtn.textContent = "Searching..."; }
         try {
             const auto = await api("/api/recipes/autocomplete", {
                 method: "POST",
@@ -1601,6 +1604,8 @@ async function mergeRecipeWithFile(file) {
             const msg = err?.message || String(err);
             showImportMessage(`AI search failed: ${msg}`, "error");
             log(`[Dashboard] AI auto-completion failed after merge: ${msg}`, "err");
+        } finally {
+            if (searchBtn) { searchBtn.disabled = false; searchBtn.textContent = "🔍 Search for Missing Resources with AI"; }
         }
     } catch (err) {
         const msg = err?.message || String(err);
@@ -1683,8 +1688,11 @@ async function importRecipeFromBase64(filename, dataBase64, file) {
     renderRecipePreview(data.problems || [], []);
     // STEP 2: then run the AI missing-data search (via OpenRouter web search)
     // and AUTOFILL the missing fields. The user sees the extracted data first,
-    // then the AI fills in the gaps.
-    showImportMessage("AI is searching for missing data...", "info");
+    // then the AI fills in the gaps. UX (user mandate 2026-08-31): no full-width
+    // status message — the "Search for Missing Resources" button shows
+    // "Searching..." while it runs.
+    const searchBtn = $("recipe-search-missing");
+    if (searchBtn) { searchBtn.disabled = true; searchBtn.textContent = "Searching..."; }
     try {
         const auto = await api("/api/recipes/autocomplete", {
             method: "POST",
@@ -1697,6 +1705,8 @@ async function importRecipeFromBase64(filename, dataBase64, file) {
         const msg = err?.message || String(err);
         showImportMessage(`AI search failed: ${msg}`, "error");
         log(`[Dashboard] AI auto-completion failed: ${msg}`, "err");
+    } finally {
+        if (searchBtn) { searchBtn.disabled = false; searchBtn.textContent = "🔍 Search for Missing Resources with AI"; }
     }
 }
 
@@ -1919,6 +1929,9 @@ function renderRecipePreview(problems, notes) {
     $("recipe-name").value = (recipeDraft.name || "").slice(0, 60);
     $("recipe-prompt").value = recipeDraft.settings?.prompt || "";
     $("recipe-negative").value = recipeDraft.settings?.negative_prompt || "";
+    // PERSONAL NOTES (user mandate 2026-08-31): pre-fill from the draft (the
+    // user's own thoughts on this image/recipe).
+    $("recipe-personal-notes").value = recipeDraft.personal_notes || "";
 
     // Settings chips.
     const chips = Object.entries(recipeDraft.settings || {})
@@ -2012,8 +2025,9 @@ async function searchMissingResources() {
         return;
     }
     const btn = $("recipe-search-missing");
+    // UX (user mandate 2026-08-31): no full-width status message — the button
+    // itself changes to "Searching..." immediately and back when done.
     if (btn) { btn.disabled = true; btn.textContent = "Searching..."; }
-    showImportMessage(`AI is searching for ${missing.length} missing resource(s)...`, "info");
     log(`[Dashboard] Re-running AI search for ${missing.length} missing resource(s).`);
     try {
         const auto = await api("/api/recipes/autocomplete", {
@@ -2038,6 +2052,9 @@ async function saveRecipeDraft() {
     recipeDraft.settings = recipeDraft.settings || {};
     recipeDraft.settings.prompt = $("recipe-prompt").value;
     recipeDraft.settings.negative_prompt = $("recipe-negative").value;
+    // PERSONAL NOTES (user mandate 2026-08-31): save the user's own thoughts
+    // with the recipe so the AI can read them.
+    recipeDraft.personal_notes = $("recipe-personal-notes").value;
     try {
         const result = await api("/api/recipes/confirm", {
             method: "POST",
@@ -2077,6 +2094,9 @@ async function openRecipeEdit(recipeId) {
         $("edit-recipe-name").value = recipe.name || "";
         $("edit-recipe-prompt").value = recipe.prompt || "";
         $("edit-recipe-negative").value = recipe.negative_prompt || "";
+        // PERSONAL NOTES (user mandate 2026-08-31): show the stored notes in the
+        // edit window so the user can see and change them.
+        $("edit-recipe-personal-notes").value = recipe.personal_notes || "";
         // SOURCE IMAGE (user mandate 2026-08-28): show the image/video this
         // recipe came from so the user knows what the recipe produced. Sized to
         // its true aspect ratio by the shared helper (split-screen, 2026-08-31).
@@ -2187,6 +2207,9 @@ async function saveRecipeEdit() {
         prompt: $("edit-recipe-prompt").value,
         negative_prompt: $("edit-recipe-negative").value,
         settings,
+        // PERSONAL NOTES (user mandate 2026-08-31): persist the user's own
+        // thoughts on this recipe.
+        personal_notes: $("edit-recipe-personal-notes").value,
         models,
     };
     try {

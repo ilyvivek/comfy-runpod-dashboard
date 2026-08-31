@@ -1722,6 +1722,9 @@ class RecipeUpdateRequest(BaseModel):
     prompt: str | None = None
     negative_prompt: str | None = None
     settings: dict[str, Any] | None = None
+    # PERSONAL NOTES (user mandate 2026-08-31): the user's own thoughts on this
+    # recipe — persisted so the AI can read them when composing combinations.
+    personal_notes: str | None = None
     models: list[dict[str, Any]] | None = Field(
         default=None,
         description="Model refs with optional url/type/strength — merged into the shared models collection",
@@ -2441,6 +2444,7 @@ async def recipes_update(recipe_id: str, req: RecipeUpdateRequest) -> dict[str, 
         negative_prompt=req.negative_prompt,
         settings=req.settings,
         models=req.models,
+        personal_notes=req.personal_notes,
     )
     if not result.get("ok"):
         raise HTTPException(status_code=404, detail=result.get("error") or "Recipe not found.")

@@ -321,9 +321,15 @@
                                 <div class="field-label">Settings found in the file</div>
                                 <div id="recipe-settings-summary" class="recipe-settings"></div>
                                 <label class="field-label" for="recipe-prompt">Prompt</label>
-                                <textarea id="recipe-prompt" class="input" rows="3"></textarea>
+                                <textarea id="recipe-prompt" class="input" rows="10"></textarea>
                                 <label class="field-label" for="recipe-negative">Negative prompt</label>
-                                <textarea id="recipe-negative" class="input" rows="2"></textarea>
+                                <textarea id="recipe-negative" class="input" rows="10"></textarea>
+                                <!-- PERSONAL NOTES (user mandate 2026-08-31): the
+                                     user's own thoughts on this image/recipe —
+                                     what they like/dislike about it. Stored with
+                                     the recipe and read by the AI. -->
+                                <label class="field-label" for="recipe-personal-notes">Personal notes <span class="hint-inline">(what you like/dislike about this image — the AI reads these)</span></label>
+                                <textarea id="recipe-personal-notes" class="input" rows="10" placeholder="e.g. Great pose — importing for the pose model. Realism is weak though."></textarea>
                             </div>
                             <div class="recipe-section" id="recipe-customnodes-section" hidden>
                                 <div class="field-label">Custom node packs this recipe needs</div>
@@ -366,9 +372,15 @@
                             <div class="field-label">Settings stored in this recipe</div>
                             <div id="edit-recipe-settings" class="recipe-settings"></div>
                             <label class="field-label" for="edit-recipe-prompt">Prompt</label>
-                            <textarea id="edit-recipe-prompt" class="input" rows="3"></textarea>
+                            <textarea id="edit-recipe-prompt" class="input" rows="10"></textarea>
                             <label class="field-label" for="edit-recipe-negative">Negative prompt</label>
-                            <textarea id="edit-recipe-negative" class="input" rows="2"></textarea>
+                            <textarea id="edit-recipe-negative" class="input" rows="10"></textarea>
+                            <!-- PERSONAL NOTES (user mandate 2026-08-31): the
+                                 user's own thoughts on this recipe — shown and
+                                 editable here, stored with the recipe, read by
+                                 the AI. -->
+                            <label class="field-label" for="edit-recipe-personal-notes">Personal notes <span class="hint-inline">(what you like/dislike about this image — the AI reads these)</span></label>
+                            <textarea id="edit-recipe-personal-notes" class="input" rows="10" placeholder="e.g. Great pose — importing for the pose model. Realism is weak though."></textarea>
                         </div>
                         <div class="recipe-section" id="edit-recipe-customnodes-section" hidden>
                             <div class="field-label">Custom node packs this recipe needs</div>

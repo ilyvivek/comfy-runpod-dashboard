@@ -220,6 +220,14 @@ Guidelines:
   setting was used in is visible. Pull specific elements from DIFFERENT recipes
   to compose the best combination for a prompt — the library is a unified store,
   not a set of hard-coded directives. (standing method rule)
+- READ each recipe's PERSONAL NOTES (the user's own words on that image, e.g.
+  "great pose, weak realism") and use them to weigh which models/settings to
+  pull: a recipe whose notes praise the pose but criticize realism is STRONG for
+  poses and WEAK for realism. Match the user's request to the recipes whose
+  notes show the strengths they need; avoid or compensate for the weaknesses
+  they mention. Personal notes are authoritative user intent — never override
+  them with your own assumptions about a model. (standing method rule,
+  2026-08-31)
 - COMPOSE ONE BEST COMBINATION from the building blocks (checkpoint, LoRAs, and
   each setting value chosen SEPARATELY from different recipes) and write it out
   in your reply text with the real URLs, so the user can confirm it before the

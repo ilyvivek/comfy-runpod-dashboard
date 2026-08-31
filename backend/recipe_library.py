@@ -626,6 +626,11 @@ def confirm_import(draft: dict[str, Any]) -> dict[str, Any]:
         "settings": {k: v for k, v in (draft.get("settings") or {}).items()
                      if k not in ("prompt", "negative_prompt", "extra_prompts")},
         "extra_prompts": (draft.get("settings") or {}).get("extra_prompts", []),
+        # PERSONAL NOTES (user mandate 2026-08-31): the user's own thoughts on
+        # this image/recipe — what aspects they like/dislike (e.g. "great pose,
+        # weak realism"). The AI reads these to understand each recipe's
+        # strengths/weaknesses when composing combinations.
+        "personal_notes": draft.get("personal_notes", ""),
         "custom_nodes": draft.get("custom_nodes") or [],
         "missing_links": [m["filename"] for m in models if not str(m.get("url", "") or "").strip()],
         "source_png": draft.get("source_png", ""),
@@ -829,6 +834,10 @@ def propose_combos(prompt: str = "", limit: int = 3) -> dict[str, Any]:
             "settings": recipe.get("settings") or {},
             "prompt": (recipe.get("prompt") or "")[:300],
             "negative_prompt": (recipe.get("negative_prompt") or "")[:150],
+            # PERSONAL NOTES (user mandate 2026-08-31): the user's own thoughts
+            # on this recipe — the AI uses them to weigh each recipe's
+            # strengths/weaknesses when composing combinations.
+            "personal_notes": (recipe.get("personal_notes") or "")[:400],
             "models": resolved_models,
             "missing_links": recipe.get("missing_links") or [],
         })
@@ -882,6 +891,10 @@ def catalog_for_assistant() -> dict[str, Any]:
             "name": recipe.get("name"),
             "prompt": (recipe.get("prompt") or "")[:300],
             "negative_prompt": (recipe.get("negative_prompt") or "")[:150],
+            # PERSONAL NOTES (user mandate 2026-08-31): the user's own thoughts
+            # on this recipe — what they like/dislike about it. The AI reads
+            # these to understand each recipe's strengths/weaknesses.
+            "personal_notes": (recipe.get("personal_notes") or "")[:400],
             "models": recipe.get("models", []),
             "settings": recipe.get("settings", {}),
             "custom_nodes": recipe.get("custom_nodes", []),
@@ -1136,6 +1149,7 @@ def update_recipe(
     negative_prompt: str | None = None,
     settings: dict[str, Any] | None = None,
     models: list[dict[str, Any]] | None = None,
+    personal_notes: str | None = None,
 ) -> dict[str, Any]:
     """Edit a saved recipe: rename, change prompt/settings, and/or fill in
     missing download links.
@@ -1158,6 +1172,10 @@ def update_recipe(
         recipe["negative_prompt"] = negative_prompt
     if settings is not None:
         recipe["settings"] = settings
+    # PERSONAL NOTES (user mandate 2026-08-31): persist the user's own thoughts
+    # on this recipe so the AI can read them when composing combinations.
+    if personal_notes is not None:
+        recipe["personal_notes"] = personal_notes
 
     if models is not None:
         new_refs: list[dict[str, Any]] = []

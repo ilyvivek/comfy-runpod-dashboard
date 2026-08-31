@@ -73,7 +73,43 @@ def test_remove_endpoint_logic():
     print("PASS: consumed draft is removed; other drafts remain")
 
 
+def test_personal_notes_roundtrip():
+    """Personal notes survive confirm_import -> get_recipe_full -> update_recipe."""
+    import tempfile
+    import pathlib
+
+    data = rl._empty_store()
+    tmp = pathlib.Path(tempfile.mkdtemp()) / "recipe_library.json"
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    rl._library_path = lambda: tmp
+
+    draft = {
+        "name": "Test Recipe",
+        "models": [{"filename": "m.safetensors", "type": "checkpoints", "url": "https://x/m.safetensors"}],
+        "workflow": {"1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "m.safetensors"}}},
+        "settings": {"prompt": "hi", "negative_prompt": ""},
+        "personal_notes": "Great pose, weak realism.",
+    }
+    res = rl.confirm_import(draft)
+    assert res.get("ok"), res
+    rid = res["recipe_id"]
+
+    full = rl.get_recipe_full(rid)
+    assert full["personal_notes"] == "Great pose, weak realism.", full.get("personal_notes")
+
+    upd = rl.update_recipe(rid, personal_notes="Now the realism is better too.")
+    assert upd.get("ok"), upd
+    full2 = rl.get_recipe_full(rid)
+    assert full2["personal_notes"] == "Now the realism is better too.", full2.get("personal_notes")
+
+    # catalog_for_assistant exposes it
+    cat = rl.catalog_for_assistant()
+    assert cat["recipes"][0]["personal_notes"] == "Now the realism is better too."
+    print("PASS: personal_notes round-trips through confirm/get/update/catalog")
+
+
 if __name__ == "__main__":
     test_get_recipe_full_joins_urls()
     test_remove_endpoint_logic()
+    test_personal_notes_roundtrip()
     print("ALL BACKEND CHECKS PASSED")

@@ -955,6 +955,19 @@ READ-ONLY catalog of it in every state snapshot.
   elements from DIFFERENT recipes to compose the best combination for the
   user's prompt — the library is a unified store, not a set of hard-coded
   directives.
+- **PERSONAL NOTES (added 2026-08-31, user mandate):** every recipe may carry
+  the user's PERSONAL NOTES — their own words on that image/recipe, e.g.
+  "great pose, weak realism". These are the user's DIRECT statements of what
+  each recipe is good and bad at. When composing combinations
+  (`propose_combos` / `use_recipe` / `add_model`), READ each recipe's
+  `personal_notes` and use them to weigh which models/settings to pull: a
+  recipe whose notes praise the pose but criticize realism tells you that
+  model/setting combo is STRONG for poses and WEAK for realism. Match the
+  user's current request to the recipes whose notes show the strengths they
+  need, and avoid (or compensate for) the weaknesses they mention. Treat
+  personal_notes as authoritative user intent — never override them with your
+  own assumptions about a model. The notes are visible in the recipe's Edit
+  panel and are stored with the recipe.
 - **Recipe-driven generation (added 2026-08-26):** clicking "Use" on a recipe
   (or the `use_recipe` action) makes the app submit the recipe's OWN stored
   graph. The recipe's models are queued for the pod and its custom-node git

@@ -402,6 +402,17 @@ shows you the closest real lines so you can correct yourself.
   used in. Only after the user picks a combination do you proceed. If the
   library is empty, tell the user to import recipes first — do not fall back to
   external browsing.
+- PERSONAL NOTES (user mandate 2026-08-31): every recipe may carry the user's
+  PERSONAL NOTES — their own thoughts on that image/recipe, e.g. "great pose,
+  weak realism". These are the user's DIRECT statements of what each recipe is
+  good and bad at. When you compose combinations (propose_combos / use_recipe /
+  add_model), READ each recipe's personal_notes and use them to weigh which
+  models/settings to pull: a recipe whose notes praise the pose but criticize
+  realism tells you that model/setting combo is STRONG for poses and WEAK for
+  realism. Match the user's current request to the recipes whose notes show the
+  strengths they need, and avoid (or compensate for) the weaknesses they
+  mention. Treat personal_notes as authoritative user intent — never override
+  them with your own assumptions about a model.
 - Always include a short "reason". Never edit the Money rules section to
   allow spending.
 
@@ -1099,10 +1110,16 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
                 models_txt = ", ".join(f"{m.get('filename')} ({m.get('type')})" for m in (recipe.get("models") or [])[:8])
                 missing = len(recipe.get("missing_links") or [])
                 prompt_txt = (recipe.get("prompt") or "(no prompt captured)").replace("\n", " ")[:160]
+                # PERSONAL NOTES (user mandate 2026-08-31): the user's own
+                # thoughts on this recipe — shown to the AI so it can weigh each
+                # recipe's strengths/weaknesses when composing combinations.
+                notes_txt = (recipe.get("personal_notes") or "").replace("\n", " ")[:200]
                 lines.append(f"  • {recipe.get('name')} [id={recipe.get('id')}]")
                 lines.append(f"      models: {models_txt or 'none'}" + (f" — WARNING: {missing} download link(s) missing; ask the user to complete them in the Recipe Library before launching" if missing else ""))
                 lines.append(f"      settings: {recipe.get('settings') or 'workflow defaults'}")
                 lines.append(f"      prompt: {prompt_txt}")
+                if notes_txt:
+                    lines.append(f"      PERSONAL NOTES (user's own words — treat as authoritative): {notes_txt}")
             if len(recipes) > 12:
                 lines.append(f"  ... and {len(recipes) - 12} more recipe(s) not shown.")
         else:
