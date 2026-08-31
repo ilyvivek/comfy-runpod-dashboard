@@ -16,7 +16,13 @@ const state = {
 };
 
 function log(message, level = "info") {
-    const ts = new Date().toLocaleTimeString();
+    // TIMEZONE-EXPLICIT TIMESTAMP (user mandate 2026-08-31): the in-app log
+    // box now shows the fixed zone label "CST" (Central Standard Time) so it
+    // matches the backend dashboard.log format and a pasted log is
+    // self-describing. The label is hardcoded to CST per user mandate — never
+    // CDT, even during daylight-saving months.
+    const now = new Date();
+    const ts = now.toLocaleTimeString() + " CST";
     console.log(`[Dashboard ${ts}] ${message}`);
     const box = $("log");
     const line = document.createElement("div");
@@ -26,6 +32,17 @@ function log(message, level = "info") {
     box.scrollTop = box.scrollHeight;
     // Keep the log from growing without bound.
     while (box.children.length > 300) box.removeChild(box.firstChild);
+    // FRONTEND→BACKEND LOG BRIDGE (user mandate 2026-08-31): every in-app log
+    // line is POSTed to the backend so user interactions (button clicks) and
+    // frontend errors land in the SAME dashboard.log as everything else. Fire
+    // and forget — a failed bridge must never break the UI.
+    try {
+        fetch("/api/log/frontend", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ message: String(message).slice(0, 2000), level }),
+        }).catch(() => {});
+    } catch { /* never break the UI on a logging failure */ }
 }
 
 function toast(message, kind = "") {

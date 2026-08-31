@@ -1001,7 +1001,11 @@ class _RecentLogHandler(logging.Handler):
 
 
 _log_capture = _RecentLogHandler(capacity=80)
-_log_capture.setFormatter(logging.Formatter(
+# TIMEZONE-EXPLICIT FORMATTER (user mandate 2026-08-31): the assistant's log
+# capture must match dashboard.log's format (with the CST zone) so the
+# snapshot the AI sees is consistent with the file a human reads.
+from backend.logging_utils import TzFormatter  # noqa: E402
+_log_capture.setFormatter(TzFormatter(
     "%(asctime)s [%(name)s] %(levelname)s: %(message)s", datefmt="%H:%M:%S"))
 logging.getLogger().addHandler(_log_capture)
 

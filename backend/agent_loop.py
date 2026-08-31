@@ -602,6 +602,17 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         if not dupe:
             queued.append(model)
             runpod_manager.state.queued_models = queued
+        # QUEUE-STATE LOGGING (user mandate 2026-08-31): every queue mutation
+        # must be visible in dashboard.log with the full resulting queue, so a
+        # later "workflow references model(s) that are NOT queued" 409 is
+        # diagnosable from the log alone (previously the queue was silent).
+        logger.info(
+            "[AgentLoop] add_model: %s (%s) %s — queue now %d model(s): %s",
+            model["filename"] or url.rsplit("/", 1)[-1], model["type"],
+            "(duplicate, skipped)" if dupe else "(queued)",
+            len(runpod_manager.state.queued_models or []),
+            ", ".join(str(m.get("filename") or m.get("url", "").rsplit("/", 1)[-1]) for m in (runpod_manager.state.queued_models or [])),
+        )
         # Let the Pod Control panel mirror the agent's server-side queue (the
         # two lists are otherwise separate — the panel never saw agent-queued
         # models, seen live 2026-08-29).
@@ -610,6 +621,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
 
     if action_type == "clear_models":
         runpod_manager.state.queued_models = []
+        logger.info("[AgentLoop] clear_models: queue emptied (0 model(s) remain).")
         await _broadcast_model_queue()
         return "Model queue cleared."
 
@@ -673,6 +685,13 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             added += 1
         runpod_manager.state.queued_models = queued
         _server_selected_recipe = recipe_id
+        # QUEUE-STATE LOGGING (user mandate 2026-08-31): log the recipe's
+        # resulting queue so a later mismatch 409 is diagnosable from the log.
+        logger.info(
+            "[AgentLoop] use_recipe %s '%s': queued %d graph-referenced model(s) — queue now %d model(s): %s",
+            recipe_id, recipe.get("name") or recipe_id, added, len(queued),
+            ", ".join(str(m.get("filename") or m.get("url", "").rsplit("/", 1)[-1]) for m in queued),
+        )
         # Mirror the recipe's models into the Pod Control panel too.
         await _broadcast_model_queue()
         return f"Recipe '{recipe.get('name') or recipe_id}' selected — queued {added} graph-referenced model(s)."
@@ -930,6 +949,19 @@ async def _execute_generate(action: dict[str, Any]) -> str:
         "recipe_id": str(action.get("recipe_id") or _server_selected_recipe or ""),
         "params": dict(action.get("params") or {}),
     }
+    # WORKFLOW-SOURCE ATTRIBUTION (user mandate 2026-08-31): log exactly which
+    # workflow/recipe the agent is about to submit and WHY it was chosen, so a
+    # "wrong workflow was used" failure is diagnosable from the log alone.
+    # _server_workflow_id is the agent's own build_workflow/set_workflow result;
+    # action.get("workflow") is the plan step's (possibly stale) field.
+    logger.info(
+        "[AgentLoop] generate source: workflow=%s (server-side active=%s, plan-step field=%s, fallback=%s) recipe_id=%s",
+        payload["workflow"],
+        _server_workflow_id or "(none)",
+        str(action.get("workflow") or "(none)"),
+        _server_workflow_name(),
+        payload["recipe_id"] or "(none)",
+    )
     before_error = get_last_generation_error()
     req = GenerateRequest(**payload)
     try:
@@ -1059,6 +1091,12 @@ async def start_agent_run(
         "[AgentLoop] Run %s started (goal=%.80s, %d plan step(s), user GPU: %s).",
         run_id, session.goal, len(session.plan), _server_user_gpu_id or "(auto — app picks)",
     )
+    # FULL-PLAN LOGGING (user mandate 2026-08-31): the complete plan (every
+    # step's action type + compact payload) is written to dashboard.log at run
+    # start, so the intended execution order is readable from the log alone —
+    # previously only the truncated 80-char goal appeared here and the full
+    # plan lived only in the AI BEHAVIOR block.
+    logger.info("[AgentLoop] Run %s FULL PLAN (%d step(s)): %s", run_id, len(session.plan), _safe_json(session.plan)[:4000])
     return {"ok": True, "run_id": run_id}
 
 
@@ -1114,6 +1152,17 @@ async def _run_agent(session: AgentSession) -> None:
                 return
             step = session.plan[session.step_index]
             step_num = session.step_index + 1
+            # PER-STEP LOGGING (user mandate 2026-08-31): every plan step must
+            # be visible in dashboard.log with its action type + a compact
+            # payload, so a run's execution order is readable from the log
+            # alone (previously only websocket broadcasts existed — the log
+            # showed the plan once and then nothing until the run ended).
+            logger.info(
+                "[AgentLoop] Run %s STEP %d/%d: %s %s",
+                session.run_id, step_num, len(session.plan),
+                str((step.get("action") or {}).get("type") or "?"),
+                _safe_json(step.get("action") or {})[:400],
+            )
             await _broadcast({"type": "agent_step_start", "data": {
                 "run_id": session.run_id,
                 "step_index": session.step_index,
@@ -1124,6 +1173,7 @@ async def _run_agent(session: AgentSession) -> None:
                 result = await _execute_step(session, step)
                 session.results.append({"step_num": step_num, "action": step.get("action", {}), "result": result, "ok": True})
                 session.consecutive_failures = 0
+                logger.info("[AgentLoop] Run %s STEP %d/%d OK: %s", session.run_id, step_num, len(session.plan), result[:300])
                 await _broadcast({"type": "agent_step_done", "data": {"run_id": session.run_id, "step_index": session.step_index, "result": result}})
                 session.step_index += 1
             except Exception as exc:
@@ -1131,6 +1181,7 @@ async def _run_agent(session: AgentSession) -> None:
                 session.consecutive_failures += 1
                 session.last_error = err
                 session.results.append({"step_num": step_num, "action": step.get("action", {}), "result": err, "ok": False})
+                logger.warning("[AgentLoop] Run %s STEP %d/%d FAILED: %s", session.run_id, step_num, len(session.plan), err[:400])
                 await _broadcast({"type": "agent_step_failed", "data": {"run_id": session.run_id, "step_index": session.step_index, "error": err}})
 
                 if session.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
@@ -1218,7 +1269,18 @@ async def _run_agent(session: AgentSession) -> None:
     finally:
         session.done_event.set()
         await drop_session(run_id=session.run_id)
-        logger.info("[AgentLoop] Run %s finished with status '%s' (%d result(s)).", session.run_id, session.status, len(session.results))
+        # RUN-END SUMMARY (user mandate 2026-08-31): log the final status AND
+        # every step's outcome (step number, action type, ok/fail, result) so a
+        # finished run is fully readable from dashboard.log without the UI.
+        _summary = "; ".join(
+            f"#{r.get('step_num')} {str((r.get('action') or {}).get('type') or '?')}={'OK' if r.get('ok') else 'FAIL'} "
+            f"({str(r.get('result') or '')[:120]})"
+            for r in session.results
+        )
+        logger.info(
+            "[AgentLoop] Run %s finished with status '%s' (%d result(s)): %s",
+            session.run_id, session.status, len(session.results), _summary[:2000] or "(no results)",
+        )
 
 
 async def cancel_all_runs() -> None:

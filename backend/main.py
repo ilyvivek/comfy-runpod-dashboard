@@ -31,10 +31,16 @@ from backend.runpod_manager import PodSoldOutError, runpod_manager
 # /api/debug/state) covers the WHOLE session, not just from the first chat.
 import backend.assistant  # noqa: F401  (side-effect import, see comment)
 
+# TIMEZONE-EXPLICIT LOGGING (user mandate 2026-08-31): every log line states
+# its timezone (CST) so a pasted log is self-describing. desktop_app.py
+# applies the same formatter with force=True before importing this module; this
+# copy covers running the backend standalone (e.g. `uvicorn backend.main:app`).
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
 )
+from backend.logging_utils import apply_tz_formatter  # noqa: E402
+apply_tz_formatter()
 # Silence httpx/httpcore's raw "HTTP Request: POST https://rest.runpod.io/..."
 # lines (they mention "mozilla" and look like browser navigation — they are
 # not; they are machine-to-machine API calls). Our own code logs every RunPod
@@ -599,6 +605,17 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     """Submit a workflow to the pod's ComfyUI and stream progress over /api/ws/progress."""
     global _active_client, _generation_task
 
+    # REQUEST ATTRIBUTION (user mandate 2026-08-31): log WHO is generating and
+    # with WHICH workflow/recipe at the very start, so a "wrong workflow was
+    # used" failure is diagnosable from the log alone. The agent loop calls this
+    # endpoint in-process (no access-log line), so without this line a
+    # frontend-vs-agent generate was indistinguishable.
+    logger.info(
+        "[Server] Generate requested: workflow=%s recipe_id=%s params=%s",
+        req.workflow or "(none)", req.recipe_id or "(none)",
+        {k: (str(v)[:80] if k in ("prompt", "negative_prompt") else v) for k, v in (req.params or {}).items()},
+    )
+
     # READINESS GATE (fix 2026-08-31, seen live 2026-08-30 23:51:10): the AI
     # proposed launch_pod + generate as separate action cards and the frontend
     # fired generate ~3 s after pod creation while ComfyUI was still booting.
@@ -659,10 +676,20 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # which model to add (or to build a workflow from the queued models).
     model_set_problems = _validate_workflow_model_set(workflow, runpod_manager.state.queued_models or [])
     if model_set_problems:
+        # QUEUE-STATE AT GENERATE TIME (user mandate 2026-08-31): log the FULL
+        # queued model list alongside the mismatch so a 409 is diagnosable from
+        # the log alone — previously the log named the missing files but never
+        # showed what WAS queued, forcing a guess about the queue state.
         logger.error(
             "[Server] Workflow↔model mismatch: the %s references %d model file(s) that are NOT queued: %s. "
-            "Generation would be rejected by ComfyUI (value_not_in_list).",
+            "Generation would be rejected by ComfyUI (value_not_in_list). "
+            "Queued at this moment (%d model(s)): %s",
             "recipe" if is_recipe else "workflow", len(model_set_problems), model_set_problems,
+            len(runpod_manager.state.queued_models or []),
+            ", ".join(
+                f"{m.get('filename') or m.get('url', '').rsplit('/', 1)[-1]} ({m.get('type') or '?'})"
+                for m in (runpod_manager.state.queued_models or [])
+            ) or "(empty queue)",
         )
         raise HTTPException(
             status_code=409,
@@ -1133,6 +1160,33 @@ async def listeners_toggle(listener_id: str, req: dict[str, Any]) -> dict[str, A
     if not result.get("ok"):
         raise HTTPException(status_code=404, detail=result.get("error") or "Listener not found.")
     return result
+
+
+class FrontendLogRequest(BaseModel):
+    message: str = ""
+    level: str = "info"
+
+
+@app.post("/api/log/frontend")
+async def frontend_log(req: FrontendLogRequest) -> dict[str, Any]:
+    """FRONTEND→BACKEND LOG BRIDGE (user mandate 2026-08-31): the in-app log
+    box and dashboard.log were two separate worlds — a user's button clicks
+    (Start/Terminate/Generate) and frontend errors only appeared in the in-app
+    box, never in dashboard.log, so a pasted dashboard.log could not tell WHO
+    triggered an action. The frontend now POSTs every log() line here (fire and
+    forget) so user interactions and frontend errors land in the SAME unified
+    log file as everything else, tagged [Frontend]."""
+    msg = str(req.message or "")[:2000]
+    lvl = str(req.level or "info").lower()
+    if not msg:
+        return {"ok": True}
+    if lvl == "error":
+        logger.error("[Frontend] %s", msg)
+    elif lvl == "warn":
+        logger.warning("[Frontend] %s", msg)
+    else:
+        logger.info("[Frontend] %s", msg)
+    return {"ok": True}
 
 
 class ModelsDownloadRequest(BaseModel):

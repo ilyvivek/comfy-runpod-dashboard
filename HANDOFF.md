@@ -1,9 +1,46 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-31 (forty-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-31 (fiftieth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-31, session 49 — GENERATE NameError FIX + AI GPU CONTROL REMOVED,
+**NEW (2026-08-31, session 50 — LOGGING OVERHAUL for fast diagnosis, exe REBUILT,
+pending user verification):** the user asked WHY the 8:53 run was so hard to
+diagnose and directed the session to fix the LOGS (not the core issue). Root
+cause of the slow diagnosis: the log had no per-step agent execution lines, no
+request attribution (frontend vs agent generate), no queue-state logging, no
+full-plan logging, no user-interaction logging, and no timezone on timestamps.
+FIXED (all in this session, exe REBUILT):
+- **Timezone-explicit logging (user mandate):** every `dashboard.log` line now
+  carries a fixed `CST` label (never CDT, even in DST months) via the new
+  shared [`backend/logging_utils.py`](backend/logging_utils.py) (`TzFormatter` +
+  `apply_tz_formatter`), applied in `desktop_app.py`, `backend/main.py`, and
+  `backend/assistant.py`'s `_log_capture`. The frontend in-app log box uses the
+  same `CST` label.
+- **Per-step agent logging** (`backend/agent_loop.py`): `_run_agent` now logs
+  every plan step (`[AgentLoop] Run <id> STEP n/N: <type> <payload>`), the OK
+  result, and the FAILED error; the run-start log now includes the FULL plan
+  (`[AgentLoop] Run <id> FULL PLAN (N step(s)): ...`); the run-end summary now
+  lists every step's outcome (`#n type=OK/FAIL (result)`).
+- **Queue-state logging** (`backend/agent_loop.py`): `add_model` logs the
+  resulting queue, `clear_models` logs the empty, `use_recipe` logs the queued
+  count + resulting queue.
+- **Generate-source attribution** (`backend/agent_loop.py` + `backend/main.py`):
+  `_execute_generate` logs `[AgentLoop] generate source: workflow=... server-side
+  active=... plan-step field=...`; the `generate` endpoint logs
+  `[Server] Generate requested: workflow=... recipe_id=...` at entry; the
+  workflow↔model mismatch 409 now includes the FULL queued model list.
+- **Frontend→backend log bridge** (`backend/main.py` `POST /api/log/frontend` +
+  `frontend/app.js` `log()`): every in-app log line (button clicks, errors) is
+  POSTed to the backend and lands in dashboard.log tagged `[Frontend]`.
+- Verified: `py_compile` + `node --check` pass, smoke test confirms the CST
+  label + agent_loop import + log-bridge endpoint, `verify_frontend_ids.js`
+  passes, exe REBUILT (`dist\ComfyRunPodDashboard.exe`).
+- **The 8:53 core issue is NOT fixed** (deferred per user direction): the run
+  generated with the pre-existing `wf_6c64e1a75ae6be49 'drowned_opera'` instead
+  of the AI-built `wf_e240dc686e84f818 'drowned_nymph_explicit'`, and the
+  self-correct add_model of 2 LoRAs never made it into the queue the generate
+  validated against. The new logs will make the next diagnosis of this fast.
+**EARLIER (2026-08-31, session 49 — GENERATE NameError FIX + AI GPU CONTROL REMOVED,
 exe REBUILD PENDING, pending user verification):** the user's 08:00 AI-agent run
 booted a pod successfully (RTX A6000, ComfyUI ready in 141 s) but EVERY generate
 crashed with `NameError: name 'queued_by_type' is not defined` at
@@ -1931,18 +1968,23 @@ app (rule 8a — the AI does NOT run tests):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/AGENTS.md`) in the project root,
 then continue with the pending work in HANDOFF.md section 3. The user is
-CONTINUING TO TEST THE AI AGENT. **START with section 3G — VERIFY THE GENERATE
-NameError FIX + AI GPU-CONTROL REMOVAL (2026-08-31, exe REBUILD PENDING):** the
-08:00 run booted a pod fine but EVERY generate crashed with `NameError: name
-'queued_by_type' is not defined` (fixed in `backend/main.py`), and per user
-mandate the AI now has NO GPU control (set_gpu removed; launch_pod uses the
-user's dropdown GPU or the app's VRAM-aware auto-pick). The user verifies in
-the app: (1) generate no longer 500s with the NameError — it produces a saved
-image; (2) selecting a GPU in the dropdown makes the agent launch on THAT GPU
-(log "Launching on the USER-SELECTED GPU"); (3) leaving it on auto makes the
-app auto-pick a VRAM-adequate GPU; (4) a set_gpu action is rejected as
-FORBIDDEN. After that, continue with the remaining app-verification items in
-sections 3D-3F (server-side agent loop, workflow↔model-match fixes) as needed.
+CONTINUING TO TEST THE AI AGENT. **START with session 50 — the LOGGING OVERHAUL
+(2026-08-31, exe REBUILT):** the user asked why the 8:53 run was so hard to
+diagnose and directed the session to fix the LOGS. Every `dashboard.log` line
+now carries a fixed `CST` label; the agent loop logs every plan step + the full
+plan + queue mutations + the generate source; the `generate` endpoint logs the
+requested workflow/recipe at entry and the mismatch 409 includes the full
+queued list; the frontend bridges every in-app log line to dashboard.log
+(`[Frontend]`). The user should run the app once and confirm the new log lines
+appear (e.g. `[AgentLoop] Run ... STEP 1/N: ...`, `[Frontend] ...`, `CST` on
+every timestamp). **The 8:53 core issue is NOT fixed** (deferred per user
+direction): the run generated with the pre-existing `wf_6c64e1a75ae6be49
+'drowned_opera'` instead of the AI-built `wf_e240dc686e84f818
+'drowned_nymph_explicit'`, and the self-correct add_model of 2 LoRAs never made
+it into the queue the generate validated against. After the logging is
+verified, continue with the remaining app-verification items in sections 3D-3G
+(server-side agent loop, workflow↔model-match fixes, generate NameError fix +
+AI GPU-control removal) as needed.
 **NEW (2026-08-31, session 46):** the import-functionality refinements are
 implemented and the exe is REBUILT — the user must verify them per Section 3E
 (recipe card thumbnails, browser-draft cards clearing after Import, Edit showing

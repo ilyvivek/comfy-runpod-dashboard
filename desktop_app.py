@@ -28,12 +28,20 @@ if getattr(sys, "frozen", False):
 else:
     LOG_PATH = Path(__file__).resolve().parent / "dashboard.log"
 
+# TIMEZONE-EXPLICIT LOGGING (user mandate 2026-08-31): every log line must
+# state its timezone so a pasted log is self-describing. The app runs in the
+# user's local time (America/Chicago = CST/CDT); the formatter appends the
+# zone abbreviation (e.g. "CST" or "CDT") to every timestamp. This makes it
+# unambiguous which wall-clock the 08:53 run refers to.
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
     handlers=[logging.FileHandler(LOG_PATH, encoding="utf-8"), logging.StreamHandler()],
     force=True,  # override any handlers configured by imported modules
 )
+# Re-apply the timezone formatter to the root handler(s) basicConfig created.
+from backend.logging_utils import apply_tz_formatter  # noqa: E402
+apply_tz_formatter()
 # The httpx/httpcore libraries print their own raw lines like
 # "HTTP Request: POST https://rest.runpod.io/v1/templates" with a "mozilla"
 # User-Agent mention. Those are NOT web pages opening in a browser — they are

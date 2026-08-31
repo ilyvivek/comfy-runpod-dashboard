@@ -30,6 +30,19 @@ desktop_app.py (pywebview window)
   server. On window close it fires `POST /api/pod/terminate` as a failsafe.
 - FastAPI shutdown also terminates any live pod (second failsafe).
 - All activity is logged to `dashboard.log` next to the exe.
+- **Logging format (2026-08-31, user mandate):** every `dashboard.log` line
+  carries a fixed `CST` timezone label (e.g. `2026-08-31 08:53:25,741 CST
+  [Server] INFO: ...`) — never CDT, even during daylight-saving months. The
+  frontend's in-app log box uses the same `CST` label. The agent loop now logs
+  every plan step (`[AgentLoop] Run <id> STEP n/N: <type> <payload>`), the full
+  plan at run start, queue mutations (`add_model`/`use_recipe`/`clear_models`
+  log the resulting queue), the generate source (`[AgentLoop] generate source:
+  workflow=... server-side active=... plan-step field=...`), and a run-end
+  summary. The frontend POSTs every in-app `log()` line to
+  `POST /api/log/frontend` (tagged `[Frontend]`) so user button clicks and
+  frontend errors land in the SAME dashboard.log. The `generate` endpoint logs
+  `[Server] Generate requested: workflow=... recipe_id=...` at entry, and a
+  workflow↔model mismatch 409 now includes the FULL queued model list.
 
 ## 3. Pod lifecycle (backend/runpod_manager.py)
 
