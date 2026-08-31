@@ -1467,6 +1467,36 @@ async function refreshRecipes() {
 // (fix 2026-08-29, seen live: an unused 8 GB checkpoint was queued and
 // downloaded on every boot because the recipe's WHOLE model list was queued).
 // Falls back to the full list when the backend didn't send
+// SYNC THE SERVER-SIDE MODEL QUEUE (fix 2026-08-31, seen live 13:06 run):
+// the frontend's "Use" recipe button and add_model only touch the DOM model
+// rows — they never updated runpod_manager.state.queued_models. So after the
+// user clicked "Use" on a recipe while a pod was running, the server's queue
+// still held the PREVIOUS recipe's models and the next generate was rejected
+// with "recipe references model file(s) that are not queued". This POSTs the
+// full current model-row list to /api/pod/models, which REPLACES the server
+// queue with it. Called after every queue mutation (Use / add_model /
+// clear_models). Fire-and-forget — a failed sync must never break the UI.
+function syncServerQueue() {
+    const rows = [...$("model-rows").children].map((r) => ({
+        type: r.children[0]?.value || "checkpoints",
+        url: r.children[1]?.value || "",
+        filename: r.dataset.filename || "",
+        size_mb: parseFloat(r.dataset.sizeMb) || 0,
+    })).filter((m) => m.url);
+    api("/api/pod/models", {
+        method: "POST",
+        body: JSON.stringify({ models: rows }),
+    }).then((res) => {
+        if (res && res.ok) {
+            log(`Server model queue synced: ${res.count} model(s).`, "ok");
+        } else {
+            log(`Server queue sync failed: ${res?.error || "unknown"}`, "err");
+        }
+    }).catch((err) => {
+        log(`Server queue sync request error: ${err?.message || err}`, "err");
+    });
+}
+
 // graph_model_filenames (older exe / version skew).
 function queueGraphModels(recipe) {
     // ACCUMULATION BY DESIGN (user mandate 2026-08-29): rows remain from
@@ -1491,6 +1521,10 @@ function queueGraphModels(recipe) {
     if (skipped > 0) {
         log(`Recipe "${recipe.name}": queued ${wanted.length} graph-referenced model(s), skipped ${skipped} the graph never loads (faster + cheaper boots).`);
     }
+    // SERVER QUEUE SYNC (fix 2026-08-31): the server's queued_models must
+    // mirror the DOM rows or a generate right after "Use" validates against a
+    // stale queue (seen live 13:06 run).
+    syncServerQueue();
 }
 
 function openRecipeModal() {
@@ -3059,6 +3093,10 @@ async function init() {
                     throw new Error(`"${url.slice(0, 60) || "(empty)"}" is not a real download link. Pick a model from the browse result cards first — never approve a placeholder.`);
                 }
                 addModelRow(action.model_type || "checkpoints", url, action.filename || "");
+                // SERVER QUEUE SYNC (fix 2026-08-31): the server's queued_models
+                // must mirror the DOM rows or a generate right after add_model
+                // validates against a stale queue.
+                syncServerQueue();
                 return "Model row added." + (triggerLiveDownload(action) ? "" : "");
             }
             case "search_civitai": {
@@ -3125,7 +3163,11 @@ async function init() {
                 log(`[Dashboard] Assistant added custom node pack: ${pack} -> ${url}`, "ok");
                 return `Custom node pack "${pack}" added to the registry and the Custom Nodes box.`;
             }
-            case "clear_models": $("model-rows").replaceChildren(); return "Model list cleared.";
+            case "clear_models":
+                $("model-rows").replaceChildren();
+                // SERVER QUEUE SYNC (fix 2026-08-31): empty the server queue too.
+                syncServerQueue();
+                return "Model list cleared.";
             case "browse_models": {
                 const res = await api("/api/models/browse", {
                     method: "POST",

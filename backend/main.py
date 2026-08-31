@@ -1284,6 +1284,47 @@ async def models_download(req: ModelsDownloadRequest) -> dict[str, Any]:
     return result
 
 
+class PodModelsRequest(BaseModel):
+    models: list[dict[str, Any]]
+
+
+@app.post("/api/pod/models")
+async def pod_models_sync(req: PodModelsRequest) -> dict[str, Any]:
+    """SYNC the server-side model queue to match the frontend's DOM rows.
+
+    QUEUE-SYNC FIX (2026-08-31, seen live 13:06 run): the frontend's "Use"
+    recipe button and add_model only touch the DOM model rows — they never
+    updated runpod_manager.state.queued_models. So after the user clicked
+    "Use" on a recipe while a pod was running, the server's queue still held
+    the PREVIOUS recipe's models and the next generate was rejected with
+    "recipe references model file(s) that are not queued". The frontend now
+    POSTs its full current model-row list here after every queue mutation
+    (Use / add_model / clear_models), and this endpoint REPLACES the server
+    queue with it. The generate-time workflow↔model validation then sees the
+    real queue.
+    """
+    models = []
+    for m in (req.models or []):
+        if not isinstance(m, dict):
+            continue
+        url = str(m.get("url") or "").strip()
+        if not url:
+            continue
+        models.append({
+            "type": str(m.get("type") or m.get("model_type") or "checkpoints"),
+            "url": url,
+            "filename": str(m.get("filename") or "").strip(),
+            "size_mb": float(m.get("size_mb") or 0),
+        })
+    runpod_manager.state.queued_models = models
+    logger.info(
+        "[Server] Server model queue SYNCED from the frontend — queue now %d model(s): %s",
+        len(models),
+        ", ".join(str(m.get("filename") or m.get("url", "").rsplit("/", 1)[-1]) for m in models) or "(empty)",
+    )
+    return {"ok": True, "count": len(models)}
+
+
 class ModelVerifyRequest(BaseModel):
     url: str
 

@@ -1,9 +1,38 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-31 (fifty-third handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-31 (fifty-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-31, session 53 — ALWAYS-BUILD-FRESH WORKFLOW POLICY + 12:00 RUN FIXES,
+**NEW (2026-08-31, session 54 — "USE" RECIPE QUEUE-SYNC FIX + PLAN-THROUGH + NO LORA
+LIMIT, exe REBUILT, pending user verification):** the user's 13:06 run failed when
+clicking "Use" on recipe `tmp471k_f21` after a pod was already running — the recipe
+referenced 2 models that were "not queued" even though they appeared in the UI.
+ROOT CAUSE (from the log): the frontend's "Use" button (`queueGraphModels`) only
+adds DOM model rows — it never updates `runpod_manager.state.queued_models`. So the
+server's queue still held the PREVIOUS recipe's 7 models and the generate-time
+workflow↔model validation rejected the recipe's 2 new models. This is the SAME
+queue-sync bug fixed for add_model in session 53, but the "Use" button had it too.
+Also diagnosed: the baked-image-ON test (13:01 run) booted in 174 s — NOT faster
+than the 69-85s runs — because the bottleneck is RunPod node cold-start (image
+pull + container start), not model downloads (which ran at 77-84 MB/s). Implemented:
+- **`POST /api/pod/models` endpoint** (`backend/main.py`): REPLACES the server's
+  `runpod_manager.state.queued_models` with the frontend's full model-row list.
+- **`syncServerQueue()`** (`frontend/app.js`): POSTs the current DOM model rows to
+  the new endpoint; called after `queueGraphModels` (the "Use" button), `add_model`,
+  and `clear_models`. The generate-time validation now sees the real queue.
+- **Plan-through MANDATORY** (`backend/assistant.py` + `backend/assistant_knowledge.md`):
+  the FULL PLAN section now requires the shape
+  set_prompt → set_negative_prompt → add_model → build_workflow → launch_pod →
+  generate, and explicitly forbids stopping at the model/settings cards (seen live
+  12:48 run: the plan stopped at add_model + settings and never reached generation).
+- **NO LoRA/resource limit** (`backend/assistant_knowledge.md`): removed the "stack
+  1-2 LoRAs" guidance — the user wants no limit on models/LoRAs/resources (user
+  mandate 2026-08-31).
+- Verified: backend imports clean, `node --check` passes, exe REBUILT. The user
+  must verify: (1) clicking "Use" on a recipe while a pod is running now generates
+  without a "not queued" rejection; (2) the AI's plan includes build_workflow +
+  launch_pod + generate; (3) the AI may queue any number of LoRAs.
+**EARLIER (2026-08-31, session 53 — ALWAYS-BUILD-FRESH WORKFLOW POLICY + 12:00 RUN FIXES,
 exe REBUILT, pending user verification):** the user's 12:00 AI-agent run failed
 repeatedly with "workflow references model file(s) that are not queued" because
 (1) the AI kept a workflow that carried over from a previous session

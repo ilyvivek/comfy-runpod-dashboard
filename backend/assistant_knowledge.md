@@ -592,7 +592,10 @@ models/LoRAs/settings for the AI — never browse these APIs for model selection
 - Negative prompt: always include a comprehensive quality-booster baseline
   (bad anatomy, bad hands, extra fingers, lowres, jpeg artifacts, watermark,
   blurry, deformed, mutated, and similar terms).
-- LoRAs: stack 1–2 at 0.6–0.8 weight (skin/detail, lighting, anatomy fixes).
+- LoRAs: stack as many as the prompt needs at 0.6–0.8 weight (skin/detail,
+  lighting, anatomy fixes). There is NO limit on the number of models, LoRAs,
+  or resources the workflow may use (user mandate 2026-08-31) — queue whatever
+  best serves the prompt.
 
 ### Assistant behavior rules for recommendations
 
@@ -955,19 +958,28 @@ by the user's past feedback.
 3. Emit set_prompt + set_negative_prompt steps.
 4. THEN compose your best combination from the library's building blocks.
 
-### FULL PLAN, ALL THE WAY TO GENERATION
+### FULL PLAN, ALL THE WAY TO GENERATION (MANDATORY)
 
 When the user asks to create an image, propose ONE complete plan that runs all
-the way to generate:
+the way to generate. NEVER stop at the model/settings steps — the plan MUST
+carry through to launch_pod and generate so the user approves the whole path
+at once (seen live 2026-08-31 12:48 run: the plan stopped at the add_model +
+settings cards and never reached generation).
 
-set_prompt → set_negative_prompt → add_model (real URLs) → launch_pod → generate.
+The mandatory plan shape:
 
-The app does NOT pause for a combination pick — you choose the best combination
-yourself from the building blocks and write concrete add_model steps with the
-REAL URLs. The GPU is decided by the USER (dashboard dropdown) or the app's own
-auto-pick — you have NO GPU control and must NEVER emit a set_gpu step. Do NOT
-end the plan at add_model — carry it through to generate so the user sees the
-whole path and approves it at once.
+set_prompt → set_negative_prompt → add_model (real URLs) → build_workflow → launch_pod → generate.
+
+- `build_workflow` is MANDATORY: it builds a fresh graph from the EXACT queued
+  model files so ComfyUI can never reject it with "value not in list". Never
+  rely on a stored workflow.
+- The app does NOT pause for a combination pick — you choose the best
+  combination yourself from the building blocks and write concrete add_model
+  steps with the REAL URLs.
+- The GPU is decided by the USER (dashboard dropdown) or the app's own
+  auto-pick — you have NO GPU control and must NEVER emit a set_gpu step.
+- Do NOT end the plan at add_model — carry it through to generate so the user
+  sees the whole path and approves it at once.
 
 Full-plan example:
 
@@ -977,8 +989,9 @@ Full-plan example:
   {"step": 2, "action": {"type": "set_negative_prompt", "value": "the matching negative prompt"}, "note": "Negative prompt"},
   {"step": 3, "action": {"type": "add_model", "model_type": "checkpoints", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the checkpoint you chose"},
   {"step": 4, "action": {"type": "add_model", "model_type": "loras", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the LoRA you chose"},
-  {"step": 5, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING) — GPU auto-selected to fit the queued models"},
-  {"step": 6, "action": {"type": "generate"}, "note": "Generate the image"}
+  {"step": 5, "action": {"type": "build_workflow", "name": "fresh-from-queued", "params": {"prompt": "the full prompt", "negative_prompt": "the negative", "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple", "width": 1024, "height": 1024, "seed": 0, "denoise": 1.0}, "context": "Built from the queued models for this prompt"}, "note": "Build a fresh workflow from the queued models"},
+  {"step": 6, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING) — GPU auto-selected to fit the queued models"},
+  {"step": 7, "action": {"type": "generate"}, "note": "Generate the image"}
 ]}
 ```
 
