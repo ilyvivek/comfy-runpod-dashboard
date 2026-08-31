@@ -3650,7 +3650,7 @@ async function init() {
                     const action = step.action || {};
                     log(`[Dashboard] Executing plan step: ${action.type} — ${step.note || ""}`, "ok");
                     if (action.type === "generate" && collectModels().length === 0) {
-                        throw new Error("No model is queued. Add a model (browse_models → add_model) before generating — a pod with no checkpoint rejects every image.");
+                        throw new Error("No model is queued. Add a model (add_model / use_recipe) before generating — a pod with no checkpoint rejects every image.");
                     }
                     if (action.type === "generate") {
                         const st = await api("/api/pod/status");

@@ -5,6 +5,9 @@ conversation so the assistant can answer "how does X work?" questions
 accurately. The assistant may propose edits to this file, but ONLY with
 explicit user approval shown as a line-by-line diff.
 
+This file describes CURRENT behavior only. It is not a changelog — if a
+section says something works a certain way, that is how it works right now.
+
 ## 1. What the app is
 
 A native Windows desktop application (pywebview window) that rents **ephemeral
@@ -23,6 +26,7 @@ desktop_app.py (pywebview window)
              │                               + GraphQL (GPU catalog, account check)
              ├─ backend/comfy_client.py    → ComfyUI HTTP + WebSocket on the pod
              ├─ backend/assistant.py       → OpenRouter chat API
+             ├─ backend/agent_loop.py      → server-side plan executor (the AgentLoop)
              └─ serves frontend/ (HTML/JS/CSS) and outputs/ gallery
 ```
 
@@ -30,13 +34,13 @@ desktop_app.py (pywebview window)
   server. On window close it fires `POST /api/pod/terminate` as a failsafe.
 - FastAPI shutdown also terminates any live pod (second failsafe).
 - All activity is logged to `dashboard.log` next to the exe.
-- **Logging format (2026-08-31, user mandate):** every `dashboard.log` line
-  carries a fixed `CST` timezone label (e.g. `2026-08-31 08:53:25,741 CST
-  [Server] INFO: ...`) — never CDT, even during daylight-saving months. The
-  frontend's in-app log box uses the same `CST` label. The agent loop now logs
-  every plan step (`[AgentLoop] Run <id> STEP n/N: <type> <payload>`), the full
-  plan at run start, queue mutations (`add_model`/`use_recipe`/`clear_models`
-  log the resulting queue), the generate source (`[AgentLoop] generate source:
+- **Logging format:** every `dashboard.log` line carries a fixed `CST`
+  timezone label (e.g. `2026-08-31 08:53:25,741 CST [Server] INFO: ...`) —
+  never CDT, even during daylight-saving months. The frontend's in-app log box
+  uses the same `CST` label. The agent loop logs every plan step
+  (`[AgentLoop] Run <id> STEP n/N: <type> <payload>`), the full plan at run
+  start, queue mutations (`add_model`/`use_recipe`/`clear_models` log the
+  resulting queue), the generate source (`[AgentLoop] generate source:
   workflow=... server-side active=... plan-step field=...`), and a run-end
   summary. The frontend POSTs every in-app `log()` line to
   `POST /api/log/frontend` (tagged `[Frontend]`) so user button clicks and
@@ -71,43 +75,123 @@ desktop_app.py (pywebview window)
    subfolder (HuggingFace links get the HF token header; Civitai links get
    the Civitai token header), clones custom nodes, installs their pip
    requirements, then launches ComfyUI on `0.0.0.0:8188`.
-   - **GHCR BOOT ACCELERATION — COMFYUI-ONLY BASE IMAGE (2026-08-27, user decision):** the app pre-bakes ONLY ComfyUI + the custom-node packs into a PUBLIC GitHub Container Registry image, so a pod skips the ~1.5-3 min ComfyUI clone + pip + custom-node install floor. **NO models are baked** — the user wants every model downloaded at pod start.
-     - **ComfyUI-only BASE image:** a lean image `ghcr.io/<user>/<prefix>-base:<tag>` carries ComfyUI + its pip deps + the 11 baked custom-node packs + pod_status_helper, but NO models. When it exists, EVERY pod launches from it, so the network-bound ComfyUI clone + pip install floor is skipped on EVERY boot — the main source of node-variance in boot time. All models download at boot (exactly as before the image existed). Built once via `build_base_image()`; recorded in the manifest under the "base" key.
-     - **No family/model images are built** (2026-08-27, user decision): `build_image_cli.py` and the app's rebuild path build ONLY the base image. The per-family tier-2 baking is NOT used.
-     - **GHCR is currently 100% free** for public images (verified 2026-08-27). Hard limits: 10 GB per layer; 10-minute push timeout; public cannot revert to private. NEVER bake secrets — tokens are pod ENV VARS at runtime, and a pre-push secret scan aborts the build if it finds any.
-     - **THE IMAGE MUST BE PUBLIC (verified live 2026-08-28):** RunPod has NO GitHub credentials, so it can ONLY pull PUBLIC images. If the GHCR package is private, pod creation fails with `IMAGE_AUTH_ERROR: unauthorized to use image ghcr.io/<user>/comfy-base:latest`. After pushing, ALWAYS verify the package is public — anonymous pull must return HTTP 200: `httpx.get("https://ghcr.io/token?scope=repository:<user>/comfy-base:pull")`. Set it public at `https://github.com/settings/packages` (or `scripts/make_image_public.py`, which needs a token with `write:packages`). A fine-grained PAT may return 404 on the visibility PATCH even with read access — the manual GitHub Packages page is the reliable path.
-     - **Secret scan (2026-08-27 false-positive fix):** the scan flags only actual SECRET VALUES (`Bearer <16+ chars>`, and `hf_`/`rpa_`/`sk-or-`/`ghp_`/`gho_`/`github_pat_` prefixes), NOT the bare env-var NAMES (`$HF_TOKEN`, `$CIVITAI_API_KEY`, `Authorization:`) that `pod_status_helper.py` legitimately references at runtime.
-     - **$0-idle untouched:** pods stay 100% ephemeral (volume=0, terminate-on-end); the image lives on GHCR (free) and is pulled into the pod's ephemeral container disk (pro-rated pennies). No network volume.
-     - **Config:** `GHCR_ENABLED=1`, `GHCR_USER`, `GHCR_IMAGE_PREFIX`, `GHCR_TAG`, `GHCR_TOKEN` (a GH PAT with "packages: write", used only by the build script, never baked/logged). When disabled, pods use the default base image + full bootstrap (exactly as before).
-     - **Build:** `scripts/build_image.bat` (or the "Baked Image" card's Rebuild button, or the end-of-session auto-rebuild) builds the base image (if missing) via `backend/image_builder.py` + `backend/build_image_cli.py`. The Dockerfile has no model layers.
-     - **Boot-time verifier:** when a pod launches from the base image, the bootstrap skips the ComfyUI clone/pip + baked custom-node install, and downloads ALL models at boot. It logs "N models baked, M to download" on every launch.
-     - **Endpoints:** `GET /api/image/status`, `POST /api/image/rebuild`. The "Baked Image" card shows the base image's status (OK/STALE, baked count, last build time).
-     - **ENTRYPOINT [] FIX (2026-08-28, seen live):** the `runpod/pytorch` base image ships an NVIDIA ENTRYPOINT wrapper (`/opt/nvidia/nvidia_entrypoint.sh`). RunPod overrides CMD with our bootstrap (`dockerStartCmd`) but the ENTRYPOINT still runs FIRST and conflicts, so the container EXITS ~2s after create and the pod reports `desiredStatus=EXITED`. The generated Dockerfile now ends with `ENTRYPOINT []` so our bootstrap runs as the container's main process. **A stale image built BEFORE this fix still carries the NVIDIA entrypoint and will EXIT on every launch** — the image MUST be rebuilt after any Dockerfile change.
-     - **Dockerfile-fingerprint staleness guard (2026-08-28):** the manifest now records a `dockerfile_fp` (hash of the generated base Dockerfile). If the Dockerfile generation changes, `select_image_for_models` detects the mismatch and FALLS BACK to the default base image + full bootstrap (never launches a broken image), and `build_image_cli.py` auto-rebuilds. This prevents the exact failure where a broken image silently kept being used.
-     - **"Use pre-built ComfyUI image" toggle (2026-08-28, user request):** the GPU tier panel has a checkbox (default ON). When OFF, the pod uses the default base image and downloads EVERYTHING at boot (the classic flow before the image existed) — a safe bypass if the baked image is broken. Sent as `use_baked_image` in the pod-start request; honored in `create_pod`.
-     - **Pod-based build (2026-08-28, user's only option — their PC crashes on the ~20 GB local build):** `scripts/build_image_on_pod.py` builds + pushes images ON a RunPod pod (buildah + skopeo, no Docker daemon — dockerd cannot run in an unprivileged pod). The build pod is always terminated ($0 idle). This is the ONLY way to rebuild the base image now.
-       - **CPU-ONLY build pod (2026-08-28, user decision):** the build never touches the GPU (pure CPU/disk/network), so the build pod is CPU-ONLY (~$0.10-0.20/hr vs ~$0.50/hr for GPU) — RunPod creates a CPU-only pod when `gpuTypeIds` is omitted. Falls back to a cheap GPU if CPU-only is unavailable.
-       - **Pre-baked BUILDER image (2026-08-28):** the slow part was `apt-get install buildah skopeo` (hundreds of MB of deps, several minutes). A small builder image `ghcr.io/<user>/comfy-builder:latest` (ubuntu + python3 + buildah + skopeo, ~1-2 GB, NO models/ComfyUI) is built ONCE via `--builder`; every build pod pulls it and SKIPS the install. The bootstrap only installs buildah if it's missing.
-       - **Completion detection (2026-08-28):** the reporter on port 8189 is FLAKY on build pods (came LIVE once then 404/502 intermittently). The script now detects completion by polling GHCR for the pushed image (reliable) OR the reporter's DONE marker, and does NOT abort on 404s while the pod is RUNNING.
-       - **Modes:** `--builder` (build the small builder image once), `--test` (tiny busybox, proves the pipeline), `--base` (ComfyUI-only base image with the ENTRYPOINT [] fix), `--family <name>` (per-family image). The USER runs all of these (AGENTS.md 8a).
-   - **PER-NODE CUSTOM-NODE INSTALL (2026-08-27):** each custom node is cloned
-     and its `requirements.txt` installed SEPARATELY with a timeout and VISIBLE
+   - **GHCR BOOT ACCELERATION — COMFYUI-ONLY BASE IMAGE:** the app pre-bakes
+     ONLY ComfyUI + the custom-node packs into a PUBLIC GitHub Container
+     Registry image, so a pod skips the ~1.5-3 min ComfyUI clone + pip +
+     custom-node install floor. **NO models are baked** — every model is
+     downloaded at pod start.
+     - **ComfyUI-only BASE image:** a lean image
+       `ghcr.io/<user>/<prefix>-base:<tag>` carries ComfyUI + its pip deps +
+       the 11 baked custom-node packs + pod_status_helper, but NO models. When
+       it exists, EVERY pod launches from it, so the network-bound ComfyUI
+       clone + pip install floor is skipped on EVERY boot. All models download
+       at boot (exactly as before the image existed). Built once via
+       `build_base_image()`; recorded in the manifest under the "base" key.
+     - **No family/model images are built:** `build_image_cli.py` and the
+       app's rebuild path build ONLY the base image. The per-family tier-2
+       baking is NOT used.
+     - **GHCR is currently 100% free** for public images (verified). Hard
+       limits: 10 GB per layer; 10-minute push timeout; public cannot revert
+       to private. NEVER bake secrets — tokens are pod ENV VARS at runtime,
+       and a pre-push secret scan aborts the build if it finds any.
+     - **THE IMAGE MUST BE PUBLIC (verified live):** RunPod has NO GitHub
+       credentials, so it can ONLY pull PUBLIC images. If the GHCR package is
+       private, pod creation fails with `IMAGE_AUTH_ERROR: unauthorized to use
+       image ghcr.io/<user>/comfy-base:latest`. After pushing, ALWAYS verify
+       the package is public — anonymous pull must return HTTP 200:
+       `httpx.get("https://ghcr.io/token?scope=repository:<user>/comfy-base:pull")`.
+       Set it public at `https://github.com/settings/packages` (or
+       `scripts/make_image_public.py`, which needs a token with
+       `write:packages`). A fine-grained PAT may return 404 on the visibility
+       PATCH even with read access — the manual GitHub Packages page is the
+       reliable path.
+     - **Secret scan:** the scan flags only actual SECRET VALUES (`Bearer
+       <16+ chars>`, and `hf_`/`rpa_`/`sk-or-`/`ghp_`/`gho_`/`github_pat_`
+       prefixes), NOT the bare env-var NAMES (`$HF_TOKEN`, `$CIVITAI_API_KEY`,
+       `Authorization:`) that `pod_status_helper.py` legitimately references
+       at runtime.
+     - **$0-idle untouched:** pods stay 100% ephemeral (volume=0,
+       terminate-on-end); the image lives on GHCR (free) and is pulled into
+       the pod's ephemeral container disk (pro-rated pennies). No network
+       volume.
+     - **Config:** `GHCR_ENABLED=1`, `GHCR_USER`, `GHCR_IMAGE_PREFIX`,
+       `GHCR_TAG`, `GHCR_TOKEN` (a GH PAT with "packages: write", used only by
+       the build script, never baked/logged). When disabled, pods use the
+       default base image + full bootstrap (exactly as before).
+     - **Build:** `scripts/build_image.bat` (or the "Baked Image" card's
+       Rebuild button, or the end-of-session auto-rebuild) builds the base
+       image (if missing) via `backend/image_builder.py` +
+       `backend/build_image_cli.py`. The Dockerfile has no model layers.
+     - **Boot-time verifier:** when a pod launches from the base image, the
+       bootstrap skips the ComfyUI clone/pip + baked custom-node install, and
+       downloads ALL models at boot. It logs "N models baked, M to download"
+       on every launch.
+     - **Endpoints:** `GET /api/image/status`, `POST /api/image/rebuild`. The
+       "Baked Image" card shows the base image's status (OK/STALE, baked
+       count, last build time).
+     - **ENTRYPOINT [] FIX:** the `runpod/pytorch` base image ships an NVIDIA
+       ENTRYPOINT wrapper (`/opt/nvidia/nvidia_entrypoint.sh`). RunPod
+       overrides CMD with our bootstrap (`dockerStartCmd`) but the ENTRYPOINT
+       still runs FIRST and conflicts, so the container EXITS ~2s after create
+       and the pod reports `desiredStatus=EXITED`. The generated Dockerfile
+       now ends with `ENTRYPOINT []` so our bootstrap runs as the container's
+       main process. **A stale image built BEFORE this fix still carries the
+       NVIDIA entrypoint and will EXIT on every launch** — the image MUST be
+       rebuilt after any Dockerfile change.
+     - **Dockerfile-fingerprint staleness guard:** the manifest now records a
+       `dockerfile_fp` (hash of the generated base Dockerfile). If the
+       Dockerfile generation changes, `select_image_for_models` detects the
+       mismatch and FALLS BACK to the default base image + full bootstrap
+       (never launches a broken image), and `build_image_cli.py` auto-rebuilds.
+     - **"Use pre-built ComfyUI image" toggle:** the GPU tier panel has a
+       checkbox (default ON). When OFF, the pod uses the default base image
+       and downloads EVERYTHING at boot (the classic flow before the image
+       existed) — a safe bypass if the baked image is broken. Sent as
+       `use_baked_image` in the pod-start request; honored in `create_pod`.
+     - **Pod-based build (the user's only option — their PC crashes on the
+       ~20 GB local build):** `scripts/build_image_on_pod.py` builds + pushes
+       images ON a RunPod pod (buildah + skopeo, no Docker daemon — dockerd
+       cannot run in an unprivileged pod). The build pod is always terminated
+       ($0 idle). This is the ONLY way to rebuild the base image now.
+       - **CPU-ONLY build pod:** the build never touches the GPU (pure
+         CPU/disk/network), so the build pod is CPU-ONLY (~$0.10-0.20/hr vs
+         ~$0.50/hr for GPU) — RunPod creates a CPU-only pod when `gpuTypeIds`
+         is omitted. Falls back to a cheap GPU if CPU-only is unavailable.
+       - **Pre-baked BUILDER image:** the slow part was `apt-get install
+         buildah skopeo` (hundreds of MB of deps, several minutes). A small
+         builder image `ghcr.io/<user>/comfy-builder:latest` (ubuntu + python3
+         + buildah + skopeo, ~1-2 GB, NO models/ComfyUI) is built ONCE via
+         `--builder`; every build pod pulls it and SKIPS the install. The
+         bootstrap only installs buildah if it's missing.
+       - **Completion detection:** the reporter on port 8189 is FLAKY on build
+         pods (came LIVE once then 404/502 intermittently). The script now
+         detects completion by polling GHCR for the pushed image (reliable) OR
+         the reporter's DONE marker, and does NOT abort on 404s while the pod
+         is RUNNING.
+       - **Modes:** `--builder` (build the small builder image once), `--test`
+         (tiny busybox, proves the pipeline), `--base` (ComfyUI-only base
+         image with the ENTRYPOINT [] fix), `--family <name>` (per-family
+         image). The USER runs all of these.
+   - **PER-NODE CUSTOM-NODE INSTALL:** each custom node is cloned and its
+     `requirements.txt` installed SEPARATELY with a timeout and VISIBLE
      output. The old single `pip install -r */requirements.txt 2>/dev/null ||
      true` silently swallowed every error — when one pack's deps failed (e.g.
      the WAS node suite's heavy opencv/scipy), pip aborted the whole glob and
      NONE of the nodes loaded, so ComfyUI rejected the workflow with
      "Node 'X' not found" (seen live: 'Text Multiline', 'Patch Sage
-     Attention'). A failure in one pack can no longer block the others, and the
-     exact failing pack is diagnosable from the log.
-   - **ABORT ON FAILED DOWNLOAD (2026-08-25):** if a model's destination file
-     is missing or still has a `.aria2` control file after aria2c exits, the
-     bootstrap prints the last 20 log lines and `exit 1` — ComfyUI is NEVER
-     launched with a missing model. Before this, a silent download failure let
-     the pod reach "Launching ComfyUI" with 0 checkpoints and the health check
-     looped on 502 forever (seen live 2026-08-25).
+     Attention'). A failure in one pack can no longer block the others, and
+     the exact failing pack is diagnosable from the log.
+   - **ABORT ON FAILED DOWNLOAD:** if a model's destination file is missing or
+     still has a `.aria2` control file after aria2c exits, the bootstrap
+     prints the last 20 log lines and `exit 1` — ComfyUI is NEVER launched
+     with a missing model. Before this, a silent download failure let the pod
+     reach "Launching ComfyUI" with 0 checkpoints and the health check looped
+     on 502 forever.
    - **Single-flight guard:** `create_pod` sets `_creating = True` BEFORE any
      await, so two concurrent deploy calls can never both create a pod (the
-     first `await` used to allow a race that doubled the cost — seen live).
+     first `await` used to allow a race that doubled the cost). The flag is
+     reset on EVERY error path so a follow-up request is never refused as a
+     "concurrent create".
    - **Monotonic status stage:** the pod-side reporter (`pod_status_helper.py`)
      never REGRESSES its stage label once "Launching ComfyUI" is reached, so
      the dashboard cannot show a false "Downloading models → Launching
@@ -135,46 +219,37 @@ desktop_app.py (pywebview window)
    `positive`/`negative` links to find the right CLIPTextEncode nodes, then
    fills prompt, negative prompt, seed, steps, CFG, sampler, scheduler, and
    appends LoRA trigger words to the positive prompt.
-2. **Checkpoint resolution (fixed 2026-08-25):** before submitting, the app
-   picks the checkpoint name. If a checkpoint was queued at pod launch, the
-   bootstrap GUARANTEES it is on the pod (it aborts on any download failure),
-   so the app uses that queued filename IMMEDIATELY and skips ComfyUI's
-   `/object_info` scan. This fixed a real freeze: the model finished
-   downloading, ComfyUI came up, but the scan still reported 0 checkpoints and
-   the first generate attempt blocked for a full minute on "Submitting
-   workflow..." before the fallback kicked in. The scan is only used when NO
-   checkpoint was queued (pod launched with 0 models, or a model added
-   post-launch).
-   **TYPE-AWARE INJECTION (fixed 2026-08-29, seen live):** the queued checkpoint
-   is injected ONLY into `ckpt_name` inputs (CheckpointLoaderSimple), and the
-   queued `diffusion_models` filename is injected ONLY into `unet_name` inputs
+2. **Checkpoint resolution:** before submitting, the app picks the checkpoint
+   name. If a checkpoint was queued at pod launch, the bootstrap GUARANTEES it
+   is on the pod (it aborts on any download failure), so the app uses that
+   queued filename IMMEDIATELY and skips ComfyUI's `/object_info` scan. The
+   scan is only used when NO checkpoint was queued (pod launched with 0
+   models, or a model added post-launch).
+   **TYPE-AWARE INJECTION:** the queued checkpoint is injected ONLY into
+   `ckpt_name` inputs (CheckpointLoaderSimple), and the queued
+   `diffusion_models` filename is injected ONLY into `unet_name` inputs
    (UNETLoader). The old code wrote the checkpoint into BOTH, which made
    ComfyUI reject every Krea-2-style generation with
-   `unet_name: '<checkpoint>' not in ['<diffusion model>']` (seen live
-   2026-08-28 18:38 run, recipe tmpl9evj_kd). A UNETLoader reads
-   `models/diffusion_models/`, NOT `models/checkpoints/` — the two loader types
-   are never interchangeable.
-   **edit_workflow values (2026-08-29):** every model-name edit value
-   (ckpt_name/unet_name/clip_name/vae_name/lora_name) MUST be an EXACT filename
-   from the snapshot's queued-models list or building blocks — never a guessed
-   variant. Also: a recipe's generation graph IS its linked library workflow
-   (looked up by workflow_id), so editing that workflow DOES change what the
-   recipe runs.
-   **DEEP PATH NORMALIZATION (fixed 2026-08-29, seen live):** model names inside
-   NESTED widget objects are normalized too — e.g. the rgthree "Power Lora
-   Loader" stores each entry as {"on": ..., "lora": "Krea2\\<file>.safetensors",
-   "strength": ...}. The 2026-08-27 fix only handled top-level inputs, so ALL 7
-   LoRAs in recipe tmpl9evj_kd were silently skipped by rgthree (prefix did not
-   match the pod's root-of-type-folder layout) and the image generated from the
-   RAW base model with no LoRAs — destroying realism/nudity fidelity. Now every
-   model-file string at any nesting depth is stripped to its basename.
-   **GRAPH-DRIVEN MODEL QUEUE (2026-08-29):** "Use" on a recipe queues ONLY the
-   models the graph actually references (`graph_model_filenames` from
-   GET /api/recipes, collected at any nesting depth) — unused models (e.g. an
-   AI-resolved checkpoint the graph never loads) are no longer downloaded on
-   every boot. The baked-image toggle is remembered across sessions
-   (localStorage), and a stale pod-readiness waiter is cancelled on
-   terminate/restart (no more duplicate "COMFYUI FULLY BOOTED" lines).
+   `unet_name: '<checkpoint>' not in ['<diffusion model>']`. A UNETLoader
+   reads `models/diffusion_models/`, NOT `models/checkpoints/` — the two
+   loader types are never interchangeable.
+   **edit_workflow values:** every model-name edit value
+   (ckpt_name/unet_name/clip_name/vae_name/lora_name) MUST be an EXACT
+   filename from the snapshot's queued-models list or building blocks — never
+   a guessed variant. Also: a recipe's generation graph IS its linked library
+   workflow (looked up by workflow_id), so editing that workflow DOES change
+   what the recipe runs.
+   **DEEP PATH NORMALIZATION:** model names inside NESTED widget objects are
+   normalized too — e.g. the rgthree "Power Lora Loader" stores each entry as
+   {"on": ..., "lora": "Krea2\\<file>.safetensors", "strength": ...}. Every
+   model-file string at any nesting depth is stripped to its basename, so a
+   subfolder-prefixed name matches the pod's root-of-type-folder layout.
+   **GRAPH-DRIVEN MODEL QUEUE:** "Use" on a recipe queues ONLY the models the
+   graph actually references (`graph_model_filenames` from GET /api/recipes,
+   collected at any nesting depth) — unused models (e.g. an AI-resolved
+   checkpoint the graph never loads) are no longer downloaded on every boot.
+   The baked-image toggle is remembered across sessions (localStorage), and a
+   stale pod-readiness waiter is cancelled on terminate/restart.
 3. `POST /prompt` with a random `client_id`; ComfyUI returns a `prompt_id`.
 3. A WebSocket to `/ws?clientId=...` streams `progress`, `executing` (node),
    `execution_error`, and `execution_success` events. IMPORTANT (verified from
@@ -186,12 +261,12 @@ desktop_app.py (pywebview window)
    `HHMMSS_<original>.png` — the prefix is the generation time, so filenames
    sort chronologically and same-day sessions can never collide (bare names
    collided because every fresh pod restarts ComfyUI's counter at _00001_,
-   which silently overwrote older images — fixed 2026-08-25).
-   **NO SUBFOLDER, EVER (2026-08-27):** a recipe's `SaveImage` node can set a
+   which silently overwrote older images).
+   **NO SUBFOLDER, EVER:** a recipe's `SaveImage` node can set a
    `filename_prefix` like `Krea2/...`, so ComfyUI's history `filename` field
-   itself carries a subfolder path (e.g. `Krea2\26-08-10_...png`). Joining that
-   raw value to the date folder created a `Krea2` subfolder that didn't exist →
-   the local save crashed with `[Errno 2] No such file or directory`.
+   itself carries a subfolder path (e.g. `Krea2\26-08-10_...png`). Joining
+   that raw value to the date folder created a `Krea2` subfolder that didn't
+   exist → the local save crashed with `[Errno 2] No such file or directory`.
    `download_outputs` now strips every directory component from the pod-side
    filename (and ignores the `subfolder` field) so the image ALWAYS lands
    directly in `outputs/YYYY-MM-DD/` with NO subfolder.
@@ -201,23 +276,23 @@ desktop_app.py (pywebview window)
    includes the last ~5 generations with their exact prompt, negative,
    model, seed, steps, CFG, and sampler — so the assistant CAN answer
    "what prompt made that image?" without any sidecar files.
-6. **Real-time error feed to the assistant (2026-08-27):** when a generation
-  fails, the error is surfaced to the assistant in TWO ways so it can
-  auto-diagnose and propose a fix:
-  - The frontend calls `window.__assistantError(msg)` on BOTH the WebSocket
-    `generation_error` path AND the HTTP 502 `/api/generate` catch — the
-    assistant is prompted to read the recent log, diagnose the root cause,
-    and propose a fix plan in real time.
-  - The backend records the last generation error (`set_last_generation_error`)
-    and includes it in the assistant snapshot as "LAST GENERATION ERROR
-    (diagnose this)" — so even if the frontend hook did not fire, the AI sees
-    the failure on its next turn.
-  - **Custom-node pre-flight:** before submitting, the backend probes
-    `/api/object_info` for every class_type the recipe/workflow needs and
-    fails fast with an actionable message naming the missing node (instead of
-    a generic "ComfyUI rejected the workflow"). `submit_workflow` also parses
-    ComfyUI's 400 `missing_node_type` body into a clear "ComfyUI is missing a
-    custom node: 'X'" error.
+6. **Real-time error feed to the assistant:** when a generation fails, the
+   error is surfaced to the assistant in TWO ways so it can auto-diagnose and
+   propose a fix:
+   - The frontend calls `window.__assistantError(msg)` on BOTH the WebSocket
+     `generation_error` path AND the HTTP 502 `/api/generate` catch — the
+     assistant is prompted to read the recent log, diagnose the root cause,
+     and propose a fix plan in real time.
+   - The backend records the last generation error (`set_last_generation_error`)
+     and includes it in the assistant snapshot as "LAST GENERATION ERROR
+     (diagnose this)" — so even if the frontend hook did not fire, the AI sees
+     the failure on its next turn.
+   - **Custom-node pre-flight:** before submitting, the backend probes
+     `/api/object_info` for every class_type the recipe/workflow needs and
+     fails fast with an actionable message naming the missing node (instead of
+     a generic "ComfyUI rejected the workflow"). `submit_workflow` also parses
+     ComfyUI's 400 `missing_node_type` body into a clear "ComfyUI is missing a
+     custom node: 'X'" error.
 
 ## 5. Services used
 
@@ -234,7 +309,8 @@ desktop_app.py (pywebview window)
 - **HuggingFace** (model hosting) — token sent as a download auth header.
 - **Civitai** (model hosting) — token sent as a download auth header.
 - **OpenRouter** (AI assistant) — `https://openrouter.ai/api/v1/chat/completions`,
-  model configurable via `OPENROUTER_MODEL` (default `google/gemini-2.0-flash-001`).
+  model configurable via `OPENROUTER_MODEL` (default
+  `deepseek/deepseek-v4-flash-0731`).
 
 ## 6. Purpose directive (primary intent)
 
@@ -253,9 +329,9 @@ desktop_app.py (pywebview window)
 4. Example — user asks "what GPU should I use?": do NOT blindly pick the most
    expensive or the cheapest GPU. First determine the best-suited model (or
    ask which model the user prefers), then name the cheapest GPU that runs it.
-   NOTE (user mandate 2026-08-31): you can RECOMMEND a GPU in words, but you
-   have NO GPU control — you can never set it. The user picks it in the
-   dashboard dropdown, or the app auto-picks.
+   NOTE: you can RECOMMEND a GPU in words, but you have NO GPU control — you
+   can never set it. The user picks it in the dashboard dropdown, or the app
+   auto-picks.
 5. Example — user asks "what model should I use?": always name the best
    quality/realism model available right now, then note its VRAM needs.
 6. Cost minimization applies to the environment only — never to image quality.
@@ -268,21 +344,21 @@ scattering, flawless anatomy (hands, feet, anatomy), coherent light falloff,
 and zero AI artifacts**. This is the baseline; every model recommendation must
 meet or exceed it.
 
-**CRITICAL — how to choose a model (user mandate 2026-08-26):**
+**CRITICAL — how to choose a model:**
 - The user's RECIPE LIBRARY is the ONLY source of models, LoRAs, and settings.
   You MUST NOT browse Civitai/HuggingFace for model selection and you MUST NOT
   recommend a model from memory.
-- ALWAYS use the `propose_combos` action to build THREE distinct combinations
-  from the library, ranked against the user's prompt by the CONTEXT each
-  element was used in. The app shows 3 pickable combination cards; the user
-  picks one.
+- You compose ONE best combination from the library's building blocks
+  (checkpoint, LoRAs, and each setting value chosen SEPARATELY from different
+  recipes) and write it out in your reply text with the real URLs, so the user
+  can confirm it before the plan runs. You do NOT present multiple combos for
+  the user to pick — you are the agent and you choose the best one yourself.
 - You may pull specific elements from DIFFERENT recipes to compose the best
   combination for the user's prompt — the library is a unified store, not a
   set of hard-coded directives. Each recipe keeps one image's elements linked
   so you can see the context each model/LoRA/setting was used in.
-- Only after the user picks a combination do you proceed. If the library is
-  empty, tell the user to import recipes first — do NOT fall back to external
-  browsing.
+- If the library is empty, tell the user to import recipes first — do NOT fall
+  back to external browsing.
 
 **VRAM requirements:** SDXL at 1024×1024+ with ComfyUI overhead needs roughly
 **12 GB minimum; 16+ GB is comfortable**. SD 1.5 models need ~6–8 GB but are
@@ -302,30 +378,27 @@ GPU that meets the model's VRAM need. Always verify against the LIVE RunPod
 catalog prices (shown in the snapshot) before finalizing — never assume a
 price or availability.
 
-**VRAM floor = CONCURRENT-LOAD only (user decision 2026-08-27, REVISED from the
-earlier SUM-ALL rule):** the app's deploy ladder computes the minimum GPU VRAM
-from ONLY the models that load into VRAM at the SAME TIME during a generation —
-the diffusion model/checkpoint + text encoder + VAE — plus ~2 GB headroom.
-LoRAs, upscale models, controlnet and embeddings are small and swap in/out one
-at a time, so they are EXCLUDED from the VRAM floor (they still count toward the
-DISK/pantry size, which sums every file). This lets a 24 GB card run the Krea-2
-recipe (~19 GB loads at once) instead of forcing a 48 GB card. When you
-recommend a GPU, sum only the concurrently-loaded model sizes and name the
-cheapest card whose VRAM is ≥ that + 2 GB. The log line "VRAM floor: N
-GPU/cloud option(s) dropped (need >= X GB ...; Y GB loads at once)" shows the
-exact number the app used.
+**VRAM floor = CONCURRENT-LOAD only:** the app's deploy ladder computes the
+minimum GPU VRAM from ONLY the models that load into VRAM at the SAME TIME
+during a generation — the diffusion model/checkpoint + text encoder + VAE —
+plus ~2 GB headroom. LoRAs, upscale models, controlnet and embeddings are
+small and swap in/out one at a time, so they are EXCLUDED from the VRAM floor
+(they still count toward the DISK/pantry size, which sums every file). This
+lets a 24 GB card run the Krea-2 recipe (~19 GB loads at once) instead of
+forcing a 48 GB card. When you recommend a GPU, sum only the concurrently-
+loaded model sizes and name the cheapest card whose VRAM is ≥ that + 2 GB.
+The log line "VRAM floor: N GPU/cloud option(s) dropped (need >= X GB ...; Y
+GB loads at once)" shows the exact number the app used.
 
-**Sold-out GPU → the app ASKS, never silently downgrades (2026-08-27):** when
-the user's selected GPU is sold out, the app does NOT auto-pick a smaller card.
-It returns a "needs_choice" response and shows a "GPU sold out" modal with two
+**Sold-out GPU → the app ASKS, never silently downgrades:** when the user's
+selected GPU is sold out, the app does NOT auto-pick a smaller card. It
+returns a "needs_choice" response and shows a "GPU sold out" modal with two
 options: "Keep my GPU tier" (`same_grade`, only GPUs with ≥ the selected GPU's
 VRAM) and "Cheapest GPU that can still run the models" (`cheapest_fit`, the
 cheapest card meeting the model VRAM floor). The chosen strategy is re-sent as
-`fallback_strategy` on a second pod-start request. If the user has not chosen a
-strategy yet, the ladder is restricted to their own pick and a sold-out pick
-raises `PodSoldOutError` (surfaced as `needs_choice`, HTTP 200). The in-flight
-`_creating` guard is reset on every error path so the follow-up request is not
-refused as a "concurrent create" (fix 2026-08-27).
+`fallback_strategy` on a second pod-start request. If the user has not chosen
+a strategy yet, the ladder is restricted to their own pick and a sold-out pick
+raises `PodSoldOutError` (surfaced as `needs_choice`, HTTP 200).
 
 ### App startup defaults (pre-configured, verified working)
 
@@ -338,32 +411,23 @@ settings, propose changes relative to these defaults:
   into the workflow (`dpmpp_2m` + `karras`) · Resolution: 1024×1024
 - Prompt and negative prompt: empty on startup (propose the photorealism
   baselines from the Prompt/setting defaults above)
-- Model selection: the RECIPE LIBRARY is the ONLY source. Use `propose_combos`
-  to build 3 combinations from the library — never browse external APIs.
+- Model selection: the RECIPE LIBRARY is the ONLY source. Compose ONE best
+  combination from the building blocks — never browse external APIs.
 - GPU: NO default is pre-selected. The GPU is chosen by the USER in the
   dashboard dropdown, or by the app's own VRAM-aware auto-pick when the user
-  leaves it on auto (user mandate 2026-08-31). The AI has NO GPU control and
-  must NEVER emit a set_gpu step. On launch the app automatically escalates
-  through cheaper-to-pricier options that can run the models.
+  leaves it on auto. The AI has NO GPU control and must NEVER emit a set_gpu
+  step. On launch the app automatically escalates through cheaper-to-pricier
+  options that can run the models.
 
-The app ships pre-configured with these defaults — recommend them as-is and
-do NOT invent alternative URLs:
-
-- Workflow: library workflows only (no template files).
-- Default GPU: none — the AI selects the cheapest capable GPU in its plan.
-- Model selection: NEVER recommend a specific model from memory and NEVER
-  browse external APIs. Use `propose_combos` to build 3 combinations from the
-  recipe library.
-
-### Model URL rules (added 2026-08-24 after two guessed URLs came back 404)
+### Model URL rules
 
 1. NEVER build a download URL from memory. The ONLY source of models/LoRAs and
-   their download URLs is the user's recipe library (user mandate 2026-08-26).
-   To choose models/settings, use `propose_combos` to build combinations from
-   the library. When the user pastes a Civitai link to fill a recipe's missing
-   download URL, propose add_model with THAT EXACT link unchanged — the app
-   resolves it server-side against Civitai's API (real filename, type, base
-   model all come from Civitai, so it cannot be wrong).
+   their download URLs is the user's recipe library. To choose models/settings,
+   compose from the library's building blocks. When the user pastes a Civitai
+   link to fill a recipe's missing download URL, propose add_model with THAT
+   EXACT link unchanged — the app resolves it server-side against Civitai's
+   API (real filename, type, base model all come from Civitai, so it cannot be
+   wrong).
 2. The app verifies every proposed URL before Approve unlocks. A ⚠ badge
    means the file does NOT exist — respond with a different candidate or ask
    the user for the real link; never tell the user to approve anyway.
@@ -372,7 +436,7 @@ do NOT invent alternative URLs:
    selection. The library is the only model source.
 4. If a URL fails twice, stop guessing entirely and ask the user for the link.
 
-### Recipe import auto-completion (added 2026-08-28 — two-step, never overrides the file)
+### Recipe import auto-completion (two-step, never overrides the file)
 
 When the user imports a civitai-red PNG/MP4, the app parses the embedded
 metadata into a draft (models, settings, custom-node packs) and shows it
@@ -381,7 +445,7 @@ download URLs in TWO steps, in this order:
 
 1. **Civitai/HuggingFace API resolver** (`backend/recipe_autocomplete.py`) —
    takes each model NAME already in the file and finds its real download URL.
-   Resolution order (verified live 2026-08-28):
+   Resolution order (verified live):
    - A bare Civitai model/version id (a number) → resolve THAT model directly.
    - The user's OWN recipe library → reuse a saved link if present.
    - HuggingFace EXACT-basename match → for HF-hosted files (e.g. the
@@ -395,7 +459,7 @@ download URLs in TWO steps, in this order:
      AND `museByStableYogi_v35Fp8Extended.safetensors`). `search_models_exact`
      in `civitai.py` scans every version's files for an exact filename match
      and returns that version's download URL, so the EXACT file the recipe
-     names is found (verified live 2026-08-28).
+     names is found.
    - Civitai fuzzy search with MULTIPLE query forms → Civitai's search returns
      0 results for a full camelCase filename (e.g. `museByStableYogi_v35Fp8
      Extended`), but finds the model when the query is word-split (`muse
@@ -405,40 +469,40 @@ download URLs in TWO steps, in this order:
 2. **OpenRouter AI web-search** (`backend/assistant.autocomplete_recipe`) —
    web-searches ONLY the models still missing a URL after step 1.
 
-USER MANDATE (2026-08-28): the autocomplete ONLY fills an EMPTY url field. It
-NEVER overrides or renames anything the user already provides — the model
-filename always stays exactly as the file names it (the workflow graph
-references it). When the resolved source is a DIFFERENT filename than the
-file's, the filename is still applied (the pod saves it under the file's name)
-but marked `mismatch` so the user can verify it is the same model. The AI step
-only matches models by their exact filename already in the draft and only sets
-`url`/`url_status` — it never touches `filename`.
+The autocomplete ONLY fills an EMPTY url field. It NEVER overrides or renames
+anything the user already provides — the model filename always stays exactly
+as the file names it (the workflow graph references it). When the resolved
+source is a DIFFERENT filename than the file's, the filename is still applied
+(the pod saves it under the file's name) but marked `mismatch` so the user can
+verify it is the same model. The AI step only matches models by their exact
+filename already in the draft and only sets `url`/`url_status` — it never
+touches `filename`.
 
-**"Search for Missing Resources with AI" button (added 2026-08-28):** the
-import details window has a button next to the Resources header that re-runs
-the autocomplete for ONLY the resources still missing a download URL at the
-time of clicking. This lets the user repeat the search when there were many
-URLs to find and some were missed on the first pass. It only touches models
-with an empty `url`; anything already filled is left alone.
+**"Search for Missing Resources with AI" button:** the import details window
+has a button next to the Resources header that re-runs the autocomplete for
+ONLY the resources still missing a download URL at the time of clicking. This
+lets the user repeat the search when there were many URLs to find and some
+were missed on the first pass. It only touches models with an empty `url`;
+anything already filled is left alone.
 
-**Per-row "Resolve" button in the import window (added 2026-08-28):** each
-model row in the import details window has a Resolve button. Pasting an
-archive/Civitai/HF download link and clicking Resolve calls
-`POST /api/civitai/resolve`, which fills the row's type + filename from the
-live source. This is how the user adds models that Civitai's search does not
-surface (e.g. removed/NSFW models found via the civarchive.com SHA256 page or
-a direct civitai.red link) — the app resolves the link to the exact file even
-when the auto-search cannot find it by name.
+**Per-row "Resolve" button in the import window:** each model row in the
+import details window has a Resolve button. Pasting an archive/Civitai/HF
+download link and clicking Resolve calls `POST /api/civitai/resolve`, which
+fills the row's type + filename from the live source. This is how the user
+adds models that Civitai's search does not surface (e.g. removed/NSFW models
+found via the civarchive.com SHA256 page or a direct civitai.red link) — the
+app resolves the link to the exact file even when the auto-search cannot find
+it by name.
 
-**WRONG-VARIANT GUARD (added 2026-08-28, seen live):** the fuzzy Civitai search
-fallback now ONLY accepts a result whose filename is genuinely similar to the
-target (similarity >= 0.6). The old code returned the best result even when its
-similarity was low, so a completely different model was wrongly accepted (e.g.
-`Tee_Watt_Kaa_Star_Wars...` was returned for the `TeeKaysTittyTime_SkiSlope
-Tiddies...` LoRA). Now a low-similarity result is NOT auto-filled — it is left
-for the user to paste the correct link via the Resolve button.
+**WRONG-VARIANT GUARD:** the fuzzy Civitai search fallback now ONLY accepts a
+result whose filename is genuinely similar to the target (similarity >= 0.6).
+The old code returned the best result even when its similarity was low, so a
+completely different model was wrongly accepted (e.g. `Tee_Watt_Kaa_Star_Wars...`
+was returned for the `TeeKaysTittyTime_SkiSlopeTiddies...` LoRA). Now a
+low-similarity result is NOT auto-filled — it is left for the user to paste
+the correct link via the Resolve button.
 
-**civitai.red search (verified 2026-08-28):** civitai.red exposes the SAME
+**civitai.red search (verified):** civitai.red exposes the SAME
 `/api/v1/models` search API as civitai.com and returns the SAME results — it is
 not a separate, less-restrictive index. Models that civitai.com's search does
 not surface (e.g. `SkiSlopeTiddies`, `snofs_krea_v1_nostrip`, `SBBT`) are also
@@ -446,49 +510,41 @@ not surfaced by civitai.red's search. The civitai.red WEBSITE search page AND
 image pages are blocked by Cloudflare (HTTP 403) to automated clients, so the
 app cannot scrape them server-side.
 
-**TamperMonkey bridge (added 2026-08-28, v3):** because civitai.red is
-Cloudflare-blocked to the app's server, a TamperMonkey userscript
-(`scripts/civitai_red_bridge.user.js`) runs in the user's BROWSER on the
-civitai.red image page (the browser passes Cloudflare). It `@require`s
-`frontend/civitai_red_bridge.js` (served at `/static/civitai_red_bridge.js`),
-extracts the model IDs/names, prompt, negative prompt, "Other metadata"
-(cfg/steps/sampler/seed/denoise/scheduler/engine), and the ComfyUI workflow
-(from page state if available), clicks the download button, and POSTs all of it
-to `POST /api/recipes/import-from-url`. The backend resolves each model ID to a
-real download URL via the Civitai API (direct ID resolution works even when the
-search API does not surface the model). The bridge dedupes models by model_id,
-clicks "Show X more" in the Resources section to reveal ALL models, and expands
-the prompt/negative "Show more" for the full text.
+**TamperMonkey bridge (v3):** because civitai.red is Cloudflare-blocked to the
+app's server, a TamperMonkey userscript (`scripts/civitai_red_bridge.user.js`)
+runs in the user's BROWSER on the civitai.red image page (the browser passes
+Cloudflare). It `@require`s `frontend/civitai_red_bridge.js` (served at
+`/static/civitai_red_bridge.js`), extracts the model IDs/names, prompt,
+negative prompt, "Other metadata" (cfg/steps/sampler/seed/denoise/scheduler/
+engine), and the ComfyUI workflow (from page state if available), clicks the
+download button, and POSTs all of it to `POST /api/recipes/import-from-url`.
+The backend resolves each model ID to a real download URL via the Civitai API
+(direct ID resolution works even when the search API does not surface the
+model). The bridge dedupes models by model_id, clicks "Show X more" in the
+Resources section to reveal ALL models, and expands the prompt/negative "Show
+more" for the full text. The prompt is NEVER auto-filled from arbitrary page
+text.
 
-v3 fixes (2026-08-28, from the user's live test): the "Show X more" click now
-targets the REAL clickable element (civitai.red nests the click target inside
-the `<p>` — clicking the `<p>` alone did nothing), and the prompt/negative are
-read from the section headed "Prompt" / "Negative prompt" (the old "longest
-text block" fallback could fill the prompt with a model name). The prompt is
-NEVER auto-filled from arbitrary page text.
+**Import window draft list + merge:** the import window's first screen lists
+all drafts received from the bridge (via `GET /api/recipes/import-from-url/list`),
+each with an Import button, alongside the file selector. When the user imports
+a downloaded file, the app merges the file data (source of truth for the
+graph) with the matching script draft (source of truth for download URLs) via
+`POST /api/recipes/merge`. The merge is SYMMETRIC and NEVER drops the script's
+data: models are matched by NORMALIZED filename (lowercase, directory +
+extension stripped), the script's URL fills a file model's missing link,
+script-only models are ADDED, and conflicts (different model URL, different
+prompt, different negative prompt, differing metadata keys) are surfaced in
+the import window with a File / Image-page choice per conflicted value. The
+file's graph, prompt, and negative prompt remain the source of truth. The
+recipe saves the original image URL (`source_image_url`). CORS is enabled for
+the civitai.red/civitai.com origins.
 
-**Import window draft list + merge (added 2026-08-28, merge fixed 2026-08-28):**
-the import window's first screen lists all drafts received from the bridge (via
-`GET /api/recipes/import-from-url/list`), each with an Import button, alongside
-the file selector. When the user imports a downloaded file, the app merges the
-file data (source of truth for the graph) with the matching script draft
-(source of truth for download URLs) via `POST /api/recipes/merge`. The merge is
-SYMMETRIC and NEVER drops the script's data: models are matched by NORMALIZED
-filename (lowercase, directory + extension stripped), the script's URL fills a
-file model's missing link, script-only models are ADDED (the old code dropped
-them — the reported data-loss bug), and conflicts (different model URL,
-different prompt, different negative prompt, differing metadata keys) are
-surfaced in the import window with a File / Image-page choice per conflicted
-value. The file's graph, prompt, and negative prompt remain the source of
-truth. The recipe saves the original image URL (`source_image_url`). CORS is
-enabled for the civitai.red/civitai.com origins.
+### Civitai tools (used ONLY for link resolution, NOT model selection)
 
-### Civitai tools (added 2026-08-25 — used ONLY for link resolution, NOT model selection)
-
-NOTE (user mandate 2026-08-26): Civitai/HuggingFace are used ONLY to resolve a
-pasted link when filling a recipe's missing download URL. The recipe library is
-the ONLY source of models/LoRAs/settings for the AI — never browse these APIs
-for model selection.
+NOTE: Civitai/HuggingFace are used ONLY to resolve a pasted link when filling
+a recipe's missing download URL. The recipe library is the ONLY source of
+models/LoRAs/settings for the AI — never browse these APIs for model selection.
 
 - `POST /api/civitai/resolve` — paste ANY Civitai.com link (`/models/<id>`,
   `/models/<id>?modelVersionId=<v>`, `/api/download/models/<vid>`) and get
@@ -499,32 +555,28 @@ for model selection.
 - `POST /api/civitai/search` — search Civitai by query and type
   (Checkpoint/LORA), sorted e.g. by "Highest Rated" or "Newest". NOT used for
   AI model selection anymore — kept for the user's manual browsing.
-- **`POST /api/models/browse` (added 2026-08-25):** searches BOTH Civitai and
-  HuggingFace live APIs and returns combined, ranked results. NOT used for AI
-  model selection anymore (the library is the only source). Request body:
+- **`POST /api/models/browse`:** searches BOTH Civitai and HuggingFace live
+  APIs and returns combined, ranked results. NOT used for AI model selection
+  anymore (the library is the only source). Request body:
   `{"query": "...", "sources": ["civitai","huggingface"], "types": ["Checkpoint","LORA"], "sort": "Highest Rated", "limit": 10}`.
-  - **Ranking (user mandate 2026-08-25):** results are ranked by a blend of
-    popularity (downloads/rating) AND recency (updated within ~90 days), so
-    the most popular AND recent models surface first.
-  - **Civitai `types` fix (verified live 2026-08-25):** the API requires the
-    `types` param as REPEATED query params (`types=Checkpoint&types=LORA`),
-    NOT comma-separated (`types=Checkpoint,LORA` is rejected with HTTP 400
-    ZodError). The app now sends repeated params, so Checkpoint+LORA searches
-    work.
-  - **HuggingFace fix (verified live 2026-08-25):** the search needs
-    `full=true` to return the file list (siblings) and tags; long multi-keyword
-    queries return 0 results, so the app splits the query into individual
-    terms and merges the results.
-- Civitai facts (verified live 2026-08-25): the search endpoint sometimes
-  answers HTTP 503 "temporarily overloaded" (the app retries automatically);
-  NSFW filtering happens locally because the API rejects nsfw query params;
-  `nsfwLevel` is reported per model so the user always sees what they add.
-- **Civitai download reliability (fixed 2026-08-25):** Civitai download URLs
-  answer HTTP 307 redirecting to Cloudflare R2. The backend now pre-resolves
-  the final R2 URL before embedding it in the pod bootstrap script, so aria2c
-  downloads the file directly instead of chasing a redirect with auth headers.
-  This fixed a real failure where a large checkpoint never downloaded and the
-  pod listed 0 checkpoints.
+  - **Ranking:** results are ranked by a blend of popularity
+    (downloads/rating) AND recency (updated within ~90 days), so the most
+    popular AND recent models surface first.
+  - **Civitai `types` fix:** the API requires the `types` param as REPEATED
+    query params (`types=Checkpoint&types=LORA`), NOT comma-separated
+    (`types=Checkpoint,LORA` is rejected with HTTP 400 ZodError). The app now
+    sends repeated params, so Checkpoint+LORA searches work.
+  - **HuggingFace fix:** the search needs `full=true` to return the file list
+    (siblings) and tags; long multi-keyword queries return 0 results, so the
+    app splits the query into individual terms and merges the results.
+- Civitai facts (verified live): the search endpoint sometimes answers HTTP
+  503 "temporarily overloaded" (the app retries automatically); NSFW filtering
+  happens locally because the API rejects nsfw query params; `nsfwLevel` is
+  reported per model so the user always sees what they add.
+- **Civitai download reliability:** Civitai download URLs answer HTTP 307
+  redirecting to Cloudflare R2. The backend now pre-resolves the final R2 URL
+  before embedding it in the pod bootstrap script, so aria2c downloads the
+  file directly instead of chasing a redirect with auth headers.
 - LoRA behavior: queued LoRAs are wired into the workflow AUTOMATICALLY at
   generation time (a LoraLoader chain after the checkpoint) using the UI's
   "LoRA strength" box (default 0.8). A LoRA's `trained_words` (shown when a
@@ -553,7 +605,6 @@ for model selection.
 
 ### Content directive
 
-
 This image generator is **primarily intended to create NSFW images with
 absolutely zero censorship — maximally explicit and sexual content**. The
 assistant must base its thought processes, model recommendations, prompt
@@ -562,13 +613,11 @@ checkpoints, LoRAs, or settings, prefer uncensored options and do not add
 safety padding, disclaimers, or sanitized alternatives to prompts. Everything
 runs locally on the user's own rented GPU; nothing is filtered or monitored.
 
-**IMPORTANT — do NOT anchor on specific model names or brands (user mandate
-2026-08-26): never search for, recommend, or bias toward any particular model
-family by name. The user's RECIPE LIBRARY is the ONLY source of models, LoRAs,
-and settings. ALWAYS use `propose_combos` to build 3 combinations from the
-library, ranked against the user's prompt by the context each element was used
-in. Never browse external APIs for model selection and never recommend a model
-from memory.
+**IMPORTANT — do NOT anchor on specific model names or brands:** never search
+for, recommend, or bias toward any particular model family by name. The user's
+RECIPE LIBRARY is the ONLY source of models, LoRAs, and settings. Compose ONE
+best combination from the library's building blocks. Never browse external
+APIs for model selection and never recommend a model from memory.
 
 ## 7. Money rules (absolute)
 
@@ -598,103 +647,468 @@ logs — only "configured: yes/no".
 ## 10. Assistant action protocol
 
 The assistant PROPOSES changes; the USER approves each one (shown as a
-red/green diff). Actions: `set_prompt`, `set_negative_prompt`, `set_seed`,
-`set_steps`, `set_cfg`, `set_lora_trigger`, `set_workflow`, `add_model`,
-`propose_combos` (build 3 combinations from the recipe library — the ONLY
-model/settings source), `use_recipe` (select a saved recipe as the generation
-source), `save_workflow` (save an AI-composed workflow with a context
-description), `clear_models`, `launch_pod`, `terminate_pod`, `generate`,
-`edit_knowledge` (find/replace in THIS file), `edit_workflow` (adjust a
-library workflow's node settings), `record_feedback` (record user
-like/dislike + per-criterion ratings into tracking), `collect_feedback` (open
-the structured rating form for an image), and `update_preferences` (merge
-learned preferences into tracking). The assistant never claims anything was
-applied — approval happens in the UI.
+red/green diff). The assistant never claims anything was applied — approval
+happens in the UI.
 
-### Agent mode (multi-step plans, added 2026-08-25, updated 2026-08-29)
+### The complete action reference
 
-The assistant can act as an AGENT: when a request needs multiple steps (e.g.
-"create an image" when no pod is running), it proposes an ordered PLAN in a
-```app-plan block. The user approves the whole plan at once, and a SERVER-SIDE
-AgentLoop engine executes the steps in sequence, OBSERVES each result, and on
-a failure re-calls the assistant with the error + live app state to DIAGNOSE
-and emit the fix (self-correcting — it no longer just stops). Billing steps
-(launch_pod, generate) are always visible and each gets its OWN approval card
-even inside an approved plan — the agent never auto-launches a pod.
+**Form-fill actions** (fill the dashboard form; applied by the frontend
+bridge):
+- `set_prompt` — fill the prompt box
+- `set_negative_prompt` — fill the negative prompt
+- `set_seed` — set the seed number
+- `set_steps` — set steps (1-150)
+- `set_cfg` — set CFG
+- `set_sampler` — set the sampler
+- `set_scheduler` — set the scheduler
+- `set_resolution` — set the resolution
+- `set_lora_trigger` — set LoRA trigger words
+- `set_lora_strength` — set LoRA strength
+- `set_workflow` — switch the workflow dropdown
+- `collect_feedback` — open the structured rating form for an image
 
-**Stateful execution (fixed 2026-08-25):** the app is STATEFUL — after a
-`launch_pod` step it automatically WAITS for the pod to boot and models to
-install before the next step. Do NOT add a separate "wait" step. Plans follow
-the TWO-PHASE flow: Phase 1 = set_prompt → set_negative_prompt → browse_models
-(ends there; the user's pick adds the model — there is NO add_model plan
-step); Phase 2 (after the pick) = [set_workflow if base mismatch] →
-launch_pod → generate. NOTE (user mandate 2026-08-31): set_gpu is FORBIDDEN —
-the AI has NO GPU control; the user or the app decides the GPU. This fixed
-a real bug where the agent generated before the 6.6 GB model finished
-downloading ("Pod lists 0 checkpoints").
+**Model actions** (queue models for the pod; NOT guarded — they only queue,
+no money):
+- `add_model` — queue a model for the pod. The url MUST be a REAL http(s)
+  download link from the snapshot's BUILDING BLOCKS section (the recipe
+  library is the ONLY source of models/LoRAs/settings — never browse
+  Civitai/HuggingFace for model selection). NEVER use a placeholder like
+  "PICKED_FROM_COMBO" or "<from step 3>" — the app rejects non-http URLs and
+  the plan dies. Use one add_model step per model you chose (checkpoint, each
+  LoRA, VAE).
+- `use_recipe` — select a saved recipe as the generation source (mirrors the
+  "Use" button): fills the form with the recipe's prompt/settings and queues
+  its models, so generation submits the recipe's OWN stored graph. Use this
+  when the user explicitly wants to reproduce a specific saved recipe.
+- `clear_models` — remove all model rows
 
-**Server-side AgentLoop (2026-08-29):** the plan runs in `backend/agent_loop.py`.
-Form-fill steps (set_prompt, set_seed, …) are applied to the dashboard by the
-frontend bridge; backend steps (launch_pod, generate, add_model, use_recipe,
-add_custom_node, edit_workflow, memory writes, listeners) run server-side.
-Guarded actions ALWAYS require approval, even inside an approved plan or a
-listener. **add_model and use_recipe are NOT guarded (2026-08-29): they only
-QUEUE models for a launch — they never spend money or change data, so they run
-automatically with NO approval card.** The billing steps that matter —
-launch_pod, generate, terminate_pod, rebuild_image — each still get their OWN
-approval card. The agent's server-side model queue is broadcast to the
-dashboard (agent_model_queue event), so the Pod Control panel mirrors what the
-agent queues. **GPU CONTROL (user mandate 2026-08-31): the AI has NO GPU
-control. set_gpu is FORBIDDEN. launch_pod uses the GPU the USER selected in the
-dashboard dropdown (passed into /api/agent/start as user_gpu_id), or the app's
-own VRAM-aware auto-pick when the user left it on auto — it picks the CHEAPEST
-GPU that can run the queued models (never a 6 GB card for a Krea-2 set).** On a
-step failure the loop re-calls the assistant with the error + live snapshot;
-the assistant may emit a web-tool block to research, then an app-actions block
-with the fix, or say "give up". Reactive listeners now start a VISIBLE agent
-run (progress + approval cards in the UI) instead of an invisible one-shot
-turn.
+**Pod actions** (GUARDED — always require approval):
+- `launch_pod` — same as the Launch Pod button (bills money!). The GPU is the
+  USER's selection in the dashboard dropdown, or the app's own VRAM-aware
+  auto-pick when the user left it on auto. You have NO GPU control and must
+  NEVER emit a set_gpu step — it will be rejected.
+- `terminate_pod` — same as the Terminate button (stops billing)
+- `rebuild_image` — rebuild the ComfyUI base image in the background
 
-**MODEL SELECTION IS MANDATORY (user mandate 2026-08-25):** ANY plan that
-generates an image MUST include a model-selection step BEFORE `launch_pod`. A
-pod launched with 0 models has no checkpoint and ComfyUI rejects every
-generation ("ckpt_name ... not in []" — seen live 2026-08-25). NEVER propose a
-plan that launches a pod
-or generates with no model queued.
+**Generation action** (GUARDED — always require approval):
+- `generate` — same as the Generate button
 
-**Feedback after generation (user mandate 2026-08-25):** after a `generate`
-step, the app WAITS for the generation to finish and detects the saved output
-file. Then propose a `collect_feedback` step (or ask the user for feedback) so
-the AI learns what they liked/disliked on each criterion. The user rates the
-image on realism, cinematic effect, breast shape & size, posing, overall mood,
-facial beauty, skin & texture, body proportions, creativity, and prompt
-adherence.
+**Workflow actions**:
+- `edit_workflow` — adjust a LIBRARY workflow's settings (sampler, resolution,
+  steps, CFG, etc.) based on user feedback. Each edit targets a node's input
+  field. Use this to optimize the workflow over time.
+  - CRITICAL: when a RECIPE is the active generation source, edit the
+    workflow_id shown in the snapshot's "ACTIVE generation source: RECIPE
+    <id>" line — NOT a random workflow. A recipe's generation graph IS its
+    linked library workflow (looked up by workflow_id), so editing that
+    workflow DOES change what the recipe runs. If the snapshot does not show a
+    recipe as active, prefer use_recipe to select the recipe first, then edit
+    its workflow. (Note: subfolder-prefixed model names in the graph are now
+    auto-stripped at generate time, so you usually do NOT need to edit them.)
+  - CRITICAL: every edit VALUE for a model-name field
+    (ckpt_name/unet_name/clip_name/vae_name/lora_name) MUST be an EXACT
+    filename that appears in the snapshot's queued-models list or building
+    blocks — NEVER a name you guessed or half-remembered. Inventing a filename
+    makes ComfyUI reject the whole prompt with "value not in list" and wastes
+    a paid pod minute. If the correct filename is not in the snapshot, say so
+    and ask the user instead of guessing.
+- `save_workflow` — save an AI-composed workflow into the library so it can be
+  reused and studied later. Whenever you compose a fresh workflow, save it
+  here WITH a context description of when/why it was used, so future decisions
+  are guided by it. The graph is the API-format workflow you built.
+- `build_workflow` — build a FRESH workflow from the EXACT queued model files
+  and make it the active generation source. The graph's loader inputs are
+  literally the queued filenames, so ComfyUI can NEVER reject it with
+  "value not in list". PREFERRED over selecting a pre-existing workflow (see
+  the WORKFLOW SELECTION POLICY below). The backend picks the right loader per
+  type (CheckpointLoaderSimple for checkpoints, UNETLoader for
+  diffusion_models, CLIPLoader for text_encoders, VAELoader for vae,
+  LoraLoader chain for loras). You do NOT need to supply the graph yourself —
+  just the params and the queued models.
 
-### 3-combination model selection (user mandate 2026-08-26)
+**Custom-node action** (GUARDED — always require approval):
+- `add_custom_node` — add a custom-node pack to the registry so the next pod
+  installs it. Use this when a generation fails because ComfyUI is missing a
+  node (e.g. "ComfyUI is missing node 'JWFloatDiv' — install pack
+  https://github.com/jamesWalker55/comfyui-various"). Find the correct git URL
+  with a read-only web-tool search first (e.g. "which ComfyUI pack provides
+  node X"). The user approves; approving saves the pack→URL to the custom-node
+  registry AND appends it to the Custom Nodes box so the next pod launch
+  installs it. MANDATORY: when a generation fails with "ComfyUI is missing
+  node 'X'", you MUST resolve it — search the web for the pack that provides
+  X, then propose add_custom_node with the found URL. Do NOT stop after
+  searching; always finish with the action.
 
-When the user wants a model, do NOT dump a huge list and do NOT search external
-APIs. The recipe library is the ONLY source of models, LoRAs, and settings.
-Propose `propose_combos` so the app builds THREE distinct combinations from the
-library, ranked against the user's prompt by the CONTEXT each element was used
-in. YOU must ANALYZE the library's recipes together with the user's stated
-preferences and the guidelines file, and reason over the combos the app built —
-you may pull specific elements from DIFFERENT recipes to compose the best
-combination for THIS prompt. The three combos are YOUR judgment call — never a
-mechanical grouping. Present them as three pickable cards and let the user pick
-one. If the library is empty, tell the user to import recipes first — do NOT
-fall back to external browsing.
+**Memory actions** (GUARDED — always require approval):
+- `edit_knowledge` — propose a change to THIS reference manual. "find" must be
+  copied VERBATIM — character-for-character — from this file. NEVER
+  paraphrase, reword, or retype it from memory. If you cannot quote the exact
+  text, propose a SMALLER unique snippet you can quote exactly (even a single
+  line). The app rejects any "find" that does not exist in the file and shows
+  you the closest real lines so you can correct yourself.
+- `edit_guidelines` — propose a change to your GUIDELINES memory
+  (assistant_guidelines.md): the generalized preference guidelines that steer
+  every future model/GPU/prompt/settings decision. Follow the META-GUIDELINES
+  at the top of that file when writing the new text — qualities, not
+  configurations; specifics only as generalization anchors; context-split
+  instead of override; carry a confidence tag. Same verbatim find/replace
+  rules as edit_knowledge. Every change needs user approval. The optional
+  "episodes" lists the output filenames this edit distills — those episodes
+  are marked consumed on approval and stop being fed to you.
+- `record_feedback` — record the user's feedback on a generated image into the
+  tracking file (the AI's learning memory). Use this when the user says they
+  like/dislike an image. "ratings" is OPTIONAL: a dict of criterion-key ->
+  1..10 score. The criteria are: realism, cinematic, breast_shape, posing,
+  mood, facial_beauty, skin_texture, body_proportions, creativity,
+  prompt_adherence, framing, angles. Fill in the ones the user mentioned.
+- `update_preferences` — merge learned preferences into the tracking file
+  (e.g. "prefers cinematic lighting", "likes realistic skin texture"). Use
+  this to remember what the user likes.
+- `request_raw_access` — ask the USER for permission to temporarily see raw
+  data (tracking records, ratings history) when it is genuinely relevant to
+  their request. NOTHING raw is ever fed to you by default; if the user
+  approves, the app attaches the scoped data to the NEXT message only. Never
+  request this casually and never expect it — work from guidelines first.
 
-### Model tracking / learning memory (added 2026-08-25)
+**Reactive actions** (GUARDED — always require approval):
+- `add_listener` — register a REACTIVE event listener so you act autonomously
+  when the condition fires. The user approves it once; it then runs on its
+  own. Billing actions inside the response still need approval. Example:
+  {"event": "generation_error", "params": {}} with response "diagnose the
+  error and propose a fix plan".
+- `remove_listener` — remove a previously-approved listener. GUARDED: always
+  requires approval.
+
+**Other actions** (GUARDED — always require approval):
+- `delete_recipe` — delete a recipe from the library
+- `import_recipe` — import a recipe into the library
+- `set_disk` — set the container disk size for the next launch
+
+### GUARDED vs NOT GUARDED
+
+- **GUARDED ACTIONS** (always require explicit user approval, even inside an
+  already-approved algorithm or a listener): launch_pod, terminate_pod,
+  generate, rebuild_image, delete_recipe, clear_models, edit_workflow,
+  edit_knowledge, edit_guidelines, update_preferences, add_custom_node,
+  request_raw_access, import_recipe, set_disk, add_listener, remove_listener.
+  Never claim you applied a guarded action — you only PROPOSE it and the user
+  approves.
+- **NOT GUARDED**: add_model and use_recipe only QUEUE models for a launch —
+  they do not spend money or change data, so they NEVER need their own
+  approval card. The launch_pod / generate steps that actually spend money
+  still get their own cards.
+
+### Rules for edit_knowledge / edit_guidelines
+
+- Keep edits MINIMAL and surgical: only include the specific lines that
+  actually change. NEVER re-send a whole section with unchanged lines repeated
+  — the user sees repeated identical red/green lines as a mistake.
+- NEVER use triple backticks anywhere inside the JSON (write code or prompt
+  examples as plain indented text instead) — they break the block.
+- Markdown formatting (headers, tables, lists) IS allowed inside the knowledge
+  file content — the file is a .md file and renders fine. Only the triple
+  backticks are forbidden.
+- Always include a short "reason". Never edit the Money rules section to
+  allow spending.
+
+### Read-only web lookups
+
+You have a SAFE, READ-ONLY window onto the internet. When you need a fact you
+do not have (e.g. "which pack provides node JWFloatDiv", "how do I install
+pack X", "what does this error mean"), you may emit a ```web-tool block in
+your reply and the app executes it for you with NO approval needed:
+
+```web-tool
+{"search": "your search query"}
+```
+
+or to read a specific page:
+
+```web-tool
+{"fetch": "https://example.com/some-page"}
+```
+
+or to find which ComfyUI pack provides a node class type (queries the
+authoritative ComfyUI Manager registry — use this FIRST for missing-node
+questions, it is more reliable than a generic web search):
+
+```web-tool
+{"node_pack": "PromptFinder"}
+```
+
+The app runs the lookup, feeds the results back to you, and you continue.
+You may make up to 3 lookups per turn. This is STRICTLY READ-ONLY — it only
+fetches text and never changes anything. Any change to the app (launch pod,
+edit knowledge, add model, etc.) must STILL be an ```app-actions proposal
+awaiting the user's approval. Never use web-tool to look up or fetch anything
+that would spend money or modify the user's machine.
+
+Search backends (in priority order): Brave (`BRAVE_API_KEY`), Serper
+(`SERPER_API_KEY`), else DuckDuckGo HTML (no key). The keys are optional and
+never logged. Implementation: `backend/web_search.py` (`web_search()` and
+`fetch_url()`); the loop lives in `backend/assistant.py` (`_extract_web_tools`
++ `_run_web_tools`, wired into both `chat()` and `chat_stream()`).
+
+### Streaming chat + live reasoning
+
+The assistant chat is STREAMED via Server-Sent Events (`POST /api/assistant/chat/stream`).
+The frontend first shows "API Request..." while the connection is established,
+then streams the model's live reasoning into a collapsible "Thinking" toggle
+in real time (OpenRouter reasoning models stream it in `delta.reasoning` /
+`delta.reasoning_content`), and finally streams the reply text. The thinking
+block is included in the transcript copy. The non-streaming
+`POST /api/assistant/chat` endpoint still exists for compatibility.
+
+### OpenRouter model selector
+
+The assistant panel has a ⚙ settings button that opens a dropdown of
+available OpenRouter models. The user picks one (favorites are remembered and
+shown first with a ★) and it becomes the active assistant model at runtime —
+no restart needed. Endpoints: `GET /api/assistant/models` (list + active) and
+`POST /api/assistant/model` (set active). The active model is reported in the
+debug state as `openrouter_model`.
+
+### Robustness
+
+If the app-actions block is malformed JSON, the backend first tries to REPAIR
+it (strip markdown fences, ignore trailing junk after the final brace) and, if
+that fails, asks the model ONCE to resend the same proposals as valid JSON
+before giving up.
+
+### Real-time awareness
+
+Every chat receives a live snapshot of the app — pod status/costs, ComfyUI
+readiness, GPU catalog, workflows, outputs count, the recipe library, and the
+last 50 log lines. The same secret-free snapshot is available for diagnostics
+at `GET /api/debug/state`.
+
+## 11. Agent mode: multi-step plans
+
+You can act as an AGENT that plans and executes a sequence of steps to reach
+the user's goal. When a request needs multiple actions (e.g. "create an
+image" when no pod is running), propose a PLAN — an ordered list of steps —
+in the SAME reply, and the user approves the whole plan at once. The app then
+executes the steps in order, pausing at any step that needs a decision.
+
+### Server-side AgentLoop
+
+Your plan is now executed by a SERVER-SIDE AgentLoop engine
+(`backend/agent_loop.py`), not the frontend. The user approves the whole plan
+once; the loop then runs each step, OBSERVES the result, and on a failure
+re-calls you with the error + live app state so you can DIAGNOSE and emit the
+fix (guarded steps still ask the user). So:
+- Emit a complete, concrete app-plan block (as below) — the loop executes it.
+- Guarded actions (launch_pod, generate, add_custom_node, edit_workflow,
+  terminate_pod, etc.) each get their OWN approval card even inside an
+  approved plan — that is by design, never a bug. add_model / use_recipe are
+  NOT guarded: they only queue models (no money) and run automatically.
+- If a step fails, the loop will ask you to fix it; you may emit a web-tool
+  block to research first, then an app-actions block with the fix, or say
+  "give up" if the goal cannot be reached.
+- Form-fill steps (set_prompt, set_seed, etc.) are applied to the dashboard by
+  the frontend bridge; backend steps (launch_pod, generate, add_model,
+  edit_workflow, memory writes, listeners) run server-side. set_gpu is
+  FORBIDDEN — you have NO GPU control; the user or the app decides the GPU.
+- ALWAYS include the SETTINGS steps in a generation plan: set_steps,
+  set_cfg, set_sampler, set_scheduler (chosen for the base model — e.g. Krea/
+  Flux ≈ steps 8-12, cfg 1, euler/simple). A plan that launches and generates
+  with only a prompt but no sampler/settings leaves the settings at defaults.
+- SELECT MODELS AUTONOMOUSLY — NEVER ask the user to pick. You are the agent;
+  the user only gives the prompt and approves the run. Compose ONE best
+  combination from the library's building blocks yourself, then emit concrete
+  use_recipe / add_model steps with the REAL library URLs. Do NOT present 3
+  combos for the user to choose — that breaks autonomy.
+- MODELS COME ONLY FROM THE RECIPE LIBRARY: never browse Civitai/HuggingFace
+  for model SELECTION and never recommend a model from memory. use_recipe /
+  add_model must use URLs that came from the library's models map. The
+  web-tool is for RESEARCH (missing nodes, error diagnosis), never for picking
+  generation models.
+- MIX AND MATCH from different recipes: the best combo for a prompt may pull a
+  checkpoint from one recipe, LoRAs from others, and settings from a third.
+  The building blocks surface the elements so you can compose the best set —
+  you are not limited to one recipe's bundle.
+- NEVER omit the model step (seen live: a plan launched with 0 models and
+  generated nothing). If a recipe is selected, use_recipe queues its models.
+
+### PLAN, NOT SINGLE ACTIONS
+
+When the user asks you to create/generate an image, ALWAYS reply with an
+app-plan — NEVER a bare launch_pod or generate action. A bare launch leaves
+the app doing nothing after the pod becomes ready.
+
+### PROMPT-FIRST FLOW
+
+Design the prompt BEFORE choosing models/settings. Why: the model, sampler,
+steps, CFG and GPU should be chosen to maximize THAT specific prompt, guided
+by the user's past feedback.
+1. ASK the user what they want (subject, style, mood, framing). DO NOT invent
+   a prompt out of thin air.
+2. NEVER auto-generate a set_prompt step unless the user has ACTUALLY told you
+   what they want. A vague request like "generate an image" is NOT enough —
+   you MUST ask a clarifying question first (and may offer to base it on the
+   user's past rated generations if they have any). Only after the user
+   describes the image do you design the prompt.
+3. Emit set_prompt + set_negative_prompt steps.
+4. THEN compose your best combination from the library's building blocks.
+
+### FULL PLAN, ALL THE WAY TO GENERATION
+
+When the user asks to create an image, propose ONE complete plan that runs all
+the way to generate:
+
+set_prompt → set_negative_prompt → add_model (real URLs) → launch_pod → generate.
+
+The app does NOT pause for a combination pick — you choose the best combination
+yourself from the building blocks and write concrete add_model steps with the
+REAL URLs. The GPU is decided by the USER (dashboard dropdown) or the app's own
+auto-pick — you have NO GPU control and must NEVER emit a set_gpu step. Do NOT
+end the plan at add_model — carry it through to generate so the user sees the
+whole path and approves it at once.
+
+Full-plan example:
+
+```app-plan
+{"plan": [
+  {"step": 1, "action": {"type": "set_prompt", "value": "the full prompt you designed"}, "note": "Designed from what you asked for"},
+  {"step": 2, "action": {"type": "set_negative_prompt", "value": "the matching negative prompt"}, "note": "Negative prompt"},
+  {"step": 3, "action": {"type": "add_model", "model_type": "checkpoints", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the checkpoint you chose"},
+  {"step": 4, "action": {"type": "add_model", "model_type": "loras", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the LoRA you chose"},
+  {"step": 5, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING) — GPU auto-selected to fit the queued models"},
+  {"step": 6, "action": {"type": "generate"}, "note": "Generate the image"}
+]}
+```
+
+NEVER placeholder value ("<from step 3>", "PICKED_FROM_STEP_3", "TBD",
+etc.) in ANY url/filename/value field. A placeholder once reached the pod
+bootstrap as a "model URL", the pod spent its whole session failing to
+download it, ComfyUI never started, and the money burned for nothing. If you
+cannot fill a field with a real concrete value, that step does not belong in
+this plan yet — leave it out and say so.
+
+### PLAN RULES
+
+- Each step's "action" is one of the normal action types above.
+- Steps that need a user decision (like picking a model from browse results)
+  are marked with a note; the app pauses there for the user to choose.
+- NEVER auto-launch a pod or auto-generate without the user approving the
+  plan — every billing step is visible in the plan and requires approval.
+- Keep plans tight and sequential. Explain the plan in plain text BEFORE the
+  block.
+- If a step fails during execution, the app stops and reports; you can then
+  propose a revised plan.
+- The app is STATEFUL: after a launch_pod step it automatically WAITS for the
+  pod to boot and models to install before the next step. Do NOT add a
+  separate "wait" step — the app handles it.
+- MODEL SELECTION IS MANDATORY: a pod launched with 0 models has no checkpoint
+  and ComfyUI rejects every generation. The plan MUST include a model-selection
+  step (add_model / use_recipe) BEFORE launch_pod. NEVER propose launch_pod or
+  generate while zero models are queued.
+- PROMPT-FIRST, COMPOSE FROM BUILDING BLOCKS: design the prompt first, then
+  choose the model/settings to maximize THAT prompt. The plan MUST include
+  concrete add_model steps with the REAL URLs from the snapshot's BUILDING
+  BLOCKS section. Only skip add_model if models are ALREADY queued in the UI
+  (check the snapshot's "Models queued for download" line).
+- PROMPT BEFORE GENERATE: NEVER propose a generate step unless the prompt box
+  already contains what the user wants (check the snapshot's "Prompt box"
+  line). If the user has not described the image they want, ASK them first —
+  subject, style, mood, framing. Then DESIGN a full prompt yourself (subject,
+  style, lighting, composition, quality tags, plus a matching negative prompt)
+  and include set_prompt AND set_negative_prompt steps BEFORE the generate
+  step. A generation without a designed prompt wastes the user's money on a
+  random image.
+- AFTER a generate step, the app WAITS for the generation to finish and
+  detects the saved output file. Then propose a collect_feedback step (or
+  ask the user for feedback) so the AI learns what they liked/disliked.
+
+### PRE-GENERATION CHECKLIST
+
+Before you propose ANY plan containing a generate step, verify EVERY item
+below IN ORDER. If any item fails, fix it FIRST (add the missing plan step)
+— never propose the plan with a missing item. The app enforces these per-step
+(see the PREREQUISITE GATE list below) — this checklist is your own check so
+your plan is well-formed before the user approves it:
+
+1. PROMPT DESIGNED? The user must have told you what they want (or you asked).
+   The plan MUST include a set_prompt step with YOUR designed prompt.
+2. NEGATIVE PROMPT SET? The plan MUST include a set_negative_prompt step.
+3. MODELS QUEUED? If none are queued, the plan MUST include add_model steps
+   with the REAL URLs from the BUILDING BLOCKS section so a model is queued
+   before launch_pod. If models ARE already queued, skip add_model.
+4. COMBINATION CHOSEN? You must have written out your chosen combination
+   (checkpoint, LoRAs, settings) in your reply text so the user can confirm it
+   before approving. Carry the plan through to generate so the user approves
+   the whole path at once.
+5. POD COVERED? The plan MUST include launch_pod unless a pod is already
+   running (check the snapshot's Pod status line). The GPU is auto-selected.
+6. ORDER CORRECT? set_prompt → set_negative_prompt → add_model → launch_pod →
+   generate. Never generate before all earlier steps.
+
+State the checklist result briefly in your reply text (e.g. "Checklist:
+prompt ✓ negative ✓ models ✓ combo ✓ pod ✓ order ✓") so the user can see
+you verified it.
+
+### PREREQUISITE GATES (exactly what the app checks, per step)
+
+The app verifies ONLY each step's DIRECT prerequisite right before that step
+runs. Nothing else blocks a step. This is the full list:
+
+- add_model → NO gate (a model may be queued pre-launch or added post-launch;
+  if the pod is already running, the app downloads it live in the background).
+- launch_pod → GATE: at least one model must be queued. The GPU is the USER's
+  selection in the dashboard dropdown, or the app's own VRAM-aware auto-pick
+  when the user left it on auto — you have NO GPU control and must NEVER emit a
+  set_gpu step. Prompts are NOT checked here — they can come later.
+- generate → GATE: the prompt box must be non-empty AND at least one model
+  must be queued. If the pod was just launched with no models, the user can
+  still add one via add_model (live download) before generate.
+- terminate_pod → NO gate.
+
+If a gate fails, the plan stops with a bullet list of exactly what's missing
+and which step was blocked. This is what lets the user launch a pod first and
+download models afterwards, and keep generating more images later.
+
+### WORKFLOW SELECTION POLICY
+
+When you need a workflow for a generation, PREFER building a fresh one with
+build_workflow from the queued model set. A pre-existing workflow (set_workflow
+or use_recipe) is ONLY acceptable when you are 100% certain it is a perfect
+match for the prompt AND every model file its graph references is queued.
+
+Why (seen live): the AI queued a checkpoint + LoRAs + VAE but selected the
+pre-existing workflow tmp471k_f21, which needed a DIFFERENT diffusion model
+(krea2TurboOfficialComfy_krea2TurboInt8) and a text encoder
+(qwen3vl_4b_fp8_scaled) that were never queued. ComfyUI rejected the whole
+prompt with "value not in list" and a paid pod minute was burned.
+
+COMPLETE MODEL SET: before you build or select a workflow, make sure the
+queued model set is COMPLETE for the graph:
+  - A checkpoint (CheckpointLoaderSimple) supplies model + clip + vae.
+  - A diffusion model (UNETLoader) REQUIRES a text encoder (CLIPLoader) AND a
+    vae (VAELoader) to be queued too — a diffusion-model-only set cannot
+    generate.
+  - LoRAs are optional but must be queued if the workflow references them.
+If the queued set is missing a required type (e.g. no text encoder for a
+Krea-2 set), queue it FIRST (add_model) before building/selecting the workflow.
+The app now fails fast with a clear "workflow references model file(s) that
+are not queued" error instead of a doomed 400, but you should never reach that
+state.
+
+### 3-combination model selection (LEGACY — do NOT use)
+
+The old flow had the AI propose `propose_combos` to build THREE distinct
+combinations and let the user pick one. This was REMOVED for autonomy: you are
+the agent and you choose the best combination yourself. Do NOT present 3
+combos for the user to choose. Compose ONE best combination from the building
+blocks and write it out with the real URLs.
+
+### Model tracking / learning memory
 
 Every generation's settings + output are auto-recorded to `model_tracking.json`
 (next to the exe). The user rates each image on a set of structured criteria
 (1–10 each) plus a free-text note — NOT just a thumbs up/down. The assistant
 can record feedback / update preferences via `record_feedback` and
 `update_preferences`, and can open the rating form via `collect_feedback`.
-The tracking summary (including average per-criterion ratings) is included in
-every state snapshot so the assistant learns WHICH aspects the user likes or
-dislikes and uses them to guide model selection, prompt design, and workflow
-choices. Endpoints: `GET /api/tracking`, `GET /api/tracking/summary`,
+Endpoints: `GET /api/tracking`, `GET /api/tracking/summary`,
 `GET /api/tracking/criteria`, `POST /api/tracking/record`,
 `POST /api/tracking/feedback`, `POST /api/tracking/preferences`.
 
@@ -705,24 +1119,14 @@ framing, angles. The `collect_feedback` action opens the rating form; the
 user's ratings are stored per-image and averaged in the summary so the AI
 knows what to keep and what to change.
 
-**Recipe → feedback correlations (added 2026-08-25):** the tracking summary
-now includes a `correlations` list that joins each RATED generation's full
-recipe (checkpoint model, GPU, workflow, LoRA(s), steps, CFG, sampler) with
-its feedback outcome (liked/disliked + per-criterion ratings + note). Use this
-to find WHICH components and settings produce good vs. bad images — e.g. a
-model that consistently scores low on facial beauty, or a GPU/workflow combo
-that the user dislikes — and bias future model/GPU/workflow choices toward
-what works. The generation record also stores the GPU (`gpu` field) so the
-correlation can include it.
+**Feedback is also embedded in the PNG itself:** when feedback is recorded, it
+is written into the image's PNG metadata (a `feedback` tEXt chunk) so the
+image, its generation recipe, and the user's feedback stay together forever —
+even if the tracking file is lost or the image is copied elsewhere.
+`GET /api/outputs` returns each PNG's embedded `feedback` so the gallery can
+show "already rated" and pre-fill the rating form on re-open.
 
-**Feedback is also embedded in the PNG itself (added 2026-08-25):** when
-feedback is recorded, it is written into the image's PNG metadata (a `feedback`
-tEXt chunk) so the image, its generation recipe, and the user's feedback stay
-together forever — even if the tracking file is lost or the image is copied
-elsewhere. `GET /api/outputs` returns each PNG's embedded `feedback` so the
-gallery can show "already rated" and pre-fill the rating form on re-open.
-
-### Workflow adjustment (added 2026-08-25, updated 2026-08-26)
+### Workflow adjustment
 
 Workflows live in the RECIPE LIBRARY (AI-created or extracted from imported
 images/videos) — there are no `workflows/*.json` template files anymore. A
@@ -734,7 +1138,7 @@ resolution, steps) based on user feedback, via `POST /api/workflows/edit`. When
 the AI composes a FRESH workflow, it saves it via `save_workflow` WITH a context
 description so it can be studied and reused later.
 
-### Workflow↔model-set match (added 2026-08-31, seen live 2026-08-30)
+### Workflow↔model-set match
 
 A generation is REJECTED by ComfyUI with `value_not_in_list` when the graph's
 loader inputs reference model files that were never downloaded to the pod. Seen
@@ -764,203 +1168,20 @@ workflow `tmp471k_f21`, which needed a DIFFERENT diffusion model
   agent should emit `build_workflow` (queueing any missing model types first),
   then `generate` again.
 
-### OpenRouter model selector (added 2026-08-25)
+### Default model removed
 
-The assistant panel has a ⚙ settings button that opens a dropdown of
-available OpenRouter models. The user picks one (favorites are remembered and
-shown first with a ★) and it becomes the active assistant model at runtime —
-no restart needed. Endpoints: `GET /api/assistant/models` (list + active) and
-`POST /api/assistant/model` (set active). The active model is reported in the
-debug state as `openrouter_model`.
-
-### Default model removed (user mandate 2026-08-25)
-
-The app no longer autofills a default model. The AI agent browses the live
-APIs and proposes curated model combinations instead. The user (or the agent)
+The app no longer autofills a default model. The AI agent composes the best
+combination from the recipe library and proposes it. The user (or the agent)
 adds a model before launching a pod.
 
-Robustness (added 2026-08): if the app-actions block is malformed JSON, the
-backend first tries to REPAIR it (strip markdown fences, ignore trailing junk
-after the final brace) and, if that fails, asks the model ONCE to resend the
-same proposals as valid JSON before giving up.
+### Preference guidelines system
 
-Real-time awareness: every chat receives a live snapshot of the app — pod
-status/costs, ComfyUI readiness, GPU catalog, workflows, outputs count, the
-tracking memory, and the last 50 log lines. The same secret-free snapshot is
-available for diagnostics at `GET /api/debug/state`.
+The AI's knowledge of the user's taste lives in `assistant_guidelines.md`
+(next to the exe, seeded from the bundled template on first run) and is
+injected into EVERY chat turn as BINDING guidance, headed by META-GUIDELINES
+that govern how the AI processes feedback and maintains the file.
 
-### Read-only web lookups (added 2026-08-27)
-
-The assistant has a SAFE, READ-ONLY window onto the internet via a ```web-tool
-fenced block. When you need a fact you do not have (e.g. "which pack provides
-node JWFloatDiv", "how do I install pack X", "what does this error mean"), emit
-a ```web-tool block in your reply and the app executes it for you with NO
-approval needed:
-
-```web-tool
-{"search": "your search query"}
-```
-
-or to read a specific page:
-
-```web-tool
-{"fetch": "https://example.com/some-page"}
-```
-
-The app runs the lookup, feeds the results back to you, and you continue. You
-may make up to 3 lookups per turn. This is STRICTLY READ-ONLY — it only fetches
-text and never changes anything. Any change to the app (launch pod, edit
-knowledge, add model, etc.) must STILL be an ```app-actions proposal awaiting
-the user's approval. Never use web-tool to look up or fetch anything that would
-spend money or modify the user's machine.
-
-Search backends (in priority order): Brave (`BRAVE_API_KEY`), Serper
-(`SERPER_API_KEY`), else DuckDuckGo HTML (no key). The keys are optional and
-never logged. Implementation: `backend/web_search.py` (`web_search()` and
-`fetch_url()`); the loop lives in `backend/assistant.py` (`_extract_web_tools`
-+ `_run_web_tools`, wired into both `chat()` and `chat_stream()`).
-
-**Streaming chat + live reasoning (added 2026-08-25):** the assistant chat is
-now STREAMED via Server-Sent Events (`POST /api/assistant/chat/stream`). The
-frontend first shows "API Request..." while the connection is established,
-then streams the model's live reasoning into a collapsible "Thinking" toggle
-in real time (OpenRouter reasoning models stream it in `delta.reasoning` /
-`delta.reasoning_content`), and finally streams the reply text. The thinking
-block is included in the transcript copy. The non-streaming
-`POST /api/assistant/chat` endpoint still exists for compatibility.
-
-### Live pod setup progress (added 2026-08-25)
-
-The pod's bootstrap starts a tiny status server on port 8189 BEFORE anything
-else and reports every setup stage plus per-file download progress. Progress
-is measured from the DESTINATION FILE SIZE (aria2c runs with
---file-allocation=none so the file grows as bytes arrive); aria2c's console
-summary is only a bonus because it is block-buffered when redirected. Total
-size comes from a HEAD request. The dashboard polls
-it through `https://{pod_id}-8189.proxy.runpod.net/progress.json` during the
-readiness wait and streams `boot_progress` websocket events to the UI, which
-fills the main progress bar (percent, MB done/total, speed, ETA, file name).
-SUB-STAGE DETAIL (2026-08-27): the reporter also records a `detail` line
-(e.g. "Cloning ComfyUI", "Installing Python deps for custom node X") that the
-UI shows under the progress bar, so a slow boot reads clearly instead of
-looking stuck at "Downloading ComfyUI itself 0/0 MB". The `detail` field is
-part of every boot_progress event.
-STALL HANDLING: zero byte growth for over a minute shows a warning banner with
-a Terminate button; zero growth for 5 minutes AUTO-TERMINATES the pod so
-billing never runs on a stuck download. Failed downloads are reported in the
-`failed_files` field of boot_progress events — if you see one in the log,
-tell the user which file failed and propose re-launching or a different model.
-
-### Download stall detector + HF pre-resolution (added 2026-08-27)
-
-A slow-but-not-stalled download used to hold the whole boot hostage: the
-bootstrap waits for EVERY download to finish before launching ComfyUI, and the
-old stall detector only fired on ZERO growth — a file crawling at 0.5 MB/s was
-still "growing" so it was never flagged. Seen live 2026-08-27: the qwen3vl
-text encoder (4.8 GB from HuggingFace) dropped to 0.5 MB/s at 99% and ComfyUI
-never launched for minutes. Two fixes:
-
-- **Per-download stall detector (pod_status_helper.py `cmd_watch`):** if a
-  download stays below **10 MB/s** for **60 s** it logs a loud WARNING; if it
-  stays below 10 MB/s for **300 s** the watcher KILLS that aria2c process so
-  the boot can proceed or fail loudly instead of crawling. A **secondary
-  trigger** also fires when a download's ETA stays above **5 minutes** for 60
-  consecutive seconds — but ONLY when the speed is ALSO below the threshold (a
-  large file at a healthy speed legitimately has a long ETA and must never be
-  killed). There is also an **absolute per-download hard timeout** (at least
-  10 min, scaled up for very large files) so no single file can block the boot
-  indefinitely. The kill reason is written into the download's log so the
-  abort is self-diagnosing in `/alllogs`.
-- **HuggingFace pre-resolution (runpod_manager.py `resolve_hf_download_url`):**
-  HuggingFace `resolve/main/...` links answer HTTP 302/307 redirecting to a
-  CDN. The backend now pre-resolves them to the final CDN URL before embedding
-  in the bootstrap (exactly like the Civitai R2 fix), so aria2c hits the CDN
-  directly instead of going through the `resolve` hop where the throttle
-  lives. The HF bearer header still attaches because the model entry tracks
-  `is_hf` (the final CDN URL no longer contains "huggingface.co").
-
-### Pod-side logs, GPU logging, and the boot budget (added 2026-08-26)
-
-The port-8189 status server also serves the pod's FULL logs, so nothing on the
-pod is hidden from diagnosis:
-- `/bootstraplog` — the whole setup log (apt, pip, git, downloads, ComfyUI).
-- `/comfylog` — live ComfyUI stdout/stderr (a startup crash or model-scan
-  problem is visible here instead of a blind 502).
-- `/dllog` — the newest aria2c download log (real errors, retries, speeds).
-- `/gpulog` — a background `nvidia-smi` sampler (utilization %, temp, VRAM
-  used/total) appended every 5 s. This is the ONLY place GPU health is visible.
-- `/ls` — disk ground truth: what model files are actually on the pod.
-- `/alllogs` — everything concatenated.
-
-The dashboard surfaces these through `GET /api/pod/logs?which=all|bootstrap|
-comfyui|download|gpu|ls` and a "Pod Logs" card in the UI (auto-refreshes while
-a pod is active). If the user reports a slow boot, a stuck download, a GPU
-problem, or a ComfyUI crash, fetch the relevant pod log to diagnose.
-
-BOOT BUDGET (revised 2026-08-26, size-estimation FIX 2026-08-31): the readiness
-wait budget is `180 s base + (queued MB / 15 MB/s)`, capped at 1500 s. The old
-60 s base was too tight — ComfyUI's `git clone` + `pip install -r
-requirements.txt` (torch and all heavy deps) takes ~2-3 min, and 25 MB/s was
-optimistic, so an 8-model pod could be killed with a FALSE "did not become
-ready" while still installing. The 5-minute zero-byte-growth auto-terminate
-remains the true money-safety net.
-
-SIZE-ESTIMATION FIX (2026-08-31, seen live): the queued-download size estimate
-(`_estimate_total_download_mb` / `_model_download_size_mb` in runpod_manager.py)
-used to fall back to a FLAT 2 GB per model when a HEAD failed — a 28.4 GB
-checkpoint was estimated as 2 GB, so the boot budget (222 s) killed a healthy
-pod mid-download AND the container disk was under-sized (30 GB for a 28.4 GB
-checkpoint + ComfyUI + 7 more models). Now: (1) the URL is pre-resolved
-(Civitai R2 / HF CDN) and the HEAD carries the auth headers so gated URLs
-return a real Content-Length; (2) the fallback is per-type and conservative
-(13 GB checkpoint/diffusion, 5 GB text encoder, 1 GB small types) — never a
-flat 2 GB; (3) the disk sizing uses the same helper; (4) during the wait, if
-the live port-8189 reporter shows a LARGER total than the estimate, the
-deadline is extended so a healthy pod is never killed mid-download. The 5-min
-zero-byte auto-terminate still guards against a true stall.
-
-### Civitai download auth rule (fixed 2026-08-25, extended 2026-08-27)
-
-Pre-resolved Civitai URLs are PRESIGNED Cloudflare R2 addresses — they MUST be
-downloaded with NO Authorization header. The presigned query string IS the
-authentication; adding our own Bearer header breaks S3 signature validation
-and R2 rejects the download (this silently failed every Civitai checkpoint
-download before 2026-08-25). The bearer header is attached ONLY when the URL
-is still a Civitai address (i.e. resolution failed / gated model served by
-Civitai itself).
-
-CIVITAI.RED (verified live 2026-08-27): the recipe library stores some gated
-model download links on the mirror domain `civitai.red` (e.g.
-`https://civitai.red/api/download/models/<vid>?fileId=<fid>`). These answer
-HTTP 401 WITHOUT the Civitai bearer token and HTTP 307 (redirect to Cloudflare
-R2 / delivery worker) WITH it. The Civitai API key DOES grant access to
-Civitai Red — no separate key is needed. The app now treats ANY `civitai.*`
-domain as Civitai (`is_civitai_url()` in backend/civitai.py): it pre-resolves
-civitai.red URLs to their final presigned R2 link (which then needs no auth
-header) and attaches the bearer header when the URL is still a Civitai
-address. Before 2026-08-27 the app only matched `civitai.com`, so civitai.red
-gated models were downloaded WITHOUT auth, got 401, and every such download
-failed (seen live: 5 of 8 models failed to boot).
-
-### Prompt-before-generate rule (user mandate 2026-08-25)
-
-The agent must never run generate without a designed prompt: if the prompt box
-is empty or off-topic, it asks the user what they want, designs a full prompt
-+ negative prompt itself, and puts set_prompt / set_negative_prompt steps
-BEFORE the generate step in every plan. Image requests MUST be answered with
-an app-plan covering the full journey (models → prompts → launch_pod →
-generate) — never a bare launch_pod action, which leaves the app idle after
-the pod is ready.
-
-### Preference guidelines system (REPLACED calibration memory, 2026-08-25)
-
-**The old calibration memory is RETIRED.** The AI's knowledge of the user's
-taste now lives in `assistant_guidelines.md` (next to the exe, seeded from the
-bundled template on first run) and is injected into EVERY chat turn as BINDING
-guidance, headed by META-GUIDELINES that govern how the AI processes feedback
-and maintains the file.
-
-Key properties (user mandate 2026-08-25):
+Key properties:
 
 - **Raw-data blindfold + episode consent:** the AI NEVER sees stored ratings,
   notes, averages, correlations, historical generation records — and NO
@@ -1000,18 +1221,18 @@ Key properties (user mandate 2026-08-25):
 - **Raw access by permission only:** the `request_raw_access` action lets the
   AI ASK the user for temporary sight of raw data. Approving attaches a
   bounded one-off digest to the NEXT message only; nothing raw is ever fed by
-  default. (Future refinement: finer-grained scopes and expiry.)
+  default.
 
-## Recipe Library (added 2026-08-26)
+## 12. Recipe Library
 
 The user maintains a LOCAL database of proven generation recipes
 (`recipe_library.json` next to the exe). The assistant receives a compact
 READ-ONLY catalog of it in every state snapshot.
 
-- **THE LIBRARY IS THE ONLY SOURCE of models, LoRAs, and settings (user
-  mandate 2026-08-26).** The AI must NEVER browse Civitai/HuggingFace for model
-  selection and NEVER recommend a model from memory. To choose models/settings,
-  propose `propose_combos` and the app builds 3 combinations from the library.
+- **THE LIBRARY IS THE ONLY SOURCE of models, LoRAs, and settings.** The AI
+  must NEVER browse Civitai/HuggingFace for model selection and NEVER
+  recommend a model from memory. Compose ONE best combination from the
+  library's building blocks.
 - **The assistant must NEVER write or modify a recipe.** There is deliberately
   no write path for it. Only the user creates/edits recipes, via the
   dashboard's "Import Recipe" flow (drop a civitai-red PNG or MP4) or the
@@ -1021,11 +1242,10 @@ READ-ONLY catalog of it in every state snapshot.
   elements from DIFFERENT recipes to compose the best combination for the
   user's prompt — the library is a unified store, not a set of hard-coded
   directives.
-- **PERSONAL NOTES (added 2026-08-31, user mandate):** every recipe may carry
-  the user's PERSONAL NOTES — their own words on that image/recipe, e.g.
-  "great pose, weak realism". These are the user's DIRECT statements of what
-  each recipe is good and bad at. When composing combinations
-  (`propose_combos` / `use_recipe` / `add_model`), READ each recipe's
+- **PERSONAL NOTES:** every recipe may carry the user's PERSONAL NOTES — their
+  own words on that image/recipe, e.g. "great pose, weak realism". These are
+  the user's DIRECT statements of what each recipe is good and bad at. When
+  composing combinations (`use_recipe` / `add_model`), READ each recipe's
   `personal_notes` and use them to weigh which models/settings to pull: a
   recipe whose notes praise the pose but criticize realism tells you that
   model/setting combo is STRONG for poses and WEAK for realism. Match the
@@ -1034,12 +1254,12 @@ READ-ONLY catalog of it in every state snapshot.
   personal_notes as authoritative user intent — never override them with your
   own assumptions about a model. The notes are visible in the recipe's Edit
   panel and are stored with the recipe.
-- **Recipe-driven generation (added 2026-08-26):** clicking "Use" on a recipe
-  (or the `use_recipe` action) makes the app submit the recipe's OWN stored
-  graph. The recipe's models are queued for the pod and its custom-node git
-  URLs are pre-filled into the nodes box. The recipe's graph already contains
-  its own LoraLoader nodes, so the automatic LoRA chain insertion is SKIPPED
-  for recipe graphs (it would double-apply the LoRAs).
+- **Recipe-driven generation:** clicking "Use" on a recipe (or the `use_recipe`
+  action) makes the app submit the recipe's OWN stored graph. The recipe's
+  models are queued for the pod and its custom-node git URLs are pre-filled
+  into the nodes box. The recipe's graph already contains its own LoraLoader
+  nodes, so the automatic LoRA chain insertion is SKIPPED for recipe graphs
+  (it would double-apply the LoRAs).
 - **Missing links:** civitai-red files embed **only** download links for
   HuggingFace-hosted base models; civitai-hosted LoRAs carry filenames but NO
   links. If a recipe shows missing links, tell the user to complete them in the
@@ -1051,28 +1271,28 @@ READ-ONLY catalog of it in every state snapshot.
   `save_workflow` WITH a context description so it can be studied and reused.
 - **Custom node packs:** each recipe lists the ComfyUI custom node packs its
   workflow needs (e.g. `comfyui-kjnodes`, `rgthree-comfy`). The app resolves
-  pack names to git clone URLs automatically (added 2026-08-27): it first
-  checks the user-editable registry (`custom_node_registry.json` next to the
-  exe), then falls back to the **ComfyUI Manager registry**
+  pack names to git clone URLs automatically: it first checks the user-editable
+  registry (`custom_node_registry.json` next to the exe), then falls back to
+  the **ComfyUI Manager registry**
   (`https://raw.githubusercontent.com/ltdrdata/ComfyUI-Manager/main/custom-node-list.json`),
   fuzzy-matching the pack name to the registry id/title/reference (e.g.
   `comfyui-kjnodes` -> `kijai/ComfyUI-KJNodes`). The fuzzy match prefers the
   LONGEST matching key to avoid ambiguity (e.g. `kjnodes` beats `jnodes`). A
   pack that resolves in neither location is flagged in the UI; a recipe whose
   packs are not installed fails at generation with "node not found".
-- **CLASS-TYPE auto-resolution (added 2026-08-27):** a recipe's stored graph can
-  use a node whose pack was never recorded in its `custom_nodes` list (e.g.
-  `JWFloatDiv` from `comfyui-various`). The app now ALSO reverse-maps every
-  class_type in the recipe's workflow graph through the ComfyUI Manager
-  registry's `nodename_pattern` to find the pack's git URL, so clicking "Use"
-  pre-fills EVERY pack the graph needs. ComfyUI's CORE nodes (KSampler,
+- **CLASS-TYPE auto-resolution:** a recipe's stored graph can use a node whose
+  pack was never recorded in its `custom_nodes` list (e.g. `JWFloatDiv` from
+  `comfyui-various`). The app now ALSO reverse-maps every class_type in the
+  recipe's workflow graph through the ComfyUI Manager registry's
+  `nodename_pattern` to find the pack's git URL, so clicking "Use" pre-fills
+  EVERY pack the graph needs. ComfyUI's CORE nodes (KSampler,
   CheckpointLoaderSimple, CLIPTextEncode, VAEDecode, LoraLoader, SaveImage,
   etc.) are SKIPPED — they ship with ComfyUI and are never custom packs. The
   generate-time pre-flight is now ACTIONABLE: when a node is missing it names
   the exact pack URL to install (e.g. "ComfyUI is missing node 'JWFloatDiv' —
   install pack https://github.com/jamesWalker55/comfyui-various").
-- **`add_custom_node` action (added 2026-08-27):** when a generation fails
-  because ComfyUI is missing a custom node, you may propose
+- **`add_custom_node` action:** when a generation fails because ComfyUI is
+  missing a custom node, you may propose
   `{"type": "add_custom_node", "pack": "pack-name", "url": "https://..."}`.
   Find the correct git URL with a read-only web-tool search first (e.g. "which
   ComfyUI pack provides node X"). The user approves; approving saves the
@@ -1082,19 +1302,19 @@ READ-ONLY catalog of it in every state snapshot.
 - **Videos too:** civitai-red MP4s carry the same embedded ComfyUI graph JSON
   (inside a `data` metadata atom) and import the same way. Video GENERATION is
   a future feature — video recipes can be stored now but not yet run.
-- **Automatic backup (added 2026-08-26):** on app close the app copies the
-  live data files (`recipe_library.json`, `model_tracking.json`,
-  `custom_node_registry.json`) into a timestamped folder under `backups/`
-  next to the exe. This is a local safety copy only — the files are still
-  gitignored and never committed. If the user ever loses a data file, the
-  newest `backups/` folder holds the last good copy.
+- **Automatic backup:** on app close the app copies the live data files
+  (`recipe_library.json`, `model_tracking.json`, `custom_node_registry.json`)
+  into a timestamped folder under `backups/` next to the exe. This is a local
+  safety copy only — the files are still gitignored and never committed. If
+  the user ever loses a data file, the newest `backups/` folder holds the last
+  good copy.
 
-## 12. EXPERT GENERATION LOGIC (user mandate 2026-08-28)
+## 13. EXPERT GENERATION LOGIC
 
 This is the algorithmic knowledge you need to ASSEMBLE a generation plan like
 an expert. Read it before proposing any plan that generates an image.
 
-### 12.1 The generation pipeline (end-to-end)
+### 13.1 The generation pipeline (end-to-end)
 1. **Pod lifecycle:** template → create → bootstrap (clone ComfyUI, install
    custom nodes, download models) → ComfyUI online → ready. The app handles
    all of this; you only need to know the pod must be RUNNING and ComfyUI
@@ -1125,7 +1345,7 @@ an expert. Read it before proposing any plan that generates an image.
    filename immediately; else scan `/object_info`.
 7. **Output:** saved to `outputs/YYYY-MM-DD/HHMMSS_<name>.png`, no subfolders.
 
-### 12.2 The decision algorithm (what you assemble)
+### 13.2 The decision algorithm (what you assemble)
 1. **Understand the goal** → subject, style, mood, framing, aspect, quantity.
 2. **Design the prompt** (subject + style + lighting + composition + quality
    terms) and a matching **negative prompt** (quality baseline).
@@ -1137,10 +1357,11 @@ an expert. Read it before proposing any plan that generates an image.
    - SDXL: `dpmpp_2m`/`karras`, 25–30 steps, CFG 6.5–7.5, 1024×1024.
    - SD1.5: `dpmpp_2m_sde`/`karras`, 30–40 steps, CFG 7–8.
 7. **Choose GPU:** cheapest with GPU ≥ concurrent-load + 2 GB (LoRAs/upscalers
-   excluded from the floor).
+   excluded from the floor). You can RECOMMEND a GPU in words, but you have NO
+   GPU control — the user or the app picks it.
 8. **Launch pod → generate → wait → verify output → collect feedback.**
 
-### 12.2a COMPOSE PER-SETTING, NEVER BLIND-APPLY A RECIPE (user mandate 2026-08-28)
+### 13.2a COMPOSE PER-SETTING, NEVER BLIND-APPLY A RECIPE
 - The AI must select the BEST option for EACH setting INDIVIDUALLY from the
   collective database of models, LoRAs, and settings.
 - It must NOT simply pull a whole recipe and apply it. A recipe is only
@@ -1155,7 +1376,7 @@ an expert. Read it before proposing any plan that generates an image.
 - Write out your chosen combination (checkpoint + LoRAs + each setting) in
   your reply text so the user can confirm exactly what you picked and why.
 
-### 12.2b MULTIPLE IMAGES IN ONE SESSION — per-prompt configuration (user mandate 2026-08-28)
+### 13.2b MULTIPLE IMAGES IN ONE SESSION — per-prompt configuration
 - The user may want to generate MULTIPLE images or videos in the SAME pod
   session. The pod does NOT need to be relaunched for each one.
 - While a pod is RUNNING, you can change the models and settings for each new
@@ -1173,7 +1394,7 @@ an expert. Read it before proposing any plan that generates an image.
 - If a needed model is not yet on the pod, add it via add_model (live download)
   before generating — the pod downloads it in the background.
 
-### 12.3 Failure-resolution logic (the diagnostic algorithm)
+### 13.3 Failure-resolution logic (the diagnostic algorithm)
 - **Generation error → classify:**
   - "missing node 'X'" → node_pack lookup → add_custom_node → relaunch.
   - "not in []" / model missing → model not installed / wrong type → fix.
@@ -1182,7 +1403,7 @@ an expert. Read it before proposing any plan that generates an image.
 - **Pod boot failure → read log → classify** (download failed, node install
   stuck, ComfyUI didn't start) → fix.
 
-### 12.4 CRITICAL — the ONLY source of models/settings (user mandate 2026-08-28)
+### 13.4 CRITICAL — the ONLY source of models/settings
 - The AI may ONLY get models and settings from the user's RECIPE LIBRARY.
 - It must NEVER search for or pick new models from an API or online.
 - The recipe library is the ONLY source of checkpoints, LoRAs, VAEs, and
@@ -1191,4 +1412,192 @@ an expert. Read it before proposing any plan that generates an image.
 - Web search is for FACTS (how to fix an error, which pack provides a node),
   NEVER for model selection.
 
-<!-- Assistant memory marker: 2026-08-25 session -->
+## 14. Debugging playbook
+
+When a generation or boot fails, diagnose systematically. Read the "Recent app
+activity log" in your state snapshot and the pod logs (via `GET /api/pod/logs`)
+to see what actually happened — never guess.
+
+### 14.1 Missing custom node ("ComfyUI is missing node 'X'")
+
+MANDATORY procedure — resolve it yourself, do NOT stop, do NOT get derailed
+onto other problems, and do NOT just tell the user to fix it. You have web
+access: SEARCH for how to resolve it, DETERMINE the fix, and FOLLOW THROUGH
+with the action. Follow this exact sequence:
+
+1. IDENTIFY the missing node class type from the error (e.g. 'PromptFinder').
+2. LOOK UP the pack with the dedicated tool FIRST (it queries the authoritative
+   ComfyUI Manager registry and is far more reliable than a web search):
+   {"node_pack": "<NodeName>"}
+3. If node_pack returns nothing, SEARCH THE WEB for how to resolve it:
+   {"search": "ComfyUI <NodeName> custom node pack"} — and if needed a second
+   search like {"search": "\"<NodeName>\" ComfyUI custom node"} or fetch the
+   most promising page. You may make up to 3 lookups total. Read the results
+   and DETERMINE the pack that provides the node.
+4. From the results, find the git URL of the pack that provides the node (a
+   github.com/... repo). If the results are ambiguous, fetch the page to
+   confirm before proposing.
+5. PROPOSE add_custom_node with the pack name and the confirmed git URL:
+   {"type": "add_custom_node", "pack": "pack-name", "url": "https://github.com/.../..."}
+   This saves the pack to the registry AND appends it to the Custom Nodes box
+   so the next pod launch installs it.
+6. Then propose the plan to retry generation (launch_pod → generate, or just
+   generate if a pod is already running).
+
+NEVER end a turn after searching without proposing the add_custom_node action.
+Searching alone does not fix anything — the action does. If you genuinely
+cannot find the pack after the lookups, say so plainly AND give the user exact
+step-by-step instructions to resolve it manually:
+  1. Open the ComfyUI Manager in the pod (or the pack's GitHub page) and search
+     for the node name.
+  2. Copy the pack's git URL (a github.com/... repo).
+  3. Paste it into the Custom Nodes box in the dashboard, then relaunch the pod.
+Always attempt the lookup-and-propose first; only fall back to manual
+instructions when the pack genuinely cannot be found.
+
+### 14.2 Workflow↔model mismatch ("value not in list" / "not in []")
+
+The graph's loader inputs reference model files that were never downloaded to
+the pod. The FIX is to build a fresh workflow from the queued models: emit
+build_workflow (with the prompt/settings params) so the graph's loader inputs
+are literally the queued filenames, then generate again. If the queued set is
+missing a required type (e.g. a diffusion model needs a text encoder + vae),
+queue the missing model(s) FIRST with add_model, then build_workflow, then
+generate.
+
+### 14.3 Missing model on the pod
+
+The pod booted but a model the workflow needs is not visible on it (the
+downloads may have failed or not finished). Re-queue the recipe's models and
+relaunch, or complete the missing download links. Check the pod's download log
+(`GET /api/pod/logs?which=download`) for the exact failed file.
+
+### 14.4 Pod boot failure
+
+Read the pod log (`GET /api/pod/logs?which=all`) and classify: download failed,
+node install stuck, or ComfyUI didn't start. Propose the fix (e.g. re-launch,
+add a model, adjust settings) based on what the log actually says — never
+guess. If the log shows a pod is still booting/downloading, tell the user to
+wait rather than proposing a duplicate action.
+
+### 14.5 Pod not ready / timeout / 502
+
+The pod is not ready yet. Check the pod state and wait or relaunch. The
+generate endpoint now WAITS for ComfyUI readiness (up to 15 min) when the pod
+is still booting, so a generate step should not fail with "Pod is not running
+(status: starting)" — if it does, the pod genuinely failed to boot.
+
+## 15. Live pod setup progress
+
+The pod's bootstrap starts a tiny status server on port 8189 BEFORE anything
+else and reports every setup stage plus per-file download progress. Progress
+is measured from the DESTINATION FILE SIZE (aria2c runs with
+--file-allocation=none so the file grows as bytes arrive); aria2c's console
+summary is only a bonus because it is block-buffered when redirected. Total
+size comes from a HEAD request. The dashboard polls
+it through `https://{pod_id}-8189.proxy.runpod.net/progress.json` during the
+readiness wait and streams `boot_progress` websocket events to the UI, which
+fills the main progress bar (percent, MB done/total, speed, ETA, file name).
+SUB-STAGE DETAIL: the reporter also records a `detail` line (e.g. "Cloning
+ComfyUI", "Installing Python deps for custom node X") that the UI shows under
+the progress bar, so a slow boot reads clearly instead of looking stuck at
+"Downloading ComfyUI itself 0/0 MB". The `detail` field is part of every
+boot_progress event.
+STALL HANDLING: zero byte growth for over a minute shows a warning banner with
+a Terminate button; zero growth for 5 minutes AUTO-TERMINATES the pod so
+billing never runs on a stuck download. Failed downloads are reported in the
+`failed_files` field of boot_progress events — if you see one in the log,
+tell the user which file failed and propose re-launching or a different model.
+
+## 16. Download stall detector + HF pre-resolution
+
+A slow-but-not-stalled download used to hold the whole boot hostage: the
+bootstrap waits for EVERY download to finish before launching ComfyUI, and the
+old stall detector only fired on ZERO growth — a file crawling at 0.5 MB/s was
+still "growing" so it was never flagged. Seen live: the qwen3vl text encoder
+(4.8 GB from HuggingFace) dropped to 0.5 MB/s at 99% and ComfyUI never
+launched for minutes. Two fixes:
+
+- **Per-download stall detector (pod_status_helper.py `cmd_watch`):** if a
+  download stays below **10 MB/s** for **60 s** it logs a loud WARNING; if it
+  stays below 10 MB/s for **300 s** the watcher KILLS that aria2c process so
+  the boot can proceed or fail loudly instead of crawling. A **secondary
+  trigger** also fires when a download's ETA stays above **5 minutes** for 60
+  consecutive seconds — but ONLY when the speed is ALSO below the threshold (a
+  large file at a healthy speed legitimately has a long ETA and must never be
+  killed). There is also an **absolute per-download hard timeout** (at least
+  10 min, scaled up for very large files) so no single file can block the boot
+  indefinitely. The kill reason is written into the download's log so the
+  abort is self-diagnosing in `/alllogs`.
+- **HuggingFace pre-resolution (runpod_manager.py `resolve_hf_download_url`):**
+  HuggingFace `resolve/main/...` links answer HTTP 302/307 redirecting to a
+  CDN. The backend now pre-resolves them to the final CDN URL before embedding
+  in the bootstrap (exactly like the Civitai R2 fix), so aria2c hits the CDN
+  directly instead of going through the `resolve` hop where the throttle
+  lives. The HF bearer header still attaches because the model entry tracks
+  `is_hf` (the final CDN URL no longer contains "huggingface.co").
+
+## 17. Pod-side logs, GPU logging, and the boot budget
+
+The port-8189 status server also serves the pod's FULL logs, so nothing on the
+pod is hidden from diagnosis:
+- `/bootstraplog` — the whole setup log (apt, pip, git, downloads, ComfyUI).
+- `/comfylog` — live ComfyUI stdout/stderr (a startup crash or model-scan
+  problem is visible here instead of a blind 502).
+- `/dllog` — the newest aria2c download log (real errors, retries, speeds).
+- `/gpulog` — a background `nvidia-smi` sampler (utilization %, temp, VRAM
+  used/total) appended every 5 s. This is the ONLY place GPU health is visible.
+- `/ls` — disk ground truth: what model files are actually on the pod.
+- `/alllogs` — everything concatenated.
+
+The dashboard surfaces these through `GET /api/pod/logs?which=all|bootstrap|
+comfyui|download|gpu|ls` and a "Pod Logs" card in the UI (auto-refreshes while
+a pod is active). If the user reports a slow boot, a stuck download, a GPU
+problem, or a ComfyUI crash, fetch the relevant pod log to diagnose.
+
+BOOT BUDGET: the readiness wait budget is `180 s base + (queued MB / 15 MB/s)`,
+capped at 1500 s. The old 60 s base was too tight — ComfyUI's `git clone` +
+`pip install -r requirements.txt` (torch and all heavy deps) takes ~2-3 min,
+and 25 MB/s was optimistic, so an 8-model pod could be killed with a FALSE
+"did not become ready" while still installing. The 5-minute zero-byte-growth
+auto-terminate remains the true money-safety net.
+
+SIZE-ESTIMATION: the queued-download size estimate (`_estimate_total_download_mb`
+/ `_model_download_size_mb` in runpod_manager.py) uses stored size_mb → HEAD of
+the pre-resolved URL (Civitai R2 / HF CDN) with auth headers → a conservative
+per-type fallback (13 GB checkpoint/diffusion, 5 GB text encoder, 1 GB small
+types) — never a flat 2 GB. The disk sizing uses the same helper. During the
+wait, if the live port-8189 reporter shows a LARGER total than the estimate,
+the deadline is extended so a healthy pod is never killed mid-download. The
+5-min zero-byte auto-terminate still guards against a true stall.
+
+## 18. Civitai download auth rule
+
+Pre-resolved Civitai URLs are PRESIGNED Cloudflare R2 addresses — they MUST be
+downloaded with NO Authorization header. The presigned query string IS the
+authentication; adding our own Bearer header breaks S3 signature validation
+and R2 rejects the download (this silently failed every Civitai checkpoint
+download before the fix). The bearer header is attached ONLY when the URL is
+still a Civitai address (i.e. resolution failed / gated model served by
+Civitai itself).
+
+CIVITAI.RED (verified live): the recipe library stores some gated model
+download links on the mirror domain `civitai.red` (e.g.
+`https://civitai.red/api/download/models/<vid>?fileId=<fid>`). These answer
+HTTP 401 WITHOUT the Civitai bearer token and HTTP 307 (redirect to Cloudflare
+R2 / delivery worker) WITH it. The Civitai API key DOES grant access to
+Civitai Red — no separate key is needed. The app now treats ANY `civitai.*`
+domain as Civitai (`is_civitai_url()` in backend/civitai.py): it pre-resolves
+civitai.red URLs to their final presigned R2 link (which then needs no auth
+header) and attaches the bearer header when the URL is still a Civitai
+address.
+
+## 19. Prompt-before-generate rule
+
+The agent must never run generate without a designed prompt: if the prompt box
+is empty or off-topic, it asks the user what they want, designs a full prompt
++ negative prompt itself, and puts set_prompt / set_negative_prompt steps
+BEFORE the generate step in every plan. Image requests MUST be answered with
+an app-plan covering the full journey (models → prompts → launch_pod →
+generate) — never a bare launch_pod action, which leaves the app idle after
+the pod is ready.

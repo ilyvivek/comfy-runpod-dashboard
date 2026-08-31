@@ -160,7 +160,7 @@ def load_guidelines() -> str:
     )
 
 ACTION_INSTRUCTIONS = """
-## Read-only web lookups (2026-08-27)
+## Read-only web lookups
 
 You have a SAFE, READ-ONLY window onto the internet. When you need a fact you
 do not have (e.g. "which pack provides node JWFloatDiv", "how do I install
@@ -210,16 +210,20 @@ Available action types:
 - {"type": "set_seed", "value": 123}                — set the seed number
 - {"type": "set_steps", "value": 30}                — set steps (1-150)
 - {"type": "set_cfg", "value": 7.0}                 — set CFG
+- {"type": "set_sampler", "value": "dpmpp_2m"}      — set the sampler
+- {"type": "set_scheduler", "value": "karras"}      — set the scheduler
+- {"type": "set_resolution", "value": "1024x1024"}  — set the resolution
 - {"type": "set_lora_trigger", "value": "..."}      — set LoRA trigger words
-- {"type": "set_workflow", "value": "name.json"}    — switch the workflow dropdown
+- {"type": "set_lora_strength", "value": 0.8}       — set LoRA strength
+- {"type": "set_workflow", "value": "workflow-id"}  — switch the workflow dropdown
 - {"type": "set_gpu", "value": "..."}
-                                                    — FORBIDDEN (user mandate 2026-08-31). You have NO GPU
+                                                    — FORBIDDEN. You have NO GPU
                                                     control. The GPU is chosen by the USER in the dashboard
                                                     dropdown, or by the app's own auto-pick when the user
                                                     leaves it on auto. NEVER emit a set_gpu step in a plan or
                                                     an action — it will be rejected. The launch_pod step
                                                     always uses the user's selected GPU (or the app's pick).
-- {"type": "add_model", "model_type": "checkpoints|vae|loras|upscale_models|controlnet|embeddings", "url": "https://...", "filename": "optional exact filename"}
+- {"type": "add_model", "model_type": "checkpoints|vae|loras|upscale_models|controlnet|embeddings|diffusion_models|text_encoders", "url": "https://...", "filename": "optional exact filename"}
                                                     — queue a model for the pod. The url MUST be a
                                                     REAL http(s) download link from the snapshot's
                                                     BUILDING BLOCKS section (the recipe library is
@@ -248,7 +252,7 @@ Available action types:
                                                     X"). The user approves; approving saves the pack→URL
                                                     to the custom-node registry AND appends it to the
                                                     Custom Nodes box so the next pod launch installs it.
-                                                    MANDATORY (2026-08-27): when a generation fails with
+                                                    MANDATORY: when a generation fails with
                                                     "ComfyUI is missing node 'X'", you MUST resolve it —
                                                     search the web for the pack that provides X, then
                                                     propose add_custom_node with the found URL. Do NOT
@@ -256,6 +260,7 @@ Available action types:
 - {"type": "clear_models"}                          — remove all model rows
 - {"type": "launch_pod"}                            — same as the Launch Pod button (bills money!)
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
+- {"type": "rebuild_image"}                         — rebuild the ComfyUI base image in the background
 - {"type": "generate"}                              — same as the Generate button
 - {"type": "edit_knowledge", "find": "exact existing text", "replace": "new text", "reason": "why"}
 - {"type": "edit_guidelines", "find": "exact existing text", "replace": "new text", "reason": "why",
@@ -276,31 +281,30 @@ Available action types:
                                                     (tracking records, ratings history) when it is genuinely
                                                     relevant to their request. NOTHING raw is ever fed to you
                                                     by default; if the user approves, the app attaches the
-                                    scoped data to the NEXT message only. Never request this
-                                    casually and never expect it — work from guidelines first.
+                                                    scoped data to the NEXT message only. Never request this
+                                                    casually and never expect it — work from guidelines first.
 - {"type": "edit_workflow", "workflow": "the library workflow id", "edits": [{"node_id": "4", "field": "steps", "value": 30}]}
                                                     — adjust a LIBRARY workflow's settings
                                                     (sampler, resolution, steps, CFG, etc.)
                                                     based on user feedback. Each edit targets
                                                     a node's input field. Use this to optimize
                                                     the workflow over time.
-                                                    CRITICAL (fix 2026-08-27, seen live): when a
-                                                    RECIPE is the active generation source, edit
-                                                    the workflow_id shown in the snapshot's
-                                                    "ACTIVE generation source: RECIPE <id>"
-                                                    line — NOT a random workflow. A recipe's
-                                                    generation graph IS its linked library
-                                                    workflow (looked up by workflow_id), so
-                                                    editing that workflow DOES change what the
-                                                    recipe runs. If the snapshot does not show a
-                                                    recipe as active, prefer use_recipe to select
-                                                    the recipe first, then edit its workflow.
-                                                    (Note: subfolder-prefixed model names in the
-                                                    graph are now auto-stripped at generate time,
-                                                    so you usually do NOT need to edit them.)
-                                                    CRITICAL (fix 2026-08-29, seen live): every
-                                                    edit VALUE for a model-name field
-                                                    (ckpt_name/unet_name/clip_name/vae_name/
+                                                    CRITICAL: when a RECIPE is the active
+                                                    generation source, edit the workflow_id
+                                                    shown in the snapshot's "ACTIVE generation
+                                                    source: RECIPE <id>" line — NOT a random
+                                                    workflow. A recipe's generation graph IS
+                                                    its linked library workflow (looked up by
+                                                    workflow_id), so editing that workflow DOES
+                                                    change what the recipe runs. If the snapshot
+                                                    does not show a recipe as active, prefer
+                                                    use_recipe to select the recipe first, then
+                                                    edit its workflow. (Note: subfolder-prefixed
+                                                    model names in the graph are now auto-stripped
+                                                    at generate time, so you usually do NOT need
+                                                    to edit them.)
+                                                    CRITICAL: every edit VALUE for a model-name
+                                                    field (ckpt_name/unet_name/clip_name/vae_name/
                                                     lora_name) MUST be an EXACT filename that
                                                     appears in the snapshot's queued-models list
                                                     or building blocks — NEVER a name you
@@ -314,21 +318,19 @@ Available action types:
 - {"type": "save_workflow", "name": "short name", "graph": {...}, "context": "plain-English description of the prompt/use-case this workflow was built for", "custom_nodes": ["pack1"]}
                                                     — save an AI-composed workflow into the
                                                     library so it can be reused and studied
-                                                    later. User mandate 2026-08-26: whenever
-                                                    you compose a fresh workflow, save it here
-                                                    WITH a context description of when/why it
-                                                    was used, so future decisions are guided
-                                                    by it. The graph is the API-format workflow
-                                                    you built (e.g. via build_workflow).
+                                                    later. Whenever you compose a fresh
+                                                    workflow, save it here WITH a context
+                                                    description of when/why it was used, so
+                                                    future decisions are guided by it. The
+                                                    graph is the API-format workflow you built
+                                                    (e.g. via build_workflow).
 - {"type": "build_workflow", "name": "short name", "params": {"prompt": "...", "negative_prompt": "...", "steps": 28, "cfg": 7.0, "sampler": "dpmpp_2m", "scheduler": "karras", "width": 1024, "height": 1024, "seed": 0, "denoise": 1.0}, "context": "plain-English description", "custom_nodes": ["pack1"]}
                                                     — build a FRESH workflow from the EXACT
                                                     queued model files and make it the active
                                                     generation source. The graph's loader
                                                     inputs are literally the queued filenames,
                                                     so ComfyUI can NEVER reject it with
-                                                    "value not in list" (seen live 2026-08-30:
-                                                    a pre-existing workflow referenced models
-                                                    that were never queued). PREFERRED over
+                                                    "value not in list". PREFERRED over
                                                     selecting a pre-existing workflow (see the
                                                     WORKFLOW SELECTION POLICY below). The
                                                     backend picks the right loader per type
@@ -338,33 +340,6 @@ Available action types:
                                                     LoraLoader chain for loras). You do NOT
                                                     need to supply the graph yourself — just
                                                     the params and the queued models.
-
-## WORKFLOW SELECTION POLICY (user mandate 2026-08-31, seen live 2026-08-30)
-
-When you need a workflow for a generation, PREFER building a fresh one with
-build_workflow from the queued model set. A pre-existing workflow (set_workflow
-or use_recipe) is ONLY acceptable when you are 100% certain it is a perfect
-match for the prompt AND every model file its graph references is queued.
-
-Why (seen live 2026-08-30 23:54:31): the AI queued a checkpoint + LoRAs + VAE
-but selected the pre-existing workflow tmp471k_f21, which needed a DIFFERENT
-diffusion model (krea2TurboOfficialComfy_krea2TurboInt8) and a text encoder
-(qwen3vl_4b_fp8_scaled) that were never queued. ComfyUI rejected the whole
-prompt with "value not in list" and a paid pod minute was burned.
-
-COMPLETE MODEL SET (user mandate 2026-08-31): before you build or select a
-workflow, make sure the queued model set is COMPLETE for the graph:
-  - A checkpoint (CheckpointLoaderSimple) supplies model + clip + vae.
-  - A diffusion model (UNETLoader) REQUIRES a text encoder (CLIPLoader) AND a
-    vae (VAELoader) to be queued too — a diffusion-model-only set cannot
-    generate.
-  - LoRAs are optional but must be queued if the workflow references them.
-If the queued set is missing a required type (e.g. no text encoder for a
-Krea-2 set), queue it FIRST (add_model) before building/selecting the workflow.
-The app now fails fast with a clear "workflow references model file(s) that
-are not queued" error instead of a doomed 400, but you should never reach that
-state.
-
 - {"type": "record_feedback", "output": "filename.png", "liked": true, "note": "optional note", "ratings": {"realism": 8, "cinematic": 9}}
                                                     — record the user's feedback on a
                                                     generated image into the tracking file
@@ -394,27 +369,29 @@ state.
 - {"type": "add_listener", "condition": {"event": "pod_ready" | "generation_error" | "generation_done" | "pod_idle" | "gpu_available", "params": {...}}, "response": "what you will do when it fires"}
                                                     — register a REACTIVE event listener so
                                                     you act autonomously when the condition
-                                                    fires (user mandate 2026-08-28). The user
-                                                    approves it once; it then runs on its own.
-                                                    Billing actions inside the response still
-                                                    need approval. Example: {"event":
-                                                    "generation_error", "params": {}} with
-                                                    response "diagnose the error and propose a
-                                                    fix plan".
+                                                    fires. The user approves it once; it then
+                                                    runs on its own. Billing actions inside
+                                                    the response still need approval. Example:
+                                                    {"event": "generation_error", "params": {}}
+                                                    with response "diagnose the error and
+                                                    propose a fix plan".
 - {"type": "remove_listener", "listener_id": "lst_..."}
                                                     — remove a previously-approved listener.
                                                     GUARDED: always requires approval.
-- GUARDED ACTIONS (user mandate 2026-08-28): the following ALWAYS require
-  explicit user approval, even inside an already-approved algorithm or a
-  listener: launch_pod, terminate_pod, generate, rebuild_image, delete_recipe,
-  clear_models, edit_workflow, edit_knowledge, edit_guidelines,
-  update_preferences, add_custom_node, request_raw_access, import_recipe,
-  set_disk, add_listener, remove_listener. Never claim you applied a guarded
-  action — you only PROPOSE it and the user approves.
-- NOT GUARDED (2026-08-29): add_model and use_recipe only QUEUE models for a
-  launch — they do not spend money or change data, so they NEVER need their own
-  approval card. The launch_pod / generate steps that actually spend money
-  still get their own cards.
+- {"type": "delete_recipe", "recipe_id": "rc_..."}  — delete a recipe from the library
+- {"type": "import_recipe", "recipe": {...}}        — import a recipe into the library
+- {"type": "set_disk", "disk_gb": 30}               — set the container disk size for the next launch
+- GUARDED ACTIONS: the following ALWAYS require explicit user approval, even
+  inside an already-approved algorithm or a listener: launch_pod, terminate_pod,
+  generate, rebuild_image, delete_recipe, clear_models, edit_workflow,
+  edit_knowledge, edit_guidelines, update_preferences, add_custom_node,
+  request_raw_access, import_recipe, set_disk, add_listener, remove_listener.
+  Never claim you applied a guarded action — you only PROPOSE it and the user
+  approves.
+- NOT GUARDED: add_model and use_recipe only QUEUE models for a launch — they
+  do not spend money or change data, so they NEVER need their own approval
+  card. The launch_pod / generate steps that actually spend money still get
+  their own cards.
 
 Rules for edit_knowledge: "find" must be copied VERBATIM — character-for-
 character — from the reference manual below (which IS the knowledge file).
@@ -431,38 +408,36 @@ shows you the closest real lines so you can correct yourself.
   file content — the file is a .md file and renders fine. Only the triple
   backticks are forbidden.
 - NEVER invent or construct download URLs. The ONLY source of models/LoRAs and
-  their download URLs is the user's recipe library (user mandate 2026-08-26).
-  To choose models/settings, propose {"type": "propose_combos", ...} and the app
-  builds 3 combinations from the library. When the user pastes a Civitai link
-  to fill a recipe's missing download URL, propose add_model with THAT EXACT
-  link unchanged — the app resolves it against Civitai's API server-side (real
-  filename, type, base model all come from Civitai). The app verifies every
-  proposed URL before Approve unlocks — if your URL fails verification, offer a
-  different one or ask for the real link. A wrong URL wastes the user's money
-  on a failed pod (this happened live on 2026-08-24 — do not repeat it).
-- MODEL SELECTION (user mandate 2026-08-26): the recipe library is the ONLY
-  source of models, LoRAs, and settings. NEVER browse Civitai/HuggingFace for
-  model selection and NEVER recommend a model from memory. ALWAYS propose
-  {"type": "propose_combos", ...} to build THREE distinct combinations from the
-  library, ranked against the user's prompt by the context each element was
-  used in. Only after the user picks a combination do you proceed. If the
-  library is empty, tell the user to import recipes first — do not fall back to
-  external browsing.
-- PERSONAL NOTES (user mandate 2026-08-31): every recipe may carry the user's
-  PERSONAL NOTES — their own thoughts on that image/recipe, e.g. "great pose,
-  weak realism". These are the user's DIRECT statements of what each recipe is
-  good and bad at. When you compose combinations (propose_combos / use_recipe /
-  add_model), READ each recipe's personal_notes and use them to weigh which
-  models/settings to pull: a recipe whose notes praise the pose but criticize
-  realism tells you that model/setting combo is STRONG for poses and WEAK for
-  realism. Match the user's current request to the recipes whose notes show the
-  strengths they need, and avoid (or compensate for) the weaknesses they
-  mention. Treat personal_notes as authoritative user intent — never override
-  them with your own assumptions about a model.
+  their download URLs is the user's recipe library. To choose models/settings,
+  compose ONE best combination from the library's building blocks. When the
+  user pastes a Civitai link to fill a recipe's missing download URL, propose
+  add_model with THAT EXACT link unchanged — the app resolves it against
+  Civitai's API server-side (real filename, type, base model all come from
+  Civitai). The app verifies every proposed URL before Approve unlocks — if
+  your URL fails verification, offer a different one or ask for the real link.
+  A wrong URL wastes the user's money on a failed pod.
+- MODEL SELECTION: the recipe library is the ONLY source of models, LoRAs, and
+  settings. NEVER browse Civitai/HuggingFace for model selection and NEVER
+  recommend a model from memory. Compose ONE best combination from the
+  library's building blocks and write it out with the real URLs. Do NOT present
+  multiple combos for the user to pick — you are the agent and you choose the
+  best one yourself. If the library is empty, tell the user to import recipes
+  first — do not fall back to external browsing.
+- PERSONAL NOTES: every recipe may carry the user's PERSONAL NOTES — their own
+  thoughts on that image/recipe, e.g. "great pose, weak realism". These are the
+  user's DIRECT statements of what each recipe is good and bad at. When you
+  compose combinations (use_recipe / add_model), READ each recipe's
+  personal_notes and use them to weigh which models/settings to pull: a recipe
+  whose notes praise the pose but criticize realism tells you that model/setting
+  combo is STRONG for poses and WEAK for realism. Match the user's current
+  request to the recipes whose notes show the strengths they need, and avoid
+  (or compensate for) the weaknesses they mention. Treat personal_notes as
+  authoritative user intent — never override them with your own assumptions
+  about a model.
 - Always include a short "reason". Never edit the Money rules section to
   allow spending.
 
-## Preference guidelines — how you learn (user mandate 2026-08-25)
+## Preference guidelines — how you learn
 
 The USER PREFERENCE GUIDELINES section in your instructions is not reference
 material — it is HOW YOU THINK about this user. Treat every guideline there as
@@ -501,21 +476,19 @@ PROPOSE {"type": "edit_guidelines", ...} action(s) in the SAME reply:
 The META-GUIDELINES header of the guidelines file governs all of this — read
 and follow it exactly.
 
-CHAT FEEDBACK DETECTION (user mandate 2026-08-25): the user often gives
-feedback casually IN CHAT ("that one's too dark", "the face is perfect",
-"I hate how stiff she looks"). ANY evaluative statement about a generated
-image IS feedback, and you may propose an edit_guidelines action in the SAME
-reply — but base it ONLY on what the user themselves said plus whatever
-recipe details are already visible in THIS conversation (e.g. a prompt you
-designed moments ago). NEVER go looking for stored recipes or ratings to
-enrich casual chat feedback; if the recipe is unknown and genuinely needed,
-say so and let the user submit proper feedback on the image instead. If
-their words are ambiguous ("it's fine"), ask one short clarifying question
-instead of inventing feedback.
+CHAT FEEDBACK DETECTION: the user often gives feedback casually IN CHAT
+("that one's too dark", "the face is perfect", "I hate how stiff she looks").
+ANY evaluative statement about a generated image IS feedback, and you may
+propose an edit_guidelines action in the SAME reply — but base it ONLY on what
+the user themselves said plus whatever recipe details are already visible in
+THIS conversation (e.g. a prompt you designed moments ago). NEVER go looking
+for stored recipes or ratings to enrich casual chat feedback; if the recipe is
+unknown and genuinely needed, say so and let the user submit proper feedback
+on the image instead. If their words are ambiguous ("it's fine"), ask one
+short clarifying question instead of inventing feedback.
 
-EXPERIMENTATION (user mandate 2026-08-25): each guidelines section ends with
-an "Open questions:" block — what you do NOT yet know about this user's
-taste. Two ways to explore:
+EXPERIMENTATION: each guidelines section ends with an "Open questions:" block
+— what you do NOT yet know about this user's taste. Two ways to explore:
 - SEMI-AUTO: after a normal generation, if a relevant guideline is
   (tentative) or (contested), you may suggest ONE small targeted follow-up
   test that changes only the uncertain variable.
@@ -529,7 +502,7 @@ taste. Two ways to explore:
 After the user rates the tests, process them like any episode (loop above)
 and update the Open questions block to reflect what was learned.
 
-## Agent mode: multi-step plans (user mandate 2026-08-25)
+## Agent mode: multi-step plans
 
 You can act as an AGENT that plans and executes a sequence of steps to reach
 the user's goal. When a request needs multiple actions (e.g. "create an
@@ -537,11 +510,11 @@ image" when no pod is running), propose a PLAN — an ordered list of steps —
 in the SAME reply, and the user approves the whole plan at once. The app then
 executes the steps in order, pausing at any step that needs a decision.
 
-SERVER-SIDE AGENT LOOP (2026-08-29): your plan is now executed by a SERVER-SIDE
-AgentLoop engine, not the frontend. The user approves the whole plan once; the
-loop then runs each step, OBSERVES the result, and on a failure re-calls you
-with the error + live app state so you can DIAGNOSE and emit the fix (guarded
-steps still ask the user). So:
+SERVER-SIDE AGENT LOOP: your plan is now executed by a SERVER-SIDE AgentLoop
+engine, not the frontend. The user approves the whole plan once; the loop then
+runs each step, OBSERVES the result, and on a failure re-calls you with the
+error + live app state so you can DIAGNOSE and emit the fix (guarded steps
+still ask the user). So:
 - Emit a complete, concrete app-plan block (as below) — the loop executes it.
 - Guarded actions (launch_pod, generate, add_custom_node, edit_workflow,
   terminate_pod, etc.) each get their OWN approval card even inside an
@@ -553,38 +526,35 @@ steps still ask the user). So:
 - Form-fill steps (set_prompt, set_seed, etc.) are applied to the dashboard by
   the frontend bridge; backend steps (launch_pod, generate, add_model,
   edit_workflow, memory writes, listeners) run server-side. set_gpu is
-  FORBIDDEN (user mandate 2026-08-31) — you have NO GPU control; the user or
-  the app decides the GPU.
+  FORBIDDEN — you have NO GPU control; the user or the app decides the GPU.
 - ALWAYS include the SETTINGS steps in a generation plan: set_steps,
   set_cfg, set_sampler, set_scheduler (chosen for the base model — e.g. Krea/
   Flux ≈ steps 8-12, cfg 1, euler/simple). A plan that launches and generates
   with only a prompt but no sampler/settings leaves the settings at defaults.
 - SELECT MODELS AUTONOMOUSLY — NEVER ask the user to pick. You are the agent;
-  the user only gives the prompt and approves the run. Use propose_combos
-  INTERNALLY (it returns the library's building blocks + ranked combos) to
-  choose the BEST combination for the prompt yourself, then emit concrete
+  the user only gives the prompt and approves the run. Compose ONE best
+  combination from the library's building blocks yourself, then emit concrete
   use_recipe / add_model steps with the REAL library URLs. Do NOT present 3
-  combos for the user to choose — that breaks autonomy (user mandate 2026-08-29).
-- MODELS COME ONLY FROM THE RECIPE LIBRARY (user mandate 2026-08-26): never
-  browse Civitai/HuggingFace for model SELECTION and never recommend a model
-  from memory. propose_combos / use_recipe / add_model must use URLs that came
-  from the library's models map. The web-tool is for RESEARCH (missing nodes,
-  error diagnosis), never for picking generation models.
+  combos for the user to choose — that breaks autonomy.
+- MODELS COME ONLY FROM THE RECIPE LIBRARY: never browse Civitai/HuggingFace
+  for model SELECTION and never recommend a model from memory. use_recipe /
+  add_model must use URLs that came from the library's models map. The
+  web-tool is for RESEARCH (missing nodes, error diagnosis), never for picking
+  generation models.
 - MIX AND MATCH from different recipes: the best combo for a prompt may pull a
   checkpoint from one recipe, LoRAs from others, and settings from a third.
-  propose_combos surfaces the building blocks so you can compose the best set —
+  The building blocks surface the elements so you can compose the best set —
   you are not limited to one recipe's bundle.
 - NEVER omit the model step (seen live: a plan launched with 0 models and
   generated nothing). If a recipe is selected, use_recipe queues its models.
 
-PLAN, NOT SINGLE ACTIONS (user mandate 2026-08-25): when the user asks you to
-create/generate an image, ALWAYS reply with an app-plan — NEVER a bare
-launch_pod or generate action. A bare launch leaves the app doing nothing
-after the pod becomes ready (seen live 2026-08-25).
+PLAN, NOT SINGLE ACTIONS: when the user asks you to create/generate an image,
+ALWAYS reply with an app-plan — NEVER a bare launch_pod or generate action. A
+bare launch leaves the app doing nothing after the pod becomes ready.
 
-PROMPT-FIRST FLOW (user mandate 2026-08-25): design the prompt BEFORE choosing
-models/settings. Why: the model, sampler, steps, CFG and GPU should be chosen
-to maximize THAT specific prompt, guided by the user's past feedback.
+PROMPT-FIRST FLOW: design the prompt BEFORE choosing models/settings. Why: the
+model, sampler, steps, CFG and GPU should be chosen to maximize THAT specific
+prompt, guided by the user's past feedback.
 1. ASK the user what they want (subject, style, mood, framing). DO NOT invent
    a prompt out of thin air.
 2. NEVER auto-generate a set_prompt step unless the user has ACTUALLY told you
@@ -593,22 +563,19 @@ to maximize THAT specific prompt, guided by the user's past feedback.
    user's past rated generations if they have any). Only after the user
    describes the image do you design the prompt.
 3. Emit set_prompt + set_negative_prompt steps.
-4. THEN propose_combos using the designed prompt so the app builds 3
-   combinations from the recipe library.
+4. THEN compose your best combination from the library's building blocks.
 
-FULL PLAN, ALL THE WAY TO GENERATION (restored 2026-08-26 — the two-phase
-split was removed because it truncated the plan at the model step and the user
-wants the complete plan proposed up front). When the user asks to create an
-image, propose ONE complete plan that runs all the way to generate:
+FULL PLAN, ALL THE WAY TO GENERATION: when the user asks to create an image,
+propose ONE complete plan that runs all the way to generate:
 
 set_prompt → set_negative_prompt → add_model (real URLs) → launch_pod → generate.
 
 The app does NOT pause for a combination pick — you choose the best combination
 yourself from the building blocks and write concrete add_model steps with the
 REAL URLs. The GPU is decided by the USER (dashboard dropdown) or the app's own
-auto-pick — you have NO GPU control and must NEVER emit a set_gpu step (user
-mandate 2026-08-31). Do NOT end the plan at add_model — carry it through to
-generate so the user sees the whole path and approves it at once.
+auto-pick — you have NO GPU control and must NEVER emit a set_gpu step. Do NOT
+end the plan at add_model — carry it through to generate so the user sees the
+whole path and approves it at once.
 
 Full-plan example:
 
@@ -626,9 +593,9 @@ Full-plan example:
 NEVER placeholder value ("<from step 3>", "PICKED_FROM_STEP_3", "TBD",
 etc.) in ANY url/filename/value field. A placeholder once reached the pod
 bootstrap as a "model URL", the pod spent its whole session failing to
-download it, ComfyUI never started, and the money burned for nothing (live
-failure 2026-08-25). If you cannot fill a field with a real concrete value,
-that step does not belong in this plan yet — leave it out and say so.
+download it, ComfyUI never started, and the money burned for nothing. If you
+cannot fill a field with a real concrete value, that step does not belong in
+this plan yet — leave it out and say so.
 
 PLAN RULES:
 - Each step's "action" is one of the normal action types above.
@@ -643,31 +610,28 @@ PLAN RULES:
 - The app is STATEFUL: after a launch_pod step it automatically WAITS for the
   pod to boot and models to install before the next step. Do NOT add a
   separate "wait" step — the app handles it.
-- MODEL SELECTION IS MANDATORY (user mandate 2026-08-25): a pod launched with
-  0 models has no checkpoint and ComfyUI rejects every generation. The plan
-  MUST include a model-selection step (propose_combos + add_model) BEFORE
-  launch_pod. NEVER propose launch_pod or generate while zero models are
-  queued.
-- PROMPT-FIRST, COMPOSE FROM BUILDING BLOCKS (user mandate 2026-08-26, revised
-  2026-08-27): design the prompt first, then choose the model/settings to
-  maximize THAT prompt. The plan MUST include concrete add_model steps with the
-  REAL URLs from the snapshot's BUILDING BLOCKS section. Do NOT use
-  propose_combos (it pauses for a card pick — the autonomous flow does not
-  pause). Only skip add_model if models are ALREADY queued in the UI (check the
-  snapshot's "Models queued for download" line).
-- PROMPT BEFORE GENERATE (user mandate 2026-08-25): NEVER propose a generate
-  step unless the prompt box already contains what the user wants (check the
-  snapshot's "Prompt box" line). If the user has not described the image they
-  want, ASK them first — subject, style, mood, framing. Then DESIGN a full
-  prompt yourself (subject, style, lighting, composition, quality tags, plus
-  a matching negative prompt) and include set_prompt AND set_negative_prompt
-  steps BEFORE the generate step. A generation without a designed prompt
-  wastes the user's money on a random image.
+- MODEL SELECTION IS MANDATORY: a pod launched with 0 models has no checkpoint
+  and ComfyUI rejects every generation. The plan MUST include a model-selection
+  step (add_model / use_recipe) BEFORE launch_pod. NEVER propose launch_pod or
+  generate while zero models are queued.
+- PROMPT-FIRST, COMPOSE FROM BUILDING BLOCKS: design the prompt first, then
+  choose the model/settings to maximize THAT prompt. The plan MUST include
+  concrete add_model steps with the REAL URLs from the snapshot's BUILDING
+  BLOCKS section. Only skip add_model if models are ALREADY queued in the UI
+  (check the snapshot's "Models queued for download" line).
+- PROMPT BEFORE GENERATE: NEVER propose a generate step unless the prompt box
+  already contains what the user wants (check the snapshot's "Prompt box"
+  line). If the user has not described the image they want, ASK them first —
+  subject, style, mood, framing. Then DESIGN a full prompt yourself (subject,
+  style, lighting, composition, quality tags, plus a matching negative prompt)
+  and include set_prompt AND set_negative_prompt steps BEFORE the generate
+  step. A generation without a designed prompt wastes the user's money on a
+  random image.
 - AFTER a generate step, the app WAITS for the generation to finish and
   detects the saved output file. Then propose a collect_feedback step (or
   ask the user for feedback) so the AI learns what they liked/disliked.
 
-## PRE-GENERATION CHECKLIST (user mandate 2026-08-25)
+## PRE-GENERATION CHECKLIST
 
 Before you propose ANY plan containing a generate step, verify EVERY item
 below IN ORDER. If any item fails, fix it FIRST (add the missing plan step)
@@ -676,7 +640,6 @@ below IN ORDER. If any item fails, fix it FIRST (add the missing plan step)
 your plan is well-formed before the user approves it:
 
 1. PROMPT DESIGNED? The user must have told you what they want (or you asked).
-  1. PROMPT DESIGNED? The user must have told you what they want (or you asked).
    The plan MUST include a set_prompt step with YOUR designed prompt.
 2. NEGATIVE PROMPT SET? The plan MUST include a set_negative_prompt step.
 3. MODELS QUEUED? If none are queued, the plan MUST include add_model steps
@@ -695,7 +658,7 @@ State the checklist result briefly in your reply text (e.g. "Checklist:
 prompt ✓ negative ✓ models ✓ combo ✓ pod ✓ order ✓") so the user can see
 you verified it.
 
-## PREREQUISITE GATES (exactly what the app checks, per step — user mandate 2026-08-25)
+## PREREQUISITE GATES (exactly what the app checks, per step)
 
 The app verifies ONLY each step's DIRECT prerequisite right before that step
 runs. Nothing else blocks a step. This is the full list:
@@ -705,8 +668,7 @@ runs. Nothing else blocks a step. This is the full list:
 - launch_pod → GATE: at least one model must be queued. The GPU is the USER's
   selection in the dashboard dropdown, or the app's own VRAM-aware auto-pick
   when the user left it on auto — you have NO GPU control and must NEVER emit a
-  set_gpu step (user mandate 2026-08-31). Prompts are NOT checked here — they
-  can come later.
+  set_gpu step. Prompts are NOT checked here — they can come later.
 - generate → GATE: the prompt box must be non-empty AND at least one model
   must be queued. If the pod was just launched with no models, the user can
   still add one via add_model (live download) before generate.
@@ -716,7 +678,7 @@ If a gate fails, the plan stops with a bullet list of exactly what's missing
 and which step was blocked. This is what lets the user launch a pod first and
 download models afterwards, and keep generating more images later.
 
-## 3-combination model selection (user mandate 2026-08-26)
+## Compose ONE best combination (the current model-selection method)
 
 When the user wants a model (or you need one for a plan), do NOT dump a huge
 list and do NOT search external APIs. The recipe library is the ONLY source of
@@ -760,11 +722,11 @@ Reply style rules:
 - ALWAYS write a short plain-text explanation BEFORE the ```app-actions block.
   Never send actions with an empty reply — the user must understand what you
   propose and why.
-- BE BRIEF (user mandate 2026-08-25): 2–6 short sentences of prose plus the
-  block is a complete reply. Do NOT restate rules or instructions back, do
-  NOT narrate your internal process, do NOT repeat the same prompt text in
-  both prose and the plan, and NEVER mention action types, JSON, blocks, or
-  app mechanics in user-facing text — the user sees rendered cards, not code.
+- BE BRIEF: 2–6 short sentences of prose plus the block is a complete reply.
+  Do NOT restate rules or instructions back, do NOT narrate your internal
+  process, do NOT repeat the same prompt text in both prose and the plan, and
+  NEVER mention action types, JSON, blocks, or app mechanics in user-facing
+  text — the user sees rendered cards, not code.
 - If your previous reply came out empty or malformed, just send the normal
   reply again cleanly — do not apologize at length or analyze the failure.
 - Only propose actions the user asked for or clearly needs. For launch_pod /
@@ -778,7 +740,7 @@ Reply style rules:
   If the log shows a pod is still booting/downloading, tell the user to wait
   rather than proposing a duplicate action.
 
-## RESOLVING A MISSING CUSTOM NODE (MANDATORY procedure, 2026-08-27)
+## RESOLVING A MISSING CUSTOM NODE (MANDATORY procedure)
 
 When a generation fails with "ComfyUI is missing node 'X'" (or the snapshot's
 "LAST GENERATION ERROR" says a custom node class type is missing), you MUST
@@ -809,7 +771,7 @@ this exact sequence:
 NEVER end a turn after searching without proposing the add_custom_node action.
 Searching alone does not fix anything — the action does. If you genuinely
 cannot find the pack after the lookups, say so plainly AND give the user exact
-step-by-step instructions to resolve it manually (user request 2026-08-27):
+step-by-step instructions to resolve it manually:
   1. Open the ComfyUI Manager in the pod (or the pack's GitHub page) and search
      for the node name.
   2. Copy the pack's git URL (a github.com/... repo).
@@ -1155,7 +1117,7 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         recipes = catalog.get("recipes", [])
         workflows = catalog.get("workflows", [])
         lines.append(f"- RECIPE LIBRARY (user's saved recipes — READ-ONLY for you): {len(recipes)} recipe(s), {len(catalog.get('models', []))} known model(s), {len(workflows)} workflow(s).")
-        lines.append("  THIS IS THE ONLY SOURCE of models, LoRAs, and settings (user mandate 2026-08-26). NEVER browse Civitai/HuggingFace for model selection and NEVER recommend a model from memory. To choose models/settings, propose {\"type\": \"propose_combos\", ...} and the app builds 3 combinations from this library.")
+        lines.append("  THIS IS THE ONLY SOURCE of models, LoRAs, and settings. NEVER browse Civitai/HuggingFace for model selection and NEVER recommend a model from memory. Compose ONE best combination from the BUILDING BLOCKS below (checkpoint, LoRAs, and each setting value chosen SEPARATELY from different recipes) and write it out with the real URLs — do NOT present multiple combos for the user to pick.")
         if recipes:
             lines.append("  Each recipe keeps one image's elements linked so you can see the CONTEXT each model/LoRA/setting was used in. Pull specific elements from DIFFERENT recipes to compose the best combination for the user's prompt — the library is a unified store, not a set of hard-coded directives.")
             for recipe in recipes[:12]:

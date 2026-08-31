@@ -1,9 +1,41 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-31 (fifty-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-31 (fifty-second handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-31, session 51 — 10:30 RUN BOOT-TIMEOUT FIX, exe REBUILT, pending
+**NEW (2026-08-31, session 52 — AI-AGENT INPUT FILES RESTRUCTURED, exe REBUILT, pending
+user verification):** the user asked to load ALL the AI agent's input files, analyze
+contradictions, and reformat/restructure them so the agent knows exactly what to do.
+The goal: the agent autonomously takes user input → runs the full generation →
+downloads the image, and debugs errors in real time. All 6 changes implemented and
+the exe REBUILT (`dist\ComfyRunPodDashboard.exe`):
+- **`backend/assistant_knowledge.md` REWRITTEN** — now a clean current-behavior
+  reference manual (no bug-fix history, fixed numbering §1-§19, complete action
+  reference, autonomous full-plan flow, a new §14 Debugging playbook). Fixed
+  contradictions: propose_combos (removed — compose ONE best combination), stale
+  TWO-PHASE flow (removed — full plan to generate), tracking-blindfold mismatch
+  (knowledge no longer claims the snapshot shows ratings/correlations), GPU control
+  (AI has NO control; user/app picks), stale default model (now
+  deepseek/deepseek-v4-flash-0731), dead actions (browse_models/search_civitai
+  removed), incomplete action list (added set_sampler/set_scheduler/set_resolution/
+  set_lora_strength/build_workflow/add_custom_node/add_listener/remove_listener/
+  request_raw_access/edit_guidelines/rebuild_image/set_disk/delete_recipe/
+  import_recipe).
+- **`backend/assistant.py` ACTION_INSTRUCTIONS REWRITTEN** — contradiction-free:
+  one-line action reference, autonomous flow, guarded vs not-guarded clearly
+  separated, no stale propose_combos/browse_models references.
+- **`backend/assistant_guidelines.md`** — moved the GPU rule from Model selection
+  into the GPU selection section (which was "(none learned yet)").
+- **`backend/assistant_calibration.md` DELETED** — retired 2026-08-25, dead weight.
+- **`backend/assistant.py` snapshot text** — the RECIPE LIBRARY line no longer tells
+  the AI to "propose propose_combos"; it now says compose ONE best combination.
+- **`frontend/app.js`** — stale "browse_models → add_model" error message fixed to
+  "add_model / use_recipe".
+- Verified: backend imports clean, `node --check` passes, no references to the
+  deleted calibration file, exe REBUILT. The user must verify the AI agent still
+  runs the full autonomous flow (Section 3D) and that the AI's replies no longer
+  mention propose_combos / browse_models / 3-combo picks.
+**EARLIER (2026-08-31, session 51 — 10:30 RUN BOOT-TIMEOUT FIX, exe REBUILT, pending
 user verification):** the user's 10:30 run (pod `b7ruvfm54id56y`, A40 48 GB)
 failed with "ComfyUI did not become ready in time — generation cancelled" after
 222 s. ROOT CAUSE (diagnosed from `dist/dashboard.log`): the queued-download

@@ -232,8 +232,6 @@ Guidelines:
   each setting value chosen SEPARATELY from different recipes) and write it out
   in your reply text with the real URLs, so the user can confirm it before the
   plan runs. Never use a placeholder URL. (standing method rule, 2026-08-27)
-- The app auto-selects the cheapest GPU with enough VRAM for the queued models;
-  never pick a GPU yourself. (standing method rule, 2026-08-27)
 
 Open questions:
 - Does the user prioritize photorealism over all, or do stylized looks ever
@@ -247,7 +245,8 @@ Open questions:
 
 Guidelines:
 
-(none learned yet)
+- The app auto-selects the cheapest GPU with enough VRAM for the queued models;
+  never pick a GPU yourself. (standing method rule, 2026-08-27)
 
 Open questions:
 - Does the user notice or care about speed differences between viable GPUs,
