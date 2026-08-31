@@ -167,6 +167,17 @@ do not duplicate them here.
 - **2026-08-31 IMPORT-FUNCTIONALITY REFINEMENTS (this session, exe REBUILT,
   pending user verification).** The user requested 8 import refinements; all
   implemented and the exe was rebuilt (`dist\ComfyRunPodDashboard.exe`):
+  - **FOLLOW-UP (user report): file selector in the second window.** The user's
+    import workflow is: send metadata from the browser → click Import on the
+    browser card → select the downloaded image file in the SECOND window so its
+    embedded ComfyUI graph merges with the browser's metadata. The first pass
+    removed the browser draft on Import, which broke the merge. FIXED: added a
+    "Add the downloaded image file" selector (`#recipe-file-merge`) shown only
+    after a browser import, plus `mergeRecipeWithFile()` which parses the file,
+    merges it with the browser draft via `/api/recipes/merge` (file = graph
+    source, browser = URL source), re-renders, and runs the AI autocomplete.
+    Wired in `wireRecipeImport()` (native dialog when available, hidden input
+    fallback); hidden on modal open/close.
   - **Recipe card thumbnails** — each Recipe Library card now shows a 56px
     thumbnail of the source image/video (`recipe.source_image_url`).
   - **Browser-sent draft cards clear after Import** — new
@@ -1023,8 +1034,9 @@ do not duplicate them here.
 
 ### 3E. USER MUST VERIFY THE IMPORT-FUNCTIONALITY REFINEMENTS (2026-08-31, exe REBUILT)
 
-The exe was rebuilt with all 8 import refinements. The user must test in the
-app (per the test instructions in the completion summary):
+The exe was rebuilt with all 8 import refinements PLUS the follow-up file-merge
+fix. The user must test in the app (per the test instructions in the completion
+summary):
 1. Recipe Library cards show a thumbnail of the source image.
 2. Importing a browser-sent draft clears its card.
 3. Edit shows the real stored URLs and editable settings; saving persists them.
@@ -1033,6 +1045,10 @@ app (per the test instructions in the completion summary):
 5. Delete asks for confirmation first.
 6. Model names are click-to-copy.
 7. The "…or paste a civitai.red image link" section is gone.
+8. **FILE MERGE (the user's core workflow):** after clicking Import on a
+   browser-sent card, the second window shows "Add the downloaded image file" —
+   selecting the downloaded image merges its embedded graph with the browser's
+   metadata (URLs, prompt) and re-renders the combined result.
 If any check fails, the returned data should be sufficient to diagnose without
 another round-trip.
 

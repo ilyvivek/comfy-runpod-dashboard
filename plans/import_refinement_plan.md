@@ -29,6 +29,22 @@
 - **Edit modal**: wrap the form in `.feedback-main.recipe-split` with the source image in the left pane (`id="edit-recipe-source-pane"`).
 - **New generic confirm modal** (`#confirm-overlay`) with message + Cancel / Delete buttons.
 
+### FOLLOW-UP FIX (2026-08-31, user report): file selector in the second window
+
+The user's import workflow is: (1) send metadata from the browser, (2) click
+Import on the browser card, (3) select the downloaded image file in the SECOND
+window so its embedded ComfyUI graph merges with the browser's metadata. The
+first pass removed the browser draft from the backend on Import, which broke
+the merge (the file-import path's `mergeWithScriptDraft()` could no longer find
+the browser draft). FIXED:
+- Added a "Add the downloaded image file" selector (`#recipe-file-merge`) to the
+  second window's form pane, shown ONLY after a browser import.
+- New `mergeRecipeWithFile(file)` parses the file, merges it with the current
+  browser draft via `/api/recipes/merge` (file = graph source, browser = URL
+  source), re-renders, and runs the AI autocomplete.
+- Wired the selector in `wireRecipeImport()` (native dialog when available,
+  hidden input fallback). Hidden on modal open/close.
+
 ### Frontend JS (`frontend/app.js`) — DONE
 
 - **Shared helper** `sizeImageToFit(img, panelWidth)` — the exact ratio logic from the Rate window (maxH = 80% viewport, maxW = 96% viewport − panel width, fit largest rectangle). Used in `openFeedbackModal`, `showImportImage`, `showImportImageFromBase64`, and `openRecipeEdit`.

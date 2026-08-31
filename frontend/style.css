@@ -1023,6 +1023,20 @@ body.resizing .topbar { transition: none; }
 .recipe-section { margin-top: 16px; }
 .recipe-section .field-label { margin-top: 10px; }
 .hint-inline { font-weight: 400; color: var(--text-2); font-size: 11px; letter-spacing: 0; }
+/* File-merge row in the second window (user mandate 2026-08-31): lets the user
+   select the downloaded image file after a browser import so its embedded graph
+   merges with the browser's metadata. */
+.recipe-file-merge {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border: 1px dashed var(--border-bright);
+    border-radius: var(--radius-sm);
+    background: rgba(52, 211, 153, 0.04);
+}
+.recipe-file-merge[hidden] { display: none; }
+.recipe-file-merge .field-label { margin: 0 0 6px; }
+.recipe-file-merge-row { display: flex; align-items: center; gap: 10px; }
+.recipe-file-merge-row .btn { white-space: nowrap; }
 /* Received drafts from the TamperMonkey bridge (user mandate 2026-08-28). */
 .recipe-drafts { margin: 18px 20px 0; }
 .recipe-drafts-list {

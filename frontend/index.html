@@ -290,6 +290,19 @@
                         <div class="feedback-body recipe-form-pane">
                             <label class="field-label" for="recipe-name">Recipe name</label>
                             <input id="recipe-name" class="input" placeholder="Name this recipe">
+                            <!-- FILE MERGE (user mandate 2026-08-31): after importing
+                                 from a browser-sent card, the user selects the
+                                 downloaded image file so its embedded ComfyUI graph
+                                 merges with the browser's metadata (URLs, prompt).
+                                 Shown ONLY after a browser import. -->
+                            <div class="recipe-file-merge" id="recipe-file-merge" hidden>
+                                <div class="field-label">Add the downloaded image file <span class="hint-inline">(merges its embedded graph with the browser data)</span></div>
+                                <div class="recipe-file-merge-row">
+                                    <button class="btn btn-ghost btn-small" id="recipe-merge-file">Select image file…</button>
+                                    <span class="hint-inline" id="recipe-merge-file-name"></span>
+                                </div>
+                            </div>
+                            <input type="file" id="recipe-merge-file-input" accept=".png,.mp4,.mov,.m4v" hidden>
                             <!-- Conflicting values between the file and the image page
                                  (user mandate 2026-08-28): each row offers a File /
                                  Image page choice. Shown only when the merge finds a

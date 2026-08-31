@@ -1460,6 +1460,10 @@ function openRecipeModal() {
     // import never lingers (user mandate 2026-08-31).
     const imgWrap = $("recipe-import-image-wrap");
     if (imgWrap) imgWrap.hidden = true;
+    // Hide the file-merge selector — it only shows after a browser import
+    // (user mandate 2026-08-31).
+    const mergeBox = $("recipe-file-merge");
+    if (mergeBox) mergeBox.hidden = true;
     $("recipe-overlay").hidden = false;
     // Load any drafts the TamperMonkey bridge sent (user mandate 2026-08-28).
     loadReceivedDrafts();
@@ -1528,10 +1532,80 @@ async function importDraftFromUrl(imageUrl) {
         } catch (err) {
             log(`[Dashboard] Could not remove the consumed draft: ${err?.message || err}`, "warn");
         }
+        // FILE MERGE (user mandate 2026-08-31): the user's workflow is to send
+        // the browser metadata AND the downloaded image, then merge both. Show
+        // the "Add the downloaded image file" selector in the second window so
+        // the file's embedded ComfyUI graph merges with the browser's data.
+        const mergeBox = $("recipe-file-merge");
+        if (mergeBox) {
+            mergeBox.hidden = false;
+            $("recipe-merge-file-name").textContent = "";
+        }
     } catch (err) {
         const msg = err?.message || String(err);
         showImportMessage(`Import failed: ${msg}`, "error");
         log(`[Dashboard] Draft import FAILED: ${msg}`, "err");
+    }
+}
+
+/* MERGE THE DOWNLOADED IMAGE FILE with the current browser draft (user mandate
+   2026-08-31). The user's import workflow is: (1) send the metadata from the
+   browser, (2) click Import on the browser card, (3) select the downloaded
+   image file in the second window so its embedded ComfyUI graph merges with
+   the browser's metadata (URLs, prompt). The file is the source of truth for
+   the graph; the browser draft is the source of truth for download URLs. */
+async function mergeRecipeWithFile(file) {
+    if (!file || !recipeDraft) return;
+    showImportMessage("Reading the image file's embedded recipe...", "info");
+    log(`[Dashboard] Merging downloaded file ${file.name} with the browser draft.`);
+    try {
+        const buf = new Uint8Array(await file.arrayBuffer());
+        let bin = "";
+        const CHUNK = 0x8000;
+        for (let i = 0; i < buf.length; i += CHUNK) {
+            bin += String.fromCharCode.apply(null, buf.subarray(i, i + CHUNK));
+        }
+        const data = await api("/api/recipes/import", {
+            method: "POST",
+            body: JSON.stringify({ filename: file.name, data_base64: btoa(bin) }),
+        });
+        const fileDraft = data.draft;
+        // Show the file's image in the split-screen pane.
+        showImportImage(file);
+        // Merge: file = graph source, browser draft = URL source.
+        const merged = await api("/api/recipes/merge", {
+            method: "POST",
+            body: JSON.stringify({ file_draft: fileDraft, script_draft: recipeDraft }),
+        });
+        recipeDraft = merged.draft || recipeDraft;
+        const conflicts = Array.isArray(merged.conflicts) ? merged.conflicts : [];
+        if (conflicts.length) {
+            showImportMessage(`⚠ ${conflicts.length} conflicting value(s) between the file and the image page. Review the resource rows below — the file's value is used by default; use the buttons to take the image page's value instead.`, "warn");
+            renderConflicts(conflicts);
+        } else {
+            renderConflicts([]);
+        }
+        // Re-render with the merged data, then run the AI missing-data search.
+        renderRecipePreview(data.problems || [], []);
+        $("recipe-merge-file-name").textContent = file.name;
+        showImportMessage("File merged with the browser data. AI is searching for missing data...", "info");
+        try {
+            const auto = await api("/api/recipes/autocomplete", {
+                method: "POST",
+                body: JSON.stringify({ draft: recipeDraft }),
+            });
+            recipeDraft = auto.draft || recipeDraft;
+            renderRecipePreview(auto.problems || [], auto.auto_notes || []);
+            log(`[Dashboard] Merge + autocomplete done: ${(auto.auto_notes || []).length} note(s), ${(auto.problems || []).length} item(s) still need input.`);
+        } catch (err) {
+            const msg = err?.message || String(err);
+            showImportMessage(`AI search failed: ${msg}`, "error");
+            log(`[Dashboard] AI auto-completion failed after merge: ${msg}`, "err");
+        }
+    } catch (err) {
+        const msg = err?.message || String(err);
+        showImportMessage(`File merge failed: ${msg}`, "error");
+        log(`[Dashboard] File merge FAILED for ${file.name}: ${msg}`, "err");
     }
 }
 
@@ -1541,6 +1615,9 @@ function closeRecipeModal() {
     recipeConflicts = [];
     renderConflicts([]);
     renderAutoNotes([]);
+    // Hide the file-merge selector on close (it only shows after a browser import).
+    const mergeBox = $("recipe-file-merge");
+    if (mergeBox) mergeBox.hidden = true;
 }
 
 /* Show a message INSIDE the import window (fix 2026-08-28): errors and status
@@ -2141,6 +2218,38 @@ function wireRecipeImport() {
     // NOTE (2026-08-31): the "…or paste a civitai.red image link" fallback was
     // REMOVED — the TamperMonkey bridge handles that inside the browser, and
     // the received drafts appear in the "Images sent from the browser" list.
+    // FILE MERGE (user mandate 2026-08-31): after importing from a browser
+    // card, the user selects the downloaded image file so its embedded graph
+    // merges with the browser's metadata. Uses the same native dialog (which
+    // opens in the civitai-red-downloads folder) when available.
+    const mergeBtn = $("recipe-merge-file");
+    const mergeInput = $("recipe-merge-file-input");
+    if (mergeBtn && mergeInput) {
+        mergeBtn.addEventListener("click", async () => {
+            if (window.pywebview && window.pywebview.api && window.pywebview.api.open_import_dialog) {
+                try {
+                    const picked = await window.pywebview.api.open_import_dialog();
+                    if (picked && picked.data_base64) {
+                        // Reconstruct a File-like object from the base64 for the
+                        // merge path (it needs file.arrayBuffer()).
+                        const bin = atob(picked.data_base64);
+                        const bytes = new Uint8Array(bin.length);
+                        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                        const file = new File([bytes], picked.name || "import.png", { type: "image/png" });
+                        mergeRecipeWithFile(file);
+                        return;
+                    }
+                } catch (err) {
+                    log(`[Dashboard] Native merge dialog failed: ${err?.message || err} — falling back.`, "warn");
+                }
+            }
+            mergeInput.click();
+        });
+        mergeInput.addEventListener("change", () => {
+            mergeRecipeWithFile(mergeInput.files[0]);
+            mergeInput.value = "";
+        });
+    }
     const drop = $("recipe-drop");
     const fileInput = $("recipe-file");
     // FIRST SCREEN: the drop box. Clicking it opens the file picker in the
