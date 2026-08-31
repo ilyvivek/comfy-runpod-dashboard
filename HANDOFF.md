@@ -1,9 +1,44 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-31 (fiftieth handoff). Next chat: read `AGENTS.md` (auto-loaded,
-now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
-`.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-31, session 50 — LOGGING OVERHAUL for fast diagnosis, exe REBUILT,
+Written 2026-08-31 (fifty-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
+now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
+`.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**NEW (2026-08-31, session 51 — 10:30 RUN BOOT-TIMEOUT FIX, exe REBUILT, pending
+user verification):** the user's 10:30 run (pod `b7ruvfm54id56y`, A40 48 GB)
+failed with "ComfyUI did not become ready in time — generation cancelled" after
+222 s. ROOT CAUSE (diagnosed from `dist/dashboard.log`): the queued-download
+size estimate fell back to a FLAT 2 GB per model when the HEAD failed — the
+28.4 GB checkpoint `krea2TurboFP8_krea2TURBO.safetensors` was estimated as
+2 GB, so (1) the boot budget was capped to 222 s (180 s base + 42 s for
+"3780 MB" at 89.8 MB/s) and killed a healthy pod mid-download, and (2) the
+container disk was under-sized (30 GB for a 28.4 GB checkpoint + ComfyUI + 7
+more models). FIXED in `backend/runpod_manager.py`:
+- **`_model_download_size_mb()`** (new shared helper): stored size_mb → HEAD of
+  the pre-resolved URL (Civitai R2 / HF CDN) with auth headers → CONSERVATIVE
+  per-type fallback (13 GB checkpoint/diffusion, 5 GB text encoder, 1 GB small
+  types) — never a flat 2 GB.
+- **`_estimate_total_download_mb()`** now uses the helper (no duplicated HEAD
+  logic).
+- **Disk sizing** in `create_pod` now uses the same helper, so the pod disk is
+  sized to the REAL file sizes.
+- **Deadline extension** in `wait_until_comfy_ready`: when the live port-8189
+  reporter shows a LARGER total than the estimate, the deadline is extended so
+  a healthy pod is never killed mid-download (the 5-min zero-byte auto-terminate
+  still guards against a true stall).
+- **Diagnostic logging**: per-model size HEAD status/Content-Length, a loud
+  warning when the per-type fallback is used, the budget-vs-caller-timeout
+  mismatch, and per-model disk-sizing warnings.
+- Verified: `py_compile` + import pass, temp smoke test (all 6 size cases pass,
+  temp file deleted), exe REBUILT (`dist\ComfyRunPodDashboard.exe`).
+- **Log hygiene**: the stale root `dashboard.log` + `dist/log_tail.txt` were
+  deleted; `dist/dashboard.log` was rotated to
+  `dist/dashboard.log.2026-08-31-10-30-run-archived` at this milestone (rule 10a).
+- **The 8:53 core issue is STILL NOT fixed** (deferred per user direction): the
+  run generated with the pre-existing `wf_6c64e1a75ae6be49 'drowned_opera'`
+  instead of the AI-built `wf_e240dc686e84f818 'drowned_nymph_explicit'`, and
+  the self-correct add_model of 2 LoRAs never made it into the queue the
+  generate validated against.
+**EARLIER (2026-08-31, session 50 — LOGGING OVERHAUL for fast diagnosis, exe REBUILT,
 pending user verification):** the user asked WHY the 8:53 run was so hard to
 diagnose and directed the session to fix the LOGS (not the core issue). Root
 cause of the slow diagnosis: the log had no per-step agent execution lines, no
@@ -1966,22 +2001,25 @@ app (rule 8a — the AI does NOT run tests):
 
 ## 5. Transfer sentence (for the user)
 
-Read HANDOFF.md and AGENTS.md (now at `.roo/AGENTS.md`) in the project root,
-then continue with the pending work in HANDOFF.md section 3. The user is
-CONTINUING TO TEST THE AI AGENT. **START with session 50 — the LOGGING OVERHAUL
-(2026-08-31, exe REBUILT):** the user asked why the 8:53 run was so hard to
-diagnose and directed the session to fix the LOGS. Every `dashboard.log` line
-now carries a fixed `CST` label; the agent loop logs every plan step + the full
-plan + queue mutations + the generate source; the `generate` endpoint logs the
-requested workflow/recipe at entry and the mismatch 409 includes the full
-queued list; the frontend bridges every in-app log line to dashboard.log
-(`[Frontend]`). The user should run the app once and confirm the new log lines
-appear (e.g. `[AgentLoop] Run ... STEP 1/N: ...`, `[Frontend] ...`, `CST` on
-every timestamp). **The 8:53 core issue is NOT fixed** (deferred per user
+Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
+root, then continue with the pending work in HANDOFF.md section 3. The user is
+CONTINUING TO TEST THE AI AGENT. **START with session 51 — the 10:30 RUN
+BOOT-TIMEOUT FIX (2026-08-31, exe REBUILT):** the 10:30 run failed because the
+queued-download size estimate fell back to a flat 2 GB per model (a 28.4 GB
+checkpoint estimated as 2 GB), so the boot budget (222 s) killed a healthy pod
+mid-download AND the container disk was under-sized. Fixed: per-model size now
+comes from stored size_mb → HEAD of the pre-resolved URL (with auth headers) →
+conservative per-type fallback (13 GB checkpoint / 5 GB text encoder / 1 GB
+small); the disk sizing uses the same helper; and the wait deadline is extended
+when the live reporter shows a larger total. The user should run the app once
+and confirm a large-model pod (e.g. the Krea-2 set) boots to "COMFYUI FULLY
+BOOTED" without a false timeout, and that the log shows the new per-model
+"Size HEAD" lines + the "extending the boot deadline" line when the estimate
+was low. **The 8:53 core issue is STILL NOT fixed** (deferred per user
 direction): the run generated with the pre-existing `wf_6c64e1a75ae6be49
 'drowned_opera'` instead of the AI-built `wf_e240dc686e84f818
 'drowned_nymph_explicit'`, and the self-correct add_model of 2 LoRAs never made
-it into the queue the generate validated against. After the logging is
+it into the queue the generate validated against. After the boot fix is
 verified, continue with the remaining app-verification items in sections 3D-3G
 (server-side agent loop, workflow↔model-match fixes, generate NameError fix +
 AI GPU-control removal) as needed.

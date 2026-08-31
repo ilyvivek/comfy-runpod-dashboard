@@ -897,12 +897,27 @@ comfyui|download|gpu|ls` and a "Pod Logs" card in the UI (auto-refreshes while
 a pod is active). If the user reports a slow boot, a stuck download, a GPU
 problem, or a ComfyUI crash, fetch the relevant pod log to diagnose.
 
-BOOT BUDGET (revised 2026-08-26): the readiness wait budget is now
-`180 s base + (queued MB / 15 MB/s)`, capped at 1500 s. The old 60 s base was
-too tight — ComfyUI's `git clone` + `pip install -r requirements.txt` (torch
-and all heavy deps) takes ~2-3 min, and 25 MB/s was optimistic, so an 8-model
-pod could be killed with a FALSE "did not become ready" while still installing.
-The 5-minute zero-byte-growth auto-terminate remains the true money-safety net.
+BOOT BUDGET (revised 2026-08-26, size-estimation FIX 2026-08-31): the readiness
+wait budget is `180 s base + (queued MB / 15 MB/s)`, capped at 1500 s. The old
+60 s base was too tight — ComfyUI's `git clone` + `pip install -r
+requirements.txt` (torch and all heavy deps) takes ~2-3 min, and 25 MB/s was
+optimistic, so an 8-model pod could be killed with a FALSE "did not become
+ready" while still installing. The 5-minute zero-byte-growth auto-terminate
+remains the true money-safety net.
+
+SIZE-ESTIMATION FIX (2026-08-31, seen live): the queued-download size estimate
+(`_estimate_total_download_mb` / `_model_download_size_mb` in runpod_manager.py)
+used to fall back to a FLAT 2 GB per model when a HEAD failed — a 28.4 GB
+checkpoint was estimated as 2 GB, so the boot budget (222 s) killed a healthy
+pod mid-download AND the container disk was under-sized (30 GB for a 28.4 GB
+checkpoint + ComfyUI + 7 more models). Now: (1) the URL is pre-resolved
+(Civitai R2 / HF CDN) and the HEAD carries the auth headers so gated URLs
+return a real Content-Length; (2) the fallback is per-type and conservative
+(13 GB checkpoint/diffusion, 5 GB text encoder, 1 GB small types) — never a
+flat 2 GB; (3) the disk sizing uses the same helper; (4) during the wait, if
+the live port-8189 reporter shows a LARGER total than the estimate, the
+deadline is extended so a healthy pod is never killed mid-download. The 5-min
+zero-byte auto-terminate still guards against a true stall.
 
 ### Civitai download auth rule (fixed 2026-08-25, extended 2026-08-27)
 

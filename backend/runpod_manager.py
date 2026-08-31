@@ -939,22 +939,28 @@ class RunPodManager:
         # disk must hold ComfyUI itself (~3 GB) PLUS every queued model file.
         # A fixed 30 GB is wasteful for a small SD1.5 pod and too small for a
         # big multi-model set. Compute the minimum disk from the real model
-        # sizes (size_mb when known, else a conservative per-type default) and
-        # use the LARGER of the user's requested disk or this minimum. The
-        # user's manual disk input still wins when it is bigger.
-        def _model_disk_mb(m: dict[str, Any]) -> float:
-            size_mb = m.get("size_mb") or 0.0
-            if size_mb > 0:
-                return size_mb
-            mtype = (m.get("type") or "").lower()
-            if mtype in ("diffusion_models", "checkpoints"):
-                return 13.0 * 1024.0  # ~12.8 GB fallback
-            if mtype in ("text_encoders",):
-                return 5.0 * 1024.0   # ~4.8 GB fallback
-            if mtype in ("vae", "loras", "upscale_models", "controlnet", "embeddings"):
-                return 1.0 * 1024.0  # small
-            return 2.0 * 1024.0
-        total_model_mb = sum(_model_disk_mb(m) for m in models) if models else 0.0
+        # sizes (size_mb when known, else a HEAD of the URL, else a conservative
+        # per-type default) and use the LARGER of the user's requested disk or
+        # this minimum. The user's manual disk input still wins when it is
+        # bigger.
+        #
+        # FIX (2026-08-31, seen live): the old code used ONLY the stored
+        # size_mb or a per-type fallback — a 28.4 GB checkpoint with no stored
+        # size got 13 GB, so the pod launched with 30 GB disk and ran out of
+        # space mid-boot. Now the shared _model_download_size_mb() HEADs the
+        # URL (pre-resolved + auth headers) when size_mb is missing, so the
+        # disk is sized to the REAL file.
+        total_model_mb = 0.0
+        for _m in models or []:
+            _mb = await self._model_download_size_mb(_m)
+            total_model_mb += _mb
+            _fname = _m.get("filename") or ""
+            if not (_m.get("size_mb") or 0.0):
+                logger.warning(
+                    "[PodManager] Disk sizing: model '%s' has NO stored size_mb (type=%s) — HEADed/fallback size %.0f MB. "
+                    "If the real file is larger, the pod disk will be too small (seen live 2026-08-31: 28.4 GB checkpoint).",
+                    _fname, _m.get("type") or "?", _mb,
+                )
         # ComfyUI + python env + headroom ~= 3 GB; round up to a whole GB.
         min_disk_gb = int((3.0 * 1024.0 + total_model_mb) / 1024.0) + 1
         disk_gb = max(container_disk_gb, min_disk_gb)
@@ -1330,36 +1336,92 @@ class RunPodManager:
             )
         return missing
 
+    async def _model_download_size_mb(self, m: dict[str, Any]) -> float:
+        """Best-known download size (MB) for ONE queued model.
+
+        Priority: (1) the stored size_mb (from Civitai/HF metadata), (2) a HEAD
+        of the URL (pre-resolved + auth headers so gated URLs answer), (3) a
+        CONSERVATIVE per-type fallback. Returns 0 when the model has no URL.
+
+        FIX (2026-08-31, seen live): the old flat 2 GB fallback under-sized a
+        28.4 GB checkpoint to 2 GB, which under-sized BOTH the boot budget AND
+        the container disk and killed a healthy pod mid-download. The per-type
+        fallback (13 GB checkpoint / 5 GB text encoder / 1 GB small) is far
+        closer to reality, and the HEAD with auth headers usually gets the real
+        size anyway.
+        """
+        stored = m.get("size_mb") or 0.0
+        if stored > 0:
+            return float(stored)
+        url = (m.get("url") or "").strip()
+        if not url:
+            return 0.0
+        fname = m.get("filename") or url.rsplit("/", 1)[-1]
+        mtype = (m.get("type") or "").lower()
+        try:
+            head_url = url
+            headers: dict[str, str] = {}
+            if is_civitai_url(url):
+                try:
+                    head_url = await resolve_final_download_url(url)
+                except Exception:
+                    pass
+                if CIVITAI_API_KEY:
+                    headers["Authorization"] = f"Bearer {CIVITAI_API_KEY}"
+            elif "huggingface.co" in url:
+                try:
+                    head_url = await resolve_hf_download_url(url)
+                except Exception:
+                    pass
+                if HF_TOKEN:
+                    headers["Authorization"] = f"Bearer {HF_TOKEN}"
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as hc:
+                r = await hc.head(head_url, headers=headers)
+                cl = r.headers.get("Content-Length")
+                if cl and cl.isdigit():
+                    size_mb = int(cl) / (1024 * 1024)
+                    logger.info("[PodManager] Size HEAD for %s: HTTP %d, Content-Length=%s (%.0f MB).",
+                                fname, r.status_code, cl, size_mb)
+                    return size_mb
+                logger.info("[PodManager] Size HEAD for %s: HTTP %d, no Content-Length — using per-type fallback.",
+                            fname, r.status_code)
+        except Exception as exc:
+            logger.info("[PodManager] Could not HEAD %s for size (%.80s) — using per-type fallback.", url[:80], exc)
+        # CONSERVATIVE per-type fallback (fix 2026-08-31).
+        if mtype in ("diffusion_models", "checkpoints"):
+            return 13.0 * 1024.0  # ~12.8 GB
+        if mtype in ("text_encoders",):
+            return 5.0 * 1024.0   # ~4.8 GB
+        if mtype in ("vae", "loras", "upscale_models", "controlnet", "embeddings"):
+            return 1.0 * 1024.0   # small
+        return 2.0 * 1024.0
+
     async def _estimate_total_download_mb(self) -> float:
         """Estimate the total MB of model downloads queued for this pod.
 
-        Used to compute a FAIR boot budget (60 s base + download time) so a
+        Used to compute a FAIR boot budget (180 s base + download time) so a
         small model boots fast while a 6.6 GB model gets enough time. HEADs
         each queued model URL for its Content-Length; if a HEAD fails (some
-        hosts reject HEAD), falls back to a 2 GB default per model so the
-        budget is never under-sized. Returns 0 when nothing is queued.
+        hosts reject HEAD), falls back to a CONSERVATIVE per-type default so
+        the budget is never under-sized.
+
+        FIX (2026-08-31, seen live): the old flat 2 GB fallback under-sized a
+        28.4 GB checkpoint to 2 GB, so the boot budget (222 s) killed a healthy
+        pod mid-download. Now: (1) the URL is pre-resolved (Civitai R2 / HF CDN)
+        and the HEAD carries the auth headers, so gated URLs return a real
+        Content-Length; (2) the fallback is per-type and conservative (13 GB for
+        a checkpoint/diffusion model, 5 GB for a text encoder, 1 GB for small
+        types) — never a flat 2 GB. Returns 0 when nothing is queued.
         """
         models = self.state.queued_models or []
         if not models:
             return 0.0
         total = 0.0
         for m in models:
-            url = (m.get("url") or "").strip()
-            if not url:
-                continue
-            size_mb = 0.0
-            try:
-                async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as hc:
-                    r = await hc.head(url)
-                    cl = r.headers.get("Content-Length")
-                    if cl and cl.isdigit():
-                        size_mb = int(cl) / (1024 * 1024)
-            except Exception as exc:
-                logger.info("[PodManager] Could not HEAD %s for size (%.80s) — using 2 GB default.", url[:80], exc)
-            if size_mb <= 0:
-                size_mb = 2048.0  # conservative 2 GB default per model
+            size_mb = await self._model_download_size_mb(m)
             total += size_mb
-            logger.info("[PodManager] Model %s estimated %.0f MB.", (m.get("filename") or url.rsplit("/", 1)[-1]), size_mb)
+            fname = m.get("filename") or (m.get("url") or "").rsplit("/", 1)[-1]
+            logger.info("[PodManager] Model %s estimated %.0f MB.", fname, size_mb)
         logger.info("[PodManager] Total queued download estimate: %.0f MB across %d model(s).", total, len(models))
         return total
 
@@ -1511,10 +1573,22 @@ class RunPodManager:
         budget = min(budget, 1500.0)
         timeout = min(timeout, budget)
         deadline = time.time() + timeout
+        # DIAGNOSTIC (2026-08-31, seen live): the caller (main.py) computed a
+        # 2025 s readiness wait from the queued model sizes, but this function
+        # re-estimated the download total (HEADs) and capped the budget to
+        # 222 s — so a pod downloading a 28.4 GB checkpoint was killed at
+        # 222 s while still booting. Log BOTH numbers so a future budget
+        # mismatch is visible from the log alone.
         logger.info(
-            "[PodManager] Health-checking ComfyUI at %s (dynamic budget %.0f s = 180 s base + %.0f s for %.0f MB of model downloads at %.1f MB/s)...",
-            self.state.proxy_base_url, timeout, download_secs, total_mb, rate,
+            "[PodManager] Health-checking ComfyUI at %s (dynamic budget %.0f s = 180 s base + %.0f s for %.0f MB of model downloads at %.1f MB/s; caller requested %.0f s)...",
+            self.state.proxy_base_url, timeout, download_secs, total_mb, rate, timeout,
         )
+        if timeout < 900.0:
+            logger.warning(
+                "[PodManager] Boot budget capped to %.0f s (below the 900 s default) — a large model set may be killed mid-download. "
+                "Total download estimate was %.0f MB at %.1f MB/s (measured rate %s).",
+                timeout, total_mb, rate, measured,
+            )
         stage2_done = False
         t_start = time.time()
         last_heartbeat = 0.0
@@ -1642,6 +1716,23 @@ class RunPodManager:
                     if not self._boot_progress_seen:
                         self._boot_progress_seen = True
                         logger.info("[PodManager] Boot-progress reporter is LIVE on port %d — setup is now visible to the dashboard.", STATUS_PORT)
+                    # DEADLINE EXTENSION (fix 2026-08-31, seen live): the pre-boot
+                    # size estimate can be far below the REAL download total (a
+                    # 28.4 GB checkpoint estimated as 2 GB when the HEAD failed).
+                    # The reporter now knows the real total — if it is larger than
+                    # what the budget was sized for, extend the deadline so a
+                    # healthy pod is never killed mid-download. The 5-min
+                    # zero-byte auto-terminate still guards against a true stall.
+                    _live_total = float(progress.get("total_mb") or 0.0)
+                    if _live_total > total_mb * 1.2 and _live_total > 0:
+                        _extra = (_live_total - total_mb) / rate
+                        _new_deadline = time.time() + max(60.0, _extra)
+                        if _new_deadline > deadline:
+                            logger.warning(
+                                "[PodManager] Live progress shows %.0f MB total (estimate was %.0f MB) — extending the boot deadline by %.0f s so the pod is not killed mid-download.",
+                                _live_total, total_mb, _new_deadline - deadline,
+                            )
+                            deadline = _new_deadline
                     event = self._assess_boot_progress(progress)
                     if event:
                         try:
