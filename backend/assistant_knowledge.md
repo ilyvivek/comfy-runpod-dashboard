@@ -713,6 +713,36 @@ resolution, steps) based on user feedback, via `POST /api/workflows/edit`. When
 the AI composes a FRESH workflow, it saves it via `save_workflow` WITH a context
 description so it can be studied and reused later.
 
+### Workflow↔model-set match (added 2026-08-31, seen live 2026-08-30)
+
+A generation is REJECTED by ComfyUI with `value_not_in_list` when the graph's
+loader inputs reference model files that were never downloaded to the pod. Seen
+live: the AI queued a checkpoint + LoRAs + VAE but selected the pre-existing
+workflow `tmp471k_f21`, which needed a DIFFERENT diffusion model
+(`krea2TurboOfficialComfy_krea2TurboInt8`) and a text encoder
+(`qwen3vl_4b_fp8_scaled`) that were never queued. Rules to prevent this:
+
+- **PREFER building a fresh workflow from the queued model set** with the
+  `build_workflow` action (or `POST /api/workflows/build-from-models`). The
+  graph's loader inputs are literally the queued filenames, so ComfyUI can
+  never reject it. The backend picks the right loader per type:
+  CheckpointLoaderSimple (checkpoints), UNETLoader (diffusion_models),
+  CLIPLoader (text_encoders), VAELoader (vae), LoraLoader chain (loras).
+- **Only use a pre-existing workflow** (`set_workflow` / `use_recipe`) when it
+  is 100% certain every model file its graph references is queued.
+- **Queue a COMPLETE model set.** A checkpoint supplies model+clip+vae; a
+  diffusion model REQUIRES a text encoder AND a vae to be queued too. If the
+  queued set is missing a required type, queue it FIRST (add_model) before
+  building/selecting the workflow.
+- **The app now fails fast** with a clear "workflow references model file(s)
+  that are not queued" error (409) BEFORE submission, instead of a doomed 400
+  from ComfyUI. The generate endpoint also WAITS for ComfyUI readiness when the
+  pod is still booting (status running/creating/starting) instead of rejecting
+  with 409 "Pod is not running (status: starting)".
+- **Self-correct:** when a generation fails with a workflow↔model mismatch, the
+  agent should emit `build_workflow` (queueing any missing model types first),
+  then `generate` again.
+
 ### OpenRouter model selector (added 2026-08-25)
 
 The assistant panel has a ⚙ settings button that opens a dropdown of

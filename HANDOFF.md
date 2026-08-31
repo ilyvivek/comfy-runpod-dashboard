@@ -1,8 +1,37 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-29 (forty-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-08-31 (forty-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**NEW (2026-08-31, session 47 — AI-AGENT WORKFLOW↔MODEL-MATCH FIXES, exe REBUILD
+PENDING, pending user verification):** the user's most recent AI-agent run
+(2026-08-30 23:48–23:56) failed twice: (1) the AI proposed launch_pod + generate
+as separate action cards and the frontend fired generate ~3 s after pod creation
+while ComfyUI was still booting → 409 "Pod is not running (status: starting)";
+(2) the AI selected the pre-existing workflow tmp471k_f21 which needed a
+DIFFERENT diffusion model + text encoder than what was queued → ComfyUI rejected
+it with `value_not_in_list`. Fixed:
+- **Generate waits for ComfyUI readiness** (`backend/main.py`): the 409 check now
+  runs AFTER the readiness wait, and a running/creating/starting pod waits up to
+  15 min instead of rejecting.
+- **`build_workflow` action** (new): the AI can build a FRESH workflow from the
+  EXACT queued model files (`build_workflow_from_models` in `recipe_library.py`,
+  `POST /api/workflows/build-from-models`, AgentLoop executor, frontend
+  applyAction + describeAction). The graph's loader inputs are literally the
+  queued filenames, so ComfyUI can never reject it. Type-aware loaders:
+  CheckpointLoaderSimple / UNETLoader / CLIPLoader / VAELoader / LoraLoader chain.
+- **Workflow↔model-set pre-flight** (`_validate_workflow_model_set` in
+  `main.py`): the generate endpoint now fails fast (409) when any loader input
+  references a file that is not queued — before a paid pod minute is burned.
+- **System prompt + knowledge file**: the AI now PREFERS building a fresh
+  workflow from the queued models; a pre-existing workflow is only used when
+  100% perfect. It must queue a COMPLETE model set (a diffusion model needs a
+  text encoder + vae). The self-correct loop now tells the AI to build_workflow
+  + retry on a workflow↔model mismatch.
+- Verified: backend imports clean, `node --check` passes, frontend ID check
+  passes, build_workflow smoke tests pass (Krea-2 diffusion set, SD checkpoint
+  set, missing-text-encoder raises), validate smoke tests pass. **Exe REBUILD
+  REQUIRED** (bundled backend + frontend + knowledge changed).
 **NEW (2026-08-29, session 45 — CONTINUE TESTING THE AI AGENT; session 44's fixes
 are in, exe REBUILT, pending user verification):** the user is continuing to test
 the AI agent. Session 44 fixed three things the user hit while testing:
@@ -1554,6 +1583,29 @@ THE USER MUST VERIFY IN THE APP (rule 8a — the AI does NOT run tests):
 - **Regression:** a normal Q&A chat turn and single-action proposals still work
   exactly as before.
 
+### 3F. VERIFY THE WORKFLOW↔MODEL-MATCH FIXES (2026-08-31, exe REBUILD PENDING)
+
+The AI-agent run of 2026-08-30 failed because (1) generate fired before ComfyUI
+was ready and (2) the AI selected a pre-existing workflow whose required models
+were never queued. The fixes are in the source; the exe must be rebuilt. The
+user verifies in the app (rule 8a — the AI does NOT run tests):
+
+- **AI builds its own workflow:** ask the AI to create an image. The plan should
+  include a `build_workflow` step (or the AI should queue a COMPLETE model set
+  and build a fresh workflow from it) — NOT just select a pre-existing workflow.
+  The plan card should show "build a fresh workflow from the queued models".
+- **Generate waits for ComfyUI:** after launch_pod, the generate step must NOT
+  fail with 409 "Pod is not running (status: starting)" — it should wait for
+  ComfyUI to boot and then generate.
+- **No value_not_in_list:** the generation must succeed without ComfyUI
+  rejecting the workflow. If the AI queues a diffusion model, it must also queue
+  a text encoder + vae (the complete set).
+- **Fail-fast on mismatch:** if a workflow↔model mismatch is somehow still
+  attempted, the app must return the clear "workflow references model file(s)
+  that are not queued" error (409) instead of a doomed 400 from ComfyUI.
+- **Self-correct retry:** if a generation still fails with a mismatch, the agent
+  should auto-diagnose, build_workflow from the queued models, and retry.
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - RunPod deploy MUST use REST (`https://rest.runpod.io/v1/pods`); GraphQL
@@ -1837,3 +1889,16 @@ implemented and the exe is REBUILT — the user must verify them per Section 3E
 real URLs + editable settings, split-screen Edit/Import modals, delete
 confirmation, copyable model names, and the removed "paste a civitai.red image
 link" section).
+**NEW (2026-08-31, session 47 — WORKFLOW↔MODEL-MATCH FIXES, exe REBUILD
+PENDING):** the AI-agent run of 2026-08-30 failed because (1) generate fired
+before ComfyUI was ready and (2) the AI selected a pre-existing workflow whose
+required models were never queued. Fixed: generate now WAITS for ComfyUI
+readiness; a new `build_workflow` action builds a fresh workflow from the EXACT
+queued model files (type-aware loaders); the generate endpoint fails fast with a
+clear "workflow references model file(s) that are not queued" error; the system
+prompt + knowledge file now PREFER AI-created workflows and require a COMPLETE
+model set; the self-correct loop tells the AI to build_workflow + retry on a
+mismatch. Verified: imports clean, JS syntax OK, frontend IDs OK, smoke tests
+pass. **The user must verify in the app per Section 3F** (ask the AI to create
+an image; confirm it builds its own workflow from the queued models, waits for
+ComfyUI, and generates without a value_not_in_list rejection).

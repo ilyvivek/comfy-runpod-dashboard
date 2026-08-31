@@ -1142,6 +1142,159 @@ def build_workflow(
     return graph
 
 
+def build_workflow_from_models(
+    *,
+    models: list[dict[str, Any]],
+    prompt: str = "",
+    negative_prompt: str = "",
+    steps: int = 28,
+    cfg: float = 7.0,
+    sampler: str = "dpmpp_2m",
+    scheduler: str = "karras",
+    width: int = 1024,
+    height: int = 1024,
+    seed: int = 0,
+    denoise: float = 1.0,
+) -> dict[str, Any]:
+    """Build a FRESH text2img API-format graph from the EXACT queued model files.
+
+    This is the workflow↔model-match guarantee (fix 2026-08-31, seen live
+    2026-08-30 23:54:31): the AI queued a checkpoint + LoRAs + VAE but selected
+    a pre-existing workflow that needed a DIFFERENT diffusion model + text
+    encoder, so ComfyUI rejected it with `value_not_in_list`. A graph built
+    from the queued filenames can never reference a file that is not on the
+    pod, because the bootstrap downloads exactly what is queued.
+
+    Loader selection is TYPE-AWARE (mirrors the recipe graphs):
+      - checkpoints      -> CheckpointLoaderSimple (model + clip + vae)
+      - diffusion_models -> UNETLoader (model only)
+      - text_encoders    -> CLIPLoader (clip only)
+      - vae              -> VAELoader (vae only)
+      - loras            -> LoraLoader chain (wraps model + clip)
+    A checkpoint loader supplies clip/vae when no separate text_encoder/vae
+    files are queued; a diffusion-model set REQUIRES a text_encoder + vae to
+    be queued too (the caller validates this before building).
+
+    Node ids: 3=KSampler, 4=model loader, 5=latent, 6/7=text encode,
+    8=VAEDecode, 9=SaveImage; LoRA nodes use high ids (9001+) that never
+    collide.
+    """
+    graph: dict[str, Any] = {}
+    by_type: dict[str, list[dict[str, Any]]] = {}
+    for m in models or []:
+        mtype = str(m.get("type") or "").lower()
+        if mtype == "models":
+            mtype = "checkpoints"
+        fn = str(m.get("filename") or "").strip() or (str(m.get("url") or "").rsplit("/", 1)[-1])
+        if fn:
+            by_type.setdefault(mtype, []).append({**m, "filename": fn})
+
+    checkpoints = by_type.get("checkpoints", [])
+    diffusion = by_type.get("diffusion_models", [])
+    text_encoders = by_type.get("text_encoders", [])
+    vaes = by_type.get("vae", [])
+    loras = by_type.get("loras", [])
+
+    model_ref: list[Any] | None = None
+    clip_ref: list[Any] | None = None
+    vae_ref: list[Any] | None = None
+
+    # Model loader: prefer a diffusion model (UNETLoader) when present, else a
+    # checkpoint (CheckpointLoaderSimple supplies model+clip+vae).
+    if diffusion:
+        graph["4"] = {"class_type": "UNETLoader", "inputs": {"unet_name": diffusion[0]["filename"], "weight_dtype": "default"}}
+        model_ref = ["4", 0]
+    elif checkpoints:
+        graph["4"] = {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": checkpoints[0]["filename"]}}
+        model_ref = ["4", 0]
+        clip_ref = ["4", 1]
+        vae_ref = ["4", 2]
+
+    # Text encoder: a separate CLIPLoader when a text_encoder file is queued
+    # (Krea-2 style). A checkpoint loader already supplies clip.
+    if text_encoders and clip_ref is None:
+        graph["10"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": text_encoders[0]["filename"], "type": "sd3"}}
+        clip_ref = ["10", 0]
+
+    # VAE: a separate VAELoader when a vae file is queued and no checkpoint
+    # supplied one.
+    if vaes and vae_ref is None:
+        graph["11"] = {"class_type": "VAELoader", "inputs": {"vae_name": vaes[0]["filename"]}}
+        vae_ref = ["11", 0]
+
+    if model_ref is None or clip_ref is None or vae_ref is None:
+        raise ValueError(
+            "Cannot build a workflow from the queued models: need a checkpoint or diffusion model, "
+            "a text encoder (or checkpoint clip), and a VAE (or checkpoint vae). "
+            f"Queued types: {sorted(by_type.keys()) or '(none)'}."
+        )
+
+    # LoRA chain (each LoRA wraps the previous model/clip).
+    next_id = 9001
+    for lora in loras:
+        filename = str(lora.get("filename") or "").strip()
+        if not filename:
+            continue
+        strength = lora.get("strength")
+        try:
+            strength = float(strength) if strength is not None else 0.8
+        except (TypeError, ValueError):
+            strength = 0.8
+        strength = max(0.0, min(strength, 1.5))
+        nid = str(next_id)
+        next_id += 1
+        graph[nid] = {
+            "class_type": "LoraLoader",
+            "inputs": {
+                "lora_name": filename,
+                "strength_model": strength,
+                "strength_clip": strength,
+                "model": model_ref,
+                "clip": clip_ref,
+            },
+        }
+        model_ref = [nid, 0]
+        clip_ref = [nid, 1]
+
+    # Empty latent (resolution).
+    graph["5"] = {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+
+    # Positive / negative text encode.
+    graph["6"] = {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": clip_ref}}
+    graph["7"] = {"class_type": "CLIPTextEncode", "inputs": {"text": negative_prompt, "clip": clip_ref}}
+
+    # Sampler.
+    graph["3"] = {
+        "class_type": "KSampler",
+        "inputs": {
+            "seed": seed,
+            "steps": steps,
+            "cfg": cfg,
+            "sampler_name": sampler,
+            "scheduler": scheduler,
+            "denoise": denoise,
+            "model": model_ref,
+            "positive": ["6", 0],
+            "negative": ["7", 0],
+            "latent_image": ["5", 0],
+        },
+    }
+
+    # VAE decode + save.
+    graph["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": vae_ref}}
+    graph["9"] = {"class_type": "SaveImage", "inputs": {"filename_prefix": "ComfyRunPod", "images": ["8", 0]}}
+
+    logger.info(
+        "[RecipeLib] Built a workflow FROM THE QUEUED MODELS: diffusion=%s checkpoint=%s text_encoder=%s vae=%s, %d LoRA(s), %dx%d, steps=%s, cfg=%s, sampler=%s/%s.",
+        diffusion[0]["filename"] if diffusion else "-",
+        checkpoints[0]["filename"] if checkpoints else "-",
+        text_encoders[0]["filename"] if text_encoders else "-",
+        vaes[0]["filename"] if vaes else "-",
+        len(loras), width, height, steps, cfg, sampler, scheduler,
+    )
+    return graph
+
+
 def save_ai_workflow(
     *,
     name: str,

@@ -92,6 +92,7 @@ BACKEND_EXECUTABLE = {
     "add_custom_node",
     "use_recipe",
     "save_workflow",
+    "build_workflow",
     "edit_workflow",
     "edit_knowledge",
     "edit_guidelines",
@@ -671,6 +672,42 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         wid = result.get("workflow_id") if isinstance(result, dict) else ""
         return f"Workflow saved to the library ({wid})."
 
+    if action_type == "build_workflow":
+        global _server_workflow_id
+        # WORKFLOW↔MODEL-SET GUARANTEE (fix 2026-08-31, seen live 2026-08-30
+        # 23:54:31): build a FRESH graph from the EXACT queued model files so
+        # ComfyUI can never reject it with value_not_in_list. The graph's
+        # loader inputs are literally the queued filenames, and the bootstrap
+        # downloads exactly what is queued. Saves it to the library and makes
+        # it the ACTIVE workflow for the next generate.
+        from backend.recipe_library import build_workflow_from_models, save_ai_workflow
+        from backend.runpod_manager import runpod_manager
+        models = [dict(m) for m in (runpod_manager.state.queued_models or [])]
+        if not models:
+            raise RuntimeError("No models are queued — build_workflow needs the queued model set to build a matching graph.")
+        params = dict(action.get("params") or {})
+        graph = build_workflow_from_models(
+            models=models,
+            prompt=str(params.get("prompt") or ""),
+            negative_prompt=str(params.get("negative_prompt") or ""),
+            steps=int(params.get("steps") or 28),
+            cfg=float(params.get("cfg") or 7.0),
+            sampler=str(params.get("sampler") or "dpmpp_2m"),
+            scheduler=str(params.get("scheduler") or "karras"),
+            width=int(params.get("width") or 1024),
+            height=int(params.get("height") or 1024),
+            seed=int(params.get("seed") or 0),
+            denoise=float(params.get("denoise") or 1.0),
+        )
+        wid = save_ai_workflow(
+            name=str(action.get("name") or "AI-composed from queued models"),
+            graph=graph,
+            context=str(action.get("context") or "Built from the queued model set so the graph always matches the pod."),
+            custom_nodes=action.get("custom_nodes") or [],
+        )
+        _server_workflow_id = wid
+        return f"Workflow built from the queued models and saved ({wid}) — it is now the active generation source."
+
     if action_type == "edit_workflow":
         from backend.recipe_library import edit_workflow as edit_lib_workflow
         result = edit_lib_workflow(str(action.get("workflow") or ""), action.get("edits") or [])
@@ -764,6 +801,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
 _server_custom_nodes_list: list[str] = []
 _server_disk_gb: int = 30
 _server_selected_recipe: str = ""
+# The workflow the agent last built/selected server-side (build_workflow /
+# set_workflow). Used as the generate source when no recipe is active.
+_server_workflow_id: str = ""
 
 
 def _server_custom_nodes() -> list[str]:
@@ -901,7 +941,10 @@ async def _observe_generation(prompt_id: str, before_error: str) -> str:
 
 
 def _server_workflow_name() -> str:
-    """Default workflow name — falls back to the library's first workflow."""
+    """Default workflow name — the agent's last built/selected workflow, else
+    the library's first workflow."""
+    if _server_workflow_id:
+        return _server_workflow_id
     try:
         from backend.recipe_library import load_library
         wf = load_library().get("workflows", {})
@@ -921,6 +964,15 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
     action_type = str(action.get("type") or "")
     if not action_type:
         raise RuntimeError("Plan step has no action type.")
+
+    # Track the server-side workflow selection so a later generate uses the
+    # workflow the agent chose/built (fix 2026-08-31: the agent's set_workflow
+    # form-fill only touched the DOM, so a server-side generate fell back to
+    # the library's first workflow — a mismatch source).
+    if action_type == "set_workflow":
+        global _server_workflow_id, _server_selected_recipe
+        _server_workflow_id = str(action.get("value") or "").strip()
+        _server_selected_recipe = ""
 
     # Guarded actions always require approval — even inside an approved plan.
     from backend.assistant import GUARDED_ACTIONS
@@ -1056,6 +1108,16 @@ async def _run_agent(session: AgentSession) -> None:
                     "(guarded steps will ask the user), and the loop will run them; or\n"
                     "2) a web-tool block if you need to research first; or\n"
                     "3) the text 'give up' if the goal cannot be reached.\n\n"
+                    "WORKFLOW↔MODEL MISMATCH (fix 2026-08-31): if the error is a "
+                    "'value not in list' / 'workflow references model file(s) that are "
+                    "not queued' / ComfyUI rejected the workflow because a loader input "
+                    "names a file that is not on the pod, the FIX is to build a fresh "
+                    "workflow from the queued models: emit build_workflow (with the "
+                    "prompt/settings params) so the graph's loader inputs are literally "
+                    "the queued filenames, then generate again. If the queued set is "
+                    "missing a required type (e.g. a diffusion model needs a text "
+                    "encoder + vae), queue the missing model(s) FIRST with add_model, "
+                    "then build_workflow, then generate.\n\n"
                     "[Live app state]\n" + await _live_snapshot_text() +
                     "\n\n[Pod log tail]\n" + (await _pod_log_text())[:1500]
                 )

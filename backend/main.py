@@ -599,7 +599,14 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     """Submit a workflow to the pod's ComfyUI and stream progress over /api/ws/progress."""
     global _active_client, _generation_task
 
-    if runpod_manager.state.status != "running" or not runpod_manager.state.proxy_base_url:
+    # READINESS GATE (fix 2026-08-31, seen live 2026-08-30 23:51:10): the AI
+    # proposed launch_pod + generate as separate action cards and the frontend
+    # fired generate ~3 s after pod creation while ComfyUI was still booting.
+    # The old code raised 409 "Pod is not running (status: starting)" BEFORE the
+    # readiness wait below could run, so the wait never got a chance. Now a pod
+    # that is running/creating/starting WAITS for ComfyUI (up to 15 min) instead
+    # of rejecting; only a genuinely absent pod hard-fails.
+    if runpod_manager.state.status not in ("running", "creating", "starting") or not runpod_manager.state.proxy_base_url:
         raise HTTPException(status_code=409, detail=f"Pod is not running (status: {runpod_manager.state.status}). Start a pod first.")
 
     if _generation_task and not _generation_task.done():
@@ -642,6 +649,29 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         workflow = lib_workflow["graph"]
         logger.info("[Server] Generation from LIBRARY WORKFLOW %s '%s' (%d node(s)).",
                     req.workflow, lib_workflow.get("name") or req.workflow, len(workflow))
+
+    # WORKFLOW↔MODEL-SET PRE-FLIGHT (fix 2026-08-31, seen live 2026-08-30
+    # 23:54:31): the AI queued a checkpoint + LoRAs + VAE but selected a
+    # pre-existing workflow that needed a DIFFERENT diffusion model + text
+    # encoder, so ComfyUI rejected it with `value_not_in_list` and a paid pod
+    # minute was burned. Fail fast HERE — before submission — when any loader
+    # input references a file that is not queued, so the user/AI knows exactly
+    # which model to add (or to build a workflow from the queued models).
+    model_set_problems = _validate_workflow_model_set(workflow, runpod_manager.state.queued_models or [])
+    if model_set_problems:
+        logger.error(
+            "[Server] Workflow↔model mismatch: the %s references %d model file(s) that are NOT queued: %s. "
+            "Generation would be rejected by ComfyUI (value_not_in_list).",
+            "recipe" if is_recipe else "workflow", len(model_set_problems), model_set_problems,
+        )
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"The {'recipe' if is_recipe else 'workflow'} references model file(s) that are not queued: "
+                f"{', '.join(model_set_problems)}. "
+                "Queue those models (or ask the assistant to build a workflow from the queued models) and retry."
+            ),
+        )
 
     # CUSTOM-NODE PRE-FLIGHT (fix 2026-08-27, seen live): the recipe's graph
     # may require custom node class_types (e.g. 'Text Multiline' from the WAS
@@ -2298,6 +2328,47 @@ def _align_graph_loader_names(
     return substituted
 
 
+def _validate_workflow_model_set(
+    workflow: dict[str, Any],
+    queued_models: list[dict[str, Any]],
+) -> list[str]:
+    """Return the loader inputs in the graph that reference a file NOT queued.
+
+    This is the workflow↔model-set match guarantee (fix 2026-08-31, seen live
+    2026-08-30 23:54:31): the AI queued a checkpoint + LoRAs + VAE but selected
+    a pre-existing workflow that needed a DIFFERENT diffusion model + text
+    encoder, so ComfyUI rejected it with `value_not_in_list` and a paid pod
+    minute was burned. Every loader input (ckpt_name/unet_name/clip_name/
+    vae_name/lora_name) must resolve to a queued file of the matching type —
+    otherwise the graph is doomed before submission. Returns the offending
+    "field: 'file' (type)" strings (empty = the graph matches the queue).
+    """
+    queued_by_type: dict[str, list[str]] = {}
+    for _m in queued_models:
+        _fn = ((_m.get("filename") or "").strip() or (_m.get("url") or "").rsplit("/", 1)[-1])
+        _fn = _fn.replace("\\", "/").rsplit("/", 1)[-1].strip()
+        if _fn and _fn.lower().endswith(_MODEL_FILE_EXTS):
+            queued_by_type.setdefault((_m.get("type") or "").lower(), []).append(_fn)
+    queued_all = {f.lower() for fns in queued_by_type.values() for f in fns}
+
+    problems: list[str] = []
+    for _node in workflow.values():
+        if not isinstance(_node, dict):
+            continue
+        _inputs = _node.get("inputs", {}) or {}
+        for _field, _mtype in _LOADER_FIELD_TYPE.items():
+            _cur = _inputs.get(_field)
+            if not isinstance(_cur, str) or not _cur.strip():
+                continue
+            _base = _cur.replace("\\", "/").rsplit("/", 1)[-1].strip()
+            if not _base.lower().endswith(_MODEL_FILE_EXTS):
+                continue
+            if _base.lower() in queued_all:
+                continue
+            problems.append(f"{_field}: '{_base}' ({_mtype})")
+    return problems
+
+
 def _graph_model_filenames(graph: dict[str, Any]) -> list[str]:
     """Every model FILENAME the graph actually loads, at any nesting depth.
 
@@ -2530,6 +2601,59 @@ async def save_workflow(req: SaveWorkflowRequest) -> dict[str, Any]:
     )
     logger.info("[Server] AI workflow saved: %s (name=%.60s, context=%.80s).",
                 workflow_id, req.name or workflow_id, req.context)
+    return {"ok": True, "workflow_id": workflow_id}
+
+
+class BuildWorkflowRequest(BaseModel):
+    """Build a fresh workflow from the queued model set (workflow↔model match)."""
+    name: str = Field(default="", description="A short human-readable name for the workflow")
+    params: dict[str, Any] = Field(default={}, description="Generation params (prompt, steps, cfg, sampler, scheduler, width, height, seed, denoise)")
+    context: str = Field(default="", description="Plain-English description of the prompt/use-case this workflow was built for")
+    custom_nodes: list[str] = Field(default=[], description="Custom node packs the graph requires")
+
+
+@app.post("/api/workflows/build-from-models")
+async def build_workflow_from_models(req: BuildWorkflowRequest) -> dict[str, Any]:
+    """Build a FRESH workflow from the EXACT queued model files and save it.
+
+    WORKFLOW↔MODEL-SET GUARANTEE (fix 2026-08-31, seen live 2026-08-30
+    23:54:31): the AI queued a checkpoint + LoRAs + VAE but selected a
+    pre-existing workflow that needed a DIFFERENT diffusion model + text
+    encoder, so ComfyUI rejected it with `value_not_in_list`. A graph built
+    from the queued filenames can never reference a file that is not on the
+    pod, because the bootstrap downloads exactly what is queued. The backend
+    picks the right loader per type (CheckpointLoaderSimple / UNETLoader /
+    CLIPLoader / VAELoader / LoraLoader chain).
+    """
+    from backend.recipe_library import build_workflow_from_models as _build, save_ai_workflow
+
+    models = [dict(m) for m in (runpod_manager.state.queued_models or [])]
+    if not models:
+        raise HTTPException(status_code=422, detail="No models are queued — build a workflow from the queued model set first.")
+    params = dict(req.params or {})
+    try:
+        graph = _build(
+            models=models,
+            prompt=str(params.get("prompt") or ""),
+            negative_prompt=str(params.get("negative_prompt") or ""),
+            steps=int(params.get("steps") or 28),
+            cfg=float(params.get("cfg") or 7.0),
+            sampler=str(params.get("sampler") or "dpmpp_2m"),
+            scheduler=str(params.get("scheduler") or "karras"),
+            width=int(params.get("width") or 1024),
+            height=int(params.get("height") or 1024),
+            seed=int(params.get("seed") or 0),
+            denoise=float(params.get("denoise") or 1.0),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    workflow_id = save_ai_workflow(
+        name=req.name or "AI-composed from queued models",
+        graph=graph,
+        context=req.context or "Built from the queued model set so the graph always matches the pod.",
+        custom_nodes=req.custom_nodes,
+    )
+    logger.info("[Server] Workflow built from the queued models: %s (%d node(s)).", workflow_id, len(graph))
     return {"ok": True, "workflow_id": workflow_id}
 
 

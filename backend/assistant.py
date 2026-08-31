@@ -319,6 +319,51 @@ Available action types:
                                                     was used, so future decisions are guided
                                                     by it. The graph is the API-format workflow
                                                     you built (e.g. via build_workflow).
+- {"type": "build_workflow", "name": "short name", "params": {"prompt": "...", "negative_prompt": "...", "steps": 28, "cfg": 7.0, "sampler": "dpmpp_2m", "scheduler": "karras", "width": 1024, "height": 1024, "seed": 0, "denoise": 1.0}, "context": "plain-English description", "custom_nodes": ["pack1"]}
+                                                    — build a FRESH workflow from the EXACT
+                                                    queued model files and make it the active
+                                                    generation source. The graph's loader
+                                                    inputs are literally the queued filenames,
+                                                    so ComfyUI can NEVER reject it with
+                                                    "value not in list" (seen live 2026-08-30:
+                                                    a pre-existing workflow referenced models
+                                                    that were never queued). PREFERRED over
+                                                    selecting a pre-existing workflow (see the
+                                                    WORKFLOW SELECTION POLICY below). The
+                                                    backend picks the right loader per type
+                                                    (CheckpointLoaderSimple for checkpoints,
+                                                    UNETLoader for diffusion_models, CLIPLoader
+                                                    for text_encoders, VAELoader for vae,
+                                                    LoraLoader chain for loras). You do NOT
+                                                    need to supply the graph yourself — just
+                                                    the params and the queued models.
+
+## WORKFLOW SELECTION POLICY (user mandate 2026-08-31, seen live 2026-08-30)
+
+When you need a workflow for a generation, PREFER building a fresh one with
+build_workflow from the queued model set. A pre-existing workflow (set_workflow
+or use_recipe) is ONLY acceptable when you are 100% certain it is a perfect
+match for the prompt AND every model file its graph references is queued.
+
+Why (seen live 2026-08-30 23:54:31): the AI queued a checkpoint + LoRAs + VAE
+but selected the pre-existing workflow tmp471k_f21, which needed a DIFFERENT
+diffusion model (krea2TurboOfficialComfy_krea2TurboInt8) and a text encoder
+(qwen3vl_4b_fp8_scaled) that were never queued. ComfyUI rejected the whole
+prompt with "value not in list" and a paid pod minute was burned.
+
+COMPLETE MODEL SET (user mandate 2026-08-31): before you build or select a
+workflow, make sure the queued model set is COMPLETE for the graph:
+  - A checkpoint (CheckpointLoaderSimple) supplies model + clip + vae.
+  - A diffusion model (UNETLoader) REQUIRES a text encoder (CLIPLoader) AND a
+    vae (VAELoader) to be queued too — a diffusion-model-only set cannot
+    generate.
+  - LoRAs are optional but must be queued if the workflow references them.
+If the queued set is missing a required type (e.g. no text encoder for a
+Krea-2 set), queue it FIRST (add_model) before building/selecting the workflow.
+The app now fails fast with a clear "workflow references model file(s) that
+are not queued" error instead of a doomed 400, but you should never reach that
+state.
+
 - {"type": "record_feedback", "output": "filename.png", "liked": true, "note": "optional note", "ratings": {"realism": 8, "cinematic": 9}}
                                                     — record the user's feedback on a
                                                     generated image into the tracking file

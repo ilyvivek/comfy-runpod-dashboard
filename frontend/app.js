@@ -2498,6 +2498,7 @@ async function init() {
             case "propose_combos": return `build 3 combinations from the recipe library for "${action.prompt || ""}"`;
             case "use_recipe": return `use recipe ${action.value}`;
             case "save_workflow": return `save AI workflow "${action.name || ""}" to the library`;
+            case "build_workflow": return `build a fresh workflow from the queued models (${action.name || "AI-composed"})`;
             case "search_civitai": return `search Civitai for "${action.query}"`;
             case "clear_models": return "clear the model list";
             case "launch_pod": return "launch the pod (starts billing)";
@@ -3281,6 +3282,27 @@ async function init() {
                 });
                 if (!res.ok) throw new Error(res.error || "Could not save workflow");
                 return `Workflow saved to the library (${res.workflow_id}).`;
+            }
+            case "build_workflow": {
+                // Build a fresh workflow from the queued models (the backend
+                // picks the right loader per type) and make it the active
+                // generation source. The graph's loader inputs are literally
+                // the queued filenames, so ComfyUI can never reject it with
+                // "value not in list" (seen live 2026-08-30).
+                const res = await api("/api/workflows/build-from-models", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        name: action.name || "",
+                        params: action.params || {},
+                        context: action.context || "",
+                        custom_nodes: action.custom_nodes || [],
+                    }),
+                });
+                if (!res.ok) throw new Error(res.error || "Could not build workflow");
+                // Make it the active workflow in the dropdown.
+                const opt = [...$("workflow-select").options].find((o) => o.value === res.workflow_id);
+                if (opt) $("workflow-select").value = res.workflow_id;
+                return `Workflow built from the queued models (${res.workflow_id}) and selected.`;
             }
             case "launch_pod": await startPod(); return "Pod launch started.";
             case "terminate_pod": await terminatePod(); return "Pod terminated.";
