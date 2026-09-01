@@ -1,15 +1,28 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-01 (sixty-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-01 (sixty-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**START HERE — SESSION 64 wrap-up:** this session diagnosed + fixed the AI-workflow
-rejections with hard evidence. The user then said "New chat". The pending work for
-the next chat: 3S (user must verify the UNETLoader-LoRA + AI-plan fixes in the
-rebuilt exe) + the DEFERRED "Downloading ComfyUI itself" stall (Section 3Q facts
-still live in Section 4). Do NOT re-diagnose the LoRA-schema or UNET-LoRA bugs —
-they are fixed (Section 2 / verified facts). Read `dist\dashboard.log` before asking
-for evidence — it captures everything automatically (the user does NOT paste logs).
+**START HERE — SESSION 65 wrap-up:** this session added three PURE ADDITIVE
+diagnostic fixes so the next "ComfyUI accepted the workflow but never started
+executing it" failure is diagnosable from `dashboard.log` + a saved pod-side
+folder: (1) `backend/pod_logs_archive.py` persists every pod-side log to
+`dist/pod_logs/<pod_id>/<timestamp>/`; (2) `ComfyClient.fingerprint(workflow)` logs
+the submitted graph's class_types + loader inputs + sampler params + LoRA chain
+right before each submit; (3) a NEW long-window watchdog in `listen_progress`
+fetches ComfyUI's `/system_stats` so a stall error message names a cause instead
+of hanging silently. Exe REBUILT (commit `775e8db`, pushed to `main`). The user
+then said "New chat". The pending work for the next chat: 3T (user must verify
+the new diagnostics in the rebuilt exe — 4 short bullet tests) + 3S (still
+unverified: UNETLoader-LoRA + AI-plan fixes from session 64) + the DEFERRED
+"Downloading ComfyUI itself" stall (Section 3Q facts still live in Section 4).
+Do NOT re-diagnose the LoRA-schema or UNET-LoRA bugs — they are fixed. Do NOT
+re-diagnose the accept-but-stall failure mode either — section 2's session-65
+entry + the plan at `plans/pod_log_archive_and_progress_diagnostics.md` are the
+definitive writeup. The `pod_logs_archive.py` module is the durable storage;
+the next failure should be diagnosable from a single `dashboard.log` line plus
+the pod's archived folder. Read `dist\dashboard.log` before asking for evidence —
+it captures everything automatically (the user does NOT paste logs).
 **NEW (2026-09-01, session 59 — LIVE-DOWNLOAD FIX: QUEUED MODEL NEVER DOWNLOADED, exe
 REBUILT, pending user verification):** the 00:11 run's Krea-2 reclassification fix
 WORKED (no more hang, correct UNETLoader graph, required-type check fired), but the
