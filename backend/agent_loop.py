@@ -297,7 +297,15 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
 
     system = SYSTEM_PROMPT + load_guidelines() + load_knowledge()
     messages = [{"role": "system", "content": system}, *session.messages, {"role": "user", "content": user_text}]
-    payload = {"model": _active_model, "messages": messages}
+    # Sanitize the FULL payload right before the httpx call (seen live
+    # 2026-09-01 18:29: ag_54ca22cb8813 step 15 launch_pod failed, then
+    # the model call here crashed with "Object of type function is not JSON
+    # serializable" because a stray function value slipped into
+    # session.messages through the model reply. httpx serializes its `json=`
+    # kwarg WITHOUT a `default=` hook, so _safe_json (which only wraps
+    # explicit json.dumps calls) cannot help here. Wrapping the payload in
+    # _sanitize str()s any non-serializable value before httpx sees it.
+    payload = _sanitize({"model": _active_model, "messages": messages})
 
     web_calls = 0
     try:

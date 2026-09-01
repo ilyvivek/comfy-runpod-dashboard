@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-01 (sixty-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-01 (sixty-sixth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
 **START HERE — SESSION 65 wrap-up:** this session added three PURE ADDITIVE
@@ -539,7 +539,8 @@ do not duplicate them here.
 
 ## 2. Current state
 
-- **2026-09-01 SESSION 65 — POD-SIDE LOG ARCHIVE + GRAPH FINGERPRINT + LONG-WINDOW
+- **2026-09-01 SESSION 66 — HTTPX PAYLOAD JSON-SERIALIZE FIX (exe REBUILT, pending user verification per Section 3U).** Diagnosed the latest test run (`ag_54ca22cb8813`, 2026-09-01 18:29:16 CST, `dist\dashboard.log` lines 9486–9693) where the AI built a 16-step plan, the user approved every card, and the run **never generated an image** because step 15 (`launch_pod`) crashed with `Object of type function is not JSON serializable` — four times in a row, so no pod ever started. $0.00 cost confirmed (`Terminate requested … but no pod exists`). ROOT CAUSE: `_call_model` in [`backend/agent_loop.py`](backend/agent_loop.py) at line 308 built the OpenRouter request payload as `{"model": _active_model, "messages": messages}` and passed it via `httpx.AsyncClient.post(json=payload, …)`. httpx serializes its `json=` kwarg with a bare `json.dumps` call — NO `default=` hook — so a stray function value that slipped into `session.messages` (via the model's reply) raised `TypeError: Object of type function is not JSON serializable`. The exception was caught by the outer try/except and returned as a model-call error, but the loop retried with the SAME broken messages list, hitting the same crash 4 times before bailing. **The session-42 `_safe_json` helper only wraps EXPLICIT `json.dumps` calls — it cannot help the internal `json.dumps` that httpx performs.** FIX: `payload = _sanitize({"model": _active_model, "messages": messages})` in `_call_model` (line 308 of `agent_loop.py`); the recursive `_sanitize` str()s any non-serializable value before httpx serializes. This is the SAME bug class as the session-42 self-correct JSON crash — but in a DIFFERENT call site (httpx instead of explicit `json.dumps`); the fix follows the same pattern (wrap with `_sanitize` so any non-JSON-safe value becomes a string). Verified: `py_compile` clean, regression test confirms (1) UNSANITIZED payload reproduces the EXACT live-crash message, (2) SANITIZED payload round-trips, (3) the post-fix httpx path is safe. Exe REBUILT at `dist\ComfyRunPodDashboard.exe` (6:37 PM, 20,304,540 bytes). The user must verify per Section 3U. Pending verification from the prior session (3T) is STILL OPEN — those diagnostic fixes (pod-side log archive + graph fingerprint + long-window watchdog) are additive and unchanged; nothing in this session touched them.
+  - **2026-09-01 SESSION 65 — POD-SIDE LOG ARCHIVE + GRAPH FINGERPRINT + LONG-WINDOW
   WATCHDOG (exe REBUILT, pending user verification per Section 3T).** The
   ~5:50 PM run (pod `abxz5rus111que`, Krea-2 turbo + 5 LoRAs) failed with
   "ComfyUI accepted the workflow but never started executing it" — the user
@@ -607,6 +608,8 @@ do not duplicate them here.
   `list_models_by_type` which has a 60s retry INSIDE, and for a 37-node recipe
   graph the wait blocked forever (seen live 10:01: recipe tmpu1ev8al9 that
   worked yesterday never submitted). FIXED: REcipe graphs now SKIP the wait
+- **httpx `json=` kwarg is bare `json.dumps` (2026-09-01, VERIFIED live ag_54ca22cb8813):** `httpx.AsyncClient.post(url, json=payload, …)` serializes `payload` with the standard `json.dumps` — NO `default=` hook. So the existing `_safe_json` (which wraps `json.dumps` with `default=str`) does NOT help; a stray non-serializable value (e.g. a function) crashes the request. FIX: wrap the payload in `_sanitize()` (the recursive helper that str()s anything non-JSON-safe) BEFORE the httpx call. Applied at `backend/agent_loop.py` line 308. **Lesson: any httpx / aiohttp / requests `json=…` call site is a bare `json.dumps` and needs `_sanitize` on the payload, not `_safe_json`.** If a future `Object of type function is not JSON serializable` exception recurs, grep for `json=` in `client.post(`, `requests.post(`, `aiohttp.ClientSession.post(` first — the fix is `_sanitize(payload)`, not `_safe_json(payload)`.
+
   entirely (models were queued + pod-confirmed at boot); fresh graphs get a
   hard 30s cap. (3) Building-blocks duplicate entries — the same Krea-2 file
   appeared in BOTH checkpoints AND diffusion_models (my session-60 "all library
@@ -1702,6 +1705,16 @@ should still save to `outputs/YYYY-MM-DD/` exactly as before — these fixes
 are pure additive logging, no change to the generation path.
 
 ### 3E. USER MUST VERIFY THE IMPORT-FUNCTIONALITY REFINEMENTS (2026-08-31, exe REBUILT)
+### 3U. USER MUST VERIFY THE HTTPX-PAYLOAD JSON-SERIALIZE FIX (2026-09-01, exe REBUILT)
+
+The exe was rebuilt with one fix to `backend/agent_loop.py` line 308: the OpenRouter request payload is now passed through `_sanitize()` so a stray non-serializable value in `session.messages` (the bug class that crashed `ag_54ca22cb8813` four times in a row on 2026-09-01 18:29) is stringified before httpx serializes the request body. The user must test in the app (per the test instructions below):
+
+1. **Repeat the same AI prompt that crashed on 2026-09-01 18:29** ("You have creative freedom. Create an image that is highly creative, unique, seductive, and tells an enticing story. It must have explicit sexual content and full body nudity."). Approve every card. Expected: the pod launches (no `Object of type function is not JSON serializable` at step 15), ComfyUI boots, the image is generated and saved to `outputs/2026-09-01/`, and the run ends `done` (not `failed`). The log should NOT show the four-times-in-a-row "STEP N/N FAILED: Object of type function is not JSON serializable" pattern that appears at lines 9584, 9620, 9653 of the failed run. What failure looks like: the same exception class recurs — the sanitization happened AFTER the crash, or another call site that builds an httpx request body needs the same fix.
+
+2. **Sanity check the existing flows are unchanged**: ask the AI to create any image and verify the generated image is high quality and the plan still runs end-to-end (this fix is one-line, no behavior change to any working path).
+
+3. **Optional direct check (no test needed)**: open `dist\dashboard.log` after a SUCCESSFUL agent run — it must show ONE approval round per guarded step, the `STEP 15/16: launch_pod` log line, and `[AgentLoop] Run <id> … done` at the end (NOT "too_many_failures").
+
 
 The exe was rebuilt with all 8 import refinements PLUS the follow-up file-merge
 fix PLUS the Personal Notes feature PLUS expanded image format support PLUS the
@@ -2781,7 +2794,7 @@ the app (rule 8a — the AI does NOT run tests):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
 root, then continue with the pending work in HANDOFF.md section 3. The user is
-VERIFYING THE SESSION-64 FIXES. **START with HANDOFF.md section 3S:** the user
+VERIFYING THE SESSION-66 FIX. **START with HANDOFF.md section 3U:** the user
 must verify (in the REBUILT exe, `dist\ComfyRunPodDashboard.exe`) that an AI
 run now (1) plans the COMPLETE model set up-front (diffusion + text encoder +
 vae + LoRAs), (2) boots with "ComfyUI /object_info/LoraLoader present=... lists
