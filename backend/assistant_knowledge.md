@@ -1441,7 +1441,13 @@ an expert. Read it before proposing any plan that generates an image.
 - While a pod is RUNNING, you can change the models and settings for each new
   prompt INDIVIDUALLY:
   - `add_model` queues a NEW model download onto the running pod (live
-    download via the port-8189 reporter) — no relaunch needed.
+    download via the port-8189 reporter) — no relaunch needed. BOTH the
+    frontend action path AND the server-side AgentLoop path now trigger the
+    live download (fix 2026-09-01, seen live 00:14 run: the AgentLoop path
+    only queued the model and never downloaded it, so ComfyUI rejected the
+    workflow with "clip_name not in []"). After add_model on a running pod,
+    the generate step WAITS up to 60 s for the new model to appear on the pod
+    before submitting.
   - `set_prompt` / `set_negative_prompt` / `set_seed` / `set_steps` / `set_cfg`
     / `set_lora_trigger` change the settings for the NEXT generation.
   - `generate` runs the next image with the CURRENT form values.

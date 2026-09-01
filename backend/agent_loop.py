@@ -615,6 +615,22 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         if not dupe:
             queued.append(model)
             runpod_manager.state.queued_models = queued
+        # LIVE DOWNLOAD ON A RUNNING POD (fix 2026-09-01, seen live 00:14 run):
+        # the frontend path calls triggerLiveDownload, but the AgentLoop path
+        # only appended to the server queue — the model was NEVER downloaded
+        # onto the running pod, so ComfyUI rejected the workflow with
+        # "clip_name not in []" (the text encoder was queued but not on disk).
+        # When a pod is running, queue the download through the port-8189
+        # reporter so the model actually lands on the pod.
+        if runpod_manager.state.status in ("running", "starting", "creating") and runpod_manager.state.pod_id:
+            try:
+                dl = await runpod_manager.download_models_live([model])
+                if dl.get("ok") and dl.get("started"):
+                    logger.info("[AgentLoop] add_model: live download queued on pod %s: %s.", runpod_manager.state.pod_id, ", ".join(dl["started"]))
+                else:
+                    logger.warning("[AgentLoop] add_model: live download for %s did not start: %s", model["filename"], dl.get("errors") or dl.get("error") or "unknown")
+            except Exception as exc:
+                logger.warning("[AgentLoop] add_model: live download for %s FAILED (non-fatal, will surface at generate): %s", model["filename"], exc)
         # QUEUE-STATE LOGGING (user mandate 2026-08-31): every queue mutation
         # must be visible in dashboard.log with the full resulting queue, so a
         # later "workflow references model(s) that are NOT queued" 409 is
@@ -941,6 +957,27 @@ async def _execute_generate(action: dict[str, Any]) -> str:
                     for f in files:
                         if f.lower() not in visible_lower:
                             missing.append(f"{f} ({mtype})")
+                # LIVE-DOWNLOAD WAIT (fix 2026-09-01, seen live 00:14 run): a
+                # model added to a RUNNING pod via add_model downloads in the
+                # background. ComfyUI's /object_info folder scan lags the file
+                # write by a moment, so a just-queued download may not be
+                # visible yet. Wait up to 60 s for the missing files to appear
+                # before failing — the download may still be in flight.
+                if missing:
+                    import time as _time
+                    deadline = _time.time() + 60
+                    while missing and _time.time() < deadline:
+                        await asyncio.sleep(10)
+                        still_missing = []
+                        for mtype, files in required.items():
+                            visible = await client.list_models_by_type(mtype)
+                            visible_lower = {f.lower() for f in visible}
+                            for f in files:
+                                if f.lower() not in visible_lower:
+                                    still_missing.append(f"{f} ({mtype})")
+                        missing = still_missing
+                        if missing:
+                            logger.info("[AgentLoop] Pre-generate model check: still waiting for %d model(s) to appear on the pod: %s", len(missing), ", ".join(missing))
                 await client.close()
                 if missing:
                     raise RuntimeError(

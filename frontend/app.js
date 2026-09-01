@@ -922,7 +922,14 @@ function triggerLiveDownload(action) {
     const type = action.model_type || action.type || "checkpoints";
     const url = action.url || "";
     const filename = action.filename || "";
-    const isPodActive = ["running", "starting", "creating"].includes(state.podStatus);
+    // BUG FIX (2026-09-01, seen live 00:14 run): state.podStatus is an OBJECT
+    // { status: "running" }, not a string. The old `.includes(state.podStatus)`
+    // compared the object against strings and ALWAYS returned false, so the
+    // live download NEVER fired when a model was added to a running pod — the
+    // model was queued but never downloaded, and ComfyUI rejected the workflow
+    // with "clip_name not in []" (seen live: qwen3vl text encoder).
+    const podStatus = (state.podStatus && state.podStatus.status) || "";
+    const isPodActive = ["running", "starting", "creating"].includes(podStatus);
     if (!isPodActive || !url) return "";
     // Fire-and-forget: queue the download; the pod downloads in the background.
     api("/api/models/download", {

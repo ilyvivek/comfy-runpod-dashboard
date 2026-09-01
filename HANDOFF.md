@@ -1,9 +1,34 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-01 (fifty-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-01 (fifty-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-09-01, session 58 — KREA-2 CHECKPOINT HANG FIX + PROGRESS WATCHDOG, exe
+**NEW (2026-09-01, session 59 — LIVE-DOWNLOAD FIX: QUEUED MODEL NEVER DOWNLOADED, exe
+REBUILT, pending user verification):** the 00:11 run's Krea-2 reclassification fix
+WORKED (no more hang, correct UNETLoader graph, required-type check fired), but the
+run then failed with `clip_name: 'qwen3vl_4b_fp8_scaled.safetensors' not in []` — the
+text encoder was queued but NEVER downloaded onto the running pod. ROOT CAUSE
+(diagnosed from the log): `triggerLiveDownload` in `frontend/app.js` checked
+`["running","starting","creating"].includes(state.podStatus)` — but `state.podStatus`
+is an OBJECT `{status:"running"}`, not a string, so the check ALWAYS returned false
+and the live download NEVER fired. The AgentLoop's server-side `add_model` also only
+appended to the server queue without downloading. Fixed (all in this session, exe
+REBUILT):
+- **Frontend live-download bug** (`frontend/app.js` `triggerLiveDownload`): now reads
+  `state.podStatus.status` (the string) instead of the object, so a model added to a
+  running pod actually downloads via `/api/models/download`.
+- **AgentLoop add_model live download** (`backend/agent_loop.py`): the server-side
+  add_model now calls `download_models_live` when a pod is running, so the AI's
+  add_model on a running pod downloads the model (not just queues it).
+- **Pre-submission model-presence wait** (`backend/agent_loop.py` `_execute_generate`):
+  after add_model on a running pod, generate now waits up to 60 s for the new model
+  to appear on the pod (ComfyUI's folder scan lags the file write) before failing
+  with a clear "missing model(s)" error.
+- **Knowledge sync** (`backend/assistant_knowledge.md`): add_model on a running pod
+  downloads live; generate waits for the model to appear.
+- Verified: `py_compile` + `node --check` pass, exe REBUILT. The user must verify per
+  Section 3L.
+**EARLIER (2026-09-01, session 58 — KREA-2 CHECKPOINT HANG FIX + PROGRESS WATCHDOG, exe
 REBUILT, pending user verification):** the 23:27 run's workflow was ACCEPTED by
 ComfyUI (HTTP 200, prompt_id returned) but NEVER started executing — zero progress
 events for 3+ minutes until the user terminated. ROOT CAUSE (diagnosed from the log):
@@ -2021,6 +2046,24 @@ the app (rule 8a — the AI does NOT run tests):
   the workflow but never started executing it") instead of hanging silently.
   What failure looks like: the app still hangs with no error.
 
+### 3L. VERIFY THE LIVE-DOWNLOAD FIX (2026-09-01, exe REBUILT, pending user verification)
+
+Session 59's changes are committed and the exe is REBUILT. The user verifies in
+the app (rule 8a — the AI does NOT run tests):
+
+- **add_model on a running pod downloads the model:** launch a pod, then ask the
+  AI to add a model (e.g. a text encoder) and generate. Expected: the model is
+  downloaded onto the running pod (log shows "Live download started on the pod"
+  or "add_model: live download queued"), the generate step waits for it to
+  appear, and the generation succeeds. What failure looks like: the model is
+  queued but never downloaded, and ComfyUI rejects with "not in []" (the old
+  bug).
+- **Generate waits for a just-added model:** after add_model on a running pod,
+  generate should wait up to 60 s for the model to appear on the pod before
+  submitting. Expected: no "not in []" rejection for a model that was just
+  queued. What failure looks like: generate submits before the download
+  finishes and ComfyUI rejects.
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - **Generate NameError (2026-08-31, VERIFIED live 08:02:44):** the generate
@@ -2291,22 +2334,22 @@ the app (rule 8a — the AI does NOT run tests):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
 root, then continue with the pending work in HANDOFF.md section 3. The user is
-CONTINUING TO TEST THE AI AGENT. **START with session 58's fixes — the KREA-2
-CHECKPOINT HANG FIX + PROGRESS WATCHDOG (2026-09-01, exe REBUILT, pending user
-verification):** the 23:27 run's workflow was ACCEPTED by ComfyUI (HTTP 200,
-prompt_id returned) but NEVER started executing — zero progress events for 3+
-minutes until the user terminated. Root cause: a Krea-2 "checkpoint"
-(`krea2TurboFP8_krea2TURBO.safetensors`) is a raw UNET diffusion model; loading
-it via CheckpointLoaderSimple makes ComfyUI hang forever on the model load.
-Fixed: (1) Krea-2 checkpoints are auto-reclassified as diffusion_models
-(UNETLoader + CLIPLoader + VAELoader) in the fresh-workflow builder, the
-bootstrap download destination, and the boot probe; (2) the required-type check
-now treats a Krea-2 checkpoint like a diffusion model (needs text encoder +
-vae); (3) the progress stream fails loudly after 120 s with no first event
-instead of hanging silently. The user must verify per Section 3K: (1) a Krea-2
-checkpoint generates without hanging; (2) a Krea-2-only queue fails fast with
-the text-encoder requirement; (3) the progress watchdog fires instead of a
-silent hang.
+CONTINUING TO TEST THE AI AGENT. **START with session 59's fixes — the
+LIVE-DOWNLOAD FIX (2026-09-01, exe REBUILT, pending user verification):** the
+00:11 run's Krea-2 reclassification fix WORKED (no more hang, correct
+UNETLoader graph, required-type check fired), but the run then failed with
+`clip_name: 'qwen3vl_4b_fp8_scaled.safetensors' not in []` — the text encoder
+was queued but NEVER downloaded onto the running pod. Root cause:
+`triggerLiveDownload` in `frontend/app.js` checked
+`["running","starting","creating"].includes(state.podStatus)` — but
+`state.podStatus` is an OBJECT `{status:"running"}`, not a string, so the check
+ALWAYS returned false and the live download NEVER fired. The AgentLoop's
+server-side `add_model` also only queued without downloading. Fixed: (1) the
+frontend now reads `state.podStatus.status`; (2) the AgentLoop add_model now
+calls `download_models_live` on a running pod; (3) generate waits up to 60 s
+for a just-added model to appear on the pod. The user must verify per Section
+3L: (1) add_model on a running pod downloads the model; (2) generate waits for
+a just-added model instead of rejecting with "not in []".
 **NEW (2026-08-31, session 46):** the import-functionality refinements are
 implemented and the exe is REBUILT — the user must verify them per Section 3E
 (recipe card thumbnails, browser-draft cards clearing after Import, Edit showing
