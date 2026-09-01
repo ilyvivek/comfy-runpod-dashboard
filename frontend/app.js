@@ -3627,7 +3627,25 @@ async function init() {
             }
             case "launch_pod": await startPod(); return "Pod launch started.";
             case "terminate_pod": await terminatePod(); return "Pod terminated.";
-            case "generate": await generate(); return "Generation started.";
+            case "generate": {
+                // READINESS GATE (fix 2026-09-01, seen live 2026-08-31 23:11:53):
+                // the action-card path (individual Approve / Approve All) fired
+                // generate ~1 s after launch_pod while ComfyUI was still booting.
+                // The plan executor already waits for pod readiness before
+                // generate; the bare action path did NOT. Wait here so a generate
+                // action never submits before ComfyUI is ready (the backend also
+                // waits, but the user may terminate the pod during the long
+                // pre-submission phase, which then 404s /prompt on the dead pod).
+                const st = await api("/api/pod/status");
+                if (!st || !st.comfy_ready) {
+                    log("[Dashboard] Pod is not ready yet — waiting for setup to finish before generating...", "warn");
+                    const ready = await waitForPodReady(1500);
+                    if (!ready) throw new Error("The pod did not become ready in time — generation cancelled.");
+                    log("[Dashboard] Pod is ready — generating now.", "ok");
+                }
+                await generate();
+                return "Generation started.";
+            }
             case "edit_knowledge": {
                 const res = await api("/api/assistant/knowledge/apply", {
                     method: "POST",

@@ -1127,6 +1127,11 @@ async def _run_agent(session: AgentSession) -> None:
                 "actions to reach this goal. Read the live app state first. "
                 "Guarded actions (launch_pod, generate, add_model, etc.) are "
                 "fine to include — they will each ask the user for approval. "
+                "NEVER return bare launch_pod + generate actions — the plan "
+                "executor is the ONLY path that waits for ComfyUI to become "
+                "ready before generating (seen live 2026-08-31 23:11:53: a bare "
+                "generate fired 1 s after pod creation and the generation "
+                "failed). Always wrap launch_pod + generate inside the plan. "
                 "Return ONLY the app-plan block."
             ))
             if assemble.get("error"):

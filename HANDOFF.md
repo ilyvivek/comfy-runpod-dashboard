@@ -1,9 +1,26 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-01 (fifty-sixth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-01 (fifty-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-09-01, session 56 — STALL POPUP + BLACKLIST + HF UPLOAD + BAKED-IMAGE DEFAULT OFF,
+**NEW (2026-09-01, session 57 — AI GENERATE-BEFORE-READY FIX, exe REBUILT, pending user
+verification):** the 23:07 run failed because the AI proposed 12 BARE actions (0 plan
+steps) and the frontend action-card path fired `generate` ~1 s after `launch_pod`,
+while ComfyUI was still booting. The server-side gate caught it and waited, but the
+user terminated the pod during the long pre-submission phase, so `/prompt` hit the
+dead pod → 404 → 502. Fixed (all in this session, exe REBUILT):
+- **Frontend action-card readiness gate** (`frontend/app.js` `applyAction` generate
+  case): the bare-action path (individual Approve / Approve All) now checks
+  `st.comfy_ready` and calls `waitForPodReady(1500)` before `generate()` — the same
+  wait the plan executor already had. A generate action can never submit before
+  "ComfyUI is ready on the pod".
+- **AI instructions reinforced** (`backend/assistant.py` + `backend/assistant_knowledge.md`
+  + `backend/agent_loop.py`): bare `launch_pod` + `generate` action pairs are now a
+  HARD RULE violation — the AI must ALWAYS wrap them inside a single app-plan so the
+  app waits for ComfyUI readiness before submitting the workflow.
+- Verified: `py_compile` + `node --check` pass, exe REBUILT. The user must verify per
+  Section 3J.
+**EARLIER (2026-09-01, session 56 — STALL POPUP + BLACKLIST + HF UPLOAD + BAKED-IMAGE DEFAULT OFF,
 exe REBUILT, pending user verification):** implemented the full stall-recovery feature set
 (plan in `plans/stall_popup_blacklist_hf_plan.md`). All changes committed and the exe is
 REBUILT — the user must verify per Section 3I. Summary:
@@ -1935,6 +1952,23 @@ the app (rule 8a — the AI does NOT run tests):
   success toast and the model's URL is replaced with the HF mirror. What failure
   looks like: an error toast (check HF_TOKEN / network).
 
+### 3J. VERIFY THE AI GENERATE-BEFORE-READY FIX (2026-09-01, exe REBUILT, pending user verification)
+
+Session 57's changes are committed and the exe is REBUILT. The user verifies in
+the app (rule 8a — the AI does NOT run tests):
+
+- **Bare generate action now waits for ComfyUI:** ask the AI to create an image.
+  If it proposes bare actions (or you approve the plan), the generate step must
+  NOT fire until "ComfyUI is ready on the pod" appears in the Live Progress panel.
+  Expected: the app waits (up to 15 min) for the pod to boot and models to
+  install before submitting the workflow. What failure looks like: the workflow
+  is submitted while the pod is still booting (404 on /prompt) or the user has
+  to terminate the pod during the wait.
+- **AI always proposes a plan:** ask the AI to create an image. Expected: it
+  replies with ONE app-plan (set_prompt → set_negative_prompt → add_model →
+  build_workflow → launch_pod → generate), never a bare launch_pod + generate
+  action pair. What failure looks like: the AI emits bare actions again.
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - **Generate NameError (2026-08-31, VERIFIED live 08:02:44):** the generate
@@ -2205,21 +2239,19 @@ the app (rule 8a — the AI does NOT run tests):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
 root, then continue with the pending work in HANDOFF.md section 3. The user is
-CONTINUING TO TEST THE AI AGENT. **START with session 54's fixes — the "USE"
-RECIPE QUEUE-SYNC FIX + PLAN-THROUGH + NO LORA LIMIT (2026-08-31, exe REBUILT,
-pending user verification):** the user's 13:06 run failed when clicking "Use" on
-a recipe while a pod was running — the recipe referenced 2 models that were "not
-queued" even though they appeared in the UI. Root cause: the frontend's "Use"
-button only adds DOM model rows, never the server queue. Fixed: a new
-`POST /api/pod/models` endpoint + frontend `syncServerQueue()` (called after
-Use/add_model/clear_models) now keep the server queue in sync. Also: the AI's
-plan must now run all the way through (set_prompt → set_negative_prompt →
-add_model → build_workflow → launch_pod → generate), and there is NO limit on
-models/LoRAs/resources. The user must verify per Section 3H: (1) "Use" a recipe
-while a pod is running → Generate succeeds without a "not queued" rejection;
-(2) the AI's plan includes build_workflow + launch_pod + generate; (3) the AI
-may queue any number of LoRAs. Boot time (69-174 s) is RunPod node cold-start
-variance, not a code bug — the downloads run at 77-84 MB/s.
+CONTINUING TO TEST THE AI AGENT. **START with session 57's fixes — the AI
+GENERATE-BEFORE-READY FIX (2026-09-01, exe REBUILT, pending user verification):**
+the 23:07 run failed because the AI proposed 12 BARE actions (0 plan steps) and
+the frontend action-card path fired `generate` ~1 s after `launch_pod`, while
+ComfyUI was still booting. The server-side gate caught it and waited, but the
+user terminated the pod during the long pre-submission phase, so `/prompt` hit
+the dead pod → 404 → 502. Fixed: (1) the frontend `applyAction` generate case
+now waits for `comfy_ready` (via `waitForPodReady`) before submitting — the same
+wait the plan executor already had; (2) the AI instructions now HARD-FORBID bare
+`launch_pod` + `generate` action pairs — the AI must always wrap them in a
+single app-plan. The user must verify per Section 3J: (1) a generate action
+never fires before "ComfyUI is ready on the pod"; (2) the AI always proposes a
+plan, never bare actions.
 **NEW (2026-08-31, session 46):** the import-functionality refinements are
 implemented and the exe is REBUILT — the user must verify them per Section 3E
 (recipe card thumbnails, browser-draft cards clearing after Import, Edit showing

@@ -947,6 +947,15 @@ When the user asks you to create/generate an image, ALWAYS reply with an
 app-plan — NEVER a bare launch_pod or generate action. A bare launch leaves
 the app doing nothing after the pod becomes ready.
 
+- **HARD RULE (seen live 2026-08-31 23:11:53):** NEVER emit a bare
+  `launch_pod` + `generate` action pair. The plan executor is the ONLY path
+  that waits for ComfyUI to become ready before generating; a bare `generate`
+  action fires immediately after pod creation, while ComfyUI is still booting,
+  and the generation fails (404 on /prompt) or the user terminates the pod
+  during the long wait. ALWAYS wrap `launch_pod` + `generate` inside a single
+  app-plan so the app waits for "ComfyUI is ready on the pod" before
+  submitting the workflow.
+
 ### PROMPT-FIRST FLOW
 
 Design the prompt BEFORE choosing models/settings. Why: the model, sampler,
