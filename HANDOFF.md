@@ -1,8 +1,20 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-01 (fifty-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-01 (sixtieth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 64 (new chat after test suite):** the user reported pod
+launches stalling at "Downloading ComfyUI itself", AI workflows sometimes not
+accepted, and model downloads stalling. The log was CLEARED (archived to
+`dist\dashboard.log.pre-test-suite-2026-09-01.log`) and the user was asked to run
+the diagnostic test suite in `plans/test_suite.md` FIRST. The single most likely
+root cause (evidence below): **`pod_status_helper.py` is embedded into every pod
+bootstrap and 7 of today's commits changed it; the "Downloading ComfyUI itself"
+hang appeared only after those changes.** Do NOT fix blindly — wait for the test
+results, then isolate which component broke. Baseline: yesterday 1:30pm the live
+exe was `ea78dc0` (08-31 13:55, rebuilt `d5ad2f0` 16:37) and WORKED. Today's
+commits: de82eb3, d18dd08, f48bb43, c45ed32, 3501cfd, b3ae1ca touched
+backend/, frontend/, and the embedded helper.
 **NEW (2026-09-01, session 59 — LIVE-DOWNLOAD FIX: QUEUED MODEL NEVER DOWNLOADED, exe
 REBUILT, pending user verification):** the 00:11 run's Krea-2 reclassification fix
 WORKED (no more hang, correct UNETLoader graph, required-type check fired), but the
@@ -1524,6 +1536,41 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3Q. DIAGNOSE THE POD-STALL / WORKFLOW-REJECTION REGRESSIONS VIA THE TEST SUITE (2026-09-01, session 63 handoff — user ran the tests)
+
+The user reported: pod launches stall at "Downloading ComfyUI itself" (no
+progress, no stall popup), AI workflows are sometimes not accepted, and model
+downloads sometimes stall. The log was CLEARED (archived to
+`dist\dashboard.log.pre-test-suite-2026-09-01.log`). The user ran the 10-test
+suite in `plans/test_suite.md`. THE NEXT CHAT MUST:
+
+1. READ `plans/test_suite.md` and collect the user's test results (each test's
+   ✅/❌/⏸ + the log evidence they pasted).
+2. Compare against the WORKING BASELINE: yesterday 1:30pm the live exe was
+   `ea78dc0` (08-31 13:55, rebuilt `d5ad2f0` 16:37). Today's 7 commits all
+   touched backend/, frontend/, and/or the embedded `pod_status_helper.py`.
+3. HIGHEST-SUSPICION: `pod_status_helper.py` is embedded into EVERY pod
+   bootstrap; the "Downloading ComfyUI itself" hang appeared only in runs AFTER
+   the bootstrap-touching commits (c45ed32 added cmd_watch_live). VERIFY by
+   `git diff ea78dc0 -- backend/pod_status_helper.py` and checking the embedded
+   script the pod actually runs.
+4. Check whether the hang is a pod-side bootstrap failure (git clone/pip at
+   1-2 MB/s GitHub slowness) vs an app-side reporting failure (reporter not
+   advancing stages).
+5. Only after evidence: fix, py_compile, node --check, rebuild the exe, commit,
+   push, and give the user fresh verification steps.
+
+KEY FACTS ALREADY KNOWN:
+- 10:14-10:18 run SUCCEEDED (image `101810_Krea2-FP8-LoRA_00001_.png` saved) —
+  so the AI flow works sometimes; the stall is intermittent.
+- 10:21 and 10:28 runs stuck at "Downloading ComfyUI itself" (0/0 MB, no
+  progression, no stall popup) until the user terminated.
+- `pod_status_helper.py` parses as valid standalone Python (no syntax error) —
+  the embedded script is NOT obviously broken, but the pod-side run must be
+  confirmed via /alllogs.
+- RunPod model downloads at 1-2 MB/s (vs 77-84 MB/s normal) caused the
+  5-minute auto-terminate in the 09:40 run — that part is network, not code.
+
 ### 3E. USER MUST VERIFY THE IMPORT-FUNCTIONALITY REFINEMENTS (2026-08-31, exe REBUILT)
 
 The exe was rebuilt with all 8 import refinements PLUS the follow-up file-merge
@@ -2267,6 +2314,19 @@ the app (rule 8a — the AI does NOT run tests):
 
 ## 4. Verified facts to keep (do not re-diagnose)
 
+- **WORKING BASELINE (2026-08-31 1:30pm):** the live exe that worked yesterday
+  was commit `ea78dc0` (08-31 13:55, rebuilt as `d5ad2f0` 16:37). It reliably
+  launched pods, downloaded ComfyUI + models, and generated images. Today's
+  7 commits (de82eb3, d18dd08, f48bb43, c45ed32, 3501cfd, b3ae1ca) all touched
+  backend/ and/or the embedded `pod_status_helper.py`; the "Downloading ComfyUI
+  itself" stall first appeared in runs AFTER those changes. When comparing
+  behavior, ALWAYS diff against `ea78dc0` first.
+- **Pod-side bootstrap is the suspect for the "Downloading ComfyUI itself"
+  stall:** `pod_status_helper.py` is embedded into EVERY pod launch (read via
+  `_pod_status_helper_source`). The 10:21 and 10:28 runs stuck at that stage
+  with 0/0 MB and no stall popup. The helper parses as valid Python (verified),
+  but the pod-side run must be confirmed via /alllogs / bootstraplog. Check
+  `git diff ea78dc0 -- backend/pod_status_helper.py` to see exactly what changed.
 - **_server_selected_recipe UnboundLocalError (2026-09-01, seen live 09:22 run):
   `_execute_backend_action` in `agent_loop.py` assigns to `_server_selected_recipe`
   (use_recipe handler) WITHOUT a global declaration, so Python treats it as a
@@ -2581,12 +2641,14 @@ the app (rule 8a — the AI does NOT run tests):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
 root, then continue with the pending work in HANDOFF.md section 3. The user is
-CONTINUING TO TEST THE AI AGENT. **START with session 59's fixes — the
-LIVE-DOWNLOAD FIX (2026-09-01, exe REBUILT, pending user verification):** the
-00:11 run's Krea-2 reclassification fix WORKED (no more hang, correct
-UNETLoader graph, required-type check fired), but the run then failed with
-`clip_name: 'qwen3vl_4b_fp8_scaled.safetensors' not in []` — the text encoder
-was queued but NEVER downloaded onto the running pod. Root cause:
+DIAGNOSING THE POD-STALL / WORKFLOW-REJECTION REGRESSIONS. **START with
+HANDOFF.md section 3Q:** collect the user's TEST SUITE results from
+`plans/test_suite.md`, compare against the working baseline `ea78dc0`
+(08-31 13:55), and confirm/refute the `pod_status_helper.py` bootstrap
+hypothesis BEFORE changing code. The log is CLEAN (cleared; archived to
+`dist\dashboard.log.pre-test-suite-2026-09-01.log`). Do NOT blindly fix —
+the 10:14-10:18 run SUCCEEDED, so the stall is intermittent and needs the
+test evidence. Earlier this session:
 `triggerLiveDownload` in `frontend/app.js` checked
 `["running","starting","creating"].includes(state.podStatus)` — but
 `state.podStatus` is an OBJECT `{status:"running"}`, not a string, so the check
