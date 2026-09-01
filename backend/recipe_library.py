@@ -754,11 +754,19 @@ def _build_building_blocks(data: dict[str, Any]) -> dict[str, Any]:
     """Break the library into INDEPENDENT, per-setting elements the AI can tune
     one at a time (user request 2026-08-26).
 
-    Returns {checkpoints, loras, vaes, settings} where each model block carries
-    its REAL download URL (so the AI can write a concrete add_model step) and
-    the recipe context(s) it was used in. Settings blocks list every distinct
-    steps/CFG/sampler/scheduler/resolution value with the recipe(s) that used
-    it. This is the raw material the AI composes fresh combinations from.
+    Returns {checkpoints, diffusion_models, text_encoders, loras, vaes, settings}
+    where each model block carries its REAL download URL (so the AI can write a
+    concrete add_model step) and the recipe context(s) it was used in. Settings
+    blocks list every distinct steps/CFG/sampler/scheduler/resolution value with
+    the recipe(s) that used it. This is the raw material the AI composes fresh
+    combinations from.
+
+    DIFFUSION MODELS + TEXT ENCODERS ADDED (fix 2026-09-01, seen live 07:45 run):
+    the AI could only see checkpoints/loras/vaes, so when it picked a Krea-2
+    "checkpoint" (a raw UNET diffusion model) it had NO WAY to know a text
+    encoder + vae were also required — the text encoder was invisible in the
+    snapshot. Every model type the AI can queue must be visible here so it can
+    compose a COMPLETE model set for ANY model family, not just Krea-2.
     """
     recipes = list(data.get("recipes", {}).values())
     models = list(data.get("models", {}).values())
@@ -766,18 +774,64 @@ def _build_building_blocks(data: dict[str, Any]) -> dict[str, Any]:
     def _contexts(recipe_ids: list[str]) -> list[str]:
         return [r.get("name") or r.get("id") for r in recipes if r.get("id") in recipe_ids]
 
+    # ALL LIBRARY MODELS, not just recipe-referenced ones (fix 2026-09-01, seen
+    # live 07:45 run): the old loop only walked recipes, so a text encoder or
+    # diffusion model that NO recipe referenced was INVISIBLE to the AI — it
+    # could not queue the companion types even when it knew the generic rule.
+    # Every model in the library (with its stored type + URL) is a building
+    # block the AI may compose from.
     checkpoints: list[dict[str, Any]] = []
+    diffusion_models: list[dict[str, Any]] = []
+    text_encoders: list[dict[str, Any]] = []
     loras: list[dict[str, Any]] = []
     vaes: list[dict[str, Any]] = []
     seen_ckpt: set[str] = set()
+    seen_diffusion: set[str] = set()
+    seen_text: set[str] = set()
     seen_lora: set[str] = set()
     seen_vae: set[str] = set()
+
+    def _add_entry(entry: dict[str, Any]) -> None:
+        mtype = (entry.get("type") or "").lower()
+        filename = entry.get("filename") or ""
+        if mtype == "checkpoints" and filename not in seen_ckpt:
+            seen_ckpt.add(filename); checkpoints.append(entry)
+        elif mtype == "diffusion_models" and filename not in seen_diffusion:
+            seen_diffusion.add(filename); diffusion_models.append(entry)
+        elif mtype == "text_encoders" and filename not in seen_text:
+            seen_text.add(filename); text_encoders.append(entry)
+        elif mtype == "loras" and filename not in seen_lora:
+            seen_lora.add(filename); loras.append(entry)
+        elif mtype == "vae" and filename not in seen_vae:
+            seen_vae.add(filename); vaes.append(entry)
+
+    # Pass 1: every model in the library (contexts = recipes that use it).
+    for m in models:
+        filename = m.get("filename")
+        if not filename:
+            continue
+        mtype = (m.get("type") or "").lower()
+        if mtype not in ("checkpoints", "diffusion_models", "text_encoders", "loras", "vae"):
+            continue
+        used_in = [r.get("name") or r.get("id") for r in recipes
+                   for ref in (r.get("models") or []) if ref.get("filename") == filename]
+        _add_entry({
+            "filename": filename,
+            "type": mtype,
+            "url": m.get("url") or "",
+            "strength": None,
+            "contexts": used_in,
+        })
+
+    # Pass 2: recipe refs that carry a type/strength the library model lacks.
     for recipe in recipes:
         rid = recipe.get("id")
         for ref in recipe.get("models") or []:
             filename = ref.get("filename")
             lib_model = next((m for m in models if m.get("filename") == filename), {})
             mtype = ref.get("type") or lib_model.get("type") or "models"
+            if mtype not in ("checkpoints", "diffusion_models", "text_encoders", "loras", "vae"):
+                continue
             entry = {
                 "filename": filename,
                 "type": mtype,
@@ -785,12 +839,7 @@ def _build_building_blocks(data: dict[str, Any]) -> dict[str, Any]:
                 "strength": ref.get("strength"),
                 "contexts": _contexts([rid]),
             }
-            if mtype == "checkpoints" and filename not in seen_ckpt:
-                seen_ckpt.add(filename); checkpoints.append(entry)
-            elif mtype == "loras" and filename not in seen_lora:
-                seen_lora.add(filename); loras.append(entry)
-            elif mtype == "vae" and filename not in seen_vae:
-                seen_vae.add(filename); vaes.append(entry)
+            _add_entry(entry)
 
     settings_blocks: dict[str, list[dict[str, Any]]] = {}
     for recipe in recipes:
@@ -809,6 +858,8 @@ def _build_building_blocks(data: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "checkpoints": checkpoints,
+        "diffusion_models": diffusion_models,
+        "text_encoders": text_encoders,
         "loras": loras,
         "vaes": vaes,
         "settings": settings_blocks,

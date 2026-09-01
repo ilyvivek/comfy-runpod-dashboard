@@ -519,6 +519,37 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-09-01 SESSION 60 — 07:45 RUN FIX: FRONTEND GENERATE MODEL-PRESENCE WAIT
+  + AI SEES ALL MODEL TYPES (exe REBUILT, pending user verification).** The
+  07:45 run failed with `clip_name: 'qwen3-vl-4b-instruct-abliterated-fp8.safetensors'
+  not in []` — the AI correctly self-corrected (added the missing text encoder
+  after a 409), but the FRONTEND generate path (`main.py /api/generate`)
+  submitted the workflow ~66 s after the text encoder's live download started,
+  with NO wait for the model to appear on the pod. The 60 s model-presence wait
+  only existed in the AgentLoop path. ALSO: the AI could not see text encoders /
+  diffusion models in the BUILDING BLOCKS snapshot (only checkpoints/loras/vaes
+  were listed, and only recipe-referenced ones), so it had no way to queue a
+  COMPLETE model set in the FIRST plan. Fixed (all in this session, exe REBUILT):
+  - **Pre-submission model-presence wait in `main.py /api/generate`:** after the
+    workflow is built and aligned, the endpoint now resolves the graph's required
+    model files, checks each is visible on the pod via `list_models_by_type`, and
+    waits up to 60 s for a just-queued live download to appear before failing
+    with a clear "missing model(s)" 409 instead of a doomed 400.
+  - **BUILDING BLOCKS now lists ALL model types** (`recipe_library.py`
+    `_build_building_blocks`): diffusion_models + text_encoders added, and the
+    loop now walks ALL library models (not just recipe-referenced ones) so a
+    text encoder / diffusion model no recipe references is still visible. The
+    snapshot (`assistant.py`) renders them with real URLs.
+  - **GENERIC model-type→loader→required-companion rule taught to the AI**
+    (`assistant.py` add_model instructions + PRE-GENERATION CHECKLIST item 3b +
+    `assistant_knowledge.md` COMPLETE MODEL SET section): checkpoints →
+    CheckpointLoaderSimple (self-contained); diffusion_models → UNETLoader
+    REQUIRES text_encoders + vae; text_encoders → CLIPLoader; vae → VAELoader;
+    loras → LoraLoader. Krea-2 "checkpoints" are raw UNETs and fall under the
+    diffusion rule. The AI queues the COMPLETE set in the FIRST plan.
+  - Verified: `py_compile` + `node --check` pass, building-blocks smoke test
+    shows 3 checkpoints / 6 diffusion / 2 text encoders / 23 LoRAs / 1 VAE with
+    real URLs, exe REBUILT. The user must verify per Section 3M.
 - **2026-08-31 IMPORT-FUNCTIONALITY REFINEMENTS (this session, exe REBUILT,
   pending user verification).** The user requested 8 import refinements; all
   implemented and the exe was rebuilt (`dist\ComfyRunPodDashboard.exe`):
@@ -2064,8 +2095,47 @@ the app (rule 8a — the AI does NOT run tests):
   queued. What failure looks like: generate submits before the download
   finishes and ComfyUI rejects.
 
+### 3M. VERIFY THE 07:45 RUN FIX — FRONTEND MODEL-PRESENCE WAIT + AI SEES ALL MODEL TYPES (2026-09-01, exe REBUILT, pending user verification)
+
+Session 60's changes are committed and the exe is REBUILT. The user verifies in
+the app (rule 8a — the AI does NOT run tests):
+
+- **AI queues a COMPLETE model set in the FIRST plan:** ask the AI to create an
+  image with a Krea-2 checkpoint (e.g. `krea2TurboFP8_krea2TURBO.safetensors`).
+  Expected: the FIRST plan includes the checkpoint + the text encoder
+  (`qwen3vl_4b_fp8_scaled.safetensors` or `qwen3-vl-4b-instruct-abliterated-fp8.safetensors`)
+  + the VAE (`qwen_image_vae.safetensors`) + the LoRAs — no 409 "missing text
+  encoder" mid-run. What failure looks like: the first plan queues only the
+  checkpoint + LoRAs, generate 409s, and the AI has to self-correct (the old
+  behavior).
+- **AI still mixes and matches:** the plan should still pull the checkpoint from
+  one recipe, LoRAs from others, and settings from a third — the BUILDING BLOCKS
+  now just ALSO lists diffusion models + text encoders. Expected: the AI composes
+  a fresh combination per prompt, not a flat copy of one recipe. What failure
+  looks like: the AI only ever picks one recipe's whole bundle.
+- **Frontend generate waits for a just-added model:** launch a pod, ask the AI to
+  add a model (e.g. a text encoder) and generate. Expected: the frontend
+  `/api/generate` path now waits up to 60 s for the model to appear on the pod
+  (log shows "Pre-submission model check: still waiting for N model(s)") before
+  submitting — no "not in []" rejection. What failure looks like: generate
+  submits before the download finishes and ComfyUI rejects with "clip_name not
+  in []" (the 07:45 bug).
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
+- **07:45 run failure (2026-09-01, diagnosed from the log):** the frontend
+  generate path (`main.py /api/generate`) had NO pre-submission model-presence
+  wait — only the AgentLoop path did. A model added to a running pod via
+  add_model downloads in the background; ComfyUI's /object_info folder scan lags
+  the file write, so a just-queued download may not be visible when generate
+  fires. The 07:45 run submitted ~66 s after the text encoder's live download
+  started and ComfyUI rejected with `clip_name: 'qwen3-vl-4b-instruct-abliterated-fp8.safetensors'
+  not in []`. FIXED: `/api/generate` now resolves the graph's required model
+  files, checks each is visible on the pod, and waits up to 60 s before failing
+  with a clear 409. ALSO: the BUILDING BLOCKS snapshot only listed
+  checkpoints/loras/vaes (and only recipe-referenced ones), so the AI could not
+  see text encoders / diffusion models — now ALL library models of every type
+  are listed with real URLs.
 - **Generate NameError (2026-08-31, VERIFIED live 08:02:44):** the generate
   function in `backend/main.py` referenced `queued_by_type` which was only
   defined inside `_align_graph_loader_names`, so EVERY generate that passed the

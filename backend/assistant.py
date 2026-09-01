@@ -241,6 +241,26 @@ Available action types:
                                                     or "<from step 3>" — the app rejects non-http
                                                     URLs and the plan dies. Use one add_model step
                                                     per model you chose (checkpoint, each LoRA, VAE).
+                                                    COMPLETE MODEL SET (generic rule, fix 2026-09-01):
+                                                    each model TYPE loads through a specific ComfyUI
+                                                    loader, and some loaders REQUIRE companion types
+                                                    to be queued too. Before you propose a plan, check
+                                                    the BUILDING BLOCKS for ALL the types you need:
+                                                      - checkpoints → CheckpointLoaderSimple (supplies
+                                                        model + clip + vae itself — no companions).
+                                                      - diffusion_models → UNETLoader (model ONLY) —
+                                                        REQUIRES a text_encoders (CLIPLoader) AND a
+                                                        vae (VAELoader) queued too.
+                                                      - text_encoders → CLIPLoader (clip only).
+                                                      - vae → VAELoader (vae only).
+                                                      - loras → LoraLoader (optional, but must be
+                                                        queued if the workflow references them).
+                                                    A diffusion-model set WITHOUT a text encoder + vae
+                                                    CANNOT generate — ComfyUI rejects it with
+                                                    "clip_name not in []" / "vae_name not in []".
+                                                    ALWAYS queue the complete set in the SAME plan.
+                                                    The BUILDING BLOCKS section now lists diffusion
+                                                    models and text encoders so you can see them.
 - {"type": "use_recipe", "value": "the exact recipe id from the snapshot's RECIPE LIBRARY list"}
                                                     — select a saved recipe as the generation
                                                     source (mirrors the "Use" button): fills
@@ -703,6 +723,16 @@ your plan is well-formed before the user approves it:
 3. MODELS QUEUED? If none are queued, the plan MUST include add_model steps
    with the REAL URLs from the BUILDING BLOCKS section so a model is queued
    before launch_pod. If models ARE already queued, skip add_model.
+3b. COMPLETE MODEL SET? (fix 2026-09-01, seen live 07:45 run) Check the model
+   TYPES you queued against the loader requirements:
+   - A checkpoint (CheckpointLoaderSimple) supplies model + clip + vae itself.
+   - A diffusion model (UNETLoader) REQUIRES a text encoder (CLIPLoader) AND a
+     vae (VAELoader) queued too — a diffusion-model-only set CANNOT generate.
+   - A Krea-2 "checkpoint" (filename contains "krea2") is a raw UNET diffusion
+     model — the app reclassifies it, so it ALSO requires the text encoder + vae.
+   If your set is missing a required type, add the add_model step for it in the
+   SAME plan — never propose a plan that will be rejected with "clip_name not
+   in []" / "vae_name not in []".
 4. COMBINATION CHOSEN? You must have written out your chosen combination
    (checkpoint, LoRAs, settings) in your reply text so the user can confirm it
    before approving. Carry the plan through to generate so the user approves
@@ -713,8 +743,8 @@ your plan is well-formed before the user approves it:
    generate. Never generate before all earlier steps.
 
 State the checklist result briefly in your reply text (e.g. "Checklist:
-prompt ✓ negative ✓ models ✓ combo ✓ pod ✓ order ✓") so the user can see
-you verified it.
+prompt ✓ negative ✓ models ✓ complete-set ✓ combo ✓ pod ✓ order ✓") so the
+user can see you verified it.
 
 ## PREREQUISITE GATES (exactly what the app checks, per step)
 
@@ -1204,6 +1234,8 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         # setting value SEPARATELY from these blocks — never a whole recipe bundle.
         bb = catalog.get("building_blocks") or {}
         bb_ckpts = bb.get("checkpoints") or []
+        bb_diffusion = bb.get("diffusion_models") or []
+        bb_text = bb.get("text_encoders") or []
         bb_loras = bb.get("loras") or []
         bb_vaes = bb.get("vaes") or []
         bb_settings = bb.get("settings") or {}
@@ -1217,14 +1249,20 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
             _bl = blacklisted_filenames()
             if _bl:
                 bb_ckpts = [c for c in bb_ckpts if c.get("filename") not in _bl]
+                bb_diffusion = [c for c in bb_diffusion if c.get("filename") not in _bl]
+                bb_text = [c for c in bb_text if c.get("filename") not in _bl]
                 bb_loras = [l for l in bb_loras if l.get("filename") not in _bl]
                 bb_vaes = [v for v in bb_vaes if v.get("filename") not in _bl]
                 logger.info("[Assistant] Snapshot: %d blacklisted model(s) hidden from the AI.", len(_bl))
         except Exception as exc:
             logger.warning("[Assistant] Blacklist filter failed (non-fatal): %s", exc)
-        lines.append(f"- BUILDING BLOCKS (compose your combinations from these — each carries its REAL download URL): {len(bb_ckpts)} checkpoint(s), {len(bb_loras)} LoRA(s), {len(bb_vaes)} VAE(s).")
+        lines.append(f"- BUILDING BLOCKS (compose your combinations from these — each carries its REAL download URL): {len(bb_ckpts)} checkpoint(s), {len(bb_diffusion)} diffusion model(s), {len(bb_text)} text encoder(s), {len(bb_loras)} LoRA(s), {len(bb_vaes)} VAE(s).")
         for ck in bb_ckpts[:10]:
             lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'} | contexts: {', '.join(ck.get('contexts') or [])}")
+        for dm in bb_diffusion[:10]:
+            lines.append(f"    diffusion model: {dm.get('filename')} | url: {dm.get('url') or 'MISSING'} | contexts: {', '.join(dm.get('contexts') or [])}")
+        for te in bb_text[:10]:
+            lines.append(f"    text encoder: {te.get('filename')} | url: {te.get('url') or 'MISSING'} | contexts: {', '.join(te.get('contexts') or [])}")
         for lo in bb_loras[:10]:
             lines.append(f"    lora: {lo.get('filename')} | url: {lo.get('url') or 'MISSING'} | strength: {lo.get('strength') or 'default'} | contexts: {', '.join(lo.get('contexts') or [])}")
         for va in bb_vaes[:5]:

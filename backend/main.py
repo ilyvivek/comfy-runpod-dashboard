@@ -907,6 +907,76 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
 
     injected = ComfyClient.inject_parameters(workflow, params)
 
+    # PRE-SUBMISSION MODEL-PRESENCE WAIT (fix 2026-09-01, seen live 07:51 run):
+    # a model added to a RUNNING pod via add_model downloads in the background
+    # (live download). ComfyUI's /object_info folder scan lags the file write by
+    # a moment, so a just-queued download may not be visible yet when generate
+    # fires. The AgentLoop path already waited up to 60 s for missing files to
+    # appear (session 59); the FRONTEND path (this endpoint) had NO such wait, so
+    # the 07:45 run submitted the workflow ~66 s after the text encoder's live
+    # download started and ComfyUI rejected it with
+    # `clip_name: 'qwen3-vl-4b-instruct-abliterated-fp8.safetensors' not in []`.
+    # Resolve the graph's required model files and confirm each is visible on the
+    # pod (waiting for ComfyUI's folder scan to catch up). Fail with a clear
+    # message naming the missing file instead of a doomed 400.
+    try:
+        from backend.comfy_client import ComfyClient as _ComfyClient
+        required: dict[str, list[str]] = {}
+        for _node in workflow.values():
+            if not isinstance(_node, dict):
+                continue
+            for _field, _mtype in _LOADER_FIELD_TYPE.items():
+                _val = (_node.get("inputs", {}) or {}).get(_field)
+                if isinstance(_val, str) and _val.strip():
+                    _base = _val.replace("\\", "/").rsplit("/", 1)[-1].strip()
+                    if _base.lower().endswith(_MODEL_FILE_EXTS):
+                        required.setdefault(_mtype, []).append(_base)
+        if required:
+            _missing: list[str] = []
+            for _mtype, _files in required.items():
+                _visible = await _active_client.list_models_by_type(_mtype)
+                _visible_lower = {f.lower() for f in _visible}
+                for _f in _files:
+                    if _f.lower() not in _visible_lower:
+                        _missing.append(f"{_f} ({_mtype})")
+            # LIVE-DOWNLOAD WAIT (fix 2026-09-01, seen live 07:51 run): a model
+            # added to a running pod downloads in the background. Wait up to 60 s
+            # for the missing files to appear before failing — the download may
+            # still be in flight.
+            if _missing:
+                import time as _time
+                _deadline = _time.time() + 60
+                while _missing and _time.time() < _deadline:
+                    await asyncio.sleep(10)
+                    _still_missing: list[str] = []
+                    for _mtype, _files in required.items():
+                        _visible = await _active_client.list_models_by_type(_mtype)
+                        _visible_lower = {f.lower() for f in _visible}
+                        for _f in _files:
+                            if _f.lower() not in _visible_lower:
+                                _still_missing.append(f"{_f} ({_mtype})")
+                    _missing = _still_missing
+                    if _missing:
+                        logger.info("[Server] Pre-submission model check: still waiting for %d model(s) to appear on the pod: %s", len(_missing), ", ".join(_missing))
+            if _missing:
+                logger.error(
+                    "[Server] Pre-submission model check FAILED: the workflow needs %d model file(s) that are NOT visible on the pod: %s. "
+                    "Generation would be rejected by ComfyUI (value_not_in_list).",
+                    len(_missing), ", ".join(_missing),
+                )
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "The pod is missing model file(s) the workflow needs: " + ", ".join(_missing) +
+                        ". The downloads may have failed or not finished. Wait for the downloads to complete, or ask the assistant to re-queue the missing models and retry."
+                    ),
+                )
+            logger.info("[Server] Pre-submission model check passed: %d required model file(s) visible on the pod.", sum(len(v) for v in required.values()))
+    except HTTPException:
+        raise
+    except Exception as _exc:
+        logger.warning("[Server] Pre-submission model check could not run (%s) — proceeding anyway.", _exc)
+
     # One INFO line per generation with everything needed to debug quality
     # issues from the log alone (prompt truncated to 200 chars).
     def _short(value: Any, limit: int = 200) -> str:

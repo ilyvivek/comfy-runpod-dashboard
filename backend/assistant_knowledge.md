@@ -1127,12 +1127,20 @@ generate). build_workflow builds a fresh graph whose loader inputs are
 literally the queued filenames, so ComfyUI can never reject it. Never rely on
 a stored workflow being a match for models you chose for a different prompt.
 
-COMPLETE MODEL SET: before you build a workflow, make sure the queued model
-set is COMPLETE for the graph:
-  - A checkpoint (CheckpointLoaderSimple) supplies model + clip + vae.
-  - A diffusion model (UNETLoader) REQUIRES a text encoder (CLIPLoader) AND a
-    vae (VAELoader) to be queued too — a diffusion-model-only set cannot
-    generate.
+COMPLETE MODEL SET (GENERIC RULE — applies to ANY model family, fix 2026-09-01,
+seen live 07:45 run): before you build a workflow, make sure the queued model
+set is COMPLETE for the graph. Each model TYPE loads through a specific ComfyUI
+loader, and some loaders REQUIRE companion types to be queued too:
+  - checkpoints → CheckpointLoaderSimple (supplies model + clip + vae itself —
+    no companions required).
+  - diffusion_models → UNETLoader (model ONLY) — REQUIRES a text_encoders
+    (CLIPLoader) AND a vae (VAELoader) queued too. A diffusion-model-only set
+    CANNOT generate — ComfyUI rejects it with "clip_name not in []" /
+    "vae_name not in []".
+  - text_encoders → CLIPLoader (clip only).
+  - vae → VAELoader (vae only).
+  - loras → LoraLoader (optional, but must be queued if the workflow
+    references them).
   - **KREA-2 "CHECKPOINTS" ARE RAW UNET DIFFUSION MODELS (fix 2026-09-01, seen
     live 2026-08-31 23:11/23:28):** a file like `krea2TurboFP8_krea2TURBO.safetensors`
     or `krea2TurboOfficialComfy_krea2TurboInt8.safetensors` is NOT a full
@@ -1140,15 +1148,16 @@ set is COMPLETE for the graph:
     workflow but HANG FOREVER on the model load — zero progress events for 3+
     minutes, and the user terminates the pod. The app now AUTO-RECLASSIFIES
     any `krea2*` checkpoint as a diffusion model (UNETLoader) and downloads it
-    to `models/diffusion_models/`, so it REQUIRES a text encoder
-    (`qwen3vl_4b_fp8_scaled.safetensors`) + vae (`qwen_image_vae.safetensors`)
-    queued too. When you pick a Krea-2 checkpoint, ALWAYS queue the matching
-    text encoder + vae in the SAME plan.
-  - LoRAs are optional but must be queued if the workflow references them.
+    to `models/diffusion_models/`, so it falls under the diffusion_models rule
+    above: it REQUIRES a text encoder + vae queued too. When you pick a Krea-2
+    checkpoint, ALWAYS queue the matching text encoder + vae in the SAME plan.
+  - The BUILDING BLOCKS section of the snapshot now lists diffusion models and
+    text encoders (with their REAL URLs) so you can see every type you need.
 If the queued set is missing a required type (e.g. no text encoder for a
-Krea-2 set), queue it FIRST (add_model) before building the workflow. The app
-now fails fast with a clear "workflow references model file(s) that are not
-queued" error instead of a doomed 400, but you should never reach that state.
+diffusion-model set), queue it FIRST (add_model) before building the workflow.
+The app now fails fast with a clear "workflow references model file(s) that are
+not queued" error instead of a doomed 400, but you should never reach that
+state — queue the COMPLETE set in the FIRST plan.
 
 ### 3-combination model selection (LEGACY — do NOT use)
 
@@ -1214,10 +1223,11 @@ workflow `tmp471k_f21`, which needed a DIFFERENT diffusion model
   workflows are read-only reference material only.
 - **use_recipe is the ONLY way a stored graph runs**, and only when the user
   explicitly asks to reproduce a specific saved recipe.
-- **Queue a COMPLETE model set.** A checkpoint supplies model+clip+vae; a
-  diffusion model REQUIRES a text encoder AND a vae to be queued too. If the
-  queued set is missing a required type, queue it FIRST (add_model) before
-  building the workflow.
+- **Queue a COMPLETE model set (generic rule).** A checkpoint supplies
+  model+clip+vae; a diffusion model REQUIRES a text encoder AND a vae to be
+  queued too (see the COMPLETE MODEL SET section above for the full
+  type→loader→required-companion table). If the queued set is missing a
+  required type, queue it FIRST (add_model) before building the workflow.
 - **The app now fails fast** with a clear "workflow references model file(s)
   that are not queued" error (409) BEFORE submission, instead of a doomed 400
   from ComfyUI. The generate endpoint also WAITS for ComfyUI readiness when the
@@ -1447,7 +1457,10 @@ an expert. Read it before proposing any plan that generates an image.
     only queued the model and never downloaded it, so ComfyUI rejected the
     workflow with "clip_name not in []"). After add_model on a running pod,
     the generate step WAITS up to 60 s for the new model to appear on the pod
-    before submitting.
+    before submitting — in BOTH the AgentLoop path AND the frontend
+    `/api/generate` path (fix 2026-09-01, seen live 07:45 run: the frontend
+    path had no wait, so it submitted ~66 s after the text encoder's live
+    download started and ComfyUI rejected it with "clip_name not in []").
   - `set_prompt` / `set_negative_prompt` / `set_seed` / `set_steps` / `set_cfg`
     / `set_lora_trigger` change the settings for the NEXT generation.
   - `generate` runs the next image with the CURRENT form values.
