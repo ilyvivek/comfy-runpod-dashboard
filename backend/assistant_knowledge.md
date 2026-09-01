@@ -582,7 +582,7 @@ models/LoRAs/settings for the AI — never browse these APIs for model selection
   before embedding it in the pod bootstrap script, so aria2c downloads the
   file directly instead of chasing a redirect with auth headers.
 - LoRA behavior: queued LoRAs are wired into the workflow AUTOMATICALLY at
-  generation time (a LoraLoader chain after the checkpoint) using the UI's
+  generation time (a LoraLoader chain after the base loader) using the UI's
   "LoRA strength" box (default 0.8). A LoRA's `trained_words` (shown when a
   link is resolved) belong in the LoRA trigger box.
 - **LoRA presence check (fix 2026-09-01):** the app lists on-pod LoRA files
@@ -594,6 +594,15 @@ models/LoRAs/settings for the AI — never browse these APIs for model selection
   the app now FAILS LOUDLY (409) instead of generating without them — re-queue
   / relaunch if that error appears. Recipe graphs are unaffected (they carry
   their own LoraLoader nodes).
+- **UNETLoader (Krea-2) LoRA chain wiring (fix 2026-09-01, seen live):** a
+  diffusion model loads through UNETLoader, which has only a MODEL output (NO
+  CLIP). When LoRAs are inserted after a UNETLoader, the app now wires each
+  LoraLoader's `model` to the UNET's MODEL output and its `clip` input to the
+  CLIPLoader node (the queued text encoder) instead of `[ckpt,1]` — otherwise
+  ComfyUI rejects the graph with `tuple index out of range` on the LoraLoader.
+  So a diffusion-model + LoRA set REQUIRES the text encoder to be queued too,
+  and the app handles the wiring automatically. CheckpointLoaderSimple supplies
+  MODEL+CLIP itself, so it is unaffected.
 
 ### Prompt/setting defaults for photorealistic output
 

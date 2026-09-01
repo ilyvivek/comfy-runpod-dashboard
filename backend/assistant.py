@@ -258,9 +258,14 @@ Available action types:
                                                     A diffusion-model set WITHOUT a text encoder + vae
                                                     CANNOT generate — ComfyUI rejects it with
                                                     "clip_name not in []" / "vae_name not in []".
-                                                    ALWAYS queue the complete set in the SAME plan.
-                                                    The BUILDING BLOCKS section now lists diffusion
-                                                    models and text encoders so you can see them.
+                                                    A diffusion-model + LoRA set also needs the text
+                                                    encoder queued, because the LoRA's CLIP wire must
+                                                    come from the CLIPLoader node (a UNETLoader has NO
+                                                    CLIP output — the app now wires that automatically,
+                                                    fix 2026-09-01). ALWAYS queue the complete set in
+                                                    the SAME plan. The BUILDING BLOCKS section now lists
+                                                    diffusion models and text encoders so you can see
+                                                    them.
 - {"type": "use_recipe", "value": "the exact recipe id from the snapshot's RECIPE LIBRARY list"}
                                                     — select a saved recipe as the generation
                                                     source (mirrors the "Use" button): fills
@@ -1257,16 +1262,20 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         except Exception as exc:
             logger.warning("[Assistant] Blacklist filter failed (non-fatal): %s", exc)
         lines.append(f"- BUILDING BLOCKS (compose your combinations from these — each carries its REAL download URL): {len(bb_ckpts)} checkpoint(s), {len(bb_diffusion)} diffusion model(s), {len(bb_text)} text encoder(s), {len(bb_loras)} LoRA(s), {len(bb_vaes)} VAE(s).")
+        # LOADER-REQUIREMENT HINTS (fix 2026-09-01): each building block now
+        # carries what the app's graph builder will wire it up with, so the AI
+        # plans the COMPLETE set up-front (diffusion needs text encoder + vae;
+        # a lora is applied via MODEL+CLIP).
         for ck in bb_ckpts[:10]:
-            lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'} | contexts: {', '.join(ck.get('contexts') or [])}")
+            lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself) | contexts: {', '.join(ck.get('contexts') or [])}")
         for dm in bb_diffusion[:10]:
-            lines.append(f"    diffusion model: {dm.get('filename')} | url: {dm.get('url') or 'MISSING'} | contexts: {', '.join(dm.get('contexts') or [])}")
+            lines.append(f"    diffusion model: {dm.get('filename')} | url: {dm.get('url') or 'MISSING'} | loader: UNETLoader (MODEL only — REQUIRES a text_encoder + vae queued too) | contexts: {', '.join(dm.get('contexts') or [])}")
         for te in bb_text[:10]:
-            lines.append(f"    text encoder: {te.get('filename')} | url: {te.get('url') or 'MISSING'} | contexts: {', '.join(te.get('contexts') or [])}")
+            lines.append(f"    text encoder: {te.get('filename')} | url: {te.get('url') or 'MISSING'} | loader: CLIPLoader (CLIP only) | contexts: {', '.join(te.get('contexts') or [])}")
         for lo in bb_loras[:10]:
-            lines.append(f"    lora: {lo.get('filename')} | url: {lo.get('url') or 'MISSING'} | strength: {lo.get('strength') or 'default'} | contexts: {', '.join(lo.get('contexts') or [])}")
+            lines.append(f"    lora: {lo.get('filename')} | url: {lo.get('url') or 'MISSING'} | strength: {lo.get('strength') or 'default'} | loader: LoraLoader (applies to MODEL+CLIP) | contexts: {', '.join(lo.get('contexts') or [])}")
         for va in bb_vaes[:5]:
-            lines.append(f"    vae: {va.get('filename')} | url: {va.get('url') or 'MISSING'} | contexts: {', '.join(va.get('contexts') or [])}")
+            lines.append(f"    vae: {va.get('filename')} | url: {va.get('url') or 'MISSING'} | loader: VAELoader (VAE only) | contexts: {', '.join(va.get('contexts') or [])}")
         for key, vals in bb_settings.items():
             for v in vals[:6]:
                 lines.append(f"    setting {key}: {v.get('value')} | contexts: {', '.join(v.get('contexts') or [])}")

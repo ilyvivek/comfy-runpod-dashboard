@@ -318,23 +318,47 @@ class ComfyClient:
 
         inserted: list[str] = []
         next_id = 9001  # high fixed ids can never collide with template node ids
+
+        # UNETLoader (Krea-2 diffusion) has only ONE output: MODEL (0). It has
+        # NO CLIP output, so the LoRA's clip input must come from the CLIPLoader
+        # node (the graph's text-encoder node, clip_name), not from [ckpt_id,1].
+        base_node = workflow.get(ckpt_id, {})
+        is_unet = ("unet_name" in (base_node.get("inputs") or {})) or (
+            "UNETLoader" in str(base_node.get("class_type", ""))
+        )
+        clip_source: list[Any]
+        if is_unet:
+            clip_id = next(
+                (nid for nid, nd in workflow.items()
+                 if isinstance(nd, dict) and "clip_name" in (nd.get("inputs") or {})),
+                None,
+            )
+            clip_source = [clip_id, 0] if clip_id is not None else None
+            if clip_source is None:
+                logger.warning(
+                    "[ComfyClient] UNET base (Krea-2) but NO CLIPLoader node found - "
+                    "LoRA chain clip input will be left disconnected.",
+                )
+        else:
+            clip_source = [ckpt_id, 1]
+
         prev_model: list[Any] = [ckpt_id, 0]
-        prev_clip: list[Any] = [ckpt_id, 1]
+        prev_clip: list[Any] = list(clip_source) if clip_source is not None else []
         for name in lora_names:
             nid = str(next_id)
             next_id += 1
-            workflow[nid] = {
-                "class_type": "LoraLoader",
-                "inputs": {
-                    "lora_name": name,
-                    "strength_model": strength,
-                    "strength_clip": strength,
-                    "model": prev_model,
-                    "clip": prev_clip,
-                },
+            lora_inputs: dict[str, Any] = {
+                "lora_name": name,
+                "strength_model": strength,
+                "strength_clip": strength,
+                "model": prev_model,
             }
+            if prev_clip:
+                lora_inputs["clip"] = prev_clip
+            workflow[nid] = {"class_type": "LoraLoader", "inputs": lora_inputs}
             prev_model = [nid, 0]
-            prev_clip = [nid, 1]
+            if prev_clip:
+                prev_clip = [nid, 1]
             inserted.append(name)
 
         last_id = prev_model[0]
@@ -349,8 +373,8 @@ class ComfyClient:
                         node["inputs"][key] = [last_id, 1]
 
         logger.info(
-            "[ComfyClient] LoRA chain inserted after checkpoint node %s: %s (strength %.2f); %d model/clip reference(s) rewired.",
-            ckpt_id, inserted, strength, rewired,
+            "[ComfyClient] LoRA chain inserted after base loader node %s (UNET=%s): %s (strength %.2f); %d model/clip reference(s) rewired.",
+            ckpt_id, is_unet, inserted, strength, rewired,
         )
         return inserted
 

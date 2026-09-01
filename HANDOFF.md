@@ -1536,50 +1536,46 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### 3R. USER MUST VERIFY THE LORA-SCHEMA FIX (2026-09-01, exe REBUILT, pending user verification)
+### 3S. USER MUST VERIFY THE UNETLOADER-LORA + AI-PLAN FIX (2026-09-01, exe REBUILT, pending user verification)
 
-The AI-agent workflow rejection was diagnosed with hard evidence and FIXED this
-session. ROOT CAUSE (confirmed live): the app's LoRA-presence checks in the
-generate path (`list_loras()` and `list_models_by_type('loras')`) queried
-`/api/object_info/loras`, which this ComfyUI build serves as `{}`, while the
-working source of truth is the `LoraLoader` node schema
-(`/api/object_info/LoraLoader` → `lora_name`), which listed every file. So fresh
-AI-built workflows silently submitted with ZERO LoRAs ("7 queued LoRA(s) NOT
-found (pod lists 0)"), and the pre-submission wait retried the same empty
-endpoint. Recipe graphs were unaffected (they carry their own LoraLoader nodes).
-FIXED (exe REBUILT):
-- `backend/comfy_client.py`:
-  - `_TYPE_LOADER_LOOKUP` + `_extract_loader_names()` added — the loader node
-    schema per model type is the NEW primary source.
-  - `list_loras()` now delegates to `list_models_by_type('loras')`.
-  - `list_models_by_type()` reads `/object_info/{loader_class}` FIRST (parse the
-    loader's required input list), then falls back to `/object_info/{type}`.
-- `backend/main.py`: generate now FAILS LOUDLY (409) when queued LoRAs are
-  queued but NONE are visible on the pod — never silently generate without them.
-- `backend/runpod_manager.py`: at boot the app logs
-  `[PodManager] ComfyUI /object_info/LoraLoader present=... lists N LoRA(s)`
-  (single-node fetch, cheap) so future version-skew is diagnosable from the log.
-- `backend/assistant_knowledge.md` §16 updated with the new LoRA check behavior.
-- Verified: `py_compile` + `node --check` pass; temp smoke test confirmed
-  `_extract_loader_names` parses the EXACT `/api/object_info/LoraLoader` payload
-  the user pasted (returns the 6 live LoRA names, and `{}` → `[]`); temp file
-  deleted; exe REBUILT (`dist\ComfyRunPodDashboard.exe`).
+TWO fixes landed this session (exe REBUILT at `dist\ComfyRunPodDashboard.exe`):
 
-USER VERIFICATION (AGENTS.md rule 8 — one pod, two generates):
-- Step → Start a pod with the Krea-2 recipe (Baked image OFF) and wait for Models ready.
-- Expected → boot log shows `ComfyUI /object_info/LoraLoader present=... lists 6 LoRA(s)`.
-- Failure → the line is absent or says 0 — the schema fetch broke; check dist/dashboard.log.
-- Step → Ask the AI to create an image (fresh workflow, LoRAs queued).
-- Expected → NO "NOT found (pod lists 0)" message; the workflow submits WITH the
-  LoRAs and the image looks styled; log shows "LoRA chain inserted ...".
-- Failure → a NEW 409 "None of the N queued LoRA(s) are visible on the pod" —
-  that means the fix's fail-loud works but the listing still sees 0; re-read the
-  LoraLoader fetch path.
+**Fix 1 — UNETLoader (Krea-2) LoRA chain wiring** (ROOT CAUSE of "AI workflow
+still didn't work" after the Lora-schema fix):
+- After the earlier Lora-schema fix, the log showed `LoRA chain inserted after
+  checkpoint node 4: [5 LoRAs]` — the LoRAs were finally found. But ComfyUI
+  rejected the graph 400 with `prompt_outputs_failed_validation ... LoraLoader
+  9001 ... tuple index out of range` — because `insert_lora_chain` fed the Lora's
+  `clip` input `[ckpt_id, 1]`, but a Krea-2 graph uses a **UNETLoader** (node 4)
+  which has only output 0 (MODEL), no CLIP output.
+- FIXED in `backend/comfy_client.py`: when the base loader is a UNETLoader, the
+  Lora chain's `model` connects to the UNET's output 0 and the `clip` connects
+  to the **CLIPLoader** node (the queued text encoder) instead of `[ckpt,1]`.
+  CheckpointLoaderSimple graphs are unchanged (they still use `[ckpt,1]`).
+- Verified: temp smoke test (Krea-2 graph → model=[4,0], clip=[10,0], KSampler
+  → last lora; CheckpointLoaderSimple → clip=[4,1]) PASSED; temp file deleted.
 
-The pre-existing stall investigation (Section 3Q) is UNRESOLVED and still lives
-in the "working baseline" note — the 10:14-10:28 "Downloading ComfyUI itself"
-stall + 5-min auto-terminate on slow downloads was NOT addressed by this fix
-(it was network/1-2 MB/s + a possible pod-side helper regression). Deferred.
+**Fix 2 — AI can now plan the COMPLETE set up-front** (the user's core ask):
+- `backend/assistant.py` snapshot: every BUILDING BLOCK line now carries its
+  loader requirement (checkpoint → CheckpointLoaderSimple MODEL+CLIP+VAE itself;
+  diffusion → UNETLoader MODEL-only, REQUIRES text_encoder + vae queued; lora →
+  LoraLoader needs MODEL+CLIP; vae → VAELoader), so the AI sees the dependency
+  WHILE composing, not reactively.
+- The add_model instruction now warns that a diffusion-model + LoRA set also
+  needs the text encoder queued (the LoRA's CLIP wire comes from the CLIPLoader).
+- `backend/assistant_knowledge.md` §16 documents the UNETLoader LoRA wiring.
+
+USER VERIFICATION (AGENTS.md rule 8 — one pod, one AI run):
+- Step → Launch the exe, ask the AI to create an image (Krea-2 set + LoRAs, plan through to generate).
+- Expected → plan includes the diffusion + text encoder + vae + LoRAs; after boot the log shows
+  "LoRA chain inserted after base loader node 4 (UNET=true)..."; workflow is ACCEPTED by CombyUI and the image saves.
+- Failure → still a 400 tuple index out of range (re-check insert_lora_chain clip wire), or a 409 (model
+  missing — re-check the complete-set plan).
+
+NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
+- Upload-to-HF is a CONFIG issue: `[HFUpload] Upload FAILED ... HuggingFace whoami failed (HTTP 401) — check your HF_TOKEN`. The user's local HF token is missing/invalid. The app's upload code works; the user must set a valid `HF_TOKEN` in `.env`.
+- Download slown is RunPod datacenter network variance, NOT the app: one session showed 1-14 MB/s (even ETAs of 161 min / 78 min) on the same files that did 70-160 MB/s yesterday. The stall popup + 5-min auto-terminate fired correctly. No code change for this.
+- The pre-existing "Downloading CombyUI itself" stall (Section 3Q) is STILL UNRESOLVED and deferred.
 
 ### 3E. USER MUST VERIFY THE IMPORT-FUNCTIONALITY REFINEMENTS (2026-08-31, exe REBUILT)
 
