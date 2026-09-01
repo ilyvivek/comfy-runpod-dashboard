@@ -1,4 +1,4 @@
-# Secrets
+﻿# Secrets
 .env
 ComfyRunPod_tokens.txt
 *.tokens.txt
@@ -22,6 +22,10 @@ outputs/
 
 # Automatic data backups (personal data, never committed)
 backups/
+
+# Pod-side log archive (per-pod logs survive pod termination; user mandate 2026-09-01)
+pod_logs/
+
 
 # Downloaded recipe source images (civitai red PNGs with embedded metadata)
 citivai-red-downloads/

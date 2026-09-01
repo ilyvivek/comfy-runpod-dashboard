@@ -272,6 +272,15 @@ async def on_shutdown() -> None:
         backup_data_files()
     except Exception as exc:
         logger.warning("[Server] Data backup on shutdown failed: %s", exc)
+    # POD-SIDE LOG ARCHIVE (2026-09-01, user mandate): stop the background
+    # archive poller cleanly so the in-memory task doesn't survive the
+    # server. The per-pod folder on disk is already written, so this is
+    # just cleanup. See backend/pod_logs_archive.py.
+    try:
+        from backend.pod_logs_archive import stop_all as _archive_stop_all
+        await _archive_stop_all()
+    except Exception as exc:
+        logger.warning("[Server] Pod-side log archive stop_all on shutdown failed: %s", exc)
 
 
 # ------------------------------------------------------------------ Static frontend + outputs

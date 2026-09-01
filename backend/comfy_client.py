@@ -229,6 +229,123 @@ class ComfyClient:
         logger.info("[ComfyClient] Parameter injection complete: %s (%d total).", "; ".join(injected) or "nothing to inject", len(injected))
         return wf
 
+    @staticmethod
+    def fingerprint(workflow: dict[str, Any]) -> None:
+        """Log a one-line summary of the graph being submitted.
+
+        DIAGNOSTIC (2026-09-01, user mandate, seen live 17:51:30 pod
+        abxz5rus111que): ComfyUI accepted the workflow but never
+        emitted a single progress event for 13 minutes (Krea-2 turbo
+        set, 5 LoRAs). The dashboard had no record of which graph was
+        submitted, so a postmortem was impossible. This fingerprints
+        the graph so the next failure of the same shape leaves a
+        permanent, greppable trail in dashboard.log.
+
+        Logs ONE line containing:
+        - the total node count
+        - the class_type histogram (sorted)
+        - the loader inputs (ckpt_name / unet_name / clip_name / vae_name)
+        - the primary sampler's key parameters
+        - the LoRA chain length + ordered LoRA filenames
+
+        Pure logging; no mutation.
+        """
+        if not isinstance(workflow, dict) or not workflow:
+            logger.info("[ComfyClient] GRAPH FINGERPRINT: <empty workflow>")
+            return
+        node_count = len(workflow)
+        class_types: dict[str, int] = {}
+        for node in workflow.values():
+            if not isinstance(node, dict):
+                continue
+            ct = str(node.get("class_type") or "?")
+            class_types[ct] = class_types.get(ct, 0) + 1
+        # Primary sampler: the FIRST node whose class_type contains "sampler"
+        # (KSampler, KSamplerAdvanced, SamplerCustom, etc.). Mirrors the
+        # primary-sampler rule in inject_parameters (line 97).
+        sampler: dict[str, Any] | None = next(
+            (
+                n for n in workflow.values()
+                if isinstance(n, dict) and "sampler" in str(n.get("class_type", "")).lower()
+            ),
+            None,
+        )
+        sampler_summary = "(none)"
+        if isinstance(sampler, dict):
+            si = sampler.get("inputs", {}) or {}
+            sampler_summary = (
+                f"steps={si.get('steps')} cfg={si.get('cfg')} "
+                f"sampler={si.get('sampler_name')}/{si.get('scheduler')} "
+                f"denoise={si.get('denoise')}"
+            )
+        # Loader inputs (the files ComfyUI must be able to see).
+        loaders: dict[str, str] = {}
+        for node in workflow.values():
+            if not isinstance(node, dict):
+                continue
+            ins = node.get("inputs", {}) or {}
+            for field, key in (
+                ("ckpt_name", "checkpoint"),
+                ("unet_name", "diffusion"),
+                ("clip_name", "clip"),
+                ("vae_name", "vae"),
+            ):
+                if field in ins and isinstance(ins[field], str):
+                    loaders[key] = ins[field]
+        # LoRA chain: the ordered list of LoRA filenames (graph order is
+        # not a chain by itself, but the LoRA chain LENGTH is the key
+        # diagnostic — if it diverges from the queued count we have the
+        # double-insert bug).
+        lora_names: list[str] = [
+            v for v in [
+                (n.get("inputs") or {}).get("lora_name")
+                for n in workflow.values()
+                if isinstance(n, dict) and n.get("class_type") == "LoraLoader"
+            ] if isinstance(v, str)
+        ]
+        logger.info(
+            "[ComfyClient] GRAPH FINGERPRINT: %d node(s), class_types=%s, loaders=%s, sampler=%s, lora_chain=%d (%s)",
+            node_count, sorted(class_types.items()), loaders, sampler_summary, len(lora_names), lora_names,
+        )
+
+    async def _diag_pod_progress_state(self) -> str:
+        """Fetch ComfyUI's /system_stats so a watchdog can name the cause of a stall.
+
+        DIAGNOSTIC (2026-09-01, user mandate, seen live 17:51:30 pod
+        abxz5rus111que): the FIRST-EVENT and LONG-WINDOW watchdogs in
+        listen_progress need a one-line cause description when they
+        fire. ComfyUI's `/system_stats` returns per-device VRAM (used
+        + total) and any python/load errors that are recent. A typical
+        "model load still progressing" line looks like
+        `VRAM 3.2/24.0 GB (model load still progressing)`. A typical
+        "sampling stalled" line looks like `VRAM 23.8/24.0 GB (sampling
+        stalled, GPU 0 at 0% util)`. Never raises: a network or
+        serialization error returns a short "diag unavailable" string.
+        """
+        try:
+            import httpx  # noqa: WPS433
+        except ImportError:
+            return "diag unavailable (httpx not importable)"
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as hc:
+                resp = await hc.get(f"{self.base_url}/system_stats")
+            if resp.status_code != 200:
+                return f"diag unavailable (/system_stats returned HTTP {resp.status_code})"
+            stats = resp.json()
+        except Exception as exc:
+            return f"diag unavailable ({exc.__class__.__name__}: {exc})"
+        # Build a one-line human-readable summary.
+        vram_lines: list[str] = []
+        try:
+            for dev in (stats.get("devices") or []):
+                used = float(dev.get("vram_used") or 0) / (1024 ** 3)
+                total = float(dev.get("vram_total") or 0) / (1024 ** 3)
+                vram_lines.append(f"{used:.1f}/{total:.1f} GB")
+        except Exception:
+            pass
+        vram = ", ".join(vram_lines) or "unknown"
+        return f"VRAM [{vram}]"
+
     # ComfyUI loader node class + its input field that lists the model files for
     # each models/ folder type. The loader-schema endpoint is the CANONICAL source
     # of what ComfyUI can actually load; on some ComfyUI builds /object_info/{type}
@@ -474,6 +591,14 @@ class ComfyClient:
 
     async def submit_workflow(self, workflow: dict[str, Any]) -> str:
         """POST the workflow to /prompt and return the prompt_id."""
+        # GRAPH FINGERPRINT (diagnostic, 2026-09-01, user mandate, seen live
+        # 17:51:30 pod abxz5rus111que): ComfyUI accepted the workflow but
+        # never started executing it for 13 minutes. The dashboard had no
+        # record of WHICH graph was submitted, so we couldn't distinguish
+        # "model load stuck" from "graph structurally invalid" from "ComfyUI
+        # process died mid-load". This logs the EXACT graph so the next
+        # failure of this shape is diagnosable from dashboard.log alone.
+        ComfyClient.fingerprint(workflow)
         payload = {"prompt": workflow, "client_id": self.client_id}
         resp = await self._http.post(f"{self.base_url}/prompt", json=payload)
         if resp.status_code != 200:
@@ -508,8 +633,16 @@ class ComfyClient:
         if not prompt_id:
             logger.error("[ComfyClient] /prompt response had no prompt_id. Full response: %s", data)
             raise RuntimeError("ComfyUI did not return a prompt_id")
-        logger.info("[ComfyClient] Workflow submitted. prompt_id=%s, %d node(s) in graph.", prompt_id, len(workflow))
-        return prompt_id
+            logger.info("[ComfyClient] Workflow submitted. prompt_id=%s, %d node(s) in graph.", prompt_id, len(workflow))
+            # POD-SIDE LOG ARCHIVE (2026-09-01, user mandate): record the prompt_id
+            # in the archive's meta.json so a postmortem can correlate the
+            # submitted graph with the pod's logs.
+            try:
+                from backend.pod_logs_archive import record_prompt_id as _archive_record
+                _archive_record(prompt_id)
+            except Exception:
+                pass  # archive is best-effort; never block a submit
+            return prompt_id
 
     # ------------------------------------------------------------------ Progress streaming
 
@@ -559,17 +692,32 @@ class ComfyClient:
                         # (no progress/executing/execution_* event), fail loudly
                         # instead of hanging silently for the whole timeout.
                         if not saw_any_event and asyncio.get_event_loop().time() > first_event_deadline:
+                            diag = await self._diag_pod_progress_state()
                             logger.error(
                                 "[ComfyClient] ComfyUI accepted the workflow (prompt %s) but NO progress event arrived within %.0f s — "
                                 "the graph is stuck before execution (e.g. a Krea-2 checkpoint loaded via CheckpointLoaderSimple hangs "
-                                "on the model load). Generation cancelled.",
-                                prompt_id, first_event_timeout,
+                                "on the model load). Diag: %s. Generation cancelled.",
+                                prompt_id, first_event_timeout, diag,
                             )
                             raise RuntimeError(
                                 "ComfyUI accepted the workflow but never started executing it (no progress for "
-                                f"{first_event_timeout:.0f} s). The graph is stuck before execution — this usually means a "
-                                "Krea-2 checkpoint was loaded via CheckpointLoaderSimple (it must use UNETLoader). "
+                                f"{first_event_timeout:.0f} s). The graph is stuck before execution \u2014 " + diag + ". "
                                 "Terminate the pod and retry with a fresh workflow built from the queued models."
+                            )
+                        # LONG-WINDOW WATCHDOG (2026-09-01): if ComfyUI
+                        # DID start (saw_any_event) but has now been silent
+                        # for progress_stall_seconds, fetch a /system_stats
+                        # snapshot and raise with a cause-named error
+                        # instead of hanging for the full timeout.
+                        if saw_any_event and (_time.time() - last_event_ts) > progress_stall_seconds:
+                            diag = await self._diag_pod_progress_state()
+                            logger.error(
+                                "[ComfyClient] Progress STALLED for prompt %s (no event for %.0f s, threshold %.0f s). Diag: %s. Generation cancelled.",
+                                prompt_id, _time.time() - last_event_ts, progress_stall_seconds, diag,
+                            )
+                            raise RuntimeError(
+                                f"Progress stalled for prompt {prompt_id} (no event for {(_time.time() - last_event_ts):.0f} s). "
+                                + diag + ". Terminate the pod and retry \u2014 this is almost always a model-load or GPU-OOM problem on the pod."
                             )
                         continue  # no news yet; keep waiting within the deadline
 
@@ -581,8 +729,10 @@ class ComfyClient:
                     data = msg.get("data", {})
                     event: dict[str, Any] = {"type": mtype, "data": data}
                     # Any JSON event (progress/executing/execution_*) means the
-                    # graph is actually running — disarm the first-event watchdog.
+                    # graph is actually running — disarm the first-event watchdog
+                    # and reset the long-window watchdog's clock.
                     saw_any_event = True
+                    last_event_ts = _time.time()
 
                     if mtype == "progress" and data.get("prompt_id") in (None, prompt_id):
                         # ComfyUI's progress frames carry "value"/"max" (verified

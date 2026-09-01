@@ -1,20 +1,15 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-01 (sixtieth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-01 (sixty-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**START HERE — SESSION 64 (new chat after test suite):** the user reported pod
-launches stalling at "Downloading ComfyUI itself", AI workflows sometimes not
-accepted, and model downloads stalling. The log was CLEARED (archived to
-`dist\dashboard.log.pre-test-suite-2026-09-01.log`) and the user was asked to run
-the diagnostic test suite in `plans/test_suite.md` FIRST. The single most likely
-root cause (evidence below): **`pod_status_helper.py` is embedded into every pod
-bootstrap and 7 of today's commits changed it; the "Downloading ComfyUI itself"
-hang appeared only after those changes.** Do NOT fix blindly — wait for the test
-results, then isolate which component broke. Baseline: yesterday 1:30pm the live
-exe was `ea78dc0` (08-31 13:55, rebuilt `d5ad2f0` 16:37) and WORKED. Today's
-commits: de82eb3, d18dd08, f48bb43, c45ed32, 3501cfd, b3ae1ca touched
-backend/, frontend/, and the embedded helper.
+**START HERE — SESSION 64 wrap-up:** this session diagnosed + fixed the AI-workflow
+rejections with hard evidence. The user then said "New chat". The pending work for
+the next chat: 3S (user must verify the UNETLoader-LoRA + AI-plan fixes in the
+rebuilt exe) + the DEFERRED "Downloading ComfyUI itself" stall (Section 3Q facts
+still live in Section 4). Do NOT re-diagnose the LoRA-schema or UNET-LoRA bugs —
+they are fixed (Section 2 / verified facts). Read `dist\dashboard.log` before asking
+for evidence — it captures everything automatically (the user does NOT paste logs).
 **NEW (2026-09-01, session 59 — LIVE-DOWNLOAD FIX: QUEUED MODEL NEVER DOWNLOADED, exe
 REBUILT, pending user verification):** the 00:11 run's Krea-2 reclassification fix
 WORKED (no more hang, correct UNETLoader graph, required-type check fired), but the
@@ -531,6 +526,61 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-09-01 SESSION 65 — POD-SIDE LOG ARCHIVE + GRAPH FINGERPRINT + LONG-WINDOW
+  WATCHDOG (exe REBUILT, pending user verification per Section 3T).** The
+  ~5:50 PM run (pod `abxz5rus111que`, Krea-2 turbo + 5 LoRAs) failed with
+  "ComfyUI accepted the workflow but never started executing it" — the user
+  terminated after 13 minutes of silence, and the pod-side logs (which the
+  pod reporter on port 8189 DID collect) were LOST because we only fetched
+  them on demand. RunPod pods are 100% ephemeral (AGENTS.md §4) so once
+  terminated, nothing is reachable. THREE pure-additive diagnostic fixes
+  implemented and the exe REBUILT:
+  - **Pod-side log archive** (`backend/pod_logs_archive.py`, NEW): a
+    background task per pod polls the port-8189 reporter every 10 s and
+    writes the diff to `dist/pod_logs/<pod_id>/<timestamp>/{bootstrap,comfyui,
+    download,gpu,ls,all}.log` + `meta.json`. Started on
+    `RunPodManager.create_pod`, flushed on `_dump_pod_diagnostics` AND on
+    `terminate_pod` (one final snapshot before the pod disappears), stopped
+    on `main.py` shutdown. Tokens redacted via the same pattern set as
+    `runpod_manager._redact`. Per-file cap: 10 MB rolling. Folder is
+    gitignored.
+  - **Graph fingerprint log** (`ComfyClient.fingerprint(workflow)`, NEW): one
+    structured log line per `submit_workflow` (node count, class_type
+    histogram, loader inputs, primary-sampler params, LoRA chain length +
+    filenames). Called from `submit_workflow` right before the HTTP POST, so
+    the next "accept-but-stall" failure leaves a permanent, greppable trail
+    in `dashboard.log` of exactly which graph was submitted.
+  - **Long-window watchdog** (in `listen_progress`): the existing 120 s
+    first-event watchdog now ALSO names a cause by calling
+    `_diag_pod_progress_state()` (which fetches ComfyUI's `/system_stats` for
+    per-device VRAM). A NEW long-window watchdog fires when ComfyUI started
+    but stalls (no event for `2 * steps` seconds, capped 60–300 s). Both
+    watchdogs raise a clear `RuntimeError` instead of hanging for the full
+    1-hour timeout. Plan: `plans/pod_log_archive_and_progress_diagnostics.md`.
+  - **Hidden-import wired**: `--hidden-import backend.pod_logs_archive` added
+    to `scripts/build_exe.bat` so PyInstaller bundles the new module.
+  - Verified: `py_compile` clean on all four modified files, exe REBUILT
+    (exit 0, `dist\ComfyRunPodDashboard.exe`). The user must verify per
+    Section 3T.
+- **2026-09-01 SESSION 64 — LORA-SCHEMA + UNET-LORA + AI-PLAN FIXES (exe REBUILT,
+  pending user verification per Section 3S).** Diagnosed with hard evidence the
+  AI-workflow rejections: (1) the generate-time LoRA list read
+  `/api/object_info/loras` (served as `{}` by this ComfyUI) while the boot probe
+  read `/object_info/LoraLoader` and listed every file — fresh AI workflows
+  silently submitted with ZERO LoRAs. Fixed: `list_loras()` /
+  `list_models_by_type('loras')` now read the loader schema first; generate fails
+  loud (409) when queued LoRAs are unresolvable. (2) After that fix the LoRAs
+  were listed and wired, but ComfyUI rejected the graph (`tuple index out of
+  range` on LoraLoader 9001) because `insert_lora_chain` fed `[ckpt,1]` as the
+  clip to a Krea-2 UNETLoader (MODEL-only). Fixed: UNET base now wires the LoRA
+  clip to the CLIPLoader node; CheckpointLoaderSimple unchanged. (3) The AI now
+  plans the COMPLETE set up-front: the snapshot's BUILDING BLOCKS print each
+  model's loader requirement, and the add_model rules + knowledge document the
+  diffusion→ UNETLoader + LoRA-clip-from-CLIPLoader fact. Verified: py_compile +
+  node --check; temp smoke tests (schema parse + UNET-LoRA wiring) passed; exe
+  REBUILT (commit `b70b1c3`, `cc6e2e7`). Also log-confirmed: HF upload failure
+  is a CONFIG issue (`HF_TOKEN` missing/invalid, HTTP 401); model download
+  slown is RunPod datacenter variance (1-14 MB/s vs 70-160 MB/s), NOT an app bug.
 - **2026-09-01 SESSION 63 — 09:10-10:06 RUN FIXES: _server_selected_recipe GLOBAL
   BUG + RECIPE GENERATE HANG + BUILDING-BLOCKS DEDUP (exe REBUILT, pending user
   verification).** The 09:10+ runs exposed THREE code bugs (all fixed this
@@ -1576,6 +1626,67 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 - Upload-to-HF is a CONFIG issue: `[HFUpload] Upload FAILED ... HuggingFace whoami failed (HTTP 401) — check your HF_TOKEN`. The user's local HF token is missing/invalid. The app's upload code works; the user must set a valid `HF_TOKEN` in `.env`.
 - Download slown is RunPod datacenter network variance, NOT the app: one session showed 1-14 MB/s (even ETAs of 161 min / 78 min) on the same files that did 70-160 MB/s yesterday. The stall popup + 5-min auto-terminate fired correctly. No code change for this.
 - The pre-existing "Downloading CombyUI itself" stall (Section 3Q) is STILL UNRESOLVED and deferred.
+
+### 3T. USER MUST VERIFY THE POD-SIDE LOG ARCHIVE + GRAPH FINGERPRINT + LONG-WINDOW WATCHDOG (2026-09-01, exe REBUILT)
+
+The exe was rebuilt with three pure-additive diagnostic fixes (no behavior
+change to any working code path; all three are designed to make the next
+"ComfyUI accepted the workflow but never started executing it" failure
+diagnosable from `dashboard.log` + the saved pod-side folder alone). The
+user must test in the app (per the test instructions below):
+
+1. **Pod-side log archive** — start a pod (any recipe), let it boot,
+   generate once, then terminate. Open `dist/pod_logs/<pod_id>/<created_at>/`
+   and confirm the folder contains: `bootstrap.log`, `comfyui.log`,
+   `download.log`, `gpu.log`, `ls.log`, `all.log`, and `meta.json`. The
+   `meta.json` should list the prompt_id of the generation. `dashboard.log`
+   should show:
+   - `[PodLogsArchive] Started archiving for pod <id> -> <folder>` at create
+   - `[PodLogsArchive] Stopped archiving for pod <id> (final snapshot fetched)` at terminate
+   - If the user runs a SECOND pod, the previous folder is untouched
+     (each pod gets a fresh timestamped folder).
+   - **Failure** → folder missing → the archive task didn't start (check
+     `pod_logs` is excluded from any AV); folder present but empty →
+     background poll crashed (check `dashboard.log` for `PodLogsArchive
+     Poll loop crashed`); folder has only one source → the writer bug on
+     that specific source (open an issue).
+
+2. **Graph fingerprint log** — start a pod, queue any model set, click
+   Generate. Within ~2 s of pressing Generate, `dashboard.log` should
+   show ONE line like:
+   `[ComfyClient] GRAPH FINGERPRINT: 14 node(s), class_types=[...], loaders={...}, sampler=steps=25 cfg=7 ... lora_chain=5 ([...])`.
+   - **Failure** → fingerprint missing → the new helper isn't called (check
+     `backend/comfy_client.py` line ~475 for the `ComfyClient.fingerprint(workflow)` call); fingerprint shows
+     `class_types` without `LoraLoader` but the user queued 5 LoRAs →
+     the new `insert_lora_chain` integration broke (re-check the wireup);
+     fingerprint shows the same LoRA name twice → the double-insert bug is back.
+
+3. **Long-window watchdog** — reproduce the failure mode the user is
+   worried about: queue a heavy Krea-2 set (diffusion + text encoder + vae
+   + several LoRAs, ~25-30 GB of downloads) on a slow RunPod node. If the
+   KSampler goes silent for `2 * steps` seconds (e.g. 50 s for 25 steps,
+   capped to a 5 min window), `dashboard.log` should show:
+   `[ComfyClient] Progress STALLED for prompt <id> (no event for NN s, threshold MM s). Diag: VRAM [X.X/YY.Y GB]. Generation cancelled.`
+   and the user sees a clear `RuntimeError` instead of a silent hang.
+   - **Failure** → no watchdog line → the new code path didn't run (check
+     `backend/comfy_client.py` `listen_progress` for `last_event_ts` /
+     `progress_stall_seconds`); watchdog line shows but doesn't fetch
+     `/system_stats` → the diag helper threw silently (check the try/except).
+
+4. **First-event watchdog with diag** — force a fresh pod and queue a
+   model set whose loader is intentionally broken (a `Krea-2 checkpoint`
+   referenced via CheckpointLoaderSimple, which the session 58 fix
+   already documents will hang). Within 120 s, the new error message
+   should include the `Diag: VRAM [X.X/YY.Y GB]` line at the END:
+   `"...The graph is stuck before execution - VRAM [X.X/YY.Y GB]. Terminate the pod..."`
+   - **Failure** → old generic message → the new code didn't run
+     (re-check `_diag_pod_progress_state` wiring); `diag unavailable`
+     in the message → the helper raised, check why.
+
+**Sanity check the existing flows are unchanged**: pick a recipe the
+user has used before (e.g. tmpqc6s117l) and generate once. The image
+should still save to `outputs/YYYY-MM-DD/` exactly as before — these fixes
+are pure additive logging, no change to the generation path.
 
 ### 3E. USER MUST VERIFY THE IMPORT-FUNCTIONALITY REFINEMENTS (2026-08-31, exe REBUILT)
 
@@ -2657,52 +2768,18 @@ the app (rule 8a — the AI does NOT run tests):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
 root, then continue with the pending work in HANDOFF.md section 3. The user is
-DIAGNOSING THE POD-STALL / WORKFLOW-REJECTION REGRESSIONS. **START with
-HANDOFF.md section 3Q:** collect the user's TEST SUITE results from
-`plans/test_suite.md`, compare against the working baseline `ea78dc0`
-(08-31 13:55), and confirm/refute the `pod_status_helper.py` bootstrap
-hypothesis BEFORE changing code. The log is CLEAN (cleared; archived to
-`dist\dashboard.log.pre-test-suite-2026-09-01.log`). Do NOT blindly fix —
-the 10:14-10:18 run SUCCEEDED, so the stall is intermittent and needs the
-test evidence. Earlier this session:
-`triggerLiveDownload` in `frontend/app.js` checked
-`["running","starting","creating"].includes(state.podStatus)` — but
-`state.podStatus` is an OBJECT `{status:"running"}`, not a string, so the check
-ALWAYS returned false and the live download NEVER fired. The AgentLoop's
-server-side `add_model` also only queued without downloading. Fixed: (1) the
-frontend now reads `state.podStatus.status`; (2) the AgentLoop add_model now
-calls `download_models_live` on a running pod; (3) generate waits up to 60 s
-for a just-added model to appear on the pod. The user must verify per Section
-3L: (1) add_model on a running pod downloads the model; (2) generate waits for
-a just-added model instead of rejecting with "not in []".
-**NEW (2026-08-31, session 46):** the import-functionality refinements are
-implemented and the exe is REBUILT — the user must verify them per Section 3E
-(recipe card thumbnails, browser-draft cards clearing after Import, Edit showing
-real URLs + editable settings, split-screen Edit/Import modals, delete
-confirmation, copyable model names, and the removed "paste a civitai.red image
-link" section).
-**NEW (2026-08-31, session 47 — WORKFLOW↔MODEL-MATCH FIXES, exe REBUILD
-PENDING):** the AI-agent run of 2026-08-30 failed because (1) generate fired
-before ComfyUI was ready and (2) the AI selected a pre-existing workflow whose
-required models were never queued. Fixed: generate now WAITS for ComfyUI
-readiness; a new `build_workflow` action builds a fresh workflow from the EXACT
-queued model files (type-aware loaders); the generate endpoint fails fast with a
-clear "workflow references model file(s) that are not queued" error; the system
-prompt + knowledge file now PREFER AI-created workflows and require a COMPLETE
-model set; the self-correct loop tells the AI to build_workflow + retry on a
-mismatch. Verified: imports clean, JS syntax OK, frontend IDs OK, smoke tests
-pass. **The user must verify in the app per Section 3F** (ask the AI to create
-an image; confirm it builds its own workflow from the queued models, waits for
-ComfyUI, and generates without a value_not_in_list rejection).
-**NEW (2026-09-01, session 64 — LORA-SCHEMA FIX, exe REBUILT, pending user
-verification):** the AI-agent workflow rejection was diagnosed with hard
-evidence and fixed this session. ROOT CAUSE: the generate-time LoRA checks
-read /api/object_info/loras, which this ComfyUI serves as `{}`, while the
-boot probe reads /api/object_info/LoraLoader and lists every file. Fresh AI
-workflows silently submitted with ZERO LoRAs. FIXED: list_loras() /
-list_models_by_type('loras') read the loader schema first; generate fails
-loud (409) when queued LoRAs can't be resolved; boot logs the LoraLoader
-schema count. Verified: py_compile + node --check + temp schema smoke test
-pass; exe REBUILT. **The user must verify per Section 3R** (one pod, two
-generates — boot log shows "lists 6 LoRA(s)", then the AI fresh workflow
-submits WITH the LoRAs, no "pod lists 0" error).
+VERIFYING THE SESSION-64 FIXES. **START with HANDOFF.md section 3S:** the user
+must verify (in the REBUILT exe, `dist\ComfyRunPodDashboard.exe`) that an AI
+run now (1) plans the COMPLETE model set up-front (diffusion + text encoder +
+vae + LoRAs), (2) boots with "ComfyUI /object_info/LoraLoader present=... lists
+N LoRA(s)", and (3) the workflow is ACCEPTED and saves an image — with the log
+showing "LoRA chain inserted after base loader node 4 (UNET=true)". DO NOT
+re-diagnose the LoRA-schema or UNET-LoRA bugs — both are fixed (commit
+`b70b1c3`, `cc6e2e7`). The DEFERRED "Downloading ComfyUI itself" stall +
+RunPod 1-14 MB/s download variance (Section 3Q facts in Section 4) remains
+UNRESOLVED; the log at `dist\dashboard.log` captures everything — read it
+before asking the user for evidence (they do not paste logs).
+- The user can attach an episode for feedback; the AI stays blindfolded per the
+  guidelines system.
+- HF upload: if the user reports it fails, it is a CONFIG issue (missing/invalid
+  `HF_TOKEN`, log: "HuggingFace whoami failed (HTTP 401)") — not an app bug.

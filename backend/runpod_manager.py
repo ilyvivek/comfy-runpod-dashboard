@@ -1075,6 +1075,17 @@ class RunPodManager:
                 self.state.status = "starting"
                 logger.info("[PodManager] Pod created on attempt %d: cloud=%s, gpu=%s, id=%s, actual cost $%.4f/hr, ComfyUI will be at %s (session pods so far: %d).",
                             attempt_idx, cloud_type, gpu["label"], pod["id"], self.state.cost_per_hr, self.state.proxy_base_url, len(self._all_pod_ids))
+                # POD-SIDE LOG ARCHIVE (2026-09-01, user mandate): once a pod is
+                # created, start a background poller that copies every pod-side
+                # log (bootstrap / ComfyUI / aria2c / GPU / disk listing) into
+                # dist/pod_logs/<pod_id>/<timestamp>/ so a postmortem is
+                # possible even after the pod is terminated (RunPod pods are
+                # 100% ephemeral — AGENTS.md §4). See backend/pod_logs_archive.py.
+                try:
+                    from backend.pod_logs_archive import start as _archive_start
+                    _archive_start(self.state.pod_id)
+                except Exception as exc:
+                    logger.warning("[PodManager] Could not start pod-side log archive for pod %s: %s (archiving disabled; rest of the app is unaffected).", self.state.pod_id, exc)
                 last_error = ""
                 break
             except RuntimeError as exc:
@@ -1268,6 +1279,16 @@ class RunPodManager:
 
         logger.info("[PodManager] Terminating %d pod(s) (reason: %s) to stop billing: %s", len(pod_ids), reason, pod_ids)
         self.state.status = "terminating"
+        # POD-SIDE LOG ARCHIVE FLUSH (2026-09-01, user mandate): the pod is
+        # about to disappear. One final snapshot now, then stop the poller,
+        # so the archive holds the pod's last words even when the DELETE
+        # response comes back in <1 s. See backend/pod_logs_archive.py.
+        try:
+            from backend.pod_logs_archive import flush_now as _archive_flush, stop as _archive_stop
+            await _archive_flush()
+            await _archive_stop()
+        except Exception as exc:
+            logger.warning("[PodManager] Could not flush/stop pod-side log archive before terminate: %s (archive is best-effort; rest of the app is unaffected).", exc)
         for pod_id in pod_ids:
             await self._delete_one_pod(pod_id)
 
@@ -2067,6 +2088,16 @@ class RunPodManager:
             return
         base = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
         logger.error("[PodManager] ===== BOOT FAILURE DIAGNOSTIC DUMP (pod %s) =====", self.state.pod_id)
+        # POD-SIDE LOG ARCHIVE FLUSH (2026-09-01): the archive runs in the
+        # background and is the durable copy of the pod's logs. Tell it to
+        # do one final snapshot RIGHT NOW (before this synchronous dump
+        # below), so the boot-failure reason lands in the archive file
+        # even if the pod is about to be terminated.
+        try:
+            from backend.pod_logs_archive import flush_now as _archive_flush
+            await _archive_flush()
+        except Exception as exc:
+            logger.warning("[PodManager] Archive flush_now during diagnostic dump FAILED: %s (archive is best-effort).", exc)
         # Each log is fetched with a fresh per-call client (the shared
         # self._client never completes against the pod proxy in this process).
         for label, path in (

@@ -47,6 +47,7 @@ echo [INFO] Building standalone executable with PyInstaller ...
     --hidden-import backend.agent_listeners ^
     --hidden-import backend.model_blacklist ^
     --hidden-import backend.hf_upload ^
+    --hidden-import backend.pod_logs_archive ^
     desktop_app.py
 
 if errorlevel 1 (

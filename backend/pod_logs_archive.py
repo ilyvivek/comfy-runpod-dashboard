@@ -1,0 +1,414 @@
+"""Persistent archive of every pod-side log so a pod failure is diagnosable.
+
+USER MANDATE (2026-09-01): the most recent real run (pod
+`abxz5rus111que`, ~5:50 PM CST) failed with "ComfyUI accepted the
+workflow but never started executing it" — the user terminated the
+pod after 13 minutes of silence, and the pod-side logs (which the
+pod reporter on port 8189 DID collect) were LOST because we only
+fetched them on demand. RunPod pods are 100% ephemeral (AGENTS.md
+§4): once terminated, nothing is reachable.
+
+This module solves that by continuously polling the pod reporter while
+the pod is alive and writing every fetch to a local file under
+`dist/pod_logs/<pod_id>/<created_at>/`. The folder survives pod
+termination, so the next "accept-but-never-execute" failure will
+have its bootstrap / ComfyUI / download / GPU / disk-listing logs
+on disk for postmortem — even if the pod is gone.
+
+DESIGN (per `plans/pod_log_archive_and_progress_diagnostics.md`):
+
+- One folder per pod session (timestamped, never overwritten).
+- One file per log source (bootstrap / comfyui / download / gpu / ls).
+- A single `meta.json` carries the pod id, created_at, and any
+  prompt_ids the user attempted.
+- Append-only writes; no in-memory buffering (a crash mid-session
+  still leaves a usable file).
+- "Append the diff" — each poll computes a hash of the pod-side
+  content; only the new portion is written.
+- Redacts tokens before writing (re-uses `runpod_manager._redact`).
+
+LIFECYCLE:
+
+- `start(pod_id)` — called from `RunPodManager.create_pod` once the
+  pod is created. Creates the folder, writes `meta.json`, kicks off
+  a background task that polls every 10 s and appends.
+- `flush_now()` — called from `_dump_pod_diagnostics` and from
+  `terminate_pod` so the last words of a failed/dying pod are
+  captured before the pod disappears.
+- `stop()` — cancels the background task and writes one final
+  snapshot. Idempotent.
+- `stop_all()` — called from `main.py` shutdown.
+
+All log messages are prefixed `[PodLogsArchive]` and written in plain
+English (AGENTS.md §10b).
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import logging
+import re
+import sys
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+logger = logging.getLogger("PodLogsArchive")
+
+# The port the pod's status reporter listens on (mirrors runpod_manager.STATUS_PORT
+# without creating a circular import — we re-declare the constant intentionally so
+# this module stays a leaf and can be imported from anywhere).
+STATUS_PORT = 8189
+
+# Log sources the pod's reporter serves (mirrors fetch_pod_logs in runpod_manager).
+# The first tuple element is the local file name; the second is the URL path.
+LOG_SOURCES: tuple[tuple[str, str], ...] = (
+    ("bootstrap", "/bootstraplog"),
+    ("comfyui", "/comfylog"),
+    ("download", "/dllog"),
+    ("gpu", "/gpulog"),
+    ("ls", "/ls"),
+    ("all", "/alllogs"),
+)
+
+# Poll cadence. The pod reporter returns the WHOLE accumulated log on every
+# fetch; we append only the new tail. 10 s is a good balance between
+# diagnostic freshness and not flooding the network / disk.
+POLL_INTERVAL_SECONDS = 10
+
+# How much of the pod-side log to keep per file. The pod reporter concatenates
+# growing files; after an hour the all-logs file is often >5 MB. Capping at
+# 10 MB per file (rolling) keeps the archive bounded without losing the
+# newest data.
+MAX_FILE_BYTES = 10 * 1024 * 1024
+
+# Token / key redaction (copied from runpod_manager._redact so this module
+# stays import-leaf). The list MUST match the canonical redaction in
+# runpod_manager; if you update one, update the other.
+_REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"Bearer\s+[A-Za-z0-9._\-]{16,}"), "Bearer <REDACTED>"),
+    (re.compile(r"\bhf_[A-Za-z0-9]{16,}\b"), "hf_<REDACTED>"),
+    (re.compile(r"\brpa_[A-Za-z0-9]{16,}\b"), "rpa_<REDACTED>"),
+    (re.compile(r"\bsk-or-[A-Za-z0-9\-]{16,}\b"), "sk-or-<REDACTED>"),
+    (re.compile(r"\bghp_[A-Za-z0-9]{16,}\b"), "ghp_<REDACTED>"),
+    (re.compile(r"\bgho_[A-Za-z0-9]{16,}\b"), "gho_<REDACTED>"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}\b"), "github_pat_<REDACTED>"),
+    (re.compile(r"\bCIVITAI_API_KEY=[^\s&]+"), "CIVITAI_API_KEY=<REDACTED>"),
+)
+
+
+def _redact(text: str) -> str:
+    """Strip API keys / tokens from a log line. Mirrors runpod_manager._redact."""
+    if not text:
+        return text
+    out = text
+    for pattern, replacement in _REDACT_PATTERNS:
+        out = pattern.sub(replacement, out)
+    return out
+
+
+def _archive_root() -> Path:
+    """The folder under which every per-pod archive lives.
+
+    Frozen: next to the exe. Source: the project root (where the user
+    runs the dev server).
+    """
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / "pod_logs"
+    return Path(__file__).resolve().parent.parent / "pod_logs"
+
+
+# ----------------------------------------------------------------- per-pod state
+
+
+class _PodArchive:
+    """Background poller + per-source file writer for a single pod session."""
+
+    def __init__(self, pod_id: str) -> None:
+        self.pod_id = pod_id
+        self.created_at = time.strftime("%Y%m%d_%H%M%S")
+        self.folder = _archive_root() / pod_id / self.created_at
+        self._task: Optional[asyncio.Task[None]] = None
+        self._stopped = False
+        # Per-source "what we already wrote" state. Keyed by source name.
+        self._written_hashes: dict[str, str] = {}
+        self._written_lengths: dict[str, int] = {}
+        # Track prompt_ids the user submitted so meta.json can show them.
+        self.prompt_ids: list[str] = []
+
+    @property
+    def started(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    # --- public API ----------------------------------------------------
+
+    def start(self) -> None:
+        """Create the folder, write meta.json, kick off the polling task."""
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            logger.error(
+                "[PodLogsArchive] Could not create archive folder %s: %s — archiving disabled for pod %s.",
+                self.folder, exc, self.pod_id,
+            )
+            return
+        self._write_meta()
+        logger.info(
+            "[PodLogsArchive] Started archiving for pod %s -> %s (poll every %d s, redaction ON, per-file cap %.0f MB).",
+            self.pod_id, self.folder, POLL_INTERVAL_SECONDS, MAX_FILE_BYTES / (1024 * 1024),
+        )
+        loop = asyncio.get_event_loop()
+        self._task = loop.create_task(self._poll_loop(), name=f"pod-archive-{self.pod_id}")
+
+    def record_prompt_id(self, prompt_id: str) -> None:
+        """Called by the generation path so meta.json can list attempted prompts."""
+        if not prompt_id or prompt_id in self.prompt_ids:
+            return
+        self.prompt_ids.append(prompt_id)
+        # Rewrite meta.json in place (cheap; only one file).
+        self._write_meta()
+
+    async def flush_now(self) -> None:
+        """One extra snapshot NOW, on demand. Used by terminate / diag dump."""
+        await self._fetch_and_write_all()
+
+    async def stop(self) -> None:
+        """Cancel the polling task, do one final snapshot, mark stopped."""
+        self._stopped = True
+        task = self._task
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+        # One last fetch so the archive holds the pod's final words.
+        try:
+            await self._fetch_and_write_all()
+        except Exception as exc:
+            logger.warning("[PodLogsArchive] Final snapshot failed for pod %s: %s", self.pod_id, exc)
+        self._write_meta()
+        logger.info("[PodLogsArchive] Stopped archiving for pod %s (final snapshot fetched).", self.pod_id)
+
+    # --- background loop ------------------------------------------------
+
+    async def _poll_loop(self) -> None:
+        """Poll every POLL_INTERVAL_SECONDS while the pod is alive.
+
+        The loop is a daemon-style background task. It logs the FIRST
+        successful fetch, then quietly appends new content on every
+        poll. Never raises — a fetch failure is logged and the loop
+        retries on the next tick.
+        """
+        try:
+            # Initial fetch right away (don't wait POLL_INTERVAL_SECONDS for
+            # the first snapshot — the user may terminate within seconds).
+            await self._fetch_and_write_all()
+            while not self._stopped:
+                await asyncio.sleep(POLL_INTERVAL_SECONDS)
+                await self._fetch_and_write_all()
+        except asyncio.CancelledError:
+            # Normal stop() path; let it propagate.
+            raise
+        except Exception as exc:
+            logger.error(
+                "[PodLogsArchive] Poll loop crashed for pod %s: %s — archiving will stop.",
+                self.pod_id, exc,
+            )
+
+    # --- fetch + write --------------------------------------------------
+
+    async def _fetch_and_write_all(self) -> None:
+        """Fetch every log source, redact, append the diff to the per-source file."""
+        # Lazy import: httpx is a dep but the archive module itself should
+        # still import even if httpx is somehow missing (so the rest of the
+        # app keeps working — we just lose archiving).
+        try:
+            import httpx  # noqa: WPS433
+        except ImportError:
+            return
+        base = f"https://{self.pod_id}-{STATUS_PORT}.proxy.runpod.net"
+        for source_name, path in LOG_SOURCES:
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as hc:
+                    resp = await hc.get(f"{base}{path}")
+                if resp.status_code != 200:
+                    # Don't log on every poll — only when we transition
+                    # from "ok" to "not ok" so the dashboard.log stays
+                    # readable.
+                    self._written_hashes[source_name] = f"http_{resp.status_code}"
+                    continue
+                text = _redact(resp.text)
+            except Exception as exc:
+                # Connection error / DNS / pod-dead are expected on
+                # shutdown; log once and move on.
+                self._written_hashes[source_name] = f"err_{exc.__class__.__name__}"
+                continue
+            self._write_diff(source_name, text)
+
+    def _write_diff(self, source_name: str, text: str) -> None:
+        """Append only the new tail of the source to the local file.
+
+        The pod's reporter returns the WHOLE accumulated log on every
+        call. To avoid duplicating the entire history on every poll, we
+        hash what we have locally and only append the new bytes.
+        """
+        if not text:
+            return
+        digest = hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
+        if self._written_hashes.get(source_name) == digest:
+            return  # no change since last poll
+        prior_len = self._written_lengths.get(source_name, 0)
+        # If the pod truncated (e.g. the file was rotated on the pod),
+        # `prior_len` may be larger than the new text. Detect that and
+        # rewrite the whole file.
+        if prior_len and prior_len > len(text):
+            new_tail = text
+            action = "rewrote"
+        elif prior_len and text.startswith(self._read_tail(source_name, prior_len) or ""):
+            new_tail = text[prior_len:]
+            action = "appended"
+        else:
+            # The pod's view of the file diverged from ours (rare; e.g. a
+            # pod-side rotation we missed). Be safe: rewrite the whole
+            # thing — better to duplicate a few lines than to lose them.
+            new_tail = text
+            action = "rewrote"
+        path = self.folder / f"{source_name}.log"
+        try:
+            with open(path, "a" if action == "appended" else "w", encoding="utf-8") as fh:
+                if action == "appended":
+                    # Ensure the file ends with a newline before we append,
+                    # so the new tail starts on a fresh line.
+                    if prior_len > 0 and not new_tail.startswith("\n"):
+                        fh.write("\n")
+                fh.write(new_tail)
+            # Enforce the per-file cap (rolling) to keep the archive bounded.
+            if path.exists() and path.stat().st_size > MAX_FILE_BYTES:
+                self._truncate(path)
+        except OSError as exc:
+            logger.warning("[PodLogsArchive] Could not write %s for pod %s: %s", path, self.pod_id, exc)
+            return
+        self._written_hashes[source_name] = digest
+        self._written_lengths[source_name] = len(text)
+        if action == "rewrote" and prior_len:
+            logger.info(
+                "[PodLogsArchive] Pod-side log %s for pod %s was truncated (or rotated) — rewrote the local copy (was %d bytes, now %d).",
+                source_name, self.pod_id, prior_len, len(text),
+            )
+
+    def _read_tail(self, source_name: str, n: int) -> Optional[str]:
+        """Return the last `n` bytes of the local file, or None if the file is missing."""
+        path = self.folder / f"{source_name}.log"
+        if not path.exists() or path.stat().st_size < n:
+            return None
+        try:
+            with open(path, "rb") as fh:
+                fh.seek(-n, 2)
+                return fh.read().decode("utf-8", errors="replace")
+        except OSError:
+            return None
+
+    def _truncate(self, path: Path) -> None:
+        """Keep only the last MAX_FILE_BYTES of a file (rolling)."""
+        try:
+            size = path.stat().st_size
+            if size <= MAX_FILE_BYTES:
+                return
+            with open(path, "rb") as fh:
+                fh.seek(-MAX_FILE_BYTES, 2)
+                data = fh.read()
+            tmp = path.with_suffix(path.suffix + ".tmp")
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+            tmp.replace(path)
+            logger.info(
+                "[PodLogsArchive] Truncated %s to the last %.0f MB (was %.1f MB) so the archive stays bounded.",
+                path, MAX_FILE_BYTES / (1024 * 1024), size / (1024 * 1024),
+            )
+        except OSError as exc:
+            logger.warning("[PodLogsArchive] Truncation failed for %s: %s", path, exc)
+
+    # --- meta -----------------------------------------------------------
+
+    def _write_meta(self) -> None:
+        """Write meta.json (pod_id, created_at, prompt_ids). Cheap; rewrites every time."""
+        meta: dict[str, Any] = {
+            "pod_id": self.pod_id,
+            "created_at": self.created_at,
+            "sources": [name for name, _ in LOG_SOURCES],
+            "prompt_ids": list(self.prompt_ids),
+            "status": "stopped" if self._stopped else "active",
+        }
+        try:
+            with open(self.folder / "meta.json", "w", encoding="utf-8") as fh:
+                json.dump(meta, fh, indent=2)
+                fh.write("\n")
+        except OSError as exc:
+            logger.warning("[PodLogsArchive] Could not write meta.json for pod %s: %s", self.pod_id, exc)
+
+
+# ------------------------------------------------------------- module singleton
+
+# The whole app has at most one pod at a time (AGENTS.md §4), so a single
+# _active instance is correct. start() replaces the previous one (and stops
+# it cleanly) so a back-to-back pod launch doesn't leak the old task.
+_active: Optional[_PodArchive] = None
+_lock = asyncio.Lock() if hasattr(asyncio, "Lock") else None  # type: ignore[assignment]
+
+
+def start(pod_id: str) -> None:
+    """Begin archiving the named pod. Idempotent on the same pod_id.
+
+    Safe to call from sync code (it schedules the background task on
+    the current event loop). Does NOT block on the first fetch.
+    """
+    global _active
+    if _active is not None and _active.pod_id == pod_id and _active.started:
+        logger.info("[PodLogsArchive] Archive already running for pod %s — no-op.", pod_id)
+        return
+    if _active is not None:
+        # Back-to-back pod launch: stop the old archive before starting the new.
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                loop.create_task(_active.stop(), name=f"pod-archive-stop-{_active.pod_id}")
+            else:
+                # No loop running (e.g. unit test): drop the old instance.
+                _active._stopped = True  # noqa: SLF001
+        except RuntimeError:
+            _active._stopped = True  # noqa: SLF001
+    _active = _PodArchive(pod_id)
+    _active.start()
+
+
+def record_prompt_id(prompt_id: str) -> None:
+    """Note that a generation was attempted with this prompt_id."""
+    if _active is not None:
+        _active.record_prompt_id(prompt_id)
+
+
+async def flush_now() -> None:
+    """One extra snapshot NOW, on demand. Used by terminate / diag dump."""
+    if _active is not None:
+        await _active.flush_now()
+
+
+async def stop() -> None:
+    """Cancel the polling task, do one final snapshot, mark stopped."""
+    global _active
+    if _active is None:
+        return
+    await _active.stop()
+    _active = None
+
+
+async def stop_all() -> None:
+    """Called from main.py shutdown. Same as stop() for the single-active design."""
+    await stop()
+
+
+def active_pod_id() -> Optional[str]:
+    """The pod id currently being archived (or None). For diagnostics only."""
+    return _active.pod_id if _active is not None else None
