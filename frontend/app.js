@@ -471,6 +471,15 @@ function handleBootProgress(data) {
         banner.hidden = true;
     }
 
+    // STALL POPUP (2026-09-01): when the backend relays a stalled model (with
+    // its metadata), show the popup so the user can act on THAT model — replace
+    // its URL in the local recipe database, blacklist it, or upload to HF.
+    // Popup-only: the download is NOT killed; the pod may still auto-terminate
+    // after 5 minutes, but the popup persists because it is about the model.
+    if (data.stalled_model) {
+        showStallPopup(data.stalled_model);
+    }
+
     // Log only on meaningful change so the log stays readable.
     const sig = `${data.stage}|${data.current_file}|${pct}|${(data.failed_files || []).join(",")}`;
     if (sig !== lastBootLogSig) {
@@ -479,6 +488,178 @@ function handleBootProgress(data) {
         if ((data.failed_files || []).length) {
             log(`Download FAILED on the pod: ${(data.failed_files).join(", ")}. The model will be missing — check the assistant panel.`, "err");
         }
+    }
+}
+
+/* ---------------- Stall popup (model download stalled, 2026-09-01) ----------------
+   Shown when the backend relays a stalled model. The popup is about the MODEL
+   and its URL in the local recipe database — NOT the pod session. It persists
+   even if the pod is later auto-terminated. Each model pops up once per session. */
+let shownStallModels = new Set();
+let currentStallModel = null;
+
+function showStallPopup(model) {
+    if (!model || !model.filename) return;
+    if (shownStallModels.has(model.filename)) return;  // once per model per session
+    shownStallModels.add(model.filename);
+    currentStallModel = model;
+    $("stall-model-name").textContent = model.filename;
+    $("stall-model-url").textContent = model.url || "—";
+    $("stall-model-type").textContent = model.type || "—";
+    $("stall-replace-url").value = "";
+    const results = $("stall-search-results");
+    results.hidden = true;
+    results.innerHTML = "";
+    $("stall-overlay").hidden = false;
+    log(`Stall popup shown for model '${model.filename}' (url=${String(model.url || "").slice(0, 120)}).`, "warn");
+}
+
+function hideStallPopup() {
+    $("stall-overlay").hidden = true;
+}
+
+async function onStallTerminate() {
+    hideStallPopup();
+    await terminatePod();
+}
+
+async function onStallSearchUrl() {
+    if (!currentStallModel) return;
+    const btn = $("stall-search-url");
+    btn.disabled = true;
+    btn.textContent = "Searching…";
+    const results = $("stall-search-results");
+    results.hidden = false;
+    results.innerHTML = '<p class="hint">Searching for a working download URL…</p>';
+    try {
+        const res = await api("/api/pod/models/search-url", {
+            method: "POST",
+            body: JSON.stringify({ filename: currentStallModel.filename, type: currentStallModel.type }),
+        });
+        const list = Array.isArray(res.results) ? res.results : [];
+        if (!list.length) {
+            results.innerHTML = '<p class="hint">No working URL found automatically. Paste one in the Replace URL box above.</p>';
+            log(`Stall search found no URL for '${currentStallModel.filename}'.`, "warn");
+            return;
+        }
+        results.innerHTML = "";
+        for (const r of list) {
+            const card = document.createElement("div");
+            card.className = "stall-search-result";
+            const url = document.createElement("div");
+            url.className = "stall-result-url";
+            url.textContent = r.url;
+            const use = document.createElement("button");
+            use.className = "btn btn-ghost btn-small";
+            use.textContent = "Use this URL";
+            use.addEventListener("click", () => {
+                $("stall-replace-url").value = r.url;
+                toast("URL filled — click Replace to save it to the local database.", "info");
+            });
+            card.appendChild(url);
+            card.appendChild(use);
+            results.appendChild(card);
+        }
+        log(`Stall search found ${list.length} candidate URL(s) for '${currentStallModel.filename}'.`, "ok");
+    } catch (err) {
+        const msg = err?.message || String(err);
+        results.innerHTML = `<p class="hint">Search failed: ${msg}</p>`;
+        log(`Stall search FAILED for '${currentStallModel.filename}': ${msg}`, "err");
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "Search for new URL with AI";
+    }
+}
+
+async function onStallReplace() {
+    if (!currentStallModel) return;
+    const newUrl = $("stall-replace-url").value.trim();
+    if (!/^https?:\/\//i.test(newUrl)) {
+        toast("Paste a real http(s) download URL first.", "error");
+        return;
+    }
+    try {
+        const res = await api("/api/pod/models/replace", {
+            method: "POST",
+            body: JSON.stringify({ filename: currentStallModel.filename, new_url: newUrl }),
+        });
+        if (res && res.ok) {
+            toast(`URL replaced in the local database — future pod sessions will use the new link.`, "success");
+            log(`Stall replace: '${currentStallModel.filename}' URL updated to ${newUrl.slice(0, 120)}.`, "ok");
+            hideStallPopup();
+        } else {
+            toast(`Replace failed: ${res?.error || "unknown"}`, "error");
+        }
+    } catch (err) {
+        const msg = err?.message || String(err);
+        toast(`Replace failed: ${msg}`, "error");
+        log(`Stall replace FAILED for '${currentStallModel.filename}': ${msg}`, "err");
+    }
+}
+
+async function onStallBlacklist() {
+    if (!currentStallModel) return;
+    try {
+        const res = await api("/api/pod/models/blacklist", {
+            method: "POST",
+            body: JSON.stringify({ filename: currentStallModel.filename, reason: "Download stalled/failed repeatedly" }),
+        });
+        if (res && res.ok) {
+            toast(`'${currentStallModel.filename}' blacklisted — hidden from the AI.`, "success");
+            log(`Stall blacklist: '${currentStallModel.filename}' added to the blacklist.`, "ok");
+        } else {
+            toast(`Blacklist failed: ${res?.error || "unknown"}`, "error");
+        }
+    } catch (err) {
+        const msg = err?.message || String(err);
+        toast(`Blacklist failed: ${msg}`, "error");
+        log(`Stall blacklist FAILED for '${currentStallModel.filename}': ${msg}`, "err");
+    }
+}
+
+function onStallOverride() {
+    if (!currentStallModel) return;
+    addModelRow(currentStallModel.type || "checkpoints", currentStallModel.url || "", currentStallModel.filename || "");
+    syncServerQueue();
+    toast("Model queued anyway — the blacklist entry stays (one-time override).", "warn");
+    log(`Stall override: '${currentStallModel.filename}' queued despite the blacklist.`, "warn");
+    hideStallPopup();
+}
+
+async function onStallUploadHF() {
+    if (!currentStallModel) return;
+    const btn = $("stall-upload-hf");
+    btn.disabled = true;
+    btn.textContent = "Downloading…";
+    try {
+        const res = await api("/api/pod/models/upload-to-hf", {
+            method: "POST",
+            body: JSON.stringify({ filename: currentStallModel.filename, original_url: currentStallModel.url }),
+        });
+        if (!res || !res.ok) {
+            throw new Error(res?.error || "upload failed");
+        }
+        const hfUrl = res.hf_url;
+        // Replace the local database URL with the HF mirror so future pods
+        // download from a stable source.
+        const rep = await api("/api/pod/models/replace", {
+            method: "POST",
+            body: JSON.stringify({ filename: currentStallModel.filename, new_url: hfUrl }),
+        });
+        if (rep && rep.ok) {
+            toast("Model uploaded to HuggingFace. URL replaced — future pods use the HF link.", "success");
+            log(`Stall HF upload: '${currentStallModel.filename}' -> ${hfUrl}`, "ok");
+            hideStallPopup();
+        } else {
+            toast(`Uploaded, but replacing the URL failed: ${rep?.error || "unknown"}`, "error");
+        }
+    } catch (err) {
+        const msg = err?.message || String(err);
+        toast(`HF upload failed: ${msg}`, "error");
+        log(`Stall HF upload FAILED for '${currentStallModel.filename}': ${msg}`, "err");
+    } finally {
+        btn.disabled = false;
+        btn.textContent = "Upload to HuggingFace";
     }
 }
 
@@ -760,9 +941,31 @@ function triggerLiveDownload(action) {
     return ` (downloading on the running pod)`;
 }
 
+// BLACKLIST CACHE (2026-09-01): loaded once at startup so addModelRow can warn
+// the user without a fetch per row. Advisory only — never blocks usage.
+let blacklistCache = new Set();
+
+async function loadBlacklistCache() {
+    try {
+        const res = await api("/api/pod/models/blacklist", { method: "GET" });
+        if (res && res.ok && res.blacklisted) {
+            blacklistCache = new Set(Object.keys(res.blacklisted));
+            log(`Blacklist loaded: ${blacklistCache.size} model(s) hidden from the AI.`, "ok");
+        }
+    } catch (err) {
+        log(`Could not load the blacklist: ${err?.message || err}`, "warn");
+    }
+}
+
 function addModelRow(type = "checkpoints", url = "", filename = "", sizeMb = 0) {
     const row = document.createElement("div");
     row.className = "model-row";
+    // BLACKLIST WARNING (user mandate 2026-09-01): advisory only — the model is
+    // still added, but the user is told it is hidden from the AI.
+    if (filename && blacklistCache.has(filename)) {
+        toast(`'${filename}' is blacklisted (hidden from the AI). You can still use it — this is just a warning.`, "warn");
+        log(`Model '${filename}' is blacklisted — added anyway (advisory warning).`, "warn");
+    }
 
     const typeSel = document.createElement("select");
     typeSel.className = "input";
@@ -938,7 +1141,7 @@ async function startPod(fallbackStrategy = null) {
         fallback_strategy: fallbackStrategy,
         // Use the pre-built ComfyUI image toggle (2026-08-28). When OFF, the
         // pod uses the default base image and downloads everything at boot.
-        use_baked_image: $("use-baked-image") ? $("use-baked-image").checked : true,
+        use_baked_image: $("use-baked-image") ? $("use-baked-image").checked : false,
     };
     log(`Launching pod: gpu=${payload.gpu_label}, disk=${payload.container_disk_gb} GB, ${payload.models.length} model(s), ${payload.custom_nodes.length} custom node(s).`);
     $("btn-start").disabled = true;
@@ -2520,6 +2723,17 @@ async function init() {
     $("btn-terminate").addEventListener("click", terminatePod);
     $("btn-stall-terminate").addEventListener("click", terminatePod);
     $("btn-generate").addEventListener("click", generate);
+    // STALL POPUP listeners (2026-09-01).
+    $("stall-close").addEventListener("click", hideStallPopup);
+    $("stall-terminate").addEventListener("click", onStallTerminate);
+    $("stall-search-url").addEventListener("click", onStallSearchUrl);
+    $("stall-replace").addEventListener("click", onStallReplace);
+    $("stall-replace-url").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { e.preventDefault(); onStallReplace(); }
+    });
+    $("stall-blacklist").addEventListener("click", onStallBlacklist);
+    $("stall-override").addEventListener("click", onStallOverride);
+    $("stall-upload-hf").addEventListener("click", onStallUploadHF);
     $("btn-refresh-pod-log").addEventListener("click", refreshPodLog);
     $("btn-add-model").addEventListener("click", () => addModelRow());
     $("btn-resolve-civitai").addEventListener("click", resolveCivitaiLink);
@@ -4458,18 +4672,11 @@ async function addCustomNode() {
     await refreshRecipes();
     await refreshCustomNodes();
     await refreshBakedImages();
-    // BAKED-IMAGE TOGGLE PERSISTENCE (fix 2026-08-29, user request): remember
-    // the "Use pre-built ComfyUI image" choice across sessions instead of
-    // always resetting to the HTML default (on) at every launch.
-    const bakedToggle = $("use-baked-image");
-    if (bakedToggle) {
-        const saved = localStorage.getItem("use_baked_image");
-        if (saved !== null) bakedToggle.checked = saved === "1";
-        bakedToggle.addEventListener("change", () => {
-            localStorage.setItem("use_baked_image", bakedToggle.checked ? "1" : "0");
-            log(`Baked-image toggle saved: ${bakedToggle.checked ? "ON" : "OFF"} (remembered across sessions).`);
-        });
-    }
+    await loadBlacklistCache();
+    // BAKED-IMAGE TOGGLE (user mandate 2026-09-01): the toggle is SESSION-ONLY
+    // and NEVER persisted. It always defaults to OFF on every app start — even
+    // if the user toggles it ON, closing and reopening resets it to OFF. The
+    // HTML default (no `checked` attribute) is the single source of truth.
     await refreshListeners();
     $("btn-refresh-listeners").addEventListener("click", refreshListeners);
     log("Dashboard ready.", "ok");

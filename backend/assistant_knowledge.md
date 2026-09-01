@@ -144,10 +144,13 @@ desktop_app.py (pywebview window)
        mismatch and FALLS BACK to the default base image + full bootstrap
        (never launches a broken image), and `build_image_cli.py` auto-rebuilds.
      - **"Use pre-built ComfyUI image" toggle:** the GPU tier panel has a
-       checkbox (default ON). When OFF, the pod uses the default base image
-       and downloads EVERYTHING at boot (the classic flow before the image
-       existed) — a safe bypass if the baked image is broken. Sent as
-       `use_baked_image` in the pod-start request; honored in `create_pod`.
+       checkbox (default OFF — user mandate 2026-09-01). The toggle is
+       SESSION-ONLY and NEVER persisted: it always resets to OFF on every app
+       start, even if the user toggles it ON during a session. When OFF, the
+       pod uses the default base image and downloads EVERYTHING at boot (the
+       classic flow before the image existed) — a safe bypass if the baked
+       image is broken. Sent as `use_baked_image` in the pod-start request;
+       honored in `create_pod`. The AI's launch_pod also defaults to OFF.
      - **Pod-based build (the user's only option — their PC crashes on the
        ~20 GB local build):** `scripts/build_image_on_pod.py` builds + pushes
        images ON a RunPod pod (buildah + skopeo, no Docker daemon — dockerd
@@ -248,8 +251,9 @@ desktop_app.py (pywebview window)
    graph actually references (`graph_model_filenames` from GET /api/recipes,
    collected at any nesting depth) — unused models (e.g. an AI-resolved
    checkpoint the graph never loads) are no longer downloaded on every boot.
-   The baked-image toggle is remembered across sessions (localStorage), and a
-   stale pod-readiness waiter is cancelled on terminate/restart.
+   The baked-image toggle is SESSION-ONLY (never persisted — always resets to
+   OFF on app start, user mandate 2026-09-01), and a stale pod-readiness
+   waiter is cancelled on terminate/restart.
 3. `POST /prompt` with a random `client_id`; ComfyUI returns a `prompt_id`.
 3. A WebSocket to `/ws?clientId=...` streams `progress`, `executing` (node),
    `execution_error`, and `execution_success` events. IMPORTANT (verified from
@@ -1551,17 +1555,17 @@ still "growing" so it was never flagged. Seen live: the qwen3vl text encoder
 (4.8 GB from HuggingFace) dropped to 0.5 MB/s at 99% and ComfyUI never
 launched for minutes. Two fixes:
 
-- **Per-download stall detector (pod_status_helper.py `cmd_watch`):** if a
-  download stays below **10 MB/s** for **60 s** it logs a loud WARNING; if it
-  stays below 10 MB/s for **300 s** the watcher KILLS that aria2c process so
-  the boot can proceed or fail loudly instead of crawling. A **secondary
-  trigger** also fires when a download's ETA stays above **5 minutes** for 60
-  consecutive seconds — but ONLY when the speed is ALSO below the threshold (a
-  large file at a healthy speed legitimately has a long ETA and must never be
-  killed). There is also an **absolute per-download hard timeout** (at least
-  10 min, scaled up for very large files) so no single file can block the boot
-  indefinitely. The kill reason is written into the download's log so the
-  abort is self-diagnosing in `/alllogs`.
+- **Per-download stall detector (pod_status_helper.py `cmd_watch`):** POPUP-ONLY
+  (user mandate 2026-09-01) — the thresholds NEVER kill the download and NEVER
+  terminate the pod; they only set a `"stalled": true` flag in the file's
+  boot_status.json entry so the backend can relay WHICH model stalled to the
+  frontend popup. Thresholds: speed below **100 MB/s** for **60 s**, OR no file
+  growth for **30 s** (clock starts at download start), OR a flat **60 s** hard
+  timeout. The pod keeps booting; the backend's own 5-minute zero-byte-growth
+  auto-terminate remains the ONLY kill mechanism. The stall reason is written
+  into the download's log so the popup is self-diagnosing in `/alllogs`.
+  The frontend popup lets the user replace the model's URL in the local recipe
+  database, blacklist it, or upload it to HuggingFace.
 - **HuggingFace pre-resolution (runpod_manager.py `resolve_hf_download_url`):**
   HuggingFace `resolve/main/...` links answer HTTP 302/307 redirecting to a
   CDN. The backend now pre-resolves them to the final CDN URL before embedding
@@ -1624,6 +1628,42 @@ domain as Civitai (`is_civitai_url()` in backend/civitai.py): it pre-resolves
 civitai.red URLs to their final presigned R2 link (which then needs no auth
 header) and attaches the bearer header when the URL is still a Civitai
 address.
+
+## 18. Model blacklist (user mandate 2026-09-01)
+
+The user can blacklist models that repeatedly stall or fail to download. The
+blacklist is ADVISORY, not a restriction:
+
+- **Blacklisted models are HIDDEN from you.** They are filtered out of the
+  snapshot's BUILDING BLOCKS (checkpoints/LoRAs/VAEs), so you will never see
+  them and must never recommend or queue them. If a model you expect is
+  missing from the snapshot, it is blacklisted — choose a different model.
+- **The user can still use a blacklisted model manually** (the stall popup's
+  "Override — queue anyway" adds it without removing the blacklist entry).
+- If you somehow queue a blacklisted model, the app logs a warning and queues
+  it anyway — the blacklist never blocks usage, it only hides.
+
+## 19. Stall popup (user mandate 2026-09-01)
+
+When a model download is flagged as stalled during pod setup, the frontend
+shows a popup with the model's name, URL, and type. The popup is about the
+MODEL and its URL in the local recipe database — NOT the pod session. It
+persists even if the pod is later auto-terminated. The user can:
+
+- **Terminate pod** — stop billing immediately.
+- **Search for new URL with AI** — reuses the recipe-import search logic
+  (Civitai/HF resolver first, then the OpenRouter AI web search) to find a
+  working download URL.
+- **Replace URL** — updates the model's URL in the LOCAL RECIPE DATABASE
+  (`models[filename].url`) so FUTURE pod sessions use the new link. It does
+  NOT touch the active pod.
+- **Blacklist this model** — hides it from you (see §18).
+- **Override — queue anyway** — adds the model to the queue without removing
+  the blacklist entry.
+- **Upload to HuggingFace** — downloads the model from its URL to a temp file
+  on the local computer, uploads it to the user's HF repo
+  (`comfy-runpod-models`), deletes the temp file, and replaces the model's URL
+  with the HF mirror so future pods download from a stable source.
 
 ## 19. Prompt-before-generate rule
 

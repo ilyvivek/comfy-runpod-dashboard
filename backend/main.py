@@ -241,7 +241,7 @@ class PodStartRequest(BaseModel):
     # boot (the old behavior before the image existed). Default True so the
     # image is used when available (fix 2026-08-28: the stale image EXITED
     # ~2s after create; the toggle lets the user bypass it entirely).
-    use_baked_image: bool = True
+    use_baked_image: bool = False
 
 
 class GenerateRequest(BaseModel):
@@ -373,6 +373,27 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
                 "These files will be MISSING on the pod and generation will fail with 'not in []'.",
                 data["failed_files"],
             )
+        # STALL RELAY (2026-09-01): the pod only knows filenames — enrich the
+        # event with the queued model's full metadata (url, type, size_mb) so
+        # the frontend popup can show WHICH model stalled and where it was
+        # downloading from. Popup-only: the download is NOT killed.
+        stalled_names = data.get("stalled_files") or []
+        if stalled_names:
+            queued = runpod_manager.state.queued_models or []
+            for name in stalled_names:
+                match = next((m for m in queued if (m.get("filename") or "") == name), None)
+                if match:
+                    data["stalled_model"] = {
+                        "filename": name,
+                        "url": match.get("url", ""),
+                        "type": match.get("type", ""),
+                        "size_mb": match.get("size_mb", 0),
+                    }
+                    logger.warning(
+                        "[Server] Stall detected for model '%s' (url=%.120s, type=%s) — relaying to frontend popup.",
+                        name, match.get("url", ""), match.get("type", ""),
+                    )
+                    break  # one popup per event
         await broadcast({"type": "boot_progress", "data": data})
 
     try:
@@ -1323,6 +1344,140 @@ async def pod_models_sync(req: PodModelsRequest) -> dict[str, Any]:
         ", ".join(str(m.get("filename") or m.get("url", "").rsplit("/", 1)[-1]) for m in models) or "(empty)",
     )
     return {"ok": True, "count": len(models)}
+
+
+# ------------------------------------------------------------------ Stall popup actions
+# (2026-09-01) The stall popup's buttons call these. The blacklist is ADVISORY
+# (hides models from the AI + warns the user — never blocks). The replace
+# endpoint updates the LOCAL RECIPE DATABASE (models[filename].url) so future
+# pod sessions use the new link — it has NOTHING to do with the active pod.
+
+class BlacklistRequest(BaseModel):
+    filename: str
+    reason: str = ""
+
+
+class ReplaceUrlRequest(BaseModel):
+    filename: str
+    new_url: str
+
+
+class ModelSearchUrlRequest(BaseModel):
+    filename: str
+    type: str = "checkpoints"
+
+
+@app.post("/api/pod/models/blacklist")
+async def pod_models_blacklist_add(req: BlacklistRequest) -> dict[str, Any]:
+    """Add a model to the blacklist (advisory — hides it from the AI, warns the user)."""
+    from backend.model_blacklist import add
+    result = add(req.filename, req.reason, added_by="user")
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Could not blacklist the model."))
+    logger.info("[Server] Model blacklisted: '%s' (reason: %s).", req.filename, result["entry"]["reason"])
+    return result
+
+
+@app.get("/api/pod/models/blacklist")
+async def pod_models_blacklist_get() -> dict[str, Any]:
+    """Return the full blacklist (for UI management)."""
+    from backend.model_blacklist import list_blacklisted
+    return {"ok": True, "blacklisted": list_blacklisted()}
+
+
+@app.post("/api/pod/models/replace")
+async def pod_models_replace(req: ReplaceUrlRequest) -> dict[str, Any]:
+    """Replace a model's URL in the LOCAL RECIPE DATABASE (stall popup).
+
+    USER MANDATE (2026-09-01): this updates models[filename].url in the
+    persistent recipe library so FUTURE pod sessions that use that model
+    download from the new link. It does NOT touch the active pod — no live
+    download, no pod interaction.
+    """
+    from backend.recipe_library import update_model_url
+    result = update_model_url(req.filename, req.new_url)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Could not replace the URL."))
+    logger.info("[Server] Model URL replaced in the local database: '%s' -> %.120s", req.filename, req.new_url)
+    return result
+
+
+@app.post("/api/pod/models/search-url")
+async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
+    """Search for a working download URL for a stalled model.
+
+    Reuses the recipe-import search logic (recipe_autocomplete._resolve_model_url):
+    (1) bare Civitai id, (2) the user's own recipe library, (3) HF exact-basename
+    match, then falls back to the OpenRouter AI web search. Returns candidate
+    URLs the user can pick from in the stall popup.
+    """
+    from backend.recipe_autocomplete import _resolve_model_url
+    results: list[dict[str, Any]] = []
+    try:
+        resolved = await _resolve_model_url(req.filename, req.type or "checkpoints")
+        if resolved and resolved.get("url"):
+            results.append({
+                "url": resolved["url"],
+                "name": resolved.get("filename") or req.filename,
+                "source": "resolver",
+            })
+    except Exception as exc:
+        logger.warning("[Server] Stall search resolver failed for '%s': %s", req.filename, exc)
+    if not results:
+        # Fall back to the OpenRouter AI web search (same as recipe autocomplete step 2).
+        try:
+            from backend.assistant import autocomplete_recipe
+            draft = {"models": [{"filename": req.filename, "type": req.type or "checkpoints", "url": ""}]}
+            auto = await autocomplete_recipe(draft)
+            for m in (auto.get("models") or []):
+                if m.get("url"):
+                    results.append({
+                        "url": m["url"],
+                        "name": m.get("filename") or req.filename,
+                        "source": "ai",
+                    })
+        except Exception as exc:
+            logger.warning("[Server] Stall search AI fallback failed for '%s': %s", req.filename, exc)
+    logger.info("[Server] Stall search for '%s' returned %d candidate URL(s).", req.filename, len(results))
+    return {"ok": True, "results": results}
+
+
+class UploadToHFRequest(BaseModel):
+    filename: str
+    original_url: str = ""
+
+
+class UploadFileToHFRequest(BaseModel):
+    local_path: str
+    filename: str = ""
+
+
+@app.post("/api/pod/models/upload-to-hf")
+async def pod_models_upload_to_hf(req: UploadToHFRequest) -> dict[str, Any]:
+    """Upload a stalled model to the user's HuggingFace repo.
+
+    USER MANDATE (2026-09-01): downloads the model from its original URL to a
+    TEMP file on the local computer, uploads it to HF, then deletes the temp
+    file. Returns the HF resolve URL so the frontend can replace the model's
+    URL in the local recipe database.
+    """
+    from backend.hf_upload import upload_model_to_hf
+    result = await upload_model_to_hf(req.original_url, req.filename)
+    if not result.get("ok"):
+        raise HTTPException(status_code=502, detail=result.get("error", "HF upload failed."))
+    logger.info("[Server] Model uploaded to HuggingFace: '%s' -> %s", req.filename, result["hf_url"])
+    return result
+
+
+@app.post("/api/pod/models/upload-file-to-hf")
+async def pod_models_upload_file_to_hf(req: UploadFileToHFRequest) -> dict[str, Any]:
+    """Upload an EXISTING local file to the user's HuggingFace repo."""
+    from backend.hf_upload import upload_model_file
+    result = await upload_model_file(req.local_path, req.filename or None)
+    if not result.get("ok"):
+        raise HTTPException(status_code=502, detail=result.get("error", "HF upload failed."))
+    logger.info("[Server] Local file uploaded to HuggingFace: %s -> %s", req.local_path, result["hf_url"])
+    return result
 
 
 class ModelVerifyRequest(BaseModel):

@@ -727,7 +727,7 @@ class RunPodManager:
         gpu_candidates: list[dict[str, Any]] | None = None,
         on_boot: Optional[Any] = None,
         fallback_strategy: Optional[str] = None,
-        use_baked_image: bool = True,
+        use_baked_image: bool = False,
     ) -> PodState:
         """Deploy a fresh on-demand pod. Refuses if a pod is already active.
 
@@ -1504,8 +1504,13 @@ class RunPodManager:
             "stall_minutes": round(stalled_since / 60, 1),
             "terminating": terminating,
             "failed_files": [f.get("name") for f in files if f.get("status") == "failed"],
+            # STALLED FILES (2026-09-01): names of downloads the pod-side watcher
+            # flagged with "stalled": true (popup-only — the download is NOT
+            # killed). The backend enriches these with model metadata before
+            # broadcasting so the frontend popup knows WHICH model + URL.
+            "stalled_files": [f.get("name") for f in files if f.get("stalled")],
         }
-        sig = (event["stage"], event["detail"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]))
+        sig = (event["stage"], event["detail"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]), tuple(event["stalled_files"]))
         if sig == self._boot_last_sig:
             return None  # nothing changed — do NOT spam the websocket
         self._boot_last_sig = sig

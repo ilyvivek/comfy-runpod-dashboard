@@ -1200,6 +1200,21 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         bb_loras = bb.get("loras") or []
         bb_vaes = bb.get("vaes") or []
         bb_settings = bb.get("settings") or {}
+        # BLACKLIST FILTER (user mandate 2026-09-01): blacklisted models are
+        # HIDDEN from the AI — it never sees them in the building blocks, so it
+        # can never recommend or queue them. The blacklist is advisory (the user
+        # can still use a blacklisted model manually); this only hides it from
+        # the AI's view.
+        try:
+            from backend.model_blacklist import blacklisted_filenames
+            _bl = blacklisted_filenames()
+            if _bl:
+                bb_ckpts = [c for c in bb_ckpts if c.get("filename") not in _bl]
+                bb_loras = [l for l in bb_loras if l.get("filename") not in _bl]
+                bb_vaes = [v for v in bb_vaes if v.get("filename") not in _bl]
+                logger.info("[Assistant] Snapshot: %d blacklisted model(s) hidden from the AI.", len(_bl))
+        except Exception as exc:
+            logger.warning("[Assistant] Blacklist filter failed (non-fatal): %s", exc)
         lines.append(f"- BUILDING BLOCKS (compose your combinations from these — each carries its REAL download URL): {len(bb_ckpts)} checkpoint(s), {len(bb_loras)} LoRA(s), {len(bb_vaes)} VAE(s).")
         for ck in bb_ckpts[:10]:
             lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'} | contexts: {', '.join(ck.get('contexts') or [])}")

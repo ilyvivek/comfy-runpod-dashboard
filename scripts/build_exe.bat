@@ -45,6 +45,8 @@ echo [INFO] Building standalone executable with PyInstaller ...
     --hidden-import uvicorn.lifespan.on ^
     --hidden-import backend.agent_loop ^
     --hidden-import backend.agent_listeners ^
+    --hidden-import backend.model_blacklist ^
+    --hidden-import backend.hf_upload ^
     desktop_app.py
 
 if errorlevel 1 (

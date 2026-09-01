@@ -50,7 +50,7 @@
                 <input id="disk-input" class="input" type="number" value="30" min="10" max="200">
 
                 <label class="toggle-row" for="use-baked-image" title="When ON, the pod launches from the pre-built ComfyUI image (faster boot). When OFF, everything downloads at pod start — the classic flow before the image existed.">
-                    <input type="checkbox" id="use-baked-image" checked>
+                    <input type="checkbox" id="use-baked-image">
                     <span class="toggle-label">Use pre-built ComfyUI image</span>
                 </label>
 
@@ -411,6 +411,46 @@
                 <div class="feedback-actions">
                     <button class="btn btn-ghost" id="confirm-cancel">Cancel</button>
                     <button class="btn btn-danger" id="confirm-ok">Delete</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================== STALL POPUP (model download stalled, 2026-09-01) ===================== -->
+    <div class="feedback-overlay" id="stall-overlay" hidden>
+        <div class="feedback-modal glass stall-modal">
+            <div class="feedback-header">
+                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Model download stalled</h2>
+                <button class="btn btn-ghost btn-small" id="stall-close" title="Close">✕</button>
+            </div>
+            <div class="feedback-main">
+                <div class="stall-body">
+                    <p class="hint" id="stall-message">The download for this model was flagged as stalled during pod setup. The pod may still be auto-terminated after 5 minutes of no progress — this popup is about the model, not the pod.</p>
+                    <div class="stall-info-row">
+                        <label class="field-label">Stalled model</label>
+                        <div class="stall-selectable" id="stall-model-name">—</div>
+                    </div>
+                    <div class="stall-info-row">
+                        <label class="field-label">Current URL</label>
+                        <div class="stall-selectable" id="stall-model-url">—</div>
+                    </div>
+                    <div class="stall-info-row">
+                        <label class="field-label">Type</label>
+                        <span class="chip" id="stall-model-type">—</span>
+                    </div>
+                    <div class="stall-actions">
+                        <button class="btn btn-danger" id="stall-terminate">Terminate pod</button>
+                        <button class="btn btn-primary" id="stall-search-url">Search for new URL with AI</button>
+                        <div class="stall-replace-row">
+                            <label class="field-label" for="stall-replace-url">Replace URL:</label>
+                            <input class="input" id="stall-replace-url" placeholder="Paste alternative download URL">
+                            <button class="btn btn-ghost btn-small" id="stall-replace">Replace</button>
+                        </div>
+                        <button class="btn btn-ghost" id="stall-blacklist">Blacklist this model</button>
+                        <button class="btn btn-ghost" id="stall-override">Override — queue anyway</button>
+                        <button class="btn btn-ghost" id="stall-upload-hf">Upload to HuggingFace</button>
+                    </div>
+                    <div id="stall-search-results" hidden></div>
                 </div>
             </div>
         </div>

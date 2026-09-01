@@ -1,12 +1,52 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-08-31 (fifty-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-01 (fifty-sixth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-08-31, session 55 — NEW CHAT HANDOFF; session 54's fixes are in, exe
-REBUILT, pending user verification):** this is a handoff-only session (the user
-started a new chat). Session 54's fixes are committed and the exe is REBUILT —
-the user must verify them per Section 3H. No new code changes this session.
+**NEW (2026-09-01, session 56 — STALL POPUP + BLACKLIST + HF UPLOAD + BAKED-IMAGE DEFAULT OFF,
+exe REBUILT, pending user verification):** implemented the full stall-recovery feature set
+(plan in `plans/stall_popup_blacklist_hf_plan.md`). All changes committed and the exe is
+REBUILT — the user must verify per Section 3I. Summary:
+- **Baked-image toggle defaults OFF every app start** (user mandate): removed the
+  `checked` attribute in `frontend/index.html`, changed the JS fallback to `false`,
+  the `PodStartRequest` default to `False`, `create_pod` default to `False`, the AI's
+  `launch_pod` to `False`, AND removed the localStorage persistence block in
+  `frontend/app.js` (the 5th spot that previously restored the toggle ON across
+  sessions). The toggle is now SESSION-ONLY.
+- **Stall detection is POPUP-ONLY** (`backend/pod_status_helper.py` `cmd_watch`):
+  thresholds 100 MB/s for 60 s, no file growth for 30 s (clock starts at download
+  start), flat 60 s hard timeout. They only set `"stalled": true` in the file entry —
+  they NEVER kill the download or terminate the pod. The backend's 5-minute
+  auto-terminate remains the only kill. `_kill_download` removed.
+- **Backend relay** (`backend/runpod_manager.py` `_assess_boot_progress` + `backend/main.py`
+  `_on_boot_progress`): the boot event now carries `stalled_files`; the backend enriches
+  it with the queued model's metadata (url/type/size_mb) into `stalled_model` and
+  broadcasts it.
+- **Frontend stall popup** (`frontend/index.html` + `frontend/style.css` + `frontend/app.js`):
+  new modal with selectable model name/URL, type chip, and buttons: Terminate pod,
+  Search for new URL with AI, Replace URL (updates the LOCAL RECIPE DATABASE),
+  Blacklist, Override — queue anyway, Upload to HuggingFace. Shows once per model
+  per session; persists even if the pod is auto-terminated.
+- **Blacklist is ADVISORY** (`backend/model_blacklist.py` + endpoints): hides
+  blacklisted models from the AI's snapshot (BUILDING BLOCKS filter in
+  `backend/assistant.py`), warns the user in `addModelRow`, logs a warning in the
+  agent's `add_model` — but NEVER blocks usage. `POST/GET /api/pod/models/blacklist`.
+- **Replace URL → local recipe database** (`backend/recipe_library.py` `update_model_url`
+  + `POST /api/pod/models/replace`): updates `models[filename].url` in the persistent
+  library so FUTURE pod sessions use the new link. NOTHING to do with the active pod.
+- **Search for new URL with AI** (`POST /api/pod/models/search-url`): reuses the
+  recipe-import search logic (`recipe_autocomplete._resolve_model_url` + OpenRouter
+  fallback) — NOT the assistant chat.
+- **HF upload** (`backend/hf_upload.py` + `POST /api/pod/models/upload-to-hf` +
+  `POST /api/pod/models/upload-file-to-hf`): downloads the model from its URL to a
+  TEMP file on the local computer, uploads to the user's HF repo
+  (`comfy-runpod-models`), deletes the temp file, returns the resolve URL.
+- **Knowledge sync** (`backend/assistant_knowledge.md`): §18 blacklist, §19 stall
+  popup, updated §16 stall thresholds, updated baked-image toggle description.
+- **Build** (`scripts/build_exe.bat`): added `--hidden-import backend.model_blacklist`
+  and `--hidden-import backend.hf_upload`.
+- Verified: all backend imports clean, `node --check` passes, exe REBUILT.
+  The user must verify per Section 3I.
 **EARLIER (2026-08-31, session 54 — "USE" RECIPE QUEUE-SYNC FIX + PLAN-THROUGH + NO LORA
 LIMIT, exe REBUILT, pending user verification):** the user's 13:06 run failed when
 clicking "Use" on recipe `tmp471k_f21` after a pod was already running — the recipe
@@ -1858,6 +1898,42 @@ the app (rule 8a — the AI does NOT run tests):
 - **Boot time:** 69-174 s is RunPod node cold-start variance (image pull), not a
   code bug — the downloads run at 77-84 MB/s. The baked image does not reliably
   speed this up; it is fine to leave it on or off.
+
+### 3I. VERIFY THE STALL POPUP + BLACKLIST + HF UPLOAD + BAKED-IMAGE DEFAULT OFF (2026-09-01, exe REBUILT, pending user verification)
+
+Session 56's changes are committed and the exe is REBUILT. The user verifies in
+the app (rule 8a — the AI does NOT run tests):
+
+- **Baked-image toggle defaults OFF:** open the app. Expected: the "Use pre-built
+  ComfyUI image" checkbox is UNCHECKED. Toggle it ON, close the app, reopen.
+  Expected: it is UNCHECKED again (session-only, never persisted). What failure
+  looks like: the toggle is ON after reopening (the localStorage block was not
+  fully removed).
+- **Stall popup appears on a stalled download:** launch a pod with a model whose
+  URL is slow/broken. Expected: after ~60 s (or 30 s no-progress / 60 s hard
+  timeout) the "Model download stalled" popup appears with the model name, URL,
+  and type. The download is NOT killed and the pod keeps booting. What failure
+  looks like: no popup, or the popup shows no model metadata.
+- **Replace URL updates the local database:** in the popup, paste a working URL
+  and click Replace. Expected: toast "URL replaced in the local database" and the
+  popup closes. Launch a NEW pod with that model. Expected: it downloads from the
+  new URL. What failure looks like: the old URL is still used (the library was
+  not updated).
+- **Search for new URL with AI:** click the button in the popup. Expected: it
+  searches (Civitai/HF resolver first, then the AI web search) and shows candidate
+  URLs as "Use this URL" cards. What failure looks like: an error toast or no
+  results for a model that should resolve.
+- **Blacklist hides from the AI:** click "Blacklist this model" in the popup.
+  Expected: toast "blacklisted — hidden from the AI". Ask the AI to compose a
+  combination. Expected: the blacklisted model does NOT appear in the snapshot's
+  BUILDING BLOCKS. What failure looks like: the model still appears.
+- **Override queues anyway:** click "Override — queue anyway" in the popup.
+  Expected: the model is added to the model rows and synced, with a warning toast.
+  The blacklist entry stays. What failure looks like: the model is not added.
+- **HF upload:** click "Upload to HuggingFace" in the popup (requires HF_TOKEN in
+  .env). Expected: the button shows "Downloading…" then "Uploading…", then a
+  success toast and the model's URL is replaced with the HF mirror. What failure
+  looks like: an error toast (check HF_TOKEN / network).
 
 ## 4. Verified facts to keep (do not re-diagnose)
 

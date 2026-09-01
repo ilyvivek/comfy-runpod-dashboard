@@ -108,7 +108,11 @@ def cmd_file(name, status, *vals):
         entry = {"name": name}
         files.append(entry)
     entry["status"] = status
-    for k, v in zip(("downloaded_mb", "total_mb", "speed_mbs", "eta_seconds"), vals):
+    # 5th value slot (2026-09-01): "stalled" — a 0/1 flag set by cmd_watch when
+    # a download trips a stall threshold. It is POPUP-ONLY: it never kills the
+    # download or the pod. The backend relays it to the frontend so the user
+    # sees WHICH model stalled and can act (replace URL / blacklist / upload).
+    for k, v in zip(("downloaded_mb", "total_mb", "speed_mbs", "eta_seconds", "stalled"), vals):
         try:
             entry[k] = round(float(v), 1)
         except (TypeError, ValueError):
@@ -229,42 +233,28 @@ def _log_download(logpath, msg):
         pass
 
 
-def _kill_download(pid, logpath, name, reason):
-    """Kill a stalling/timing-out download and record WHY in its log.
-
-    The bootstrap's wait loop tails the download log on failure, so writing the
-    reason here makes the abort self-diagnosing (fix 2026-08-27).
-    """
-    _log_download(logpath, f"KILLED {name}: {reason}")
-    try:
-        os.kill(int(pid), 9)
-    except OSError:
-        pass
-
-
 def cmd_watch(name, logpath, pid, dest, url=""):
     total_mb = _content_length_mb(url)
     cmd_file(name, "active", 0, round(total_mb or 0, 1), 0, 0)
     last_size = 0.0
     last_t = time.time()
-    # STALL DETECTION (fix 2026-08-27, seen live): a download that crawls below
-    # the throughput threshold for too long must be killed so it can't hold the
-    # whole boot hostage (the qwen3vl text encoder dropped to 0.5 MB/s at 99%
-    # and ComfyUI never launched for minutes). Threshold = 10 MB/s (user
-    # request 2026-08-27): warn at 60 s below it, kill at 300 s. A long ETA
-    # (>5 min) sustained for 60 s ALSO counts as a stall, but only when the
-    # speed is ALSO below the threshold — a large file at a healthy speed
-    # legitimately has a long ETA and must never be killed.
-    SLOW_MBS = 10.0
-    SLOW_WARN_S = 60
-    SLOW_KILL_S = 300
-    ETA_HIGH_S = 300
-    # Absolute per-download backstop: no single file may run longer than this
-    # (at least 10 min, scaled up for very large files at ~10 MB/s).
-    HARD_TIMEOUT_S = max(600, int((total_mb or 0) / 10))
+    # STALL DETECTION (user mandate 2026-09-01): POPUP-ONLY. These thresholds
+    # NEVER kill the download and NEVER terminate the pod — they only set the
+    # "stalled" flag in boot_status.json so the backend can relay WHICH model
+    # stalled to the frontend popup. The pod keeps booting; the backend's own
+    # 5-minute auto-terminate (in runpod_manager) remains the ONLY kill.
+    # Thresholds (user-specified): speed below 100 MB/s for 60 s, OR no file
+    # growth for 30 s (clock starts at download start), OR a flat 60 s hard
+    # timeout. Datacenter downloads run at GB/s, so <100 MB/s is genuinely slow.
+    SLOW_MBS = 100.0
+    SLOW_FLAG_S = 60
+    NO_PROGRESS_S = 30
+    HARD_TIMEOUT_S = 60
     slow_since = None
+    no_progress_since = time.time()  # starts at download start (user mandate)
     started = time.time()
-    warned = False
+    stalled_flag = False  # set the "stalled" flag only ONCE per file
+    prev_done = 0.0  # last iteration's file size, for the no-progress check
     while True:
         time.sleep(1)
         try:
@@ -311,36 +301,39 @@ def cmd_watch(name, logpath, pid, dest, url=""):
             eta = _eta_secs(eta_text)
         cmd_file(name, "active", round(done, 1), round(total_mb or 0, 1), round(speed, 1), round(eta or 0))
 
-        # ---- STALL DETECTION ----
+        # ---- STALL DETECTION (POPUP-ONLY — never kills, never terminates) ----
+        # 1. SPEED-BASED: below 100 MB/s for 60 s -> stalled.
         slow = speed < SLOW_MBS
-        eta_high = eta is not None and eta > ETA_HIGH_S
         if slow:
             if slow_since is None:
                 slow_since = now
             slow_secs = now - slow_since
-            if slow_secs >= SLOW_WARN_S and not warned:
-                warned = True
-                _log_download(
-                    logpath,
-                    f"WARNING: {name} is SLOW ({speed:.1f} MB/s) for {int(slow_secs)}s"
-                    + (f" — ETA {int(eta)}s (>5 min)" if eta_high else "")
-                    + " — will abort if it stays slow.",
-                )
-            if slow_secs >= SLOW_KILL_S:
-                _kill_download(pid, logpath, name, f"below {SLOW_MBS} MB/s for {int(slow_secs)}s")
-                break
         else:
             slow_since = None
-        # ETA-high: a huge ETA sustained for 60 s is a SECONDARY stall signal,
-        # but only when the speed is ALSO below the threshold (a healthy large
-        # download at a good speed legitimately has a long ETA).
-        if slow and eta_high and slow_since is not None and (now - slow_since) >= SLOW_WARN_S and not warned:
-            warned = True
-            _log_download(logpath, f"WARNING: {name} ETA {int(eta)}s (>5 min) for {int(now - slow_since)}s — will abort if it stays slow.")
-        # Absolute per-download timeout backstop.
-        if now - started >= HARD_TIMEOUT_S:
-            _kill_download(pid, logpath, name, f"exceeded {int(HARD_TIMEOUT_S)}s hard timeout")
-            break
+            slow_secs = 0
+        # 2. NO-PROGRESS: file size hasn't grown for 30 s (clock starts at
+        #    download start, per user mandate 2026-09-01). Uses prev_done (the
+        #    size from the PREVIOUS iteration) — last_size is already advanced
+        #    by the speed block above, so comparing against it would never fire.
+        if done > prev_done:
+            no_progress_since = now
+        prev_done = done
+        no_progress_secs = now - no_progress_since
+        # 3. HARD TIMEOUT: flat 60 s absolute backstop (user mandate — NOT
+        #    scaled to file size).
+        hard_secs = now - started
+        if not stalled_flag and (slow_secs >= SLOW_FLAG_S or no_progress_secs >= NO_PROGRESS_S or hard_secs >= HARD_TIMEOUT_S):
+            stalled_flag = True
+            reason = (
+                f"below {SLOW_MBS} MB/s for {int(slow_secs)}s"
+                if slow_secs >= SLOW_FLAG_S
+                else f"no file growth for {int(no_progress_secs)}s"
+                if no_progress_secs >= NO_PROGRESS_S
+                else f"exceeded {int(HARD_TIMEOUT_S)}s hard timeout"
+            )
+            _log_download(logpath, f"STALLED {name}: {reason} — flagged for the dashboard popup (download NOT killed).")
+            # Write the stalled flag into the file entry (5th value slot).
+            cmd_file(name, "active", round(done, 1), round(total_mb or 0, 1), round(speed, 1), round(eta or 0), 1)
     # Process ended: success = destination present AND no .aria2 control file.
     if os.path.exists(dest + ".aria2") or not os.path.exists(dest):
         cmd_file(name, "failed", 0, round(total_mb or 0, 1), 0, 0)

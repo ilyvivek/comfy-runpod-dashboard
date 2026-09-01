@@ -576,7 +576,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             gpu_candidates=candidates,
             on_boot=None,
             fallback_strategy="cheapest_fit",
-            use_baked_image=True,
+            use_baked_image=False,
         )
         return f"Pod launch started ({state.gpu_label or state.gpu_id}) — waiting for it to boot."
 
@@ -594,6 +594,19 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             "filename": str(action.get("filename") or "").strip(),
             "size_mb": float(action.get("size_mb") or 0),
         }
+        # BLACKLIST WARNING (user mandate 2026-09-01): the blacklist is ADVISORY
+        # — it hides models from the AI's snapshot and warns the user, but it
+        # NEVER blocks usage. If the AI somehow queues a blacklisted model, log
+        # a warning and continue (the model is still queued).
+        try:
+            from backend.model_blacklist import is_blacklisted
+            if model["filename"] and is_blacklisted(model["filename"]):
+                logger.warning(
+                    "[AgentLoop] add_model: '%s' is blacklisted (hidden from the AI) — queuing anyway (blacklist is advisory, not a restriction).",
+                    model["filename"],
+                )
+        except Exception as exc:
+            logger.warning("[AgentLoop] Blacklist check failed (non-fatal): %s", exc)
         queued = runpod_manager.state.queued_models or []
         dupe = any(
             m.get("url") == url or (model["filename"] and str(m.get("filename") or "") == model["filename"])

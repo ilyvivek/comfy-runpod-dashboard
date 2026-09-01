@@ -1415,3 +1415,44 @@ def update_recipe(
     logger.info("[RecipeLib] Updated recipe %s '%s' (%d model(s), %d missing link(s)).",
                 recipe_id, recipe.get("name"), len(recipe.get("models") or []), len(recipe.get("missing_links") or []))
     return {"ok": True, "recipe_id": recipe_id, "missing_links": recipe.get("missing_links", [])}
+
+
+def update_model_url(filename: str, new_url: str) -> dict[str, Any]:
+    """Replace a model's download URL in the LOCAL RECIPE DATABASE.
+
+    USER MANDATE (2026-09-01): the stall popup's "Replace URL" button updates
+    the model's URL in the persistent recipe library (models[filename].url) so
+    FUTURE pod sessions that use that model download from the new link. This
+    has NOTHING to do with the active pod session — no live download, no pod
+    interaction. The model entry is created if it does not exist yet (so a
+    stalled model that was never saved to the library still gets a working URL
+    recorded for next time).
+    """
+    filename = str(filename or "").strip()
+    new_url = str(new_url or "").strip()
+    if not filename:
+        return {"ok": False, "error": "No model filename given."}
+    if not new_url.startswith(("http://", "https://")):
+        return {"ok": False, "error": "The new URL must be a real http(s) download link."}
+    data = load_library()
+    data.setdefault("models", {})
+    now = time.time()
+    existing = data["models"].get(filename)
+    if existing:
+        old_url = existing.get("url", "")
+        existing["url"] = new_url
+        existing["url_status"] = "manual"
+        existing["updated_ts"] = now
+        logger.info("[RecipeLib] Replaced URL for model '%s' (was %.120s -> now %.120s).", filename, old_url, new_url)
+    else:
+        data["models"][filename] = {
+            "filename": filename,
+            "type": "checkpoints",
+            "url": new_url,
+            "url_status": "manual",
+            "directory": "",
+            "added_ts": now,
+        }
+        logger.info("[RecipeLib] Recorded new model '%s' with URL %.120s (stall replace).", filename, new_url)
+    save_library(data)
+    return {"ok": True, "filename": filename, "url": new_url}
