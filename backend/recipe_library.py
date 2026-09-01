@@ -790,20 +790,32 @@ def _build_building_blocks(data: dict[str, Any]) -> dict[str, Any]:
     seen_text: set[str] = set()
     seen_lora: set[str] = set()
     seen_vae: set[str] = set()
+    # GLOBAL DEDUP (fix 2026-09-01, seen live 09:22 run): a Krea-2 file stored
+    # as 'checkpoints' in the library is RE-CLASSIFIED to 'diffusion_models' at
+    # build time, so the same filename appeared in BOTH the checkpoints AND
+    # diffusion_models building blocks — the AI's 21343-char thinking shows it
+    # confused by the duplicate ("both list those files... that's confusing").
+    # A filename must appear in EXACTLY ONE building-block list.
+    seen_all: set[str] = set()
 
     def _add_entry(entry: dict[str, Any]) -> None:
         mtype = (entry.get("type") or "").lower()
         filename = entry.get("filename") or ""
-        if mtype == "checkpoints" and filename not in seen_ckpt:
+        if not filename or filename in seen_all:
+            return  # already listed under another type — never duplicate
+        if mtype == "checkpoints":
             seen_ckpt.add(filename); checkpoints.append(entry)
-        elif mtype == "diffusion_models" and filename not in seen_diffusion:
+        elif mtype == "diffusion_models":
             seen_diffusion.add(filename); diffusion_models.append(entry)
-        elif mtype == "text_encoders" and filename not in seen_text:
+        elif mtype == "text_encoders":
             seen_text.add(filename); text_encoders.append(entry)
-        elif mtype == "loras" and filename not in seen_lora:
+        elif mtype == "loras":
             seen_lora.add(filename); loras.append(entry)
-        elif mtype == "vae" and filename not in seen_vae:
+        elif mtype == "vae":
             seen_vae.add(filename); vaes.append(entry)
+        else:
+            return  # unknown type — not a building block
+        seen_all.add(filename)
 
     # Pass 1: every model in the library (contexts = recipes that use it).
     for m in models:
@@ -813,6 +825,13 @@ def _build_building_blocks(data: dict[str, Any]) -> dict[str, Any]:
         mtype = (m.get("type") or "").lower()
         if mtype not in ("checkpoints", "diffusion_models", "text_encoders", "loras", "vae"):
             continue
+        # KREA-2 RECLASSIFICATION (fix 2026-09-01, seen live 09:22 run): a
+        # Krea-2 "checkpoint" is a raw UNET diffusion model — the app
+        # reclassifies it at build time. Show it as a DIFFUSION MODEL in the
+        # building blocks (not a checkpoint) so the AI sees the correct type
+        # and knows it needs a text encoder + vae.
+        if mtype == "checkpoints" and _is_krea2_diffusion(filename):
+            mtype = "diffusion_models"
         used_in = [r.get("name") or r.get("id") for r in recipes
                    for ref in (r.get("models") or []) if ref.get("filename") == filename]
         _add_entry({

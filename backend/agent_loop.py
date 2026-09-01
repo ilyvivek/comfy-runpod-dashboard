@@ -494,6 +494,17 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     """Execute ONE action server-side using the same code paths the endpoints
     use. Returns a human-readable result string. Raises on failure so the loop
     can self-correct."""
+    # GLOBAL DECLARATION (fix 2026-09-01, seen live 09:39 run): this function
+    # ASSIGNS to _server_selected_recipe / _server_workflow_id in the use_recipe
+    # and set_workflow handlers. Without a `global` declaration at the TOP of
+    # the function, Python treats them as LOCAL variables for the WHOLE
+    # function — so the READ at launch_pod ("if not models and
+    # _server_selected_recipe:") fails with "cannot access local variable
+    # '_server_selected_recipe' where it is not associated with a value" when
+    # launch_pod runs before use_recipe/set_workflow in the same call. That
+    # error propagated as "Object of type function is not JSON serializable"
+    # and killed the agent run.
+    global _server_selected_recipe, _server_workflow_id
     action_type = str(action.get("type") or "")
     from backend.runpod_manager import runpod_manager
 

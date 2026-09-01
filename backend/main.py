@@ -983,85 +983,79 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # Resolve the graph's required model files and confirm each is visible on the
     # pod (waiting for ComfyUI's folder scan to catch up). Fail with a clear
     # message naming the missing file instead of a doomed 400.
-    try:
-        from backend.comfy_client import ComfyClient as _ComfyClient
-        required: dict[str, list[str]] = {}
-        for _node in workflow.values():
-            if not isinstance(_node, dict):
-                continue
-            for _field, _mtype in _LOADER_FIELD_TYPE.items():
-                _val = (_node.get("inputs", {}) or {}).get(_field)
-                if isinstance(_val, str) and _val.strip():
-                    _base = _val.replace("\\", "/").rsplit("/", 1)[-1].strip()
-                    if _base.lower().endswith(_MODEL_FILE_EXTS):
-                        required.setdefault(_mtype, []).append(_base)
-        if required:
-            _missing: list[str] = []
-            for _mtype, _files in required.items():
-                _visible = await _active_client.list_models_by_type(_mtype)
-                _visible_lower = {f.lower() for f in _visible}
-                for _f in _files:
-                    if _f.lower() not in _visible_lower:
-                        _missing.append(f"{_f} ({_mtype})")
-            # LIVE-DOWNLOAD WAIT (fix 2026-09-01, seen live 07:51 run): a model
-            # added to a running pod downloads in the background. Wait up to 60 s
-            # for the missing files to appear before failing — the download may
-            # still be in flight. Also poll the pod's /downloads endpoint so the
-            # wait shows LIVE progress ("downloading X at Y MB/s") instead of a
-            # blind "still waiting" (fix 2026-09-01, seen live 08:20 run: the
-            # generate hung silently for 5+ minutes with no progress).
-            if _missing:
-                import time as _time
-                _deadline = _time.time() + 60
-                while _missing and _time.time() < _deadline:
-                    await asyncio.sleep(10)
-                    # LIVE-DOWNLOAD PROGRESS (fix 2026-09-01): show which missing
-                    # files are actively downloading and at what speed, so a
-                    # slow/stalled live download is visible instead of a blind
-                    # wait. The pod-side watcher writes this into /downloads.
-                    try:
-                        _live = await runpod_manager._poll_live_downloads()
-                        if _live:
-                            _active = _live.get("active") or []
-                            for _a in _active:
-                                _nm = _a.get("name") or ""
-                                if any(_nm in _m for _m in _missing):
-                                    logger.info(
-                                        "[Server] Pre-submission model check: %s is downloading — %s/%s MB at %s MB/s ETA %ss%s",
-                                        _nm, _a.get("downloaded_mb"), _a.get("total_mb"),
-                                        _a.get("speed_mbs"), _a.get("eta_seconds"),
-                                        " (STALLED)" if _a.get("stalled") else "",
-                                    )
-                    except Exception as _exc:
-                        logger.debug("[Server] Live-download progress poll failed: %s", _exc)
-                    _still_missing: list[str] = []
-                    for _mtype, _files in required.items():
-                        _visible = await _active_client.list_models_by_type(_mtype)
-                        _visible_lower = {f.lower() for f in _visible}
-                        for _f in _files:
-                            if _f.lower() not in _visible_lower:
-                                _still_missing.append(f"{_f} ({_mtype})")
-                    _missing = _still_missing
-                    if _missing:
-                        logger.info("[Server] Pre-submission model check: still waiting for %d model(s) to appear on the pod: %s", len(_missing), ", ".join(_missing))
-            if _missing:
-                logger.error(
-                    "[Server] Pre-submission model check FAILED: the workflow needs %d model file(s) that are NOT visible on the pod: %s. "
-                    "Generation would be rejected by ComfyUI (value_not_in_list).",
-                    len(_missing), ", ".join(_missing),
-                )
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        "The pod is missing model file(s) the workflow needs: " + ", ".join(_missing) +
-                        ". The downloads may have failed or not finished. Wait for the downloads to complete, or ask the assistant to re-queue the missing models and retry."
-                    ),
-                )
-            logger.info("[Server] Pre-submission model check passed: %d required model file(s) visible on the pod.", sum(len(v) for v in required.values()))
-    except HTTPException:
-        raise
-    except Exception as _exc:
-        logger.warning("[Server] Pre-submission model check could not run (%s) — proceeding anyway.", _exc)
+    #
+    # RECIPE GRAPHS SKIP THE WAIT (fix 2026-09-01, seen live 10:01 run): a
+    # recipe's models were queued AND the pod boot confirmed them (stage-4
+    # probe). My 60s-per-type list_models_by_type retry + 60s wait HUNG on a
+    # 37-node recipe graph for 5+ minutes, blocking generation of a
+    # previously-working recipe (tmpu1ev8al9 worked yesterday). This check is
+    # for LIVE downloads on a running pod, not for pre-queued recipes — skip it
+    # there.
+    if not is_recipe:
+        try:
+            from backend.comfy_client import ComfyClient as _ComfyClient
+            required: dict[str, list[str]] = {}
+            for _node in workflow.values():
+                if not isinstance(_node, dict):
+                    continue
+                for _field, _mtype in _LOADER_FIELD_TYPE.items():
+                    _val = (_node.get("inputs", {}) or {}).get(_field)
+                    if isinstance(_val, str) and _val.strip():
+                        _base = _val.replace("\\", "/").rsplit("/", 1)[-1].strip()
+                        if _base.lower().endswith(_MODEL_FILE_EXTS):
+                            required.setdefault(_mtype, []).append(_base)
+            if required:
+                _missing: list[str] = []
+                for _mtype, _files in required.items():
+                    _visible = await _active_client.list_models_by_type(_mtype)
+                    _visible_lower = {f.lower() for f in _visible}
+                    for _f in _files:
+                        if _f.lower() not in _visible_lower:
+                            _missing.append(f"{_f} ({_mtype})")
+                # LIVE-DOWNLOAD WAIT (fix 2026-09-01, seen live 07:51 run): a
+                # model added to a running pod downloads in the background. Wait
+                # up to 30 s TOTAL (hard cap) for the missing files to appear —
+                # the 60s-per-type retry inside list_models_by_type plus a 60s
+                # wait HUNG recipe graphs for 5+ minutes (seen live 10:01 run).
+                # 30 s is enough for a just-queued download's folder scan.
+                if _missing:
+                    import time as _time
+                    _deadline = _time.time() + 30
+                    while _missing and _time.time() < _deadline:
+                        await asyncio.sleep(10)
+                        _still_missing: list[str] = []
+                        for _mtype, _files in required.items():
+                            _visible = await _active_client.list_models_by_type(_mtype)
+                            _visible_lower = {f.lower() for f in _visible}
+                            for _f in _files:
+                                if _f.lower() not in _visible_lower:
+                                    _still_missing.append(f"{_f} ({_mtype})")
+                        _missing = _still_missing
+                        if _missing:
+                            logger.info("[Server] Pre-submission model check: still waiting for %d model(s) to appear on the pod: %s", len(_missing), ", ".join(_missing))
+                if _missing:
+                    logger.error(
+                        "[Server] Pre-submission model check FAILED: the workflow needs %d model file(s) that are NOT visible on the pod: %s. "
+                        "Generation would be rejected by ComfyUI (value_not_in_list).",
+                        len(_missing), ", ".join(_missing),
+                    )
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            "The pod is missing model file(s) the workflow needs: " + ", ".join(_missing) +
+                            ". The downloads may have failed or not finished. Wait for the downloads to complete, or ask the assistant to re-queue the missing models and retry."
+                        ),
+                    )
+                logger.info("[Server] Pre-submission model check passed: %d required model file(s) visible on the pod.", sum(len(v) for v in required.values()))
+        except HTTPException:
+            raise
+        except Exception as _exc:
+            logger.warning("[Server] Pre-submission model check could not run (%s) — proceeding anyway.", _exc)
+    else:
+        # RECIPE GRAPH — models were queued + pod-confirmed at boot; skip the
+        # model-presence wait entirely (fix 2026-09-01, seen live 10:01 run: the
+        # wait HUNG a 37-node recipe graph for 5+ minutes).
+        logger.info("[Server] Recipe graph — skipping pre-submission model-presence wait (recipe models were queued + pod-confirmed at boot).")
 
     # One INFO line per generation with everything needed to debug quality
     # issues from the log alone (prompt truncated to 200 chars).

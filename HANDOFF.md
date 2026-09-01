@@ -519,6 +519,27 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-09-01 SESSION 63 — 09:10-10:06 RUN FIXES: _server_selected_recipe GLOBAL
+  BUG + RECIPE GENERATE HANG + BUILDING-BLOCKS DEDUP (exe REBUILT, pending user
+  verification).** The 09:10+ runs exposed THREE code bugs (all fixed this
+  session, exe REBUILT): (1) "Object of type function is not JSON serializable"
+  after launch_pod — `_execute_backend_action` in `agent_loop.py` assigned to
+  `_server_selected_recipe` WITHOUT a `global` declaration, so Python treated it
+  as a LOCAL and the launch_pod READ failed with UnboundLocalError, killing the
+  agent run. FIXED: `global _server_selected_recipe, _server_workflow_id` at the
+  top of `_execute_backend_action`. (2) Recipe generate HUNG 5+ minutes — my
+  pre-submission model-presence check (added session 60) called
+  `list_models_by_type` which has a 60s retry INSIDE, and for a 37-node recipe
+  graph the wait blocked forever (seen live 10:01: recipe tmpu1ev8al9 that
+  worked yesterday never submitted). FIXED: REcipe graphs now SKIP the wait
+  entirely (models were queued + pod-confirmed at boot); fresh graphs get a
+  hard 30s cap. (3) Building-blocks duplicate entries — the same Krea-2 file
+  appeared in BOTH checkpoints AND diffusion_models (my session-60 "all library
+  models" fix didn't dedupe across types), confusing the AI (21343-char
+  thinking). FIXED: global dedup + Krea-2 checkpoints reclassified to
+  diffusion_models in the building blocks. Also fixed: backend-detected stalls
+  now relay `stalled_files` to the popup. The 09:40-09:47 download stall
+  (1-2 MB/s, auto-terminated) is a RunPod network-speed issue, not a code bug.
 - **2026-09-01 SESSION 62 — 08:45/08:50 RUN FIX: REST gpuTypeIds ENUM REJECTS 4
   CATALOG GPUs (exe REBUILT, pending user verification).** The 08:45/08:50 test
   runs PROVED the AI fix worked — both queued the COMPLETE model set (diffusion
@@ -2220,8 +2241,47 @@ the app (rule 8a — the AI does NOT run tests):
   What failure looks like: an invalid GPU is still offered and selecting it
   fails the deploy.
 
+### 3P. VERIFY THE 09:10+ RUN FIXES — _server_selected_recipe GLOBAL BUG + RECIPE GENERATE HANG + BUILDING-BLOCKS DEDUP (2026-09-01, exe REBUILT, pending user verification)
+
+Session 63's fixes are committed and the exe is REBUILT. The user verifies in
+the app (rule 8a — the AI does NOT run tests):
+
+- **AI plan completes without "Object of type function is not JSON
+  serializable":** ask the AI to create an image (it queues the complete set +
+  builds a workflow + launch_pod). Expected: launch_pod succeeds — no
+  "Object of type function is not JSON serializable" / "STEP 7/9 FAILED". What
+  failure looks like: the plan dies at launch_pod with that exact error.
+- **Recipe generation submits immediately:** click "Use" on a recipe that worked
+  yesterday (e.g. tmpu1ev8al9) with models queued + a pod running. Expected: the
+  workflow submits right away — no 5-minute hang. What failure looks like: the
+  generate hangs at "Parameter injection complete" with no "Workflow submitted"
+  for minutes (the 10:01 bug).
+- **Building blocks show each model once:** the AI snapshot should list each
+  Krea-2 file ONLY as a diffusion model, never also as a checkpoint. Expected:
+  no "both list those files... that's confusing" reasoning. What failure looks
+  like: a Krea-2 file appears in both checkpoints and diffusion_models.
+- **Stalled download fires the popup:** if a boot download stalls, the stall
+  popup appears (backend-detected stalls now relay stalled_files). Expected:
+  the popup with the model name. What failure looks like: only the yellow
+  banner, no popup.
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
+- **_server_selected_recipe UnboundLocalError (2026-09-01, seen live 09:22 run):
+  `_execute_backend_action` in `agent_loop.py` assigns to `_server_selected_recipe`
+  (use_recipe handler) WITHOUT a global declaration, so Python treats it as a
+  LOCAL for the whole function and the launch_pod READ ("if not models and
+  _server_selected_recipe") fails with UnboundLocalError — surfaced as "Object of
+  type function is not JSON serializable" through JSON serialization. FIXED:
+  `global _server_selected_recipe, _server_workflow_id` at the top of the
+  function. If an agent launch dies with that serialization error again, check
+  for a missing global on a module-level variable first.
+- **Recipe generate hang (2026-09-01, seen live 10:01 run):** the pre-submission
+  model-presence wait (added session 60) calls `list_models_by_type` which has a
+  60s retry INSIDE; on a 37-node recipe graph the wait blocked for 5+ minutes,
+  breaking a recipe that worked yesterday (tmpu1ev8al9). FIXED: recipe graphs
+  SKIP the wait (models were queued + pod-confirmed at boot); fresh graphs get a
+  hard 30s cap. A recipe submitting instantly is the expected behavior now.
 - **REST gpuTypeIds enum rejects 4 catalog GPUs (2026-09-01, VERIFIED live by
   probe):** the GraphQL `gpuTypes` catalog returns ids the REST
   `PodCreateInput.gpuTypeIds` enum does NOT accept — `NVIDIA RTX PRO 4500

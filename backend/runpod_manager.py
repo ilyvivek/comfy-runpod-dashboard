@@ -1601,7 +1601,14 @@ class RunPodManager:
             # flagged with "stalled": true (popup-only — the download is NOT
             # killed). The backend enriches these with model metadata before
             # broadcasting so the frontend popup knows WHICH model + URL.
-            "stalled_files": [f.get("name") for f in files if f.get("stalled")],
+            # BACKEND-DETECTED STALL (fix 2026-09-01, seen live 09:46 run): when
+            # the backend's own stall detection fires (no byte growth >60s), the
+            # current file must ALSO be flagged — otherwise the stall popup never
+            # fires (only the yellow banner) because the pod-side watcher's
+            # per-file "stalled" flag wasn't set.
+            "stalled_files": [
+                f.get("name") for f in files if f.get("stalled")
+            ] + ([progress.get("current_file") or ""] if stalled and (progress.get("current_file") or "") and not any(f.get("stalled") for f in files) else []),
         }
         sig = (event["stage"], event["detail"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]), tuple(event["stalled_files"]))
         if sig == self._boot_last_sig:
