@@ -56,6 +56,16 @@ if errorlevel 1 (
 )
 
 echo.
-echo [OK] Build complete: dist\ComfyRunPodDashboard.exe
+echo [INFO] Verifying the bundled exe contains the session-66 httpx-payload _sanitize patch...
+.\venv\Scripts\python.exe scripts\verify_built_exe.py
+if errorlevel 1 (
+    echo.
+    echo [ERROR] The freshly-built exe is MISSING the session-66 patch.
+    echo         This usually means PyInstaller's build cache served a stale .pyc.
+    echo         Fix: delete the build\ and dist\ directories, then re-run this script.
+    exit /b 1
+)
+echo.
+echo [OK] Build complete: dist\ComfyRunPodDashboard.exe (session-66 patch VERIFIED in the bundle)
 echo      Run scripts\create_shortcuts.ps1 to create Desktop / Start Menu shortcuts.
 endlocal

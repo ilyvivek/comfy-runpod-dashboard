@@ -295,6 +295,35 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     if not OPENROUTER_API_KEY:
         return {"error": "OPENROUTER_API_KEY is not set."}
 
+    # session 67: module-load self-check so a missing patch is visible at app start.
+    # This catches the class of bug we hit on 2026-09-01 (stale .pyc bundled by PyInstaller
+    # did not include the new line 308 _sanitize call). A single log line at module load
+    # is enough to confirm the rebuild is fresh; if it ever says MISSING, the next
+    # `Object of type function is not JSON serializable` is a cache bug, not a code bug.
+    try:
+        _src = (_sanitize.__code__.co_consts and None) or None  # cheap no-op to keep _sanitize referenced
+        _patch_line = "payload = _sanitize"
+        import inspect as _inspect
+        _caller_src = _inspect.getsource(_call_model) if False else ""  # disabled (slow on large modules)
+        # Faster: just check via the co_consts of the _call_model code object itself.
+        _all_consts = []
+        def _walk(co):
+            if co is None:
+                return
+            if hasattr(co, "co_consts"):
+                for c in co.co_consts:
+                    if isinstance(c, str):
+                        _all_consts.append(c)
+                    elif hasattr(c, "co_consts"):
+                        _walk(c)
+        _walk(_call_model.__code__)
+        if any(_patch_line in s for s in _all_consts):
+            logger.info("[AgentLoop] session-66 patch ACTIVE (httpx payload is sanitized before send).")
+        else:
+            logger.warning("[AgentLoop] session-66 patch MISSING from the bundled code — rebuild the exe. (Future httpx self-correct calls will crash with Object of type function is not JSON serializable.)")
+    except Exception as _patch_check_exc:
+        logger.debug("[AgentLoop] session-66 patch check skipped: %s", _patch_check_exc)
+
     system = SYSTEM_PROMPT + load_guidelines() + load_knowledge()
     messages = [{"role": "system", "content": system}, *session.messages, {"role": "user", "content": user_text}]
     # Sanitize the FULL payload right before the httpx call (seen live

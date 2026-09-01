@@ -23,6 +23,7 @@ import httpx
 
 from backend.config import CIVITAI_API_KEY, HF_TOKEN, RUNPOD_API_KEY
 from backend.civitai import is_civitai_url, resolve_final_download_url
+from backend.agent_loop import _sanitize as _sanitize_payload  # session 67: defense-in-depth for httpx json=
 
 
 class PodSoldOutError(RuntimeError):
@@ -742,8 +743,11 @@ class RunPodManager:
         }
         logger.info("[PodManager] Calling RunPod API (machine-to-machine): creating ephemeral template at %s/templates (carries the %d-line bootstrap script) ...",
                     REST_URL, bootstrap.count(chr(10)) + 1)
+        # session 67: _sanitize the payload because httpx serializes its `json=` kwarg WITHOUT a `default=` hook.
+        # A non-JSON-safe value in `payload` (rare, but seen live in agent_loop _call_model) would otherwise
+        # crash the templates-API call with "Object of type function is not JSON serializable".
         async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(f"{REST_URL}/templates", json=payload, headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+            resp = await client.post(f"{REST_URL}/templates", json=_sanitize_payload(payload), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
             if resp.status_code not in (200, 201):
                 logger.error("[PodManager] Ephemeral template creation FAILED: HTTP %d — %s", resp.status_code, _redact(resp.text[:500]))
                 resp.raise_for_status()
@@ -1058,8 +1062,9 @@ class RunPodManager:
                 queued_models=list(models),
             )
             try:
+                # session 67: same defensive _sanitize as the templates-API above (httpx json= has no default hook).
                 async with httpx.AsyncClient(timeout=30.0) as client:
-                    resp = await client.post(f"{REST_URL}/pods", json=body, headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                    resp = await client.post(f"{REST_URL}/pods", json=_sanitize_payload(body), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
                 if resp.status_code >= 400:
                     # FULL ERROR CAPTURE (fix 2026-09-01, seen live 08:50 run):
                     # the old [:300] truncation cut off RunPod's "problems" detail
