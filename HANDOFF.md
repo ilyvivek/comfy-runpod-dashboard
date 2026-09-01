@@ -519,6 +519,32 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-09-01 SESSION 62 — 08:45/08:50 RUN FIX: REST gpuTypeIds ENUM REJECTS 4
+  CATALOG GPUs (exe REBUILT, pending user verification).** The 08:45/08:50 test
+  runs PROVED the AI fix worked — both queued the COMPLETE model set (diffusion
+  + text encoder + vae + LoRAs) and built the workflow with no "missing text
+  encoder" error. But the pod deploy then FAILED with HTTP 400 from RunPod's
+  REST API: `At /pods/properties/gpuTypeIds/items/enum: value must be one of
+  ...`. ROOT CAUSE (probed live 2026-09-01): the GraphQL `gpuTypes` catalog
+  returns 4 GPU ids the REST `PodCreateInput.gpuTypeIds` enum does NOT accept —
+  `NVIDIA RTX PRO 4500 Blackwell Server Edition`, `NVIDIA RTX PRO 6000 Blackwell
+  Server Edition MIG 1g.24gb`, `NVIDIA RTX PRO 6000 Blackwell Server Edition MIG
+  2g.48gb`, and `unknown`. When the deploy ladder reached one of these (attempt
+  18 in the 08:50 run), RunPod rejected the whole deploy with HTTP 400. Fixed
+  (all in this session, exe REBUILT):
+  - **REST_INVALID_GPU_IDS filter** (`backend/runpod_manager.py`): the 4 invalid
+    ids are filtered out of BOTH the GPU catalog (`list_gpu_types`) and the
+    deploy ladder (`create_pod` attempts), so the ladder only tries GPUs the
+    REST API accepts. If the user's manual pick is invalid, a clear error is
+    raised instead of a doomed ladder.
+  - **400-as-skip** (`create_pod`): a schema-rejection 400 now logs and SKIPS
+    to the next GPU instead of killing the whole ladder (defensive — a new
+    invalid GPU id can't break a deploy).
+  - **Full error capture** (`create_pod`): the deploy error is now captured to
+    2000 chars (redacted) instead of 300, so a future schema rejection shows
+    the exact "problems" detail.
+  - Verified: `py_compile` passes, GPU-id filter smoke test passes (invalid ids
+    dropped, valid ids survive), exe REBUILT. The user must verify per Section 3O.
 - **2026-09-01 SESSION 61 — 08:15 RUN FIX: PLAN STOPS ON BROKEN build_workflow +
   LIVE-DOWNLOAD PROGRESS + STALL POPUP (exe REBUILT, pending user verification).**
   The 08:15 run failed the SAME way: the AI's first plan queued only the Krea-2
@@ -2178,8 +2204,33 @@ the app (rule 8a — the AI does NOT run tests):
   download fires the stall popup. What failure looks like: the generate hangs
   silently with no progress and no popup (the 08:20 bug).
 
+### 3O. VERIFY THE REST gpuTypeIds ENUM FIX (2026-09-01, exe REBUILT, pending user verification)
+
+Session 62's changes are committed and the exe is REBUILT. The user verifies in
+the app (rule 8a — the AI does NOT run tests):
+
+- **Pod deploys without the HTTP 400:** ask the AI to create an image (it now
+  queues the complete model set). Expected: the pod deploys on the first
+  available GPU — no "At /pods/properties/gpuTypeIds/items/enum" 400. What
+  failure looks like: the deploy ladder hits a GPU the REST API rejects and the
+  whole deploy fails (the 08:50 bug).
+- **GPU catalog no longer offers invalid GPUs:** the GPU dropdown should NOT
+  list "RTX PRO 4500 SE", "PRO 6000 MIG 24GB", or "PRO 6000 MIG 48GB" (their
+  ids are rejected by the REST enum). Expected: only deployable GPUs are shown.
+  What failure looks like: an invalid GPU is still offered and selecting it
+  fails the deploy.
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
+- **REST gpuTypeIds enum rejects 4 catalog GPUs (2026-09-01, VERIFIED live by
+  probe):** the GraphQL `gpuTypes` catalog returns ids the REST
+  `PodCreateInput.gpuTypeIds` enum does NOT accept — `NVIDIA RTX PRO 4500
+  Blackwell Server Edition`, `NVIDIA RTX PRO 6000 Blackwell Server Edition MIG
+  1g.24gb`, `NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 2g.48gb`, and
+  `unknown`. Deploying one returns HTTP 400 "At /pods/properties/gpuTypeIds/
+  items/enum: value must be one of ...". FIXED: `REST_INVALID_GPU_IDS` filters
+  them from the catalog + ladder; a 400 now skips to the next GPU instead of
+  killing the ladder. If a future deploy 400s, check the gpuTypeIds enum first.
 - **08:15 run failure (2026-09-01, diagnosed from the log):** the AI's first
   plan queued only the Krea-2 checkpoint + 4 LoRAs (no text encoder, no VAE);
   the plan's build_workflow step FAILED but the plan executor SILENTLY

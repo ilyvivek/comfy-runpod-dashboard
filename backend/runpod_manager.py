@@ -78,6 +78,20 @@ REST_URL = "https://rest.runpod.io/v1"
 TEMPLATE_NAME = "Comfy RunPod Ephemeral"
 BASE_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
 
+# GPU ids the REST deploy API's gpuTypeIds enum does NOT accept (fix 2026-09-01,
+# seen live 08:50 run): the GraphQL gpuTypes catalog returns ids like
+# 'NVIDIA RTX PRO 4500 Blackwell Server Edition' that the REST
+# PodCreateInput.gpuTypeIds enum REJECTS with HTTP 400 ("value must be one of
+# ..."), killing the whole deploy ladder. These ids must be filtered out of the
+# catalog AND the deploy ladder so the ladder only tries GPUs the REST API
+# accepts. VERIFIED LIVE 2026-09-01 against the REST OpenAPI enum.
+REST_INVALID_GPU_IDS = {
+    "NVIDIA RTX PRO 4500 Blackwell Server Edition",
+    "NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 1g.24gb",
+    "NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 2g.48gb",
+    "unknown",
+}
+
 
 def _redact(text: str) -> str:
     """Remove API keys/tokens from text before it goes anywhere near a log.
@@ -239,6 +253,18 @@ class RunPodManager:
             if not types:
                 logger.warning("[PodManager] RunPod GPU query returned 0 types, expected a list — using fallback catalog.")
                 return FALLBACK_GPU_CATALOG
+            # REST-ENUM FILTER (fix 2026-09-01, seen live 08:50 run): the
+            # GraphQL catalog returns GPU ids the REST deploy API's gpuTypeIds
+            # enum REJECTS (HTTP 400 "value must be one of ..."), killing the
+            # whole deploy ladder. Drop them here so the UI never offers a GPU
+            # that cannot be deployed.
+            types = [g for g in types if g.get("id") not in REST_INVALID_GPU_IDS]
+            if len(types) < len(data.get("gpuTypes") or []):
+                logger.warning(
+                    "[PodManager] Filtered %d GPU type(s) the REST deploy API cannot accept (gpuTypeIds enum): %s",
+                    len(data.get("gpuTypes") or []) - len(types),
+                    sorted(REST_INVALID_GPU_IDS),
+                )
             catalog = [
                 {
                     "id": g["id"],
@@ -834,6 +860,26 @@ class RunPodManager:
         for cand in (gpu_candidates or []):
             if cand.get("id") and cand["id"] != gpu_id and all(c["id"] != cand["id"] for c in attempts):
                 attempts.append(cand)
+        # REST-ENUM FILTER (fix 2026-09-01, seen live 08:50 run): drop any GPU
+        # whose id the REST deploy API's gpuTypeIds enum rejects (HTTP 400
+        # "value must be one of ..."). This covers a user manually picking a
+        # GPU with an invalid id, or a stale catalog entry. The ladder must
+        # only try GPUs the REST API accepts.
+        _before = len(attempts)
+        attempts = [a for a in attempts if a.get("id") not in REST_INVALID_GPU_IDS]
+        if len(attempts) < _before:
+            logger.warning(
+                "[PodManager] Dropped %d GPU(s) the REST deploy API cannot accept (gpuTypeIds enum): %s",
+                _before - len(attempts),
+                sorted(REST_INVALID_GPU_IDS),
+            )
+        if not attempts:
+            self._creating = False
+            self.state.status = "error"
+            raise RuntimeError(
+                "The selected GPU cannot be deployed via RunPod's REST API (its id is not in the gpuTypeIds enum). "
+                "Pick a different GPU."
+            )
         logger.info("[PodManager] GPU attempt order: %s", [a["label"] for a in attempts])
 
         # Field names verified live against RunPod's REST API (2026-08):
@@ -1015,7 +1061,12 @@ class RunPodManager:
                 async with httpx.AsyncClient(timeout=30.0) as client:
                     resp = await client.post(f"{REST_URL}/pods", json=body, headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
                 if resp.status_code >= 400:
-                    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
+                    # FULL ERROR CAPTURE (fix 2026-09-01, seen live 08:50 run):
+                    # the old [:300] truncation cut off RunPod's "problems" detail
+                    # ("At /pods/properties...") that names the exact invalid
+                    # field, so a schema rejection was undiagnosable. Capture up
+                    # to 2000 chars (redacted) so the failing field is visible.
+                    raise RuntimeError(f"HTTP {resp.status_code}: {_redact(resp.text[:2000])}")
                 pod = resp.json()
                 self.state.pod_id = pod["id"]
                 self._all_pod_ids.add(pod["id"])
@@ -1035,6 +1086,18 @@ class RunPodManager:
                     # verifiable from the log alone (user request, 2026-08).
                     logger.warning("[PodManager] Attempt %d/%d rejected (%s cloud, %s). RunPod said: %s — trying the next option.",
                                    attempt_idx, total_attempts, cloud_type, gpu["label"], _redact(last_error))
+                    continue
+                if "HTTP 400" in last_error:
+                    # SCHEMA REJECTION (fix 2026-09-01, seen live 08:50 run):
+                    # RunPod rejected the deploy body (e.g. gpuTypeIds enum).
+                    # The enum filter above should prevent this, but if a NEW
+                    # invalid GPU id appears, SKIP it and try the next option
+                    # instead of killing the whole ladder. The full error is
+                    # logged so the invalid field is diagnosable.
+                    logger.warning(
+                        "[PodManager] Attempt %d/%d REJECTED by schema (%s cloud, %s). RunPod said: %s — skipping this GPU and trying the next option.",
+                        attempt_idx, total_attempts, cloud_type, gpu["label"], _redact(last_error),
+                    )
                     continue
                 logger.error("[PodManager] Pod creation FAILED on attempt %d: %s", attempt_idx, _redact(last_error))
                 self._creating = False
