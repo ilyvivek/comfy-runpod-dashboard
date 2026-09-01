@@ -1,9 +1,40 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-01 (fifty-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-01 (fifty-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**NEW (2026-09-01, session 57 — AI GENERATE-BEFORE-READY FIX, exe REBUILT, pending user
+**NEW (2026-09-01, session 58 — KREA-2 CHECKPOINT HANG FIX + PROGRESS WATCHDOG, exe
+REBUILT, pending user verification):** the 23:27 run's workflow was ACCEPTED by
+ComfyUI (HTTP 200, prompt_id returned) but NEVER started executing — zero progress
+events for 3+ minutes until the user terminated. ROOT CAUSE (diagnosed from the log):
+a Krea-2 "checkpoint" (`krea2TurboFP8_krea2TURBO.safetensors`) is a raw UNET
+diffusion model. Loading it via CheckpointLoaderSimple makes ComfyUI hang forever on
+the model load. Every successful run used UNETLoader + CLIPLoader + VAELoader with a
+diffusion model; every hung run used CheckpointLoaderSimple with a Krea-2 checkpoint.
+Fixed (all in this session, exe REBUILT):
+- **Krea-2 auto-reclassification** (`backend/recipe_library.py` `_is_krea2_diffusion`
+  + `build_workflow_from_models`): any `krea2*` checkpoint is reclassified as
+  diffusion_models → the graph uses UNETLoader + CLIPLoader + VAELoader (the only
+  loader set that works for Krea-2).
+- **Download destination** (`backend/runpod_manager.py` `generate_bootstrap_script`):
+  Krea-2 checkpoints now download to `models/diffusion_models/` (where UNETLoader
+  reads), not `models/checkpoints/`.
+- **Boot probe** (`backend/runpod_manager.py` `_probe_models_ready`): Krea-2
+  checkpoints are probed as diffusion_models so stage-4 confirms the file is visible
+  where the graph looks.
+- **Required-type check** (`backend/main.py`): a Krea-2 checkpoint now triggers the
+  same text_encoder + vae requirement as a diffusion model — fail fast instead of
+  building a doomed graph.
+- **Progress watchdog** (`backend/comfy_client.py` `listen_progress`): if NO progress
+  event arrives within 120 s of the stream connecting, raise a clear error
+  ("ComfyUI accepted the workflow but never started executing it") instead of hanging
+  silently for the whole timeout.
+- **Knowledge sync** (`backend/assistant_knowledge.md`): Krea-2 checkpoints are raw
+  UNETs — always queue the matching text encoder + vae; new debugging playbook 14.6.
+- Verified: `py_compile` passes, Krea-2 reclassification smoke test passes (UNETLoader
+  graph built, normal checkpoint stays CheckpointLoaderSimple), exe REBUILT. The user
+  must verify per Section 3K.
+**EARLIER (2026-09-01, session 57 — AI GENERATE-BEFORE-READY FIX, exe REBUILT, pending user
 verification):** the 23:07 run failed because the AI proposed 12 BARE actions (0 plan
 steps) and the frontend action-card path fired `generate` ~1 s after `launch_pod`,
 while ComfyUI was still booting. The server-side gate caught it and waited, but the
@@ -1969,6 +2000,27 @@ the app (rule 8a — the AI does NOT run tests):
   build_workflow → launch_pod → generate), never a bare launch_pod + generate
   action pair. What failure looks like: the AI emits bare actions again.
 
+### 3K. VERIFY THE KREA-2 CHECKPOINT HANG FIX + PROGRESS WATCHDOG (2026-09-01, exe REBUILT, pending user verification)
+
+Session 58's changes are committed and the exe is REBUILT. The user verifies in
+the app (rule 8a — the AI does NOT run tests):
+
+- **Krea-2 checkpoint generates (no hang):** ask the AI to create an image with
+  a Krea-2 checkpoint (e.g. `krea2TurboFP8_krea2TURBO.safetensors`). Expected:
+  the workflow is built with UNETLoader (not CheckpointLoaderSimple), the model
+  downloads to `models/diffusion_models/`, and the generation completes with
+  progress events. What failure looks like: the workflow is accepted but never
+  starts executing (zero progress for 3+ min) — the old hang.
+- **Krea-2 requires text encoder + vae:** queue ONLY a Krea-2 checkpoint and
+  click Generate. Expected: a clear 409 "A diffusion model (UNETLoader)
+  REQUIRES a text encoder (CLIPLoader) AND a vae (VAELoader)" — fail fast, no
+  pod time burned. What failure looks like: the app builds a doomed graph and
+  hangs.
+- **Progress watchdog fires:** if a workflow is ever accepted but never starts
+  executing, the app now shows a clear error after ~120 s ("ComfyUI accepted
+  the workflow but never started executing it") instead of hanging silently.
+  What failure looks like: the app still hangs with no error.
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - **Generate NameError (2026-08-31, VERIFIED live 08:02:44):** the generate
@@ -2239,19 +2291,22 @@ the app (rule 8a — the AI does NOT run tests):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
 root, then continue with the pending work in HANDOFF.md section 3. The user is
-CONTINUING TO TEST THE AI AGENT. **START with session 57's fixes — the AI
-GENERATE-BEFORE-READY FIX (2026-09-01, exe REBUILT, pending user verification):**
-the 23:07 run failed because the AI proposed 12 BARE actions (0 plan steps) and
-the frontend action-card path fired `generate` ~1 s after `launch_pod`, while
-ComfyUI was still booting. The server-side gate caught it and waited, but the
-user terminated the pod during the long pre-submission phase, so `/prompt` hit
-the dead pod → 404 → 502. Fixed: (1) the frontend `applyAction` generate case
-now waits for `comfy_ready` (via `waitForPodReady`) before submitting — the same
-wait the plan executor already had; (2) the AI instructions now HARD-FORBID bare
-`launch_pod` + `generate` action pairs — the AI must always wrap them in a
-single app-plan. The user must verify per Section 3J: (1) a generate action
-never fires before "ComfyUI is ready on the pod"; (2) the AI always proposes a
-plan, never bare actions.
+CONTINUING TO TEST THE AI AGENT. **START with session 58's fixes — the KREA-2
+CHECKPOINT HANG FIX + PROGRESS WATCHDOG (2026-09-01, exe REBUILT, pending user
+verification):** the 23:27 run's workflow was ACCEPTED by ComfyUI (HTTP 200,
+prompt_id returned) but NEVER started executing — zero progress events for 3+
+minutes until the user terminated. Root cause: a Krea-2 "checkpoint"
+(`krea2TurboFP8_krea2TURBO.safetensors`) is a raw UNET diffusion model; loading
+it via CheckpointLoaderSimple makes ComfyUI hang forever on the model load.
+Fixed: (1) Krea-2 checkpoints are auto-reclassified as diffusion_models
+(UNETLoader + CLIPLoader + VAELoader) in the fresh-workflow builder, the
+bootstrap download destination, and the boot probe; (2) the required-type check
+now treats a Krea-2 checkpoint like a diffusion model (needs text encoder +
+vae); (3) the progress stream fails loudly after 120 s with no first event
+instead of hanging silently. The user must verify per Section 3K: (1) a Krea-2
+checkpoint generates without hanging; (2) a Krea-2-only queue fails fast with
+the text-encoder requirement; (3) the progress watchdog fires instead of a
+silent hang.
 **NEW (2026-08-31, session 46):** the import-functionality refinements are
 implemented and the exe is REBUILT — the user must verify them per Section 3E
 (recipe card thumbnails, browser-draft cards clearing after Import, Edit showing

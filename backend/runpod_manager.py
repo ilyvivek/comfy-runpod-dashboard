@@ -345,6 +345,18 @@ class RunPodManager:
             mtype = m.get("type", "checkpoints")
             url = m.get("url", "")
             filename = m.get("filename") or url.rsplit("/", 1)[-1] or "model.bin"
+            # KREA-2 RECLASSIFICATION (fix 2026-09-01, seen live 2026-08-31
+            # 23:11/23:28): a Krea-2 "checkpoint" is a raw UNET diffusion model.
+            # It MUST download to models/diffusion_models/ (UNETLoader reads
+            # that folder) — downloading it to models/checkpoints/ while the
+            # workflow uses UNETLoader would make ComfyUI reject it with
+            # "unet_name not in []". Mirrors build_workflow_from_models.
+            if mtype == "checkpoints" and "krea2" in (filename or "").lower():
+                logger.info(
+                    "[PodManager] Reclassified Krea-2 checkpoint '%s' as diffusion_models for the download destination (raw UNET).",
+                    filename,
+                )
+                mtype = "diffusion_models"
             if not url:
                 logger.warning("[PodManager] Skipping model entry with empty URL: type=%s filename=%s", mtype, filename)
                 continue
@@ -1249,6 +1261,18 @@ class RunPodManager:
         }
 
         queued = self.state.queued_models or []
+        # KREA-2 RECLASSIFICATION (fix 2026-09-01, seen live 2026-08-31
+        # 23:11/23:28): a Krea-2 "checkpoint" downloads to diffusion_models/
+        # and is loaded via UNETLoader. Probe it as diffusion_models so the
+        # boot stage-4 check confirms the file is visible where the graph
+        # will look for it.
+        queued = [
+            {**m, "type": "diffusion_models"}
+            if str(m.get("type") or "").lower() == "checkpoints"
+            and "krea2" in str(m.get("filename") or "").lower()
+            else m
+            for m in queued
+        ]
         # The set of model types actually queued (deduped).
         queued_types = {m.get("type") for m in queued if m.get("type")}
         # The set of expected filenames (basenames) for those types.

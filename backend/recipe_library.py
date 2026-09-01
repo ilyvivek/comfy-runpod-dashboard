@@ -1142,6 +1142,21 @@ def build_workflow(
     return graph
 
 
+def _is_krea2_diffusion(filename: str) -> bool:
+    """True when a queued 'checkpoints' model is actually a Krea-2 raw UNET.
+
+    Krea-2 "checkpoints" (krea2TurboFP8_krea2TURBO.safetensors,
+    krea2TurboOfficialComfy_krea2TurboInt8.safetensors, ...) are raw UNET
+    diffusion models, NOT full checkpoints. Loading them via
+    CheckpointLoaderSimple makes ComfyUI ACCEPT the workflow but HANG forever
+    on the model load — no "executing" events ever fire (seen live 2026-08-31
+    23:11 and 23:28 runs: accepted at 23:31:11, zero events for 3+ minutes).
+    They MUST be loaded via UNETLoader + CLIPLoader + VAELoader, exactly like
+    a diffusion_models entry.
+    """
+    return "krea2" in (filename or "").lower()
+
+
 def build_workflow_from_models(
     *,
     models: list[dict[str, Any]],
@@ -1187,6 +1202,20 @@ def build_workflow_from_models(
             mtype = "checkpoints"
         fn = str(m.get("filename") or "").strip() or (str(m.get("url") or "").rsplit("/", 1)[-1])
         if fn:
+            # KREA-2 RECLASSIFICATION (fix 2026-09-01, seen live 2026-08-31
+            # 23:11/23:28): a Krea-2 "checkpoint" is a raw UNET diffusion model.
+            # Loading it via CheckpointLoaderSimple makes ComfyUI ACCEPT the
+            # workflow but HANG forever on the model load (zero progress events
+            # for 3+ minutes). Reclassify it as diffusion_models so the graph
+            # uses UNETLoader + CLIPLoader + VAELoader — the only loader set
+            # that works for Krea-2 (verified: every successful Krea-2 run used
+            # UNETLoader; every hung run used CheckpointLoaderSimple).
+            if mtype == "checkpoints" and _is_krea2_diffusion(fn):
+                logger.info(
+                    "[RecipeLib] Reclassified Krea-2 checkpoint '%s' as diffusion_models (raw UNET — CheckpointLoaderSimple would hang).",
+                    fn,
+                )
+                mtype = "diffusion_models"
             by_type.setdefault(mtype, []).append({**m, "filename": fn})
 
     checkpoints = by_type.get("checkpoints", [])

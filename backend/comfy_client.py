@@ -447,11 +447,21 @@ class ComfyClient:
         prompt_id: str,
         on_event: Optional[Callable[[dict[str, Any]], None]] = None,
         timeout: float = 3600.0,
+        first_event_timeout: float = 120.0,
     ) -> list[dict[str, Any]]:
         """Connect to ComfyUI's WebSocket and stream progress until this prompt finishes.
 
         on_event is called with each normalized event dict (for relaying to the
         dashboard). Returns the list of collected events. Logs only on change.
+
+        first_event_timeout (fix 2026-09-01, seen live 2026-08-31 23:11/23:28):
+        ComfyUI ACCEPTED the workflow (HTTP 200, prompt_id returned) but NEVER
+        started executing it — zero progress/executing events for 3+ minutes.
+        Root cause: a Krea-2 "checkpoint" loaded via CheckpointLoaderSimple
+        hangs forever on the model load. If NO event arrives within
+        first_event_timeout after the stream connects, raise a clear error so
+        the user/AI sees "ComfyUI accepted the workflow but never started
+        executing it" instead of a silent hang.
         """
         ws_url = f"{self.base_url.replace('https://', 'wss://').replace('http://', 'ws://')}/ws?clientId={self.client_id}"
         events: list[dict[str, Any]] = []
@@ -461,7 +471,9 @@ class ComfyClient:
             async with websockets.connect(ws_url, max_size=50 * 1024 * 1024) as ws:
                 logger.info("[ComfyClient] Progress stream connected. Waiting for events for prompt %s ...", prompt_id)
                 deadline = asyncio.get_event_loop().time() + timeout
+                first_event_deadline = asyncio.get_event_loop().time() + first_event_timeout
                 last_step = -1
+                saw_any_event = False
 
                 while True:
                     remaining = deadline - asyncio.get_event_loop().time()
@@ -471,6 +483,23 @@ class ComfyClient:
                     try:
                         raw = await asyncio.wait_for(ws.recv(), timeout=min(remaining, 30.0))
                     except asyncio.TimeoutError:
+                        # FIRST-EVENT WATCHDOG (fix 2026-09-01): if ComfyUI
+                        # accepted the workflow but never started executing it
+                        # (no progress/executing/execution_* event), fail loudly
+                        # instead of hanging silently for the whole timeout.
+                        if not saw_any_event and asyncio.get_event_loop().time() > first_event_deadline:
+                            logger.error(
+                                "[ComfyClient] ComfyUI accepted the workflow (prompt %s) but NO progress event arrived within %.0f s — "
+                                "the graph is stuck before execution (e.g. a Krea-2 checkpoint loaded via CheckpointLoaderSimple hangs "
+                                "on the model load). Generation cancelled.",
+                                prompt_id, first_event_timeout,
+                            )
+                            raise RuntimeError(
+                                "ComfyUI accepted the workflow but never started executing it (no progress for "
+                                f"{first_event_timeout:.0f} s). The graph is stuck before execution — this usually means a "
+                                "Krea-2 checkpoint was loaded via CheckpointLoaderSimple (it must use UNETLoader). "
+                                "Terminate the pod and retry with a fresh workflow built from the queued models."
+                            )
                         continue  # no news yet; keep waiting within the deadline
 
                     if isinstance(raw, bytes):
@@ -480,6 +509,9 @@ class ComfyClient:
                     mtype = msg.get("type")
                     data = msg.get("data", {})
                     event: dict[str, Any] = {"type": mtype, "data": data}
+                    # Any JSON event (progress/executing/execution_*) means the
+                    # graph is actually running — disarm the first-event watchdog.
+                    saw_any_event = True
 
                     if mtype == "progress" and data.get("prompt_id") in (None, prompt_id):
                         # ComfyUI's progress frames carry "value"/"max" (verified

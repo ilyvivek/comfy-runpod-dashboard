@@ -734,8 +734,10 @@ no money):
   NEVER reject it with "value not in list" (see the WORKFLOW SELECTION POLICY
   below). The backend picks the right loader per type (CheckpointLoaderSimple
   for checkpoints, UNETLoader for diffusion_models, CLIPLoader for
-  text_encoders, VAELoader for vae, LoraLoader chain for loras). You do NOT
-  need to supply the graph yourself — just the params and the queued models.
+  text_encoders, VAELoader for vae, LoraLoader chain for loras). KREA-2
+  "checkpoints" are AUTO-RECLASSIFIED as diffusion_models (UNETLoader) — see
+  the COMPLETE MODEL SET note below. You do NOT need to supply the graph
+  yourself — just the params and the queued models.
 
 **Custom-node action** (GUARDED — always require approval):
 - `add_custom_node` — add a custom-node pack to the registry so the next pod
@@ -1131,6 +1133,17 @@ set is COMPLETE for the graph:
   - A diffusion model (UNETLoader) REQUIRES a text encoder (CLIPLoader) AND a
     vae (VAELoader) to be queued too — a diffusion-model-only set cannot
     generate.
+  - **KREA-2 "CHECKPOINTS" ARE RAW UNET DIFFUSION MODELS (fix 2026-09-01, seen
+    live 2026-08-31 23:11/23:28):** a file like `krea2TurboFP8_krea2TURBO.safetensors`
+    or `krea2TurboOfficialComfy_krea2TurboInt8.safetensors` is NOT a full
+    checkpoint. Loading it via CheckpointLoaderSimple makes ComfyUI ACCEPT the
+    workflow but HANG FOREVER on the model load — zero progress events for 3+
+    minutes, and the user terminates the pod. The app now AUTO-RECLASSIFIES
+    any `krea2*` checkpoint as a diffusion model (UNETLoader) and downloads it
+    to `models/diffusion_models/`, so it REQUIRES a text encoder
+    (`qwen3vl_4b_fp8_scaled.safetensors`) + vae (`qwen_image_vae.safetensors`)
+    queued too. When you pick a Krea-2 checkpoint, ALWAYS queue the matching
+    text encoder + vae in the SAME plan.
   - LoRAs are optional but must be queued if the workflow references them.
 If the queued set is missing a required type (e.g. no text encoder for a
 Krea-2 set), queue it FIRST (add_model) before building the workflow. The app
@@ -1532,6 +1545,22 @@ The pod is not ready yet. Check the pod state and wait or relaunch. The
 generate endpoint now WAITS for ComfyUI readiness (up to 15 min) when the pod
 is still booting, so a generate step should not fail with "Pod is not running
 (status: starting)" — if it does, the pod genuinely failed to boot.
+
+### 14.6 "ComfyUI accepted the workflow but never started executing it" (hang)
+
+Seen live 2026-08-31 23:11/23:28: the workflow was ACCEPTED (HTTP 200,
+prompt_id returned) but ZERO progress/executing events arrived for 3+ minutes,
+and the user terminated the pod. ROOT CAUSE: a Krea-2 "checkpoint"
+(`krea2TurboFP8_krea2TURBO.safetensors`, `krea2TurboOfficialComfy_krea2TurboInt8.safetensors`)
+is a raw UNET diffusion model. Loading it via CheckpointLoaderSimple makes
+ComfyUI hang forever on the model load. FIXED 2026-09-01: the app now
+auto-reclassifies any `krea2*` checkpoint as a diffusion model (UNETLoader +
+CLIPLoader + VAELoader) and downloads it to `models/diffusion_models/`. The
+progress stream also now fails loudly after 120 s with no first event instead
+of hanging silently. If you see this error, the fix is: queue the Krea-2
+checkpoint + its text encoder (`qwen3vl_4b_fp8_scaled.safetensors`) + vae
+(`qwen_image_vae.safetensors`) and build a fresh workflow — never rely on a
+stored workflow that loads a Krea-2 file via CheckpointLoaderSimple.
 
 ## 15. Live pod setup progress
 

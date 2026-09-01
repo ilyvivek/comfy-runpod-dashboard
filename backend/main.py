@@ -696,8 +696,19 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             # REQUIRED-TYPE CHECK (fix 2026-08-31, seen live): a diffusion-model
             # set MUST also have a text encoder + vae queued, or the fresh graph
             # would be incomplete. Fail fast with a clear message.
+            # KREA-2 (fix 2026-09-01, seen live 2026-08-31 23:11/23:28): a Krea-2
+            # "checkpoint" is a raw UNET diffusion model — build_workflow_from_models
+            # reclassifies it as diffusion_models, so the SAME required-type check
+            # must apply here (a Krea-2 checkpoint without a text encoder + vae
+            # would build a graph that hangs forever on CheckpointLoaderSimple).
+            from backend.recipe_library import _is_krea2_diffusion
             types = {str(m.get("type") or "").lower() for m in queued}
-            if "diffusion_models" in types:
+            has_diffusion = "diffusion_models" in types or any(
+                str(m.get("type") or "").lower() == "checkpoints"
+                and _is_krea2_diffusion(str(m.get("filename") or ""))
+                for m in queued
+            )
+            if has_diffusion:
                 missing = [t for t in ("text_encoders", "vae") if t not in types]
                 if missing:
                     logger.error("[Server] A diffusion-model set requires text_encoders + vae queued too — missing: %s. Queue them first.", missing)
