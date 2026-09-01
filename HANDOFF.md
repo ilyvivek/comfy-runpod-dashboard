@@ -1536,40 +1536,50 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### 3Q. DIAGNOSE THE POD-STALL / WORKFLOW-REJECTION REGRESSIONS VIA THE TEST SUITE (2026-09-01, session 63 handoff — user ran the tests)
+### 3R. USER MUST VERIFY THE LORA-SCHEMA FIX (2026-09-01, exe REBUILT, pending user verification)
 
-The user reported: pod launches stall at "Downloading ComfyUI itself" (no
-progress, no stall popup), AI workflows are sometimes not accepted, and model
-downloads sometimes stall. The log was CLEARED (archived to
-`dist\dashboard.log.pre-test-suite-2026-09-01.log`). The user ran the 10-test
-suite in `plans/test_suite.md`. THE NEXT CHAT MUST:
+The AI-agent workflow rejection was diagnosed with hard evidence and FIXED this
+session. ROOT CAUSE (confirmed live): the app's LoRA-presence checks in the
+generate path (`list_loras()` and `list_models_by_type('loras')`) queried
+`/api/object_info/loras`, which this ComfyUI build serves as `{}`, while the
+working source of truth is the `LoraLoader` node schema
+(`/api/object_info/LoraLoader` → `lora_name`), which listed every file. So fresh
+AI-built workflows silently submitted with ZERO LoRAs ("7 queued LoRA(s) NOT
+found (pod lists 0)"), and the pre-submission wait retried the same empty
+endpoint. Recipe graphs were unaffected (they carry their own LoraLoader nodes).
+FIXED (exe REBUILT):
+- `backend/comfy_client.py`:
+  - `_TYPE_LOADER_LOOKUP` + `_extract_loader_names()` added — the loader node
+    schema per model type is the NEW primary source.
+  - `list_loras()` now delegates to `list_models_by_type('loras')`.
+  - `list_models_by_type()` reads `/object_info/{loader_class}` FIRST (parse the
+    loader's required input list), then falls back to `/object_info/{type}`.
+- `backend/main.py`: generate now FAILS LOUDLY (409) when queued LoRAs are
+  queued but NONE are visible on the pod — never silently generate without them.
+- `backend/runpod_manager.py`: at boot the app logs
+  `[PodManager] ComfyUI /object_info/LoraLoader present=... lists N LoRA(s)`
+  (single-node fetch, cheap) so future version-skew is diagnosable from the log.
+- `backend/assistant_knowledge.md` §16 updated with the new LoRA check behavior.
+- Verified: `py_compile` + `node --check` pass; temp smoke test confirmed
+  `_extract_loader_names` parses the EXACT `/api/object_info/LoraLoader` payload
+  the user pasted (returns the 6 live LoRA names, and `{}` → `[]`); temp file
+  deleted; exe REBUILT (`dist\ComfyRunPodDashboard.exe`).
 
-1. READ `plans/test_suite.md` and collect the user's test results (each test's
-   ✅/❌/⏸ + the log evidence they pasted).
-2. Compare against the WORKING BASELINE: yesterday 1:30pm the live exe was
-   `ea78dc0` (08-31 13:55, rebuilt `d5ad2f0` 16:37). Today's 7 commits all
-   touched backend/, frontend/, and/or the embedded `pod_status_helper.py`.
-3. HIGHEST-SUSPICION: `pod_status_helper.py` is embedded into EVERY pod
-   bootstrap; the "Downloading ComfyUI itself" hang appeared only in runs AFTER
-   the bootstrap-touching commits (c45ed32 added cmd_watch_live). VERIFY by
-   `git diff ea78dc0 -- backend/pod_status_helper.py` and checking the embedded
-   script the pod actually runs.
-4. Check whether the hang is a pod-side bootstrap failure (git clone/pip at
-   1-2 MB/s GitHub slowness) vs an app-side reporting failure (reporter not
-   advancing stages).
-5. Only after evidence: fix, py_compile, node --check, rebuild the exe, commit,
-   push, and give the user fresh verification steps.
+USER VERIFICATION (AGENTS.md rule 8 — one pod, two generates):
+- Step → Start a pod with the Krea-2 recipe (Baked image OFF) and wait for Models ready.
+- Expected → boot log shows `ComfyUI /object_info/LoraLoader present=... lists 6 LoRA(s)`.
+- Failure → the line is absent or says 0 — the schema fetch broke; check dist/dashboard.log.
+- Step → Ask the AI to create an image (fresh workflow, LoRAs queued).
+- Expected → NO "NOT found (pod lists 0)" message; the workflow submits WITH the
+  LoRAs and the image looks styled; log shows "LoRA chain inserted ...".
+- Failure → a NEW 409 "None of the N queued LoRA(s) are visible on the pod" —
+  that means the fix's fail-loud works but the listing still sees 0; re-read the
+  LoraLoader fetch path.
 
-KEY FACTS ALREADY KNOWN:
-- 10:14-10:18 run SUCCEEDED (image `101810_Krea2-FP8-LoRA_00001_.png` saved) —
-  so the AI flow works sometimes; the stall is intermittent.
-- 10:21 and 10:28 runs stuck at "Downloading ComfyUI itself" (0/0 MB, no
-  progression, no stall popup) until the user terminated.
-- `pod_status_helper.py` parses as valid standalone Python (no syntax error) —
-  the embedded script is NOT obviously broken, but the pod-side run must be
-  confirmed via /alllogs.
-- RunPod model downloads at 1-2 MB/s (vs 77-84 MB/s normal) caused the
-  5-minute auto-terminate in the 09:40 run — that part is network, not code.
+The pre-existing stall investigation (Section 3Q) is UNRESOLVED and still lives
+in the "working baseline" note — the 10:14-10:28 "Downloading ComfyUI itself"
+stall + 5-min auto-terminate on slow downloads was NOT addressed by this fix
+(it was network/1-2 MB/s + a possible pod-side helper regression). Deferred.
 
 ### 3E. USER MUST VERIFY THE IMPORT-FUNCTIONALITY REFINEMENTS (2026-08-31, exe REBUILT)
 
@@ -2321,6 +2331,16 @@ the app (rule 8a — the AI does NOT run tests):
   backend/ and/or the embedded `pod_status_helper.py`; the "Downloading ComfyUI
   itself" stall first appeared in runs AFTER those changes. When comparing
   behavior, ALWAYS diff against `ea78dc0` first.
+- **ComfyUI LoRA endpoint skew (2026-09-01, VERIFIED live):** this ComfyUI build
+  serves `/api/object_info/loras` as `{}` while `/api/object_info/LoraLoader` →
+  `lora_name` lists every LoRA file. The auto-inserted LoRA chain reads the
+  former, so fresh AI workflows silently generated with ZERO LoRAs; the boot
+  probe (which reads the loader schema) saw all of them. FIXED: `list_loras()` /
+  `list_models_by_type('loras')` now read the loader schema first
+  (`backend/comfy_client.py`), and generate fails loud (409) when queued LoRAs
+  are unresolvable (`backend/main.py`). Boot logs the LoraLoader schema count so
+  future version-skew is visible. NEVER trust `/object_info/{type}` alone for
+  on-pod model lists — use the loader-node schema as the primary source.
 - **Pod-side bootstrap is the suspect for the "Downloading ComfyUI itself"
   stall:** `pod_status_helper.py` is embedded into EVERY pod launch (read via
   `_pod_status_helper_source`). The 10:21 and 10:28 runs stuck at that stage
@@ -2678,3 +2698,15 @@ mismatch. Verified: imports clean, JS syntax OK, frontend IDs OK, smoke tests
 pass. **The user must verify in the app per Section 3F** (ask the AI to create
 an image; confirm it builds its own workflow from the queued models, waits for
 ComfyUI, and generates without a value_not_in_list rejection).
+**NEW (2026-09-01, session 64 — LORA-SCHEMA FIX, exe REBUILT, pending user
+verification):** the AI-agent workflow rejection was diagnosed with hard
+evidence and fixed this session. ROOT CAUSE: the generate-time LoRA checks
+read /api/object_info/loras, which this ComfyUI serves as `{}`, while the
+boot probe reads /api/object_info/LoraLoader and lists every file. Fresh AI
+workflows silently submitted with ZERO LoRAs. FIXED: list_loras() /
+list_models_by_type('loras') read the loader schema first; generate fails
+loud (409) when queued LoRAs can't be resolved; boot logs the LoraLoader
+schema count. Verified: py_compile + node --check + temp schema smoke test
+pass; exe REBUILT. **The user must verify per Section 3R** (one pod, two
+generates — boot log shows "lists 6 LoRA(s)", then the AI fresh workflow
+submits WITH the LoRAs, no "pod lists 0" error).

@@ -1733,6 +1733,32 @@ class RunPodManager:
                         "[PodManager] *** COMFYUI FULLY BOOTED *** at %s after %.0f s (health check HTTP 200). Ready to generate.",
                         self.state.proxy_base_url, timeout - (deadline - time.time()),
                     )
+                    # LOG COMFYUI LORALOADER SCHEMA STATUS (fix 2026-09-01): the
+                    # fail was a ComfyUI that serves /object_info/loras as {} while
+                    # the LoraLoader node schema lists the files — a version-skew
+                    # clue. Fetch the SMALL single-node schema (not the whole
+                    # registry) and log whether it lists the loras, so future
+                    # regressions can be compared across days.
+                    try:
+                        async with httpx.AsyncClient(timeout=8.0) as vc:
+                            vresp = await vc.get(f"{self.state.proxy_base_url}/api/object_info/LoraLoader")
+                            vdata = vresp.json() or {} if vresp.status_code == 200 else {}
+                        lora_options = []
+                        try:
+                            for cls, schema in vdata.items():
+                                opt = ((schema.get("input") or {}).get("required") or {}).get("lora_name")
+                                if isinstance(opt, list) and opt and isinstance(opt[0], list):
+                                    lora_options = [n for n in opt[0] if isinstance(n, str)]
+                                    break
+                        except Exception:
+                            lora_options = []
+                        logger.info(
+                            "[PodManager] ComfyUI /object_info/LoraLoader present=%s, lists %d LoRA file(s) (e.g. %s).",
+                            "LoraLoader" in vdata, len(lora_options),
+                            lora_options[0] if lora_options else "none",
+                        )
+                    except Exception as vexc:
+                        logger.info("[PodManager] Could not fetch the LoraLoader schema from the pod (%s).", vexc)
                     # Boot stage 3 of 4: ComfyUI answers HTTP.
                     await _emit(3, "ComfyUI is online", "done")
                     reachable, count = await self._probe_models_ready()

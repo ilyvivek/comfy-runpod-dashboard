@@ -949,7 +949,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         missing = [n for n in queued_loras if n not in available_loras]
         if missing:
             logger.warning(
-                "[Server] %d queued LoRA(s) NOT found on the pod (pod lists %d LoRA(s)): expected %s — they will be skipped.",
+                "[Server] %d queued LoRA(s) NOT found on the pod (pod lists %d LoRA(s)): expected %s.",
                 len(missing), len(available_loras), missing,
             )
         if usable:
@@ -961,10 +961,25 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             inserted = ComfyClient.insert_lora_chain(workflow, usable, strength)
             if not inserted:
                 logger.error("[Server] LoRA chain insertion FAILED for %s — generation continues WITHOUT the LoRAs.", usable)
-        elif not available_loras:
+        elif not available_loras or not usable:
+            # FAIL-LOUD (fix 2026-09-01, seen live: the fresh-workflow path reported
+            # "pod lists 0 LoRAs" because /object_info/loras returned {} while the
+            # LoraLoader schema listed every file, so generation silently ran with
+            # NO LoRAs). Now we refuse to submit a workflow that would silently
+            # drop every queued LoRA — fail with a clear 409 instead.
             logger.error(
-                "[Server] %d LoRA(s) queued but the pod lists 0 LoRAs (expected the downloads to have finished) — "
-                "generation continues WITHOUT them.", len(queued_loras),
+                "[Server] %d LoRA(s) queued but NONE are visible on the pod (the pod lists %d LoRA(s)) — "
+                "generation would run WITHOUT any LoRAs, so refusing to submit (fail-loud fix 2026-09-01).",
+                len(queued_loras), len(available_loras),
+            )
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "None of the " + str(len(queued_loras)) + " queued LoRA(s) are visible on the pod "
+                    "(the pod lists " + str(len(available_loras)) + "). The downloads may have failed or not "
+                    "finished. Wait for the downloads to complete, re-queue the models, or terminate and "
+                    "relaunch the pod. Generation will not run without them."
+                ),
             )
     elif queued_loras and is_recipe:
         logger.info("[Server] Recipe graph already contains its own LoraLoader node(s) — skipping LoRA chain insertion for %d queued LoRA(s).", len(queued_loras))

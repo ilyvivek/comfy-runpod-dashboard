@@ -229,29 +229,47 @@ class ComfyClient:
         logger.info("[ComfyClient] Parameter injection complete: %s (%d total).", "; ".join(injected) or "nothing to inject", len(injected))
         return wf
 
+    # ComfyUI loader node class + its input field that lists the model files for
+    # each models/ folder type. The loader-schema endpoint is the CANONICAL source
+    # of what ComfyUI can actually load; on some ComfyUI builds /object_info/{type}
+    # returns {} for loras while the LoraLoader schema lists every file (verified
+    # live 2026-09-01: /object_info/loras returned {} but /object_info/LoraLoader
+    # listed all the LoRAs). Mirrors runpod_manager._probe_models_ready mapping.
+    _TYPE_LOADER_LOOKUP: dict[str, tuple[str, str]] = {
+        "checkpoints": ("CheckpointLoaderSimple", "ckpt_name"),
+        "diffusion_models": ("UNETLoader", "unet_name"),
+        "text_encoders": ("CLIPLoader", "clip_name"),
+        "vae": ("VAELoader", "vae_name"),
+        "loras": ("LoraLoader", "lora_name"),
+        "upscale_models": ("UpscaleModelLoader", "model_name"),
+        "controlnet": ("ControlNetLoader", "control_net_name"),
+    }
+
+    @staticmethod
+    def _extract_loader_names(data: dict[str, Any], loader_class: str, input_field: str) -> list[str]:
+        """Pull the file list for a loader input from a /object_info node schema.
+
+        data is the JSON of /object_info/{loader_class}: a dict keyed by class
+        name whose value has input.required.{input_field} = [options, {tooltip}].
+        Returns the sorted file list (strings only), or [] when not present.
+        """
+        for cls, schema in data.items():
+            if not isinstance(schema, dict) or str(cls) != loader_class:
+                continue
+            opt = ((schema.get("input") or {}).get("required") or {}).get(input_field)
+            if isinstance(opt, list) and opt and isinstance(opt[0], list):
+                return sorted({n for n in opt[0] if isinstance(n, str) and n})
+        return []
+
     async def list_loras(self) -> list[str]:
         """Ask ComfyUI which LoRA files it can ACTUALLY see on the pod.
 
-        RETRY-AWARE for the same reason as list_checkpoints: /object_info
-        reflects a folder scan that lags a just-finished download by a moment
-        (seen live 2026-08-25 with a 4207 MB LoRA reporting 0 LoRAs).
+        Delegates to list_models_by_type('loras') so it uses the LoraLoader node
+        schema (the reliable source) instead of /object_info/loras, which returns
+        {} on some ComfyUI builds (fix 2026-09-01, seen live: the boot probe via
+        /object_info/LoraLoader saw the LoRAs while /object_info/loras said 0).
         """
-        import asyncio
-        import time as _time
-
-        deadline = _time.time() + 60
-        while _time.time() < deadline:
-            for endpoint in ("/api/object_info/loras", "/object_info/loras"):
-                try:
-                    resp = await self._http.get(f"{self.base_url}{endpoint}")
-                    if resp.status_code == 200:
-                        names = sorted((resp.json() or {}).keys())
-                        if names:
-                            return names
-                except Exception as exc:
-                    logger.info("[ComfyClient] LoRA list %s failed: %s.", endpoint, exc)
-            await asyncio.sleep(10)
-        return []
+        return await self.list_models_by_type("loras")
 
     @staticmethod
     def insert_lora_chain(
@@ -342,24 +360,53 @@ class ComfyClient:
         `model_type` is a ComfyUI models/ subfolder: checkpoints, diffusion_models,
         text_encoders, vae, loras, upscale_models, controlnet, clip, embeddings.
 
+        PRIMARY SOURCE (fix 2026-09-01, seen live): the loader node's schema
+        (/object_info/{loader_class}), because some ComfyUI builds answer
+        /object_info/loras with {} while the LoraLoader schema lists every file.
+        This matches what the boot probe reads (runpod_manager._probe_models_ready).
+        Falls back to the legacy /object_info/{model_type} folder listing.
+
         RETRY-AWARE (same reason as list_checkpoints): ComfyUI's /object_info
         response is built from a FOLDER SCAN that lags the actual file write by
-        a moment. Loops up to 6 times over ~60 s so a just-finished download is
-        re-scanned and seen before we give up. Returns [] when unreachable or
-        when nothing is installed.
+        a moment. Loops for ~60 s so a just-finished download is re-scanned and
+        seen before we give up. Returns [] when unreachable or when nothing is
+        installed.
         """
         import asyncio
         import time as _time
 
+        loader_info = ComfyClient._TYPE_LOADER_LOOKUP.get(model_type)
+        loader_class, input_field = loader_info if loader_info else (None, None)
+
+        endpoints: list[str] = []
+        if loader_class:
+            endpoints.append(f"/api/object_info/{loader_class}")
+            endpoints.append(f"/object_info/{loader_class}")
+        endpoints.append(f"/api/object_info/{model_type}")
+        endpoints.append(f"/object_info/{model_type}")
+
         deadline = _time.time() + 60
         while _time.time() < deadline:
-            for endpoint in (f"/api/object_info/{model_type}", f"/object_info/{model_type}"):
+            for endpoint in endpoints:
                 try:
                     resp = await self._http.get(f"{self.base_url}{endpoint}")
-                    if resp.status_code == 200:
-                        names = sorted((resp.json() or {}).keys())
-                        if names:
-                            return names
+                    if resp.status_code != 200:
+                        continue
+                    data = resp.json() or {}
+                    names: list[str] = []
+                    try:
+                        names = ComfyClient._extract_loader_names(data, loader_class or "", input_field or "")
+                    except Exception:
+                        names = []
+                    if not names:
+                        # Legacy folder listing: the payload keys ARE the filenames.
+                        # Only treat it that way when the payload is NOT a loader
+                        # node schema (schema keys are class names).
+                        is_schema = loader_class is not None and loader_class in data
+                        if not is_schema:
+                            names = [k for k in data.keys() if isinstance(k, str)]
+                    if names:
+                        return sorted({n for n in names if n})
                 except Exception as exc:
                     logger.info("[ComfyClient] %s list %s failed: %s.", model_type, endpoint, exc)
             await asyncio.sleep(10)

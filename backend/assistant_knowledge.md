@@ -585,6 +585,15 @@ models/LoRAs/settings for the AI — never browse these APIs for model selection
   generation time (a LoraLoader chain after the checkpoint) using the UI's
   "LoRA strength" box (default 0.8). A LoRA's `trained_words` (shown when a
   link is resolved) belong in the LoRA trigger box.
+- **LoRA presence check (fix 2026-09-01):** the app lists on-pod LoRA files
+  from the `LoraLoader` node schema (`/object_info/LoraLoader` → `lora_name`),
+  NOT from `/object_info/loras`, which some ComfyUI builds return as `{}` even
+  though all the LoRAs are on disk (seen live: the boot probe listed 6 via the
+  node schema while /object_info/loras said 0, so fresh AI workflows silently
+  generated with NO LoRAs). If the pod lists ZERO LoRAs while LoRAs are queued,
+  the app now FAILS LOUDLY (409) instead of generating without them — re-queue
+  / relaunch if that error appears. Recipe graphs are unaffected (they carry
+  their own LoraLoader nodes).
 
 ### Prompt/setting defaults for photorealistic output
 
