@@ -396,6 +396,52 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
                     break  # one popup per event
         await broadcast({"type": "boot_progress", "data": data})
 
+    async def _on_live_download(data: dict[str, Any]) -> None:
+        """Relay LIVE-DOWNLOAD progress (a model added to a RUNNING pod).
+
+        LIVE-DOWNLOAD VISIBILITY (fix 2026-09-01, seen live 08:20 run): a model
+        added to a running pod downloads in the background, but the dashboard
+        had NO way to see its progress or a stall — the generate hung silently
+        for 5+ minutes. The pod-side watcher now writes progress + stall flags
+        into /downloads; this handler broadcasts them so the frontend can show
+        live progress and the stall popup can fire for a live download too.
+        """
+        active = data.get("active") or []
+        done = data.get("done") or []
+        failed = data.get("failed") or []
+        stalled = data.get("stalled") or []
+        if active:
+            for a in active:
+                logger.info(
+                    "[Server] Live download: %s %s/%s MB at %s MB/s ETA %ss stalled=%s",
+                    a.get("name"), a.get("downloaded_mb"), a.get("total_mb"),
+                    a.get("speed_mbs"), a.get("eta_seconds"), a.get("stalled"),
+                )
+        if done:
+            logger.info("[Server] Live download COMPLETE: %s (%s MB).", ", ".join(d.get("name") for d in done), ", ".join(str(d.get("downloaded_mb")) for d in done))
+        if failed:
+            logger.error("[Server] Live download FAILED: %s — these files will be MISSING on the pod.", ", ".join(f.get("name") for f in failed))
+        # STALL RELAY (same enrichment as boot progress): the pod only knows
+        # filenames — attach the queued model's url/type/size so the popup can
+        # show WHICH model stalled and where it was downloading from.
+        if stalled:
+            queued = runpod_manager.state.queued_models or []
+            for name in stalled:
+                match = next((m for m in queued if (m.get("filename") or "") == name), None)
+                if match:
+                    data["stalled_model"] = {
+                        "filename": name,
+                        "url": match.get("url", ""),
+                        "type": match.get("type", ""),
+                        "size_mb": match.get("size_mb", 0),
+                    }
+                    logger.warning(
+                        "[Server] LIVE download stalled for model '%s' (url=%.120s, type=%s) — relaying to frontend popup.",
+                        name, match.get("url", ""), match.get("type", ""),
+                    )
+                    break  # one popup per event
+        await broadcast({"type": "live_download", "data": data})
+
     try:
         state = await runpod_manager.create_pod(
             gpu_id=req.gpu_id,
@@ -408,6 +454,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             on_boot=_on_boot,
             fallback_strategy=req.fallback_strategy,
             use_baked_image=req.use_baked_image,
+            on_live_download=_on_live_download,
         )
     except PodSoldOutError as exc:
         # The selected GPU is sold out and the user hasn't chosen a fallback
@@ -564,6 +611,23 @@ async def pod_logs(which: str = "all") -> dict[str, Any]:
     if not result.get("ok"):
         logger.warning("[Server] Pod log fetch '%s' failed: %s", which, result.get("error"))
     return result
+
+
+@app.get("/api/pod/live-downloads")
+async def pod_live_downloads() -> dict[str, Any]:
+    """Fetch the pod's LIVE-DOWNLOAD progress (models added to a running pod).
+
+    LIVE-DOWNLOAD VISIBILITY (fix 2026-09-01, seen live 08:20 run): a model
+    added to a running pod downloads in the background. The frontend plan
+    executor polls this to wait for the model to finish downloading before
+    generating (instead of firing generate while the download is in flight and
+    hanging silently). Returns {active, done, failed} with per-file
+    downloaded_mb/total_mb/speed_mbs/stalled.
+    """
+    data = await runpod_manager._poll_live_downloads()
+    if data is None:
+        return {"active": [], "done": [], "failed": []}
+    return data
 
 
 # ------------------------------------------------------------------ Workflows & generation
@@ -942,12 +1006,34 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             # LIVE-DOWNLOAD WAIT (fix 2026-09-01, seen live 07:51 run): a model
             # added to a running pod downloads in the background. Wait up to 60 s
             # for the missing files to appear before failing — the download may
-            # still be in flight.
+            # still be in flight. Also poll the pod's /downloads endpoint so the
+            # wait shows LIVE progress ("downloading X at Y MB/s") instead of a
+            # blind "still waiting" (fix 2026-09-01, seen live 08:20 run: the
+            # generate hung silently for 5+ minutes with no progress).
             if _missing:
                 import time as _time
                 _deadline = _time.time() + 60
                 while _missing and _time.time() < _deadline:
                     await asyncio.sleep(10)
+                    # LIVE-DOWNLOAD PROGRESS (fix 2026-09-01): show which missing
+                    # files are actively downloading and at what speed, so a
+                    # slow/stalled live download is visible instead of a blind
+                    # wait. The pod-side watcher writes this into /downloads.
+                    try:
+                        _live = await runpod_manager._poll_live_downloads()
+                        if _live:
+                            _active = _live.get("active") or []
+                            for _a in _active:
+                                _nm = _a.get("name") or ""
+                                if any(_nm in _m for _m in _missing):
+                                    logger.info(
+                                        "[Server] Pre-submission model check: %s is downloading — %s/%s MB at %s MB/s ETA %ss%s",
+                                        _nm, _a.get("downloaded_mb"), _a.get("total_mb"),
+                                        _a.get("speed_mbs"), _a.get("eta_seconds"),
+                                        " (STALLED)" if _a.get("stalled") else "",
+                                    )
+                    except Exception as _exc:
+                        logger.debug("[Server] Live-download progress poll failed: %s", _exc)
                     _still_missing: list[str] = []
                     for _mtype, _files in required.items():
                         _visible = await _active_client.list_models_by_type(_mtype)

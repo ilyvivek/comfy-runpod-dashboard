@@ -678,6 +678,27 @@ function handleProgressEvent(event) {
         log(`Boot progress — stage ${data.stage}: ${data.label}`, data.status === "failed" ? "err" : "ok");
     } else if (type === "boot_progress") {
         handleBootProgress(data || {});
+    } else if (type === "live_download") {
+        // LIVE-DOWNLOAD PROGRESS (fix 2026-09-01, seen live 08:20 run): a model
+        // added to a RUNNING pod downloads in the background. Show its progress
+        // in the log and fire the stall popup when a live download stalls —
+        // previously a stalled live download was INVISIBLE (the generate hung
+        // silently for 5+ minutes with no popup).
+        const d = data || {};
+        const active = Array.isArray(d.active) ? d.active : [];
+        const done = Array.isArray(d.done) ? d.done : [];
+        const failed = Array.isArray(d.failed) ? d.failed : [];
+        if (active.length) {
+            for (const a of active) {
+                const pct = a.total_mb ? Math.round(100 * (a.downloaded_mb || 0) / a.total_mb) : 0;
+                log(`Live download: ${a.name} — ${a.downloaded_mb || 0}/${a.total_mb || "?"} MB (${pct}%) at ${a.speed_mbs || 0} MB/s${a.stalled ? " — STALLED" : ""}`, a.stalled ? "warn" : "ok");
+            }
+        }
+        if (done.length) log(`Live download complete: ${done.map((x) => x.name).join(", ")}`, "ok");
+        if (failed.length) log(`Live download FAILED: ${failed.map((x) => x.name).join(", ")}`, "err");
+        if (d.stalled_model) {
+            showStallPopup(d.stalled_model);
+        }
     } else if (type === "executing" && data.node) {
         $("progress-label").textContent = `Running node ${data.node}...`;
     } else if (type === "pod_ready") {
@@ -3258,10 +3279,29 @@ async function init() {
         denyAll.textContent = "Deny All";
         approveAll.addEventListener("click", async () => {
             approveAll.disabled = true;
+            // STOP-ON-FAILURE (fix 2026-09-01, seen live 08:15 run): the old
+            // loop caught each card's error and CONTINUED to the next card, so
+            // a failed build_workflow (incomplete model set) was followed by
+            // launch_pod + generate — the pod launched with a doomed model set
+            // and the user burned money on a generation that could never work.
+            // Now a failed card STOPS the whole batch: the remaining cards stay
+            // pending so the AI can fix the model set and the user re-approves.
+            let failed = null;
             for (const card of [...pendingCards]) {
                 if (card._applyAll) {
-                    try { await card._applyAll(); } catch (err) { log(`Approve All item FAILED: ${err?.message || err}`, "err"); }
+                    try {
+                        await card._applyAll();
+                    } catch (err) {
+                        failed = err;
+                        log(`Approve All item FAILED — stopping the batch: ${err?.message || err}`, "err");
+                        break;
+                    }
                 }
+            }
+            if (failed) {
+                toast(`Approve All stopped: ${failed?.message || failed} — fix the model set and re-approve.`, "error");
+                approveAll.disabled = false;
+                return;
             }
             toast("All proposals applied.", "success");
         });
@@ -3797,23 +3837,42 @@ async function init() {
     }
 
     async function waitForModelInstalled(filename, timeoutSec) {
+        // LIVE-DOWNLOAD WAIT (fix 2026-09-01, seen live 08:20 run): the old
+        // code returned TRUE the moment comfy_ready was true — it never waited
+        // for the model to actually appear, so the plan executor fired generate
+        // while the live download was still in flight and the generate hung
+        // silently. Now it polls the pod's /downloads endpoint (live-download
+        // progress) and waits for the model to leave the "active" list (i.e.
+        // the download finished) before returning.
         const deadline = Date.now() + timeoutSec * 1000;
         while (Date.now() < deadline) {
             try {
                 const st = await api("/api/pod/status");
                 if (st && st.status === "running" && st.comfy_ready) {
-                    // ComfyUI is up; check the debug state for checkpoint count.
-                    const dbg = await api("/api/debug/state");
-                    const ckpts = (dbg && dbg.pod && dbg.pod.comfy_ready) ? 1 : 0;
-                    // If we can't confirm the specific model, at least confirm
-                    // ComfyUI is up and give the download a moment.
-                    log(`[Dashboard] Model install check: comfy_ready=${st.comfy_ready}.`);
-                    return true;
+                    // Check the live-download store: is this model still active?
+                    const dl = await api("/api/pod/live-downloads");
+                    const active = (dl && Array.isArray(dl.active)) ? dl.active : [];
+                    const done = (dl && Array.isArray(dl.done)) ? dl.done : [];
+                    const failed = (dl && Array.isArray(dl.failed)) ? dl.failed : [];
+                    const stillActive = active.some((a) => a.name === filename);
+                    const isDone = done.some((d) => d.name === filename);
+                    const isFailed = failed.some((f) => f.name === filename);
+                    if (isFailed) {
+                        log(`[Dashboard] Live download FAILED for ${filename} — generation will fail.`, "err");
+                        return true;  // let generate surface the real error
+                    }
+                    if (isDone || !stillActive) {
+                        log(`[Dashboard] Model install check: ${filename} finished downloading.`, "ok");
+                        return true;
+                    }
+                    const a = active.find((x) => x.name === filename);
+                    const pct = a && a.total_mb ? Math.round(100 * (a.downloaded_mb || 0) / a.total_mb) : 0;
+                    log(`[Dashboard] Waiting for ${filename} to finish downloading — ${a ? `${a.downloaded_mb || 0}/${a.total_mb || "?"} MB (${pct}%) at ${a.speed_mbs || 0} MB/s` : "not started yet"}...`, "ok");
                 }
             } catch (err) {
                 log(`[Dashboard] Model install poll failed: ${err?.message || err}`, "err");
             }
-            await sleep(10000);
+            await sleep(5000);
         }
         log(`[Dashboard] Model install wait timed out after ${timeoutSec}s.`, "err");
         return true;  // don't hard-fail; generation will surface any error

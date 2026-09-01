@@ -740,6 +740,7 @@ class RunPodManager:
         on_boot: Optional[Any] = None,
         fallback_strategy: Optional[str] = None,
         use_baked_image: bool = False,
+        on_live_download: Optional[Any] = None,
     ) -> PodState:
         """Deploy a fresh on-demand pod. Refuses if a pod is already active.
 
@@ -1083,6 +1084,11 @@ class RunPodManager:
         # Start background poller + idle watchdog.
         self._poll_task = asyncio.create_task(self._poll_loop())
         self._watchdog_task = asyncio.create_task(self._idle_watchdog())
+        # LIVE-DOWNLOAD WATCHER (fix 2026-09-01, seen live 08:20 run): polls
+        # the pod's /downloads endpoint while the pod is up so a model added to
+        # a running pod shows live progress and a stalled live download fires
+        # the stall popup (previously invisible — the generate hung silently).
+        self._live_dl_task = asyncio.create_task(self._watch_live_downloads_loop(on_progress=on_live_download))
         self._creating = False
         return self.state
 
@@ -1837,6 +1843,76 @@ class RunPodManager:
                 errors.append(f"{filename}: {exc}")
                 logger.warning("[PodManager] Live download request for %s FAILED: %s", filename, exc)
         return {"ok": not errors, "started": started, "errors": errors}
+
+    async def _poll_live_downloads(self) -> Optional[dict[str, Any]]:
+        """Fetch the pod's LIVE-DOWNLOAD progress from /downloads (port 8189).
+
+        LIVE-DOWNLOAD VISIBILITY (fix 2026-09-01, seen live 08:20 run): a model
+        added to a running pod downloads in the background, but the dashboard
+        had NO way to see its progress or a stall — the generate hung silently
+        for 5+ minutes. The pod-side watcher (cmd_watch_live) now writes
+        progress + stall flags into /tmp/pod_downloads.json, served at
+        /downloads. This method returns {active, done, failed} with per-file
+        downloaded_mb/total_mb/speed_mbs/stalled so the backend can relay it to
+        the frontend (stall popup) and the generate wait can show progress.
+        """
+        if not self.state.pod_id:
+            return None
+        url = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net/downloads"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(url)
+            if resp.status_code != 200:
+                return None
+            return resp.json()
+        except Exception as exc:
+            logger.debug("[PodManager] Live-download progress fetch failed: %s", exc)
+            return None
+
+    async def _watch_live_downloads_loop(self, on_progress=None) -> None:
+        """Background loop: poll live-download progress while a pod is running.
+
+        Fires on_progress({type: "live_download", active: [...], done: [...],
+        failed: [...]}) whenever the set of active/stalled downloads changes, so
+        the frontend can show live progress and the stall popup can fire for a
+        live download (fix 2026-09-01, seen live 08:20 run: no stall popup for
+        a stalled live download).
+        """
+        last_sig: tuple = ()
+        while self.state.pod_id and self.state.status in ("running", "creating", "starting"):
+            try:
+                data = await self._poll_live_downloads()
+                if data:
+                    active = data.get("active") or []
+                    done = data.get("done") or []
+                    failed = data.get("failed") or []
+                    stalled = [a for a in active if a.get("stalled")]
+                    sig = (
+                        tuple(sorted((a.get("name"), a.get("downloaded_mb"), a.get("total_mb"), a.get("speed_mbs"), a.get("stalled")) for a in active)),
+                        tuple(sorted((d.get("name"), d.get("downloaded_mb")) for d in done)),
+                        tuple(sorted((f.get("name"),) for f in failed)),
+                    )
+                    if sig != last_sig:
+                        last_sig = sig
+                        if on_progress:
+                            try:
+                                await on_progress({
+                                    "type": "live_download",
+                                    "active": active,
+                                    "done": done,
+                                    "failed": failed,
+                                    "stalled": [a.get("name") for a in stalled],
+                                })
+                            except Exception as exc:
+                                logger.warning("[PodManager] Live-download progress callback failed: %s", exc)
+                        if stalled:
+                            logger.warning(
+                                "[PodManager] LIVE download stalled (popup-only, NOT killed): %s",
+                                ", ".join(a.get("name") for a in stalled),
+                            )
+            except Exception as exc:
+                logger.debug("[PodManager] Live-download watch loop error: %s", exc)
+            await asyncio.sleep(5)
 
     async def fetch_pod_logs(self, which: str = "all") -> dict[str, Any]:
         """Fetch a pod-side log through the port-8189 reporter (user request 2026-08-26).

@@ -1159,6 +1159,17 @@ The app now fails fast with a clear "workflow references model file(s) that are
 not queued" error instead of a doomed 400, but you should never reach that
 state — queue the COMPLETE set in the FIRST plan.
 
+**A PLAN WHOSE build_workflow WOULD FAIL IS A BROKEN PLAN (fix 2026-09-01, seen
+live 08:15 run):** the app now STOPS the plan when a build_workflow step fails
+(incomplete model set) — it does NOT continue to launch_pod. So if you propose
+a plan that queues only a diffusion model + LoRAs (no text encoder, no VAE),
+the plan will STOP at build_workflow and the user will have to re-approve after
+you fix the model set. NEVER propose a plan with an incomplete model set —
+check the BUILDING BLOCKS for the text encoder + vae and queue them in the
+SAME plan as the diffusion model. This is the #1 cause of failed runs: the AI
+queues the checkpoint + LoRAs but forgets the text encoder + vae, the plan
+stops, and the user wastes a pod launch.
+
 ### 3-combination model selection (LEGACY — do NOT use)
 
 The old flow had the AI propose `propose_combos` to build THREE distinct
@@ -1461,6 +1472,14 @@ an expert. Read it before proposing any plan that generates an image.
     `/api/generate` path (fix 2026-09-01, seen live 07:45 run: the frontend
     path had no wait, so it submitted ~66 s after the text encoder's live
     download started and ComfyUI rejected it with "clip_name not in []").
+  - **LIVE-DOWNLOAD PROGRESS + STALL POPUP (fix 2026-09-01, seen live 08:20
+    run):** a live download now shows progress (the dashboard logs "Live
+    download: X — Y/Z MB at W MB/s") and a STALLED live download fires the
+    SAME stall popup as a boot download (Terminate / Replace URL / Blacklist /
+    Upload to HF). Previously a stalled live download was INVISIBLE — the
+    generate hung silently for 5+ minutes with no popup. The frontend plan
+    executor also WAITS for the live download to finish (polls
+    /api/pod/live-downloads) before generating.
   - `set_prompt` / `set_negative_prompt` / `set_seed` / `set_steps` / `set_cfg`
     / `set_lora_trigger` change the settings for the NEXT generation.
   - `generate` runs the next image with the CURRENT form values.

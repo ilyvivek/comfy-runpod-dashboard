@@ -168,8 +168,16 @@ def _dest_size_mb(dest):
         return 0.0
 
 
-def _append_download(filename, status):
-    """Track a post-launch download in /tmp/pod_downloads.json (served by the server)."""
+def _append_download(filename, status, **extra):
+    """Track a post-launch download in /tmp/pod_downloads.json (served by the server).
+
+    LIVE-DOWNLOAD PROGRESS (fix 2026-09-01, seen live 08:20 run): the old
+    entries were just {name, ts} — no bytes, no speed, no stall flag — so a
+    live download that stalled was INVISIBLE (no stall popup, no progress).
+    Now each entry carries downloaded_mb / total_mb / speed_mbs / eta_seconds /
+    stalled so the dashboard can show live progress and the stall popup can
+    fire for live downloads exactly like boot downloads.
+    """
     try:
         data = {"active": [], "done": [], "failed": []}
         try:
@@ -179,11 +187,114 @@ def _append_download(filename, status):
             pass
         for bucket in ("active", "done", "failed"):
             data[bucket] = [x for x in data.get(bucket, []) if x.get("name") != filename]
-        data.setdefault(status, []).append({"name": filename, "ts": time.time()})
+        entry = {"name": filename, "ts": time.time()}
+        entry.update(extra)
+        data.setdefault(status, []).append(entry)
         with open("/tmp/pod_downloads.json", "w") as f:
             json.dump(data, f)
     except Exception:
         pass
+
+
+def cmd_watch_live(name, logpath, pid, dest, url=""):
+    """Follow ONE post-launch (live) download and write progress + stall flags.
+
+    Mirrors cmd_watch but writes to /tmp/pod_downloads.json (the live-download
+    store served at /downloads) instead of boot_status.json. This is what makes
+    a live download VISIBLE: the dashboard can show "downloading X (Y MB/s)"
+    and the stall popup can fire when a live download stalls (fix 2026-09-01,
+    seen live 08:20 run: the generate hung with no stall popup because live
+    downloads had no watcher at all).
+    """
+    total_mb = _content_length_mb(url)
+    _append_download(name, "active", downloaded_mb=0, total_mb=round(total_mb or 0, 1), speed_mbs=0, eta_seconds=0, stalled=0)
+    last_size = 0.0
+    last_t = time.time()
+    # Same POPUP-ONLY stall thresholds as cmd_watch (user mandate 2026-09-01):
+    # they NEVER kill the download — they only set the "stalled" flag so the
+    # backend can relay WHICH model stalled to the frontend popup.
+    SLOW_MBS = 100.0
+    SLOW_FLAG_S = 60
+    NO_PROGRESS_S = 30
+    HARD_TIMEOUT_S = 60
+    slow_since = None
+    no_progress_since = time.time()
+    started = time.time()
+    stalled_flag = False
+    prev_done = 0.0
+    while True:
+        time.sleep(1)
+        try:
+            os.kill(int(pid), 0)
+            alive = True
+        except OSError:
+            alive = False
+        if not alive:
+            break
+        done = _dest_size_mb(dest)
+        total_parsed = speed_parsed = None
+        eta_text = None
+        try:
+            with open(logpath, errors="ignore") as f:
+                for line in f:
+                    m = _RE_TOTAL.search(line)
+                    if m and total_parsed is None:
+                        total_parsed = float(m.group(1)) * _UNITS[m.group(2)]
+                    m = _RE_SPEED.search(line)
+                    if m:
+                        speed_parsed = float(m.group(1)) * _UNITS[m.group(2)]
+                    m = _RE_ETA.search(line)
+                    if m:
+                        eta_text = m.group(1)
+        except OSError:
+            pass
+        if total_mb is None and total_parsed:
+            total_mb = total_parsed
+        now = time.time()
+        dt = now - last_t
+        if dt >= 1.0:
+            speed = max(0.0, (done - last_size) / dt)
+            last_size, last_t = done, now
+        else:
+            speed = speed_parsed or 0.0
+        eta = None
+        if total_mb and speed > 0.01:
+            eta = max(0, (total_mb - done) / speed)
+        elif eta_text:
+            eta = _eta_secs(eta_text)
+        # ---- STALL DETECTION (POPUP-ONLY — never kills, never terminates) ----
+        slow = speed < SLOW_MBS
+        if slow:
+            if slow_since is None:
+                slow_since = now
+            slow_secs = now - slow_since
+        else:
+            slow_since = None
+            slow_secs = 0
+        if done > prev_done:
+            no_progress_since = now
+        prev_done = done
+        no_progress_secs = now - no_progress_since
+        hard_secs = now - started
+        stalled = 0
+        if not stalled_flag and (slow_secs >= SLOW_FLAG_S or no_progress_secs >= NO_PROGRESS_S or hard_secs >= HARD_TIMEOUT_S):
+            stalled_flag = True
+            stalled = 1
+            reason = (
+                f"below {SLOW_MBS} MB/s for {int(slow_secs)}s"
+                if slow_secs >= SLOW_FLAG_S
+                else f"no file growth for {int(no_progress_secs)}s"
+                if no_progress_secs >= NO_PROGRESS_S
+                else f"exceeded {int(HARD_TIMEOUT_S)}s hard timeout"
+            )
+            _log_download(logpath, f"STALLED {name}: {reason} — flagged for the dashboard popup (download NOT killed).")
+        _append_download(name, "active", downloaded_mb=round(done, 1), total_mb=round(total_mb or 0, 1), speed_mbs=round(speed, 1), eta_seconds=round(eta or 0), stalled=stalled)
+    # Process ended: success = destination present AND no .aria2 control file.
+    if os.path.exists(dest + ".aria2") or not os.path.exists(dest):
+        _append_download(name, "failed", downloaded_mb=0, total_mb=round(total_mb or 0, 1), speed_mbs=0, eta_seconds=0, stalled=0)
+    else:
+        size_mb = round(_dest_size_mb(dest), 1)
+        _append_download(name, "done", downloaded_mb=size_mb, total_mb=size_mb, speed_mbs=0, eta_seconds=0, stalled=0)
 
 
 def cmd_download(name, mtype, url):
@@ -194,6 +305,12 @@ def cmd_download(name, mtype, url):
     Auth headers use the pod env vars (HF_TOKEN / CIVITAI_API_KEY) — never a
     secret in a URL. This powers "add a model after pod launch" (user mandate
     2026-08-25, confirmed design).
+
+    LIVE-DOWNLOAD WATCHER (fix 2026-09-01, seen live 08:20 run): after
+    launching aria2c, a background `watch_live` process follows the download
+    and writes progress + stall flags into /tmp/pod_downloads.json, so the
+    dashboard can show live progress and the stall popup can fire for live
+    downloads too.
     """
     import shlex
     import subprocess
@@ -203,6 +320,7 @@ def cmd_download(name, mtype, url):
     safe_mtype = shlex.quote(mtype)
     safe_url = shlex.quote(url)
     destdir = f"{COMFYUI_DIR}/models/{mtype}"
+    dest = f"{destdir}/{name}"
     headers = []
     if "huggingface.co" in url:
         headers.append("--header=Authorization: Bearer $HF_TOKEN")
@@ -215,13 +333,24 @@ def cmd_download(name, mtype, url):
     cmd = (
         f"mkdir -p {shlex.quote(destdir)} && "
         f"aria2c -x16 -s16 -k1M --file-allocation=none --summary-interval=2 {header_str} "
-        f"-d {shlex.quote(destdir)} -o {safe_name} {safe_url} > /tmp/dl_post.log 2>&1 &"
+        f"-d {shlex.quote(destdir)} -o {safe_name} {safe_url} > /tmp/dl_post.log 2>&1 & echo $!"
     )
     try:
-        subprocess.run(["bash", "-c", cmd], check=False)
-        _append_download(name, "active")
+        proc = subprocess.run(["bash", "-c", cmd], check=False, capture_output=True, text=True)
+        pid = (proc.stdout or "").strip()
+        _append_download(name, "active", downloaded_mb=0, total_mb=0, speed_mbs=0, eta_seconds=0, stalled=0)
+        # Spawn the live-download watcher in the background (same pattern the
+        # bootstrap uses for boot downloads). It writes progress + stall flags
+        # into /tmp/pod_downloads.json until aria2c exits.
+        if pid:
+            watch_cmd = (
+                f"nohup python3 /tmp/pod_status.py watch_live {shlex.quote(name)} "
+                f"/tmp/dl_post.log {shlex.quote(pid)} {shlex.quote(dest)} {shlex.quote(url)} "
+                f"> /tmp/dl_watch.log 2>&1 &"
+            )
+            subprocess.run(["bash", "-c", watch_cmd], check=False)
     except Exception:
-        _append_download(name, "failed")
+        _append_download(name, "failed", downloaded_mb=0, total_mb=0, speed_mbs=0, eta_seconds=0, stalled=0)
 
 
 def _log_download(logpath, msg):
@@ -512,3 +641,5 @@ if __name__ == "__main__":
         cmd_file(sys.argv[2], sys.argv[3], *sys.argv[4:])
     elif cmd == "watch":
         cmd_watch(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6] if len(sys.argv) > 6 else "")
+    elif cmd == "watch_live":
+        cmd_watch_live(sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6] if len(sys.argv) > 6 else "")

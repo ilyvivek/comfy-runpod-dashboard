@@ -519,6 +519,40 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-09-01 SESSION 61 — 08:15 RUN FIX: PLAN STOPS ON BROKEN build_workflow +
+  LIVE-DOWNLOAD PROGRESS + STALL POPUP (exe REBUILT, pending user verification).**
+  The 08:15 run failed the SAME way: the AI's first plan queued only the Krea-2
+  checkpoint + 4 LoRAs (no text encoder, no VAE), the plan's build_workflow step
+  FAILED ("Cannot build a workflow... Queued types: ['diffusion_models',
+  'loras']"), but the plan executor SILENTLY CONTINUED to launch_pod — the pod
+  launched with a doomed model set. After the AI self-corrected (add_model text
+  encoder + VAE), the live downloads were queued but the generate HUNG for 5+
+  minutes with NO progress and NO stall popup (live downloads had no watcher).
+  Fixed (all in this session, exe REBUILT):
+  - **Plan executor STOPS on a failed step** (`frontend/app.js` Approve All):
+    a failed build_workflow (incomplete model set) now STOPS the whole batch —
+    the remaining cards stay pending so the AI fixes the model set and the user
+    re-approves. It NEVER continues to launch_pod with a doomed model set.
+  - **Live-download progress + stall detection** (`pod_status_helper.py`):
+    new `cmd_watch_live` follows a post-launch download and writes progress +
+    stall flags into /tmp/pod_downloads.json (served at /downloads). A stalled
+    live download now fires the SAME stall popup as a boot download.
+  - **Backend relay** (`runpod_manager.py` + `main.py`): `_watch_live_downloads_loop`
+    polls /downloads while the pod is up and broadcasts `live_download` events
+    (with stalled_model enrichment); new `GET /api/pod/live-downloads` endpoint.
+  - **Frontend live-download UI** (`frontend/app.js`): handles `live_download`
+    websocket events (progress logs + stall popup); `waitForModelInstalled` now
+    actually WAITS for the model to finish downloading (polls live-downloads)
+    instead of returning immediately when comfy_ready is true.
+  - **Generate waits with progress** (`main.py` pre-submission check): the wait
+    loop now polls /downloads and logs "X is downloading — Y/Z MB at W MB/s"
+    instead of a blind "still waiting".
+  - **AI knowledge** (`assistant_knowledge.md`): "A PLAN WHOSE build_workflow
+    WOULD FAIL IS A BROKEN PLAN" — the app stops the plan, so the AI MUST queue
+    the complete set (text encoder + vae) in the FIRST plan. Live-download
+    progress + stall popup documented.
+  - Verified: `py_compile` + `node --check` pass, exe REBUILT. The user must
+    verify per Section 3N.
 - **2026-09-01 SESSION 60 — 07:45 RUN FIX: FRONTEND GENERATE MODEL-PRESENCE WAIT
   + AI SEES ALL MODEL TYPES (exe REBUILT, pending user verification).** The
   07:45 run failed with `clip_name: 'qwen3-vl-4b-instruct-abliterated-fp8.safetensors'
@@ -2121,8 +2155,40 @@ the app (rule 8a — the AI does NOT run tests):
   submits before the download finishes and ComfyUI rejects with "clip_name not
   in []" (the 07:45 bug).
 
+### 3N. VERIFY THE 08:15 RUN FIX — PLAN STOPS ON BROKEN build_workflow + LIVE-DOWNLOAD PROGRESS + STALL POPUP (2026-09-01, exe REBUILT, pending user verification)
+
+Session 61's changes are committed and the exe is REBUILT. The user verifies in
+the app (rule 8a — the AI does NOT run tests):
+
+- **Plan STOPS on a broken build_workflow:** ask the AI to create an image with
+  a Krea-2 checkpoint. If the AI's first plan omits the text encoder + vae, the
+  plan should STOP at the build_workflow step ("Approve All stopped: Cannot
+  build a workflow...") and NOT launch the pod. Expected: the pod is NOT
+  launched until the AI queues the complete set. What failure looks like: the
+  plan launches the pod anyway with a doomed model set (the 08:15 bug).
+- **AI queues the complete set in the FIRST plan:** with the knowledge fix, the
+  AI should queue the checkpoint + text encoder + vae + LoRAs together. Expected:
+  no 409 "missing text encoder" mid-run. What failure looks like: the first plan
+  queues only checkpoint + LoRAs and the plan stops (better than before, but the
+  AI still needs to learn).
+- **Live download shows progress + stall popup:** launch a pod, ask the AI to add
+  a model (e.g. a text encoder) and generate. Expected: the log shows "Live
+  download: X — Y/Z MB at W MB/s" progress, the plan executor WAITS for the
+  download to finish (polls /api/pod/live-downloads), and a stalled live
+  download fires the stall popup. What failure looks like: the generate hangs
+  silently with no progress and no popup (the 08:20 bug).
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
+- **08:15 run failure (2026-09-01, diagnosed from the log):** the AI's first
+  plan queued only the Krea-2 checkpoint + 4 LoRAs (no text encoder, no VAE);
+  the plan's build_workflow step FAILED but the plan executor SILENTLY
+  CONTINUED to launch_pod. After the AI self-corrected, the live downloads were
+  queued but the generate HUNG for 5+ minutes with NO progress and NO stall
+  popup — live downloads had no watcher (only boot downloads did). FIXED: the
+  plan executor stops on a failed step; live downloads now have a watcher
+  (cmd_watch_live) that writes progress + stall flags into /downloads; the
+  frontend waits for the download to finish before generating.
 - **07:45 run failure (2026-09-01, diagnosed from the log):** the frontend
   generate path (`main.py /api/generate`) had NO pre-submission model-presence
   wait — only the AgentLoop path did. A model added to a running pod via
