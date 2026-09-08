@@ -4240,6 +4240,8 @@ async function init() {
             let reasoningText = "";
             let actions = [];
             let plan = [];
+            let planDropped = false;
+            let rawPlan = "";
             let done = false;
 
             // SMART AUTO-SCROLL (user report 2026-08-25): only follow the
@@ -4291,6 +4293,8 @@ async function init() {
                         actions = Array.isArray(evt.actions) ? evt.actions : [];
                         plan = Array.isArray(evt.plan) ? evt.plan : [];
                         reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
+                        planDropped = !!evt.plan_dropped;
+                        rawPlan = typeof evt.raw_plan === "string" ? evt.raw_plan : "";
                         done = true;
                         break;
                     } else if (evt.type === "error") {
@@ -4305,6 +4309,35 @@ async function init() {
             statusEl.remove();
             // If reasoning was streamed, keep the toggle (already populated).
             if (!reasoningText) thinkingToggle.remove();
+
+            // NEVER drop a plan silently (2026-09-08): if the AI wrote an
+            // ```app-plan block but the backend could not parse it even after
+            // repair + retry, it sets plan_dropped and passes the raw text.
+            // Render a visible error card with the raw block so the plan never
+            // "disappears" and the user always sees why there's no approve card.
+            if (planDropped) {
+                const dropCard = document.createElement("div");
+                dropCard.className = "action-card plan-dropped-card";
+                const dropTitle = document.createElement("div");
+                dropTitle.className = "action-title";
+                dropTitle.textContent = "⚠ The AI's plan could not be read";
+                dropCard.appendChild(dropTitle);
+                const dropBody = document.createElement("div");
+                dropBody.className = "action-note";
+                dropBody.textContent =
+                    "The AI wrote a plan, but the app could not decode it (likely stray quote characters inside the prompt). " +
+                    "Ask the AI to try again — it should re-send the plan in a clean format.";
+                dropCard.appendChild(dropBody);
+                if (rawPlan) {
+                    const dropPre = document.createElement("pre");
+                    dropPre.className = "plan-dropped-raw";
+                    dropPre.textContent = rawPlan.slice(0, 1200);
+                    dropCard.appendChild(dropPre);
+                }
+                box.appendChild(dropCard);
+                transcriptLines.push("   [PLAN LOST: the AI's plan could not be decoded — see the error card]");
+                log("[Dashboard] The AI's plan could not be decoded — showing a visible error card.", "err");
+            }
 
             assistantHistory.push({ role: "user", content: text });
             assistantHistory.push({ role: "assistant", content: replyText });

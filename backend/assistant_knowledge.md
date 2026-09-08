@@ -901,10 +901,23 @@ debug state as `openrouter_model`.
 
 ### Robustness
 
-If the app-actions block is malformed JSON, the backend first tries to REPAIR
-it (strip markdown fences, ignore trailing junk after the final brace) and, if
-that fails, asks the model ONCE to resend the same proposals as valid JSON
+If the app-actions or app-plan block is malformed JSON, the backend first
+tries to REPAIR it (strip markdown fences, ignore trailing junk after the
+final brace, drop trailing commas, and escape double quotes that appear INSIDE
+a string value — e.g. a prompt quoting a word like `huge firm "breasts"`) and,
+if that fails, asks the model ONCE to resend the same proposals as valid JSON
 before giving up.
+
+**The plan is NEVER silently dropped.** If an app-plan block is present but
+still cannot be parsed after the repair + one retry, the backend passes the raw
+block text to the dashboard, which renders a visible "The AI's plan could not
+be read" error card (with the raw text) instead of showing nothing. You should
+only ever see this if the model wrote truly malformed JSON.
+
+To avoid triggering it, when you write a prompt or negative-prompt value inside
+an app-plan/app-actions block, do NOT wrap individual words in literal double
+quotes (e.g. write `huge firm breasts`, NOT `huge firm "breasts"`). If you need
+to emphasize, use plain text or apostrophes.
 
 ### Real-time awareness
 

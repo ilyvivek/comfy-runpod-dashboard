@@ -1395,13 +1395,103 @@ def _looks_like_generation_request(msg: str) -> bool:
 _WEBTOOL_RE = re.compile(r"```web-tool\s*(\{.*?\})\s*```", re.DOTALL)
 
 
-def _repair_actions_json(raw: str):
-    """Best-effort repair of a malformed ```app-actions payload.
+def _escape_unescaped_quotes(s: str) -> str:
+    """Escape double quotes that appear INSIDE a JSON string value.
 
-    Handles the failure shapes actually seen in logs (2026-08):
+    The model writes prompt text containing literal double quotes (e.g.
+    `huge firm "breasts"` or `she said "hello"`), which terminate the JSON
+    string early and produce the live failure shape we saw in logs:
+        Expecting property name enclosed in double quotes: line 3 column 3
+
+    Discriminator for a `"` INSIDE a string value:
+      - if the next non-whitespace char is `}` / `]` or end of input → the
+        string's real closing quote (keep it, exit the string);
+      - if the next non-whitespace char is `:` → a real structural close;
+      - if the next non-whitespace char is `,` → AMBIGUOUS: it is the real
+        closing quote ONLY IF the token after the comma starts another JSON
+        value/object (`"` for the next key, or `[`/`{`). If free text follows
+        (the model quoted a word mid-prompt, e.g. `"breasts", upright`), the
+        comma is INSIDE the value and this is a closing embedded quote — escape
+        it.
+      - otherwise (a letter/digit etc. follows) → an embedded quote — escape it.
+
+    Already-escaped sequences are left intact. Best-effort: if the model wrote
+    an unbalanced or unusual pattern, the parse still fails and the caller's
+    "never drop silently" layer surfaces a visible error card.
+    """
+    out: list[str] = []
+    i, n = 0, len(s)
+    in_string = False
+    while i < n:
+        ch = s[i]
+        if in_string:
+            if ch == "\\" and i + 1 < n:
+                # Preserve existing escape sequences (\" \\ \n etc.).
+                out.append(ch)
+                out.append(s[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                j = i + 1
+                while j < n and s[j] in " \t\r\n":
+                    j += 1
+                if j >= n or s[j] in "}]":
+                    # Real closing quote of the string value.
+                    out.append(ch)
+                    in_string = False
+                    i += 1
+                    continue
+                if s[j] == ":":
+                    # Structural close inside an object/array.
+                    out.append(ch)
+                    in_string = False
+                    i += 1
+                    continue
+                if s[j] == ",":
+                    # Ambiguous: real close ONLY if the next token is another
+                    # JSON key's opening quote or a structural open.
+                    k = j + 1
+                    while k < n and s[k] in " \t\r\n":
+                        k += 1
+                    if k < n and s[k] == '"':
+                        out.append(ch)
+                        in_string = False
+                    else:
+                        # Free text follows the comma → the comma is INSIDE the
+                        # value → this quote closes an embedded quoted word.
+                        out.append("\\\"")
+                    i += 1
+                    continue
+                # A letter/digit or other non-delimiter follows → embedded quote.
+                out.append("\\\"")
+                i += 1
+                continue
+            out.append(ch)
+            i += 1
+            continue
+        # Not inside a string.
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _repair_actions_json(raw: str):
+    """Best-effort repair of a malformed ```app-actions / ```app-plan payload.
+
+    Handles the failure shapes actually seen in logs (2026-08 + 2026-09-08):
       - markdown fences around/inside the JSON,
       - trailing junk / an extra closing brace after the JSON ("Extra data"
-        errors — the exact message from the broken dashboard chat).
+        errors — the exact message from the broken dashboard chat),
+      - literal double quotes INSIDE prompt/string values (live failure shape
+        2026-09-08: "Expecting property name enclosed in double quotes:
+        line 3 column 3" — the model writes `"huge firm breasts"` in the
+        prompt, terminating the JSON string early),
+      - trailing commas before `}` / `]` (JSON rejects them).
 
     Returns the parsed Python object, or None when nothing parseable remains.
     """
@@ -1423,17 +1513,32 @@ def _repair_actions_json(raw: str):
         obj, _ = json.JSONDecoder().raw_decode(s)
         return obj
     except (json.JSONDecodeError, ValueError):
+        pass
+    # Live failure shape (2026-09-08): unescaped double quotes inside string
+    # values. Escape embedded quotes, then drop trailing commas, then retry.
+    # Best-effort on already-broken JSON — if this corrupts anything the parse
+    # still fails and the caller's "never drop silently" layer catches it.
+    repaired_s = _escape_unescaped_quotes(s)
+    repaired_s = re.sub(r",\s*([}\]])", r"\1", repaired_s)
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(repaired_s)
+        return obj
+    except (json.JSONDecodeError, ValueError):
         return None
 
 
-def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, list[dict[str, Any]]]:
+def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, list[dict[str, Any]], str]:
     """Split proposed ```app-actions and ```app-plan blocks out of the reply.
 
-    Returns (cleaned_reply, actions, invalid_block, json_error, plan):
+    Returns (cleaned_reply, actions, invalid_block, json_error, plan, raw_plan):
       - invalid_block is True only when a block WAS present but could not be
         parsed even after repair — the caller may retry the model once.
       - json_error is the parser's message ("" when everything parsed fine).
       - plan is the parsed agent-mode plan list ([] when none proposed).
+      - raw_plan is the raw ```app-plan block text ("" when none present) so
+        the caller can surface it as a visible error card instead of silently
+        dropping the plan (2026-09-08 mandate: a dropped plan = no approval
+        card = the user can't approve).
     """
     # Agent-mode plan block takes precedence over a single actions list.
     plan_match = _PLAN_RE.search(reply)
@@ -1451,6 +1556,10 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
             # after the closing brace ("Extra data: line 15 column 1"), which
             # json.loads rejects. Repair it so the plan is NOT silently dropped
             # (a dropped plan = no approval card = the user can't approve).
+            # 2026-09-08: the repair now ALSO escapes unescaped double quotes
+            # inside prompt values (live failure shape "Expecting property name
+            # enclosed in double quotes: line 3 column 3") and strips trailing
+            # commas.
             repaired = _repair_actions_json(raw_plan)
             if isinstance(repaired, dict):
                 parsed_plan = repaired
@@ -1470,11 +1579,11 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
                 error_text or "not a JSON object with a plan list", raw_plan,
             )
         cleaned = _PLAN_RE.sub("", reply).strip()
-        return cleaned, [], invalid_plan, error_text, plan
+        return cleaned, [], invalid_plan, error_text, plan, raw_plan
 
     match = _ACTIONS_RE.search(reply)
     if not match:
-        return reply.strip(), [], False, "", []
+        return reply.strip(), [], False, "", [], ""
     raw = match.group(1)
     error_text = ""
     parsed: Any = None
@@ -1517,7 +1626,7 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
     # proposed (e.g. which GPU, which model URL, which pack). Log the complete
     # JSON so a pasted log is self-describing. Secrets are never in actions.
     logger.info("[Assistant] Reply proposes %d action(s): %s", len(actions), json.dumps(actions, ensure_ascii=False)[:2000])
-    return cleaned, actions, invalid_block, error_text, []
+    return cleaned, actions, invalid_block, error_text, [], ""
 
 
 def _log_ai_behavior(reply: str, reasoning: str, actions: list[dict[str, Any]], plan: list[dict[str, Any]]) -> None:
@@ -1787,7 +1896,7 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
             if isinstance(reasoning, list):
                 reasoning = "".join(str(part) for part in reasoning)
             reasoning = str(reasoning).strip()
-            clean_reply, actions, invalid_block, json_error, plan = _extract_actions(reply)
+            clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
             logger.info("[Assistant] Reply received (%d characters, %d proposed action(s), %d plan step(s), %d reasoning chars) on attempt %d.", len(clean_reply), len(actions), len(plan), len(reasoning), attempt)
             # READ-ONLY WEB-TOOL LOOP (2026-08-27): if the model emitted a
             # ```web-tool block, execute it server-side (NO approval — read-only
@@ -1881,7 +1990,16 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
                 )})
                 continue
             _log_ai_behavior(clean_reply, reasoning, actions, plan)
-            return {"reply": clean_reply, "actions": actions, "plan": plan, "reasoning": reasoning}
+            result: dict[str, Any] = {"reply": clean_reply, "actions": actions, "plan": plan, "reasoning": reasoning}
+            # 2026-09-08: NEVER drop a plan silently. If a plan block was present
+            # but still unparseable after the repair + retry, pass the raw block
+            # text through so the dashboard can show a visible error card instead
+            # of nothing (a dropped plan = no approval card = the user can't
+            # approve — the exact bug the user reported).
+            if _raw_plan:
+                result["raw_plan"] = _raw_plan
+                result["plan_dropped"] = True
+            return result
 
     raise RuntimeError(
         f"The AI model ({_active_model}) is overloaded or unavailable right now ({last_error}). "
@@ -1986,7 +2104,7 @@ async def chat_stream(
                             f"The AI model ({_active_model}) returned an empty response ({last_error}). "
                             "Try again in a moment, or pick a different model in the assistant settings."
                         )
-                    clean_reply, actions, invalid_block, json_error, plan = _extract_actions(reply)
+                    clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
                     logger.info("[Assistant] Streamed reply received (%d characters, %d proposed action(s), %d plan step(s), %d reasoning chars) on attempt %d.", len(clean_reply), len(actions), len(plan), len(reasoning), attempt)
                     # READ-ONLY WEB-TOOL LOOP (2026-08-27): same as chat() — if
                     # the model emitted a ```web-tool block, execute it (NO
@@ -2078,7 +2196,23 @@ async def chat_stream(
                         )})
                         continue
                     _log_ai_behavior(clean_reply, reasoning, actions, plan)
-                    yield {"type": "done", "reply": clean_reply, "actions": actions, "plan": plan, "reasoning": reasoning}
+                    done_event: dict[str, Any] = {
+                        "type": "done",
+                        "reply": clean_reply,
+                        "actions": actions,
+                        "plan": plan,
+                        "reasoning": reasoning,
+                    }
+                    # NEVER drop a plan silently (2026-09-08): if the AI emitted
+                    # an ```app-plan block but it could not be parsed even after
+                    # repair + the one retry, pass the RAW block text through so
+                    # the dashboard renders a visible "plan was lost" error card
+                    # (with the raw text) instead of nothing — a dropped plan is
+                    # exactly the "it disappears and I can't approve" bug.
+                    if _raw_plan and not plan:
+                        done_event["plan_dropped"] = True
+                        done_event["raw_plan"] = _raw_plan
+                    yield done_event
                     return
             except httpx.TimeoutException as exc:
                 last_error = f"the AI service timed out (attempt {attempt}/3)"

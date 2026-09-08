@@ -366,7 +366,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                             "\n\nUse these to continue. You may emit another web-tool block or give your final answer."
                         )})
                         continue
-                clean, actions, _invalid, _jerr, plan = _extract_actions(reply)
+                clean, actions, _invalid, _jerr, plan, _raw_plan = _extract_actions(reply)
                 return {"reply": clean, "actions": actions, "plan": plan}
     except Exception as exc:
         logger.warning("[AgentLoop] Model call failed: %s", exc)
