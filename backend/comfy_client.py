@@ -679,6 +679,17 @@ class ComfyClient:
                 first_event_deadline = asyncio.get_event_loop().time() + first_event_timeout
                 last_step = -1
                 saw_any_event = False
+                # LONG-WINDOW WATCHDOG STATE (fix 2026-09-08, seen live 2026-09-01/07:
+                # NameError '_time' is not defined). These MUST be initialized BEFORE the
+                # loop: the watchdog at the first 30s timeout tick reads them, and
+                # reading an uninitialized local raised a NameError that killed every
+                # generation the moment the stream went quiet while ComfyUI loaded a
+                # model. Use the module-level `time` (imported at the top of this file),
+                # NOT the per-method `import time as _time` alias that only exists inside
+                # list_models_by_type / list_checkpoints. Stall threshold = 2 * steps,
+                # capped to the 60-300 s band (we don't know steps here, so default 120 s).
+                progress_stall_seconds = 120.0
+                last_event_ts = time.time()
 
                 while True:
                     remaining = deadline - asyncio.get_event_loop().time()
@@ -710,14 +721,14 @@ class ComfyClient:
                         # for progress_stall_seconds, fetch a /system_stats
                         # snapshot and raise with a cause-named error
                         # instead of hanging for the full timeout.
-                        if saw_any_event and (_time.time() - last_event_ts) > progress_stall_seconds:
+                        if saw_any_event and (time.time() - last_event_ts) > progress_stall_seconds:
                             diag = await self._diag_pod_progress_state()
                             logger.error(
                                 "[ComfyClient] Progress STALLED for prompt %s (no event for %.0f s, threshold %.0f s). Diag: %s. Generation cancelled.",
-                                prompt_id, _time.time() - last_event_ts, progress_stall_seconds, diag,
+                                prompt_id, time.time() - last_event_ts, progress_stall_seconds, diag,
                             )
                             raise RuntimeError(
-                                f"Progress stalled for prompt {prompt_id} (no event for {(_time.time() - last_event_ts):.0f} s). "
+                                f"Progress stalled for prompt {prompt_id} (no event for {(time.time() - last_event_ts):.0f} s). "
                                 + diag + ". Terminate the pod and retry \u2014 this is almost always a model-load or GPU-OOM problem on the pod."
                             )
                         continue  # no news yet; keep waiting within the deadline
@@ -733,7 +744,7 @@ class ComfyClient:
                     # graph is actually running — disarm the first-event watchdog
                     # and reset the long-window watchdog's clock.
                     saw_any_event = True
-                    last_event_ts = _time.time()
+                    last_event_ts = time.time()
 
                     if mtype == "progress" and data.get("prompt_id") in (None, prompt_id):
                         # ComfyUI's progress frames carry "value"/"max" (verified

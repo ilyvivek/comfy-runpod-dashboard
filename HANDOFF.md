@@ -1,9 +1,10 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-01 (sixty-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-08 (sixty-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**START HERE — SESSION 65 wrap-up:** this session added three PURE ADDITIVE
+**START HERE — SESSION 68 (2026-09-08) — `_time` NAMERROR FIX LANDED + EXE REBUILT (pending user verification per Section 3X):** the user asked "check the logs — what failed and why? fix it so the AI agent actually generates an image." The log showed EVERY generation since 2026-09-01 crashed with `name '_time' is not defined` the moment the progress stream connected (pods `853m1bp4mi9qm8`, `itt1ppi4tfm5or`, `9nocz5ivoh42ym`). ROOT CAUSE (verified in source): `ComfyClient.listen_progress` in `backend/comfy_client.py` referenced `_time.time()` and read `last_event_ts`/`progress_stall_seconds` — but `_time` only existed as a per-method `import time as _time` inside TWO OTHER methods (`list_models_by_type`, `list_checkpoints`), and the two watchdog state vars were NEVER initialized before the loop. Session 68's "fix" (module-level `import time`) did NOT help because the code called the ALIAS `_time`, not `time`. FIXED this session: `listen_progress` now uses the module-level `time.time()` everywhere and initializes `last_event_ts = time.time()` + `progress_stall_seconds = 120.0` BEFORE the loop. Verified: `py_compile` clean, AST smoke test passed (no `_time` in listen_progress, state vars assigned before the while loop), exe REBUILT. **CRITICAL BUILD LESSON (again):** the FIRST rebuild silently bundled a STALE `comfy_client.py` (the session-66 verify gate only checks `agent_loop`, so it passed) — the fix markers were MISSING from the exe. Nuking `build\` + the exe and rebuilding fixed it; the post-build check then confirmed `listen_progress` co_names has `time` (no `_time`) and co_varnames has `last_event_ts` + `progress_stall_seconds`. The user must verify per Section 3X.
+**EARLIER — SESSION 65 wrap-up:** this session added three PURE ADDITIVE
 diagnostic fixes so the next "ComfyUI accepted the workflow but never started
 executing it" failure is diagnosable from `dashboard.log` + a saved pod-side
 folder: (1) `backend/pod_logs_archive.py` persists every pod-side log to
@@ -539,6 +540,7 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-09-08 SESSION 69 — `_time` NAMERROR FIX LANDED FOR REAL (exe REBUILT, pending user verification per Section 3X).** The user asked "check the logs — what failed and why? fix it so the AI agent actually generates an image." The log showed EVERY generation since 2026-09-01 crashed with `name '_time' is not defined` the moment the progress stream connected (pods `853m1bp4mi9qm8`, `itt1ppi4tfm5or`, `9nocz5ivoh42ym`). ROOT CAUSE (verified in source): `ComfyClient.listen_progress` in [`backend/comfy_client.py`](backend/comfy_client.py) referenced `_time.time()` and read `last_event_ts`/`progress_stall_seconds` — but `_time` only existed as a per-method `import time as _time` inside TWO OTHER methods (`list_models_by_type`, `list_checkpoints`), and the two watchdog state vars were NEVER initialized before the loop. Session 68's "fix" (module-level `import time`) did NOT help because the code called the ALIAS `_time`, not `time`. FIXED this session: `listen_progress` now uses the module-level `time.time()` everywhere and initializes `last_event_ts = time.time()` + `progress_stall_seconds = 120.0` BEFORE the loop. Verified: `py_compile` clean, AST smoke test passed (no `_time` in listen_progress, state vars assigned before the while loop), exe REBUILT. **CRITICAL BUILD LESSON (again):** the FIRST rebuild silently bundled a STALE `comfy_client.py` (the session-66 verify gate only checks `agent_loop`, so it passed) — the fix markers were MISSING from the exe. Nuking `build\` + the exe and rebuilding fixed it; the post-build check then confirmed `listen_progress` co_names has `time` (no `_time`) and co_varnames has `last_event_ts` + `progress_stall_seconds`. The user must verify per Section 3X.
 - **2026-09-08 SESSION 68 — CLIPLOADER TYPE FIX (KREA-2 TEXT ENCODER) + _time NAMERROR FIX (exe REBUILT, pending user verification per Section 3W).** The user's 2026-09-07 21:09 run (pod `itt1ppi4tfm5or`) was ACCEPTED by ComfyUI but crashed on the first sampling step with `ValueError: Krea2 expects conditioning with 12x2560=30720 features (a 12-layer Qwen3-VL stack) but got 2560. Load the text encoder with CLIPLoader type 'krea2'.` ROOT CAUSE: [`backend/recipe_library.py`](backend/recipe_library.py) `build_workflow_from_models` hardcoded the CLIPLoader node's `type` to `"sd3"` — but the Krea-2 text encoder `qwen3vl_4b_fp8_scaled.safetensors` MUST be loaded with `type: "krea2"`. A SECOND bug masked the real error from the AI: [`backend/comfy_client.py`](backend/comfy_client.py) `listen_progress` referenced `_time.time()` (long-window watchdog) but `import time as _time` only existed inside two OTHER methods — so the watchdog raised `NameError: name '_time' is not defined`, which is what the AI actually saw (and then refused on content grounds). FIXED (all in this session, exe REBUILT):
   - **`_clip_loader_type()` helper** (`backend/recipe_library.py`): returns `"krea2"` when the text-encoder filename contains `qwen3vl`/`krea2`, else `"sd3"`. `build_workflow_from_models` now uses it for the CLIPLoader node.
   - **Module-level `import time`** (`backend/comfy_client.py`): the long-window watchdog can no longer raise `NameError` and mask the real generation error.
@@ -1610,6 +1612,36 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3X. USER MUST VERIFY THE `_time` NAMERROR FIX (2026-09-08, exe REBUILT)
+
+The exe was rebuilt with the REAL fix for `name '_time' is not defined` — the
+bug that killed EVERY AI-agent generation since 2026-09-01 (the moment the
+progress stream connected, the long-window watchdog raised NameError because
+`_time` only existed inside two OTHER methods and the watchdog state vars were
+never initialized). The user must test in the app (per the test instructions
+below):
+
+1. **Repeat the same AI prompt that crashed before** (any image request that
+   previously ended with "Generation failed: name '_time' is not defined").
+   Approve every card. Expected: the pod launches, ComfyUI boots, the workflow
+   is ACCEPTED, the progress stream connects, and the image is generated and
+   saved to `outputs/YYYY-MM-DD/`. The log should NOT show
+   `[Server] Generation failed for prompt None: name '_time' is not defined`.
+   - **Failure** → the same NameError recurs → the exe still bundles a stale
+     `comfy_client.py` (nuke `build\` + `dist\ComfyRunPodDashboard.exe` and
+     rebuild; verify with the co_names/co_varnames check described in the
+     Section 2 session-69 entry).
+
+2. **Sanity check the existing flows are unchanged**: pick a recipe the user
+   has used before and generate once. The image should still save to
+   `outputs/YYYY-MM-DD/` exactly as before — this fix is a one-method change
+   to the progress watchdog, no behavior change to any working path.
+
+3. **Optional direct check (no test needed)**: open `dist\dashboard.log` after
+   a SUCCESSFUL agent run — it must show `[ComfyClient] Progress: step N of M`
+   lines (the watchdog no longer crashes on the first 30 s of silence while
+   ComfyUI loads the model).
 
 ### 3S. USER MUST VERIFY THE UNETLOADER-LORA + AI-PLAN FIX (2026-09-01, exe REBUILT, pending user verification)
 

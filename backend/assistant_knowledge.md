@@ -1626,6 +1626,15 @@ checkpoint + its text encoder (`qwen3vl_4b_fp8_scaled.safetensors`) + vae
 (`qwen_image_vae.safetensors`) and build a fresh workflow — never rely on a
 stored workflow that loads a Krea-2 file via CheckpointLoaderSimple.
 
+**IMPORTANT (2026-09-08):** if the generation error is literally
+`name '_time' is not defined`, that is a CODE BUG in the app's progress
+watchdog — NOT a model/workflow problem. It was fixed 2026-09-08 in
+`backend/comfy_client.py` `listen_progress` (the watchdog used a per-method
+`import time as _time` alias that only existed inside two OTHER methods, and
+read `last_event_ts`/`progress_stall_seconds` before they were initialized).
+Do NOT try to fix it by changing models, prompts, or workflows — tell the
+user the app needs a rebuild/restart with the fix.
+
 ## 15. Live pod setup progress
 
 The pod's bootstrap starts a tiny status server on port 8189 BEFORE anything
