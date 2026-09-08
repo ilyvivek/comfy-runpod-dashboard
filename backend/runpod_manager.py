@@ -731,12 +731,19 @@ class RunPodManager:
         image (which already has ComfyUI + nodes + tier-2 models) instead of
         the default BASE_IMAGE. Falls back to BASE_IMAGE when None.
         """
+        # SCHEMA-TYPE GUARD (live-confirmed BUG-#4, e2e 2026-09-02): RunPod's
+        # /v1/templates REST API rejects the request with HTTP 400
+        # "containerDiskInGb/type: got string, want integer" when the value
+        # is serialized as a JSON string. Defensive int() coercion
+        # guarantees a literal JSON number — even if a string leaked in
+        # from the agent's set_disk action.
+        _container_disk_gb = int(container_disk_gb) if container_disk_gb is not None else 30
         payload = {
             "name": f"Comfy Ephemeral {int(time.time())}",
             "imageName": image_name or BASE_IMAGE,
             "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
-            "containerDiskInGb": container_disk_gb,
-            "volumeInGb": 0,                 # NO network volume — ever.
+            "containerDiskInGb": _container_disk_gb,
+            "volumeInGb": int(0),            # NO network volume — ever.
             "volumeMountPath": "/ComfyUI",
             "env": {},
             "dockerStartCmd": ["bash", "-lc", bootstrap],

@@ -541,7 +541,12 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     # launch_pod runs before use_recipe/set_workflow in the same call. That
     # error propagated as "Object of type function is not JSON serializable"
     # and killed the agent run.
-    global _server_selected_recipe, _server_workflow_id
+    global _server_selected_recipe, _server_workflow_id, _server_disk_gb_value
+    # BUG-#5c (live-confirmed 2026-09-02): _server_disk_gb_value is set by the
+    # set_disk action handler below; without this global declaration Python
+    # treats any read as a local uninitialized variable, raising
+    # "cannot access local variable '_server_disk_gb_value' where it is not
+    # associated with a value" on the next launch_pod call.
     action_type = str(action.get("type") or "")
     from backend.runpod_manager import runpod_manager
 
@@ -620,7 +625,10 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             cost_per_hr=chosen.get("cost_per_hr") or 0,
             models=models,
             custom_nodes=_server_custom_nodes(),
-            container_disk_gb=_server_disk_gb(),
+            # FIX (live-confirmed BUG-#5, e2e 2026-09-02): _server_disk_gb is a
+            # function (def rebinds the int 30). Use the int value the
+            # set_disk action updated, or the module default.
+            container_disk_gb=int(_server_disk_gb_value),
             gpu_candidates=candidates,
             on_boot=None,
             fallback_strategy="cheapest_fit",
@@ -636,6 +644,32 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         url = str(action.get("url") or "").strip()
         if not url.startswith(("http://", "https://")):
             raise RuntimeError(f"'{url[:60]}' is not a real download link. Never queue a placeholder.")
+        # PLACEHOLDER-URL GUARD (live-confirmed BUG-#2, e2e 2026-09-02): the
+        # model sometimes puts a template string in the url field (e.g.
+        # "https://real-url-from-building-blocks") that the parser would
+        # otherwise accept. Anything that is NOT on a known model host OR
+        # that contains a template placeholder word is rejected hard. The
+        # self-correct loop will then re-prompt the model.
+        url_lower = url.lower()
+        _placeholder_tokens = ("<", ">fill", "from-step", "from_building",
+                              "real-url-from", "picked_from", "tbd", "todo")
+        if any(tok in url_lower for tok in _placeholder_tokens):
+            raise RuntimeError(
+                f"add_model url looks like a template placeholder ('{url[:80]}'). "
+                "Use the EXACT http(s) URL the model snapshot's BUILDING BLOCKS section gave for that file."
+            )
+        from urllib.parse import urlparse
+        _host = (urlparse(url).hostname or "").lower()
+        _good_hosts = (
+            "huggingface.co", "civitai.com", "civitai.red", "github.com",
+            "raw.githubusercontent.com", "objects.githubusercontent.com",
+            "cdn-lfs.huggingface.co", "download.runpod.ai",
+        )
+        if not any(_host == h or _host.endswith("." + h) for h in _good_hosts):
+            raise RuntimeError(
+                f"add_model url host '{_host}' is not a known model host. "
+                "The model must pull from huggingface.co / civitai.com / civitai.red / github.com."
+            )
         model = {
             "type": str(action.get("model_type") or action.get("type") or "checkpoints"),
             "url": url,
@@ -914,6 +948,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
 # so a backend-driven plan does not depend on the DOM).
 _server_custom_nodes_list: list[str] = []
 _server_disk_gb: int = 30
+# BUG-#5b (live-confirmed 2026-09-02): _server_disk_gb_value must exist at
+# module level so launch_pod can read the value the set_disk action set.
+_server_disk_gb_value: int = 30
 _server_selected_recipe: str = ""
 # The workflow the agent last built/selected server-side (build_workflow /
 # set_workflow). Used as the generate source when no recipe is active.
@@ -933,8 +970,8 @@ def _server_custom_nodes_append(url: str) -> None:
         _server_custom_nodes_list.append(url)
 
 
-def _server_disk_gb() -> int:
-    return _server_disk_gb
+def _server_disk_gb_getter() -> int:
+    return _server_disk_gb_value
 
 
 async def _execute_generate(action: dict[str, Any]) -> str:

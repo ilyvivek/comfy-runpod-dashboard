@@ -1303,13 +1303,20 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
     approves once, then guarded steps get their own per-step cards."""
     from backend.agent_loop import start_agent_run
 
-    if not req.plan:
-        raise HTTPException(status_code=422, detail="An agent plan is required.")
-    # USER GPU CONTROL (user mandate 2026-08-31): pass the user's selected GPU
-    # so launch_pod uses it — the AI can never choose a GPU.
+    # PLAN-OR-ACTIONS SAFETY NET (live-confirmed BUG-#1, e2e 2026-09-02): when
+    # the user types a generation request and the model emits actions (not a
+    # plan), the dashboard's frontend POSTs plan=[] here. The AgentLoop's
+    # assemble-from-goal path is the same one the listener uses (proven in
+    # offline test T2.c) — it asks the model to assemble a plan from the
+    # goal + live state. This is the safety net behind the chat() re-prompt
+    # fix: if the re-prompt still slips, the run is still recoverable.
+    # USER GPU CONTROL (user mandate 2026-08-31): the user's selected GPU (or
+    # the app's VRAM-aware auto-pick) is passed in either case.
     result = await start_agent_run(req.goal, req.plan, req.messages, user_gpu_id=req.user_gpu_id)
-    logger.info("[Server] Agent run started: %s (%d step(s), goal=%.60s, user GPU: %s).",
-                result.get("run_id"), len(req.plan), req.goal, req.user_gpu_id or "(auto)")
+    logger.info("[Server] Agent run started: %s (plan=%d step(s) — %s, goal=%.60s, user GPU: %s).",
+                result.get("run_id"), len(req.plan),
+                "assembled from goal (plan was empty)" if not req.plan else "supplied by dashboard",
+                req.goal, req.user_gpu_id or "(auto)")
     return result
 
 

@@ -539,6 +539,12 @@ do not duplicate them here.
 
 ## 2. Current state
 
+- **2026-09-08 SESSION 68 — CLIPLOADER TYPE FIX (KREA-2 TEXT ENCODER) + _time NAMERROR FIX (exe REBUILT, pending user verification per Section 3W).** The user's 2026-09-07 21:09 run (pod `itt1ppi4tfm5or`) was ACCEPTED by ComfyUI but crashed on the first sampling step with `ValueError: Krea2 expects conditioning with 12x2560=30720 features (a 12-layer Qwen3-VL stack) but got 2560. Load the text encoder with CLIPLoader type 'krea2'.` ROOT CAUSE: [`backend/recipe_library.py`](backend/recipe_library.py) `build_workflow_from_models` hardcoded the CLIPLoader node's `type` to `"sd3"` — but the Krea-2 text encoder `qwen3vl_4b_fp8_scaled.safetensors` MUST be loaded with `type: "krea2"`. A SECOND bug masked the real error from the AI: [`backend/comfy_client.py`](backend/comfy_client.py) `listen_progress` referenced `_time.time()` (long-window watchdog) but `import time as _time` only existed inside two OTHER methods — so the watchdog raised `NameError: name '_time' is not defined`, which is what the AI actually saw (and then refused on content grounds). FIXED (all in this session, exe REBUILT):
+  - **`_clip_loader_type()` helper** (`backend/recipe_library.py`): returns `"krea2"` when the text-encoder filename contains `qwen3vl`/`krea2`, else `"sd3"`. `build_workflow_from_models` now uses it for the CLIPLoader node.
+  - **Module-level `import time`** (`backend/comfy_client.py`): the long-window watchdog can no longer raise `NameError` and mask the real generation error.
+  - **Knowledge sync** (`backend/assistant_knowledge.md`): documents that Krea-2/Qwen3-VL text encoders need `CLIPLoader type="krea2"` (handled automatically by the builder).
+  - Verified: `py_compile` clean, temp smoke test PASSED (qwen3vl → krea2, generic → sd3, full Krea-2 graph builds with type=krea2, non-Krea-2 keeps sd3; temp file deleted), exe REBUILT (`dist\ComfyRunPodDashboard.exe`). The user must verify per Section 3W.
+
 - **2026-09-01 SESSION 67 — STALE-PYC FIX + BUILD-VERIFY GATE (exe REBUILT, pending user verification per Section 3V).** Diagnosed why the session-66 fix did not take effect on the rebuilt exe: the user re-ran the rebuilt exe at 18:41:53 CST (`ag_ac2c63b0041f`, `dist\dashboard.log` lines 107–293) and hit the EXACT same `Object of type function is not JSON serializable` crash — four times in a row at step 9/10 `launch_pod`, no pod ever started, $0.00 cost confirmed. Verified (using PyInstaller's own `ZlibArchiveReader` to extract `backend.agent_loop` from the bundled PYZ and `marshal.loads` the code object) that the exe did NOT contain the session-66 `payload = _sanitize` line OR the docstring — only the session-42 helpers were bundled. **Root cause: PyInstaller bundled a stale `.pyc` of `backend/agent_loop.py` from before the session-66 patch.** Source had the patch (`backend\agent_loop.py` line 308 verified), commit 9e4a645 was on `main`, the build script ran without errors, but the bytes inside the rebuilt 20 MB exe were from the OLD source. Fixed: (1) **nuked `build\` and `dist\` before rebuilding** so PyInstaller could not reuse the cached `.pyc`; (2) **`backend/agent_loop.py` now logs a single self-check line at module load** (`[AgentLoop] session-66 patch ACTIVE` or `MISSING … rebuild the exe.`) — any future regression is visible in the first log line of every app start, not after a 3-minute pod-spawn crash; (3) **defense-in-depth in [`backend/runpod_manager.py`](backend/runpod_manager.py):** both the templates-API and pods-API `httpx.post(json=…)` call sites (lines 746 and 1062) now pass `_sanitize_payload(payload)` so the same bug class cannot recur from the RunPod deploy path either; (4) **permanent post-build gate:** [`scripts/verify_built_exe.py`](scripts/verify_built_exe.py) (promoted from the temp diagnostic script) extracts the bundled `backend.agent_loop` from the freshly-built exe and confirms the patch is in the bundle — [`scripts/build_exe.bat`](scripts/build_exe.bat) now invokes it after the build and **aborts the build with a clear 'delete build\ and dist\' error message if the patch is missing.** Verified (post-clean-rebuild): `verify_built_exe.py` confirms `payload = _sanitize` is in the bundle, total string constants went from 601 (old exe) to 606 (new exe) — exactly the 5 new strings the patch adds. Exe REBUILT at `dist\ComfyRunPodDashboard.exe` (`session-66 patch VERIFIED in the bundle`). The user must verify per Section 3V. AGENTS.md lessons: the `--clean` flag does NOT always evict PyInstaller's per-module `.pyc` cache under `build\ComfyRunPodDashboard\localpycs\` — when a rebuild looks successful but a behavior does not change, the fix is to **delete `build\` and `dist\` outright before rebuilding**, AND to add a post-build verification gate so the next stale-cache bug fails the build instead of silently shipping a broken exe.
   - **2026-09-01 SESSION 66 — HTTPX PAYLOAD JSON-SERIALIZE FIX (exe REBUILT, pending user verification per Section 3U).** Diagnosed the latest test run (`ag_54ca22cb8813`, 2026-09-01 18:29:16 CST, `dist\dashboard.log` lines 9486–9693) where the AI built a 16-step plan, the user approved every card, and the run **never generated an image** because step 15 (`launch_pod`) crashed with `Object of type function is not JSON serializable` — four times in a row, so no pod ever started. $0.00 cost confirmed (`Terminate requested … but no pod exists`). ROOT CAUSE: `_call_model` in [`backend/agent_loop.py`](backend/agent_loop.py) at line 308 built the OpenRouter request payload as `{"model": _active_model, "messages": messages}` and passed it via `httpx.AsyncClient.post(json=payload, …)`. httpx serializes its `json=` kwarg with a bare `json.dumps` call — NO `default=` hook — so a stray function value that slipped into `session.messages` (via the model's reply) raised `TypeError: Object of type function is not JSON serializable`. The exception was caught by the outer try/except and returned as a model-call error, but the loop retried with the SAME broken messages list, hitting the same crash 4 times before bailing. **The session-42 `_safe_json` helper only wraps EXPLICIT `json.dumps` calls — it cannot help the internal `json.dumps` that httpx performs.** FIX: `payload = _sanitize({"model": _active_model, "messages": messages})` in `_call_model` (line 308 of `agent_loop.py`); the recursive `_sanitize` str()s any non-serializable value before httpx serializes. This is the SAME bug class as the session-42 self-correct JSON crash — but in a DIFFERENT call site (httpx instead of explicit `json.dumps`); the fix follows the same pattern (wrap with `_sanitize` so any non-JSON-safe value becomes a string). Verified: `py_compile` clean, regression test confirms (1) UNSANITIZED payload reproduces the EXACT live-crash message, (2) SANITIZED payload round-trips, (3) the post-fix httpx path is safe. Exe REBUILT at `dist\ComfyRunPodDashboard.exe` (6:37 PM, 20,304,540 bytes). The user must verify per Section 3U. Pending verification from the prior session (3T) is STILL OPEN — those diagnostic fixes (pod-side log archive + graph fingerprint + long-window watchdog) are additive and unchanged; nothing in this session touched them.
   - **2026-09-01 SESSION 65 — POD-SIDE LOG ARCHIVE + GRAPH FINGERPRINT + LONG-WINDOW
@@ -2458,6 +2464,33 @@ the app (rule 8a — the AI does NOT run tests):
   the popup with the model name. What failure looks like: only the yellow
   banner, no popup.
 
+### 3W. USER MUST VERIFY THE CLIPLOADER TYPE FIX (KREA-2 TEXT ENCODER) + _time NAMERROR FIX (2026-09-08, exe REBUILT)
+
+The 2026-09-07 21:09 run (pod `itt1ppi4tfm5or`) was ACCEPTED by ComfyUI but
+crashed on the first sampling step with `ValueError: Krea2 expects conditioning
+with 12x2560=30720 features (a 12-layer Qwen3-VL stack) but got 2560. Load the
+text encoder with CLIPLoader type 'krea2'.` The workflow builder hardcoded
+`CLIPLoader type="sd3"`; the Krea-2 text encoder `qwen3vl_4b_fp8_scaled.safetensors`
+MUST be loaded with `type="krea2"`. A second bug (`_time` NameError in
+`listen_progress`) masked the real error from the AI. Both are FIXED and the exe
+is REBUILT. The user verifies in the app (rule 8a — the AI does NOT run tests):
+
+- **Krea-2 generation completes:** ask the AI to create an image with a Krea-2
+  diffusion model + the qwen3vl text encoder + vae + LoRAs, plan through to
+  generate. Expected: the pod boots, the workflow is ACCEPTED, and the image
+  SAVES (no "Krea2 expects conditioning" error). What failure looks like: the
+  same ValueError in the pod log, or a `name '_time' is not defined` error in
+  the dashboard log.
+- **Non-Krea-2 generation still works:** generate with a normal SD checkpoint
+  (no separate text encoder). Expected: unchanged behavior (CLIPLoader type
+  stays sd3). What failure looks like: a regression in the SD path.
+
+NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
+- The AI agent REFUSED the prompt on content grounds ("sexually explicit") and
+  never attempted a self-correct retry — the `_time` NameError masked the real
+  Krea-2 error, and the model declined to help with the explicit prompt. The
+  code fix is what matters; the refusal is model behavior, not a bug.
+
 ## 4. Verified facts to keep (do not re-diagnose)
 
 - **WORKING BASELINE (2026-08-31 1:30pm):** the live exe that worked yesterday
@@ -2797,17 +2830,16 @@ the app (rule 8a — the AI does NOT run tests):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
 root, then continue with the pending work in HANDOFF.md section 3. The user is
-VERIFYING THE SESSION-67 CLEAN REBUILD. **START with HANDOFF.md section 3U:** the user
-must verify (in the REBUILT exe, `dist\ComfyRunPodDashboard.exe`) that an AI
-run now (1) plans the COMPLETE model set up-front (diffusion + text encoder +
-vae + LoRAs), (2) boots with "ComfyUI /object_info/LoraLoader present=... lists
-N LoRA(s)", and (3) the workflow is ACCEPTED and saves an image — with the log
-showing "LoRA chain inserted after base loader node 4 (UNET=true)". DO NOT
-re-diagnose the LoRA-schema or UNET-LoRA bugs — both are fixed (commit
-`b70b1c3`, `cc6e2e7`). The DEFERRED "Downloading ComfyUI itself" stall +
-RunPod 1-14 MB/s download variance (Section 3Q facts in Section 4) remains
-UNRESOLVED; the log at `dist\dashboard.log` captures everything — read it
-before asking the user for evidence (they do not paste logs).
+VERIFYING THE SESSION-68 CLIPLOADER-TYPE FIX. **START with HANDOFF.md section 3W:** the user
+must verify (in the REBUILT exe, `dist\ComfyRunPodDashboard.exe`) that a Krea-2
+AI run (diffusion + qwen3vl text encoder + vae + LoRAs) now generates and SAVES
+an image — no "Krea2 expects conditioning with 12x2560=30720 features" error,
+and no `name '_time' is not defined` in the dashboard log. DO NOT re-diagnose
+the CLIPLoader-type or _time bugs — both are fixed this session. The DEFERRED
+"Downloading ComfyUI itself" stall + RunPod 1-14 MB/s download variance
+(Section 3Q facts in Section 4) remains UNRESOLVED; the log at
+`dist\dashboard.log` captures everything — read it before asking the user for
+evidence (they do not paste logs).
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.
 - HF upload: if the user reports it fails, it is a CONFIG issue (missing/invalid

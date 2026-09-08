@@ -1159,6 +1159,14 @@ loader, and some loaders REQUIRE companion types to be queued too:
   - vae → VAELoader (vae only).
   - loras → LoraLoader (optional, but must be queued if the workflow
     references them).
+  - **CLIPLoader `type` MUST match the text encoder (fix 2026-09-07):** the
+    app builds the CLIPLoader node with `type="krea2"` for a Krea-2 / Qwen3-VL
+    text encoder (e.g. `qwen3vl_4b_fp8_scaled.safetensors`) and `type="sd3"`
+    otherwise. Loading a Krea-2 encoder as `sd3` crashes the run with "Krea2
+    expects conditioning with 12x2560=30720 features ... Load the text encoder
+    with CLIPLoader type 'krea2'" (seen live 2026-09-07). This is handled
+    automatically by the workflow builder — you only need to queue the CORRECT
+    text encoder file for the diffusion model you picked.
   - **KREA-2 "CHECKPOINTS" ARE RAW UNET DIFFUSION MODELS (fix 2026-09-01, seen
     live 2026-08-31 23:11/23:28):** a file like `krea2TurboFP8_krea2TURBO.safetensors`
     or `krea2TurboOfficialComfy_krea2TurboInt8.safetensors` is NOT a full

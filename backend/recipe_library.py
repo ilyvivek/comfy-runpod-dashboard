@@ -1227,6 +1227,22 @@ def _is_krea2_diffusion(filename: str) -> bool:
     return "krea2" in (filename or "").lower()
 
 
+def _clip_loader_type(text_encoder_filename: str) -> str:
+    """Return the CLIPLoader `type` value for a text encoder file.
+
+    Krea-2 uses a Qwen3-VL text encoder (e.g. qwen3vl_4b_fp8_scaled.safetensors)
+    that MUST be loaded with CLIPLoader type 'krea2'. Loading it as 'sd3'
+    produces a 2560-feature conditioning vector and Krea-2's UNET rejects it
+    with "Krea2 expects conditioning with 12x2560=30720 features ... Load the
+    text encoder with CLIPLoader type 'krea2'" (seen live 2026-09-07 21:12 run,
+    pod itt1ppi4tfm5or). Everything else keeps the SD3 default.
+    """
+    fn = (text_encoder_filename or "").lower()
+    if "qwen3vl" in fn or "krea2" in fn:
+        return "krea2"
+    return "sd3"
+
+
 def build_workflow_from_models(
     *,
     models: list[dict[str, Any]],
@@ -1310,9 +1326,18 @@ def build_workflow_from_models(
         vae_ref = ["4", 2]
 
     # Text encoder: a separate CLIPLoader when a text_encoder file is queued
-    # (Krea-2 style). A checkpoint loader already supplies clip.
+    # (Krea-2 style). A checkpoint loader already supplies clip. The `type`
+    # field MUST match the encoder family: Krea-2's Qwen3-VL encoder needs
+    # 'krea2' (loading it as 'sd3' crashes the run — seen live 2026-09-07),
+    # everything else keeps the SD3 default.
     if text_encoders and clip_ref is None:
-        graph["10"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": text_encoders[0]["filename"], "type": "sd3"}}
+        graph["10"] = {
+            "class_type": "CLIPLoader",
+            "inputs": {
+                "clip_name": text_encoders[0]["filename"],
+                "type": _clip_loader_type(text_encoders[0]["filename"]),
+            },
+        }
         clip_ref = ["10", 0]
 
     # VAE: a separate VAELoader when a vae file is queued and no checkpoint
