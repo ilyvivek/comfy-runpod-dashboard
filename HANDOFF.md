@@ -1613,6 +1613,50 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3Y. USER MUST VERIFY THE AI-PLAN-NEVER-DISAPPEARS FIX (2026-09-08, exe REBUILT, pending user verification)
+
+The user reported: "the AI agent plan is not showing up in a format I can
+approve — after it gives its output it just disappears and I can't approve the
+plan." ROOT CAUSE (diagnosed from `dist\dashboard.log`, the 2026-09-07 session):
+the AI wrote its `app-plan` block with LITERAL double quotes inside the prompt
+value (e.g. `huge firm "breasts"`), which terminated the JSON string early
+(`Expecting property name enclosed in double quotes: line 3 column 3`). The
+repair helper only handled fences + trailing junk, so the plan stayed unparsable,
+the ONE retry produced the identical block, and the backend dropped it silently —
+the frontend got `plan=[]` and rendered NO approval card.
+
+FIXED (all in this session, exe REBUILT at `dist\ComfyRunPodDashboard.exe`):
+- `backend/assistant.py` `_escape_unescaped_quotes()`: escapes embedded double
+  quotes inside JSON string values (with a discriminator so a real closing quote
+  after `,`/`:`/`}`/`]` is kept), plus trailing-comma stripping in
+  `_repair_actions_json()`. Verified against the EXACT live failure shape: the
+  raw plan now repairs into a valid 4-step plan (was `invalid=True, 0 steps`).
+- **The plan is NEVER silently dropped:** `_extract_actions()` now returns the
+  raw `app-plan` block; `chat()` and `chat_stream()` pass it through as
+  `raw_plan` + `plan_dropped=True` when it still can't be parsed after repair +
+  retry.
+- `frontend/app.js`: renders a visible "⚠ The AI's plan could not be read"
+  error card (with the raw block text) instead of showing nothing.
+- `frontend/style.css`: `.plan-dropped-card` / `.plan-dropped-raw` styling.
+- `backend/assistant_knowledge.md`: Robustness section documents the quote-escape
+  repair + never-drop-silently, and tells the AI NOT to wrap words in literal
+  double quotes inside plan prompt values.
+- Verified: `py_compile` clean, backend imports clean, temp repair test against
+  the exact live failure shape PASSED (deleted after), `node --check` clean,
+  `verify_frontend_ids.js` clean, exe REBUILT + `verify_built_exe.py` confirmed
+  the session-66 patch is in the bundle.
+
+The user must verify:
+1. Ask the AI to create an image (any prompt). Expected: the plan appears as an
+   "Agent plan — approval needed" card with Approve Plan / Deny buttons — it
+   does NOT disappear.
+   - **Failure** → the card still vanishes AND `dashboard.log` shows
+     `Actions/plan block STILL invalid after 1 retry` → re-open this section.
+2. **Optional**: in `dist\dashboard.log` after the run, a successful parse shows
+   `Reply proposes an agent PLAN with N step(s)` (no `invalid JSON` line for the
+   plan). If the AI happens to write a prompt with quoted words, it should now
+   be REPAIRED (`Plan JSON REPAIRED ...`) instead of dropped.
+
 ### 3X. USER MUST VERIFY THE `_time` NAMERROR FIX (2026-09-08, exe REBUILT)
 
 The exe was rebuilt with the REAL fix for `name '_time' is not defined` — the
@@ -2525,6 +2569,17 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 ## 4. Verified facts to keep (do not re-diagnose)
 
+- **AI plan never disappears (2026-09-08, VERIFIED in code):** the AI's
+  `app-plan` block can fail to parse when the model writes LITERAL double quotes
+  inside a prompt value (e.g. `huge firm "breasts"`) — JSON rejects it with
+  `Expecting property name enclosed in double quotes: line 3 column 3`. The
+  backend now REPAIRS it (`_escape_unescaped_quotes` escapes embedded quotes;
+  `_repair_actions_json` also strips trailing commas) and NEVER silently drops a
+  plan: `_extract_actions` returns the raw plan, and `chat`/`chat_stream` pass
+  `raw_plan` + `plan_dropped=True` to the dashboard, which renders a visible
+  "The AI's plan could not be read" error card. `assistant_knowledge.md` now
+  tells the AI to avoid literal double quotes in plan prompt values. This is a
+  one-time, self-diagnosing failure — do not re-investigate.
 - **WORKING BASELINE (2026-08-31 1:30pm):** the live exe that worked yesterday
   was commit `ea78dc0` (08-31 13:55, rebuilt as `d5ad2f0` 16:37). It reliably
   launched pods, downloaded ComfyUI + models, and generated images. Today's
@@ -2862,7 +2917,7 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
 root, then continue with the pending work in HANDOFF.md section 3. The user is
-VERIFYING THE SESSION-68 CLIPLOADER-TYPE FIX. **START with HANDOFF.md section 3W:** the user
+VERIFYING THE AI-PLAN-NEVER-DISAPPEARS FIX. **START with HANDOFF.md section 3Y:** the user
 must verify (in the REBUILT exe, `dist\ComfyRunPodDashboard.exe`) that a Krea-2
 AI run (diffusion + qwen3vl text encoder + vae + LoRAs) now generates and SAVES
 an image — no "Krea2 expects conditioning with 12x2560=30720 features" error,
