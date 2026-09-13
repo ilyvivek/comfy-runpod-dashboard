@@ -1122,6 +1122,24 @@ class RunPodManager:
                         attempt_idx, total_attempts, cloud_type, gpu["label"], _redact(last_error),
                     )
                     continue
+                # TRANSIENT RUNPOD ERRORS (fix 2026-09-13, seen live 15:14 run):
+                # RunPod's generic "Something went wrong. Please try again later
+                # or contact support." (HTTP 500) is a TRANSIENT server error —
+                # the same class as "no instances". Aborting the whole ladder on
+                # it left the user with a failed launch even though 56 more
+                # options were available. Treat any HTTP 5xx / "try again later"
+                # as "try the next option" too; only genuinely fatal errors
+                # (auth, invalid key, local network) abort.
+                if (
+                    "HTTP 500" in last_error or "HTTP 502" in last_error or "HTTP 503" in last_error
+                    or "Something went wrong" in last_error or "try again later" in last_error
+                    or "temporarily" in last_error.lower()
+                ):
+                    logger.warning(
+                        "[PodManager] Attempt %d/%d hit a TRANSIENT RunPod error (%s cloud, %s). RunPod said: %s — trying the next option.",
+                        attempt_idx, total_attempts, cloud_type, gpu["label"], _redact(last_error),
+                    )
+                    continue
                 logger.error("[PodManager] Pod creation FAILED on attempt %d: %s", attempt_idx, _redact(last_error))
                 self._creating = False
                 raise RuntimeError(_redact(last_error))

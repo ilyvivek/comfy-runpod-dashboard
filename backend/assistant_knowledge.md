@@ -65,6 +65,13 @@ desktop_app.py (pywebview window)
      from the `gpuTypes` query); the user's manually-picked GPU goes first.
      Availability fluctuates per cloud per minute — rejections
      ("no instances currently available") are normal and the ladder walks up.
+     Since 2026-09-13 the ladder ALSO walks past TRANSIENT RunPod errors
+     (HTTP 500/502/503, "Something went wrong. Please try again later or
+     contact support.") — seen live 15:14: a generic 500 on attempt 2 used to
+     ABORT the whole launch even though 56 more options were available. Only
+     genuinely fatal errors (auth 401/403, local network) abort. If a launch
+     fails with "Something went wrong", it is a RunPod-side blip — retry or
+     let the ladder walk; do NOT change models/GPU.
    - IMPORTANT: the old GraphQL mutation `podFindAndDeployOnDemand` is BROKEN
      on RunPod's side — it rejects every deploy with a bogus
      `SUPPLY_CONSTRAINT` error while the console (REST) works. Do not use it.

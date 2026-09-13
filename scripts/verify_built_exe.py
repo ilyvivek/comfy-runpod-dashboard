@@ -27,6 +27,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("_prompt_completed helper (2026-09-13)", "_prompt_completed", "name"),
         ("honest stall message (2026-09-13)", "The pod did not report completion for this prompt", "string"),
     ],
+    "backend.runpod_manager": [
+        ("deploy ladder walks past transient RunPod errors (2026-09-13)", "hit a TRANSIENT RunPod error", "string"),
+    ],
 }
 
 
