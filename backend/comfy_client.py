@@ -347,6 +347,31 @@ class ComfyClient:
         vram = ", ".join(vram_lines) or "unknown"
         return f"VRAM [{vram}]"
 
+    async def _prompt_completed(self, prompt_id: str) -> bool:
+        """True if ComfyUI's /history shows the prompt finished with outputs.
+
+        FALSE-STALL GUARD (fix 2026-09-13, seen live 14:16/14:22 runs): the
+        pod-side log proved the generation COMPLETED on the pod ("Prompt
+        executed in 33-35 s") while the dashboard's event stream went quiet
+        and the 120 s stall watchdog fired a FALSE alarm with "VRAM 0.0"
+        (the model was already unloaded by then). Before declaring a stall,
+        ask /history: if the prompt has outputs (or a completed status), the
+        generation actually succeeded — the caller should download the image,
+        not fail. Never raises: any error returns False (treat as a stall).
+        """
+        try:
+            resp = await self._http.get(f"{self.base_url}/history/{prompt_id}")
+            if resp.status_code != 200:
+                return False
+            history = resp.json().get(prompt_id, {})
+            outputs = history.get("outputs") or {}
+            status = history.get("status") or {}
+            if outputs:
+                return True
+            return bool(status.get("completed") is True or status.get("status_str") == "success")
+        except Exception:
+            return False
+
     # ComfyUI loader node class + its input field that lists the model files for
     # each models/ folder type. The loader-schema endpoint is the CANONICAL source
     # of what ComfyUI can actually load; on some ComfyUI builds /object_info/{type}
@@ -634,16 +659,16 @@ class ComfyClient:
         if not prompt_id:
             logger.error("[ComfyClient] /prompt response had no prompt_id. Full response: %s", data)
             raise RuntimeError("ComfyUI did not return a prompt_id")
-            logger.info("[ComfyClient] Workflow submitted. prompt_id=%s, %d node(s) in graph.", prompt_id, len(workflow))
-            # POD-SIDE LOG ARCHIVE (2026-09-01, user mandate): record the prompt_id
-            # in the archive's meta.json so a postmortem can correlate the
-            # submitted graph with the pod's logs.
-            try:
-                from backend.pod_logs_archive import record_prompt_id as _archive_record
-                _archive_record(prompt_id)
-            except Exception:
-                pass  # archive is best-effort; never block a submit
-            return prompt_id
+        logger.info("[ComfyClient] Workflow submitted. prompt_id=%s, %d node(s) in graph.", prompt_id, len(workflow))
+        # POD-SIDE LOG ARCHIVE (2026-09-01, user mandate): record the prompt_id
+        # in the archive's meta.json so a postmortem can correlate the
+        # submitted graph with the pod's logs.
+        try:
+            from backend.pod_logs_archive import record_prompt_id as _archive_record
+            _archive_record(prompt_id)
+        except Exception:
+            pass  # archive is best-effort; never block a submit
+        return prompt_id
 
     # ------------------------------------------------------------------ Progress streaming
 
@@ -668,6 +693,12 @@ class ComfyClient:
         the user/AI sees "ComfyUI accepted the workflow but never started
         executing it" instead of a silent hang.
         """
+        if not prompt_id:
+            raise RuntimeError(
+                "Internal error: listen_progress was called without a prompt_id — the workflow "
+                "submission did not return one. This is a dashboard bug (submit_workflow must "
+                "return the real prompt_id), not a pod problem."
+            )
         ws_url = f"{self.base_url.replace('https://', 'wss://').replace('http://', 'ws://')}/ws?clientId={self.client_id}"
         events: list[dict[str, Any]] = []
         logger.info("[ComfyClient] Connecting to progress stream at %s ...", ws_url)
@@ -722,6 +753,19 @@ class ComfyClient:
                         # snapshot and raise with a cause-named error
                         # instead of hanging for the full timeout.
                         if saw_any_event and (time.time() - last_event_ts) > progress_stall_seconds:
+                            # FALSE-STALL GUARD (fix 2026-09-13, seen live 14:16/14:22 runs):
+                            # the pod-side log proved the generation COMPLETED on the pod
+                            # ("Prompt executed in 33-35 s") while the event stream went
+                            # quiet — the dashboard then falsely declared a stall with
+                            # "VRAM 0.0" (the model was already unloaded). Before raising,
+                            # ask ComfyUI's /history: if the prompt finished, treat it as
+                            # SUCCESS and let the caller download the outputs.
+                            if await self._prompt_completed(prompt_id):
+                                logger.info(
+                                    "[ComfyClient] Progress stream went quiet for prompt %s but /history shows the prompt COMPLETED on the pod — treating as success, not a stall.",
+                                    prompt_id,
+                                )
+                                break
                             diag = await self._diag_pod_progress_state()
                             logger.error(
                                 "[ComfyClient] Progress STALLED for prompt %s (no event for %.0f s, threshold %.0f s). Diag: %s. Generation cancelled.",
@@ -729,7 +773,7 @@ class ComfyClient:
                             )
                             raise RuntimeError(
                                 f"Progress stalled for prompt {prompt_id} (no event for {(time.time() - last_event_ts):.0f} s). "
-                                + diag + ". Terminate the pod and retry \u2014 this is almost always a model-load or GPU-OOM problem on the pod."
+                                + diag + ". The pod did not report completion for this prompt — terminate the pod and retry."
                             )
                         continue  # no news yet; keep waiting within the deadline
 

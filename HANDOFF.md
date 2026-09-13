@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-08 (sixty-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-13 (seventy-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
 **START HERE — SESSION 68 (2026-09-08) — `_time` NAMERROR FIX LANDED + EXE REBUILT (pending user verification per Section 3X):** the user asked "check the logs — what failed and why? fix it so the AI agent actually generates an image." The log showed EVERY generation since 2026-09-01 crashed with `name '_time' is not defined` the moment the progress stream connected (pods `853m1bp4mi9qm8`, `itt1ppi4tfm5or`, `9nocz5ivoh42ym`). ROOT CAUSE (verified in source): `ComfyClient.listen_progress` in `backend/comfy_client.py` referenced `_time.time()` and read `last_event_ts`/`progress_stall_seconds` — but `_time` only existed as a per-method `import time as _time` inside TWO OTHER methods (`list_models_by_type`, `list_checkpoints`), and the two watchdog state vars were NEVER initialized before the loop. Session 68's "fix" (module-level `import time`) did NOT help because the code called the ALIAS `_time`, not `time`. FIXED this session: `listen_progress` now uses the module-level `time.time()` everywhere and initializes `last_event_ts = time.time()` + `progress_stall_seconds = 120.0` BEFORE the loop. Verified: `py_compile` clean, AST smoke test passed (no `_time` in listen_progress, state vars assigned before the while loop), exe REBUILT. **CRITICAL BUILD LESSON (again):** the FIRST rebuild silently bundled a STALE `comfy_client.py` (the session-66 verify gate only checks `agent_loop`, so it passed) — the fix markers were MISSING from the exe. Nuking `build\` + the exe and rebuilding fixed it; the post-build check then confirmed `listen_progress` co_names has `time` (no `_time`) and co_varnames has `last_event_ts` + `progress_stall_seconds`. The user must verify per Section 3X.
@@ -539,6 +539,14 @@ outputs locally. Core guarantee: $0.00 idle cost. Full rules in `AGENTS.md` —
 do not duplicate them here.
 
 ## 2. Current state
+
+- **2026-09-13 SESSION 70 — FALSE-STALL FIX: submit_workflow RETURNED None (exe REBUILT, pending user verification per Section 3Z).** The user asked "check the logs — why did generation fail, why did the retry fail again, and why did the Live Progress panel go quiet?" The log showed BOTH runs (pods `f2w11q5zjuu69m` 14:16, `b6zmefr0a8lhlf` 14:22) failed with `Progress stalled for prompt None (no event for 121 s). VRAM [0.0/23.5 GB]` — but the archived pod-side logs (`dist/pod_logs/<pod_id>/<ts>/all.log`) PROVED both generations SUCCEEDED on the pod ("Prompt executed in 33.53/35.20 seconds", all 10 KSampler steps, VAE loaded, image saved). ROOT CAUSE (verified in source): a dead-code indentation bug in `ComfyClient.submit_workflow` put `return prompt_id` (plus the "Workflow submitted" log and the archive record) INSIDE the `if not prompt_id:` error block — so a successful submit fell off the end and returned `None`. `listen_progress(None, ...)` then filtered out every real event (their prompt_id strings never match None) and the 120 s stall watchdog fired a FALSE alarm; the "VRAM 0.0" was a red herring (the model was already unloaded by then). The AI's retry (terminate → launch → generate) failed identically because the bug is in the dashboard's own code, not the pod. FIXED (all in this session, exe REBUILT + markers verified in the bundle):
+  - **`submit_workflow` returns the real prompt_id** (`backend/comfy_client.py`): the log/archive/return lines moved OUT of the `if not prompt_id:` block.
+  - **`listen_progress` fails fast** if called without a prompt_id (clear "dashboard bug" error instead of silently swallowing every event).
+  - **False-stall guard:** the stall watchdog now calls `_prompt_completed(prompt_id)` (new helper querying ComfyUI `/history`) BEFORE raising — if the prompt finished, it treats it as SUCCESS and the caller downloads the image. The stall error message no longer claims "model-load or GPU-OOM".
+  - **Build gate hardened:** `scripts/verify_built_exe.py` is now a REAL gate (exit 1 on missing markers) checking the session-66 patch AND the 5 new comfy_client fix markers — the previous "VERIFIED" message was printed by a dump-only script that never failed.
+  - **Knowledge sync** (`backend/assistant_knowledge.md` §14.7): "Progress stalled ... VRAM [0.0]" may mean the generation SUCCEEDED — check the pod-side log for "Prompt executed in" before retrying.
+  - Verified: `py_compile` clean, temp smoke test PASSED (submit_workflow returns the real id, raises on missing id, listen_progress('') fails fast; temp file deleted), exe REBUILT, `verify_built_exe.py` reports ALL MARKERS IN BUNDLE. The user must verify per Section 3Z.
 
 - **2026-09-08 SESSION 69 — `_time` NAMERROR FIX LANDED FOR REAL (exe REBUILT, pending user verification per Section 3X).** The user asked "check the logs — what failed and why? fix it so the AI agent actually generates an image." The log showed EVERY generation since 2026-09-01 crashed with `name '_time' is not defined` the moment the progress stream connected (pods `853m1bp4mi9qm8`, `itt1ppi4tfm5or`, `9nocz5ivoh42ym`). ROOT CAUSE (verified in source): `ComfyClient.listen_progress` in [`backend/comfy_client.py`](backend/comfy_client.py) referenced `_time.time()` and read `last_event_ts`/`progress_stall_seconds` — but `_time` only existed as a per-method `import time as _time` inside TWO OTHER methods (`list_models_by_type`, `list_checkpoints`), and the two watchdog state vars were NEVER initialized before the loop. Session 68's "fix" (module-level `import time`) did NOT help because the code called the ALIAS `_time`, not `time`. FIXED this session: `listen_progress` now uses the module-level `time.time()` everywhere and initializes `last_event_ts = time.time()` + `progress_stall_seconds = 120.0` BEFORE the loop. Verified: `py_compile` clean, AST smoke test passed (no `_time` in listen_progress, state vars assigned before the while loop), exe REBUILT. **CRITICAL BUILD LESSON (again):** the FIRST rebuild silently bundled a STALE `comfy_client.py` (the session-66 verify gate only checks `agent_loop`, so it passed) — the fix markers were MISSING from the exe. Nuking `build\` + the exe and rebuilding fixed it; the post-build check then confirmed `listen_progress` co_names has `time` (no `_time`) and co_varnames has `last_event_ts` + `progress_stall_seconds`. The user must verify per Section 3X.
 - **2026-09-08 SESSION 68 — CLIPLOADER TYPE FIX (KREA-2 TEXT ENCODER) + _time NAMERROR FIX (exe REBUILT, pending user verification per Section 3W).** The user's 2026-09-07 21:09 run (pod `itt1ppi4tfm5or`) was ACCEPTED by ComfyUI but crashed on the first sampling step with `ValueError: Krea2 expects conditioning with 12x2560=30720 features (a 12-layer Qwen3-VL stack) but got 2560. Load the text encoder with CLIPLoader type 'krea2'.` ROOT CAUSE: [`backend/recipe_library.py`](backend/recipe_library.py) `build_workflow_from_models` hardcoded the CLIPLoader node's `type` to `"sd3"` — but the Krea-2 text encoder `qwen3vl_4b_fp8_scaled.safetensors` MUST be loaded with `type: "krea2"`. A SECOND bug masked the real error from the AI: [`backend/comfy_client.py`](backend/comfy_client.py) `listen_progress` referenced `_time.time()` (long-window watchdog) but `import time as _time` only existed inside two OTHER methods — so the watchdog raised `NameError: name '_time' is not defined`, which is what the AI actually saw (and then refused on content grounds). FIXED (all in this session, exe REBUILT):
@@ -1612,6 +1620,25 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3Z. USER MUST VERIFY THE FALSE-STALL FIX (2026-09-13, exe REBUILT, pending user verification)
+
+The user asked why generation failed twice (pods `f2w11q5zjuu69m`, `b6zmefr0a8lhlf`)
+with "Progress stalled ... VRAM [0.0/23.5 GB]" and why the Live Progress panel went
+quiet. The pod-side logs proved BOTH generations actually SUCCEEDED on the pod
+("Prompt executed in 33.53/35.20 seconds") — the dashboard falsely declared a stall
+because `submit_workflow` returned `None` (dead-code indentation bug), so
+`listen_progress(None, ...)` filtered out every real event. FIXED + exe REBUILT.
+
+The user must verify (in the REBUILT exe, `dist\ComfyRunPodDashboard.exe`):
+1. Ask the AI to generate an image (any prompt). Expected: the Live Progress panel
+   shows the live steps again ("Executing node X", "step Y of Z"), the generation
+   completes, and the image is SAVED to `outputs/YYYY-MM-DD/`.
+   - **Failure** → the panel stays quiet AND `dashboard.log` shows
+     `Waiting for events for prompt None` — that means the exe is STALE (rebuild).
+2. If a "Progress stalled" error ever appears again, check
+   `dist/pod_logs/<pod_id>/<ts>/all.log` for "Prompt executed in" — if present, the
+   image exists on the pod and the app should download it, not retry.
 
 ### 3Y. USER MUST VERIFY THE AI-PLAN-NEVER-DISAPPEARS FIX (2026-09-08, exe REBUILT, pending user verification)
 
@@ -2910,19 +2937,26 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
  python processes are already running (this session had 4 duplicates from
  interrupted runs).
 - **User mandate 2026-08-27:** the AI must NOT run the pod-build `--test` or
- launch pods itself anymore (AGENTS.md 8a). The user runs all tests; the one-time
- exceptions in this session are over.
+  launch pods itself anymore (AGENTS.md 8a). The user runs all tests; the one-time
+  exceptions in this session are over.
+- **submit_workflow MUST return the real prompt_id (2026-09-13, VERIFIED live):** a
+  dead-code indentation bug put `return prompt_id` inside the `if not prompt_id:`
+  error block, so every successful submit returned `None`; `listen_progress(None, ...)`
+  filtered out all real events and the 120 s stall watchdog fired a FALSE "Progress
+  stalled ... VRAM [0.0]" alarm even though the pod completed the image ("Prompt
+  executed in 33-35 s" in the pod-side log). Fixed 2026-09-13; the stall watchdog now
+  checks ComfyUI `/history` before declaring a stall. "VRAM 0.0" after a stall is a
+  red herring — the model is unloaded by then.
 
 ## 5. Transfer sentence (for the user)
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
 root, then continue with the pending work in HANDOFF.md section 3. The user is
-VERIFYING THE AI-PLAN-NEVER-DISAPPEARS FIX. **START with HANDOFF.md section 3Y:** the user
-must verify (in the REBUILT exe, `dist\ComfyRunPodDashboard.exe`) that a Krea-2
-AI run (diffusion + qwen3vl text encoder + vae + LoRAs) now generates and SAVES
-an image — no "Krea2 expects conditioning with 12x2560=30720 features" error,
-and no `name '_time' is not defined` in the dashboard log. DO NOT re-diagnose
-the CLIPLoader-type or _time bugs — both are fixed this session. The DEFERRED
+VERIFYING THE FALSE-STALL FIX. **START with HANDOFF.md section 3Z:** the user
+must verify (in the REBUILT exe, `dist\ComfyRunPodDashboard.exe`) that an AI
+generation now shows live progress steps, completes, and SAVES the image — no
+"Progress stalled for prompt None" false alarm. DO NOT re-diagnose the
+submit_workflow/None-prompt_id bug — it is fixed this session. The DEFERRED
 "Downloading ComfyUI itself" stall + RunPod 1-14 MB/s download variance
 (Section 3Q facts in Section 4) remains UNRESOLVED; the log at
 `dist\dashboard.log` captures everything — read it before asking the user for

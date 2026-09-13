@@ -1648,6 +1648,27 @@ read `last_event_ts`/`progress_stall_seconds` before they were initialized).
 Do NOT try to fix it by changing models, prompts, or workflows — tell the
 user the app needs a rebuild/restart with the fix.
 
+### 14.7 "Progress stalled ... VRAM [0.0/...]" — the generation may have SUCCEEDED (false stall)
+
+Seen live 2026-09-13 14:16/14:22 (pods `f2w11q5zjuu69m`, `b6zmefr0a8lhlf`):
+the dashboard reported `Progress stalled for prompt None (no event for 121 s).
+VRAM [0.0/23.5 GB]` and cancelled the generation — but the pod-side log
+(`dist/pod_logs/<pod_id>/<ts>/all.log`) proved the prompt EXECUTED SUCCESSFULLY
+("Prompt executed in 33.53/35.20 seconds", all 10 KSampler steps ran, VAE
+loaded, image saved). ROOT CAUSE: a dead-code indentation bug in
+`ComfyClient.submit_workflow` put `return prompt_id` INSIDE the
+`if not prompt_id:` error block, so a successful submit returned `None`;
+`listen_progress(None, ...)` then filtered out every real event (their
+prompt_id strings never match None) and the 120 s stall watchdog fired a FALSE
+alarm. The "VRAM 0.0" is a red herring — by the time the watchdog checked, the
+generation was long done and the model was unloaded. FIXED 2026-09-13:
+`submit_workflow` now returns the real prompt_id, `listen_progress` fails fast
+if called without one, and the stall watchdog now checks ComfyUI `/history`
+BEFORE declaring a stall — if the prompt completed, it treats it as SUCCESS and
+downloads the image. If you ever see "Progress stalled" again, FIRST check the
+pod-side log for "Prompt executed in" — if present, the image exists on the
+pod and the app should download it, not retry.
+
 ## 15. Live pod setup progress
 
 The pod's bootstrap starts a tiny status server on port 8189 BEFORE anything

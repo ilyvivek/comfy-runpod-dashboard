@@ -1,50 +1,87 @@
-"""Dump first 60 string constants of backend.agent_loop from the exe,
-plus the module's co_filename + co_name, to confirm we're looking at the right module."""
+"""Verify the freshly-built exe actually contains the expected fix markers.
+
+This is a REAL gate (exit code 1 on any missing marker), not just a dump.
+It guards against the stale-bundle failure mode documented in HANDOFF: a
+PyInstaller build cache can serve a stale .pyc, so the exe silently ships
+old code while the source tree has the fix. Every time a fix is made to a
+bundled module, add its marker(s) to the CHECKS dict below.
+
+Markers are string constants / co_names inside the module's compiled code
+object, extracted from the exe's PYZ archive.
+"""
 import sys
 from PyInstaller.archive.readers import CArchiveReader
 
 EXE = "dist/ComfyRunPodDashboard.exe"
-outer = CArchiveReader(EXE)
-pyz = outer.open_embedded_archive("PYZ.pyz")
 
-# Sanity: list every name starting with 'backend.agent'
-for k in pyz.toc:
-    if "backend.agent" in k.lower():
-        print(f"PYZ entry: {k}", flush=True)
+# module -> list of (label, marker, kind) where kind is "string" (a substring
+# of any string constant) or "name" (a co_names entry anywhere in the module).
+CHECKS: dict[str, list[tuple[str, str, str]]] = {
+    "backend.agent_loop": [
+        ("session-66 httpx _sanitize patch", "payload = _sanitize", "string"),
+    ],
+    "backend.comfy_client": [
+        ("submit_workflow returns prompt_id (2026-09-13)", "Workflow submitted. prompt_id=%s", "string"),
+        ("listen_progress prompt_id guard (2026-09-13)", "Internal error: listen_progress was called without a prompt_id", "string"),
+        ("false-stall /history guard (2026-09-13)", "treating as success, not a stall", "string"),
+        ("_prompt_completed helper (2026-09-13)", "_prompt_completed", "name"),
+        ("honest stall message (2026-09-13)", "The pod did not report completion for this prompt", "string"),
+    ],
+}
 
-code = pyz.extract("backend.agent_loop")
-print(f"code: {code}", flush=True)
-print(f"  co_name: {code.co_name}", flush=True)
-print(f"  co_filename: {code.co_filename}", flush=True)
-print(f"  co_firstlineno: {code.co_firstlineno}", flush=True)
-print(f"  co_argcount: {code.co_argcount}", flush=True)
-print(f"  co_names: {code.co_names[:30]}", flush=True)
 
-# Sample 60 strings from the module.
-all_strings = []
+def _collect(code) -> tuple[list[str], set[str]]:
+    """Return (all string constants, all co_names) recursively through the module."""
+    strings: list[str] = []
+    names: set[str] = set()
 
-def walk(co):
-    if co is None:
-        return
-    if hasattr(co, "co_consts"):
-        for c in co.co_consts:
-            if isinstance(c, str):
-                all_strings.append(c)
-            elif hasattr(c, "co_consts"):
-                walk(c)
+    def walk(co):
+        if co is None:
+            return
+        if hasattr(co, "co_names"):
+            names.update(co.co_names)
+        if hasattr(co, "co_consts"):
+            for c in co.co_consts:
+                if isinstance(c, str):
+                    strings.append(c)
+                elif hasattr(c, "co_consts"):
+                    walk(c)
 
-walk(code)
-print(f"\ntotal string constants: {len(all_strings)}", flush=True)
-print("\n--- first 80 strings ---", flush=True)
-for s in all_strings[:80]:
-    if len(s) > 100:
-        s = s[:100] + "..."
-    print(f"  {s!r}", flush=True)
+    walk(code)
+    return strings, names
 
-print("\n--- strings mentioning 'sanitize' or 'plan' or 'agent' or 'step' ---", flush=True)
-keywords = ("sanitize", "plan", "step", "agent", "model", "run", "step_index")
-for s in all_strings:
-    if any(k in s.lower() for k in keywords) and len(s) > 4:
-        if len(s) > 100:
-            s = s[:100] + "..."
-        print(f"  {s!r}", flush=True)
+
+def main() -> int:
+    outer = CArchiveReader(EXE)
+    pyz = outer.open_embedded_archive("PYZ.pyz")
+
+    # Sanity: list every bundled backend module name (helps spot a missing module).
+    for k in pyz.toc:
+        if "backend." in k.lower():
+            print(f"PYZ entry: {k}", flush=True)
+
+    failures = 0
+    for module, checks in CHECKS.items():
+        try:
+            code = pyz.extract(module)
+        except KeyError:
+            print(f"FAIL: module {module} is NOT in the bundle", flush=True)
+            failures += 1
+            continue
+        print(f"\nmodule: {module} (co_filename={code.co_filename})", flush=True)
+        strings, names = _collect(code)
+        for label, marker, kind in checks:
+            if kind == "name":
+                present = marker in names
+            else:
+                present = any(marker in s for s in strings)
+            print(f"  {'PASS' if present else 'FAIL'}: {label}", flush=True)
+            if not present:
+                failures += 1
+
+    print("\nRESULT:", "ALL MARKERS IN BUNDLE" if failures == 0 else f"{failures} MARKER(S) MISSING — STALE BUNDLE")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
