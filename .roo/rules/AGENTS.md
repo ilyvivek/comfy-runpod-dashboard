@@ -60,6 +60,7 @@ The user is **NOT a coder**. Every explanation, log message, test instruction, e
 Priority order: correctness first, future-AI visibility second, token savings third. A saved read that causes a silent regression is the worst possible outcome.
 
 - **Never edit from truncated or remembered views of code.** Read the complete enclosing function/class before modifying it.
+- **apply_diff SEARCH blocks must span the ENTIRE function body** (from the `def` line to its last line). A SEARCH that matches only the signature/docstring while the REPLACE contains the full body DUPLICATES the body (seen live 2026-09-20 in `desktop_app.py` — the `paste` body was copied into `AppApi.__init__`). When in doubt, include a few lines of the surrounding context (the next `def`/`class`/blank-line pair) so the match is unambiguous.
 - For changes spanning multiple files or features, read all affected files fully first.
 - Line numbers shift after every edit: re-search immediately before each apply_diff to confirm the exact anchor text.
 - After editing, re-read the edited region to verify what actually landed.
