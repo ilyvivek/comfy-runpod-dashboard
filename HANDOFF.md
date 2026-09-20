@@ -1628,28 +1628,29 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### 3AD. IMAGE VIEWER OVERHAUL (2026-09-20, exe REBUILT — pending user verification)
+### 3AD. IMAGE VIEWER OVERHAUL (2026-09-20, exe REBUILT TWICE — pending user verification)
 
-The user asked for image-viewer changes (all in `frontend/index.html`, `frontend/style.css`, `frontend/app.js`):
+The user asked for image-viewer changes (all in `frontend/index.html`, `frontend/style.css`, `frontend/app.js` + `desktop_app.py`):
 
-1. **Strip toggle persistence** — already implemented in source (localStorage `viewerStripHidden`, restored at startup in `frontend/app.js`); the rebuilt exe delivers it.
+1. **Strip toggle persistence** — ROOT CAUSE FOUND (round 2): pywebview DEFAULTS to `private_mode=True`, which DISCARDS localStorage on every app exit — so the localStorage save/restore in `frontend/app.js` never survived a restart. FIXED in `desktop_app.py`: `webview.start(private_mode=False, storage_path=.../webview_data)` (folder next to the exe; `webview_data/` added to `.gitignore`).
 2. **Vertical strip on the LEFT** — `#viewer-strip` moved inside `.viewer-main` before the stage; CSS is now a column (overflow-y, border-right, 80px wide, 56x64 thumbs); `renderViewerStrip()` scrolls the active thumb into the vertical middle (offsetTop/scrollTo top).
 3. **▲/▼ navigation** — new `#viewer-up`/`#viewer-down` buttons in the nav cluster (◀ ▲ ▼ ▶), wired to `viewerNav(-1)/viewerNav(1)`.
 4. **Bottom bar moved to the top, centered** — `.viewer-zoombar` removed; its controls now live in a centered `.viewer-controls` zone in the top bar (3-zone grid: filename | controls | actions).
 5. **Wheel zoom reversed** — scroll up = zoom OUT, scroll down = zoom IN.
 6. **Double-click restores fit** — `dblclick` on the stage calls `viewerZoomFit()`.
-7. **No keyboard shortcuts in the viewer** (user mandate) — the keydown handler was removed; typing R/D/F in the rate pane can no longer trigger viewer actions; button tooltips no longer advertise shortcuts.
+7. **Keyboard: arrow keys + Esc ONLY** (round 2) — the letter shortcuts (R/D/F) stay REMOVED (they hijacked typing in the rate pane), but the arrow keys were RE-ADDED (←/↑ = previous, →/↓ = next, Esc = close) with a typing guard (`e.target` is INPUT/TEXTAREA/SELECT/contentEditable → ignore) so the homescreen can no longer scroll behind the open viewer and typing in the feedback box is never hijacked.
 8. **Gallery ★ Rate button removed** — rating is only in the viewer now; the auto-open-feedback-after-generation behavior is UNTOUCHED.
+9. **Rate-pane target filename** (round 2) — `#viewer-rate-target` under the "Rate this image" header shows the filename the feedback will be saved against; `viewerOpenRate()` updates it on every navigation. Feedback is ALWAYS recorded for the CURRENTLY displayed image (`viewerRateOutput` is re-set in `openViewer` when navigating with the pane open).
 
-Verified: `node --check` + `verify_frontend_ids.js` pass (162 JS IDs, none missing). Exe REBUILT + committed + pushed. The user must verify per the bullet tests below.
+Verified: `node --check` + `verify_frontend_ids.js` pass (163 JS IDs, none missing) + `py_compile desktop_app.py`. Exe REBUILT + committed + pushed. The user must verify per the bullet tests below.
 
 **Test (short bullets):**
 - Open an image in the viewer → the thumbnail strip is on the LEFT, running top-to-bottom; the top bar shows filename (left), ◀ ▲ ▼ ▶ − Fit % + (center), Details/★ Rate/Hide strip/⛶/✕ (right).
-- Click Hide strip, close the app, reopen, open an image → the strip stays hidden (persisted).
-- Click ▲/▼ and ◀/▶ → all four navigate through the images.
+- Click Hide strip, close the app, reopen, open an image → the strip stays hidden (persisted — fixed via private_mode=False).
+- Click ▲/▼ and ◀/▶ → all four navigate through the images; the keyboard arrow keys (←/→/↑/↓) navigate too and do NOT scroll the homescreen.
 - Scroll the mouse wheel up → image zooms OUT; scroll down → zooms IN.
 - Double-click the image → snaps back to fit.
-- Open the ★ Rate pane and type a note containing the letter R → the pane does NOT close.
+- Open the ★ Rate pane and type a note containing the letter R → the pane does NOT close; the filename under "Rate this image" shows the CURRENT image and updates when you navigate.
 - Home screen gallery → no ★ Rate button on any image; after a generation finishes, the feedback panel still opens automatically.
 
 ### 3AC. IMAGE VIEWER + TEXT-ONLY FEEDBACK (2026-09-20, exe REBUILT — pending user verification)

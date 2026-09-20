@@ -990,6 +990,18 @@ body.resizing .topbar { transition: none; }
     letter-spacing: 0.06em;
     margin-bottom: 12px;
 }
+/* The filename the feedback will be saved against — shown right under the
+   "Rate this image" header so the user always knows which image they are
+   rating (user request 2026-09-20). */
+.viewer-rate-target {
+    font-size: 11.5px;
+    color: var(--text-2);
+    font-family: "Cascadia Code", "Consolas", monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    margin-bottom: 10px;
+}
 .viewer-details-body { margin-bottom: 14px; }
 .viewer-detail-row {
     display: flex;

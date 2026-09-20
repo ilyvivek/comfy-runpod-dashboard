@@ -26,6 +26,9 @@ backups/
 # Pod-side log archive (per-pod logs survive pod termination; user mandate 2026-09-01)
 pod_logs/
 
+# WebView2 persistent profile (localStorage/cookies — never committed)
+webview_data/
+
 
 # Downloaded recipe source images (civitai red PNGs with embedded metadata)
 citivai-red-downloads/

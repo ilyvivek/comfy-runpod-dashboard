@@ -1585,6 +1585,12 @@ function openViewer(index, opts = {}) {
 function viewerOpenRate(existing) {
     const item = galleryItems[viewerIndex];
     viewerRateOutput = item ? item.name : "";
+    // Show WHICH image this feedback will be saved against (user request
+    // 2026-09-20): the filename under the "Rate this image" header updates
+    // every time the viewer navigates, so it always matches the image on
+    // screen — feedback is recorded for the CURRENT image, never a stale one.
+    const target = $("viewer-rate-target");
+    if (target) target.textContent = item ? item.name : "—";
     const prev = (existing && typeof existing === "object") ? existing
         : (item && item.feedback && typeof item.feedback === "object") ? item.feedback : null;
     $("feedback-note").value = (prev && prev.note) ? String(prev.note) : "";
@@ -3112,9 +3118,22 @@ async function init() {
         applyViewerTransform();
     });
     window.addEventListener("mouseup", () => { viewerDragging = false; });
-    // NOTE: no keyboard shortcuts while the viewer is open (user mandate
-    // 2026-09-20) — typing letters like R/D/F in the rate pane must never
-    // trigger a viewer action. All viewer controls are mouse-only.
+    // Keyboard navigation while the viewer is open (user mandate 2026-09-20):
+    // ONLY the arrow keys and Escape are bound. The letter shortcuts (R/D/F)
+    // were removed because they hijacked typing in the rate pane. Arrow keys
+    // are ignored while the user is typing in a text field, so the homescreen
+    // behind the viewer can no longer scroll when the viewer is open.
+    window.addEventListener("keydown", (e) => {
+        if ($("viewer-overlay").hidden) return;
+        const t = e.target;
+        const tag = (t && t.tagName) ? String(t.tagName).toUpperCase() : "";
+        const typing = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (t && t.isContentEditable);
+        if (typing) return;
+        const k = e.key;
+        if (k === "Escape") { closeViewer(); e.preventDefault(); }
+        else if (k === "ArrowLeft" || k === "ArrowUp") { viewerNav(-1); e.preventDefault(); }
+        else if (k === "ArrowRight" || k === "ArrowDown") { viewerNav(1); e.preventDefault(); }
+    });
     // Restore the filmstrip preference from a previous session.
     try {
         if (localStorage.getItem("viewerStripHidden") === "1") viewerToggleStrip();

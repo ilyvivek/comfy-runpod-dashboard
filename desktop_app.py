@@ -28,6 +28,15 @@ if getattr(sys, "frozen", False):
 else:
     LOG_PATH = Path(__file__).resolve().parent / "dashboard.log"
 
+# WebView2 persistent profile (cookies + localStorage). pywebview DEFAULTS to
+# private_mode=True, which DISCARDS localStorage on every app exit — that is
+# why the viewer's "Hide strip" preference never survived a restart. Storing
+# the profile next to the exe makes localStorage persist across sessions.
+if getattr(sys, "frozen", False):
+    WEBVIEW_DATA_DIR = Path(sys.executable).resolve().parent / "webview_data"
+else:
+    WEBVIEW_DATA_DIR = Path(__file__).resolve().parent / "webview_data"
+
 # TIMEZONE-EXPLICIT LOGGING (user mandate 2026-08-31): every log line must
 # state its timezone so a pasted log is self-describing. The app runs in the
 # user's local time (America/Chicago = CST/CDT); the formatter appends the
@@ -343,8 +352,9 @@ def main() -> None:
         maximized=True,
         js_api=AppApi(),
     )
-    # Blocks until every window is closed.
-    webview.start()
+    # Blocks until every window is closed. private_mode=False keeps cookies and
+    # localStorage (e.g. the viewer's "Hide strip" preference) across restarts.
+    webview.start(private_mode=False, storage_path=str(WEBVIEW_DATA_DIR))
 
     # Window closed — enforce $0.00 idle cost before the process exits.
     _terminate_pod_on_exit()
