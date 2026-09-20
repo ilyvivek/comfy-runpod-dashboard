@@ -381,7 +381,8 @@ Available action types:
                                                     mandate 2026-09-20): leave width/height as
                                                     0 (or omit them) so the app uses the
                                                     SELECTED model's max resolution at 16:9
-                                                    (Krea-2 -> 3840x2160 4K UHD). NEVER pick
+                                                    (Krea-2 -> 2048x1152 2K since 2026-09-20;
+                                                    was 4K UHD 3840x2160). NEVER pick
                                                     a model because of its resolution, and only
                                                     set a specific width/height when the user
                                                     asked for a specific size.
@@ -668,8 +669,9 @@ prompt. Keep your reply SHORT so the plan streams fast:
   required; LoRAs are optional flavor — pick the 2-3 that matter most.
 - Do NOT add optional steps like set_resolution unless the user asked for a
   specific size — the workflow builder defaults to the SELECTED model's max
-  resolution at 16:9 (Krea-2 -> 4K UHD 3840x2160). RESOLUTION ALWAYS FOLLOWS
-  THE MODEL: never pick a model for its resolution.
+  resolution at 16:9 (Krea-2 -> 2K 2048x1152 since 2026-09-20; was 4K UHD
+  3840x2160). RESOLUTION ALWAYS FOLLOWS THE MODEL: never pick a model for its
+  resolution.
 - Keep every step note to a few words.
 
 FULL PLAN, ALL THE WAY TO GENERATION (MANDATORY): when the user asks to create

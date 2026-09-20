@@ -336,7 +336,9 @@ function updatePodUi(status) {
     const session = $("cost-session");
     session.textContent = `$${(status.estimated_cost || 0).toFixed(4)}`;
     session.classList.toggle("billing", status.status === "running");
-    $("cost-idle").textContent = `${status.idle_minutes || 0} min`;
+    // ACTIVE TIME (user request 2026-09-20): show how long the pod has been
+    // RUNNING (runtime_minutes), not how long it has been idle.
+    $("cost-idle").textContent = `${status.runtime_minutes || 0} min`;
 
     if (status.error) log(`Pod error: ${status.error}`, "err");
 }
@@ -1699,8 +1701,32 @@ function applyViewerTransform() {
     $("viewer-zoom-pct").textContent = `${Math.round(viewerZoom * 100)}%`;
 }
 
-function viewerZoomBy(factor) {
-    viewerZoom = Math.max(0.1, Math.min(8, viewerZoom * factor));
+/* Zoom the viewer by `factor` (e.g. 1.15 = zoom in). When `anchorX`/`anchorY`
+   (the cursor's client coordinates) are given, the image-local point under the
+   cursor stays FIXED on screen — the classic zoom-to-cursor behavior. Without
+   an anchor (the +/− buttons) it zooms around the stage center as before.
+   The transform is `translate(pan) scale(zoom)` with transform-origin at the
+   element center, so the pan is derived from the image's on-screen bounding
+   box: pan = rect.topLeft - stageCenter + (w*zoom/2, h*zoom/2). */
+function viewerZoomBy(factor, anchorX = null, anchorY = null) {
+    const oldZoom = viewerZoom;
+    const newZoom = Math.max(0.1, Math.min(8, oldZoom * factor));
+    if (anchorX !== null && anchorY !== null) {
+        const media = viewerMedia();
+        const rect = media.getBoundingClientRect();
+        const stage = $("viewer-stage");
+        const srect = stage.getBoundingClientRect();
+        const cx = srect.left + srect.width / 2;
+        const cy = srect.top + srect.height / 2;
+        const { w, h } = viewerFitSize();
+        const ratio = newZoom / oldZoom;
+        // New image top-left that keeps the cursor's image-local point fixed:
+        //   T' = anchor - (anchor - T) * ratio
+        // then pan' = T' - stageCenter + (w*newZoom/2, h*newZoom/2).
+        viewerPanX = (anchorX - (anchorX - rect.left) * ratio) - cx + (w * newZoom) / 2;
+        viewerPanY = (anchorY - (anchorY - rect.top) * ratio) - cy + (h * newZoom) / 2;
+    }
+    viewerZoom = newZoom;
     applyViewerTransform();
 }
 
@@ -3172,9 +3198,11 @@ async function init() {
         if (e.target === $("viewer-overlay")) closeViewer();
     });
     // Wheel zoom on the stage (scroll up = zoom OUT, scroll down = zoom IN).
+    // ZOOM-TO-CURSOR (user request 2026-09-20): pass the cursor position so the
+    // point under the mouse stays fixed instead of zooming into the center.
     $("viewer-stage").addEventListener("wheel", (e) => {
         e.preventDefault();
-        viewerZoomBy(e.deltaY > 0 ? 1 / 1.15 : 1.15);
+        viewerZoomBy(e.deltaY > 0 ? 1 / 1.15 : 1.15, e.clientX, e.clientY);
     }, { passive: false });
     // Drag to pan when zoomed in.
     $("viewer-stage").addEventListener("mousedown", (e) => {

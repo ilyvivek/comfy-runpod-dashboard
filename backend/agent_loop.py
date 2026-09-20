@@ -856,7 +856,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             scheduler=str(params.get("scheduler") or "karras"),
             # RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20):
             # 0 = let build_workflow_from_models use the SELECTED model's max
-            # at 16:9 (Krea-2 -> 4K UHD 3840x2160).
+            # at 16:9 (Krea-2 -> 2K 2048x1152 since 2026-09-20).
             width=int(params.get("width") or 0),
             height=int(params.get("height") or 0),
             seed=int(params.get("seed") or 0),

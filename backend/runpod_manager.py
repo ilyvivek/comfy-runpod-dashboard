@@ -982,9 +982,9 @@ class RunPodManager:
             min_vram = concurrent + 2.0  # headroom for activations + ComfyUI
             # RESOLUTION-AWARE VRAM BUMP (user mandate 2026-09-20): the
             # concurrent-load floor above is sized for ~1024x1024. The default
-            # resolution now FOLLOWS the model (Krea-2 -> 4K UHD 3840x2160), and
-            # a 4K latent is ~8x the pixels of 1024^2, so the generation needs
-            # more VRAM. Conservative estimate: scale the concurrent load by the
+            # resolution now FOLLOWS the model (Krea-2 -> 2K 2048x1152 since
+            # 2026-09-20; was 4K UHD 3840x2160), and a larger latent needs more
+            # VRAM. Conservative estimate: scale the concurrent load by the
             # latent-pixel ratio, capped at +25 GB so a 4K Krea-2 set (~19 GB
             # concurrent) demands a 48 GB card (A6000/A40/L40) — never a 24 GB
             # card that would OOM. The exact number is tuned after the first

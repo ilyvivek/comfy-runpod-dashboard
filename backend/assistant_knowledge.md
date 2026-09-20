@@ -388,13 +388,15 @@ depends on the selected model and resolution.
 
 **RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20):** the app's
 workflow builder defaults to the SELECTED model's max resolution at 16:9 —
-Krea-2 → **3840×2160 (4K UHD)**, Flux → 2048×1152, SDXL → 1536×864, SD 1.5 →
+Krea-2 → **2048×1152 (2K)** — CHANGED from 4K UHD (3840×2160) on 2026-09-20
+after the 18:06 run produced a blurry, overexposed, doll-like face: Krea-2
+turbo is trained around 1K and cannot invent 4K detail directly; 2K is the
+largest it renders cleanly. Flux → 2048×1152, SDXL → 1536×864, SD 1.5 →
 1024×576, unknown → 2048×1152. The BUILDING BLOCKS show each model's
 `max_resolution`. NEVER pick a model because of its resolution, and only set a
 specific width/height when the user asked for a specific size. The GPU ladder
-is now RESOLUTION-AWARE: a 4K Krea-2 set demands a 48 GB+ card (A6000/A40/L40,
-~$0.33–0.44/hr) — a 24 GB card would run out of memory, so the ladder skips it
-and the user's manual pick is clearly warned about if it is too small.
+is RESOLUTION-AWARE: a 2K Krea-2 set fits a 24 GB card (RTX 3090/4090, ~$0.22–
+0.69/hr) — the 4K-era 48 GB+ requirement (A6000/A40/L40) no longer applies.
 
 ### GPU selection rule (cheapest viable, AFTER the model is chosen)
 
