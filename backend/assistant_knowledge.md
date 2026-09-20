@@ -290,7 +290,12 @@ desktop_app.py (pywebview window)
    exposes `GET /api/outputs/metadata`. The assistant's live snapshot
    includes the last ~5 generations with their exact prompt, negative,
    model, seed, steps, CFG, and sampler — so the assistant CAN answer
-   "what prompt made that image?" without any sidecar files.
+   "what prompt made that image?" without any sidecar files. The image
+   viewer's Details pane (fix 2026-09-20) shows the COMPLETE recipe: the
+   generation date/time, resolution, EVERY model the graph loaded
+   (checkpoint / diffusion model / text encoder / vae), EVERY LoRA with its
+   strength, the prompts, the sampler settings, and a collapsible raw
+   workflow JSON — nothing about an image's recipe is hidden.
 6. **Real-time error feed to the assistant:** when a generation fails, the
    error is surfaced to the assistant in TWO ways so it can auto-diagnose and
    propose a fix:
@@ -1552,6 +1557,18 @@ an expert. Read it before proposing any plan that generates an image.
   - `set_prompt` / `set_negative_prompt` / `set_seed` / `set_steps` / `set_cfg`
     / `set_lora_trigger` change the settings for the NEXT generation.
   - `generate` runs the next image with the CURRENT form values.
+  - **FORM-STATE INJECTION (fix 2026-09-20, seen live 16:37 experiment run):**
+    the frontend sends the CURRENT form state (prompt / negative_prompt /
+    steps / cfg / seed / sampler / scheduler / resolution / lora_strength) with
+    every form-fill ack, and the agent's generate step injects those values into
+    the stored workflow at submit time. So a `set_prompt` / `set_steps` /
+    `set_seed` step followed by `generate` REALLY changes the next image — you
+    do NOT need to rebuild the workflow after every setting change. This is what
+    makes experiment batches work: a fixed seed + one changed variable per test
+    now produces genuinely different images (before the fix, every generate
+    reused the workflow's baked-in baseline and the batch produced 4 IDENTICAL
+    images). For a multi-test experiment, emit set_prompt / set_steps /
+    set_seed BEFORE each generate to vary exactly one variable per test.
 - For EACH prompt the user requests, select the configuration (checkpoint,
   LoRAs, settings) that best optimizes THAT prompt independently — do not reuse
   the previous prompt's configuration unless it is genuinely the best fit.

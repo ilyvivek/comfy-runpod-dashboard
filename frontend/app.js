@@ -428,6 +428,7 @@ function resetBootStages() {
 /* Live pod SETUP progress (model downloads etc.) streamed from the backend.
    Fills the SAME progress bar used for generation, plus a stall warning. */
 let lastBootLogSig = "";
+let lastProgressStep = -1;   // dedupe "Generating — step X of Y" log lines (fix 2026-09-20)
 function handleBootProgress(data) {
     const pct = Math.max(0, Math.min(100, Math.round(data.overall_percent || 0)));
     $("progress-fill").style.width = `${pct}%`;
@@ -673,6 +674,14 @@ function handleProgressEvent(event) {
         $("progress-fill").style.width = `${pct}%`;
         $("progress-pct").textContent = `${pct}%`;
         $("progress-label").textContent = `Generating — step ${step} of ${max}`;
+        // LOG ON CHANGE (fix 2026-09-20): the Live Progress log box must show
+        // the generation steps, not just the bar — the user had no way to tell
+        // if the pod was actually working. Log only when the step number
+        // changes so the log stays readable.
+        if (step !== lastProgressStep) {
+            lastProgressStep = step;
+            log(`Generating — step ${step} of ${max}${max ? ` (${pct}%)` : ""}`);
+        }
     } else if (type === "boot_stage") {
         setBootStage(data.stage || 0, data.status || "done", data.label);
         log(`Boot progress — stage ${data.stage}: ${data.label}`, data.status === "failed" ? "err" : "ok");
@@ -701,6 +710,10 @@ function handleProgressEvent(event) {
         }
     } else if (type === "executing" && data.node) {
         $("progress-label").textContent = `Running node ${data.node}...`;
+        // LOG NODE EXECUTION (fix 2026-09-20): the Live Progress log box must
+        // show which workflow node is running so the user can see the graph is
+        // actually executing (previously only the label changed, never the log).
+        log(`Running node ${data.node}...`);
     } else if (type === "pod_ready") {
         if (data.ready) {
             setBootStage(4, "done");  // everything finished — mark the last stage too
@@ -781,18 +794,40 @@ function handleProgressEvent(event) {
         const action = data && data.action;
         const runId = data && data.run_id;
         if (!action || !runId) return;
+        // CURRENT FORM STATE (fix 2026-09-20, seen live 16:37 experiment run):
+        // the agent's set_prompt/set_steps/set_seed actions only fill the form —
+        // the server's generate step had NO way to know the new values, so every
+        // generation reused the workflow's baked-in baseline (4 identical images).
+        // Send the full form state with the ack so the server can inject it into
+        // the next generate. Read AFTER applyFn so the new value is captured.
+        // Numeric fields are sent as NUMBERS (like the manual generate path)
+        // so ComfyUI's validation accepts them; undefined values are dropped
+        // by JSON.stringify.
+        const num = (el) => { const v = el ? parseFloat(el.value) : NaN; return Number.isNaN(v) ? undefined : v; };
+        const int = (el) => { const v = el ? parseInt(el.value, 10) : NaN; return Number.isNaN(v) ? undefined : v; };
+        const formState = () => ({
+            prompt: $("prompt-input") ? $("prompt-input").value : "",
+            negative_prompt: $("negative-input") ? $("negative-input").value : "",
+            steps: int($("steps-input")),
+            cfg: num($("cfg-input")),
+            seed: int($("seed-input")),
+            lora_strength: num($("lora-strength-input")),
+            sampler: state.sampler || "",
+            scheduler: state.scheduler || "",
+            resolution: state.resolution || "",
+        });
         (async () => {
             try {
                 const applyFn = window.__applyAgentAction || (() => { throw new Error("Assistant panel not ready."); });
                 const result = await applyFn(action);
                 await api(`/api/agent/${encodeURIComponent(runId)}/form-result`, {
                     method: "POST",
-                    body: JSON.stringify({ result: result || "done" }),
+                    body: JSON.stringify({ result: result || "done", form_state: formState() }),
                 });
             } catch (err) {
                 await api(`/api/agent/${encodeURIComponent(runId)}/form-result`, {
                     method: "POST",
-                    body: JSON.stringify({ result: "", error: err?.message || String(err) }),
+                    body: JSON.stringify({ result: "", error: err?.message || String(err), form_state: formState() }),
                 });
             }
         })();
@@ -1710,18 +1745,44 @@ function renderViewerDetails() {
     const s = (meta && meta.summary) || {};
     const rows = [];
     if (fb && fb.note) rows.push(["Your feedback", `"${fb.note}"`]);
+    // GENERATION DATE/TIME (fix 2026-09-20, user request): show when the image
+    // was generated, not just the date folder.
+    if (meta && meta.generated_at) rows.push(["Generated", meta.generated_at]);
     if (s.positive) rows.push(["Prompt", s.positive]);
     if (s.negative) rows.push(["Negative prompt", s.negative]);
-    if (s.checkpoint) rows.push(["Model", s.checkpoint]);
+    // EVERY MODEL (fix 2026-09-20, user request): the old code showed only the
+    // first checkpoint. Now list every loader the graph used — checkpoint,
+    // diffusion model, text encoder, vae.
+    const models = Array.isArray(s.models) ? s.models.slice() : [];
+    if (s.checkpoint && !models.length) models.push({ type: "checkpoint", name: s.checkpoint });
+    for (const m of models) {
+        const label = m.type ? `${String(m.type)[0].toUpperCase()}${String(m.type).slice(1)}` : "Model";
+        rows.push([label, m.name]);
+    }
+    // EVERY LoRA with its strength (fix 2026-09-20, user request).
+    const loras = Array.isArray(s.loras) ? s.loras : [];
+    for (const l of loras) {
+        const st = (l.strength !== undefined && l.strength !== null) ? ` — strength ${l.strength}` : "";
+        rows.push(["LoRA", `${l.name}${st}`]);
+    }
+    if (s.resolution) rows.push(["Resolution", s.resolution]);
     if (s.steps !== undefined && s.steps !== null) rows.push(["Steps", String(s.steps)]);
     if (s.cfg !== undefined && s.cfg !== null) rows.push(["CFG", String(s.cfg)]);
     if (s.sampler) rows.push(["Sampler", `${s.sampler}${s.scheduler ? ` / ${s.scheduler}` : ""}`]);
     if (s.seed !== undefined && s.seed !== null) rows.push(["Seed", String(s.seed)]);
     if (!rows.length) rows.push(["", "No recipe metadata found for this image."]);
+    // RAW WORKFLOW (fix 2026-09-20, user request): a collapsible section with
+    // the full embedded ComfyUI graph so nothing about the recipe is hidden.
+    let rawHtml = "";
+    if (meta && meta.graph) {
+        let rawText = "";
+        try { rawText = JSON.stringify(meta.graph, null, 2); } catch { rawText = String(meta.graph); }
+        rawHtml = `<details class="viewer-detail-raw"><summary>Raw workflow JSON</summary><pre class="viewer-detail-raw-pre">${escapeHtml(rawText)}</pre></details>`;
+    }
     body.innerHTML = rows.map(([k, v]) =>
         k ? `<div class="viewer-detail-row"><span class="viewer-detail-key">${escapeHtml(k)}</span><span class="viewer-detail-val">${escapeHtml(v)}</span></div>`
            : `<p class="hint">${escapeHtml(v)}</p>`
-    ).join("");
+    ).join("") + rawHtml;
 }
 
 function viewerToggleDetails() {

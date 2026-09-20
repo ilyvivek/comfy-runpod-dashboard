@@ -410,8 +410,20 @@ async def _wait_for_form_ack(session: AgentSession, action: dict[str, Any]) -> s
             cancelled_waiter.cancel()
 
 
-async def report_form_result(run_id: str, result: str, error: str = "") -> dict[str, Any]:
-    """Receives a form-fill result from the frontend bridge."""
+async def report_form_result(run_id: str, result: str, error: str = "", form_state: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Receives a form-fill result from the frontend bridge.
+
+    form_state (fix 2026-09-20): the frontend sends the CURRENT form values
+    (prompt/negative_prompt/steps/cfg/seed/sampler/scheduler/resolution/
+    lora_strength) with every ack. They are stored module-level so the next
+    _execute_generate can inject them into the stored workflow — without this,
+    set_prompt/set_steps only filled the form and every generation reused the
+    workflow's baked-in baseline (the 4 identical experiment images).
+    """
+    global _server_form_state
+    if isinstance(form_state, dict) and form_state:
+        _server_form_state = {**_server_form_state, **{k: v for k, v in form_state.items() if v is not None and v != ""}}
+        logger.info("[AgentLoop] Form state updated (%d field(s) tracked): %s", len(_server_form_state), ", ".join(sorted(_server_form_state.keys())))
     session = _SESSIONS.get(run_id)
     if not session or not getattr(session, "_form_future", None):
         return {"ok": False, "error": "No form action is pending for this run."}
@@ -953,6 +965,13 @@ _server_selected_recipe: str = ""
 # The workflow the agent last built/selected server-side (build_workflow /
 # set_workflow). Used as the generate source when no recipe is active.
 _server_workflow_id: str = ""
+# CURRENT FORM STATE (fix 2026-09-20, seen live 16:37 experiment run): the
+# frontend sends the full form state (prompt/steps/seed/...) with every
+# form-fill ack. _execute_generate merges it into the generate payload's
+# params so set_prompt/set_steps/set_seed actually change the submitted
+# graph — previously every generation reused the workflow's baked-in
+# baseline (the 4 identical experiment images).
+_server_form_state: dict[str, Any] = {}
 # USER GPU CONTROL (user mandate 2026-08-31): the GPU the USER selected in the
 # dashboard dropdown, passed into start_agent_run. The AI can NEVER change it.
 # Empty = the user left it on auto — the app auto-picks (VRAM-aware).
@@ -1073,6 +1092,25 @@ async def _execute_generate(action: dict[str, Any]) -> str:
     except Exception as exc:
         logger.warning("[AgentLoop] Pre-generate model check could not run (%s) — proceeding anyway.", exc)
 
+    # FORM-STATE INJECTION (fix 2026-09-20, seen live 16:37 experiment run):
+    # the frontend sends the CURRENT form state (prompt/steps/seed/...) with
+    # every form-fill ack. Merge it into the generate params so the endpoint's
+    # parameter injection applies the LATEST values to the stored workflow —
+    # without this, set_prompt/set_steps only filled the form and every
+    # generation reused the workflow's baked-in baseline (the 4 IDENTICAL
+    # experiment images, all 1337.3 KB). Explicit action params win over the
+    # form state; a "resolution" string ("WxH") is converted to width/height.
+    _params = dict(action.get("params") or {})
+    for _k, _v in _server_form_state.items():
+        _params.setdefault(_k, _v)
+    _res = str(_params.get("resolution") or "").strip().lower()
+    if _res and "x" in _res and "width" not in _params and "height" not in _params:
+        _w, _, _h = _res.partition("x")
+        try:
+            _params["width"] = int(float(_w))
+            _params["height"] = int(float(_h))
+        except (TypeError, ValueError):
+            pass
     payload = {
         # PREFER the server-side built/selected workflow (fix 2026-08-31, seen
         # live 00:24 run): the plan's generate step can carry a STALE workflow
@@ -1080,7 +1118,7 @@ async def _execute_generate(action: dict[str, Any]) -> str:
         # authoritative when set.
         "workflow": str(_server_workflow_id or action.get("workflow") or _server_workflow_name()),
         "recipe_id": str(action.get("recipe_id") or _server_selected_recipe or ""),
-        "params": dict(action.get("params") or {}),
+        "params": _params,
     }
     # WORKFLOW-SOURCE ATTRIBUTION (user mandate 2026-08-31): log exactly which
     # workflow/recipe the agent is about to submit and WHY it was chosen, so a

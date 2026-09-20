@@ -16,6 +16,7 @@ import json
 import logging
 import struct
 import zlib
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -206,10 +207,17 @@ def extract_generation_info(path: Path) -> dict[str, Any] | None:
 
 
 def summarize_graph(graph: dict[str, Any]) -> dict[str, Any]:
-    """Turn an API-format prompt graph into human-readable generation settings."""
+    """Turn an API-format prompt graph into human-readable generation settings.
+
+    Extracts EVERY model the graph loads (checkpoint / diffusion model / text
+    encoder / vae / each LoRA with its strength), the sampler settings, the
+    resolution, and the prompts — so the image viewer can show the COMPLETE
+    recipe, not just the first checkpoint (fix 2026-09-20).
+    """
     summary: dict[str, Any] = {
         "positive": None, "negative": None, "seed": None, "steps": None,
         "cfg": None, "sampler": None, "scheduler": None, "checkpoint": None,
+        "resolution": None, "models": [], "loras": [],
     }
     try:
         # Sampler settings: first node carrying a "steps" input wins.
@@ -227,23 +235,73 @@ def summarize_graph(graph: dict[str, Any]) -> dict[str, Any]:
                 if isinstance(neg_ref, list) and str(neg_ref[0]) in graph:
                     summary["negative"] = graph[str(neg_ref[0])].get("inputs", {}).get("text")
                 break
-        # Checkpoint name(s): any loader node with a ckpt_name/unet_name input.
+        # Resolution: EmptyLatentImage width/height (fix 2026-09-20).
         for node in graph.values():
             inputs = node.get("inputs", {})
-            name = inputs.get("ckpt_name") or inputs.get("unet_name")
-            if name:
-                summary["checkpoint"] = name
+            if "width" in inputs and "height" in inputs:
+                summary["resolution"] = f"{inputs.get('width')} × {inputs.get('height')}"
                 break
+        # EVERY model the graph loads, by loader type (fix 2026-09-20): the
+        # old code kept only the FIRST checkpoint — the viewer could never show
+        # the text encoder, the VAE, or the LoRA stack.
+        seen_models: set[str] = set()
+        seen_loras: set[str] = set()
+        for node in graph.values():
+            inputs = node.get("inputs", {})
+            ctype = str(node.get("class_type") or "")
+            if ctype == "CheckpointLoaderSimple" and inputs.get("ckpt_name"):
+                name = str(inputs["ckpt_name"]).replace("\\", "/").rsplit("/", 1)[-1]
+                if name not in seen_models:
+                    seen_models.add(name)
+                    summary["models"].append({"type": "checkpoint", "name": name})
+                    if summary["checkpoint"] is None:
+                        summary["checkpoint"] = name
+            elif ctype == "UNETLoader" and inputs.get("unet_name"):
+                name = str(inputs["unet_name"]).replace("\\", "/").rsplit("/", 1)[-1]
+                if name not in seen_models:
+                    seen_models.add(name)
+                    summary["models"].append({"type": "diffusion model", "name": name})
+                    if summary["checkpoint"] is None:
+                        summary["checkpoint"] = name
+            elif ctype == "CLIPLoader" and inputs.get("clip_name"):
+                name = str(inputs["clip_name"]).replace("\\", "/").rsplit("/", 1)[-1]
+                if name not in seen_models:
+                    seen_models.add(name)
+                    summary["models"].append({"type": "text encoder", "name": name})
+            elif ctype == "VAELoader" and inputs.get("vae_name"):
+                name = str(inputs["vae_name"]).replace("\\", "/").rsplit("/", 1)[-1]
+                if name not in seen_models:
+                    seen_models.add(name)
+                    summary["models"].append({"type": "vae", "name": name})
+            elif ctype in ("LoraLoader", "LoraLoaderModelOnly") and inputs.get("lora_name"):
+                name = str(inputs["lora_name"]).replace("\\", "/").rsplit("/", 1)[-1]
+                if name not in seen_loras:
+                    seen_loras.add(name)
+                    summary["loras"].append({
+                        "name": name,
+                        "strength": inputs.get("strength", inputs.get("strength_model", 1.0)),
+                    })
+            # rgthree "Power Lora Loader" stores each LoRA as a NESTED dict
+            # {"on": ..., "lora": "Krea2\\<file>.safetensors", "strength": ...}
+            # (seen live 2026-08-29 in the recipe graphs).
+            for _key, val in inputs.items():
+                if isinstance(val, dict) and isinstance(val.get("lora"), str):
+                    name = str(val["lora"]).replace("\\", "/").rsplit("/", 1)[-1]
+                    if name not in seen_loras:
+                        seen_loras.add(name)
+                        summary["loras"].append({"name": name, "strength": val.get("strength", 1.0)})
     except Exception as exc:
         logger.warning("[ImageMeta] Graph summarization hit an unexpected shape (%s) — returning partial summary.", exc)
     return summary
 
 
-def recent_generations(limit: int = 5) -> list[dict[str, Any]]:
+def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict[str, Any]]:
     """Summarize the most recent saved generations (newest first).
 
     Only PNG files carry embedded ComfyUI metadata; other formats are listed
-    with empty summaries.
+    with empty summaries. include_graph (fix 2026-09-20) attaches the raw
+    embedded workflow graph so the image viewer can show the full recipe —
+    kept OFF by default so the assistant snapshot stays lean.
     """
     from backend.config import OUTPUT_DIR
 
@@ -261,12 +319,19 @@ def recent_generations(limit: int = 5) -> list[dict[str, Any]]:
     for f in png_files[:limit]:
         info = extract_generation_info(f)
         summary = summarize_graph(info["graph"]) if info else {}
-        results.append({
+        entry: dict[str, Any] = {
             "name": f.name,
             "date": f.parent.name,
+            # GENERATION DATE/TIME (fix 2026-09-20, user request): the viewer
+            # details pane must show when the image was generated, not just the
+            # date folder. The file's mtime is the closest record we have.
+            "generated_at": datetime.fromtimestamp(f.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
             "url": f"/outputs/{f.parent.name}/{f.name}",
             "summary": summary,
-        })
+        }
+        if include_graph and info:
+            entry["graph"] = info["graph"]
+        results.append(entry)
     if results:
         logger.info("[ImageMeta] Summarized %d recent generation(s); newest is %s.", len(results), results[0]["name"])
     return results

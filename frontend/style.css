@@ -1009,6 +1009,35 @@ body.resizing .topbar { transition: none; }
     gap: 2px;
     margin-bottom: 10px;
 }
+/* Collapsible raw-workflow section in the viewer Details pane (fix 2026-09-20,
+   user request: show EVERY detail about the image, including the full graph). */
+.viewer-detail-raw {
+    margin-top: 12px;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+}
+.viewer-detail-raw summary {
+    font-size: 11px;
+    color: var(--text-2);
+    cursor: pointer;
+    user-select: none;
+}
+.viewer-detail-raw summary:hover { color: var(--accent); }
+.viewer-detail-raw-pre {
+    max-height: 240px;
+    overflow: auto;
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: var(--text-2);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    margin-top: 6px;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
 .viewer-detail-key {
     font-size: 11px;
     color: var(--text-2);

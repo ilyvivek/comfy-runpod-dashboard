@@ -1754,6 +1754,7 @@ class RunPodManager:
         stage2_done = False
         t_start = time.time()
         last_heartbeat = 0.0
+        last_waiting_broadcast = 0.0  # throttle for the "waiting for ComfyUI" UI event (fix 2026-09-20)
         while time.time() < deadline:
             if self.state.status not in ("starting", "running", "creating"):
                 logger.warning("[PodManager] Aborting health check — pod status is now %s.", self.state.status)
@@ -1935,6 +1936,33 @@ class RunPodManager:
                             )
                             await self.terminate_pod(reason="model download stalled — no progress for 5 minutes")
                             return False
+                else:
+                    # WAITING-FOR-COMFYUI BROADCAST (fix 2026-09-20, seen live
+                    # 16:37 experiment run): when the port-8189 reporter is
+                    # unreachable (progress is None), the dashboard's Live
+                    # Progress panel goes SILENT — the user cannot tell if the
+                    # pod is booting or stuck. Broadcast a "waiting" event every
+                    # ~15 s so the progress-detail line shows the elapsed time
+                    # and the log box gets a "Pod setup: Setting up pod —
+                    # Waiting for ComfyUI" line instead of nothing.
+                    if elapsed - last_waiting_broadcast >= 15:
+                        last_waiting_broadcast = elapsed
+                        try:
+                            await on_progress({
+                                "stage": "Waiting for ComfyUI",
+                                "detail": f"Still waiting for ComfyUI... {elapsed:.0f} s elapsed (pod {self.state.status})",
+                                "current_file": "",
+                                "overall_percent": 0,
+                                "downloaded_mb": 0,
+                                "total_mb": 0,
+                                "speed_mbs": 0,
+                                "eta_seconds": 0,
+                                "stalled": False,
+                                "terminating": False,
+                                "failed_files": [],
+                            })
+                        except Exception as exc:
+                            logger.warning("[PodManager] Waiting-progress callback failed: %s", exc)
             await asyncio.sleep(interval)
         logger.error("[PodManager] ComfyUI did NOT become ready within %.0f seconds at %s.", timeout, self.state.proxy_base_url)
         await _emit(3, "ComfyUI did not come online in time", "failed")

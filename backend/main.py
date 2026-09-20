@@ -1295,6 +1295,12 @@ class AgentApprovalRequest(BaseModel):
 class AgentFormResultRequest(BaseModel):
     result: str = ""
     error: str = ""
+    # CURRENT FORM STATE (fix 2026-09-20, seen live 16:37 experiment run): the
+    # frontend sends the full form state (prompt/steps/seed/...) with every
+    # form-fill ack so the agent's NEXT generate can inject the latest values
+    # into the stored workflow — previously set_prompt/set_steps only filled
+    # the form and every generation reused the workflow's baked-in baseline.
+    form_state: dict[str, Any] | None = None
 
 
 @app.post("/api/agent/start")
@@ -1351,7 +1357,7 @@ async def agent_approval(run_id: str, req: AgentApprovalRequest) -> dict[str, An
 async def agent_form_result(run_id: str, req: AgentFormResultRequest) -> dict[str, Any]:
     """Receives a form-fill action outcome from the frontend bridge."""
     from backend.agent_loop import report_form_result
-    result = await report_form_result(run_id, req.result, req.error)
+    result = await report_form_result(run_id, req.result, req.error, req.form_state)
     if not result.get("ok"):
         raise HTTPException(status_code=409, detail=result.get("error") or "No form action pending.")
     return result
@@ -2105,7 +2111,10 @@ async def outputs_metadata(limit: int = 10) -> list[dict[str, Any]]:
     """
     from backend.image_metadata import recent_generations
 
-    results = recent_generations(limit=min(max(limit, 1), 25))
+    # include_graph (fix 2026-09-20): the image viewer's Details pane shows the
+    # FULL recipe — every model, every LoRA, resolution, date/time, and a
+    # collapsible raw-workflow section — so the raw embedded graph is attached.
+    results = recent_generations(limit=min(max(limit, 1), 25), include_graph=True)
     logger.info("[Server] Metadata requested for up to %d recent generation(s); returning %d.", limit, len(results))
     return results
 
