@@ -1353,38 +1353,32 @@ function sizeImageToFit(img, panelWidth = 420) {
     return { w: Math.round(w), h: Math.round(h), ratio };
 }
 
-/* Open the feedback modal for a given output image. `existing` (optional) is
-   a previously saved feedback object (from the PNG metadata or tracking) used
-   to pre-fill the text box when the user re-opens it. Feedback is TEXT-ONLY
-   (user mandate 2026-09-20): no sliders, no like/dislike buttons. */
-function openFeedbackModal(output, url, existing) {
-    const overlay = $("feedback-overlay");
-    const img = $("feedback-image");
-    img.src = url || "";
-    img.alt = output;
-    const prev = (existing && typeof existing === "object") ? existing : null;
-    // If the image fails to load (broken link), never let that block the UI —
-    // the user must always be able to close the form.
-    img.onerror = () => {
-        img.style.display = "none";
-        log(`[Dashboard] Feedback image failed to load: ${url || output}`, "warn");
-    };
-    // Size the image EXACTLY to its aspect ratio once loaded (shared helper).
-    img.onload = () => {
-        img.style.display = "";
-        const { w, h, ratio } = sizeImageToFit(img, 420);
-        console.log(`[Dashboard] Feedback image sized: ${img.naturalWidth}x${img.naturalHeight} -> ${w}x${h} (ratio ${ratio.toFixed(3)}).`);
-    };
-    $("feedback-note").value = (prev && prev.note) ? String(prev.note) : "";
-    // Remember which image we're rating.
-    overlay.dataset.output = output;
-
-    // Render the criteria list (2-column, no descriptions) so the user has
-    // ideas for what to comment on. Built from the shared backend list.
-    renderFeedbackCriteria();
-
-    overlay.hidden = false;
-    log(`[Dashboard] Feedback form opened for ${output}.`);
+/* Open the rating pane for a given output image (user request 2026-09-20:
+   the rating UI lives INSIDE the image viewer as a right-side panel — there
+   is no separate rating window anymore). `existing` (optional) is a
+   previously saved feedback object used to pre-fill the text box. */
+async function openFeedbackModal(output, url, existing) {
+    const base = String(output).replace(/\\/g, "/").split("/").pop();
+    let idx = galleryItems.findIndex((it) => it.name === base);
+    if (idx < 0) {
+        // The gallery may be stale (e.g. right after a generation) — refresh
+        // once and look again before giving up.
+        await refreshGallery();
+        idx = galleryItems.findIndex((it) => it.name === base);
+    }
+    if (idx < 0 && url) {
+        // The gallery does not know this image yet — add a temporary entry so
+        // the viewer can display it (it disappears on the next gallery
+        // refresh, which always rebuilds the list from the API).
+        galleryItems.push({ name: base, url: String(url).split("?")[0], mtime: 0, feedback: existing });
+        idx = galleryItems.length - 1;
+        log(`[Dashboard] Rating an image the gallery does not list yet — added a temporary viewer entry for ${base}.`);
+    }
+    if (idx < 0) {
+        log(`[Dashboard] Could not open the rating pane for ${output}: image not found and no URL given.`, "warn");
+        return;
+    }
+    openViewer(idx, { openRate: true, existingFeedback: existing });
 }
 
 /* Render the 12 feedback criteria as a scannable 2-column list in the
@@ -1409,14 +1403,13 @@ function renderFeedbackCriteria() {
     for (const col of cols) box.appendChild(col);
 }
 
-function closeFeedbackModal() {
-    $("feedback-overlay").hidden = true;
-}
-
 async function submitFeedback() {
-    const overlay = $("feedback-overlay");
-    const output = overlay.dataset.output || "";
+    const output = viewerRateOutput || "";
     const note = $("feedback-note").value.trim();
+    if (!output) {
+        toast("No image is selected for rating.", "error");
+        return;
+    }
     try {
         await api("/api/tracking/feedback", {
             method: "POST",
@@ -1424,7 +1417,13 @@ async function submitFeedback() {
         });
         log(`[Dashboard] Feedback saved for ${output}${note ? `: "${note}"` : " (empty note)"}`, "ok");
         toast("Thanks! Your feedback teaches the AI what you like.", "success");
-        closeFeedbackModal();
+        // Update the in-memory item so the Details pane shows the new note
+        // immediately (the next gallery refresh makes it authoritative).
+        const base = String(output).replace(/\\/g, "/").split("/").pop();
+        const item = galleryItems.find((it) => it.name === base);
+        if (item) item.feedback = { note, ts: Math.floor(Date.now() / 1000) };
+        viewerCloseRate();
+        if (viewerDetailsOpen) renderViewerDetails();
 
         // CONSENT MODEL (user mandate 2026-08-25): submitting feedback IS the
         // explicit trigger to share that ONE episode with the AI. Nothing is
@@ -1547,6 +1546,7 @@ let viewerIsVideo = false;
 let viewerDetailsOpen = false;
 let viewerStripHidden = false;   // persisted in localStorage
 let viewerMetaCache = null;      // /api/outputs/metadata (recipe summaries)
+let viewerRateOutput = "";       // which image the rate pane saves against
 let viewerDragging = false;
 let viewerDragStartX = 0, viewerDragStartY = 0;
 let viewerDragPanX = 0, viewerDragPanY = 0;
@@ -1555,8 +1555,9 @@ function viewerMedia() {
     return viewerIsVideo ? $("viewer-video") : $("viewer-image");
 }
 
-function openViewer(index) {
+function openViewer(index, opts = {}) {
     if (!galleryItems.length) return;
+    const rateWasOpen = !$("viewer-rate-pane").hidden;
     viewerIndex = Math.max(0, Math.min(index, galleryItems.length - 1));
     const item = galleryItems[viewerIndex];
     const bustUrl = `${item.url}?v=${item.mtime || 0}`;
@@ -1577,11 +1578,49 @@ function openViewer(index) {
     viewerPanX = 0; viewerPanY = 0;
     viewerDetailsOpen = false;
     $("viewer-details-pane").hidden = true;
+    $("viewer-details").textContent = "Details";
+    $("viewer-rate-pane").hidden = true;
+    $("viewer-rate").textContent = "★ Rate";
     $("viewer-overlay").hidden = false;
     renderViewerStrip();
     renderViewerDetails();
     applyViewerTransform();
     log(`[Dashboard] Viewer opened: ${item.name} (${viewerIndex + 1}/${galleryItems.length}).`);
+    // Re-open the rate pane for the NEW image when navigating with it open,
+    // or when the caller asked for it (openFeedbackModal).
+    if (opts.openRate || rateWasOpen) viewerOpenRate(opts.existingFeedback);
+}
+
+/* ---- Rate pane (user request 2026-09-20: the rating UI lives INSIDE the
+   viewer as a right-side panel; there is no separate rating window) ---- */
+
+function viewerOpenRate(existing) {
+    const item = galleryItems[viewerIndex];
+    viewerRateOutput = item ? item.name : "";
+    const prev = (existing && typeof existing === "object") ? existing
+        : (item && item.feedback && typeof item.feedback === "object") ? item.feedback : null;
+    $("feedback-note").value = (prev && prev.note) ? String(prev.note) : "";
+    renderFeedbackCriteria();
+    // Mutually exclusive with the Details pane.
+    viewerDetailsOpen = false;
+    $("viewer-details-pane").hidden = true;
+    $("viewer-details").textContent = "Details";
+    $("viewer-rate-pane").hidden = false;
+    $("viewer-rate").textContent = "Hide rate";
+    viewerZoomFit();
+    log(`[Dashboard] Rating pane opened for ${viewerRateOutput}.`);
+}
+
+function viewerCloseRate() {
+    $("viewer-rate-pane").hidden = true;
+    $("viewer-rate").textContent = "★ Rate";
+    viewerRateOutput = "";
+    viewerZoomFit();
+}
+
+function viewerToggleRate() {
+    if ($("viewer-rate-pane").hidden) viewerOpenRate();
+    else viewerCloseRate();
 }
 
 function closeViewer() {
@@ -1695,6 +1734,12 @@ function viewerToggleDetails() {
     viewerDetailsOpen = !viewerDetailsOpen;
     $("viewer-details-pane").hidden = !viewerDetailsOpen;
     $("viewer-details").textContent = viewerDetailsOpen ? "Hide details" : "Details";
+    // Mutually exclusive with the rate pane.
+    if (viewerDetailsOpen && !$("viewer-rate-pane").hidden) {
+        $("viewer-rate-pane").hidden = true;
+        $("viewer-rate").textContent = "★ Rate";
+        viewerRateOutput = "";
+    }
     // Re-fit the image to the new stage size.
     viewerZoomFit();
     if (viewerDetailsOpen) ensureViewerMeta().then(() => renderViewerDetails());
@@ -3033,12 +3078,9 @@ async function init() {
     $("custom-node-url-input").addEventListener("keydown", (e) => {
         if (e.key === "Enter") { e.preventDefault(); addCustomNode(); }
     });
-    // Feedback modal controls (text-only, user mandate 2026-09-20).
-    $("feedback-close").addEventListener("click", closeFeedbackModal);
+    // Rating pane (lives INSIDE the viewer — no separate modal, user request
+    // 2026-09-20). Text-only feedback.
     $("feedback-submit").addEventListener("click", submitFeedback);
-    $("feedback-overlay").addEventListener("click", (e) => {
-        if (e.target === $("feedback-overlay")) closeFeedbackModal();
-    });
 
     // ---- Image viewer controls (2026-09-20) ----
     $("viewer-close").addEventListener("click", closeViewer);
@@ -3050,13 +3092,7 @@ async function init() {
     $("viewer-details").addEventListener("click", viewerToggleDetails);
     $("viewer-strip-toggle").addEventListener("click", viewerToggleStrip);
     $("viewer-fullscreen").addEventListener("click", viewerToggleFullscreen);
-    $("viewer-rate").addEventListener("click", () => {
-        const item = galleryItems[viewerIndex];
-        if (!item) return;
-        const bustUrl = `${item.url}?v=${item.mtime || 0}`;
-        closeViewer();
-        openFeedbackModal(item.name, bustUrl, item.feedback);
-    });
+    $("viewer-rate").addEventListener("click", viewerToggleRate);
     $("viewer-copy-prompt").addEventListener("click", viewerCopyPrompt);
     $("viewer-copy-all").addEventListener("click", viewerCopyAll);
     $("viewer-overlay").addEventListener("click", (e) => {
@@ -3094,15 +3130,7 @@ async function init() {
         else if (k === "0") { viewerZoomFit(); e.preventDefault(); }
         else if (k === "d" || k === "D") { viewerToggleDetails(); e.preventDefault(); }
         else if (k === "f" || k === "F") { viewerToggleStrip(); e.preventDefault(); }
-        else if (k === "r" || k === "R") {
-            const item = galleryItems[viewerIndex];
-            if (item) {
-                const bustUrl = `${item.url}?v=${item.mtime || 0}`;
-                closeViewer();
-                openFeedbackModal(item.name, bustUrl, item.feedback);
-            }
-            e.preventDefault();
-        }
+        else if (k === "r" || k === "R") { viewerToggleRate(); e.preventDefault(); }
     });
     // Restore the filmstrip preference from a previous session.
     try {

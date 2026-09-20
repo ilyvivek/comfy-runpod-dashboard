@@ -1628,8 +1628,17 @@ do not duplicate them here.
 ### 3AC. IMAGE VIEWER + TEXT-ONLY FEEDBACK (2026-09-20, exe REBUILT — pending user verification)
 
 This session built a full-screen **image viewer** and converted feedback to
-**text-only** (user mandate 2026-09-20). The exe was REBUILT. The user must
-verify per the bullet tests below.
+**text-only** (user mandate 2026-09-20). FOLLOW-UP (same day, user feedback on
+the first build): (1) the INACTIVE media element (the video while an image was
+shown) rendered as an empty ghost box — CSS `display: block` overrode the
+`hidden` attribute (same bug class as the plan-card button); fixed with
+`.viewer-stage img[hidden], .viewer-stage video[hidden] { display: none; }`.
+(2) The separate rating window was REMOVED — the rating UI now lives INSIDE
+the viewer as a right-side panel (`#viewer-rate-pane`, toggled by ★ Rate / R,
+mutually exclusive with the Details pane; `openFeedbackModal` now opens the
+viewer with the pane open, refreshing the gallery first if the image is not
+listed yet). The exe was REBUILT again. The user must verify per the bullet
+tests below.
 
 **What changed:**
 1. **Image viewer** (new overlay reusing the feedback-modal shell): clicking a

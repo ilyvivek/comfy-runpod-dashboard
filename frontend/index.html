@@ -204,30 +204,6 @@
         </section>
     </main>
 
-    <!-- ===================== FEEDBACK MODAL (text-only, user mandate 2026-09-20) ===================== -->
-    <div class="feedback-overlay" id="feedback-overlay" hidden>
-        <div class="feedback-modal glass">
-            <div class="feedback-header">
-                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Rate this image</h2>
-                <button class="btn btn-ghost btn-small" id="feedback-close" title="Close">✕</button>
-            </div>
-            <div class="feedback-main">
-                <div class="feedback-image-wrap">
-                    <img id="feedback-image" alt="Generated image" />
-                </div>
-                <div class="feedback-body" id="feedback-body">
-                    <p class="feedback-guide">Your feedback teaches the AI what you like. Here are some ideas to guide your feedback:</p>
-                    <div class="feedback-criteria" id="feedback-criteria"></div>
-                    <label class="field-label" for="feedback-note">What did you like or want changed?</label>
-                    <textarea id="feedback-note" class="input" rows="3" placeholder="e.g. I love the lighting but the pose feels stiff — make it more natural and increase the breast size slightly."></textarea>
-                    <div class="feedback-actions">
-                        <button class="btn btn-primary" id="feedback-submit">Save feedback</button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-
     <!-- ===================== IMAGE VIEWER (2026-09-20) ===================== -->
     <div class="feedback-overlay viewer-overlay" id="viewer-overlay" hidden>
         <div class="viewer-modal glass">
@@ -252,6 +228,19 @@
                     <div class="viewer-details-actions">
                         <button class="btn btn-ghost btn-small" id="viewer-copy-prompt" title="Copy the prompt to the clipboard">Copy prompt</button>
                         <button class="btn btn-ghost btn-small" id="viewer-copy-all" title="Copy the whole recipe to the clipboard">Copy all</button>
+                    </div>
+                </div>
+                <!-- RATE PANE (user request 2026-09-20): the rating UI lives
+                     INSIDE the viewer as a right-side panel — there is no
+                     separate rating window anymore. Text-only feedback. -->
+                <div class="viewer-rate-pane" id="viewer-rate-pane" hidden>
+                    <div class="viewer-details-head">Rate this image</div>
+                    <p class="feedback-guide">Your feedback teaches the AI what you like. Here are some ideas to guide your feedback:</p>
+                    <div class="feedback-criteria" id="feedback-criteria"></div>
+                    <label class="field-label" for="feedback-note">What did you like or want changed?</label>
+                    <textarea id="feedback-note" class="input" rows="3" placeholder="e.g. I love the lighting but the pose feels stiff — make it more natural and increase the breast size slightly."></textarea>
+                    <div class="viewer-details-actions">
+                        <button class="btn btn-primary" id="feedback-submit">Save feedback</button>
                     </div>
                 </div>
             </div>

@@ -972,7 +972,12 @@ body.resizing .topbar { transition: none; }
     user-select: none;
     -webkit-user-drag: none;
 }
-.viewer-details-pane {
+/* The `hidden` attribute MUST win over the `display: block` above — otherwise
+   the INACTIVE media element (e.g. the video while an image is shown) renders
+   as an empty ghost box (bug found live 2026-09-20, same class of bug as the
+   plan-card button: CSS display overrides the hidden attribute). */
+.viewer-stage img[hidden], .viewer-stage video[hidden] { display: none; }
+.viewer-details-pane, .viewer-rate-pane {
     width: 340px;
     flex: 0 0 340px;
     border-left: 1px solid var(--border);
@@ -980,7 +985,7 @@ body.resizing .topbar { transition: none; }
     overflow-y: auto;
     padding: 14px 18px;
 }
-.viewer-details-pane[hidden] { display: none; }
+.viewer-details-pane[hidden], .viewer-rate-pane[hidden] { display: none; }
 .viewer-details-head {
     font-size: 12.5px;
     font-weight: 700;
