@@ -1,0 +1,27 @@
+{
+  "cases": [
+    {
+      "name": "boot",
+      "ok": true,
+      "status": "PASS",
+      "results": [
+        {
+          "name": "App boots and the frontend loads",
+          "ok": true,
+          "evidence": "Frontend logged 'Dashboard ready.'"
+        },
+        {
+          "name": "Playwright driver attaches to the real UI",
+          "ok": true,
+          "evidence": "Driver attached (mode: webview2); page title: 'Comfy RunPod Dashboard'."
+        },
+        {
+          "name": "AI Assistant panel opens",
+          "ok": true,
+          "evidence": "AI Assistant panel opened (#assistant-tab clicked)."
+        }
+      ]
+    }
+  ],
+  "generated": "2026-09-20 12:10:31 Central Daylight Time"
+}

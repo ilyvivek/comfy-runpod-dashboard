@@ -1,0 +1,479 @@
+"""Comfy RunPod Dashboard — automated test harness.
+
+Plain-English auto-runner for the Comfy RunPod Dashboard desktop app. The
+harness spawns the REAL app (the packaged exe, or source mode), tails its
+dashboard.log for milestones, drives the actual UI with Playwright (attaching
+to the app's own WebView2 window via CDP, or a Chromium browser pointed at the
+app's real URL), and reports plain-English PASS/FAIL with diagnostic evidence.
+
+Contract:
+  INPUT:  optional test names (default: all). Env vars:
+            CRD_TEST_PROMPT      — the prompt sent to the AI agent
+            CRD_TEST_DRIVER      — webview2 | browser | auto (default auto)
+            CRD_TEST_HEADLESS    — 1 to run the fallback browser headless
+            CRD_TEST_TIMEOUT_MIN — minutes from prompt send (default 5)
+  OUTPUT: scripts/test/results/last-run.txt (plain English)
+          scripts/test/results/last-run.json (machine-readable)
+  EXIT:   0 if all pass, 1 if any fail
+
+Usage:
+  .\\venv\\Scripts\\python.exe scripts\\test\\run.py                 # run all cases
+  .\\venv\\Scripts\\python.exe scripts\\test\\run.py ai_agent_generate
+
+This directory is a sidecar — the app does not import it. The app's behavior
+is not changed by the presence or absence of this directory.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+RESULTS_DIR = Path(__file__).resolve().parent / "results"
+APP_HOST = "127.0.0.1"
+APP_PORT = int(os.getenv("APP_PORT", "8777"))
+APP_URL = f"http://{APP_HOST}:{APP_PORT}/"
+EXE_PATH = REPO_ROOT / "dist" / "ComfyRunPodDashboard.exe"
+SOURCE_PYTHON = REPO_ROOT / "venv" / "Scripts" / "python.exe"
+CDP_PORT = int(os.getenv("CRD_TEST_CDP_PORT", "9334"))
+
+# The app's log line format (see desktop_app.py logging config):
+#   2026-09-20 11:42:56,495 CST [PodManager] WARNING: [PodManager] message
+LOG_LINE_RE = re.compile(
+    r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} \w{3}) \[([^\]]+)\] (INFO|WARNING|ERROR|DEBUG): (.*)$"
+)
+
+
+# ------------------------------------------------------------------ Log watcher
+
+class LogWatcher:
+    """Tail the app's dashboard.log and expose waitFor-style helpers.
+
+    The app appends to dashboard.log (dist/dashboard.log for the exe,
+    dashboard.log in the project root for source mode). We poll the file for
+    new bytes every 250 ms — Windows file locks are handled with try/except so
+    a locked file never crashes the harness.
+    """
+
+    def __init__(self, file_path: Path, label: str, start_offset: int = 0):
+        self.file_path = Path(file_path)
+        self.label = label
+        self.events: list[dict] = []
+        self.raw_lines: list[str] = []
+        self._buffer = ""
+        self._offset = start_offset
+        self._stopped = False
+        # Read any existing content past the offset once (covers the case where
+        # the app booted before the harness started tailing).
+        self._read_new_bytes()
+        self._poll_timer = None
+
+    # -- internal ------------------------------------------------------------
+    def _read_new_bytes(self) -> None:
+        try:
+            size = self.file_path.stat().st_size
+        except OSError:
+            return  # file does not exist yet — the poller will pick it up
+        if size <= self._offset:
+            return
+        try:
+            with open(self.file_path, "r", encoding="utf-8", errors="replace") as fh:
+                fh.seek(self._offset)
+                chunk = fh.read()
+                self._offset = fh.tell()
+        except OSError:
+            return  # temporarily locked — try again next tick
+        if chunk:
+            self._ingest(chunk)
+
+    def _ingest(self, chunk: str) -> None:
+        self._buffer += chunk
+        lines = self._buffer.split("\r\n") if "\r\n" in self._buffer else self._buffer.split("\n")
+        self._buffer = lines.pop()
+        for line in lines:
+            line = line.rstrip("\r")
+            if not line:
+                continue
+            self.raw_lines.append(line)
+            m = LOG_LINE_RE.match(line)
+            if m:
+                self.events.append({
+                    "time": m.group(1),
+                    "logger": m.group(2),
+                    "level": m.group(3),
+                    "message": m.group(4),
+                    "raw": line,
+                })
+
+    def start_polling(self) -> None:
+        """Begin the background poll loop (call after the app is spawned)."""
+        import threading
+        self._stopped = False
+
+        def _poll():
+            while not self._stopped:
+                self._read_new_bytes()
+                time.sleep(0.25)
+
+        self._poll_timer = threading.Thread(target=_poll, daemon=True)
+        self._poll_timer.start()
+
+    def stop(self) -> None:
+        self._stopped = True
+
+    # -- public API ----------------------------------------------------------
+    def wait_for(self, substring: str, timeout_ms: int = 30000) -> dict:
+        """Resolve when a log line containing `substring` appears, or raise on timeout."""
+        deadline = time.time() + timeout_ms / 1000.0
+        while time.time() < deadline:
+            for e in self.events:
+                if substring in e["message"]:
+                    return e
+            time.sleep(0.25)
+        raise TimeoutError(
+            f"wait_for: no log line contained {substring!r} within {timeout_ms} ms.\n"
+            f"Last 20 log lines from {self.label}:\n" + "\n".join(self.dump_last(20))
+        )
+
+    def wait_for_any(self, substrings: list[str], timeout_ms: int = 30000) -> tuple[str, dict]:
+        """Resolve when ANY of the substrings appears. Returns (matched, event)."""
+        deadline = time.time() + timeout_ms / 1000.0
+        while time.time() < deadline:
+            for e in self.events:
+                for s in substrings:
+                    if s in e["message"]:
+                        return s, e
+            time.sleep(0.25)
+        raise TimeoutError(
+            f"wait_for_any: none of {substrings!r} appeared within {timeout_ms} ms.\n"
+            f"Last 20 log lines from {self.label}:\n" + "\n".join(self.dump_last(20))
+        )
+
+    def all_since(self, timestamp: str | None = None) -> list[dict]:
+        if not timestamp:
+            return list(self.events)
+        return [e for e in self.events if e["time"] >= timestamp]
+
+    def dump_last(self, n: int) -> list[str]:
+        return self.raw_lines[-n:]
+
+    def save_to(self, directory: Path) -> Path:
+        directory.mkdir(parents=True, exist_ok=True)
+        out = directory / f"{self.label}.log"
+        out.write_text("\n".join(self.raw_lines) + "\n", encoding="utf-8")
+        return out
+
+
+# ------------------------------------------------------------------ App spawn
+
+def port_in_use(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(1.0)
+        try:
+            s.connect((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def http_get(path: str, timeout: float = 10.0) -> dict | None:
+    try:
+        with urllib.request.urlopen(f"http://{APP_HOST}:{APP_PORT}{path}", timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", "replace"))
+    except Exception:
+        return None
+
+
+def http_post(path: str, payload: dict | None = None, timeout: float = 30.0) -> dict | None:
+    data = json.dumps(payload or {}).encode("utf-8")
+    req = urllib.request.Request(
+        f"http://{APP_HOST}:{APP_PORT}{path}", data=data,
+        headers={"Content-Type": "application/json"}, method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read().decode("utf-8", "replace"))
+        except Exception:
+            return {"error": f"HTTP {e.code}"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def locate_app() -> dict:
+    """Prefer the packaged exe (what the user runs); fall back to source mode."""
+    if EXE_PATH.is_file():
+        return {"mode": "built", "cmd": [str(EXE_PATH)], "cwd": REPO_ROOT}
+    if SOURCE_PYTHON.is_file():
+        return {"mode": "source", "cmd": [str(SOURCE_PYTHON), "desktop_app.py"], "cwd": REPO_ROOT}
+    raise FileNotFoundError(
+        f"Could not find the app: no {EXE_PATH} and no {SOURCE_PYTHON}. "
+        "Build the exe (scripts\\build_exe.bat) or create the venv first."
+    )
+
+
+def log_file_for(mode: str) -> Path:
+    """The dashboard.log path the app writes to in each mode."""
+    if mode == "built":
+        return REPO_ROOT / "dist" / "dashboard.log"
+    return REPO_ROOT / "dashboard.log"
+
+
+def spawn_app(env: dict | None = None) -> dict:
+    """Launch the real app and wait for the backend + frontend to be ready.
+
+    Returns { child, log_watcher, mode, cdp_port }.
+    Raises a clear error if the app is already running (port in use) or if the
+    backend does not come up in time.
+    """
+    if port_in_use(APP_HOST, APP_PORT):
+        # The dashboard is already running. The harness needs its OWN instance
+        # (with the WebView2 CDP hook), so kill the running app and wait for
+        # the port to free up. The app's own exit failsafe fires pod
+        # termination on close — that is the $0.00 idle guarantee, not a leak.
+        print(f"[harness] Port {APP_PORT} is in use — killing the running dashboard instance "
+              f"({EXE_PATH.name}) so the harness can spawn a clean test instance...", flush=True)
+        shutdown_app(None)
+        freed = time.time() + 30.0
+        while time.time() < freed:
+            if not port_in_use(APP_HOST, APP_PORT):
+                break
+            time.sleep(0.5)
+        else:
+            raise RuntimeError(
+                f"Port {APP_PORT} is still in use after killing the dashboard. "
+                "Close whatever is holding the port and re-run the harness."
+            )
+        print("[harness] Port freed — proceeding with a clean app instance.", flush=True)
+    loc = locate_app()
+    mode = loc["mode"]
+    log_path = log_file_for(mode)
+    start_offset = log_path.stat().st_size if log_path.exists() else 0
+
+    # Enable CDP on the app's own WebView2 window so Playwright can attach to
+    # the ACTUAL app window (the same technique the MST harness uses for
+    # Electron). The env var is read by the WebView2 runtime itself.
+    run_env = {**os.environ, **(env or {})}
+    run_env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = (
+        f"--remote-debugging-port={CDP_PORT} --remote-allow-origins=*"
+    )
+
+    child = subprocess.Popen(
+        loc["cmd"], cwd=str(loc["cwd"]), env=run_env,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+    watcher = LogWatcher(log_path, "dashboard.log", start_offset=start_offset)
+    watcher.start_polling()
+
+    # Wait for the backend to accept connections (the exe boots uvicorn first).
+    backend_deadline = time.time() + 60.0
+    while time.time() < backend_deadline:
+        if http_get("/api/pod/status", timeout=3.0) is not None:
+            break
+        if child.poll() is not None:
+            raise RuntimeError(
+                f"The app process exited during boot (code {child.returncode}). "
+                f"Last 20 log lines:\n" + "\n".join(watcher.dump_last(20))
+            )
+        time.sleep(0.5)
+    else:
+        raise RuntimeError(
+            "The backend did not come up within 60 s. Last 20 log lines:\n"
+            + "\n".join(watcher.dump_last(20))
+        )
+
+    # Wait for the frontend to finish loading (its own log line).
+    try:
+        watcher.wait_for("Dashboard ready.", timeout_ms=45000)
+    except TimeoutError:
+        # Not fatal — the UI may still be usable; the driver will confirm.
+        pass
+
+    return {"child": child, "log_watcher": watcher, "mode": mode, "cdp_port": CDP_PORT}
+
+
+def shutdown_app(child: subprocess.Popen | None, image_name: str = "ComfyRunPodDashboard.exe") -> None:
+    """Kill the app by image name (belt-and-suspenders: also the child PID)."""
+    if child and child.poll() is None:
+        try:
+            child.kill()
+        except Exception:
+            pass
+    try:
+        subprocess.run(
+            ["taskkill", "/F", "/IM", image_name, "/T"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+        )
+    except Exception:
+        pass
+
+
+# ------------------------------------------------------------------ Cases
+
+def load_cases(only_names: list[str] | None = None) -> list[dict]:
+    cases_dir = Path(__file__).resolve().parent / "cases"
+    out = []
+    for name in sorted(p.name for p in cases_dir.glob("*.py")):
+        if name.startswith("_"):
+            continue
+        stem = name[:-3]
+        if only_names and stem not in only_names:
+            continue
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(f"test_case_{stem}", cases_dir / name)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        if not getattr(mod, "name", None) or not isinstance(getattr(mod, "checks", None), list):
+            raise RuntimeError(f"Test case {name} is malformed: must export name + checks=[{name, fn}]")
+        out.append(mod)
+    return out
+
+
+async def run_case(case_mod, harness: dict) -> dict:
+    results = []
+    setup_failed = None
+    if callable(getattr(case_mod, "setup", None)):
+        try:
+            await case_mod.setup(harness)
+        except Exception as e:
+            setup_failed = e
+            results.append({"name": "setup", "ok": False, "evidence": str(e)})
+    if not setup_failed:
+        try:
+            for check in case_mod.checks:
+                try:
+                    r = await check["fn"](harness)
+                    results.append({
+                        "name": check["name"],
+                        "ok": bool(r and r.get("ok")),
+                        "evidence": (r and r.get("evidence")) or "",
+                    })
+                except Exception as e:
+                    results.append({"name": check["name"], "ok": False, "evidence": str(e)})
+        finally:
+            if callable(getattr(case_mod, "teardown", None)):
+                try:
+                    await case_mod.teardown(harness)
+                except Exception as e:
+                    results.append({"name": "teardown", "ok": False, "evidence": str(e)})
+    all_ok = all(r["ok"] for r in results)
+    return {"name": case_mod.name, "ok": all_ok, "status": "PASS" if all_ok else "FAIL", "results": results}
+
+
+# ------------------------------------------------------------------ Report
+
+# The Windows console (cp1252) cannot print Unicode symbols like → or ✓, so the
+# report is sanitized to ASCII-safe text (the .json keeps the raw evidence).
+_ASCII_MAP = {
+    "→": "->", "✓": "OK", "✗": "FAIL", "⏳": "[wait]", "⚠": "[!]",
+    "✕": "X", "⏭": "[skip]", "—": "-", "–": "-", "’": "'", "‘": "'",
+    "“": '"', "”": '"', "…": "...", "·": "-", "│": "|", "▌": "#",
+}
+
+
+def _ascii_safe(text: str) -> str:
+    for k, v in _ASCII_MAP.items():
+        text = text.replace(k, v)
+    return text.encode("ascii", "replace").decode("ascii")
+
+
+def write_report(all_results: list[dict]) -> str:
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    lines = [f"Comfy RunPod Dashboard Test Harness - {time.strftime('%Y-%m-%d %H:%M:%S %Z')}"]
+    lines.append("=" * 72)
+    if not all_results:
+        lines.append("No test cases ran.")
+    for r in all_results:
+        passed = sum(1 for c in r["results"] if c["ok"])
+        total = len(r["results"])
+        lines.append(f"{r['status']}  {r['name']}.py -> {passed}/{total} checks passed")
+        for c in r["results"]:
+            mark = "OK " if c["ok"] else "FAIL"
+            suffix = f" - {c['evidence']}" if c["evidence"] else ""
+            lines.append(f"   {mark}  {c['name']}{suffix}")
+    total_cases = len(all_results)
+    passed_cases = sum(1 for r in all_results if r["ok"])
+    failed_cases = sum(1 for r in all_results if not r["ok"])
+    lines.append("")
+    lines.append(f"Overall: {passed_cases}/{total_cases} passed, {failed_cases} failed. Exit code {0 if all(r['ok'] for r in all_results) else 1}.")
+    txt = _ascii_safe("\n".join(lines) + "\n")
+    (RESULTS_DIR / "last-run.txt").write_text(txt, encoding="utf-8")
+    (RESULTS_DIR / "last-run.json").write_text(
+        json.dumps({"cases": all_results, "generated": time.strftime("%Y-%m-%d %H:%M:%S %Z")}, indent=2, default=str),
+        encoding="utf-8",
+    )
+    return txt
+
+
+# ------------------------------------------------------------------ Main
+
+def main() -> int:
+    import asyncio
+
+    # The Windows console (cp1252) cannot print some Unicode — never crash on a
+    # log line; replace unencodable characters instead.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+    only_names = sys.argv[1:] or None
+    cases = load_cases(only_names)
+    if not cases:
+        sys.stderr.write(f"No test cases found{(' matching: ' + ', '.join(only_names)) if only_names else ''}.\n")
+        return 1
+
+    spawned = None
+    try:
+        spawned = spawn_app()
+    except Exception as e:
+        sys.stderr.write("FATAL: " + str(e) + "\n")
+        write_report([{"name": "harness", "ok": False, "status": "FAIL",
+                       "results": [{"name": "spawn_app", "ok": False, "evidence": str(e)}]}])
+        return 1
+
+    harness = {
+        "log_watcher": spawned["log_watcher"],
+        "app_process": spawned["child"],
+        "mode": spawned["mode"],
+        "cdp_port": spawned["cdp_port"],
+        "app_url": APP_URL,
+        "http_get": http_get,
+        "http_post": http_post,
+        "terminate_pod": lambda: http_post("/api/pod/terminate", timeout=20),
+        "results_dir": RESULTS_DIR,
+    }
+
+    all_results = []
+    try:
+        for c in cases:
+            r = asyncio.run(run_case(c, harness))
+            all_results.append(r)
+    finally:
+        # Save the run's log lines for evidence, then shut the app down.
+        try:
+            spawned["log_watcher"].save_to(RESULTS_DIR)
+        except Exception:
+            pass
+        spawned["log_watcher"].stop()
+        shutdown_app(spawned["child"])
+
+    txt = write_report(all_results)
+    sys.stdout.write(txt)
+    return 0 if all(r["ok"] for r in all_results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,8 @@
+Comfy RunPod Dashboard Test Harness - 2026-09-20 12:10:31 Central Daylight Time
+========================================================================
+PASS  boot.py -> 3/3 checks passed
+   OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
+   OK   Playwright driver attaches to the real UI - Driver attached (mode: webview2); page title: 'Comfy RunPod Dashboard'.
+   OK   AI Assistant panel opens - AI Assistant panel opened (#assistant-tab clicked).
+
+Overall: 1/1 passed, 0 failed. Exit code 0.
