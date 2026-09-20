@@ -174,17 +174,26 @@ def write_feedback_metadata(path: Path, feedback: dict[str, Any]) -> bool:
     return _write_png_text_chunk(path, "feedback", value)
 
 
-def read_feedback_metadata(path: Path) -> dict[str, Any] | None:
-    """Read the 'feedback' chunk embedded in a PNG (if any). Returns None if absent."""
+def write_intent_metadata(path: Path, intent: str) -> bool:
+    """Embed an EXPERIMENT TEST INTENT (1-2 sentences) into the PNG itself.
+
+    EXPERIMENT INTENT (user mandate 2026-09-20): when the AI runs an
+    experiment batch, each generate step carries an "intent" — what THIS test
+    changes and what the user should look for. Writing it into the image's own
+    metadata keeps the intent with the image forever, so the Details pane and
+    the Rate pane can show it when the user rates the test image. Stored as a
+    plain 'intent' tEXt chunk. Returns True on success.
+    """
+    if not intent or not str(intent).strip():
+        return False
+    return _write_png_text_chunk(path, "intent", str(intent).strip())
+
+
+def read_intent_metadata(path: Path) -> str | None:
+    """Read the 'intent' chunk embedded in a PNG (if any). Returns None if absent."""
     chunks = _read_png_text_chunks(path)
-    raw = chunks.get("feedback")
-    if not raw:
-        return None
-    try:
-        parsed = json.loads(raw)
-        return parsed if isinstance(parsed, dict) else None
-    except (json.JSONDecodeError, ValueError):
-        return None
+    raw = chunks.get("intent")
+    return str(raw).strip() if raw and str(raw).strip() else None
 
 
 def extract_generation_info(path: Path) -> dict[str, Any] | None:
@@ -319,6 +328,12 @@ def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict
     for f in png_files[:limit]:
         info = extract_generation_info(f)
         summary = summarize_graph(info["graph"]) if info else {}
+        # EXPERIMENT INTENT (user mandate 2026-09-20): read the intent chunk
+        # the generate endpoint wrote into the image, so the viewer's Details
+        # + Rate panes can show what THIS test was for.
+        intent = read_intent_metadata(f)
+        if intent:
+            summary["intent"] = intent
         entry: dict[str, Any] = {
             "name": f.name,
             "date": f.parent.name,

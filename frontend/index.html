@@ -210,10 +210,8 @@
             <div class="viewer-topbar">
                 <span class="viewer-filename" id="viewer-filename">—</span>
                 <div class="viewer-controls">
-                    <button class="btn btn-ghost btn-small" id="viewer-prev" title="Previous image">◀</button>
-                    <button class="btn btn-ghost btn-small" id="viewer-up" title="Previous image">▲</button>
-                    <button class="btn btn-ghost btn-small" id="viewer-down" title="Next image">▼</button>
-                    <button class="btn btn-ghost btn-small" id="viewer-next" title="Next image">▶</button>
+                    <!-- Arrow buttons REMOVED (user mandate 2026-09-20): the
+                         keyboard arrow keys (←/→/↑/↓) still navigate. -->
                     <button class="btn btn-ghost btn-small" id="viewer-zoom-out" title="Zoom out">−</button>
                     <button class="btn btn-ghost btn-small" id="viewer-zoom-fit" title="Fit to window">Fit</button>
                     <span class="viewer-zoom-pct" id="viewer-zoom-pct">100%</span>
@@ -247,6 +245,11 @@
                 <div class="viewer-rate-pane" id="viewer-rate-pane" hidden>
                     <div class="viewer-details-head">Rate this image</div>
                     <div class="viewer-rate-target" id="viewer-rate-target">—</div>
+                    <!-- EXPERIMENT TEST INTENT (user mandate 2026-09-20): the AI's
+                         experiment plan puts a 1-2 sentence "intent" on each test
+                         image — shown here so the user knows what THIS test was
+                         for when they rate it. -->
+                    <div class="viewer-rate-intent" id="viewer-rate-intent" hidden></div>
                     <p class="feedback-guide">Your feedback teaches the AI what you like. Here are some ideas to guide your feedback:</p>
                     <div class="feedback-criteria" id="feedback-criteria"></div>
                     <label class="field-label" for="feedback-note">What did you like or want changed?</label>

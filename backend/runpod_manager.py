@@ -980,6 +980,42 @@ class RunPodManager:
                 # largest single model so we never under-size.
                 concurrent = max((_model_vram_gb(m) for m in models), default=0.0)
             min_vram = concurrent + 2.0  # headroom for activations + ComfyUI
+            # RESOLUTION-AWARE VRAM BUMP (user mandate 2026-09-20): the
+            # concurrent-load floor above is sized for ~1024x1024. The default
+            # resolution now FOLLOWS the model (Krea-2 -> 4K UHD 3840x2160), and
+            # a 4K latent is ~8x the pixels of 1024^2, so the generation needs
+            # more VRAM. Conservative estimate: scale the concurrent load by the
+            # latent-pixel ratio, capped at +25 GB so a 4K Krea-2 set (~19 GB
+            # concurrent) demands a 48 GB card (A6000/A40/L40) — never a 24 GB
+            # card that would OOM. The exact number is tuned after the first
+            # real 4K run.
+            try:
+                from backend.recipe_library import model_max_resolution
+                _base = next(
+                    (m for m in models if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints")),
+                    None,
+                )
+                if _base:
+                    _mw, _mh = model_max_resolution(_base)
+                    _ratio = ((_mw / 8.0) * (_mh / 8.0)) / (128.0 * 128.0)
+                    if _ratio > 1.0:
+                        _bump = min(concurrent * (_ratio - 1.0), 25.0)
+                        min_vram = concurrent + 2.0 + _bump
+                        logger.info(
+                            "[PodManager] Resolution-aware VRAM bump: base model max %dx%d -> latent ratio %.1fx, +%.0f GB (floor now %.0f GB).",
+                            _mw, _mh, _ratio, _bump, min_vram,
+                        )
+            except Exception as exc:
+                logger.warning("[PodManager] Resolution-aware VRAM bump could not run (%s) — using the model-size floor only.", exc)
+            # USER-PICK-TOO-SMALL WARNING (user mandate 2026-09-20): when the
+            # user manually picked a GPU below the resolution-aware floor, say so
+            # clearly — the pick will be dropped (never silently downgraded) and
+            # the ladder will use a bigger card or fail with a clear message.
+            if user_vram > 0 and user_vram < min_vram:
+                logger.warning(
+                    "[PodManager] The user-selected GPU has %.0f GB VRAM but the queued models at the default resolution need >= %.0f GB — the pick is too small and will be skipped (the ladder will use a bigger card).",
+                    user_vram, min_vram,
+                )
             # FALLBACK STRATEGY (fix 2026-08-27, seen live): the ladder used to
             # fall back to the cheapest way that merely met the VRAM floor.
             # When the user's 48 GB A40 was sold out, it deployed a 24 GB RTX

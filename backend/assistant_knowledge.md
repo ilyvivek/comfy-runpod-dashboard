@@ -386,6 +386,16 @@ NOT acceptable for this quality bar unless the user explicitly demands a
 legacy workflow. Use these as a rough guide only — the exact requirement
 depends on the selected model and resolution.
 
+**RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20):** the app's
+workflow builder defaults to the SELECTED model's max resolution at 16:9 —
+Krea-2 → **3840×2160 (4K UHD)**, Flux → 2048×1152, SDXL → 1536×864, SD 1.5 →
+1024×576, unknown → 2048×1152. The BUILDING BLOCKS show each model's
+`max_resolution`. NEVER pick a model because of its resolution, and only set a
+specific width/height when the user asked for a specific size. The GPU ladder
+is now RESOLUTION-AWARE: a 4K Krea-2 set demands a 48 GB+ card (A6000/A40/L40,
+~$0.33–0.44/hr) — a 24 GB card would run out of memory, so the ladder skips it
+and the user's manual pick is clearly warned about if it is too small.
+
 ### GPU selection rule (cheapest viable, AFTER the model is chosen)
 
 Once the model is selected (always a best-quality option above), pick the
@@ -1034,7 +1044,10 @@ minutes from the user's prompt. Keep your reply SHORT so the plan streams fast:
 - Queue AT MOST 2-3 LoRAs. The diffusion model + text encoder + vae are
   required; LoRAs are optional flavor — pick the 2-3 that matter most.
 - Do NOT add optional steps like set_resolution unless the user asked for a
-  specific size — the workflow builder has sensible defaults.
+  specific size — the workflow builder defaults to the SELECTED model's max
+  resolution at 16:9. RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate
+  2026-09-20): never pick a model because of its resolution; use the selected
+  model's max (shown in the BUILDING BLOCKS as `max_resolution`).
 - Keep every step note to a few words.
 
 ### FULL PLAN, ALL THE WAY TO GENERATION (MANDATORY)
@@ -1068,7 +1081,7 @@ Full-plan example:
   {"step": 2, "action": {"type": "set_negative_prompt", "value": "the matching negative prompt"}, "note": "Negative prompt"},
   {"step": 3, "action": {"type": "add_model", "model_type": "checkpoints", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the checkpoint you chose"},
   {"step": 4, "action": {"type": "add_model", "model_type": "loras", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the LoRA you chose"},
-  {"step": 5, "action": {"type": "build_workflow", "name": "fresh-from-queued", "params": {"prompt": "the full prompt", "negative_prompt": "the negative", "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple", "width": 1024, "height": 1024, "seed": 0, "denoise": 1.0}, "context": "Built from the queued models for this prompt"}, "note": "Build a fresh workflow from the queued models"},
+  {"step": 5, "action": {"type": "build_workflow", "name": "fresh-from-queued", "params": {"prompt": "the full prompt", "negative_prompt": "the negative", "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple", "width": 0, "height": 0, "seed": 0, "denoise": 1.0}, "context": "Built from the queued models for this prompt"}, "note": "Build a fresh workflow from the queued models (resolution follows the model)"},
   {"step": 6, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING) — GPU auto-selected to fit the queued models"},
   {"step": 7, "action": {"type": "generate"}, "note": "Generate the image"}
 ]}
@@ -1569,6 +1582,13 @@ an expert. Read it before proposing any plan that generates an image.
     reused the workflow's baked-in baseline and the batch produced 4 IDENTICAL
     images). For a multi-test experiment, emit set_prompt / set_steps /
     set_seed BEFORE each generate to vary exactly one variable per test.
+  - **EXPERIMENT INTENT (user mandate 2026-09-20):** EVERY experiment generate
+    step MUST carry an `intent` field — 1–2 plain-English sentences saying what
+    THIS test changes and what the user should look for, e.g.
+    `{"type": "generate", "intent": "Test 2 — steps 12 vs 8: does more sampling fix the plasticky skin?"}`.
+    The app saves the intent into the image's own metadata and shows it in the
+    Details + Rate panes, so the user knows what each test image is for when
+    they rate it. NEVER leave intent empty on an experiment generate step.
 - For EACH prompt the user requests, select the configuration (checkpoint,
   LoRAs, settings) that best optimizes THAT prompt independently — do not reuse
   the previous prompt's configuration unless it is genuinely the best fit.
@@ -1863,6 +1883,17 @@ persists even if the pod is later auto-terminated. The user can:
   on the local computer, uploads it to the user's HF repo
   (`comfy-runpod-models`), deletes the temp file, and replaces the model's URL
   with the HF mirror so future pods download from a stable source.
+
+**The stall popup fires during AGENT and MANUAL generations too (fix
+2026-09-20, seen live 17:15 run):** the AgentLoop's generate path and the
+manual Generate path used to wait for ComfyUI WITHOUT the live-progress relay,
+so during an AI/manual run NO download progress and NO stall popup reached the
+dashboard (the user watched a 1-2 MB/s download crawl for 10+ minutes with no
+window). Both paths now pass the shared boot-progress relay, so the Live
+Progress panel streams download percent/speed/ETA and the stall popup appears
+~1 minute into a slow download (anything under 100 MB/s for 60 s is flagged
+stalled by the pod-side watcher). If the user reports a slow boot with no
+popup, the exe is STALE — rebuild.
 
 ## 19. Prompt-before-generate rule
 

@@ -357,7 +357,7 @@ Available action types:
                                                     future decisions are guided by it. The
                                                     graph is the API-format workflow you built
                                                     (e.g. via build_workflow).
-- {"type": "build_workflow", "name": "short name", "params": {"prompt": "...", "negative_prompt": "...", "steps": 28, "cfg": 7.0, "sampler": "dpmpp_2m", "scheduler": "karras", "width": 1024, "height": 1024, "seed": 0, "denoise": 1.0}, "context": "plain-English description", "custom_nodes": ["pack1"]}
+- {"type": "build_workflow", "name": "short name", "params": {"prompt": "...", "negative_prompt": "...", "steps": 28, "cfg": 7.0, "sampler": "dpmpp_2m", "scheduler": "karras", "width": 0, "height": 0, "seed": 0, "denoise": 1.0}, "context": "plain-English description", "custom_nodes": ["pack1"]}
                                                     — MANDATORY (user mandate 2026-08-31):
                                                     build a FRESH workflow from the EXACT
                                                     queued model files and make it the active
@@ -377,6 +377,14 @@ Available action types:
                                                     the graph yourself — just the params and
                                                     the queued models. See WORKFLOW SELECTION
                                                     POLICY below.
+                                                    RESOLUTION ALWAYS FOLLOWS THE MODEL (user
+                                                    mandate 2026-09-20): leave width/height as
+                                                    0 (or omit them) so the app uses the
+                                                    SELECTED model's max resolution at 16:9
+                                                    (Krea-2 -> 3840x2160 4K UHD). NEVER pick
+                                                    a model because of its resolution, and only
+                                                    set a specific width/height when the user
+                                                    asked for a specific size.
 - {"type": "record_feedback", "output": "filename.png", "note": "what the user said"}
                                                     — record the user's feedback on a
                                                     generated image into the tracking file
@@ -566,6 +574,13 @@ EXPERIMENTATION: each guidelines section ends with an "Open questions:" block
   after each generate step. Cover sections round-robin — never test the same
   section twice in a row while others still hold open questions. Every test
   costs real GPU money while the pod runs, so keep batches short and say so.
+- EVERY experiment generate step MUST carry an "intent" field (user mandate
+  2026-09-20): 1–2 plain-English sentences saying what THIS test changes and
+  what the user should look for, e.g.
+  {"type": "generate", "intent": "Test 2 — steps 12 vs 8: does more sampling fix the plasticky skin?"}
+  The app saves the intent into the image's own metadata and shows it in the
+  Details + Rate panes, so the user knows what each test image is for when
+  they rate it. NEVER leave intent empty on an experiment generate step.
 After the user rates the tests, process them like any episode (loop above)
 and update the Open questions block to reflect what was learned.
 
@@ -652,7 +667,9 @@ prompt. Keep your reply SHORT so the plan streams fast:
 - Queue AT MOST 2-3 LoRAs. The diffusion model + text encoder + vae are
   required; LoRAs are optional flavor — pick the 2-3 that matter most.
 - Do NOT add optional steps like set_resolution unless the user asked for a
-  specific size — the workflow builder has sensible defaults.
+  specific size — the workflow builder defaults to the SELECTED model's max
+  resolution at 16:9 (Krea-2 -> 4K UHD 3840x2160). RESOLUTION ALWAYS FOLLOWS
+  THE MODEL: never pick a model for its resolution.
 - Keep every step note to a few words.
 
 FULL PLAN, ALL THE WAY TO GENERATION (MANDATORY): when the user asks to create
@@ -685,7 +702,7 @@ Full-plan example:
   {"step": 2, "action": {"type": "set_negative_prompt", "value": "the matching negative prompt"}, "note": "Negative prompt"},
   {"step": 3, "action": {"type": "add_model", "model_type": "checkpoints", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the checkpoint you chose"},
   {"step": 4, "action": {"type": "add_model", "model_type": "loras", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the LoRA you chose"},
-  {"step": 5, "action": {"type": "build_workflow", "name": "fresh-from-queued", "params": {"prompt": "the full prompt", "negative_prompt": "the negative", "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple", "width": 1024, "height": 1024, "seed": 0, "denoise": 1.0}, "context": "Built from the queued models for this prompt"}, "note": "Build a fresh workflow from the queued models"},
+  {"step": 5, "action": {"type": "build_workflow", "name": "fresh-from-queued", "params": {"prompt": "the full prompt", "negative_prompt": "the negative", "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple", "width": 0, "height": 0, "seed": 0, "denoise": 1.0}, "context": "Built from the queued models for this prompt"}, "note": "Build a fresh workflow from the queued models (resolution follows the model)"},
   {"step": 6, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING) — GPU auto-selected to fit the queued models"},
   {"step": 7, "action": {"type": "generate"}, "note": "Generate the image"}
 ]}
@@ -1288,10 +1305,18 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         # carries what the app's graph builder will wire it up with, so the AI
         # plans the COMPLETE set up-front (diffusion needs text encoder + vae;
         # a lora is applied via MODEL+CLIP).
+        # RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20): each
+        # base model shows its MAX resolution (16:9) so the AI uses the SELECTED
+        # model's max — it NEVER picks a model for its resolution.
+        def _mr(m: dict[str, Any]) -> str:
+            mr = m.get("max_resolution")
+            if isinstance(mr, (list, tuple)) and len(mr) == 2:
+                return f"{mr[0]}x{mr[1]} (16:9 max)"
+            return "2048x1152 (16:9 max)"
         for ck in bb_ckpts[:10]:
-            lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself) | contexts: {', '.join(ck.get('contexts') or [])}")
+            lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'} | max_resolution: {_mr(ck)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself) | contexts: {', '.join(ck.get('contexts') or [])}")
         for dm in bb_diffusion[:10]:
-            lines.append(f"    diffusion model: {dm.get('filename')} | url: {dm.get('url') or 'MISSING'} | loader: UNETLoader (MODEL only — REQUIRES a text_encoder + vae queued too) | contexts: {', '.join(dm.get('contexts') or [])}")
+            lines.append(f"    diffusion model: {dm.get('filename')} | url: {dm.get('url') or 'MISSING'} | max_resolution: {_mr(dm)} | loader: UNETLoader (MODEL only — REQUIRES a text_encoder + vae queued too) | contexts: {', '.join(dm.get('contexts') or [])}")
         for te in bb_text[:10]:
             lines.append(f"    text encoder: {te.get('filename')} | url: {te.get('url') or 'MISSING'} | loader: CLIPLoader (CLIP only) | contexts: {', '.join(te.get('contexts') or [])}")
         for lo in bb_loras[:10]:

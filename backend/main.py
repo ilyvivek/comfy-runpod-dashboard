@@ -138,6 +138,61 @@ async def broadcast(event: dict[str, Any]) -> None:
     _fire_listeners_for_event(event)
 
 
+async def _relay_boot_progress(data: dict[str, Any]) -> None:
+    """Relay LIVE setup progress (download percent/speed/ETA/stall) from the pod.
+
+    SHARED RELAY (fix 2026-09-20, seen live 17:15 run): the AgentLoop's
+    generate path and the manual generate path called wait_until_comfy_ready
+    WITHOUT on_progress, so during an AI/manual generation NO boot-progress
+    events reached the dashboard — no download progress, no stalled_files
+    relay, and NO STALL POPUP (the user watched a 1-2 MB/s download crawl for
+    10+ minutes with no window). This module-level relay is passed as
+    on_progress by the pod-start endpoint, the manual generate endpoint, AND
+    the AgentLoop's generate executor, so every readiness wait streams live
+    progress and stall flags to the frontend.
+    """
+    logger.info(
+        "[Server] Boot progress: stage=%s file=%s %s/%s MB (%s%%) at %s MB/s ETA %ss stalled=%s",
+        data.get("stage"), data.get("current_file") or "-",
+        data.get("downloaded_mb"), data.get("total_mb"), data.get("overall_percent"),
+        data.get("speed_mbs"), data.get("eta_seconds"), data.get("stalled"),
+    )
+    # PER-FILE COMPLETION LOG (added 2026-08-29): log clearly when a model
+    # download finishes so a future diagnosis can see exactly which files
+    # made it onto the pod vs. which failed. The pod's own download log is
+    # NOT captured in the dashboard log, so this is the only per-file record.
+    if data.get("stage") == "Downloading models" and data.get("overall_percent") == 100:
+        logger.info("[Server] Model download COMPLETE: %s (%s MB).", data.get("current_file") or "-", data.get("downloaded_mb"))
+    if data.get("failed_files"):
+        logger.error(
+            "[Server] Boot progress reports FAILED download(s): %s (expected all queued models to succeed). "
+            "These files will be MISSING on the pod and generation will fail with 'not in []'.",
+            data["failed_files"],
+        )
+    # STALL RELAY (2026-09-01): the pod only knows filenames — enrich the
+    # event with the queued model's full metadata (url, type, size_mb) so
+    # the frontend popup can show WHICH model stalled and where it was
+    # downloading from. Popup-only: the download is NOT killed.
+    stalled_names = data.get("stalled_files") or []
+    if stalled_names:
+        queued = runpod_manager.state.queued_models or []
+        for name in stalled_names:
+            match = next((m for m in queued if (m.get("filename") or "") == name), None)
+            if match:
+                data["stalled_model"] = {
+                    "filename": name,
+                    "url": match.get("url", ""),
+                    "type": match.get("type", ""),
+                    "size_mb": match.get("size_mb", 0),
+                }
+                logger.warning(
+                    "[Server] Stall detected for model '%s' (url=%.120s, type=%s) — relaying to frontend popup.",
+                    name, match.get("url", ""), match.get("type", ""),
+                )
+                break  # one popup per event
+    await broadcast({"type": "boot_progress", "data": data})
+
+
 def _fire_listeners_for_event(event: dict[str, Any]) -> None:
     """Fire any approved listeners whose condition matches a broadcast event.
 
@@ -364,46 +419,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
 
     async def _on_boot_progress(data: dict[str, Any]) -> None:
         """Relay LIVE setup progress (download percent/speed/ETA/stall) from the pod."""
-        logger.info(
-            "[Server] Boot progress: stage=%s file=%s %s/%s MB (%s%%) at %s MB/s ETA %ss stalled=%s",
-            data.get("stage"), data.get("current_file") or "-",
-            data.get("downloaded_mb"), data.get("total_mb"), data.get("overall_percent"),
-            data.get("speed_mbs"), data.get("eta_seconds"), data.get("stalled"),
-        )
-        # PER-FILE COMPLETION LOG (added 2026-08-29): log clearly when a model
-        # download finishes so a future diagnosis can see exactly which files
-        # made it onto the pod vs. which failed. The pod's own download log is
-        # NOT captured in the dashboard log, so this is the only per-file record.
-        if data.get("stage") == "Downloading models" and data.get("overall_percent") == 100:
-            logger.info("[Server] Model download COMPLETE: %s (%s MB).", data.get("current_file") or "-", data.get("downloaded_mb"))
-        if data.get("failed_files"):
-            logger.error(
-                "[Server] Boot progress reports FAILED download(s): %s (expected all queued models to succeed). "
-                "These files will be MISSING on the pod and generation will fail with 'not in []'.",
-                data["failed_files"],
-            )
-        # STALL RELAY (2026-09-01): the pod only knows filenames — enrich the
-        # event with the queued model's full metadata (url, type, size_mb) so
-        # the frontend popup can show WHICH model stalled and where it was
-        # downloading from. Popup-only: the download is NOT killed.
-        stalled_names = data.get("stalled_files") or []
-        if stalled_names:
-            queued = runpod_manager.state.queued_models or []
-            for name in stalled_names:
-                match = next((m for m in queued if (m.get("filename") or "") == name), None)
-                if match:
-                    data["stalled_model"] = {
-                        "filename": name,
-                        "url": match.get("url", ""),
-                        "type": match.get("type", ""),
-                        "size_mb": match.get("size_mb", 0),
-                    }
-                    logger.warning(
-                        "[Server] Stall detected for model '%s' (url=%.120s, type=%s) — relaying to frontend popup.",
-                        name, match.get("url", ""), match.get("type", ""),
-                    )
-                    break  # one popup per event
-        await broadcast({"type": "boot_progress", "data": data})
+        await _relay_boot_progress(data)
 
     async def _on_live_download(data: dict[str, Any]) -> None:
         """Relay LIVE-DOWNLOAD progress (a model added to a RUNNING pod).
@@ -729,7 +745,12 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # ComfyUI to confirm it is accepting before we even build the workflow.
     if not runpod_manager.state.comfy_ready:
         logger.warning("[Server] Generate requested but ComfyUI is not ready yet (status=%s) — waiting before submitting (seen live: 404 on /prompt).", runpod_manager.state.status)
-        ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0)
+        # BOOT-PROGRESS RELAY (fix 2026-09-20, seen live 17:15 run): the manual
+        # generate path used to wait BLIND (no on_progress) — no download
+        # progress and NO STALL POPUP during a slow boot. Pass the shared relay
+        # so the Live Progress panel + stall popup work here exactly like the
+        # pod-start path.
+        ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0, on_progress=_relay_boot_progress)
         if not ready:
             raise HTTPException(status_code=409, detail="ComfyUI did not become ready in time — generation cancelled.")
         logger.info("[Server] ComfyUI became ready — proceeding with generation.")
@@ -797,8 +818,11 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 cfg=float(_p.get("cfg") or 7.0),
                 sampler=str(_p.get("sampler") or "dpmpp_2m"),
                 scheduler=str(_p.get("scheduler") or "karras"),
-                width=int(_p.get("width") or 1024),
-                height=int(_p.get("height") or 1024),
+                # RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20):
+                # 0 = let build_workflow_from_models use the SELECTED model's max
+                # at 16:9 (Krea-2 -> 4K UHD 3840x2160).
+                width=int(_p.get("width") or 0),
+                height=int(_p.get("height") or 0),
                 seed=int(_p.get("seed") or 0),
                 denoise=float(_p.get("denoise") or 1.0),
             )
@@ -1128,6 +1152,19 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         try:
             await _active_client.listen_progress(prompt_id, on_event=lambda e: asyncio.create_task(broadcast(e)))
             saved = await _active_client.download_outputs(prompt_id)
+            # EXPERIMENT INTENT (user mandate 2026-09-20): when the AI's
+            # experiment plan put an "intent" on this generate step (what THIS
+            # test changes and what to look for), write it into each saved
+            # PNG's own metadata so the Details + Rate panes can show it when
+            # the user rates the test image.
+            _intent = str(params.get("intent") or "").strip()
+            if _intent:
+                try:
+                    from backend.image_metadata import write_intent_metadata
+                    for _p in saved:
+                        write_intent_metadata(Path(_p), _intent)
+                except Exception as exc:
+                    logger.warning("[Server] Could not write experiment intent into the image metadata: %s", exc)
             await broadcast({"type": "generation_done", "data": {"prompt_id": prompt_id, "files": [str(p) for p in saved]}})
             runpod_manager.touch_activity()
             # Record this generation's settings + output to the tracking file
@@ -1148,6 +1185,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     "loras": queued_loras,
                     "gpu": runpod_manager.state.gpu_label or "",
                     "output": str(saved[0]) if saved else "",
+                    "intent": params.get("intent") or "",
                 })
             except Exception as exc:
                 logger.warning("[Server] Could not record generation to tracking: %s", exc)
@@ -3204,8 +3242,11 @@ async def build_workflow_from_models(req: BuildWorkflowRequest) -> dict[str, Any
             cfg=float(params.get("cfg") or 7.0),
             sampler=str(params.get("sampler") or "dpmpp_2m"),
             scheduler=str(params.get("scheduler") or "karras"),
-            width=int(params.get("width") or 1024),
-            height=int(params.get("height") or 1024),
+            # RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20):
+            # 0 = let build_workflow_from_models use the SELECTED model's max
+            # at 16:9 (Krea-2 -> 4K UHD 3840x2160).
+            width=int(params.get("width") or 0),
+            height=int(params.get("height") or 0),
             seed=int(params.get("seed") or 0),
             denoise=float(params.get("denoise") or 1.0),
         )

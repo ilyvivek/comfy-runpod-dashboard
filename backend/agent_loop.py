@@ -854,8 +854,11 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             cfg=float(params.get("cfg") or 7.0),
             sampler=str(params.get("sampler") or "dpmpp_2m"),
             scheduler=str(params.get("scheduler") or "karras"),
-            width=int(params.get("width") or 1024),
-            height=int(params.get("height") or 1024),
+            # RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20):
+            # 0 = let build_workflow_from_models use the SELECTED model's max
+            # at 16:9 (Krea-2 -> 4K UHD 3840x2160).
+            width=int(params.get("width") or 0),
+            height=int(params.get("height") or 0),
             seed=int(params.get("seed") or 0),
             denoise=float(params.get("denoise") or 1.0),
         )
@@ -996,7 +999,7 @@ async def _execute_generate(action: dict[str, Any]) -> str:
     error), mirroring the frontend's waitForGenerationDone behavior."""
     from backend.runpod_manager import runpod_manager
     from backend.assistant import get_last_generation_error
-    from backend.main import GenerateRequest, generate as generate_endpoint
+    from backend.main import GenerateRequest, generate as generate_endpoint, _relay_boot_progress
 
     # WAIT-FOR-READY GUARANTEE (user report 2026-08-29): the agent must fire
     # generate once ComfyUI is up, not error out if the pod is still booting.
@@ -1005,7 +1008,13 @@ async def _execute_generate(action: dict[str, Any]) -> str:
     if runpod_manager.state.status in ("running", "creating", "starting"):
         if not runpod_manager.state.comfy_ready:
             logger.info("[AgentLoop] Generate requested but ComfyUI is not ready yet (status=%s) — waiting for it to come up before generating.", runpod_manager.state.status)
-            ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0)
+            # BOOT-PROGRESS RELAY (fix 2026-09-20, seen live 17:15 run): the
+            # agent's generate path used to wait BLIND (no on_progress) — no
+            # download progress and NO STALL POPUP during a slow boot (the user
+            # watched a 1-2 MB/s download crawl for 10+ minutes with no window).
+            # Pass the shared relay so the Live Progress panel + stall popup
+            # work here exactly like the pod-start path.
+            ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0, on_progress=_relay_boot_progress)
             if not ready:
                 raise RuntimeError("ComfyUI did not become ready in time — generation cancelled.")
             logger.info("[AgentLoop] ComfyUI is ready — proceeding with generation.")
@@ -1103,6 +1112,13 @@ async def _execute_generate(action: dict[str, Any]) -> str:
     _params = dict(action.get("params") or {})
     for _k, _v in _server_form_state.items():
         _params.setdefault(_k, _v)
+    # EXPERIMENT INTENT (user mandate 2026-09-20): the AI's experiment plan
+    # puts a 1-2 sentence "intent" on each generate step (what THIS test
+    # changes and what to look for). Pass it through so the endpoint can save
+    # it into the image's metadata + tracking record, and the Details/Rate
+    # panes can show it when the user rates the test image.
+    if action.get("intent"):
+        _params["intent"] = str(action.get("intent"))
     _res = str(_params.get("resolution") or "").strip().lower()
     if _res and "x" in _res and "width" not in _params and "height" not in _params:
         _w, _, _h = _res.partition("x")

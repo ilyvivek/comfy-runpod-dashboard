@@ -1629,6 +1629,20 @@ function viewerOpenRate(existing) {
     const prev = (existing && typeof existing === "object") ? existing
         : (item && item.feedback && typeof item.feedback === "object") ? item.feedback : null;
     $("feedback-note").value = (prev && prev.note) ? String(prev.note) : "";
+    // EXPERIMENT TEST INTENT (user mandate 2026-09-20): show the AI's intent
+    // for THIS test image above the feedback box so the user knows what to
+    // judge. The intent is read from the image's own metadata (summary.intent).
+    const intentEl = $("viewer-rate-intent");
+    if (intentEl) {
+        const meta = (viewerMetaCache || []).find((m) => m.name === viewerRateOutput);
+        const intent = (meta && meta.summary && meta.summary.intent) ? String(meta.summary.intent) : "";
+        if (intent) {
+            intentEl.textContent = `🧪 ${intent}`;
+            intentEl.hidden = false;
+        } else {
+            intentEl.hidden = true;
+        }
+    }
     renderFeedbackCriteria();
     // Mutually exclusive with the Details pane.
     viewerDetailsOpen = false;
@@ -1744,6 +1758,10 @@ function renderViewerDetails() {
     const meta = (viewerMetaCache || []).find((m) => m.name === item.name);
     const s = (meta && meta.summary) || {};
     const rows = [];
+    // EXPERIMENT TEST INTENT (user mandate 2026-09-20): the AI's experiment
+    // plan puts a 1-2 sentence "intent" on each test image (what THIS test
+    // changes and what to look for). Show it FIRST so it is never missed.
+    if (s.intent) rows.push(["🧪 Test intent", s.intent]);
     if (fb && fb.note) rows.push(["Your feedback", `"${fb.note}"`]);
     // GENERATION DATE/TIME (fix 2026-09-20, user request): show when the image
     // was generated, not just the date folder.
@@ -3139,10 +3157,8 @@ async function init() {
 
     // ---- Image viewer controls (2026-09-20) ----
     $("viewer-close").addEventListener("click", closeViewer);
-    $("viewer-prev").addEventListener("click", () => viewerNav(-1));
-    $("viewer-up").addEventListener("click", () => viewerNav(-1));
-    $("viewer-down").addEventListener("click", () => viewerNav(1));
-    $("viewer-next").addEventListener("click", () => viewerNav(1));
+    // Arrow buttons REMOVED (user mandate 2026-09-20): the keyboard arrow keys
+    // (←/→/↑/↓) still navigate via the viewer keydown handler below.
     $("viewer-zoom-in").addEventListener("click", () => viewerZoomBy(1.2));
     $("viewer-zoom-out").addEventListener("click", () => viewerZoomBy(1 / 1.2));
     $("viewer-zoom-fit").addEventListener("click", viewerZoomFit);

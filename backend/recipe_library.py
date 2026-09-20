@@ -803,6 +803,10 @@ def _build_building_blocks(data: dict[str, Any]) -> dict[str, Any]:
         filename = entry.get("filename") or ""
         if not filename or filename in seen_all:
             return  # already listed under another type — never duplicate
+        # RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20): show
+        # each model's max resolution (16:9) so the AI uses the SELECTED
+        # model's max — it NEVER picks a model for its resolution.
+        entry = {**entry, "max_resolution": model_max_resolution(entry)}
         if mtype == "checkpoints":
             seen_ckpt.add(filename); checkpoints.append(entry)
         elif mtype == "diffusion_models":
@@ -1243,6 +1247,41 @@ def _clip_loader_type(text_encoder_filename: str) -> str:
     return "sd3"
 
 
+# KNOWN KREA-2 DIFFUSION MODELS (2026-09-20): the library's Krea-2 diffusion
+# models whose filename does NOT contain "krea" (e.g.
+# realismByStableYogi_v25FP8Turbo.safetensors) — the Civitai URL carries no
+# base info and the library stores no base_model field, so the resolution
+# helper needs this set to know they are 4K-capable. Add any future Krea-2
+# model here if its name does not say "krea".
+_KNOWN_KREA2_DIFFUSION = {
+    "realismbystableyogi_v25fp8turbo.safetensors",  # lowercase — compared against the lowercased filename
+}
+
+
+def model_max_resolution(model: dict[str, Any] | None) -> tuple[int, int]:
+    """Return the (width, height) MAX resolution for a model, at 16:9.
+
+    RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20): the AI
+    NEVER picks a model for its resolution — it uses the SELECTED model's
+    max. The base is read from the model's `base_model` field when present
+    (the Civitai/HF import stores it), else inferred from the filename (plus
+    the known-Krea-2 set above). Krea-2 -> 4K UHD (3840x2160); Flux -> 2K
+    (2048x1152); SDXL -> 1536x864; SD 1.5 -> 1024x576; unknown -> 2K
+    (2048x1152).
+    """
+    name = str((model or {}).get("filename") or "").lower()
+    base = str((model or {}).get("base_model") or "").lower()
+    if "krea" in name or "krea" in base or name in _KNOWN_KREA2_DIFFUSION:
+        return (3840, 2160)
+    if "flux" in name or "flux" in base:
+        return (2048, 1152)
+    if "sdxl" in name or "sdxl" in base or base == "xl":
+        return (1536, 864)
+    if "sd15" in name or "sd1.5" in name or "sd_1.5" in name or "sd 1.5" in name:
+        return (1024, 576)
+    return (2048, 1152)
+
+
 def build_workflow_from_models(
     *,
     models: list[dict[str, Any]],
@@ -1252,8 +1291,8 @@ def build_workflow_from_models(
     cfg: float = 7.0,
     sampler: str = "dpmpp_2m",
     scheduler: str = "karras",
-    width: int = 1024,
-    height: int = 1024,
+    width: int = 0,
+    height: int = 0,
     seed: int = 0,
     denoise: float = 1.0,
 ) -> dict[str, Any]:
@@ -1309,6 +1348,16 @@ def build_workflow_from_models(
     text_encoders = by_type.get("text_encoders", [])
     vaes = by_type.get("vae", [])
     loras = by_type.get("loras", [])
+
+    # RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20): when the
+    # caller did not specify a size, use the SELECTED model's max resolution at
+    # 16:9 (Krea-2 -> 4K UHD 3840x2160). The AI never picks a model for its
+    # resolution — the resolution is derived from the model it chose.
+    if not width or not height:
+        _base_model = (diffusion or checkpoints or [{}])[0]
+        _mw, _mh = model_max_resolution(_base_model)
+        width = width or _mw
+        height = height or _mh
 
     model_ref: list[Any] | None = None
     clip_ref: list[Any] | None = None
