@@ -1513,19 +1513,6 @@ async function refreshGallery() {
                 img.addEventListener("click", () => openViewer(idx));
                 wrap.appendChild(img);
             }
-            // Feedback button: opens the text-only rating form so the AI
-            // learns WHAT the user liked (user mandate 2026-09-20).
-            const fb = document.createElement("div");
-            fb.className = "gallery-feedback";
-            const rate = document.createElement("button");
-            rate.className = "btn btn-ghost btn-small";
-            rate.textContent = "★ Rate";
-            rate.title = "Rate this image (teaches the AI your preferences)";
-            // Pass any existing feedback (from the PNG metadata) so the form
-            // pre-fills the user's past note on re-open.
-            rate.addEventListener("click", () => openFeedbackModal(item.name, bustUrl, item.feedback));
-            fb.appendChild(rate);
-            wrap.appendChild(fb);
             gallery.appendChild(wrap);
         });
         log(`Gallery refreshed: ${galleryItems.length} item(s) shown.`);
@@ -1536,8 +1523,9 @@ async function refreshGallery() {
 
 /* ---------------- Image viewer (2026-09-20) ----------------
    A full-screen lightbox that reuses the feedback modal's shell. Clicking a
-   gallery image opens it here instead of a new browser tab. Keyboard: ←/→
-   navigate, Esc close, +/− zoom, 0 fit, D details, R rate, F filmstrip. */
+   gallery image opens it here instead of a new browser tab. All controls are
+   mouse-only (no keyboard shortcuts — typing in the rate pane must never
+   trigger a viewer action). */
 
 let viewerIndex = -1;            // current position in galleryItems
 let viewerZoom = 1.0;            // 1 = fit-to-window
@@ -1685,11 +1673,11 @@ function renderViewerStrip() {
         thumb.addEventListener("click", () => openViewer(i));
         strip.appendChild(thumb);
     });
-    // Scroll the active thumbnail into the middle of the strip.
+    // Scroll the active thumbnail into the middle of the (vertical) strip.
     const active = strip.children[viewerIndex];
     if (active) {
-        const left = active.offsetLeft - strip.clientWidth / 2 + active.clientWidth / 2;
-        strip.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
+        const top = active.offsetTop - strip.clientHeight / 2 + active.clientHeight / 2;
+        strip.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
     }
 }
 
@@ -3085,6 +3073,8 @@ async function init() {
     // ---- Image viewer controls (2026-09-20) ----
     $("viewer-close").addEventListener("click", closeViewer);
     $("viewer-prev").addEventListener("click", () => viewerNav(-1));
+    $("viewer-up").addEventListener("click", () => viewerNav(-1));
+    $("viewer-down").addEventListener("click", () => viewerNav(1));
     $("viewer-next").addEventListener("click", () => viewerNav(1));
     $("viewer-zoom-in").addEventListener("click", () => viewerZoomBy(1.2));
     $("viewer-zoom-out").addEventListener("click", () => viewerZoomBy(1 / 1.2));
@@ -3098,10 +3088,10 @@ async function init() {
     $("viewer-overlay").addEventListener("click", (e) => {
         if (e.target === $("viewer-overlay")) closeViewer();
     });
-    // Wheel zoom on the stage.
+    // Wheel zoom on the stage (scroll up = zoom OUT, scroll down = zoom IN).
     $("viewer-stage").addEventListener("wheel", (e) => {
         e.preventDefault();
-        viewerZoomBy(e.deltaY > 0 ? 1.15 : 1 / 1.15);
+        viewerZoomBy(e.deltaY > 0 ? 1 / 1.15 : 1.15);
     }, { passive: false });
     // Drag to pan when zoomed in.
     $("viewer-stage").addEventListener("mousedown", (e) => {
@@ -3111,6 +3101,10 @@ async function init() {
         viewerDragPanX = viewerPanX; viewerDragPanY = viewerPanY;
         e.preventDefault();
     });
+    // Double-click the image to restore fit-to-window.
+    $("viewer-stage").addEventListener("dblclick", (e) => {
+        viewerZoomFit();
+    });
     window.addEventListener("mousemove", (e) => {
         if (!viewerDragging) return;
         viewerPanX = viewerDragPanX + (e.clientX - viewerDragStartX);
@@ -3118,20 +3112,9 @@ async function init() {
         applyViewerTransform();
     });
     window.addEventListener("mouseup", () => { viewerDragging = false; });
-    // Keyboard shortcuts while the viewer is open.
-    window.addEventListener("keydown", (e) => {
-        if ($("viewer-overlay").hidden) return;
-        const k = e.key;
-        if (k === "Escape") { closeViewer(); e.preventDefault(); }
-        else if (k === "ArrowLeft") { viewerNav(-1); e.preventDefault(); }
-        else if (k === "ArrowRight") { viewerNav(1); e.preventDefault(); }
-        else if (k === "+" || k === "=") { viewerZoomBy(1.2); e.preventDefault(); }
-        else if (k === "-" || k === "_") { viewerZoomBy(1 / 1.2); e.preventDefault(); }
-        else if (k === "0") { viewerZoomFit(); e.preventDefault(); }
-        else if (k === "d" || k === "D") { viewerToggleDetails(); e.preventDefault(); }
-        else if (k === "f" || k === "F") { viewerToggleStrip(); e.preventDefault(); }
-        else if (k === "r" || k === "R") { viewerToggleRate(); e.preventDefault(); }
-    });
+    // NOTE: no keyboard shortcuts while the viewer is open (user mandate
+    // 2026-09-20) — typing letters like R/D/F in the rate pane must never
+    // trigger a viewer action. All viewer controls are mouse-only.
     // Restore the filmstrip preference from a previous session.
     try {
         if (localStorage.getItem("viewerStripHidden") === "1") viewerToggleStrip();

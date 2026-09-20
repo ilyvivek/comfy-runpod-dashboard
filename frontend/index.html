@@ -209,15 +209,26 @@
         <div class="viewer-modal glass">
             <div class="viewer-topbar">
                 <span class="viewer-filename" id="viewer-filename">—</span>
+                <div class="viewer-controls">
+                    <button class="btn btn-ghost btn-small" id="viewer-prev" title="Previous image">◀</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-up" title="Previous image">▲</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-down" title="Next image">▼</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-next" title="Next image">▶</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-zoom-out" title="Zoom out">−</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-zoom-fit" title="Fit to window">Fit</button>
+                    <span class="viewer-zoom-pct" id="viewer-zoom-pct">100%</span>
+                    <button class="btn btn-ghost btn-small" id="viewer-zoom-in" title="Zoom in">+</button>
+                </div>
                 <div class="viewer-actions">
-                    <button class="btn btn-ghost btn-small" id="viewer-details" title="Show the generation recipe (D)">Details</button>
-                    <button class="btn btn-ghost btn-small" id="viewer-rate" title="Rate this image (R)">★ Rate</button>
-                    <button class="btn btn-ghost btn-small" id="viewer-strip-toggle" title="Show/hide the thumbnail strip (F)">Hide strip</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-details" title="Show the generation recipe">Details</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-rate" title="Rate this image">★ Rate</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-strip-toggle" title="Show/hide the thumbnail strip">Hide strip</button>
                     <button class="btn btn-ghost btn-small" id="viewer-fullscreen" title="Toggle fullscreen">⛶</button>
-                    <button class="btn btn-ghost btn-small" id="viewer-close" title="Close (Esc)">✕</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-close" title="Close">✕</button>
                 </div>
             </div>
             <div class="viewer-main">
+                <div class="viewer-strip" id="viewer-strip"></div>
                 <div class="viewer-stage" id="viewer-stage">
                     <img id="viewer-image" alt="Generated image" />
                     <video id="viewer-video" muted loop controls hidden></video>
@@ -244,15 +255,6 @@
                     </div>
                 </div>
             </div>
-            <div class="viewer-zoombar">
-                <button class="btn btn-ghost btn-small" id="viewer-prev" title="Previous image (←)">◀</button>
-                <button class="btn btn-ghost btn-small" id="viewer-zoom-out" title="Zoom out (−)">−</button>
-                <button class="btn btn-ghost btn-small" id="viewer-zoom-fit" title="Fit to window (0)">Fit</button>
-                <span class="viewer-zoom-pct" id="viewer-zoom-pct">100%</span>
-                <button class="btn btn-ghost btn-small" id="viewer-zoom-in" title="Zoom in (+)">+</button>
-                <button class="btn btn-ghost btn-small" id="viewer-next" title="Next image (→)">▶</button>
-            </div>
-            <div class="viewer-strip" id="viewer-strip"></div>
         </div>
     </div>
 

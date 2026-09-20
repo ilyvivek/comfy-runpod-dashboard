@@ -1,8 +1,9 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-20 (seventy-third handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-20 (seventy-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 73 (2026-09-20) — IMAGE VIEWER OVERHAUL (exe REBUILT + committed + pushed, pending user verification per Section 3AD):** the user asked for image-viewer changes, all in `frontend/index.html` / `frontend/style.css` / `frontend/app.js`: (1) the thumbnail-strip toggle must persist between app loads — ALREADY implemented in source (localStorage `viewerStripHidden`, restored at startup), the rebuilt exe delivers it; (2) the strip is now VERTICAL on the LEFT side of the viewer (moved inside `.viewer-main` before the stage; CSS column layout, overflow-y, border-right, 80px wide, 56x64 thumbs; `renderViewerStrip` scrolls vertically via offsetTop/scrollTo top); (3) ▲/▼ navigation buttons added to the nav cluster (◀ ▲ ▼ ▶) and wired to `viewerNav`; (4) the bottom `.viewer-zoombar` was REMOVED and its controls (◀ ▲ ▼ ▶ − Fit % +) moved into the top bar as a CENTERED middle zone (3-zone grid: filename | controls | actions); (5) mouse-wheel zoom direction REVERSED (scroll up = zoom OUT, scroll down = zoom IN); (6) double-clicking the image restores fit-to-window; (7) ALL keyboard shortcuts in the viewer were REMOVED (user mandate — typing R/D/F in the rate pane must never trigger a viewer action; button tooltips cleaned); (8) the ★ Rate button was REMOVED from home-screen gallery images (rating lives only in the viewer; the auto-open-feedback-after-generation behavior is UNTOUCHED). Verified: `node --check` + `verify_frontend_ids.js` pass (162 JS IDs, none missing). Exe REBUILT + committed + pushed. The user must verify per Section 3AD.
 **START HERE — SESSION 72 (2026-09-20) — AI-AGENT GENERATION FIXES IN SOURCE (exe REBUILD + COMMIT/PUSH PENDING — the AI could not run commands in this environment, see Section 3AB):** the user asked to use the test harness to find out why the AI agent still cannot generate an image and fix it. The last harness run (13:03-13:08, `scripts/test/results/last-run.txt`) proved the flow works through pod creation (6/9 checks) but failed because: (1) the harness never clicked the generate approval — `_wait_run_done_or_approval`/`click_approve_step` used `.first` on the "Approve Step" locator, and after a card is approved its button stays in the DOM DISABLED (still visible), so `.first` always returned the stale button and the NEXT card's approval was never clicked (the run sat at `awaiting_approval` until the 5-min deadline); (2) the AI queued the DEAD civitai model `TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2.safetensors` (URL `https://civitai.com/api/download/models/101800` → HTTP 404) and the bootstrap's download-wait loop treated ANY failed download as FATAL (`exit 1`), so the pod never became ComfyUI-ready; (3) the AI asked a clarifying question first ("pick a theme"), wasting ~50s of the 5-min budget and stalling an unattended run. FIXED in source (exe NOT rebuilt — see Section 3AB): the harness now finds the first VISIBLE+ENABLED "Approve Step" button; the bootstrap now SKIPS a failed download with a loud WARNING instead of aborting; the dead model is in a committed `KNOWN_DEAD_MODELS` set in `backend/model_blacklist.py` (hidden from the AI snapshot) + written to `dist/model_blacklist.json`; the AI system prompt now says a specific prompt goes STRAIGHT to the plan (only genuinely vague requests get a clarifying question). ALSO diagnosed: the "Upload to HuggingFace" failure is a CONFIG issue — `HF_TOKEN` in `dist/.env` is rejected by HF (HTTP 401 on `/api/whoami`); the token is invalid/revoked and must be regenerated (no code bug).
 **START HERE — SESSION 71 (2026-09-20) — PLAYWRIGHT UI TEST HARNESS BUILT + AI-AGENT FLOW DIAGNOSED (exe REBUILT, pending user verification per Section 3AA):** the user asked for a test harness like the MST project's that drives the ACTUAL app and simulates real user interactions, to find out why the AI agent still cannot generate an image. BUILT [`scripts/test/`](scripts/test/) (harness.py + helpers/app_driver.py + cases/ai_agent_generate.py + cases/boot.py + run.py): spawns the real exe (kills a running instance first), attaches Playwright to the ACTUAL WebView2 window via CDP (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334`), drives the UI like a user (open panel → set model → send prompt → approve plan → approve steps), enforces a 5-min cap from prompt send, and reports plain-English PASS/FAIL. THREE harness bugs found and fixed: (1) the assistant panel is `position:fixed` and slides off-screen via the `.open` class — `is_visible()` returns TRUE for the CLOSED panel, so the harness never opened it and every click failed with "element is outside of the viewport"; fixed by checking `#assistant-panel.open` and dispatching clicks via JS (`el.click()`); (2) the plan card's "Approve Plan" button is VISIBLE despite `hidden=true` (CSS `.action-buttons{display:flex}` overrides it) — the harness clicked the LEGACY client-side executor instead of the server AgentLoop's approval card; fixed in the driver (target `.action-card:not(.agent-readonly)`) AND in the app (`frontend/app.js` now also sets `style.display="none"`); (3) the harness must ALWAYS set the AI model to the env default (`OPENROUTER_MODEL`) and verify it from the log line `[Assistant] Streaming chat to OpenRouter (model=...)`. FINAL RUN: 6/9 checks passed — the AI agent flow works end-to-end through pod creation (prompt → plan → server approval → add_model → build_workflow → launch_pod → generate); the remaining failure is POD BOOT TIME vs the 5-min cap (a cold pod needs ~3-4 min: clone ComfyUI + ~18.5 GiB model downloads + pip install; the AI planning + deploy ladder consume ~2 min of the 5-min budget). ALSO found: a DEAD civitai URL (`https://civitai.com/api/download/models/101800`, TeeKaysTittyTime LoRA → 404) that the bootstrap's download-wait loop treats as FATAL (aborts setup). The exe was REBUILT with the plan-card-button fix. The user must verify per Section 3AA.
 **EARLIER — SESSION 65 wrap-up:** this session added three PURE ADDITIVE
@@ -540,6 +541,8 @@ outputs locally. Core guarantee: $0.00 idle cost. Full rules in `AGENTS.md` —
 do not duplicate them here.
 
 ## 2. Current state
+
+- **2026-09-20 SESSION 73 — IMAGE VIEWER OVERHAUL (exe REBUILT, pending user verification per Section 3AD).** The user asked for image-viewer changes (all in `frontend/index.html`, `frontend/style.css`, `frontend/app.js`): (1) strip-toggle persistence — already in source (localStorage `viewerStripHidden`, restored at startup); (2) the thumbnail strip is now VERTICAL on the LEFT (moved inside `.viewer-main` before the stage; column layout, overflow-y, border-right, 80px wide, 56x64 thumbs; `renderViewerStrip` scrolls vertically); (3) ▲/▼ nav buttons added (◀ ▲ ▼ ▶); (4) the bottom `.viewer-zoombar` was removed and its controls moved into the top bar as a CENTERED middle zone (3-zone grid: filename | controls | actions); (5) wheel zoom REVERSED (scroll up = zoom OUT); (6) double-click restores fit; (7) ALL viewer keyboard shortcuts REMOVED (typing R/D/F in the rate pane can no longer trigger viewer actions); (8) the gallery ★ Rate button was REMOVED (rating only in the viewer; auto-open-feedback-after-generation UNTOUCHED). Verified: `node --check` + `verify_frontend_ids.js` pass (162 JS IDs, none missing). Exe REBUILT + committed + pushed. The user must verify per Section 3AD.
 
 - **2026-09-20 SESSION 71 — PLAYWRIGHT UI TEST HARNESS BUILT + AI-AGENT FLOW DIAGNOSED (exe REBUILT, pending user verification per Section 3AA).** The user asked for a test harness like the MST project's that drives the ACTUAL app and simulates real user interactions, to find out why the AI agent still cannot generate an image. BUILT [`scripts/test/`](scripts/test/) (harness.py + helpers/app_driver.py + cases/ai_agent_generate.py + cases/boot.py + run.py): spawns the real exe (kills a running instance first — the app's exit failsafe fires pod termination), attaches Playwright to the ACTUAL WebView2 window via CDP (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 --remote-allow-origins=*`, `chromium.connect_over_cdp`), drives the UI like a user (open panel → set model → send prompt → approve plan → approve steps), enforces a 5-min cap from prompt send (`CRD_TEST_TIMEOUT_MIN`), and reports plain-English PASS/FAIL. THREE harness bugs found and fixed: (1) the assistant panel is `position:fixed` and slides off-screen via the `.open` class — `is_visible()` returns TRUE for the CLOSED panel (it still has `display:flex`), so the harness never opened it and every click failed with "element is outside of the viewport"; fixed by checking `#assistant-panel.open` and dispatching clicks via JS (`el.click()` via `page.evaluate`); (2) the plan card's "Approve Plan" button is VISIBLE despite `hidden=true` (CSS `.action-buttons{display:flex}` overrides it) — the harness clicked the LEGACY client-side executor instead of the server AgentLoop's approval card, leaving the run stuck at `awaiting_approval`; fixed in the driver (target `.action-card:not(.agent-readonly) button:has-text('Approve Plan')`) AND in the app (`frontend/app.js` now also sets `style.display="none"`); (3) the harness must ALWAYS set the AI model to the env default (`OPENROUTER_MODEL` from `dist/.env`/`.env`) via `POST /api/assistant/model` + the ⚙ dropdown and VERIFY it from the log line `[Assistant] Streaming chat to OpenRouter (model=...)`. FINAL RUN (13:03-13:09): 6/9 checks passed — the AI agent flow works end-to-end through pod creation (prompt → plan → server approval → add_model → build_workflow → launch_pod → generate); the remaining failure is POD BOOT TIME vs the 5-min cap (a cold pod needs ~3-4 min: clone ComfyUI + ~18.5 GiB model downloads at ~450 MiB/s + pip install + ComfyUI start; the AI planning + deploy ladder consume ~2 min of the 5-min budget). ALSO found: a DEAD civitai URL (`https://civitai.com/api/download/models/101800`, TeeKaysTittyTime LoRA → HTTP 404 "Resource not found") that the bootstrap's download-wait loop treats as FATAL (`exit 1` — aborts setup so ComfyUI never launches); and the frontend's model-size display can be wrong (showed "17.20 GB / 18.81 GB" for Krea2-realism-V2 while the pod log shows the real file is 1.4 GiB). The exe was REBUILT with the plan-card-button fix. The user must verify per Section 3AA.
 
@@ -1624,6 +1627,30 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3AD. IMAGE VIEWER OVERHAUL (2026-09-20, exe REBUILT — pending user verification)
+
+The user asked for image-viewer changes (all in `frontend/index.html`, `frontend/style.css`, `frontend/app.js`):
+
+1. **Strip toggle persistence** — already implemented in source (localStorage `viewerStripHidden`, restored at startup in `frontend/app.js`); the rebuilt exe delivers it.
+2. **Vertical strip on the LEFT** — `#viewer-strip` moved inside `.viewer-main` before the stage; CSS is now a column (overflow-y, border-right, 80px wide, 56x64 thumbs); `renderViewerStrip()` scrolls the active thumb into the vertical middle (offsetTop/scrollTo top).
+3. **▲/▼ navigation** — new `#viewer-up`/`#viewer-down` buttons in the nav cluster (◀ ▲ ▼ ▶), wired to `viewerNav(-1)/viewerNav(1)`.
+4. **Bottom bar moved to the top, centered** — `.viewer-zoombar` removed; its controls now live in a centered `.viewer-controls` zone in the top bar (3-zone grid: filename | controls | actions).
+5. **Wheel zoom reversed** — scroll up = zoom OUT, scroll down = zoom IN.
+6. **Double-click restores fit** — `dblclick` on the stage calls `viewerZoomFit()`.
+7. **No keyboard shortcuts in the viewer** (user mandate) — the keydown handler was removed; typing R/D/F in the rate pane can no longer trigger viewer actions; button tooltips no longer advertise shortcuts.
+8. **Gallery ★ Rate button removed** — rating is only in the viewer now; the auto-open-feedback-after-generation behavior is UNTOUCHED.
+
+Verified: `node --check` + `verify_frontend_ids.js` pass (162 JS IDs, none missing). Exe REBUILT + committed + pushed. The user must verify per the bullet tests below.
+
+**Test (short bullets):**
+- Open an image in the viewer → the thumbnail strip is on the LEFT, running top-to-bottom; the top bar shows filename (left), ◀ ▲ ▼ ▶ − Fit % + (center), Details/★ Rate/Hide strip/⛶/✕ (right).
+- Click Hide strip, close the app, reopen, open an image → the strip stays hidden (persisted).
+- Click ▲/▼ and ◀/▶ → all four navigate through the images.
+- Scroll the mouse wheel up → image zooms OUT; scroll down → zooms IN.
+- Double-click the image → snaps back to fit.
+- Open the ★ Rate pane and type a note containing the letter R → the pane does NOT close.
+- Home screen gallery → no ★ Rate button on any image; after a generation finishes, the feedback panel still opens automatically.
 
 ### 3AC. IMAGE VIEWER + TEXT-ONLY FEEDBACK (2026-09-20, exe REBUILT — pending user verification)
 
@@ -3089,16 +3116,16 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 ## 5. Transfer sentence (for the user)
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
-root, then continue with the pending work in HANDOFF.md section 3. The user is
-COMMITTING + PUSHING THE PASSING FIX. **START with HANDOFF.md section 3AB:**
-the session-72 fixes are DONE and VERIFIED — the exe was REBUILT and the
-harness `ai_agent_generate` case PASSES 9/9 (image generated in 4:36, run
-status `done`). The only remaining steps: (1) commit + push
-(`git add -A` → `git commit -m "Fix AI-agent generation: harness approves all guarded steps, bootstrap skips failed downloads, blacklist dead model, no-clarify + speed prompt rules, collect_feedback robustness"` → `git push origin main`), and
-(2) fix the HF upload config (regenerate `HF_TOKEN` in `dist/.env` + root
-`.env` — the current token is rejected with HTTP 401). The log at
-`dist\dashboard.log` captures everything — read it before asking the user for
-evidence (they do not paste logs).
+root, then continue with the pending work in HANDOFF.md section 3. **START with
+HANDOFF.md section 3AD:** the image-viewer overhaul (vertical left strip, ▲/▼
+nav, centered top-bar controls, reversed wheel zoom, double-click fit, no
+keyboard shortcuts, gallery rate button removed) is DONE — the exe was REBUILT
+and committed/pushed. The user must verify the short bullet tests in 3AD.
+Also still pending from earlier sessions: 3AC (image viewer + text-only
+feedback verification) and 3AB (session-72 AI-agent generation fixes — commit/
+push + HF token regeneration). The log at `dist\dashboard.log` captures
+everything — read it before asking the user for evidence (they do not paste
+logs).
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.
 - HF upload: CONFIRMED a CONFIG issue (2026-09-20, log 13:36:09): `HF_TOKEN` in
