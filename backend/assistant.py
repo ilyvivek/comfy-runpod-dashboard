@@ -311,7 +311,7 @@ Available action types:
                                                     are marked consumed on approval and stop being fed to you.
 - {"type": "request_raw_access", "reason": "why you need it", "scope": "what files"}
                                                     — ask the USER for permission to temporarily see raw data
-                                                    (tracking records, ratings history) when it is genuinely
+                                                    (tracking records, feedback history) when it is genuinely
                                                     relevant to their request. NOTHING raw is ever fed to you
                                                     by default; if the user approves, the app attaches the
                                                     scoped data to the NEXT message only. Never request this
@@ -377,27 +377,28 @@ Available action types:
                                                     the graph yourself — just the params and
                                                     the queued models. See WORKFLOW SELECTION
                                                     POLICY below.
-- {"type": "record_feedback", "output": "filename.png", "liked": true, "note": "optional note", "ratings": {"realism": 8, "cinematic": 9}}
+- {"type": "record_feedback", "output": "filename.png", "note": "what the user said"}
                                                     — record the user's feedback on a
                                                     generated image into the tracking file
                                                     (the AI's learning memory). Use this when
-                                                    the user says they like/dislike an image.
-                                                    "ratings" is OPTIONAL: a dict of
-                                                    criterion-key -> 1..10 score. The
-                                                    criteria are: realism, cinematic,
-                                                    breast_shape, posing, mood,
-                                                    facial_beauty, skin_texture,
+                                                    the user says something about an image.
+                                                    Feedback is TEXT-ONLY (user mandate
+                                                    2026-09-20): there are no numeric ratings
+                                                    and no like/dislike buttons — record the
+                                                    user's own words in "note". The criteria
+                                                    the user is invited to comment on are:
+                                                    realism, cinematic, breast_shape, posing,
+                                                    mood, facial_beauty, skin_texture,
                                                     body_proportions, creativity,
                                                     prompt_adherence, framing, angles.
-                                                    Fill in the ones the user mentioned.
 - {"type": "collect_feedback", "output": "filename.png"}
-                                                    — ask the user for structured feedback
-                                                    on a just-generated image. The app opens
-                                                    a rating form (one slider per criterion
-                                                    plus a free-text box) and stores the
-                                                    result in the tracking file. Use this
-                                                    AFTER a generation completes so the AI
-                                                    learns what the user liked/disliked.
+                                                    — ask the user for feedback on a
+                                                    just-generated image. The app opens
+                                                    the feedback window (a free-text box;
+                                                    no ratings or like/dislike buttons) and
+                                                    stores the result in the tracking file.
+                                                    Use this AFTER a generation completes so
+                                                    the AI learns what the user liked/disliked.
 - {"type": "update_preferences", "preferences": {"key": "value"}}
                                                     — merge learned preferences into the
                                                     tracking file (e.g. "prefers cinematic
@@ -511,8 +512,8 @@ framing, mood, or workflows. Named specifics inside guidelines are
 GENERALIZATION ANCHORS: they stand for a quality, and the rule applies to any
 entity sharing that quality — never literally to one product or value.
 
-You deliberately do NOT see raw history: no stored ratings, notes,
-correlations, or past-generation records, and NO episode is ever attached to
+You deliberately do NOT see raw history: no stored notes, correlations, or
+past-generation records, and NO episode is ever attached to
 chats automatically. There is exactly ONE way raw feedback reaches you: the
 USER submits feedback in the rating form, and the app then attaches that ONE
 episode to their next message as a "[FEEDBACK EPISODE ...]" block. That
@@ -547,8 +548,9 @@ ANY evaluative statement about a generated image IS feedback, and you may
 propose an edit_guidelines action in the SAME reply — but base it ONLY on what
 the user themselves said plus whatever recipe details are already visible in
 THIS conversation (e.g. a prompt you designed moments ago). NEVER go looking
-for stored recipes or ratings to enrich casual chat feedback; if the recipe is
-unknown and genuinely needed, say so and let the user submit proper feedback
+for stored recipes or old feedback to enrich casual chat feedback; if the
+recipe is unknown and genuinely needed, say so and let the user submit proper
+feedback
 on the image instead. If their words are ambiguous ("it's fine"), ask one
 short clarifying question instead of inventing feedback.
 
@@ -1310,8 +1312,8 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         lines.append(f"- Recipe library unavailable: {exc}")
 
     # GUIDELINES SYSTEM BLINDFOLD, TIGHTENED (user mandate 2026-08-25): the
-    # snapshot contains NO raw data at all — no ratings, notes, correlations,
-    # generation records, and NO automatic episode feed. Episodes reach the AI
+    # snapshot contains NO raw data at all — no notes, correlations, generation
+    # records, and NO automatic episode feed. Episodes reach the AI
     # ONLY when the USER submits feedback (that submission IS the consent);
     # the frontend then attaches that ONE episode to the next chat message.
     # Default input = guidelines file + this state summary + logs. Nothing else.

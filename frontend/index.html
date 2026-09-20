@@ -204,7 +204,7 @@
         </section>
     </main>
 
-    <!-- ===================== FEEDBACK MODAL ===================== -->
+    <!-- ===================== FEEDBACK MODAL (text-only, user mandate 2026-09-20) ===================== -->
     <div class="feedback-overlay" id="feedback-overlay" hidden>
         <div class="feedback-modal glass">
             <div class="feedback-header">
@@ -216,16 +216,54 @@
                     <img id="feedback-image" alt="Generated image" />
                 </div>
                 <div class="feedback-body" id="feedback-body">
-                    <p class="hint">Rate each aspect from 1 (poor) to 10 (perfect). Your ratings teach the AI what you like.</p>
-                    <div id="feedback-sliders"></div>
-                    <label class="field-label" for="feedback-note">What did you like or want changed? (optional)</label>
+                    <p class="feedback-guide">Your feedback teaches the AI what you like. Here are some ideas to guide your feedback:</p>
+                    <div class="feedback-criteria" id="feedback-criteria"></div>
+                    <label class="field-label" for="feedback-note">What did you like or want changed?</label>
                     <textarea id="feedback-note" class="input" rows="3" placeholder="e.g. I love the lighting but the pose feels stiff — make it more natural and increase the breast size slightly."></textarea>
                     <div class="feedback-actions">
-                        <button class="btn btn-ghost btn-small" id="feedback-dislike" title="I don't like this image">👎 Dislike</button>
                         <button class="btn btn-primary" id="feedback-submit">Save feedback</button>
                     </div>
                 </div>
             </div>
+        </div>
+    </div>
+
+    <!-- ===================== IMAGE VIEWER (2026-09-20) ===================== -->
+    <div class="feedback-overlay viewer-overlay" id="viewer-overlay" hidden>
+        <div class="viewer-modal glass">
+            <div class="viewer-topbar">
+                <span class="viewer-filename" id="viewer-filename">—</span>
+                <div class="viewer-actions">
+                    <button class="btn btn-ghost btn-small" id="viewer-details" title="Show the generation recipe (D)">Details</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-rate" title="Rate this image (R)">★ Rate</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-strip-toggle" title="Show/hide the thumbnail strip (F)">Hide strip</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-fullscreen" title="Toggle fullscreen">⛶</button>
+                    <button class="btn btn-ghost btn-small" id="viewer-close" title="Close (Esc)">✕</button>
+                </div>
+            </div>
+            <div class="viewer-main">
+                <div class="viewer-stage" id="viewer-stage">
+                    <img id="viewer-image" alt="Generated image" />
+                    <video id="viewer-video" muted loop controls hidden></video>
+                </div>
+                <div class="viewer-details-pane" id="viewer-details-pane" hidden>
+                    <div class="viewer-details-head">Generation recipe</div>
+                    <div class="viewer-details-body" id="viewer-details-body"></div>
+                    <div class="viewer-details-actions">
+                        <button class="btn btn-ghost btn-small" id="viewer-copy-prompt" title="Copy the prompt to the clipboard">Copy prompt</button>
+                        <button class="btn btn-ghost btn-small" id="viewer-copy-all" title="Copy the whole recipe to the clipboard">Copy all</button>
+                    </div>
+                </div>
+            </div>
+            <div class="viewer-zoombar">
+                <button class="btn btn-ghost btn-small" id="viewer-prev" title="Previous image (←)">◀</button>
+                <button class="btn btn-ghost btn-small" id="viewer-zoom-out" title="Zoom out (−)">−</button>
+                <button class="btn btn-ghost btn-small" id="viewer-zoom-fit" title="Fit to window (0)">Fit</button>
+                <span class="viewer-zoom-pct" id="viewer-zoom-pct">100%</span>
+                <button class="btn btn-ghost btn-small" id="viewer-zoom-in" title="Zoom in (+)">+</button>
+                <button class="btn btn-ghost btn-small" id="viewer-next" title="Next image (→)">▶</button>
+            </div>
+            <div class="viewer-strip" id="viewer-strip"></div>
         </div>
     </div>
 

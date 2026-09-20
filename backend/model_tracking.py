@@ -1,7 +1,8 @@
 """Model & generation tracking — the AI's persistent memory of what was tested.
 
 This module stores every generation (model, LoRA, workflow, settings, output)
-plus the user's feedback (liked/disliked, notes) in a JSON file next to the
+plus the user's feedback (their own words — text-only, no numeric ratings or
+like/dislike buttons, user mandate 2026-09-20) in a JSON file next to the
 exe. The AI assistant reads this file so it can learn the user's preferences
 over time and use them to guide model selection, prompt design, and workflow
 choices.
@@ -24,11 +25,12 @@ logger = logging.getLogger("Tracking")
 
 TRACKING_FILENAME = "model_tracking.json"
 
-# The structured feedback criteria the user rates each generated image on.
-# Each entry: key (stored in the tracking file), label (shown in the UI),
-# and a plain-English description of what the rating captures. The assistant
-# reads these so it knows exactly what the user is judging, and the frontend
-# renders one slider per criterion. Ratings are 1..10.
+# The feedback criteria the user is invited to comment on for each generated
+# image. Each entry: key (stable identifier), label (shown in the UI), and a
+# plain-English description of what the aspect captures. The frontend renders
+# these as a scannable list in the feedback window. Feedback is TEXT-ONLY
+# (user mandate 2026-09-20): the user writes their opinion in their own words
+# — there are no numeric ratings and no like/dislike buttons.
 FEEDBACK_CRITERIA: list[dict[str, str]] = [
     {"key": "realism", "label": "Realism", "description": "How photorealistic and believable the subject looks."},
     {"key": "cinematic", "label": "Cinematic effect", "description": "Lighting, depth, composition, and film look."},
@@ -60,7 +62,7 @@ def _tracking_path() -> Path:
 def _empty_store() -> dict[str, Any]:
     return {
         "generations": [],   # every generation with its full settings
-        "feedback": [],      # user feedback entries (liked/disliked + notes)
+        "feedback": [],      # user feedback entries (text notes)
         "preferences": {},   # learned preferences (updated by the AI)
     }
 
@@ -112,18 +114,16 @@ def record_generation(entry: dict[str, Any]) -> dict[str, Any]:
 
 def record_feedback(
     output: str,
-    liked: bool,
     note: str = "",
     model: str = "",
     workflow: str = "",
-    ratings: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Attach user feedback to a generation (matched by output filename).
 
-    `ratings` is an optional dict of criterion-key -> 1..10 score (the
-    structured feedback the user gives per image). It is stored alongside the
-    liked/disliked flag and free-text note so the AI can learn WHAT the user
-    liked or disliked, not just whether they did.
+    TEXT-ONLY FEEDBACK (user mandate 2026-09-20): the user's feedback is
+    their own words typed in a free-text box — there are no numeric ratings
+    and no like/dislike buttons. The note is stored alongside the generation
+    so the AI can learn WHAT the user liked or disliked.
 
     GUIDELINES SYSTEM (2026-08-25): submitting feedback marks the generation
     as an UNPROCESSED EPISODE (`distilled: False`) — the next assistant chat
@@ -135,25 +135,10 @@ def record_feedback(
     data = load_tracking()
     gens = data.setdefault("generations", [])
     matched = False
-    feedback: dict[str, Any] = {"liked": liked, "note": note, "ts": time.time()}
-    if ratings:
-        # Keep only known criteria keys, coerce to int, clamp to 1..10.
-        known = {c["key"] for c in FEEDBACK_CRITERIA}
-        clean: dict[str, Any] = {}
-        for k, v in ratings.items():
-            if k not in known:
-                continue
-            try:
-                clean[k] = max(1, min(10, int(round(float(v)))))
-            except (TypeError, ValueError):
-                continue
-        if clean:
-            feedback["ratings"] = clean
+    feedback: dict[str, Any] = {"note": note, "ts": time.time()}
     # Match by BASENAME so a feedback sent with just the filename (as the
     # frontend does) attaches to the generation record that stores the full
-    # path. Without this the feedback landed in the standalone array with
-    # empty model/workflow, and average_ratings (computed only from generation
-    # records) never saw it — the AI could not learn from the ratings.
+    # path.
     def _basename(p: Any) -> str:
         return str(p).replace("\\", "/").rsplit("/", 1)[-1]
 
@@ -167,11 +152,9 @@ def record_feedback(
             prior = g.get("feedback")
             if prior:
                 feedback["previous_feedback"] = {
-                    "liked": prior.get("liked"),
                     "note": prior.get("note") or "",
-                    **({"ratings": prior.get("ratings")} if prior.get("ratings") else {}),
                 }
-                logger.info("[Tracking] Image %s was RE-RATED: old liked=%s -> new liked=%s.", target, prior.get("liked"), liked)
+                logger.info("[Tracking] Image %s was RE-RATED: old note=%r -> new note=%r.", target, prior.get("note"), note)
             g["feedback"] = feedback
             # This generation becomes an UNPROCESSED EPISODE for the AI.
             g["distilled"] = False
@@ -181,10 +164,9 @@ def record_feedback(
     if not matched:
         # No matching generation record — store feedback standalone.
         data.setdefault("feedback", []).append({
-            "output": output, "liked": liked, "note": note,
+            "output": output, "note": note,
             "model": model, "workflow": workflow, "ts": time.time(),
             "distilled": False,
-            **({"ratings": feedback.get("ratings")} if feedback.get("ratings") else {}),
         })
     # Also embed the feedback into the PNG itself so the image, its recipe,
     # and the user's feedback stay together forever (user mandate 2026-08-25).
@@ -197,9 +179,8 @@ def record_feedback(
             logger.warning("[Tracking] Could not write feedback into the PNG metadata for %s: %s", matched_path, exc)
     save_tracking(data)
     logger.info(
-        "[Tracking] Feedback recorded for %s: %s (%s) ratings=%s.",
-        output, "liked" if liked else "disliked", note or "no note",
-        sorted(feedback.get("ratings", {}).keys()),
+        "[Tracking] Feedback recorded for %s: %s.",
+        output, note or "no note",
     )
     return {"ok": True, "matched": matched}
 
@@ -218,90 +199,29 @@ def get_summary() -> dict[str, Any]:
     data = load_tracking()
     gens = data.get("generations", [])
     feedback = data.get("feedback", [])
-    liked = sum(1 for g in gens if (g.get("feedback") or {}).get("liked"))
-    disliked = sum(1 for g in gens if (g.get("feedback") or {}).get("liked") is False)
-    # Average rating per criterion across ALL rated images — both generation
-    # records AND standalone feedback entries (older feedback that predates the
-    # basename-match fix lives in the standalone array). The AI uses this to
-    # know which aspects the user consistently likes or dislikes.
-    rating_sums: dict[str, float] = {}
-    rating_counts: dict[str, int] = {}
-    for g in gens:
-        fb = g.get("feedback") or {}
-        for k, v in (fb.get("ratings") or {}).items():
-            rating_sums[k] = rating_sums.get(k, 0.0) + float(v)
-            rating_counts[k] = rating_counts.get(k, 0) + 1
-    for fb in feedback:
-        for k, v in (fb.get("ratings") or {}).items():
-            rating_sums[k] = rating_sums.get(k, 0.0) + float(v)
-            rating_counts[k] = rating_counts.get(k, 0) + 1
-    avg_ratings = {
-        k: round(rating_sums[k] / rating_counts[k], 1)
-        for k in rating_counts
-    }
-    # Written feedback + per-image ratings, newest first — the raw evidence
-    # the assistant turns into calibration rules (user mandate 2026-08-25).
+    # Written feedback, newest first — the raw evidence the assistant turns
+    # into calibration rules (user mandate 2026-08-25). Feedback is TEXT-ONLY
+    # (user mandate 2026-09-20): the user's own words, no numeric ratings and
+    # no like/dislike verdicts.
     notes: list[dict[str, Any]] = []
     for g in gens:
         fb = g.get("feedback")
         if fb:
             notes.append({
                 "output": g.get("output"), "model": g.get("checkpoint"),
-                "liked": fb.get("liked"), "note": fb.get("note") or "",
-                "ratings": fb.get("ratings") or {}, "ts": fb.get("ts") or g.get("ts", 0),
+                "note": fb.get("note") or "", "ts": fb.get("ts") or g.get("ts", 0),
             })
     for fb in feedback:
         notes.append({
             "output": fb.get("output"), "model": fb.get("model"),
-            "liked": fb.get("liked"), "note": fb.get("note") or "",
-            "ratings": fb.get("ratings") or {}, "ts": fb.get("ts", 0),
+            "note": fb.get("note") or "", "ts": fb.get("ts", 0),
         })
     notes.sort(key=lambda n: n.get("ts") or 0, reverse=True)
 
-    # ---- Correlation summary (user mandate 2026-08-25) ----
-    # Join each generation's recipe (model, GPU, workflow, LoRA, settings) with
-    # its feedback outcome so the AI can see WHICH components produce good vs.
-    # bad images. Only generations that have been rated contribute.
-    def _basename(p: Any) -> str:
-        return str(p).replace("\\", "/").rsplit("/", 1)[-1]
-
-    # Map basename -> feedback for standalone entries too, so a rated image
-    # whose generation record predates the basename-match fix still correlates.
-    standalone_fb: dict[str, dict[str, Any]] = {}
-    for fb in feedback:
-        standalone_fb[_basename(fb.get("output"))] = fb
-
-    correlations: list[dict[str, Any]] = []
-    for g in gens:
-        fb = g.get("feedback")
-        if fb is None:
-            fb = standalone_fb.get(_basename(g.get("output")))
-        if not fb:
-            continue
-        correlations.append({
-            "output": _basename(g.get("output")),
-            "model": g.get("checkpoint") or "",
-            "gpu": g.get("gpu") or "",
-            "workflow": g.get("workflow") or "",
-            "loras": g.get("loras") or [],
-            "steps": g.get("steps"),
-            "cfg": g.get("cfg"),
-            "sampler": g.get("sampler") or "",
-            "scheduler": g.get("scheduler") or "",
-            "liked": fb.get("liked"),
-            "ratings": fb.get("ratings") or {},
-            "note": fb.get("note") or "",
-        })
-    correlations.sort(key=lambda c: c.get("output") or "", reverse=True)
-
     return {
         "generation_count": len(gens),
-        "feedback_count": len(feedback) + liked + disliked,
-        "liked_count": liked,
-        "disliked_count": disliked,
+        "feedback_count": len(feedback) + sum(1 for g in gens if g.get("feedback")),
         "preferences": data.get("preferences", {}),
-        "average_ratings": avg_ratings,
-        "correlations": correlations,
         "recent_generations": gens[-10:],
         "feedback_notes": notes[:10],
     }
@@ -310,7 +230,7 @@ def get_summary() -> dict[str, Any]:
 # ------------------------------------------------------------------ Episodes (guidelines learning feed)
 #
 # GUIDELINES SYSTEM (2026-08-25, user mandate): the AI never sees raw
-# ratings/notes/correlations anymore. It sees EPISODES — one image's full
+# notes/correlations anymore. It sees EPISODES — one image's full
 # recipe plus the user's reaction — ONLY while they are unprocessed
 # (`distilled` is not True). Once an approved edit_guidelines action names an
 # episode as distilled, it disappears from the AI's view forever. This is the
@@ -354,9 +274,7 @@ def get_episode(output: str) -> dict[str, Any] | None:
             "sampler": g.get("sampler") or "",
             "scheduler": g.get("scheduler") or "",
             "seed": g.get("seed"),
-            "liked": fb.get("liked"),
             "note": fb.get("note") or "",
-            "ratings": fb.get("ratings") or {},
             "previous_feedback": fb.get("previous_feedback") or None,
         }
 
@@ -380,9 +298,7 @@ def get_episode(output: str) -> dict[str, Any] | None:
         "sampler": recipe.get("sampler") or "",
         "scheduler": recipe.get("scheduler") or "",
         "seed": recipe.get("seed"),
-        "liked": (fb or {}).get("liked"),
         "note": (fb or {}).get("note") or "",
-        "ratings": (fb or {}).get("ratings") or {},
         "previous_feedback": None,
     }
 

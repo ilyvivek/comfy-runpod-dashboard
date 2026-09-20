@@ -264,7 +264,7 @@ class ClipboardApi:
             if not ctypes.windll.user32.OpenClipboard(0):
                 return ""
             try:
-                h = ctypes.windll.user32.GetClipboardData(13)  # CF_UNICODETEXT
+                h = ctypes.windll.kernel32.GetClipboardData(13)  # CF_UNICODETEXT
                 if not h:
                     return ""
                 ptr = ctypes.windll.kernel32.GlobalLock(h)
@@ -290,6 +290,39 @@ class ClipboardApi:
             return ""
 
 
+class WindowApi:
+    """Bridge exposed to the page as `window.pywebview.api.window`.
+
+    Lets the frontend toggle the native window's fullscreen state (used by
+    the image viewer's fullscreen button, 2026-09-20). Falls back gracefully
+    when the window is not available.
+    """
+
+    def toggle_fullscreen(self) -> bool:
+        """Toggle the native window between fullscreen and windowed."""
+        try:
+            if webview.windows:
+                webview.windows[0].toggle_fullscreen()
+                logger.info("[Window] Fullscreen toggled.")
+                return True
+        except Exception as exc:
+            logger.warning("[Window] Fullscreen toggle failed: %s", exc)
+        return False
+
+
+class AppApi:
+    """Combined js_api exposed to the page as `window.pywebview.api`.
+
+    Groups the clipboard bridge and the window bridge under one object so the
+    frontend can reach both (`api.clipboard.copy(...)` and
+    `api.window.toggle_fullscreen()`).
+    """
+
+    def __init__(self) -> None:
+        self.clipboard = ClipboardApi()
+        self.window = WindowApi()
+
+
 def main() -> None:
     logger.info("[DesktopApp] Launching Comfy RunPod Dashboard...")
     server_thread = threading.Thread(target=_start_server, daemon=True)
@@ -308,7 +341,7 @@ def main() -> None:
         height=860,
         min_size=(1000, 640),
         maximized=True,
-        js_api=ClipboardApi(),
+        js_api=AppApi(),
     )
     # Blocks until every window is closed.
     webview.start()

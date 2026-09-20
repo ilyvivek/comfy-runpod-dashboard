@@ -46,13 +46,12 @@ This plan covers all verification tasks that require a live run of the applicati
 | Step | Action | Expected Result | Failure Looks Like |
 |------|--------|-----------------|-------------------|
 | 1 | Generate an image (need pod running) | Image appears in Gallery | Generation fails |
-| 2 | In Gallery, click **★ Rate** on the new image | Feedback modal opens with sliders at default (5) | Modal doesn't open |
-| 3 | Change **Realism** to 9, **Cinematic** to 8, add note "Great lighting" | Sliders and note update | Values don't stick |
-| 4 | Click **Save feedback** | Toast: "Thanks! Your ratings teach the AI..." | Error toast |
-| 5 | Close modal, click **★ Rate** on SAME image again | Modal opens with Realism=9, Cinematic=8, note="Great lighting" | Sliders reset to 5, note empty |
-| 6 | Change Realism to 7, click **Save feedback** | New values saved | Old values persist |
+| 2 | In Gallery, click **★ Rate** on the new image | Feedback window opens with the criteria list + an empty text box (NO sliders, NO like/dislike buttons) | Modal doesn't open, or sliders/buttons still show |
+| 3 | Type "Great lighting, but the pose feels stiff" in the text box | Text updates | Text doesn't stick |
+| 4 | Click **Save feedback** | Toast: "Thanks! Your feedback teaches the AI..." | Error toast |
+| 5 | Close modal, click **★ Rate** on SAME image again | Modal opens with the note pre-filled | Note empty |
 
-**Notes:** Feedback is stored in BOTH `model_tracking.json` AND the PNG's `feedback` tEXt chunk. The gallery passes `item.feedback` to `openFeedbackModal`.
+**Notes:** Feedback is TEXT-ONLY (user mandate 2026-09-20) — no numeric ratings, no like/dislike. Stored in BOTH `model_tracking.json` AND the PNG's `feedback` tEXt chunk. The gallery passes `item.feedback` to `openFeedbackModal`.
 
 ---
 
@@ -70,16 +69,17 @@ This plan covers all verification tasks that require a live run of the applicati
 
 ---
 
-### A5: Correlation Visibility in Assistant Responses
-**Test:** After rating, ask assistant "what do you know about what I like?" → references recipe→feedback correlations
+### A5: Text Feedback Reaches the AI (episode consent)
+**Test:** Submit text feedback → the AI receives that ONE episode and proposes a guideline edit
 
 | Step | Action | Expected Result | Failure Looks Like |
 |------|--------|-----------------|-------------------|
-| 1 | Rate at least 2 images with different models/GPUs (one liked, one disliked) | Feedback recorded in tracking | Feedback not saved |
-| 2 | In Assistant, type: "What do you know about what I like based on my ratings?" | Assistant references specific correlations (e.g., "RealVis on RTX 4090 scored 9/10 realism, but Juggernaut on RTX 3070 scored 4/10") | Generic answer, no specific correlations |
-| 3 | Check assistant's reasoning (Thinking toggle) | Reasoning shows it read the `correlations` array from tracking summary | No mention of correlations in reasoning |
+| 1 | Rate an image with the note "The skin texture is amazing, but the lighting is too dark" | Feedback saved to tracking + PNG | Feedback not saved |
+| 2 | The assistant panel opens with the episode attached (submission IS the consent) | The next chat message contains the image's recipe + the note | No episode attached |
+| 3 | The AI replies proposing an `edit_guidelines` action (e.g. a texture-realism preference) | A guideline edit card appears for approval | AI gives a generic answer, no edit proposed |
+| 4 | Approve the edit | Guidelines file updated; episode marked consumed | Edit not applied |
 
-**Notes:** The tracking summary includes `correlations` array joining each rated generation's recipe (model, GPU, workflow, LoRA, steps, CFG, sampler) with feedback outcome.
+**Notes:** Feedback is TEXT-ONLY (user mandate 2026-09-20). The AI is blindfolded to raw data — the ONLY path is the user-submitted episode, and durable knowledge lives in the guidelines file.
 
 ---
 

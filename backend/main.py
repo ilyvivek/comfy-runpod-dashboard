@@ -2114,12 +2114,9 @@ async def outputs_metadata(limit: int = 10) -> list[dict[str, Any]]:
 
 class TrackingFeedbackRequest(BaseModel):
     output: str
-    liked: bool
     note: str = ""
     model: str = ""
     workflow: str = ""
-    # Structured per-criterion ratings (criterion-key -> 1..10). Optional.
-    ratings: dict[str, Any] = {}
 
 
 class TrackingRecordRequest(BaseModel):
@@ -2182,16 +2179,14 @@ async def tracking_record(req: TrackingRecordRequest) -> dict[str, Any]:
 
 @app.post("/api/tracking/feedback")
 async def tracking_feedback(req: TrackingFeedbackRequest) -> dict[str, Any]:
-    """Record user feedback (liked/disliked + note + per-criterion ratings)."""
+    """Record user feedback (text-only note; no ratings or like/dislike)."""
     from backend.model_tracking import record_feedback
 
     return record_feedback(
         output=req.output,
-        liked=req.liked,
         note=req.note,
         model=req.model,
         workflow=req.workflow,
-        ratings=req.ratings,
     )
 
 
@@ -2215,11 +2210,11 @@ async def tracking_episode(filename: str) -> dict[str, Any]:
 
 @app.get("/api/tracking/criteria")
 async def tracking_criteria() -> dict[str, Any]:
-    """The shared list of feedback criteria the user rates each image on.
+    """The shared list of feedback criteria the user is invited to comment on.
 
-    The frontend renders one slider per criterion; the assistant reads the
-    same list so it knows exactly what the user is judging. Keeping it in one
-    place means the UI and the AI can never drift apart.
+    The frontend renders these as a scannable list in the feedback window
+    (text-only feedback — the user writes their opinion in their own words).
+    Keeping them in one place means the UI and the AI can never drift apart.
     """
     from backend.model_tracking import get_feedback_criteria
 
@@ -2376,6 +2371,33 @@ async def recipes_import(req: RecipeImportRequest) -> dict[str, Any]:
     logger.info("[Server] Recipe import parsed %s: %d resource(s), %d item(s) still need the user's input.",
                 req.filename, len(result["draft"].get("models", [])), len(problems))
     return {"ok": True, "draft": result["draft"], "problems": problems, "auto_notes": []}
+
+
+class RecipeImportOutputRequest(BaseModel):
+    """Import a GENERATED output image (from the outputs folder) as a recipe."""
+    filename: str = Field(description="The output file's name (e.g. 140500_abc.png)")
+
+
+@app.post("/api/recipes/import-output")
+async def recipes_import_output(req: RecipeImportOutputRequest) -> dict[str, Any]:
+    """Import a generated output image as a recipe (viewer "Save as recipe").
+
+    Locates the file in the outputs folder, reads its bytes, and runs the
+    EXACT same import pipeline as /api/recipes/import (draft -> autocomplete
+    -> confirm), so the user reviews the draft before anything is saved.
+    """
+    import base64
+    from backend.config import OUTPUT_DIR
+
+    matches = [p for p in OUTPUT_DIR.rglob(req.filename) if p.is_file()]
+    if not matches:
+        raise HTTPException(status_code=404, detail=f"No output file named {req.filename} was found.")
+    raw = matches[0].read_bytes()
+    logger.info("[Server] Recipe import from output: %s (%.1f KB).", req.filename, len(raw) / 1024)
+    return await recipes_import(RecipeImportRequest(
+        filename=req.filename,
+        data_base64=base64.b64encode(raw).decode("ascii"),
+    ))
 
 
 @app.post("/api/recipes/import-from-url")

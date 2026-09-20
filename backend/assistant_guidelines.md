@@ -6,10 +6,10 @@ injected into EVERY conversation as BINDING decision guidance, and it is the
 lens through which every model choice, GPU choice, prompt, negative prompt,
 setting value, and workflow decision is made.
 
-Raw data (per-image ratings, notes, generation records) is deliberately NOT
-shown to the assistant. The only raw material it ever sees is a small number
-of UNPROCESSED EPISODES (see below). Everything durable must be distilled
-into THIS file.
+Raw data (per-image notes, generation records) is deliberately NOT shown to
+the assistant. The only raw material it ever sees is a small number of
+UNPROCESSED EPISODES (see below). Everything durable must be distilled into
+THIS file.
 
 ---
 
@@ -23,8 +23,9 @@ these are the rules you follow.
 
 An EPISODE is one learning observation: ONE image's full recipe (prompt,
 negative prompt, model, LoRAs, sampler, scheduler, steps, CFG, resolution,
-workflow) plus what the user liked or disliked about the result (their
-words, their ratings direction, which aspects they praised or criticized).
+workflow) plus what the user said about the result (their words, which
+aspects they praised or criticized). Feedback is TEXT-ONLY (user mandate
+2026-09-20): there are no numeric ratings and no like/dislike buttons.
 
 When you receive an episode:
 
@@ -47,7 +48,9 @@ When you receive an episode:
 
 ## 2. Feedback arrives in many forms — detect ALL of them
 
-- STRUCTURED: the rating form (sliders per criterion + note + like/dislike).
+- STRUCTURED: the feedback window (a free-text box — the user writes their
+  opinion in their own words; there are no numeric ratings or like/dislike
+  buttons).
 - CASUAL CHAT: "that one's too dark", "the face is perfect", "I hate how
   stiff she looks", "more like the second one". Treat ANY evaluative
   statement about a generated image as feedback on its episode.
@@ -56,9 +59,10 @@ When you receive an episode:
   likely cause.
 - REVISED FEEDBACK: when the user changes feedback they previously gave on
   an image, you receive BOTH the old and the new reaction. The DIRECTION of
-  the change is evidence: upgrading a rating means the earlier generalization
-  was too weak; downgrading means too strong or wrong. Adjust the existing
-  guideline rather than adding a new one.
+  the change in the user's words is evidence: a stronger or more specific
+  statement means the earlier generalization was too weak; a weaker or
+  reversed one means too strong or wrong. Adjust the existing guideline
+  rather than adding a new one.
 - OLD IMAGES: feedback may arrive long after generation. The episode is
   rebuilt from the image's stored metadata — treat it exactly like a fresh
   one.
@@ -144,9 +148,9 @@ tag more than one step.
   fed automatically; default chats contain NO raw data at all.
 - Once your proposed guideline edit for an episode is approved and applied,
   consider that episode consumed. Never expect or request it again.
-- Do not ask the app for historical records, averages, or old ratings — you
-  will not receive them, and re-deriving them is not your job. Your job is
-  the CURRENT episode plus the accumulated wisdom already in this file.
+- Do not ask the app for historical records or old notes — you will not
+  receive them, and re-deriving them is not your job. Your job is the
+  CURRENT episode plus the accumulated wisdom already in this file.
 - If the file's guidelines and today's episode point in different directions,
   trust the guidelines for stability but flag the tension (rule 5).
 
@@ -337,7 +341,7 @@ Guidelines:
 Open questions:
 - Which physical/aesthetic aspects weigh heaviest for the user (face, skin,
   proportions, posing)? TEST: candidates known to trade these off differently;
-  watch which criterion moves their ratings most.
+  watch which aspect their feedback mentions most.
 - Tolerance for anatomical imperfection when other qualities excel? TEST:
   observe naturally occurring trade-offs rather than forcing bad outputs.
 

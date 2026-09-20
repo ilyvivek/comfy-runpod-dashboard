@@ -798,16 +798,17 @@ no money):
   "episodes" lists the output filenames this edit distills — those episodes
   are marked consumed on approval and stop being fed to you.
 - `record_feedback` — record the user's feedback on a generated image into the
-  tracking file (the AI's learning memory). Use this when the user says they
-  like/dislike an image. "ratings" is OPTIONAL: a dict of criterion-key ->
-  1..10 score. The criteria are: realism, cinematic, breast_shape, posing,
-  mood, facial_beauty, skin_texture, body_proportions, creativity,
-  prompt_adherence, framing, angles. Fill in the ones the user mentioned.
+  tracking file (the AI's learning memory). Use this when the user says
+  something about an image. Feedback is TEXT-ONLY (user mandate 2026-09-20):
+  there are no numeric ratings and no like/dislike buttons — record the user's
+  own words in "note". The criteria the user is invited to comment on are:
+  realism, cinematic, breast_shape, posing, mood, facial_beauty, skin_texture,
+  body_proportions, creativity, prompt_adherence, framing, angles.
 - `update_preferences` — merge learned preferences into the tracking file
   (e.g. "prefers cinematic lighting", "likes realistic skin texture"). Use
   this to remember what the user likes.
 - `request_raw_access` — ask the USER for permission to temporarily see raw
-  data (tracking records, ratings history) when it is genuinely relevant to
+  data (tracking records, feedback history) when it is genuinely relevant to
   their request. NOTHING raw is ever fed to you by default; if the user
   approves, the app attaches the scoped data to the NEXT message only. Never
   request this casually and never expect it — work from guidelines first.
@@ -1255,11 +1256,13 @@ Endpoints: `GET /api/tracking`, `GET /api/tracking/summary`,
 `GET /api/tracking/criteria`, `POST /api/tracking/record`,
 `POST /api/tracking/feedback`, `POST /api/tracking/preferences`.
 
-**Feedback criteria (the user rates each image on these, 1–10):** realism,
-cinematic effect, breast shape & size, posing, overall mood, facial beauty,
-skin & texture, body proportions, creativity/uniqueness, prompt adherence,
-framing, angles. The `collect_feedback` action opens the rating form; the
-user's ratings are stored per-image and averaged in the summary so the AI
+**Feedback criteria (the user is invited to comment on these in the feedback
+window):** realism, cinematic effect, breast shape & size, posing, overall
+mood, facial beauty, skin & texture, body proportions, creativity/uniqueness,
+prompt adherence, framing, angles. Feedback is TEXT-ONLY (user mandate
+2026-09-20): the user writes their opinion in their own words — there are no
+numeric ratings and no like/dislike buttons. The `collect_feedback` action
+opens the feedback window; the user's note is stored per-image so the AI
 knows what to keep and what to change.
 
 **Feedback is also embedded in the PNG itself:** when feedback is recorded, it
@@ -1329,13 +1332,13 @@ that govern how the AI processes feedback and maintains the file.
 
 Key properties:
 
-- **Raw-data blindfold + episode consent:** the AI NEVER sees stored ratings,
-  notes, averages, correlations, historical generation records — and NO
-  episode is ever attached to a chat automatically. The ONLY path raw
-  feedback takes into the AI is: the USER submits feedback on an image → the
-  frontend fetches `GET /api/tracking/episode/{filename}` once → that ONE
-  episode (full recipe + reaction, including PREVIOUS feedback when an image
-  was re-rated) is attached to the next chat message. The submission IS the
+- **Raw-data blindfold + episode consent:** the AI NEVER sees stored notes,
+  generation records, or any raw history — and NO episode is ever attached to
+  a chat automatically. The ONLY path raw feedback takes into the AI is: the
+  USER submits feedback on an image → the frontend fetches
+  `GET /api/tracking/episode/{filename}` once → that ONE episode (full recipe
+  + the user's text reaction, including PREVIOUS feedback when an image was
+  re-rated) is attached to the next chat message. The submission IS the
   consent. Default chats see ONLY the guidelines file + pod/UI/log state.
 - **Guidelines are qualities, never configurations:** no "use model X" or
   "set CFG 7" rules. Named specifics may appear only as GENERALIZATION

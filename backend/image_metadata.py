@@ -158,7 +158,7 @@ def _write_png_itxt_chunk(path: Path, key: str, value: str) -> bool:
 
 
 def write_feedback_metadata(path: Path, feedback: dict[str, Any]) -> bool:
-    """Embed the user's feedback (liked/note/ratings) into the PNG itself.
+    """Embed the user's feedback (text note) into the PNG itself.
 
     This keeps the image, its generation recipe, and the user's feedback
     together forever — even if the tracking file is lost or the image is

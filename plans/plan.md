@@ -14,6 +14,19 @@
   `GHCR_ENABLED/GHCR_USER/GHCR_IMAGE_PREFIX/GHCR_TAG/GHCR_TOKEN` in `.env`; build
   via `scripts/build_image.bat` or the "Baked Image" card; stale family images
   auto-rebuild at end of session.
+- **Image viewer + text-only feedback (2026-09-20, user-approved):** clicking a
+ gallery image opens a full-screen in-app viewer (new overlay reusing the
+ feedback-modal shell) instead of a new browser tab — ←/→ navigate, Esc
+ close, wheel zoom, drag pan, zoom controls, a toggleable thumbnail filmstrip
+ (persisted in localStorage), a Details panel (embedded recipe + feedback
+ note, Copy prompt / Copy all), ★ Rate, a fullscreen button (pywebview
+ `WindowApi.toggle_fullscreen` bridge), and Save as recipe (new
+ `POST /api/recipes/import-output` reusing the normal import pipeline).
+ Feedback is TEXT-ONLY (user mandate): no numeric ratings, no like/dislike
+ buttons, no `liked`/`ratings` fields anywhere — the rating window shows the
+ 12 criteria as a 2-column list built from `GET /api/tracking/criteria` and a
+ free-text box. The AI's `record_feedback` action records only `{output,
+ note}`; the episode/guidelines learning loop is unchanged.
 
 ## Core Constraint
 $0.00 idle cost — 100% ephemeral pods, no network volumes, terminate on session end, models downloaded at pod startup via `aria2c`.

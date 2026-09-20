@@ -884,9 +884,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         from backend.main import TrackingFeedbackRequest, tracking_feedback
         req = TrackingFeedbackRequest(
             output=str(action.get("output") or ""),
-            liked=bool(action.get("liked")),
             note=str(action.get("note") or ""),
-            ratings=dict(action.get("ratings") or {}),
         )
         await tracking_feedback(req)
         return "Feedback recorded."

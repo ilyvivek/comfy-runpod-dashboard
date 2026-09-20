@@ -1625,6 +1625,57 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3AC. IMAGE VIEWER + TEXT-ONLY FEEDBACK (2026-09-20, exe REBUILT — pending user verification)
+
+This session built a full-screen **image viewer** and converted feedback to
+**text-only** (user mandate 2026-09-20). The exe was REBUILT. The user must
+verify per the bullet tests below.
+
+**What changed:**
+1. **Image viewer** (new overlay reusing the feedback-modal shell): clicking a
+   gallery image opens it in-app instead of a new browser tab. ←/→ navigate,
+   Esc close, wheel zoom, drag pan, zoom controls (fit/100%/+/-), a
+   toggleable thumbnail filmstrip (persisted in localStorage), a **Details**
+   panel (prompt/negative/model/steps/CFG/sampler/seed + your feedback note,
+   with Copy prompt / Copy all), a **★ Rate** button, a **fullscreen** button
+   (new `WindowApi.toggle_fullscreen` pywebview bridge in `desktop_app.py`,
+   exposed as `window.pywebview.api.window`), and **Save as recipe** (new
+   `POST /api/recipes/import-output` endpoint that reuses the normal import
+   pipeline). Keyboard: D details, F filmstrip, R rate, 0 fit.
+2. **Text-only feedback**: the rating window has NO sliders and NO like/dislike
+   buttons — only a text box, headed by "Your feedback teaches the AI what you
+   like. Here are some ideas to guide your feedback:" + the 12 criteria as a
+   2-column list (built from `/api/tracking/criteria`). The `liked` field and
+   `ratings` were removed from EVERY layer: `TrackingFeedbackRequest`,
+   `record_feedback`, `get_summary` (no more average_ratings/correlations),
+   `get_episode`, `agent_loop`, the AI's `record_feedback` action (now
+   `{output, note}`), the episode attachment text, the raw-data digest, and
+   the META-GUIDELINES wording. Old saved ratings in `model_tracking.json`
+   are inert (nothing reads them). Verified: `node --check`, `py_compile`,
+   `verify_frontend_ids.js` (162 JS IDs all present), and a tracking smoke
+   test all pass.
+
+**The user must verify (in the REBUILT exe, `dist\ComfyRunPodDashboard.exe`):**
+1. Click any gallery image → the viewer opens in-app (NOT a new browser tab).
+   - **Failure** → the image still opens in a browser tab (stale exe — rebuild).
+2. In the viewer: ←/→ flip through images, Esc closes, wheel zooms, drag pans
+   when zoomed, the filmstrip shows thumbnails and "Hide strip" collapses it.
+   - **Failure** → any of these do nothing (check `dashboard.log` for JS errors).
+3. Click **Details** → the recipe panel slides in with prompt/settings; **Copy
+   prompt** puts the prompt on the clipboard.
+   - **Failure** → panel empty or copy fails.
+4. Click **⛶** (fullscreen) → the whole app window toggles fullscreen.
+   - **Failure** → nothing happens (the pywebview bridge may not be wired).
+5. Click **★ Rate** on a gallery image → the rating window shows the criteria
+   list + a text box and NO sliders and NO like/dislike buttons. Type a note,
+   Save → toast "Thanks! Your feedback teaches the AI what you like."
+   - **Failure** → sliders/buttons still show, or the save errors.
+6. Re-open the SAME image's rating → your note is pre-filled.
+   - **Failure** → note empty (PNG metadata write failed).
+7. In the viewer, click **Save as recipe** → the recipe import window opens
+   with the image's embedded recipe as a draft.
+   - **Failure** → import error toast.
+
 ### 3AB. HARNESS PASSES 9/9 — IMAGE GENERATED IN 4:36 (2026-09-20, exe REBUILT — COMMIT/PUSH PENDING)
 
 The AI ran the harness itself and iterated to a PASS. The exe was REBUILT
@@ -2666,6 +2717,7 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 - **DEAD civitai URL (2026-09-20):** `https://civitai.com/api/download/models/101800` (TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2 LoRA) answers HTTP 404 "Resource not found". The AI keeps proposing it. The bootstrap's download-wait loop treats ANY failed download as FATAL (`exit 1` — "aborting setup so ComfyUI never launches without its models"). FIXES TO APPLY: (1) the bootstrap should SKIP a failed download with a warning instead of aborting; (2) blacklist/replace the dead URL.
 - **Frontend model-size display can be wrong (2026-09-20):** the UI showed "17.20 GB / 18.81 GB" for Krea2-realism-V2 while the pod log shows the real file is 1.4 GiB — the size metadata in the recipe library is stale; the download itself is fast.
 - **Plan-card button bug FIXED (2026-09-20):** `frontend/app.js` now sets `btns.style.display = "none"` in addition to `btns.hidden = true` for the agent-readonly plan card (CSS `.action-buttons{display:flex}` overrode the hidden attribute). Exe REBUILT.
+- **Text-only feedback + image viewer (2026-09-20):** feedback is now TEXT-ONLY (user mandate) — no numeric ratings, no like/dislike buttons, no `liked`/`ratings` fields anywhere in the API or tracking store. The rating window shows the 12 criteria as a 2-column list built from `GET /api/tracking/criteria` (the criteria list itself is unchanged and still powers the AI's knowledge). The image viewer is a new overlay reusing the feedback-modal shell; the fullscreen button uses a new `WindowApi.toggle_fullscreen` pywebview bridge (`window.pywebview.api.window`), and "Save as recipe" uses the new `POST /api/recipes/import-output` endpoint (reads the output PNG from the outputs folder and runs the SAME import pipeline as `/api/recipes/import`). The `AppApi` wrapper in `desktop_app.py` now exposes both `api.clipboard` and `api.window`.
 
 
 - **AI plan never disappears (2026-09-08, VERIFIED in code):** the AI's

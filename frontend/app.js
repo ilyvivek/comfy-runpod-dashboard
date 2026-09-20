@@ -1353,19 +1353,16 @@ function sizeImageToFit(img, panelWidth = 420) {
     return { w: Math.round(w), h: Math.round(h), ratio };
 }
 
-/* Open the feedback modal for a given output image. `liked` is optional and
-   only used by the quick Dislike button. `existing` (optional) is a previously
-   saved feedback object (from the PNG metadata or tracking) used to pre-fill
-   the form when the user re-opens it, so they can see and edit their past
-   ratings (user request 2026-08-25). */
-function openFeedbackModal(output, url, liked, existing) {
+/* Open the feedback modal for a given output image. `existing` (optional) is
+   a previously saved feedback object (from the PNG metadata or tracking) used
+   to pre-fill the text box when the user re-opens it. Feedback is TEXT-ONLY
+   (user mandate 2026-09-20): no sliders, no like/dislike buttons. */
+function openFeedbackModal(output, url, existing) {
     const overlay = $("feedback-overlay");
     const img = $("feedback-image");
     img.src = url || "";
     img.alt = output;
     const prev = (existing && typeof existing === "object") ? existing : null;
-    const prevRatings = (prev && prev.ratings && typeof prev.ratings === "object") ? prev.ratings : {};
-    const prevLiked = prev && prev.liked !== undefined ? prev.liked : liked;
     // If the image fails to load (broken link), never let that block the UI —
     // the user must always be able to close the form.
     img.onerror = () => {
@@ -1381,42 +1378,35 @@ function openFeedbackModal(output, url, liked, existing) {
     $("feedback-note").value = (prev && prev.note) ? String(prev.note) : "";
     // Remember which image we're rating.
     overlay.dataset.output = output;
-    overlay.dataset.liked = prevLiked === undefined ? "" : String(prevLiked);
 
-    // Render one slider per criterion, pre-filled with any existing rating.
-    const sliders = $("feedback-sliders");
-    sliders.replaceChildren();
-    for (const c of feedbackCriteria) {
-        const row = document.createElement("div");
-        row.className = "feedback-slider-row";
-        const head = document.createElement("div");
-        head.className = "feedback-slider-head";
-        const label = document.createElement("span");
-        label.className = "feedback-slider-label";
-        label.textContent = c.label;
-        const value = document.createElement("span");
-        value.className = "feedback-slider-value";
-        const prevVal = prevRatings[c.key];
-        const startVal = (prevVal !== undefined && prevVal !== null) ? Number(prevVal) : 5;
-        value.textContent = String(startVal);
-        head.appendChild(label);
-        head.appendChild(value);
-        const desc = document.createElement("div");
-        desc.className = "feedback-slider-desc";
-        desc.textContent = c.description || "";
-        const input = document.createElement("input");
-        input.type = "range";
-        input.min = 1; input.max = 10; input.step = 1; input.value = startVal;
-        input.dataset.key = c.key;
-        input.addEventListener("input", () => { value.textContent = input.value; });
-        row.appendChild(head);
-        row.appendChild(desc);
-        row.appendChild(input);
-        sliders.appendChild(row);
-    }
+    // Render the criteria list (2-column, no descriptions) so the user has
+    // ideas for what to comment on. Built from the shared backend list.
+    renderFeedbackCriteria();
 
     overlay.hidden = false;
     log(`[Dashboard] Feedback form opened for ${output}.`);
+}
+
+/* Render the 12 feedback criteria as a scannable 2-column list in the
+   feedback window (user mandate 2026-09-20: text-only feedback — the list
+   gives the user ideas for what to write about; nothing is rated). */
+function renderFeedbackCriteria() {
+    const box = $("feedback-criteria");
+    if (!box) return;
+    box.replaceChildren();
+    const list = Array.isArray(feedbackCriteria) ? feedbackCriteria : [];
+    if (!list.length) return;
+    const half = Math.ceil(list.length / 2);
+    const cols = [document.createElement("div"), document.createElement("div")];
+    cols[0].className = "feedback-criteria-col";
+    cols[1].className = "feedback-criteria-col";
+    list.forEach((c, i) => {
+        const item = document.createElement("div");
+        item.className = "feedback-criteria-item";
+        item.textContent = c.label || c.key || "?";
+        cols[i < half ? 0 : 1].appendChild(item);
+    });
+    for (const col of cols) box.appendChild(col);
 }
 
 function closeFeedbackModal() {
@@ -1426,19 +1416,14 @@ function closeFeedbackModal() {
 async function submitFeedback() {
     const overlay = $("feedback-overlay");
     const output = overlay.dataset.output || "";
-    const liked = overlay.dataset.liked === "true";
     const note = $("feedback-note").value.trim();
-    const ratings = {};
-    for (const input of $("feedback-sliders").querySelectorAll("input[type=range]")) {
-        ratings[input.dataset.key] = parseInt(input.value, 10);
-    }
     try {
         await api("/api/tracking/feedback", {
             method: "POST",
-            body: JSON.stringify({ output, liked, note, ratings }),
+            body: JSON.stringify({ output, note }),
         });
-        log(`[Dashboard] Feedback saved for ${output}: ${Object.keys(ratings).length} rating(s)${note ? `, note: ${note}` : ""}`, "ok");
-        toast("Thanks! Your ratings teach the AI what you like.", "success");
+        log(`[Dashboard] Feedback saved for ${output}${note ? `: "${note}"` : " (empty note)"}`, "ok");
+        toast("Thanks! Your feedback teaches the AI what you like.", "success");
         closeFeedbackModal();
 
         // CONSENT MODEL (user mandate 2026-08-25): submitting feedback IS the
@@ -1455,16 +1440,11 @@ async function submitFeedback() {
                 `loras: ${(Array.isArray(ep.loras) && ep.loras.length) ? ep.loras.join(", ") : "none"}`,
                 `workflow: ${ep.workflow || "?"} | gpu: ${ep.gpu || "?"}`,
                 `steps: ${ep.steps ?? "?"} | cfg: ${ep.cfg ?? "?"} | sampler: ${ep.sampler || "?"}/${ep.scheduler || "?"} | seed: ${ep.seed ?? "?"}`,
-                `user verdict: ${ep.liked ? "LIKED" : "DISLIKED"}`,
             ];
-            if (ep.ratings && Object.keys(ep.ratings).length) {
-                parts.push(`ratings: ${Object.entries(ep.ratings).map(([k, v]) => `${k}=${v}/10`).join(", ")}`);
-            }
-            if (ep.note) parts.push(`note: "${ep.note}"`);
+            if (ep.note) parts.push(`user feedback: "${ep.note}"`);
             if (ep.previous_feedback) {
                 const p = ep.previous_feedback;
-                const pRatings = p.ratings ? `, ratings: ${Object.entries(p.ratings).map(([k, v]) => `${k}=${v}/10`).join(", ")}` : "";
-                parts.push(`PREVIOUS feedback (the user CHANGED their mind — weigh the direction of the change): ${p.liked ? "LIKED" : "DISLIKED"}${p.note ? `, note: "${p.note}"` : ""}${pRatings}`);
+                parts.push(`PREVIOUS feedback (the user CHANGED their mind — weigh the direction of the change in their words): ${p.note ? `"${p.note}"` : "(no previous note)"}`);
             }
             $("assistant-input").value =
                 "[FEEDBACK EPISODE — attached because you just submitted feedback on this image; that submission is the user's consent to share THIS ONE episode. Process it per the META-GUIDELINES and propose edit_guidelines action(s) in your reply, naming this file in the episodes field.]\n\n" +
@@ -1504,13 +1484,16 @@ async function resolveOutputUrl(name) {
     return { url: "", feedback: undefined };
 }
 
+let galleryItems = [];  // last-loaded /api/outputs list — powers the viewer
+
 async function refreshGallery() {
     try {
         const items = await api("/api/outputs");
+        galleryItems = Array.isArray(items) ? items : [];
         const gallery = $("gallery");
         gallery.replaceChildren();
-        $("gallery-empty").classList.toggle("visible", items.length === 0);
-        for (const item of items) {
+        $("gallery-empty").classList.toggle("visible", galleryItems.length === 0);
+        galleryItems.forEach((item, idx) => {
             // Cache-bust with the file's modification time so a re-used URL
             // can never show stale bytes after a file changed on disk.
             const bustUrl = `${item.url}?v=${item.mtime || 0}`;
@@ -1521,17 +1504,18 @@ async function refreshGallery() {
                 vid.src = bustUrl; vid.muted = true;
                 vid.controls = true;
                 vid.title = item.name;
+                vid.addEventListener("click", () => openViewer(idx));
                 wrap.appendChild(vid);
             } else {
                 const img = document.createElement("img");
                 img.src = bustUrl;
                 img.alt = item.name;
                 img.loading = "lazy";
-                img.addEventListener("click", () => window.open(item.url, "_blank"));
+                img.addEventListener("click", () => openViewer(idx));
                 wrap.appendChild(img);
             }
-            // Feedback button: opens the structured rating form (sliders per
-            // criterion + free text) so the AI learns WHAT the user liked.
+            // Feedback button: opens the text-only rating form so the AI
+            // learns WHAT the user liked (user mandate 2026-09-20).
             const fb = document.createElement("div");
             fb.className = "gallery-feedback";
             const rate = document.createElement("button");
@@ -1539,16 +1523,287 @@ async function refreshGallery() {
             rate.textContent = "★ Rate";
             rate.title = "Rate this image (teaches the AI your preferences)";
             // Pass any existing feedback (from the PNG metadata) so the form
-            // pre-fills the user's past ratings on re-open.
-            rate.addEventListener("click", () => openFeedbackModal(item.name, bustUrl, undefined, item.feedback));
+            // pre-fills the user's past note on re-open.
+            rate.addEventListener("click", () => openFeedbackModal(item.name, bustUrl, item.feedback));
             fb.appendChild(rate);
             wrap.appendChild(fb);
             gallery.appendChild(wrap);
-        }
-        log(`Gallery refreshed: ${items.length} item(s) shown.`);
+        });
+        log(`Gallery refreshed: ${galleryItems.length} item(s) shown.`);
     } catch (err) {
         log(`Gallery refresh failed: ${err.message}`, "err");
     }
+}
+
+/* ---------------- Image viewer (2026-09-20) ----------------
+   A full-screen lightbox that reuses the feedback modal's shell. Clicking a
+   gallery image opens it here instead of a new browser tab. Keyboard: ←/→
+   navigate, Esc close, +/− zoom, 0 fit, D details, R rate, F filmstrip. */
+
+let viewerIndex = -1;            // current position in galleryItems
+let viewerZoom = 1.0;            // 1 = fit-to-window
+let viewerPanX = 0, viewerPanY = 0;
+let viewerIsVideo = false;
+let viewerDetailsOpen = false;
+let viewerStripHidden = false;   // persisted in localStorage
+let viewerMetaCache = null;      // /api/outputs/metadata (recipe summaries)
+let viewerDragging = false;
+let viewerDragStartX = 0, viewerDragStartY = 0;
+let viewerDragPanX = 0, viewerDragPanY = 0;
+
+function viewerMedia() {
+    return viewerIsVideo ? $("viewer-video") : $("viewer-image");
+}
+
+function openViewer(index) {
+    if (!galleryItems.length) return;
+    viewerIndex = Math.max(0, Math.min(index, galleryItems.length - 1));
+    const item = galleryItems[viewerIndex];
+    const bustUrl = `${item.url}?v=${item.mtime || 0}`;
+    viewerIsVideo = /\.(mp4|webm)$/i.test(item.name);
+    const img = $("viewer-image");
+    const vid = $("viewer-video");
+    img.hidden = viewerIsVideo;
+    vid.hidden = !viewerIsVideo;
+    if (viewerIsVideo) {
+        vid.src = bustUrl;
+        vid.title = item.name;
+    } else {
+        img.src = bustUrl;
+        img.alt = item.name;
+    }
+    $("viewer-filename").textContent = item.name;
+    viewerZoom = 1.0;
+    viewerPanX = 0; viewerPanY = 0;
+    viewerDetailsOpen = false;
+    $("viewer-details-pane").hidden = true;
+    $("viewer-overlay").hidden = false;
+    renderViewerStrip();
+    renderViewerDetails();
+    applyViewerTransform();
+    log(`[Dashboard] Viewer opened: ${item.name} (${viewerIndex + 1}/${galleryItems.length}).`);
+}
+
+function closeViewer() {
+    $("viewer-overlay").hidden = true;
+    // Stop any playing video so audio never lingers after close.
+    const vid = $("viewer-video");
+    if (vid && !vid.paused) vid.pause();
+    log("[Dashboard] Viewer closed.");
+}
+
+/* Compute the largest size that fits the stage while keeping the media's
+   true aspect ratio (mirrors the feedback window's sizeImageToFit logic). */
+function viewerFitSize() {
+    const stage = $("viewer-stage");
+    const availW = Math.max(80, stage.clientWidth - 24);
+    const availH = Math.max(80, stage.clientHeight - 24);
+    const media = viewerMedia();
+    const nw = media.naturalWidth || media.videoWidth || 0;
+    const nh = media.naturalHeight || media.videoHeight || 0;
+    if (!nw || !nh) return { w: availW, h: availH };
+    const ratio = nw / nh;
+    let w = availW, h = w / ratio;
+    if (h > availH) { h = availH; w = h * ratio; }
+    return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
+}
+
+function applyViewerTransform() {
+    const media = viewerMedia();
+    const { w, h } = viewerFitSize();
+    media.style.width = `${w}px`;
+    media.style.height = `${h}px`;
+    media.style.transform = `translate(${viewerPanX}px, ${viewerPanY}px) scale(${viewerZoom})`;
+    $("viewer-zoom-pct").textContent = `${Math.round(viewerZoom * 100)}%`;
+}
+
+function viewerZoomBy(factor) {
+    viewerZoom = Math.max(0.1, Math.min(8, viewerZoom * factor));
+    applyViewerTransform();
+}
+
+function viewerZoomFit() {
+    viewerZoom = 1.0;
+    viewerPanX = 0; viewerPanY = 0;
+    applyViewerTransform();
+}
+
+function viewerNav(delta) {
+    if (!galleryItems.length) return;
+    openViewer(viewerIndex + delta);
+}
+
+function renderViewerStrip() {
+    const strip = $("viewer-strip");
+    strip.replaceChildren();
+    galleryItems.forEach((item, i) => {
+        const thumb = document.createElement("img");
+        thumb.src = `${item.url}?v=${item.mtime || 0}`;
+        thumb.alt = item.name;
+        thumb.title = item.name;
+        thumb.loading = "lazy";
+        thumb.className = i === viewerIndex ? "viewer-strip-thumb active" : "viewer-strip-thumb";
+        thumb.addEventListener("click", () => openViewer(i));
+        strip.appendChild(thumb);
+    });
+    // Scroll the active thumbnail into the middle of the strip.
+    const active = strip.children[viewerIndex];
+    if (active) {
+        const left = active.offsetLeft - strip.clientWidth / 2 + active.clientWidth / 2;
+        strip.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
+    }
+}
+
+/* Fetch the embedded recipe summaries once and cache them; the Details panel
+   matches the current image by filename. */
+async function ensureViewerMeta() {
+    if (viewerMetaCache) return viewerMetaCache;
+    try {
+        viewerMetaCache = await api("/api/outputs/metadata?limit=25");
+    } catch (err) {
+        log(`[Dashboard] Could not load output metadata for the viewer: ${err?.message || err}`, "warn");
+        viewerMetaCache = [];
+    }
+    return viewerMetaCache;
+}
+
+function renderViewerDetails() {
+    const body = $("viewer-details-body");
+    if (!body) return;
+    const item = galleryItems[viewerIndex];
+    if (!item) { body.innerHTML = ""; return; }
+    const fb = (item.feedback && typeof item.feedback === "object") ? item.feedback : null;
+    const meta = (viewerMetaCache || []).find((m) => m.name === item.name);
+    const s = (meta && meta.summary) || {};
+    const rows = [];
+    if (fb && fb.note) rows.push(["Your feedback", `"${fb.note}"`]);
+    if (s.positive) rows.push(["Prompt", s.positive]);
+    if (s.negative) rows.push(["Negative prompt", s.negative]);
+    if (s.checkpoint) rows.push(["Model", s.checkpoint]);
+    if (s.steps !== undefined && s.steps !== null) rows.push(["Steps", String(s.steps)]);
+    if (s.cfg !== undefined && s.cfg !== null) rows.push(["CFG", String(s.cfg)]);
+    if (s.sampler) rows.push(["Sampler", `${s.sampler}${s.scheduler ? ` / ${s.scheduler}` : ""}`]);
+    if (s.seed !== undefined && s.seed !== null) rows.push(["Seed", String(s.seed)]);
+    if (!rows.length) rows.push(["", "No recipe metadata found for this image."]);
+    body.innerHTML = rows.map(([k, v]) =>
+        k ? `<div class="viewer-detail-row"><span class="viewer-detail-key">${escapeHtml(k)}</span><span class="viewer-detail-val">${escapeHtml(v)}</span></div>`
+           : `<p class="hint">${escapeHtml(v)}</p>`
+    ).join("");
+}
+
+function viewerToggleDetails() {
+    viewerDetailsOpen = !viewerDetailsOpen;
+    $("viewer-details-pane").hidden = !viewerDetailsOpen;
+    $("viewer-details").textContent = viewerDetailsOpen ? "Hide details" : "Details";
+    // Re-fit the image to the new stage size.
+    viewerZoomFit();
+    if (viewerDetailsOpen) ensureViewerMeta().then(() => renderViewerDetails());
+}
+
+function viewerToggleStrip() {
+    viewerStripHidden = !viewerStripHidden;
+    $("viewer-strip").hidden = viewerStripHidden;
+    $("viewer-strip-toggle").textContent = viewerStripHidden ? "Show strip" : "Hide strip";
+    try { localStorage.setItem("viewerStripHidden", viewerStripHidden ? "1" : "0"); } catch (e) { /* ignore */ }
+    viewerZoomFit();
+}
+
+function viewerToggleFullscreen() {
+    // Prefer the native pywebview window bridge (desktop app); fall back to
+    // the browser Fullscreen API for the browser-served UI.
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.window) {
+        window.pywebview.api.window.toggle_fullscreen().then((ok) => {
+            log(`[Dashboard] Fullscreen toggled via native bridge (${ok ? "ok" : "no-op"}).`);
+        }).catch((err) => {
+            log(`[Dashboard] Native fullscreen toggle failed: ${err?.message || err}`, "warn");
+        });
+        return;
+    }
+    try {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else document.documentElement.requestFullscreen();
+    } catch (err) {
+        log(`[Dashboard] Fullscreen toggle failed: ${err?.message || err}`, "warn");
+    }
+}
+
+function viewerCopyPrompt() {
+    const meta = (viewerMetaCache || []).find((m) => m.name === (galleryItems[viewerIndex] || {}).name);
+    const prompt = (meta && meta.summary && meta.summary.positive) || "";
+    if (!prompt) { toast("No prompt found for this image.", "error"); return; }
+    copyToClipboard(prompt);
+    toast("Prompt copied to the clipboard.", "success");
+}
+
+function viewerCopyAll() {
+    const item = galleryItems[viewerIndex];
+    const meta = (viewerMetaCache || []).find((m) => m.name === (item || {}).name);
+    const s = (meta && meta.summary) || {};
+    const lines = [
+        `Image: ${item ? item.name : "?"}`,
+        `Prompt: ${s.positive || "(unknown)"}`,
+        `Negative prompt: ${s.negative || "(none)"}`,
+        `Model: ${s.checkpoint || "?"}`,
+        `Steps: ${s.steps ?? "?"} | CFG: ${s.cfg ?? "?"} | Sampler: ${s.sampler || "?"}${s.scheduler ? ` / ${s.scheduler}` : ""} | Seed: ${s.seed ?? "?"}`,
+    ];
+    copyToClipboard(lines.join("\n"));
+    toast("Recipe copied to the clipboard.", "success");
+}
+
+/* "Save as recipe" — import the current output image through the SAME
+   pipeline as the recipe import modal (draft -> AI autocomplete -> confirm). */
+async function viewerSaveAsRecipe() {
+    const item = galleryItems[viewerIndex];
+    if (!item) return;
+    closeViewer();
+    $("recipe-drop").hidden = true;
+    $("recipe-preview").hidden = true;
+    $("recipe-overlay").hidden = false;
+    showImportMessage("Reading the image's embedded recipe...", "info");
+    try {
+        const data = await api("/api/recipes/import-output", {
+            method: "POST",
+            body: JSON.stringify({ filename: item.name }),
+        });
+        recipeDraft = data.draft;
+        // Show the source image in the import window (dynamic aspect ratio).
+        showImportImageFromUrl(`${item.url}?v=${item.mtime || 0}`);
+        renderRecipePreview(data.problems || [], []);
+        // AI auto-completion for missing download links.
+        const searchBtn = $("recipe-search-missing");
+        if (searchBtn) { searchBtn.disabled = true; searchBtn.textContent = "Searching..."; }
+        try {
+            const auto = await api("/api/recipes/autocomplete", {
+                method: "POST",
+                body: JSON.stringify({ draft: recipeDraft }),
+            });
+            recipeDraft = auto.draft || recipeDraft;
+            renderRecipePreview(auto.problems || [], auto.auto_notes || []);
+            log(`[Dashboard] Recipe import from viewer: ${item.name} (${(auto.auto_notes || []).length} note(s), ${(auto.problems || []).length} item(s) need input).`);
+        } catch (err) {
+            log(`[Dashboard] AI auto-completion failed for ${item.name}: ${err?.message || err}`, "warn");
+            if (searchBtn) { searchBtn.disabled = false; searchBtn.textContent = "🔍 Search for Missing Resources with AI"; }
+        }
+    } catch (err) {
+        showImportMessage(`Import failed: ${err?.message || err}`, "error");
+        log(`[Dashboard] Recipe import from viewer failed for ${item.name}: ${err?.message || err}`, "err");
+    }
+}
+
+/* Show a URL-served image in the recipe import window (mirrors
+   showImportImageFromBase64 but for a web URL — used by the viewer's
+   "Save as recipe"). */
+function showImportImageFromUrl(url) {
+    const wrap = $("recipe-import-image-wrap");
+    const img = $("recipe-import-image");
+    if (!wrap || !img) return;
+    img.onload = () => {
+        wrap.hidden = false;
+        const { w, h } = sizeImageToFit(img, 560);
+        log(`[Dashboard] Import image sized: ${img.naturalWidth}x${img.naturalHeight} -> ${w}x${h}.`);
+    };
+    img.onerror = () => { wrap.hidden = true; };
+    img.src = url;
 }
 
 /* ---------------- Init ---------------- */
@@ -2778,17 +3033,81 @@ async function init() {
     $("custom-node-url-input").addEventListener("keydown", (e) => {
         if (e.key === "Enter") { e.preventDefault(); addCustomNode(); }
     });
-    // Feedback modal controls.
+    // Feedback modal controls (text-only, user mandate 2026-09-20).
     $("feedback-close").addEventListener("click", closeFeedbackModal);
     $("feedback-submit").addEventListener("click", submitFeedback);
-    $("feedback-dislike").addEventListener("click", () => {
-        const overlay = $("feedback-overlay");
-        overlay.dataset.liked = "false";
-        submitFeedback();
-    });
     $("feedback-overlay").addEventListener("click", (e) => {
         if (e.target === $("feedback-overlay")) closeFeedbackModal();
     });
+
+    // ---- Image viewer controls (2026-09-20) ----
+    $("viewer-close").addEventListener("click", closeViewer);
+    $("viewer-prev").addEventListener("click", () => viewerNav(-1));
+    $("viewer-next").addEventListener("click", () => viewerNav(1));
+    $("viewer-zoom-in").addEventListener("click", () => viewerZoomBy(1.2));
+    $("viewer-zoom-out").addEventListener("click", () => viewerZoomBy(1 / 1.2));
+    $("viewer-zoom-fit").addEventListener("click", viewerZoomFit);
+    $("viewer-details").addEventListener("click", viewerToggleDetails);
+    $("viewer-strip-toggle").addEventListener("click", viewerToggleStrip);
+    $("viewer-fullscreen").addEventListener("click", viewerToggleFullscreen);
+    $("viewer-rate").addEventListener("click", () => {
+        const item = galleryItems[viewerIndex];
+        if (!item) return;
+        const bustUrl = `${item.url}?v=${item.mtime || 0}`;
+        closeViewer();
+        openFeedbackModal(item.name, bustUrl, item.feedback);
+    });
+    $("viewer-copy-prompt").addEventListener("click", viewerCopyPrompt);
+    $("viewer-copy-all").addEventListener("click", viewerCopyAll);
+    $("viewer-overlay").addEventListener("click", (e) => {
+        if (e.target === $("viewer-overlay")) closeViewer();
+    });
+    // Wheel zoom on the stage.
+    $("viewer-stage").addEventListener("wheel", (e) => {
+        e.preventDefault();
+        viewerZoomBy(e.deltaY > 0 ? 1.15 : 1 / 1.15);
+    }, { passive: false });
+    // Drag to pan when zoomed in.
+    $("viewer-stage").addEventListener("mousedown", (e) => {
+        if (viewerZoom <= 1) return;
+        viewerDragging = true;
+        viewerDragStartX = e.clientX; viewerDragStartY = e.clientY;
+        viewerDragPanX = viewerPanX; viewerDragPanY = viewerPanY;
+        e.preventDefault();
+    });
+    window.addEventListener("mousemove", (e) => {
+        if (!viewerDragging) return;
+        viewerPanX = viewerDragPanX + (e.clientX - viewerDragStartX);
+        viewerPanY = viewerDragPanY + (e.clientY - viewerDragStartY);
+        applyViewerTransform();
+    });
+    window.addEventListener("mouseup", () => { viewerDragging = false; });
+    // Keyboard shortcuts while the viewer is open.
+    window.addEventListener("keydown", (e) => {
+        if ($("viewer-overlay").hidden) return;
+        const k = e.key;
+        if (k === "Escape") { closeViewer(); e.preventDefault(); }
+        else if (k === "ArrowLeft") { viewerNav(-1); e.preventDefault(); }
+        else if (k === "ArrowRight") { viewerNav(1); e.preventDefault(); }
+        else if (k === "+" || k === "=") { viewerZoomBy(1.2); e.preventDefault(); }
+        else if (k === "-" || k === "_") { viewerZoomBy(1 / 1.2); e.preventDefault(); }
+        else if (k === "0") { viewerZoomFit(); e.preventDefault(); }
+        else if (k === "d" || k === "D") { viewerToggleDetails(); e.preventDefault(); }
+        else if (k === "f" || k === "F") { viewerToggleStrip(); e.preventDefault(); }
+        else if (k === "r" || k === "R") {
+            const item = galleryItems[viewerIndex];
+            if (item) {
+                const bustUrl = `${item.url}?v=${item.mtime || 0}`;
+                closeViewer();
+                openFeedbackModal(item.name, bustUrl, item.feedback);
+            }
+            e.preventDefault();
+        }
+    });
+    // Restore the filmstrip preference from a previous session.
+    try {
+        if (localStorage.getItem("viewerStripHidden") === "1") viewerToggleStrip();
+    } catch (e) { /* ignore */ }
 
     // ---- GPU fallback modal (sold-out GPU) ----
     const closeGpuFallback = () => { $("gpu-fallback-overlay").hidden = true; };
@@ -2846,7 +3165,7 @@ async function init() {
             case "edit_knowledge": return `edit reference file: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             case "edit_guidelines": return `edit preference guidelines: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             case "request_raw_access": return `request permission to view raw data (${action.scope || "recent tracking history"})`;
-            case "record_feedback": return `record feedback on ${action.output} (${action.liked ? "liked" : "disliked"})`;
+            case "record_feedback": return `record feedback on ${action.output}`;
             case "collect_feedback": return `ask for feedback on ${action.output}`;
             case "add_listener": return `register a reactive listener: when ${(action.condition || {}).event || "?"} fires, ${action.response || "act"}`;
             case "remove_listener": return `remove listener ${action.listener_id || ""}`;
@@ -3724,9 +4043,7 @@ async function init() {
                 const base = (p) => String(p || "").replace(/^.*[\\\\/]/, "");
                 const digest = gens.map((g) => {
                     const fb = g.feedback || {};
-                    const ratings = fb.ratings ? Object.entries(fb.ratings).map(([k, v]) => `${k}=${v}`).join(", ") : "";
-                    const verdict = fb.liked === true ? "LIKED" : fb.liked === false ? "DISLIKED" : "unrated";
-                    return `${base(g.output)}: model=${g.checkpoint || "?"} steps=${g.steps ?? "?"} cfg=${g.cfg ?? "?"} sampler=${g.sampler || "?"} | ${verdict}${ratings ? ` [${ratings}]` : ""}${fb.note ? ` note:"${fb.note}"` : ""}`;
+                    return `${base(g.output)}: model=${g.checkpoint || "?"} steps=${g.steps ?? "?"} cfg=${g.cfg ?? "?"} sampler=${g.sampler || "?"}${fb.note ? ` | feedback:"${fb.note}"` : ""}`;
                 }).join("\n");
                 setTimeout(() => {
                     $("assistant-input").value =
@@ -3749,12 +4066,10 @@ async function init() {
                     method: "POST",
                     body: JSON.stringify({
                         output: action.output || "",
-                        liked: !!action.liked,
                         note: action.note || "",
-                        ratings: action.ratings || {},
                     }),
                 });
-                return `Feedback recorded (${action.liked ? "liked" : "disliked"}).`;
+                return "Feedback recorded.";
             }
             case "collect_feedback": {
                 // Open the structured rating form for the given output image.
@@ -3784,7 +4099,7 @@ async function init() {
                 // also pull any existing feedback to pre-fill the form.
                 const resolved = await resolveOutputUrl(output);
                 const url = resolved.url || outputUrlFromPath(output) || `/outputs/${output}`;
-                openFeedbackModal(output, url, undefined, resolved.feedback);
+                openFeedbackModal(output, url, resolved.feedback);
                 return "Feedback form opened — please rate the image.";
             }
             case "update_preferences": {
