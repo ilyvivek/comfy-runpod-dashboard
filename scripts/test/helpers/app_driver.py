@@ -65,6 +65,26 @@ class AppDriver:
         except asyncio.TimeoutError:
             raise TimeoutError(f"AppDriver: {label} exceeded {timeout_s}s — the page or the app is stuck.")
 
+    async def _js_click(self, label: str, selector: str, timeout_s: float = 10.0) -> bool:
+        """Dispatch a click on an element via JavaScript.
+
+        WHY: the assistant panel is `position: fixed` and slides in/out via the
+        `.open` class. When CLOSED it sits OFF-SCREEN (right: -940px) but still
+        has `display: flex`, so Playwright's click fails with "element is outside
+        of the viewport" even though the element exists and is interactive
+        (verified live 2026-09-20: the tab button at x=1876-1912 on a 1920px
+        viewport, the send button at x=2762). A JS-dispatched click bypasses the
+        viewport check entirely and the app's click handlers fire normally.
+        """
+        ok = await self._bounded(
+            label,
+            self.page.evaluate(f"() => {{ const el = document.querySelector({selector!r}); if (!el) return false; el.click(); return true; }}"),
+            timeout_s,
+        )
+        if not ok:
+            raise TimeoutError(f"AppDriver: {label}: element {selector} not found in the DOM.")
+        return True
+
     # -- connect -------------------------------------------------------------
     async def connect(self, timeout_s: float = 60.0) -> "AppDriver":
         """Attach to the app. Tries the real WebView2 window (CDP) first, then
@@ -123,16 +143,42 @@ class AppDriver:
 
     # -- UI actions ----------------------------------------------------------
     async def open_assistant(self, timeout_s: float = 20.0) -> bool:
-        """Click the AI Assistant tab so the chat panel is visible."""
-        await self._bounded("open_assistant", self.page.click("#assistant-tab", timeout=timeout_s * 1000), timeout_s + 5)
+        """Make the AI Assistant panel visible. Idempotent.
+
+        CRITICAL (2026-09-20, found by the harness): the panel is
+        `position: fixed` and slides in/out via the `.open` class — when CLOSED
+        it sits OFF-SCREEN at `right: calc(-900px - 40px)` but still has
+        `display: flex`, so Playwright's `is_visible()` returns TRUE even though
+        it is not on screen. Checking `is_visible()` made the harness think the
+        panel was open, skip the tab click, and then every click failed with
+        "element is outside of the viewport" (no prompt was ever sent). Check
+        for the `.open` class instead.
+        """
+        try:
+            if await self.page.locator("#assistant-panel.open").count() > 0:
+                self.log("AppDriver: AI Assistant panel is already open (.open class present).")
+                return True
+        except Exception:
+            pass
+        # JS-dispatched click: the tab button sits at the viewport edge and
+        # Playwright's click fails with "element is outside of the viewport".
+        await self._js_click("open_assistant", "#assistant-tab", timeout_s=10.0)
+        # Wait for the .open class to actually appear (the slide-in transition).
+        await self._bounded(
+            "open_assistant.wait",
+            self.page.wait_for_selector("#assistant-panel.open", state="attached", timeout=timeout_s * 1000),
+            timeout_s + 5,
+        )
         await asyncio.sleep(0.5)
-        self.log("AppDriver: AI Assistant panel opened (#assistant-tab clicked).")
+        self.log("AppDriver: AI Assistant panel opened (#assistant-tab JS-clicked, .open class present).")
         return True
 
     async def send_prompt(self, text: str, timeout_s: float = 20.0) -> bool:
         """Type the prompt into the chat box and click Send (Enter also works)."""
         await self._bounded("send_prompt.fill", self.page.fill("#assistant-input", text, timeout=timeout_s * 1000), timeout_s + 5)
-        await self._bounded("send_prompt.click", self.page.click("#assistant-send", timeout=timeout_s * 1000), timeout_s + 5)
+        # JS-dispatched click: the send button can be outside Playwright's
+        # viewport when the panel is in a transitional state.
+        await self._js_click("send_prompt.click", "#assistant-send", timeout_s=10.0)
         self.log(f"AppDriver: prompt sent to the AI agent ({len(text)} chars).")
         return True
 
@@ -147,18 +193,24 @@ class AppDriver:
         return True
 
     async def click_approve_plan(self, timeout_s: float = 30.0) -> bool:
-        """Click the 'Approve Plan' button on the plan approval card.
+        """Click the 'Approve Plan' button on the SERVER approval card.
 
-        NOTE: the agent-readonly plan card ALSO contains a hidden 'Approve Plan'
-        button (renderPlanCard hides its buttons), so we target only VISIBLE
-        buttons — the real approval card from handleAgentApproval.
+        CRITICAL: the agent-readonly plan card (renderPlanCard) ALSO contains an
+        'Approve Plan' button. Its `hidden` attribute is OVERRIDDEN by the CSS
+        rule `.action-buttons { display: flex }` (style.css), so it is VISIBLE
+        and Playwright's `button:visible` would click the WRONG one — triggering
+        the legacy client-side plan executor instead of approving the server
+        AgentLoop's plan (seen live 2026-09-20: the run stayed 'awaiting_approval'
+        while the legacy executor created the pod). The real approval card from
+        handleAgentApproval has class "action-card" WITHOUT "agent-readonly", so
+        we target that specifically.
         """
         await self._bounded(
             "click_approve_plan",
-            self.page.locator("button:visible", has_text="Approve Plan").first.click(timeout=timeout_s * 1000),
+            self.page.locator(".action-card:not(.agent-readonly) button:has-text('Approve Plan')").first.click(timeout=timeout_s * 1000),
             timeout_s + 5,
         )
-        self.log("AppDriver: clicked 'Approve Plan'.")
+        self.log("AppDriver: clicked 'Approve Plan' (server approval card).")
         return True
 
     async def wait_for_approve_step(self, timeout_s: float = 30.0) -> bool:
@@ -179,6 +231,26 @@ class AppDriver:
             timeout_s + 5,
         )
         self.log("AppDriver: clicked 'Approve Step'.")
+        return True
+
+    async def set_model_via_ui(self, model_id: str, timeout_s: float = 10.0) -> bool:
+        """Set the AI model through the app's own ⚙ settings dropdown (the same
+        interaction a real user performs). Best-effort with a STRICT timeout:
+        the caller also does the authoritative server-side set, so a UI hiccup
+        must never block the test."""
+        await self._js_click("set_model_via_ui.settings", "#assistant-settings", timeout_s=timeout_s)
+        await asyncio.sleep(0.5)
+        await self._bounded(
+            "set_model_via_ui.select",
+            self.page.wait_for_selector("#assistant-model-select", state="visible", timeout=timeout_s * 1000),
+            timeout_s + 3,
+        )
+        await self._bounded(
+            "set_model_via_ui.choose",
+            self.page.select_option("#assistant-model-select", model_id, timeout=timeout_s * 1000),
+            timeout_s + 3,
+        )
+        self.log(f"AppDriver: AI model set via the UI dropdown to {model_id}.")
         return True
 
     async def read_messages(self) -> str:

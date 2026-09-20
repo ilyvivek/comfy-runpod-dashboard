@@ -1,9 +1,9 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-13 (seventy-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-20 (seventy-second handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
-**START HERE — SESSION 68 (2026-09-08) — `_time` NAMERROR FIX LANDED + EXE REBUILT (pending user verification per Section 3X):** the user asked "check the logs — what failed and why? fix it so the AI agent actually generates an image." The log showed EVERY generation since 2026-09-01 crashed with `name '_time' is not defined` the moment the progress stream connected (pods `853m1bp4mi9qm8`, `itt1ppi4tfm5or`, `9nocz5ivoh42ym`). ROOT CAUSE (verified in source): `ComfyClient.listen_progress` in `backend/comfy_client.py` referenced `_time.time()` and read `last_event_ts`/`progress_stall_seconds` — but `_time` only existed as a per-method `import time as _time` inside TWO OTHER methods (`list_models_by_type`, `list_checkpoints`), and the two watchdog state vars were NEVER initialized before the loop. Session 68's "fix" (module-level `import time`) did NOT help because the code called the ALIAS `_time`, not `time`. FIXED this session: `listen_progress` now uses the module-level `time.time()` everywhere and initializes `last_event_ts = time.time()` + `progress_stall_seconds = 120.0` BEFORE the loop. Verified: `py_compile` clean, AST smoke test passed (no `_time` in listen_progress, state vars assigned before the while loop), exe REBUILT. **CRITICAL BUILD LESSON (again):** the FIRST rebuild silently bundled a STALE `comfy_client.py` (the session-66 verify gate only checks `agent_loop`, so it passed) — the fix markers were MISSING from the exe. Nuking `build\` + the exe and rebuilding fixed it; the post-build check then confirmed `listen_progress` co_names has `time` (no `_time`) and co_varnames has `last_event_ts` + `progress_stall_seconds`. The user must verify per Section 3X.
+**START HERE — SESSION 71 (2026-09-20) — PLAYWRIGHT UI TEST HARNESS BUILT + AI-AGENT FLOW DIAGNOSED (exe REBUILT, pending user verification per Section 3AA):** the user asked for a test harness like the MST project's that drives the ACTUAL app and simulates real user interactions, to find out why the AI agent still cannot generate an image. BUILT [`scripts/test/`](scripts/test/) (harness.py + helpers/app_driver.py + cases/ai_agent_generate.py + cases/boot.py + run.py): spawns the real exe (kills a running instance first), attaches Playwright to the ACTUAL WebView2 window via CDP (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334`), drives the UI like a user (open panel → set model → send prompt → approve plan → approve steps), enforces a 5-min cap from prompt send, and reports plain-English PASS/FAIL. THREE harness bugs found and fixed: (1) the assistant panel is `position:fixed` and slides off-screen via the `.open` class — `is_visible()` returns TRUE for the CLOSED panel, so the harness never opened it and every click failed with "element is outside of the viewport"; fixed by checking `#assistant-panel.open` and dispatching clicks via JS (`el.click()`); (2) the plan card's "Approve Plan" button is VISIBLE despite `hidden=true` (CSS `.action-buttons{display:flex}` overrides it) — the harness clicked the LEGACY client-side executor instead of the server AgentLoop's approval card; fixed in the driver (target `.action-card:not(.agent-readonly)`) AND in the app (`frontend/app.js` now also sets `style.display="none"`); (3) the harness must ALWAYS set the AI model to the env default (`OPENROUTER_MODEL`) and verify it from the log line `[Assistant] Streaming chat to OpenRouter (model=...)`. FINAL RUN: 6/9 checks passed — the AI agent flow works end-to-end through pod creation (prompt → plan → server approval → add_model → build_workflow → launch_pod → generate); the remaining failure is POD BOOT TIME vs the 5-min cap (a cold pod needs ~3-4 min: clone ComfyUI + ~18.5 GiB model downloads + pip install; the AI planning + deploy ladder consume ~2 min of the 5-min budget). ALSO found: a DEAD civitai URL (`https://civitai.com/api/download/models/101800`, TeeKaysTittyTime LoRA → 404) that the bootstrap's download-wait loop treats as FATAL (aborts setup). The exe was REBUILT with the plan-card-button fix. The user must verify per Section 3AA.
 **EARLIER — SESSION 65 wrap-up:** this session added three PURE ADDITIVE
 diagnostic fixes so the next "ComfyUI accepted the workflow but never started
 executing it" failure is diagnosable from `dashboard.log` + a saved pod-side
@@ -539,6 +539,8 @@ outputs locally. Core guarantee: $0.00 idle cost. Full rules in `AGENTS.md` —
 do not duplicate them here.
 
 ## 2. Current state
+
+- **2026-09-20 SESSION 71 — PLAYWRIGHT UI TEST HARNESS BUILT + AI-AGENT FLOW DIAGNOSED (exe REBUILT, pending user verification per Section 3AA).** The user asked for a test harness like the MST project's that drives the ACTUAL app and simulates real user interactions, to find out why the AI agent still cannot generate an image. BUILT [`scripts/test/`](scripts/test/) (harness.py + helpers/app_driver.py + cases/ai_agent_generate.py + cases/boot.py + run.py): spawns the real exe (kills a running instance first — the app's exit failsafe fires pod termination), attaches Playwright to the ACTUAL WebView2 window via CDP (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 --remote-allow-origins=*`, `chromium.connect_over_cdp`), drives the UI like a user (open panel → set model → send prompt → approve plan → approve steps), enforces a 5-min cap from prompt send (`CRD_TEST_TIMEOUT_MIN`), and reports plain-English PASS/FAIL. THREE harness bugs found and fixed: (1) the assistant panel is `position:fixed` and slides off-screen via the `.open` class — `is_visible()` returns TRUE for the CLOSED panel (it still has `display:flex`), so the harness never opened it and every click failed with "element is outside of the viewport"; fixed by checking `#assistant-panel.open` and dispatching clicks via JS (`el.click()` via `page.evaluate`); (2) the plan card's "Approve Plan" button is VISIBLE despite `hidden=true` (CSS `.action-buttons{display:flex}` overrides it) — the harness clicked the LEGACY client-side executor instead of the server AgentLoop's approval card, leaving the run stuck at `awaiting_approval`; fixed in the driver (target `.action-card:not(.agent-readonly) button:has-text('Approve Plan')`) AND in the app (`frontend/app.js` now also sets `style.display="none"`); (3) the harness must ALWAYS set the AI model to the env default (`OPENROUTER_MODEL` from `dist/.env`/`.env`) via `POST /api/assistant/model` + the ⚙ dropdown and VERIFY it from the log line `[Assistant] Streaming chat to OpenRouter (model=...)`. FINAL RUN (13:03-13:09): 6/9 checks passed — the AI agent flow works end-to-end through pod creation (prompt → plan → server approval → add_model → build_workflow → launch_pod → generate); the remaining failure is POD BOOT TIME vs the 5-min cap (a cold pod needs ~3-4 min: clone ComfyUI + ~18.5 GiB model downloads at ~450 MiB/s + pip install + ComfyUI start; the AI planning + deploy ladder consume ~2 min of the 5-min budget). ALSO found: a DEAD civitai URL (`https://civitai.com/api/download/models/101800`, TeeKaysTittyTime LoRA → HTTP 404 "Resource not found") that the bootstrap's download-wait loop treats as FATAL (`exit 1` — aborts setup so ComfyUI never launches); and the frontend's model-size display can be wrong (showed "17.20 GB / 18.81 GB" for Krea2-realism-V2 while the pod log shows the real file is 1.4 GiB). The exe was REBUILT with the plan-card-button fix. The user must verify per Section 3AA.
 
 - **2026-09-13 SESSION 70 — FALSE-STALL FIX: submit_workflow RETURNED None (exe REBUILT, pending user verification per Section 3Z).** The user asked "check the logs — why did generation fail, why did the retry fail again, and why did the Live Progress panel go quiet?" The log showed BOTH runs (pods `f2w11q5zjuu69m` 14:16, `b6zmefr0a8lhlf` 14:22) failed with `Progress stalled for prompt None (no event for 121 s). VRAM [0.0/23.5 GB]` — but the archived pod-side logs (`dist/pod_logs/<pod_id>/<ts>/all.log`) PROVED both generations SUCCEEDED on the pod ("Prompt executed in 33.53/35.20 seconds", all 10 KSampler steps, VAE loaded, image saved). ROOT CAUSE (verified in source): a dead-code indentation bug in `ComfyClient.submit_workflow` put `return prompt_id` (plus the "Workflow submitted" log and the archive record) INSIDE the `if not prompt_id:` error block — so a successful submit fell off the end and returned `None`. `listen_progress(None, ...)` then filtered out every real event (their prompt_id strings never match None) and the 120 s stall watchdog fired a FALSE alarm; the "VRAM 0.0" was a red herring (the model was already unloaded by then). The AI's retry (terminate → launch → generate) failed identically because the bug is in the dashboard's own code, not the pod. FIXED (all in this session, exe REBUILT + markers verified in the bundle):
   - **`submit_workflow` returns the real prompt_id** (`backend/comfy_client.py`): the log/archive/return lines moved OUT of the `if not prompt_id:` block.
@@ -1622,6 +1624,28 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3AA. USER MUST VERIFY THE TEST-HARNESS + PLAN-CARD-BUTTON FIX (2026-09-20, exe REBUILT, pending user verification)
+
+The Playwright UI test harness was built this session (see Section 2 / the header) and the
+AI-agent flow was diagnosed. The exe was REBUILT with the plan-card-button fix
+(`frontend/app.js`: the agent-readonly plan card's "Approve Plan" button is now truly hidden
+via `style.display="none"` — previously `hidden=true` was overridden by CSS
+`.action-buttons{display:flex}`, so a user could click it and fire the legacy client-side
+executor in parallel with the server AgentLoop).
+
+The user must verify (in the REBUILT exe, `dist\ComfyRunPodDashboard.exe`):
+1. Ask the AI to generate an image. Expected: the plan card shows NO Approve/Deny buttons
+   (it is read-only, "agent-readonly"), the server AgentLoop runs the steps, and each
+   guarded step (launch_pod, generate) shows its OWN "Approve Step" card.
+   - **Failure** → the plan card still shows "Approve Plan"/"Deny" buttons (the exe is STALE — rebuild).
+2. Run the harness: `.\venv\Scripts\python.exe scripts\test\run.py boot` (no pod, no money).
+   Expected: PASS 3/3 (app boots, driver attaches to the ACTUAL WebView2 window, panel opens).
+3. Run the full test: `.\venv\Scripts\python.exe scripts\test\run.py ai_agent_generate`
+   (launches a REAL pod, 5-min cap from prompt send, exact prompt from `CRD_TEST_PROMPT`).
+   Expected: the harness drives the full flow (panel → model → prompt → plan → approve →
+   steps → pod). The pod boot (~3-4 min) may exceed the 5-min cap — that is the KNOWN
+   remaining blocker, not a harness failure.
+
 ### 3Z. USER MUST VERIFY THE FALSE-STALL FIX (2026-09-13, exe REBUILT, pending user verification)
 
 The user asked why generation failed twice (pods `f2w11q5zjuu69m`, `b6zmefr0a8lhlf`)
@@ -2600,8 +2624,14 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
   never attempted a self-correct retry — the `_time` NameError masked the real
   Krea-2 error, and the model declined to help with the explicit prompt. The
   code fix is what matters; the refusal is model behavior, not a bug.
-
 ## 4. Verified facts to keep (do not re-diagnose)
+
+- **Test harness (2026-09-20):** `scripts/test/` is a Playwright UI harness that spawns the real exe, attaches to the ACTUAL WebView2 window via CDP (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 --remote-allow-origins=*`, `chromium.connect_over_cdp` — NOT `connect_over_endpoint`, which does not exist in this Playwright version), and drives the UI like a user. Run: `.\venv\Scripts\python.exe scripts\test\run.py [case-name]`. The assistant panel is `position:fixed` and slides off-screen via the `.open` class — `is_visible()` returns TRUE for the CLOSED panel, so ALWAYS check `#assistant-panel.open` and dispatch clicks via JS (`el.click()`); Playwright's `page.click()` fails with "element is outside of the viewport" for the tab/send/settings buttons. The plan card's "Approve Plan" button is visible despite `hidden=true` (CSS `.action-buttons{display:flex}` overrides it) — click the SERVER approval card via `.action-card:not(.agent-readonly) button:has-text('Approve Plan')`. The chat request does NOT carry a model — the server's `_active_model` is authoritative; set it via `POST /api/assistant/model` and verify from the log line `[Assistant] Streaming chat to OpenRouter (model=...)`.
+- **AI-agent image generation (2026-09-20, verified live):** the AI agent flow works end-to-end through pod creation (prompt → plan → server approval → add_model → build_workflow → launch_pod → generate). The blocker is POD BOOT TIME vs the 5-min test cap: a cold pod needs ~3-4 min (clone ComfyUI + ~18.5 GiB model downloads at ~450 MiB/s + pip install + ComfyUI start); the AI planning + deploy ladder consume ~2 min of the 5-min budget. The app's own generate step waits up to 900s — the 5-min cap is a TEST requirement, not the app's.
+- **DEAD civitai URL (2026-09-20):** `https://civitai.com/api/download/models/101800` (TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2 LoRA) answers HTTP 404 "Resource not found". The AI keeps proposing it. The bootstrap's download-wait loop treats ANY failed download as FATAL (`exit 1` — "aborting setup so ComfyUI never launches without its models"). FIXES TO APPLY: (1) the bootstrap should SKIP a failed download with a warning instead of aborting; (2) blacklist/replace the dead URL.
+- **Frontend model-size display can be wrong (2026-09-20):** the UI showed "17.20 GB / 18.81 GB" for Krea2-realism-V2 while the pod log shows the real file is 1.4 GiB — the size metadata in the recipe library is stale; the download itself is fast.
+- **Plan-card button bug FIXED (2026-09-20):** `frontend/app.js` now sets `btns.style.display = "none"` in addition to `btns.hidden = true` for the agent-readonly plan card (CSS `.action-buttons{display:flex}` overrode the hidden attribute). Exe REBUILT.
+
 
 - **AI plan never disappears (2026-09-08, VERIFIED in code):** the AI's
   `app-plan` block can fail to parse when the model writes LITERAL double quotes
@@ -2964,15 +2994,17 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
 root, then continue with the pending work in HANDOFF.md section 3. The user is
-VERIFYING THE FALSE-STALL FIX. **START with HANDOFF.md section 3Z:** the user
-must verify (in the REBUILT exe, `dist\ComfyRunPodDashboard.exe`) that an AI
-generation now shows live progress steps, completes, and SAVES the image — no
-"Progress stalled for prompt None" false alarm. DO NOT re-diagnose the
-submit_workflow/None-prompt_id bug — it is fixed this session. The DEFERRED
-"Downloading ComfyUI itself" stall + RunPod 1-14 MB/s download variance
-(Section 3Q facts in Section 4) remains UNRESOLVED; the log at
-`dist\dashboard.log` captures everything — read it before asking the user for
-evidence (they do not paste logs).
+VERIFYING THE TEST-HARNESS + PLAN-CARD-BUTTON FIX. **START with HANDOFF.md
+section 3AA:** the user must verify (in the REBUILT exe,
+`dist\ComfyRunPodDashboard.exe`) that (1) the AI plan card shows NO
+Approve/Deny buttons (read-only, server AgentLoop drives the steps), and
+(2) the harness runs: `.\venv\Scripts\python.exe scripts\test\run.py boot`
+(no pod, no money) then `.\venv\Scripts\python.exe scripts\test\run.py
+ai_agent_generate` (real pod, 5-min cap). The AI-agent flow works through pod
+creation; the KNOWN remaining blocker is pod boot time (~3-4 min) vs the 5-min
+cap, plus the DEAD civitai URL (model 101800) that the bootstrap treats as
+FATAL. The log at `dist\dashboard.log` captures everything — read it before
+asking the user for evidence (they do not paste logs).
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.
 - HF upload: if the user reports it fails, it is a CONFIG issue (missing/invalid

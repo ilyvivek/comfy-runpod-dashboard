@@ -4356,8 +4356,18 @@ async function init() {
                 const planCard = renderPlanCard(plan);
                 // Strip the legacy Approve/Deny buttons (frontend execution is
                 // replaced by the server loop — approving here would be wrong).
+                // FIXED (2026-09-20, found by the test harness): `hidden = true`
+                // alone is OVERRIDDEN by the CSS rule `.action-buttons { display:
+                // flex }` (style.css), so the buttons stayed VISIBLE and a user
+                // could click "Approve Plan" on the read-only card, firing the
+                // legacy client-side executor in parallel with the server
+                // AgentLoop (the run then stuck at 'awaiting_approval' while the
+                // legacy executor created the pod). Set display:none too.
                 const btns = planCard.querySelector(".action-buttons");
-                if (btns) btns.hidden = true;
+                if (btns) {
+                    btns.hidden = true;
+                    btns.style.display = "none";
+                }
                 planCard.classList.add("agent-readonly");
                 planCard._markStatus("ok", "⏳ Sending this plan to the agent engine…");
                 box.appendChild(planCard);
