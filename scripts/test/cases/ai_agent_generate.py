@@ -112,15 +112,28 @@ async def _wait_run_done_or_approval(driver: AppDriver, harness: dict, run_id: s
     """Wait until the run finishes OR a visible 'Approve Step' card appears.
 
     Returns ("done", event) | ("approval", None) | ("timeout", None).
+
+    BUG FIX (2026-09-20, seen live in the harness run): the old code used
+    `.first` on the "Approve Step" locator. After a card is approved, its
+    button stays in the DOM but becomes DISABLED (still visible), so `.first`
+    always returned that stale button and the loop never saw the NEXT card's
+    enabled button — the generate approval was never clicked and the run sat
+    at 'awaiting_approval' until the 5-minute deadline. Now we iterate ALL
+    "Approve Step" buttons and return as soon as a VISIBLE + ENABLED one
+    exists.
     """
     while time.time() < deadline:
         for e in harness["log_watcher"].events:
             if f"Run {run_id} finished" in e["message"]:
                 return "done", e
         try:
-            btn = driver.page.locator("button:visible", has_text="Approve Step").first
-            if await btn.is_visible() and await btn.is_enabled():
-                return "approval", None
+            # NOTE: locator.all() is a COROUTINE in Playwright's async API —
+            # it MUST be awaited (a missing await made the loop iterate a
+            # coroutine, the except swallowed it, and the button was never
+            # found — the exact bug this fix replaces).
+            for btn in await driver.page.locator("button", has_text="Approve Step").all():
+                if await btn.is_visible() and await btn.is_enabled():
+                    return "approval", None
         except Exception:
             pass
         await asyncio.sleep(0.5)
@@ -151,8 +164,11 @@ async def _setup(harness: dict) -> None:
     harness["driver"] = driver
     harness["run_id"] = None
     harness["prompt_sent_ts"] = None
-    # Snapshot the outputs folder so we can detect the NEW image file.
-    outputs = Path(__file__).resolve().parent.parent.parent / "outputs"
+    # Snapshot the outputs folder so we can detect the NEW image file. The exe
+    # saves to dist/outputs (OUTPUT_DIR is next to the exe); source mode saves
+    # to the project-root outputs/.
+    root = Path(__file__).resolve().parent.parent.parent
+    outputs = (root / "dist" / "outputs") if harness.get("mode") == "built" else (root / "outputs")
     harness["outputs_dir"] = outputs
     harness["outputs_before"] = {str(p) for p in outputs.rglob("*") if p.is_file()} if outputs.is_dir() else set()
     await driver.open_assistant(timeout_s=20.0)

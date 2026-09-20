@@ -191,12 +191,16 @@ desktop_app.py (pywebview window)
      "Node 'X' not found" (seen live: 'Text Multiline', 'Patch Sage
      Attention'). A failure in one pack can no longer block the others, and
      the exact failing pack is diagnosable from the log.
-   - **ABORT ON FAILED DOWNLOAD:** if a model's destination file is missing or
-     still has a `.aria2` control file after aria2c exits, the bootstrap
-     prints the last 20 log lines and `exit 1` — ComfyUI is NEVER launched
-     with a missing model. Before this, a silent download failure let the pod
-     reach "Launching ComfyUI" with 0 checkpoints and the health check looped
-     on 502 forever.
+   - **SKIP-FAILED-DOWNLOAD (2026-09-20, replaces the old ABORT):** if a
+     model's destination file is missing or still has a `.aria2` control file
+     after aria2c exits, the bootstrap prints the last 20 log lines and
+     CONTINUES with a loud WARNING — the pod still boots without that model.
+     A single dead URL (e.g. a removed Civitai model) used to `exit 1` and
+     abort the WHOLE boot even when every other model downloaded fine (seen
+     live 2026-09-20: the dead `TeeKaysTittyTime...` LoRA killed the pod).
+     The generate step's pre-submission model check + the AI self-correct loop
+     handle a missing model; the user can replace the URL via the stall popup
+     or the Recipe Library edit.
    - **Single-flight guard:** `create_pod` sets `_creating = True` BEFORE any
      await, so two concurrent deploy calls can never both create a pod (the
      first `await` used to allow a race that doubled the cost). The flag is
@@ -1001,15 +1005,31 @@ the app doing nothing after the pod becomes ready.
 Design the prompt BEFORE choosing models/settings. Why: the model, sampler,
 steps, CFG and GPU should be chosen to maximize THAT specific prompt, guided
 by the user's past feedback.
-1. ASK the user what they want (subject, style, mood, framing). DO NOT invent
-   a prompt out of thin air.
-2. NEVER auto-generate a set_prompt step unless the user has ACTUALLY told you
-   what they want. A vague request like "generate an image" is NOT enough —
-   you MUST ask a clarifying question first (and may offer to base it on the
-   user's past rated generations if they have any). Only after the user
-   describes the image do you design the prompt.
-3. Emit set_prompt + set_negative_prompt steps.
-4. THEN compose your best combination from the library's building blocks.
+1. If the user's request ALREADY describes the image (subject, style, mood,
+   framing — even a single sentence), DO NOT ask a clarifying question. Design
+   the prompt from their words and go straight to the plan. Asking first
+   wastes the 5-minute budget and stalls an unattended run (seen live
+   2026-09-20: the agent asked "pick a theme" and the run sat waiting).
+2. ONLY ask a clarifying question when the request is genuinely vague — e.g.
+   just "generate an image" with no subject, style, or mood at all. A request
+   that names a subject ("a woman rising from a lake", "a phoenix dancer") is
+   specific enough to proceed immediately.
+3. NEVER auto-generate a set_prompt step from thin air when the user gave NO
+   description at all — ask first in that case.
+4. Emit set_prompt + set_negative_prompt steps.
+5. THEN compose your best combination from the library's building blocks.
+
+### SPEED — 5-MINUTE BUDGET (user mandate 2026-09-20)
+
+The whole flow — your plan, the pod boot, and the generation — must fit in 5
+minutes from the user's prompt. Keep your reply SHORT so the plan streams fast:
+- Write a CONCISE prompt (2-3 sentences max). A long prompt costs tokens and
+  time and does not improve the image.
+- Queue AT MOST 2-3 LoRAs. The diffusion model + text encoder + vae are
+  required; LoRAs are optional flavor — pick the 2-3 that matter most.
+- Do NOT add optional steps like set_resolution unless the user asked for a
+  specific size — the workflow builder has sensible defaults.
+- Keep every step note to a few words.
 
 ### FULL PLAN, ALL THE WAY TO GENERATION (MANDATORY)
 
@@ -1794,6 +1814,13 @@ blacklist is ADVISORY, not a restriction:
   "Override — queue anyway" adds it without removing the blacklist entry).
 - If you somehow queue a blacklisted model, the app logs a warning and queues
   it anyway — the blacklist never blocks usage, it only hides.
+- **KNOWN-DEAD MODELS (2026-09-20):** the app ships a committed set of models
+  whose download URL is permanently broken (HTTP 404 — the Civitai version was
+  removed). They are treated exactly like blacklisted models: hidden from your
+  snapshot so you never propose them. Current known-dead:
+  `TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2.safetensors`
+  (URL `https://civitai.com/api/download/models/101800`). Do NOT propose it
+  even if you remember it from an earlier session — it cannot be downloaded.
 
 ## 19. Stall popup (user mandate 2026-09-01)
 

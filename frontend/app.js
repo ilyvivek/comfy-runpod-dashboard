@@ -3758,8 +3758,26 @@ async function init() {
             }
             case "collect_feedback": {
                 // Open the structured rating form for the given output image.
-                const output = action.output || "";
-                if (!output) throw new Error("collect_feedback needs an output filename.");
+                let output = action.output || "";
+                if (!output) {
+                    // ROBUSTNESS (2026-09-20, seen live): the AI sometimes emits
+                    // collect_feedback with an EMPTY output, which used to throw
+                    // and fail the whole agent run (too_many_failures) even
+                    // though the image was generated fine. Auto-fill it from the
+                    // most recent generated image (the /api/outputs list is
+                    // newest-first) so the step can never fail the run.
+                    try {
+                        const items = await api("/api/outputs");
+                        if (Array.isArray(items) && items.length) {
+                            output = items[0].name || "";
+                        }
+                    } catch (e) { /* fall through — skip gracefully below */ }
+                }
+                if (!output) {
+                    // No output image known at all — skip gracefully instead of
+                    // failing the run.
+                    return "Feedback form skipped (no output image available to rate).";
+                }
                 // Resolve the correct dated URL: the AI only knows the filename
                 // (e.g. 140500_....png) but the file lives in a dated subfolder
                 // (/outputs/2026-08-25/...). Query the gallery to find it, and

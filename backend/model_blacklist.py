@@ -33,6 +33,18 @@ logger = logging.getLogger("model_blacklist")
 
 BLACKLIST_FILENAME = "model_blacklist.json"
 
+# KNOWN-DEAD MODELS (2026-09-20, VERIFIED live): models whose download URL is
+# permanently broken (HTTP 404 "Resource not found" — the Civitai version was
+# removed). The AI kept proposing them from the recipe library, and before the
+# skip-failed-download bootstrap fix a single dead URL ABORTED the whole pod
+# boot. These are treated EXACTLY like user-blacklisted models: hidden from the
+# AI snapshot (so it never proposes them) but never blocked — the user can still
+# use one manually if they replace the URL in the Recipe Library.
+KNOWN_DEAD_MODELS: set[str] = {
+    # https://civitai.com/api/download/models/101800 -> HTTP 404 (removed).
+    "TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2.safetensors",
+}
+
 
 def _blacklist_path() -> Path:
     """Locate the blacklist file next to the exe (frozen) or in the project root."""
@@ -77,10 +89,10 @@ def save(data: dict[str, Any]) -> None:
 
 
 def is_blacklisted(filename: str) -> bool:
-    """Return True if the model filename is blacklisted."""
+    """Return True if the model filename is blacklisted (user OR known-dead)."""
     if not filename:
         return False
-    return filename in load().get("blacklisted", {})
+    return filename in load().get("blacklisted", {}) or filename in KNOWN_DEAD_MODELS
 
 
 def add(filename: str, reason: str = "", added_by: str = "user") -> dict[str, Any]:
@@ -120,5 +132,10 @@ def list_blacklisted() -> dict[str, Any]:
 
 
 def blacklisted_filenames() -> set[str]:
-    """Return the set of blacklisted filenames (for the AI snapshot filter)."""
-    return set(load().get("blacklisted", {}).keys())
+    """Return the set of blacklisted filenames (for the AI snapshot filter).
+
+    Includes BOTH the user's persistent blacklist file AND the committed
+    known-dead set, so a dead model is hidden from the AI even on a fresh
+    install with no blacklist file yet.
+    """
+    return set(load().get("blacklisted", {}).keys()) | set(KNOWN_DEAD_MODELS)

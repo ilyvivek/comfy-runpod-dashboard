@@ -223,15 +223,44 @@ class AppDriver:
         return True
 
     async def click_approve_step(self, timeout_s: float = 30.0) -> bool:
-        """Click the first visible 'Approve Step' button (Playwright waits for
-        it to be enabled before clicking)."""
-        await self._bounded(
-            "click_approve_step",
-            self.page.locator("button:visible", has_text="Approve Step").first.click(timeout=timeout_s * 1000),
-            timeout_s + 5,
+        """Click the first VISIBLE + ENABLED 'Approve Step' button.
+
+        BUG FIX (2026-09-20, seen live in the harness run): the old code
+        clicked `.first` on the "Approve Step" locator. After a card is
+        approved, its button stays in the DOM but becomes DISABLED (still
+        visible), so `.first` returned the stale disabled button and
+        Playwright's click timed out — the NEXT card's approval was never
+        clicked. Now we find the first button that is BOTH visible and enabled
+        and click it via JS dispatch (the messages box is scrollable, so a
+        plain Playwright click can fail with "element is outside of the
+        viewport").
+        """
+        deadline = time.time() + timeout_s
+        while time.time() < deadline:
+            clicked = await self._bounded(
+                "click_approve_step.find",
+                self.page.evaluate(
+                    """() => {
+                        const btns = [...document.querySelectorAll('button')]
+                            .filter(b => b.textContent.includes('Approve Step'));
+                        const target = btns.find(b =>
+                            !b.disabled &&
+                            b.offsetWidth > 0 && b.offsetHeight > 0 &&
+                            getComputedStyle(b).visibility !== 'hidden');
+                        if (!target) return false;
+                        target.click();
+                        return true;
+                    }"""
+                ),
+                5.0,
+            )
+            if clicked:
+                self.log("AppDriver: clicked 'Approve Step' (first visible+enabled).")
+                return True
+            await asyncio.sleep(0.5)
+        raise TimeoutError(
+            f"AppDriver: click_approve_step: no visible+enabled 'Approve Step' button within {timeout_s}s."
         )
-        self.log("AppDriver: clicked 'Approve Step'.")
-        return True
 
     async def set_model_via_ui(self, model_id: str, timeout_s: float = 10.0) -> bool:
         """Set the AI model through the app's own ⚙ settings dropdown (the same

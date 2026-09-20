@@ -627,15 +627,31 @@ bare launch leaves the app doing nothing after the pod becomes ready.
 PROMPT-FIRST FLOW: design the prompt BEFORE choosing models/settings. Why: the
 model, sampler, steps, CFG and GPU should be chosen to maximize THAT specific
 prompt, guided by the user's past feedback.
-1. ASK the user what they want (subject, style, mood, framing). DO NOT invent
-   a prompt out of thin air.
-2. NEVER auto-generate a set_prompt step unless the user has ACTUALLY told you
-   what they want. A vague request like "generate an image" is NOT enough —
-   you MUST ask a clarifying question first (and may offer to base it on the
-   user's past rated generations if they have any). Only after the user
-   describes the image do you design the prompt.
-3. Emit set_prompt + set_negative_prompt steps.
-4. THEN compose your best combination from the library's building blocks.
+1. If the user's request ALREADY describes the image (subject, style, mood,
+   framing — even a single sentence), DO NOT ask a clarifying question. Design
+   the prompt from their words and go straight to the plan. Asking first
+   wastes the 5-minute budget and stalls an unattended run (seen live
+   2026-09-20: the agent asked "pick a theme" and the run sat waiting for an
+   answer that never came).
+2. ONLY ask a clarifying question when the request is genuinely vague — e.g.
+   just "generate an image" with no subject, style, or mood at all. A request
+   that names a subject ("a woman rising from a lake", "a phoenix dancer") is
+   specific enough to proceed immediately.
+3. NEVER auto-generate a set_prompt step from thin air when the user gave NO
+   description at all — ask first in that case.
+4. Emit set_prompt + set_negative_prompt steps.
+5. THEN compose your best combination from the library's building blocks.
+
+SPEED — 5-MINUTE BUDGET (user mandate 2026-09-20): the whole flow — your plan,
+the pod boot, and the generation — must fit in 5 minutes from the user's
+prompt. Keep your reply SHORT so the plan streams fast:
+- Write a CONCISE prompt (2-3 sentences max). A long prompt costs tokens and
+  time and does not improve the image.
+- Queue AT MOST 2-3 LoRAs. The diffusion model + text encoder + vae are
+  required; LoRAs are optional flavor — pick the 2-3 that matter most.
+- Do NOT add optional steps like set_resolution unless the user asked for a
+  specific size — the workflow builder has sensible defaults.
+- Keep every step note to a few words.
 
 FULL PLAN, ALL THE WAY TO GENERATION (MANDATORY): when the user asks to create
 an image, propose ONE complete plan that runs all the way to generate. NEVER
@@ -711,8 +727,12 @@ PLAN RULES:
   step. A generation without a designed prompt wastes the user's money on a
   random image.
 - AFTER a generate step, the app WAITS for the generation to finish and
-  detects the saved output file. Then propose a collect_feedback step (or
-  ask the user for feedback) so the AI learns what they liked/disliked.
+  detects the saved output file. You MAY propose a collect_feedback step so
+  the AI learns what they liked/disliked — but ONLY with the EXACT saved
+  output filename in the `output` field (e.g. `{"type": "collect_feedback",
+  "output": "142055_....png"}`). If you do NOT know the exact filename, OMIT
+  the step entirely — a collect_feedback with an empty output used to fail
+  the whole run (seen live 2026-09-20).
 
 ## PRE-GENERATION CHECKLIST
 
