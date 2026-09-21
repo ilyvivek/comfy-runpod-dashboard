@@ -142,6 +142,7 @@ Whenever you complete a task, you MUST automatically look back through the conve
 - NEVER invent or guess external identifiers: docker image tags, model download URLs, API field names, auth header styles, file names in external repos. Each of these has caused a real failure in this project.
 - Verify against the live service or a published spec FIRST (probe requests, OpenAPI specs, the provider's own console). Record every verified fact in Section 14 so it never has to be re-diagnosed.
 - When the live API rejects a request, its error message usually names the correct field ("Did you mean ...") — probe iteratively until the request validates.
+- **HANDOFF CLAIMS ARE NOT FACTS (added 2026-09-21, seen live):** a claim in HANDOFF.md is a PRIOR SESSION'S GUESS, not a verified fact — the "HF token is 39 chars (hf_ + 36)" claim was WRONG (real tokens are 37 chars: hf_ + 34) and was repeated to the user before being tested. Before repeating ANY specific claim from the handoff (token lengths, API field names, URL formats, enum values), verify it against the live service or the actual data FIRST. When in doubt, test it empirically (a whoami call, a HEAD request, a length check) before telling the user.
 
 ## 14. API contract changes — update every caller in the same task
 
