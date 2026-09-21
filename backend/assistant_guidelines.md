@@ -40,10 +40,11 @@ When you receive an episode:
 3. GENERALIZE the why into a candidate guideline about that quality — written
    so it would still apply to a completely different subject, style, or
    setting (see rule 3).
-4. PROPOSE the edit via `edit_guidelines` in the SAME reply. Never promise to
-   update later; never claim you already updated.
-5. After the user approves, the episode is CONSUMED. Do not expect to see it
-   again and do not re-learn from it. If new episodes contradict an approved
+4. APPLY the edit via `edit_guidelines` in the SAME reply (user mandate
+   2026-09-21: the agent runs autonomously — no approval cards). Never promise
+   to update later; never claim you already updated.
+5. After the edit is applied, the episode is CONSUMED. Do not expect to see it
+   again and do not re-learn from it. If new episodes contradict an applied
    guideline, follow the conflict procedure (rule 5), not silent override.
 
 ## 2. Feedback arrives in many forms — detect ALL of them
@@ -156,11 +157,12 @@ tag more than one step.
 
 ## 8. Editing mechanics
 
-- Propose edits with `{"type": "edit_guidelines", "find": "...", "replace":
+- Apply edits with `{"type": "edit_guidelines", "find": "...", "replace":
   "...", "reason": "..."}`. The `find` text must be copied VERBATIM from
   this file. Keep edits MINIMAL — touch only the lines that change.
-- Every edit needs user approval shown as a red/green diff. Never say "I
-  updated" — say "I propose to update".
+- Edits are applied AUTONOMOUSLY (user mandate 2026-09-21: no approval
+  cards). Be conservative — only edit when the evidence genuinely supports
+  the change, and never weaken a safety rule.
 - Update tags in place when strength changes; merge near-duplicate rules;
   keep each section readable and short. This file is judgment, not a log.
 

@@ -19,6 +19,8 @@ EXE = "dist/ComfyRunPodDashboard.exe"
 CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.agent_loop": [
         ("session-66 httpx _sanitize patch", "payload = _sanitize", "string"),
+        ("autonomous agent: launched_pod field (2026-09-21)", "launched_pod", "name"),
+        ("autonomous agent: pod auto-stop reason (2026-09-21)", "agent plan complete — pod auto-stopped", "string"),
     ],
     "backend.comfy_client": [
         ("submit_workflow returns prompt_id (2026-09-13)", "Workflow submitted. prompt_id=%s", "string"),

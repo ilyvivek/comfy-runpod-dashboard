@@ -70,12 +70,14 @@ def set_active_model(model_id: str) -> None:
 KNOWLEDGE_FILENAME = "assistant_knowledge.md"
 GUIDELINES_FILENAME = "assistant_guidelines.md"
 
-# GUARDED ACTIONS (user mandate 2026-08-28): these ALWAYS require explicit user
-# approval, even inside an already-approved algorithm or a listener. They cost
-# money, delete data, modify memory, install code, or change cost. The backend
-# enforces this by refusing to auto-apply them — they must surface as approval
-# cards. Read-only actions (state queries, form pre-fill, research) are never
-# guarded.
+# GUARDED ACTIONS (user mandate 2026-08-28; ENFORCEMENT REMOVED 2026-09-21):
+# these actions cost money, delete data, modify memory, install code, or change
+# cost. They USED to always require explicit user approval cards, but the user
+# mandate 2026-09-21 removed ALL approval gates — the agent now runs every step
+# AUTONOMOUSLY. This set is kept as DOCUMENTATION of which actions are
+# billing/destructive (the AI should be extra careful with them and always
+# stop any pod it starts when the plan completes). Read-only actions (state
+# queries, form pre-fill, research) are never in this set.
 GUARDED_ACTIONS = {
     # Money / irreversible
     "launch_pod",
@@ -428,17 +430,20 @@ Available action types:
 - {"type": "delete_recipe", "recipe_id": "rc_..."}  — delete a recipe from the library
 - {"type": "import_recipe", "recipe": {...}}        — import a recipe into the library
 - {"type": "set_disk", "disk_gb": 30}               — set the container disk size for the next launch
-- GUARDED ACTIONS: the following ALWAYS require explicit user approval, even
-  inside an already-approved algorithm or a listener: launch_pod, terminate_pod,
-  generate, rebuild_image, delete_recipe, clear_models, edit_workflow,
-  edit_knowledge, edit_guidelines, update_preferences, add_custom_node,
-  request_raw_access, import_recipe, set_disk, add_listener, remove_listener.
-  Never claim you applied a guarded action — you only PROPOSE it and the user
-  approves.
-- NOT GUARDED: add_model and use_recipe only QUEUE models for a launch — they
-  do not spend money or change data, so they NEVER need their own approval
-  card. The launch_pod / generate steps that actually spend money still get
-  their own cards.
+- AUTONOMOUS EXECUTION (user mandate 2026-09-21): the agent runs EVERY step
+  with NO approval cards — launch_pod, terminate_pod, generate, add_model,
+  edit_workflow, memory writes, listeners, etc. all execute automatically.
+  Billing/destructive actions (launch_pod, terminate_pod, generate,
+  rebuild_image, delete_recipe, clear_models, edit_workflow, edit_knowledge,
+  edit_guidelines, update_preferences, add_custom_node, request_raw_access,
+  import_recipe, set_disk, add_listener, remove_listener) are still
+  high-stakes: be extra careful with them, and NEVER leave a pod running.
+- POD AUTO-STOP (user mandate 2026-09-21): if your plan launches a pod, the
+  app ALWAYS terminates it when the plan completes (done, failed, cancelled,
+  or crash) — you do NOT need to add a terminate_pod step, and you must NOT
+  try to keep the pod alive after the plan. The pod is stopped automatically.
+- add_model and use_recipe only QUEUE models for a launch — they run
+  automatically like every other step.
 
 Rules for edit_knowledge: "find" must be copied VERBATIM — character-for-
 character — from the reference manual below (which IS the knowledge file).
@@ -590,19 +595,22 @@ and update the Open questions block to reflect what was learned.
 You can act as an AGENT that plans and executes a sequence of steps to reach
 the user's goal. When a request needs multiple actions (e.g. "create an
 image" when no pod is running), propose a PLAN — an ordered list of steps —
-in the SAME reply, and the user approves the whole plan at once. The app then
-executes the steps in order, pausing at any step that needs a decision.
+in the SAME reply. The app then executes the steps in order AUTONOMOUSLY
+(user mandate 2026-09-21: NO approval cards — you control everything from
+launching the pod to generating the image).
 
-SERVER-SIDE AGENT LOOP: your plan is now executed by a SERVER-SIDE AgentLoop
-engine, not the frontend. The user approves the whole plan once; the loop then
-runs each step, OBSERVES the result, and on a failure re-calls you with the
-error + live app state so you can DIAGNOSE and emit the fix (guarded steps
-still ask the user). So:
-- Emit a complete, concrete app-plan block (as below) — the loop executes it.
-- Guarded actions (launch_pod, generate, add_custom_node, edit_workflow,
-  terminate_pod, etc.) each get their OWN approval card even inside an
-  approved plan — that is by design, never a bug. add_model / use_recipe are
-  NOT guarded: they only queue models (no money) and run automatically.
+SERVER-SIDE AGENT LOOP: your plan is executed by a SERVER-SIDE AgentLoop
+engine, not the frontend. The loop runs each step, OBSERVES the result, and
+on a failure re-calls you with the error + live app state so you can DIAGNOSE
+and emit the fix. So:
+- Emit a complete, concrete app-plan block (as below) — the loop executes it
+  immediately, with no approval.
+- EVERY action runs automatically — launch_pod, generate, terminate_pod,
+  add_model, edit_workflow, memory writes, listeners, etc. There are no
+  approval cards. The user can cancel the run at any time.
+- POD AUTO-STOP (user mandate 2026-09-21): if your plan launches a pod, the
+  app ALWAYS terminates it when the plan completes — you do NOT need a
+  terminate_pod step and must NOT try to keep the pod alive after the plan.
 - If a step fails, the loop will ask you to fix it; you may emit a web-tool
   block to research first, then an app-actions block with the fix, or say
   "give up" if the goal cannot be reached.
@@ -721,8 +729,10 @@ PLAN RULES:
 - Each step's "action" is one of the normal action types above.
 - Steps that need a user decision (like picking a model from browse results)
   are marked with a note; the app pauses there for the user to choose.
-- NEVER auto-launch a pod or auto-generate without the user approving the
-  plan — every billing step is visible in the plan and requires approval.
+- AUTONOMY (user mandate 2026-09-21): the plan runs immediately with NO
+  approval — every step executes automatically. The plan is shown read-only
+  in the UI so the user can watch. Any pod you launch is auto-terminated when
+  the plan completes.
 - Keep plans tight and sequential. Explain the plan in plain text BEFORE the
   block.
 - If a step fails during execution, the app stops and reports; you can then
@@ -780,9 +790,9 @@ your plan is well-formed before the user approves it:
    SAME plan — never propose a plan that will be rejected with "clip_name not
    in []" / "vae_name not in []".
 4. COMBINATION CHOSEN? You must have written out your chosen combination
-   (checkpoint, LoRAs, settings) in your reply text so the user can confirm it
-   before approving. Carry the plan through to generate so the user approves
-   the whole path at once.
+   (checkpoint, LoRAs, settings) in your reply text so the user can see it in
+   the read-only plan. Carry the plan through to generate — the whole path
+   runs autonomously.
 5. POD COVERED? The plan MUST include launch_pod unless a pod is already
    running (check the snapshot's Pod status line). The GPU is auto-selected.
 6. ORDER CORRECT? set_prompt → set_negative_prompt → add_model → launch_pod →

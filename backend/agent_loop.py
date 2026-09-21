@@ -9,10 +9,10 @@ Lifecycle of one run:
 
 1. `start_agent_run(goal, plan, messages)` spawns an asyncio task.
 2. The loop broadcasts `agent_run_started`.
-3. The PLAN is approved by the user via the web UI (`agent_approval_needed` ->
-   `approve()`). Guarded actions inside the plan get their OWN approval card and
-   pause the loop with an asyncio.Event (user mandate: billing/destructive
-   actions ALWAYS require approval, even inside an approved algorithm).
+3. The plan runs AUTONOMOUSLY (user mandate 2026-09-21: NO approval cards —
+   the agent controls everything from launching the pod to generating the
+   image). The plan is still broadcast so the UI can render it read-only for
+   visibility; the user can cancel the run at any time via the cancel endpoint.
 4. Each step is executed server-side via the SAME code paths the endpoints use
    (runpod_manager, generate logic, recipe/memory writers, listeners). Steps
    that only fill frontend form fields are broadcast as `agent_form_update`
@@ -23,9 +23,13 @@ Lifecycle of one run:
    `MAX_CONSECUTIVE_FAILURES`.
 6. `agent_run_done` event carries the summary.
 
-Guard: `GUARDED_ACTIONS` from assistant.py stays authority. Secrets never
-logged. Cancelling a run never leaves a pod billing on its own — app-shutdown
-cancels ALL runs and the existing shutdown failsafe terminates the pod.
+POD-LIFECYCLE GUARANTEE (user mandate 2026-09-21): if the agent launches a
+pod, the run's `finally` block ALWAYS terminates it when the plan completes —
+on every exit path (done, failed, cancelled, crash). An AI-started pod can
+never be left billing unattended. Secrets never logged. Cancelling a run never
+leaves a pod billing on its own — app-shutdown cancels ALL runs, the existing
+shutdown failsafe terminates the pod, and the finally block auto-terminates
+any pod the agent launched.
 
 All log lines are prefixed [AgentLoop] and written in plain English.
 """
@@ -152,6 +156,11 @@ class AgentSession:
     user_gpu_id: str = ""
     user_gpu_label: str = ""
     user_gpu_cost: float = 0.0
+    # POD-LIFECYCLE GUARANTEE (user mandate 2026-09-21): True once this run
+    # successfully launched a pod. The _run_agent finally block terminates the
+    # pod when the plan completes (done/failed/cancelled/crash) so an
+    # AI-started pod can never be left billing unattended.
+    launched_pod: bool = False
     # The asyncio.Event an approval card waits on; cleared while waiting,
     # set when the user answers via POST /api/agent/{run}/approval.
     approval_event: asyncio.Event | None = None
@@ -1225,22 +1234,23 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
         _server_workflow_id = str(action.get("value") or "").strip()
         _server_selected_recipe = ""
 
-    # Guarded actions always require approval — even inside an approved plan.
-    from backend.assistant import GUARDED_ACTIONS
-    if action_type in GUARDED_ACTIONS:
-        approval_id = f"ap_{uuid.uuid4().hex[:10]}"
-        ok = await _wait_for_approval(session, {
-            "approval_id": approval_id,
-            "action": action,
-            "reason": f"Guarded action '{action_type}' — this can spend money or change data, so it always needs your explicit approval.",
-            "kind": "action",
-        })
-        if not ok:
-            raise RuntimeError(f"The '{action_type}' step was denied.")
-        session.status = "running"
+    # GUARDED-ACTION APPROVAL REMOVED (user mandate 2026-09-21): the agent
+    # executes EVERY step autonomously — launch_pod, generate, terminate_pod,
+    # etc. all run without approval cards. The pod-lifecycle guarantee in
+    # _run_agent's finally block stops any pod the agent starts when the plan
+    # completes (done/failed/cancelled/crash).
 
     if action_type in BACKEND_EXECUTABLE:
-        return await _execute_backend_action(action)
+        # POD-LIFECYCLE TRACKING (user mandate 2026-09-21): remember that THIS
+        # run is launching a pod so the finally block can auto-terminate it when
+        # the plan completes. Set BEFORE the launch so even a launch that
+        # creates a pod and then errors (e.g. a lost response) is still cleaned
+        # up; terminate_pod is idempotent, so a launch that failed before
+        # creating anything is a harmless no-op.
+        if action_type == "launch_pod":
+            session.launched_pod = True
+        result = await _execute_backend_action(action)
+        return result
     if action_type in FORM_FILL_ONLY:
         return await _wait_for_form_ack(session, action)
     # Unknown action — ask the model loop to resolve (treated as a failure).
@@ -1299,8 +1309,10 @@ async def _run_agent(session: AgentSession) -> None:
                 f"Your goal: {session.goal}\n\n"
                 "Assemble an ordered plan (an app-plan block) of building-block "
                 "actions to reach this goal. Read the live app state first. "
-                "Guarded actions (launch_pod, generate, add_model, etc.) are "
-                "fine to include — they will each ask the user for approval. "
+                "Billing actions (launch_pod, generate, etc.) are fine to "
+                "include — the agent runs them AUTONOMOUSLY with no approval "
+                "cards. Any pod you launch is auto-terminated when the plan "
+                "completes. "
                 "NEVER return bare launch_pod + generate actions — the plan "
                 "executor is the ONLY path that waits for ComfyUI to become "
                 "ready before generating (seen live 2026-08-31 23:11:53: a bare "
@@ -1322,18 +1334,12 @@ async def _run_agent(session: AgentSession) -> None:
             session.messages.append({"role": "assistant", "content": assemble.get("reply") or ""})
             logger.info("[AgentLoop] Run %s assembled a %d-step plan from the goal.", session.run_id, len(session.plan))
 
-        # 1) PLAN APPROVAL — one card for the whole plan (user mandate).
-        approval_id = f"ap_{uuid.uuid4().hex[:10]}"
-        ok = await _wait_for_approval(session, {
-            "approval_id": approval_id,
-            "action": {"type": "plan_approve"},
-            "reason": f"Approve this {len(session.plan)}-step plan to let the agent run it. Billing/destructive steps each get their own approval card.",
-            "kind": "plan",
-        })
-        if not ok:
-            session.status = "cancelled"
-            await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "plan_denied"}})
-            return
+        # 1) PLAN APPROVAL REMOVED (user mandate 2026-09-21): the agent runs
+        # AUTONOMOUSLY — no plan approval card, no per-step approval cards.
+        # The plan is still broadcast (agent_run_started carries it) so the
+        # frontend can render it read-only for visibility. The user can cancel
+        # the run at any time via the cancel endpoint. Any pod the agent
+        # launches is auto-terminated in the finally block below.
         session.status = "running"
 
         # 2) EXECUTE STEPS with the self-correct loop.
@@ -1397,7 +1403,7 @@ async def _run_agent(session: AgentSession) -> None:
                     "Diagnose the root cause from the error and the live app state below. "
                     "Then emit ONE of:\n"
                     "1) an app-actions block with the fix step(s) to continue toward the goal "
-                    "(guarded steps will ask the user), and the loop will run them; or\n"
+                    "(the agent runs them autonomously), and the loop will run them; or\n"
                     "2) a web-tool block if you need to research first; or\n"
                     "3) the text 'give up' if the goal cannot be reached.\n\n"
                     "WORKFLOW↔MODEL MISMATCH (fix 2026-08-31): if the error is a "
@@ -1464,6 +1470,21 @@ async def _run_agent(session: AgentSession) -> None:
         logger.error("[AgentLoop] Run %s crashed: %s", session.run_id, exc)
         await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "crash", "error": str(exc)}})
     finally:
+        # POD-LIFECYCLE GUARANTEE (user mandate 2026-09-21): if THIS run
+        # launched a pod, ALWAYS stop it now that the plan is complete (or
+        # failed/cancelled/crashed). terminate_pod is idempotent — safe if the
+        # plan already terminated the pod or the user did. This is the $0-idle
+        # guarantee for AI-started pods.
+        if session.launched_pod:
+            try:
+                from backend.runpod_manager import runpod_manager
+                await runpod_manager.terminate_pod(reason="agent plan complete — pod auto-stopped")
+                logger.info(
+                    "[AgentLoop] Run %s auto-terminated the pod it launched (plan status '%s').",
+                    session.run_id, session.status,
+                )
+            except Exception as exc:
+                logger.error("[AgentLoop] Run %s could not auto-terminate its pod: %s", session.run_id, exc)
         session.done_event.set()
         await drop_session(run_id=session.run_id)
         # RUN-END SUMMARY (user mandate 2026-08-31): log the final status AND

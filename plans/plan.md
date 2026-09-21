@@ -27,6 +27,20 @@
  12 criteria as a 2-column list built from `GET /api/tracking/criteria` and a
  free-text box. The AI's `record_feedback` action records only `{output,
  note}`; the episode/guidelines learning loop is unchanged.
+- **Full AI autonomy + pod auto-stop (2026-09-21, user-approved):** ALL approval
+ cards are REMOVED — the agent runs every plan step autonomously (launch_pod,
+ generate, terminate_pod, add_model, memory writes, listeners, etc.) with no
+ plan approval and no per-step approval. The plan card is rendered read-only
+ for visibility; the user can cancel the run at any time. POD-LIFECYCLE
+ GUARANTEE: if the agent launches a pod, the run's `finally` block ALWAYS
+ terminates it when the plan completes (done/failed/cancelled/crash) — the
+ $0-idle guarantee for AI-started pods. `GUARDED_ACTIONS` in assistant.py is
+ kept as documentation only. The AI instructions/knowledge/guidelines were
+ updated to say the agent runs autonomously and must NOT try to keep a pod
+ alive after the plan. Viewer fixes in the same session: `object-fit: contain`
+ + re-fit on image load (no more stretching), and the metadata cache is
+ invalidated on every gallery refresh (experiment images 2+ now show their
+ recipe in the Details pane).
 
 ## Core Constraint
 $0.00 idle cost — 100% ephemeral pods, no network volumes, terminate on session end, models downloaded at pod startup via `aria2c`.

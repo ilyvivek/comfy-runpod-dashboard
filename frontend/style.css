@@ -962,6 +962,12 @@ body.resizing .topbar { transition: none; }
 .viewer-stage:active { cursor: grabbing; }
 .viewer-stage img, .viewer-stage video {
     display: block;
+    /* NEVER stretch the picture (fix 2026-09-21, seen live: the first fit ran
+       before the image loaded, so naturalWidth was 0 and the element box was
+       set to the full stage — with the default object-fit:fill the image was
+       stretched to fill it until a zoom/reopen re-fitted it). contain keeps
+       the true aspect ratio no matter what the element box is. */
+    object-fit: contain;
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     box-shadow: 0 12px 48px rgba(0, 0, 0, 0.5);

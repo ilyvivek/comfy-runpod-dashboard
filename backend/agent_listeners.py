@@ -16,9 +16,10 @@ A listener is:
     "created_ts": ...,
   }
 
-The user approves each listener once (it is a visible, removable card) and can
-delete it at any time. Billing actions inside a listener still require approval
-(guarded actions, see the agent spec).
+Listeners run AUTONOMOUSLY (user mandate 2026-09-21: no approval cards — the
+agent controls everything). The user can delete a listener at any time. Any
+pod the agent launches (inside a listener or a plan) is auto-terminated when
+the plan completes.
 
 Storage: ONE JSON file next to the exe (like recipe_library.json). All log
 messages are prefixed [AgentListeners] and written in plain English.

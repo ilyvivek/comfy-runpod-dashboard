@@ -1523,6 +1523,13 @@ async function resolveOutputUrl(name) {
 let galleryItems = [];  // last-loaded /api/outputs list — powers the viewer
 
 async function refreshGallery() {
+    // METADATA CACHE INVALIDATION (fix 2026-09-21, seen live in the 18:46
+    // experiment): viewerMetaCache was fetched ONCE and never reset, so images
+    // generated AFTER the first fetch showed "No recipe metadata found" in the
+    // Details pane (the cache had no entry for them). The gallery refreshes
+    // after every generation, so resetting the cache here makes the next
+    // ensureViewerMeta() re-fetch fresh metadata that includes the new image.
+    viewerMetaCache = null;
     try {
         const items = await api("/api/outputs");
         galleryItems = Array.isArray(items) ? items : [];
@@ -1571,6 +1578,7 @@ let viewerIsVideo = false;
 let viewerDetailsOpen = false;
 let viewerStripHidden = false;   // persisted in localStorage
 let viewerMetaCache = null;      // /api/outputs/metadata (recipe summaries)
+let viewerMetaRefreshedFor = ""; // image name we last force-refreshed metadata for (loop guard)
 let viewerRateOutput = "";       // which image the rate pane saves against
 let viewerDragging = false;
 let viewerDragStartX = 0, viewerDragStartY = 0;
@@ -1594,9 +1602,17 @@ function openViewer(index, opts = {}) {
     if (viewerIsVideo) {
         vid.src = bustUrl;
         vid.title = item.name;
+        // Re-fit once the media dimensions are known (fix 2026-09-21: the
+        // first fit ran before the media loaded, so naturalWidth was 0 and
+        // the image/video was stretched to fill the stage).
+        vid.onloadedmetadata = () => applyViewerTransform();
     } else {
         img.src = bustUrl;
         img.alt = item.name;
+        // Re-fit once the image dimensions are known (fix 2026-09-21: the
+        // first fit ran before the image loaded, so naturalWidth was 0 and
+        // the image was stretched to fill the stage).
+        img.onload = () => applyViewerTransform();
     }
     $("viewer-filename").textContent = item.name;
     viewerZoom = 1.0;
@@ -1631,20 +1647,12 @@ function viewerOpenRate(existing) {
     const prev = (existing && typeof existing === "object") ? existing
         : (item && item.feedback && typeof item.feedback === "object") ? item.feedback : null;
     $("feedback-note").value = (prev && prev.note) ? String(prev.note) : "";
-    // EXPERIMENT TEST INTENT (user mandate 2026-09-20): show the AI's intent
-    // for THIS test image above the feedback box so the user knows what to
-    // judge. The intent is read from the image's own metadata (summary.intent).
-    const intentEl = $("viewer-rate-intent");
-    if (intentEl) {
-        const meta = (viewerMetaCache || []).find((m) => m.name === viewerRateOutput);
-        const intent = (meta && meta.summary && meta.summary.intent) ? String(meta.summary.intent) : "";
-        if (intent) {
-            intentEl.textContent = `🧪 ${intent}`;
-            intentEl.hidden = false;
-        } else {
-            intentEl.hidden = true;
-        }
-    }
+    renderViewerRateIntent();
+    // METADATA REFRESH (fix 2026-09-21): the metadata cache may be stale or
+    // empty (it is invalidated on every gallery refresh). Re-fetch it and
+    // re-render the intent so the rate pane shows the intent even on the
+    // first open of a freshly-generated image.
+    ensureViewerMeta().then(() => renderViewerRateIntent());
     renderFeedbackCriteria();
     // Mutually exclusive with the Details pane.
     viewerDetailsOpen = false;
@@ -1762,10 +1770,12 @@ function renderViewerStrip() {
     }
 }
 
-/* Fetch the embedded recipe summaries once and cache them; the Details panel
-   matches the current image by filename. */
-async function ensureViewerMeta() {
-    if (viewerMetaCache) return viewerMetaCache;
+/* Fetch the embedded recipe summaries and cache them; the Details panel
+   matches the current image by filename. `force` (fix 2026-09-21) bypasses
+   the cache so a stale entry can be re-fetched when the current image is
+   missing from it. */
+async function ensureViewerMeta(force = false) {
+    if (viewerMetaCache && !force) return viewerMetaCache;
     try {
         viewerMetaCache = await api("/api/outputs/metadata?limit=25");
     } catch (err) {
@@ -1775,6 +1785,24 @@ async function ensureViewerMeta() {
     return viewerMetaCache;
 }
 
+/* EXPERIMENT TEST INTENT (user mandate 2026-09-20): show the AI's intent for
+   the CURRENT image above the feedback box. The intent is read from the
+   image's own metadata (summary.intent). Re-rendered whenever the metadata
+   cache refreshes (fix 2026-09-21: the cache was fetched once and never
+   invalidated, so images generated AFTER the first fetch showed no intent). */
+function renderViewerRateIntent() {
+    const intentEl = $("viewer-rate-intent");
+    if (!intentEl) return;
+    const meta = (viewerMetaCache || []).find((m) => m.name === viewerRateOutput);
+    const intent = (meta && meta.summary && meta.summary.intent) ? String(meta.summary.intent) : "";
+    if (intent) {
+        intentEl.textContent = `🧪 ${intent}`;
+        intentEl.hidden = false;
+    } else {
+        intentEl.hidden = true;
+    }
+}
+
 function renderViewerDetails() {
     const body = $("viewer-details-body");
     if (!body) return;
@@ -1782,6 +1810,15 @@ function renderViewerDetails() {
     if (!item) { body.innerHTML = ""; return; }
     const fb = (item.feedback && typeof item.feedback === "object") ? item.feedback : null;
     const meta = (viewerMetaCache || []).find((m) => m.name === item.name);
+    // METADATA REFRESH (fix 2026-09-21, seen live in the 18:46 experiment):
+    // if the current image is NOT in the cache, the cache is stale (it was
+    // fetched before this image existed). Force a fresh fetch ONCE per image
+    // (viewerMetaRefreshedFor guards against a loop for images that genuinely
+    // have no embedded metadata) and re-render.
+    if (!meta && viewerMetaRefreshedFor !== item.name) {
+        viewerMetaRefreshedFor = item.name;
+        ensureViewerMeta(true).then(() => renderViewerDetails());
+    }
     const s = (meta && meta.summary) || {};
     const rows = [];
     // EXPERIMENT TEST INTENT (user mandate 2026-09-20): the AI's experiment
@@ -4878,7 +4915,11 @@ async function init() {
                     });
                     if (res && res.run_id) {
                         planCard._runId = res.run_id;
-                        planCard._markStatus("ok", `✓ Agent run ${res.run_id} started — approve it in the card above.`);
+                        // AUTONOMOUS EXECUTION (user mandate 2026-09-21): no
+                        // approval cards — the agent runs the whole plan on its
+                        // own (launch_pod → generate → image), and any pod it
+                        // starts is auto-terminated when the plan completes.
+                        planCard._markStatus("ok", `✓ Agent run ${res.run_id} started — running autonomously (no approvals needed).`);
                         log(`[Dashboard] Agent run started: ${res.run_id} (${plan.length} step(s)).`, "ok");
                     } else {
                         planCard._markStatus("fail", `⚠ Could not start the agent run: ${(res && res.error) || "unknown error"}`);

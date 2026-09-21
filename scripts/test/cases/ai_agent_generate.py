@@ -10,10 +10,9 @@ way a real user would run it:
      time the prompt is sent to the AI agent").
   4. The AI streams a reply with a plan; the plan is auto-sent to the agent
      engine (/api/agent/start).
-  5. Click "Approve Plan" on the plan approval card.
-  6. Click "Approve Step" on EVERY guarded step card (launch_pod, add_model,
-     generate, ...) until the run finishes.
-  7. PASS only if an image was actually saved (log "Image saved:" + a new file
+  5. The agent runs the plan AUTONOMOUSLY (user mandate 2026-09-21: no
+     approval cards — launch_pod, generate, etc. all execute automatically).
+  6. PASS only if an image was actually saved (log "Image saved:" + a new file
      in outputs/) and the run finished with status 'done'.
 
 On ANY failure or the 5-minute timeout, the harness terminates the pod (the
@@ -108,38 +107,6 @@ async def _evidence(harness: dict, run_id: str | None) -> str:
     return "\n".join(parts)
 
 
-async def _wait_run_done_or_approval(driver: AppDriver, harness: dict, run_id: str, deadline: float):
-    """Wait until the run finishes OR a visible 'Approve Step' card appears.
-
-    Returns ("done", event) | ("approval", None) | ("timeout", None).
-
-    BUG FIX (2026-09-20, seen live in the harness run): the old code used
-    `.first` on the "Approve Step" locator. After a card is approved, its
-    button stays in the DOM but becomes DISABLED (still visible), so `.first`
-    always returned that stale button and the loop never saw the NEXT card's
-    enabled button — the generate approval was never clicked and the run sat
-    at 'awaiting_approval' until the 5-minute deadline. Now we iterate ALL
-    "Approve Step" buttons and return as soon as a VISIBLE + ENABLED one
-    exists.
-    """
-    while time.time() < deadline:
-        for e in harness["log_watcher"].events:
-            if f"Run {run_id} finished" in e["message"]:
-                return "done", e
-        try:
-            # NOTE: locator.all() is a COROUTINE in Playwright's async API —
-            # it MUST be awaited (a missing await made the loop iterate a
-            # coroutine, the except swallowed it, and the button was never
-            # found — the exact bug this fix replaces).
-            for btn in await driver.page.locator("button", has_text="Approve Step").all():
-                if await btn.is_visible() and await btn.is_enabled():
-                    return "approval", None
-        except Exception:
-            pass
-        await asyncio.sleep(0.5)
-    return "timeout", None
-
-
 def _find_new_output(harness: dict, before: set[str]) -> str | None:
     """Scan outputs/ for a file that did not exist before the run started."""
     outputs = Path(harness.get("outputs_dir") or (Path(__file__).resolve().parent.parent.parent / "outputs"))
@@ -197,8 +164,7 @@ checks = [
     {"name": "AI model set to the env-file default (OPENROUTER_MODEL)", "fn": (lambda harness: _check_set_model(harness))},
     {"name": "Prompt sent to the AI agent (5-minute timer starts here)", "fn": (lambda harness: _check_send(harness))},
     {"name": "AI proposes a plan and the agent run starts", "fn": (lambda harness: _check_plan(harness))},
-    {"name": "Plan approved", "fn": (lambda harness: _check_approve_plan(harness))},
-    {"name": "All guarded steps approved (launch_pod / add_model / generate)", "fn": (lambda harness: _check_approve_steps(harness))},
+    {"name": "Agent runs the plan autonomously (no approval cards)", "fn": (lambda harness: _check_run_autonomous(harness))},
     {"name": "Image generated and saved to outputs/", "fn": (lambda harness: _check_image(harness))},
     {"name": "Agent run finished with status 'done'", "fn": (lambda harness: _check_run_done(harness))},
 ]
@@ -302,47 +268,30 @@ async def _check_plan(harness: dict) -> dict:
     return {"ok": True, "evidence": f"Plan card appeared; agent run id: {harness.get('run_id') or '(not yet logged)'}."}
 
 
-async def _check_approve_plan(harness: dict) -> dict:
-    driver = harness["driver"]
-    deadline = harness["deadline"]
-    _log(harness, "Waiting for the 'Approve Plan' card (server approval)...")
-    try:
-        # The plan approval card appears via the websocket (agent_approval_needed).
-        await driver.click_approve_plan(timeout_s=min(30.0, _remaining(deadline)))
-        _log(harness, "Clicked 'Approve Plan'.")
-        return {"ok": True, "evidence": "Clicked 'Approve Plan'."}
-    except Exception as e:
-        return {"ok": False, "evidence": f"No 'Approve Plan' card appeared: {e}\n{await _evidence(harness, harness.get('run_id'))}"}
-
-
-async def _check_approve_steps(harness: dict) -> dict:
-    driver = harness["driver"]
+async def _check_run_autonomous(harness: dict) -> dict:
+    """The agent runs the whole plan AUTONOMOUSLY (user mandate 2026-09-21:
+    no approval cards — launch_pod, generate, etc. all execute automatically).
+    Wait for the run to finish, with a no-progress watchdog so a stuck run
+    fails fast with evidence instead of waiting out the whole budget."""
     deadline = harness["deadline"]
     run_id = harness.get("run_id")
-    approved = 0
+    last_event_count = len(harness["log_watcher"].events)
     last_activity = time.time()
     while time.time() < deadline:
-        state, ev = await _wait_run_done_or_approval(driver, harness, run_id or "", deadline)
-        if state == "done":
-            harness["run_finished_event"] = ev
-            _log(harness, f"Run finished after {approved} step approval(s).")
-            return {"ok": True, "evidence": f"Run finished after {approved} step approval(s)."}
-        if state == "timeout":
-            return {"ok": False, "evidence": f"5-minute timeout reached after {approved} step approval(s) — the run never finished.\n{await _evidence(harness, run_id)}"}
-        # state == "approval" — click it and keep going.
-        try:
-            await driver.click_approve_step(timeout_s=20.0)
-            approved += 1
+        for e in harness["log_watcher"].events:
+            if f"Run {run_id} finished" in e["message"]:
+                harness["run_finished_event"] = e
+                _log(harness, "Agent run finished autonomously (no approvals needed).")
+                return {"ok": True, "evidence": f"Run {run_id} finished autonomously: {e['message'][:160]}"}
+        # NO-PROGRESS WATCHDOG: if no new log lines for 60s and the run is not
+        # done, the run is stuck — fail fast with evidence.
+        if len(harness["log_watcher"].events) != last_event_count:
+            last_event_count = len(harness["log_watcher"].events)
             last_activity = time.time()
-            _log(harness, f"Approved step {approved}.")
-        except Exception as e:
-            return {"ok": False, "evidence": f"Could not click an 'Approve Step' card: {e}\n{await _evidence(harness, run_id)}"}
-        # NO-PROGRESS WATCHDOG: if no approval card has appeared for 60s AND the
-        # run is not done, the run is stuck — fail fast with evidence instead of
-        # waiting out the whole 5-minute budget.
         if time.time() - last_activity > 60.0:
-            return {"ok": False, "evidence": f"No approval card for 60s after {approved} approval(s) — the run appears stuck.\n{await _evidence(harness, run_id)}"}
-    return {"ok": False, "evidence": f"5-minute timeout reached after {approved} step approval(s).\n{await _evidence(harness, run_id)}"}
+            return {"ok": False, "evidence": f"No log progress for 60s — the run appears stuck.\n{await _evidence(harness, run_id)}"}
+        await asyncio.sleep(0.5)
+    return {"ok": False, "evidence": f"5-minute timeout reached — the run never finished.\n{await _evidence(harness, run_id)}"}
 
 
 async def _check_image(harness: dict) -> dict:
