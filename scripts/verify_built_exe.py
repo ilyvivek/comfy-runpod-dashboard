@@ -31,6 +31,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     ],
     "backend.runpod_manager": [
         ("deploy ladder walks past transient RunPod errors (2026-09-13)", "hit a TRANSIENT RunPod error", "string"),
+        ("per-job VRAM floor (2026-09-21)", "Per-job VRAM floor", "string"),
     ],
     "backend.assistant": [
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
