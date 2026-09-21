@@ -33,24 +33,15 @@ logger = logging.getLogger("model_blacklist")
 
 BLACKLIST_FILENAME = "model_blacklist.json"
 
-# KNOWN-DEAD MODELS (2026-09-20, VERIFIED live): models whose download URL is
-# permanently broken (HTTP 404 "Resource not found" — the Civitai version was
-# removed). The AI kept proposing them from the recipe library, and before the
-# skip-failed-download bootstrap fix a single dead URL ABORTED the whole pod
-# boot. These are treated EXACTLY like user-blacklisted models: hidden from the
-# AI snapshot (so it never proposes them) but never blocked — the user can still
-# use one manually if they replace the URL in the Recipe Library.
-KNOWN_DEAD_MODELS: set[str] = {
-    # https://civitai.com/api/download/models/101800 -> HTTP 404 (removed).
-    "TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2.safetensors",
-    # https://civitai.com/api/download/models/1234567 -> HTTP 404 (the AI
-    # invented this URL — model version 1234567 does not exist; the filename
-    # itself could not be resolved on Civitai or HuggingFace, verified live
-    # 2026-09-21). The AI proposed it from the recipe library and the pod
-    # download failed. Hidden from the AI snapshot so it is never proposed
-    # again; the user can still use it manually if they find a real source.
-    "myKrea2UnlockedDiffusion_fp8Version.safetensors",
-}
+# KNOWN-DEAD MODELS — EMPTY BY DESIGN (user mandate 2026-09-21): NOTHING is
+# blacklisted without the user's DIRECT EXPLICIT PERMISSION. A model with a
+# broken download URL is NOT hidden from the AI — the app AUTO-CORRECTS the URL
+# (backend/url_repair.py searches for a working replacement, verifies it, and
+# saves it to the recipe library). The recipe library exists to USE the models;
+# a bad URL is a data problem to fix, never a reason to hide the model. The
+# user can still blacklist a model themselves via the stall popup / blacklist
+# UI, and only then is it hidden from the AI snapshot.
+KNOWN_DEAD_MODELS: set[str] = set()
 
 
 def _blacklist_path() -> Path:
@@ -96,7 +87,7 @@ def save(data: dict[str, Any]) -> None:
 
 
 def is_blacklisted(filename: str) -> bool:
-    """Return True if the model filename is blacklisted (user OR known-dead)."""
+    """Return True if the model filename is blacklisted (user-only; KNOWN_DEAD_MODELS is empty by design)."""
     if not filename:
         return False
     return filename in load().get("blacklisted", {}) or filename in KNOWN_DEAD_MODELS
@@ -141,8 +132,8 @@ def list_blacklisted() -> dict[str, Any]:
 def blacklisted_filenames() -> set[str]:
     """Return the set of blacklisted filenames (for the AI snapshot filter).
 
-    Includes BOTH the user's persistent blacklist file AND the committed
-    known-dead set, so a dead model is hidden from the AI even on a fresh
-    install with no blacklist file yet.
+    USER MANDATE (2026-09-21): only the USER's explicit blacklist entries hide
+    a model from the AI. KNOWN_DEAD_MODELS is empty by design — a model with a
+    bad URL is auto-corrected (backend/url_repair.py), never hidden.
     """
     return set(load().get("blacklisted", {}).keys()) | set(KNOWN_DEAD_MODELS)

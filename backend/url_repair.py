@@ -74,10 +74,12 @@ async def verify_download_url(url: str, model_type: str = "") -> dict[str, Any]:
 async def repair_model_url(filename: str, model_type: str, old_url: str = "") -> dict[str, Any]:
     """Find, verify, and SAVE a working replacement URL for a dead model.
 
+    USER MANDATE (2026-09-21): a bad URL is CORRECTED, never the model hidden.
     Returns {"ok": True, "filename", "new_url", "old_url"} on success, or
     {"ok": False, "filename", "error"} when no replacement can be verified.
     On success the recipe library is updated so FUTURE sessions use the new
-    link (the "never happens again" guarantee).
+    link. On FAILURE the ORIGINAL URL is restored — a model is NEVER left
+    URL-less (the user can still fix it manually in the Recipe Library).
     """
     from backend.recipe_autocomplete import _resolve_model_url
     from backend.recipe_library import clear_model_url, update_model_url
@@ -85,6 +87,7 @@ async def repair_model_url(filename: str, model_type: str, old_url: str = "") ->
     filename = str(filename or "").strip()
     if not filename:
         return {"ok": False, "filename": filename, "error": "no model filename given"}
+    old_url = str(old_url or "").strip()
     # The resolver's step 2 looks the model up in the user's OWN library and
     # would return the SAME dead URL — clear it first so the resolver searches
     # Civitai/HF for a real replacement.
@@ -92,20 +95,34 @@ async def repair_model_url(filename: str, model_type: str, old_url: str = "") ->
         clear_model_url(filename)
     except Exception as exc:
         logger.warning("[URLRepair] Could not clear the old URL for '%s' before resolving: %s", filename, exc)
+
+    async def _restore_old_url() -> None:
+        """Put the original URL back so the model is never left URL-less."""
+        if old_url.startswith(("http://", "https://")):
+            try:
+                update_model_url(filename, old_url)
+                logger.info("[URLRepair] Restored the original URL for '%s' (no verified replacement found).", filename)
+            except Exception as exc:
+                logger.warning("[URLRepair] Could not restore the original URL for '%s': %s", filename, exc)
+
     try:
         resolved = await _resolve_model_url(filename, model_type or "checkpoints")
     except Exception as exc:
+        await _restore_old_url()
         return {"ok": False, "filename": filename, "error": f"replacement search failed: {exc}"}
     if not resolved or not resolved.get("url"):
+        await _restore_old_url()
         return {"ok": False, "filename": filename, "error": "no replacement URL found on Civitai/HuggingFace"}
     new_url = str(resolved["url"]).strip()
     # VERIFY the replacement is actually downloadable before saving it.
     check = await verify_download_url(new_url, model_type)
     if not check.get("ok"):
+        await _restore_old_url()
         return {"ok": False, "filename": filename, "error": f"replacement URL failed verification ({check.get('detail')})"}
     try:
         update_model_url(filename, new_url)
     except Exception as exc:
+        await _restore_old_url()
         return {"ok": False, "filename": filename, "error": f"recipe library update failed: {exc}"}
     logger.info(
         "[URLRepair] Repaired '%s' (was %.120s -> now %.120s, verified HTTP %s).",

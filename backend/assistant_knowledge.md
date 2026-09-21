@@ -1882,28 +1882,25 @@ blacklist is ADVISORY, not a restriction:
   "Override — queue anyway" adds it without removing the blacklist entry).
 - If you somehow queue a blacklisted model, the app logs a warning and queues
   it anyway — the blacklist never blocks usage, it only hides.
-- **KNOWN-DEAD MODELS (2026-09-20):** the app ships a committed set of models
-  whose download URL is permanently broken (HTTP 404 — the Civitai version was
-  removed). They are treated exactly like blacklisted models: hidden from your
-  snapshot so you never propose them. Current known-dead:
-  `TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2.safetensors`
-  (URL `https://civitai.com/api/download/models/101800`) and
-  `myKrea2UnlockedDiffusion_fp8Version.safetensors` (URL
-  `https://civitai.com/api/download/models/1234567` — the AI invented this
-  URL; the model version does not exist and the filename could not be resolved
-  on Civitai/HF, verified live 2026-09-21). Do NOT propose either even if you
-  remember them from an earlier session — they cannot be downloaded.
+- **NEVER AUTO-BLACKLIST (user mandate 2026-09-21):** NOTHING is blacklisted
+  without the user's DIRECT EXPLICIT PERMISSION. A model with a broken download
+  URL is NOT hidden from you — the app AUTO-CORRECTS the URL (see below). The
+  recipe library exists to USE the models; a bad URL is a data problem to fix,
+  never a reason to hide the model. Only the user can blacklist a model (stall
+  popup / blacklist UI), and only then is it hidden from your snapshot.
 - **AUTO-URL-REPAIR (2026-09-21, user mandate):** when a model download FAILS
   on the pod (boot or live), the app AUTOMATICALLY searches for a working
   replacement URL for the SAME model (Civitai search by filename, HF
   exact-basename match, the user's own library), VERIFIES it is downloadable,
   saves it to the recipe library (so it never happens again), and re-downloads
-  it onto the running pod. Before a pod is created, every queued URL is
-  HEAD-checked; a dead URL is auto-repaired or the launch is refused (never
-  burn a pod session on a dead URL). Every URL you propose in add_model is
-  verified too — a dead URL is rejected and the self-correct loop re-prompts
-  you. NEVER invent a URL: only use the exact URLs from the snapshot's
-  BUILDING BLOCKS section.
+  it onto the running pod. If no replacement can be found, the ORIGINAL URL is
+  restored (the model is never left URL-less) and the app warns loudly — the
+  user can fix the URL in the Recipe Library. Before a pod is created, every
+  queued URL is HEAD-checked; a dead URL is auto-repaired, and if it cannot be
+  repaired the app WARNS and continues (it never blocks a model or refuses a
+  launch). Every URL you propose in add_model is verified too — a dead URL is
+  rejected and the self-correct loop re-prompts you. NEVER invent a URL: only
+  use the exact URLs from the snapshot's BUILDING BLOCKS section.
 
 ## 19. Stall popup (user mandate 2026-09-01)
 

@@ -476,12 +476,17 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
         from backend.url_repair import preflight_validate_models
         preflight = await preflight_validate_models([m.model_dump() for m in req.models])
         if preflight.get("dead"):
+            # USER MANDATE (2026-09-21): a model with a bad URL is NEVER blocked
+            # and NEVER hidden — the app CORRECTS the URL when it can, and when
+            # it cannot, it warns loudly and continues (the user decides). The
+            # original URL was restored by the repair flow, so the model stays
+            # usable; the bootstrap skips a failed download and the generate
+            # pre-check reports it if the workflow needs it.
             names = ", ".join(f"{d.get('filename')} ({d.get('error')})" for d in preflight["dead"])
-            logger.error("[Server] REFUSING to launch: %d model(s) have no working download URL and could not be auto-repaired: %s. Nothing was created and nothing is billed.", len(preflight["dead"]), names)
-            raise HTTPException(
-                status_code=409,
-                detail=f"{len(preflight['dead'])} model(s) have no working download URL and could not be auto-repaired: {names}. "
-                       "Replace the URL in the Recipe Library (or remove the model) and try again.",
+            logger.error(
+                "[Server] WARNING: %d model(s) have no working download URL and could not be auto-repaired: %s. "
+                "Launching anyway — the model(s) will be missing on the pod; fix the URL in the Recipe Library to use them.",
+                len(preflight["dead"]), names,
             )
         if preflight.get("repaired"):
             logger.info("[Server] Pre-launch auto-repaired %d model URL(s): %s",
