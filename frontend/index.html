@@ -107,7 +107,23 @@
                     </div>
                 </div>
 
-                <button class="btn btn-primary btn-block" id="btn-generate" disabled>Generate</button>
+                <button class="btn btn-primary btn-block" id="btn-generate" disabled>Add to queue</button>
+                <p class="hint" id="queue-add-hint">Adds this image to the generation queue — the pod works through the queue one image at a time.</p>
+
+                <label class="field-label" for="batch-prompts-input">Batch prompts <span class="hint-inline">(one per line → one queued image each)</span></label>
+                <textarea id="batch-prompts-input" class="input" rows="2" placeholder="A cinematic shot of...&#10;A portrait of..."></textarea>
+                <button class="btn btn-ghost btn-block" id="btn-queue-batch" title="Queue one image per line using the current models and settings">Queue batch</button>
+            </div>
+
+            <!-- Generation Queue (user mandate 2026-09-21) -->
+            <div class="glass card">
+                <div class="card-title-row">
+                    <h2 class="card-title"><span class="title-accent"></span>Generation Queue</h2>
+                    <button class="btn btn-ghost btn-small" id="btn-queue-clear" title="Remove finished jobs (done/failed/cancelled)">Clear finished</button>
+                </div>
+                <p class="hint" id="queue-hint">Queued images run one after another on the SAME pod. Each job carries its own models + settings. An AI-started pod auto-stops when the queue drains.</p>
+                <div id="queue-list"></div>
+                <p class="hint" id="queue-empty" hidden>Queue is empty — add images with the form above, the batch box, or the AI agent.</p>
             </div>
 
             <!-- Recipe Library -->

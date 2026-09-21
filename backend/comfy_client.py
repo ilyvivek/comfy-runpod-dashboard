@@ -670,6 +670,23 @@ class ComfyClient:
             pass  # archive is best-effort; never block a submit
         return prompt_id
 
+    async def cancel_prompt(self, prompt_id: str) -> None:
+        """Ask ComfyUI to cancel a running prompt (generation queue cancel).
+
+        ComfyUI's /queue endpoint accepts {"delete": [prompt_id]} to remove a
+        queued/running prompt. Best-effort: a failure is logged, never raised —
+        the caller marks the job cancelled regardless (the pod's own
+        termination is the ultimate backstop).
+        """
+        try:
+            resp = await self._http.post(f"{self.base_url}/queue", json={"delete": [prompt_id]})
+            if resp.status_code != 200:
+                logger.warning("[ComfyClient] Cancel prompt %s returned HTTP %d (expected 200). Body: %s", prompt_id, resp.status_code, resp.text[:500])
+            else:
+                logger.info("[ComfyClient] Cancel request sent for prompt %s.", prompt_id)
+        except Exception as exc:
+            logger.warning("[ComfyClient] Cancel prompt %s FAILED: %s", prompt_id, exc)
+
     # ------------------------------------------------------------------ Progress streaming
 
     async def listen_progress(

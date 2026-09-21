@@ -176,6 +176,24 @@ comfy-runpod-dashboard/
 - Civitai/HF APIs are kept ONLY for server-side resolution of a pasted link
   when filling a recipe's missing download URL.
 
+## Generation Queue (implemented 2026-09-21 — see plans/generation_queue_plan.md)
+
+- **App-level queue with a single worker** (`backend/generation_queue.py`):
+  each `GenerationJob` is fully self-contained (own models + params + intent).
+  The worker is the ONLY consumer of the GPU: ensure pod → prefetch next job's
+  models → live-download this job's missing models → build workflow from the
+  job's own model set → submit → wait for that job's exact prompt_id via
+  `/history` → download outputs → next. Per-job failures are isolated.
+- **Endpoints:** `POST/GET /api/queue`, `DELETE /api/queue/{id}`,
+  `POST /api/queue/{id}/cancel`, `POST /api/queue/clear`, `POST /api/queue/reorder`.
+- **AI agent:** new `enqueue_generation` action (replaces `generate` for new
+  plans); the agent can plan MULTIPLE jobs with different models; the
+  experiment 🧪 flow emits queue items with intents. The agent's finally block
+  and the idle watchdog both check the queue before terminating; an AI-started
+  pod auto-terminates when the queue drains ($0-idle guarantee).
+- **Frontend:** queue panel (status chips, per-job progress, cancel/reorder,
+  clear finished), "Add to queue" button, batch-prompt box (one per line).
+
 ## Future work
 
 - **Custom workflows / training your own models ("vibe creating"):** the user

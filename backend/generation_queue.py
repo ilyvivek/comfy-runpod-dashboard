@@ -1,0 +1,449 @@
+"""Generation queue — multi-image pod sessions (user mandate 2026-09-21).
+
+The dashboard used to run ONE generation at a time: the /api/generate endpoint
+held a single-flight lock and the AI agent's plan ran generate steps one at a
+time, each waiting for its own output. This module adds a proper QUEUE so the
+user AND the AI agent can enqueue many image generations that run one after
+another on the SAME pod session, each with its OWN models, prompt, and
+settings.
+
+Design (approved plan: plans/generation_queue_plan.md):
+
+- A GenerationJob carries EVERYTHING one image needs: its own model set
+  (type/url/filename), its own params (prompt/steps/cfg/seed/resolution/...),
+  an optional recipe_id / pre-built workflow, and an experiment "intent".
+- A single asyncio worker is the ONLY consumer of the GPU. It pops the next
+  pending job, ensures the pod is up, live-downloads the job's missing models
+  (and PREFETCHES the next job's models while the current one generates),
+  builds a fresh workflow from the job's own model set, submits it, waits for
+  THAT job's exact prompt_id via /history, downloads the outputs, and moves on.
+- Per-job failures are ISOLATED: a failed job is marked failed and the worker
+  continues with the next job (the AI self-correct loop / user handles it).
+- POD LIFECYCLE ($0-idle guarantee): when the queue drains, an AI-started pod
+  is auto-terminated. The idle watchdog and the agent's finally block both
+  check the queue before terminating (see runpod_manager._idle_watchdog and
+  agent_loop._run_agent).
+
+All log lines are prefixed [GenQueue] and written in plain English.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+logger = logging.getLogger("GenQueue")
+
+
+@dataclass
+class GenerationJob:
+    """One queued image generation — fully self-contained (own models + params)."""
+
+    job_id: str
+    source: str                      # "ai" | "user" | "experiment"
+    status: str = "pending"          # pending|preparing|generating|done|failed|cancelled
+    models: list[dict[str, Any]] = field(default_factory=list)
+    params: dict[str, Any] = field(default_factory=dict)
+    recipe_id: str = ""
+    workflow: str = ""               # library workflow id ("" = build fresh from models)
+    prompt_id: str = ""
+    output_files: list[str] = field(default_factory=list)
+    error: str = ""
+    created_at: float = field(default_factory=time.time)
+    started_at: float = 0.0
+    finished_at: float = 0.0
+    run_id: str = ""                 # agent run that enqueued it (attribution)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "job_id": self.job_id,
+            "source": self.source,
+            "status": self.status,
+            "models": [dict(m) for m in self.models],
+            "params": dict(self.params),
+            "recipe_id": self.recipe_id,
+            "workflow": self.workflow,
+            "prompt_id": self.prompt_id,
+            "output_files": list(self.output_files),
+            "error": self.error,
+            "created_at": self.created_at,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "run_id": self.run_id,
+        }
+
+
+class GenerationQueue:
+    """The job list + the single worker that drains it."""
+
+    def __init__(self) -> None:
+        self._jobs: list[GenerationJob] = []
+        self._lock = asyncio.Lock()
+        self._wake = asyncio.Event()
+        self._worker_task: asyncio.Task | None = None
+
+    # ------------------------------------------------------------------ Public API
+
+    async def add_job(
+        self,
+        *,
+        source: str,
+        models: list[dict[str, Any]] | None = None,
+        params: dict[str, Any] | None = None,
+        recipe_id: str = "",
+        workflow: str = "",
+        run_id: str = "",
+    ) -> GenerationJob:
+        """Append a job to the queue and wake the worker. Returns the job."""
+        job = GenerationJob(
+            job_id=f"qj_{uuid.uuid4().hex[:12]}",
+            source=source,
+            models=[dict(m) for m in (models or [])],
+            params=dict(params or {}),
+            recipe_id=str(recipe_id or ""),
+            workflow=str(workflow or ""),
+            run_id=str(run_id or ""),
+        )
+        async with self._lock:
+            self._jobs.append(job)
+        logger.info(
+            "[GenQueue] Job %s enqueued (source=%s, %d model(s), prompt=%.60s). Queue now has %d job(s).",
+            job.job_id, source, len(job.models), str(job.params.get("prompt") or ""),
+            len(self._jobs),
+        )
+        self._wake.set()
+        self._ensure_worker()
+        await self._broadcast_queue()
+        return job
+
+    def list_jobs(self) -> list[dict[str, Any]]:
+        return [j.to_dict() for j in self._jobs]
+
+    def has_pending(self) -> bool:
+        return any(j.status in ("pending", "preparing", "generating") for j in self._jobs)
+
+    def pending_count(self) -> int:
+        return sum(1 for j in self._jobs if j.status in ("pending", "preparing", "generating"))
+
+    async def remove_job(self, job_id: str) -> dict[str, Any]:
+        """Remove a PENDING job (never a running one)."""
+        async with self._lock:
+            for i, j in enumerate(self._jobs):
+                if j.job_id == job_id:
+                    if j.status not in ("pending",):
+                        return {"ok": False, "error": f"Job {job_id} is {j.status} — only pending jobs can be removed."}
+                    self._jobs.pop(i)
+                    logger.info("[GenQueue] Job %s removed from the queue.", job_id)
+                    await self._broadcast_queue()
+                    return {"ok": True}
+        return {"ok": False, "error": f"No job '{job_id}' in the queue."}
+
+    async def cancel_job(self, job_id: str) -> dict[str, Any]:
+        """Cancel a pending job, or a RUNNING job (cancel its ComfyUI prompt)."""
+        async with self._lock:
+            job = next((j for j in self._jobs if j.job_id == job_id), None)
+        if not job:
+            return {"ok": False, "error": f"No job '{job_id}' in the queue."}
+        if job.status == "pending":
+            job.status = "cancelled"
+            job.finished_at = time.time()
+            logger.info("[GenQueue] Job %s cancelled while pending.", job_id)
+            await self._broadcast_queue()
+            return {"ok": True}
+        if job.status in ("preparing", "generating"):
+            # Ask ComfyUI to cancel the running prompt (best-effort), then mark
+            # the job cancelled. The worker's wait_for_generation will return
+            # and see the cancelled status.
+            if job.prompt_id:
+                try:
+                    from backend.comfy_client import ComfyClient
+                    from backend.runpod_manager import runpod_manager
+                    client = ComfyClient(runpod_manager.state.proxy_base_url)
+                    try:
+                        await client.cancel_prompt(job.prompt_id)
+                    finally:
+                        await client.close()
+                except Exception as exc:
+                    logger.warning("[GenQueue] Could not cancel prompt %s on the pod: %s", job.prompt_id, exc)
+            job.status = "cancelled"
+            job.finished_at = time.time()
+            logger.info("[GenQueue] Job %s cancelled while %s.", job_id, "generating" if job.prompt_id else "preparing")
+            await self._broadcast_queue()
+            return {"ok": True}
+        return {"ok": False, "error": f"Job {job_id} is {job.status} — cannot cancel."}
+
+    async def clear_finished(self) -> int:
+        """Remove done/failed/cancelled jobs. Returns how many were removed."""
+        async with self._lock:
+            before = len(self._jobs)
+            self._jobs = [j for j in self._jobs if j.status in ("pending", "preparing", "generating")]
+            removed = before - len(self._jobs)
+        if removed:
+            logger.info("[GenQueue] Cleared %d finished job(s); %d remain.", removed, len(self._jobs))
+            await self._broadcast_queue()
+        return removed
+
+    async def reorder(self, job_ids: list[str]) -> dict[str, Any]:
+        """Set the FIFO order of PENDING jobs (running/preparing jobs keep their place)."""
+        async with self._lock:
+            pending = [j for j in self._jobs if j.status == "pending"]
+            pending_by_id = {j.job_id: j for j in pending}
+            if set(job_ids) != set(pending_by_id.keys()):
+                return {"ok": False, "error": "job_ids must be exactly the set of pending job ids."}
+            ordered = [pending_by_id[jid] for jid in job_ids]
+            # Rebuild the list: non-pending jobs keep their relative order, and
+            # the pending jobs are spliced in at their first pending position.
+            non_pending = [j for j in self._jobs if j.status != "pending"]
+            first_pending_idx = next((i for i, j in enumerate(self._jobs) if j.status == "pending"), len(self._jobs))
+            self._jobs = non_pending[:first_pending_idx] + ordered + non_pending[first_pending_idx:]
+        logger.info("[GenQueue] Reordered %d pending job(s).", len(ordered))
+        await self._broadcast_queue()
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ Worker
+
+    def _ensure_worker(self) -> None:
+        if self._worker_task is None or self._worker_task.done():
+            self._worker_task = asyncio.create_task(self._worker())
+
+    async def _worker(self) -> None:
+        """Drain the queue one job at a time. Never dies on a job failure."""
+        logger.info("[GenQueue] Queue worker started.")
+        while True:
+            job = await self._next_pending()
+            if job is None:
+                # Queue empty — wait for a wake (new job) or a shutdown.
+                self._wake.clear()
+                try:
+                    await asyncio.wait_for(self._wake.wait(), timeout=3600)
+                except asyncio.TimeoutError:
+                    pass
+                continue
+            try:
+                await self._process_job(job)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                job.status = "failed"
+                job.error = str(exc)
+                job.finished_at = time.time()
+                logger.error("[GenQueue] Job %s FAILED: %s", job.job_id, exc)
+                await self._broadcast_queue()
+            # After each job, if the queue is now empty, announce it and let the
+            # pod-lifecycle logic decide (AI-started pod auto-terminates).
+            if not self.has_pending():
+                await self._broadcast({"type": "queue_drained", "data": {"jobs": self.list_jobs()}})
+                await self._maybe_auto_terminate()
+
+    async def _next_pending(self) -> GenerationJob | None:
+        async with self._lock:
+            for j in self._jobs:
+                if j.status == "pending":
+                    return j
+        return None
+
+    async def _process_job(self, job: GenerationJob) -> None:
+        """Run ONE job end-to-end. Raises on failure (the worker isolates it)."""
+        from backend.runpod_manager import runpod_manager
+        from backend.main import GenerateRequest, generate as generate_endpoint, wait_for_generation, _relay_boot_progress
+
+        job.status = "preparing"
+        job.started_at = time.time()
+        await self._broadcast_queue()
+        logger.info("[GenQueue] Job %s starting (source=%s, prompt=%.60s).", job.job_id, job.source, str(job.params.get("prompt") or ""))
+
+        # 1) ENSURE A POD IS RUNNING (the AI/user launches it; the worker waits).
+        if runpod_manager.state.status not in ("running", "creating", "starting"):
+            logger.info("[GenQueue] Job %s waiting for a pod to be launched (status=%s).", job.job_id, runpod_manager.state.status)
+            deadline = time.time() + 900
+            while time.time() < deadline:
+                if runpod_manager.state.status in ("running", "creating", "starting"):
+                    break
+                await asyncio.sleep(5)
+            else:
+                raise RuntimeError("No pod is running — launch a pod first (the queue waits for one).")
+
+        # 2) WAIT FOR COMFYUI READY (with the boot-progress relay so the stall
+        #    popup + Live Progress panel work exactly like the pod-start path).
+        if not runpod_manager.state.comfy_ready:
+            ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0, on_progress=_relay_boot_progress)
+            if not ready:
+                raise RuntimeError("ComfyUI did not become ready in time — job cancelled.")
+
+        # 3) PREFETCH the NEXT job's models while THIS job generates (network
+        #    and GPU overlap — hides the download latency between jobs).
+        next_job = await self._peek_next_pending_after(job)
+        if next_job:
+            asyncio.create_task(self._prefetch_models(next_job))
+
+        # 4) ENSURE THIS JOB'S MODELS are on the pod (live-download + wait).
+        await self._ensure_models(job)
+
+        # 5) SUBMIT via the shared generate endpoint (per-job model set).
+        job.status = "generating"
+        await self._broadcast_queue()
+        payload = {
+            "workflow": job.workflow,
+            "recipe_id": job.recipe_id,
+            "params": dict(job.params),
+            "models": [dict(m) for m in job.models],
+        }
+        req = GenerateRequest(**payload)
+        result = await generate_endpoint(req)
+        job.prompt_id = str(result.get("prompt_id") or "")
+        if not job.prompt_id:
+            raise RuntimeError("ComfyUI did not return a prompt_id for the job.")
+
+        # 6) WAIT for THIS job's exact prompt to finish (per-prompt event, not
+        #    the fragile newest-file heuristic).
+        outcome = await wait_for_generation(job.prompt_id, timeout=900.0)
+        if not outcome.get("ok"):
+            raise RuntimeError(str(outcome.get("error") or "Generation failed."))
+
+        job.output_files = [str(p) for p in (outcome.get("files") or [])]
+        job.status = "done"
+        job.finished_at = time.time()
+        logger.info(
+            "[GenQueue] Job %s DONE — %d output file(s): %s",
+            job.job_id, len(job.output_files), ", ".join(job.output_files) or "(none)",
+        )
+        await self._broadcast_queue()
+
+    async def _peek_next_pending_after(self, job: GenerationJob) -> GenerationJob | None:
+        """The next pending job AFTER the given one (for prefetch)."""
+        async with self._lock:
+            seen = False
+            for j in self._jobs:
+                if j.job_id == job.job_id:
+                    seen = True
+                    continue
+                if seen and j.status == "pending":
+                    return j
+        return None
+
+    async def _ensure_models(self, job: GenerationJob) -> None:
+        """Live-download the job's models that are missing on the pod, then wait
+        for ComfyUI's folder scan to see them (reuses the existing machinery)."""
+        from backend.runpod_manager import runpod_manager
+        from backend.comfy_client import ComfyClient
+
+        if not job.models:
+            return
+        if not runpod_manager.state.proxy_base_url:
+            raise RuntimeError("No pod proxy URL — cannot verify models.")
+
+        client = ComfyClient(runpod_manager.state.proxy_base_url)
+        try:
+            missing: list[dict[str, Any]] = []
+            for m in job.models:
+                mtype = (m.get("type") or "checkpoints").strip().lower()
+                filename = (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
+                if not filename:
+                    continue
+                visible = await client.list_models_by_type(mtype)
+                if filename.lower() not in {f.lower() for f in visible}:
+                    missing.append({"type": mtype, "filename": filename, "url": m.get("url") or ""})
+
+            if missing:
+                logger.info(
+                    "[GenQueue] Job %s needs %d model(s) not yet on the pod: %s — live-downloading.",
+                    job.job_id, len(missing),
+                    ", ".join(f"{m['filename']} ({m['type']})" for m in missing),
+                )
+                dl_models = [{"type": m["type"], "url": m["url"], "filename": m["filename"]} for m in missing]
+                res = await runpod_manager.download_models_live(dl_models)
+                if not res.get("ok"):
+                    raise RuntimeError(f"Live download failed: {res.get('errors')}")
+
+                # Wait for the files to appear (ComfyUI's folder scan lags the
+                # file write). Up to 5 minutes for large models.
+                deadline = time.time() + 300
+                while missing and time.time() < deadline:
+                    await asyncio.sleep(10)
+                    still_missing: list[dict[str, Any]] = []
+                    for m in missing:
+                        visible = await client.list_models_by_type(m["type"])
+                        if m["filename"].lower() not in {f.lower() for f in visible}:
+                            still_missing.append(m)
+                    missing = still_missing
+                    if missing:
+                        logger.info("[GenQueue] Job %s still waiting for %d model(s) to appear on the pod.", job.job_id, len(missing))
+                if missing:
+                    raise RuntimeError(
+                        "The pod is missing model(s) the job needs: "
+                        + ", ".join(f"{m['filename']} ({m['type']})" for m in missing)
+                        + ". The downloads may have failed or not finished."
+                    )
+                logger.info("[GenQueue] Job %s model check passed: %d model(s) visible on the pod.", job.job_id, len(job.models))
+        finally:
+            await client.close()
+
+    async def _prefetch_models(self, job: GenerationJob) -> None:
+        """Download the NEXT job's missing models while the current job generates.
+
+        Fire-and-forget: failures are logged, never fatal (the job's own
+        _ensure_models will retry when it becomes the active job).
+        """
+        try:
+            from backend.runpod_manager import runpod_manager
+            from backend.comfy_client import ComfyClient
+            if not runpod_manager.state.proxy_base_url:
+                return
+            client = ComfyClient(runpod_manager.state.proxy_base_url)
+            try:
+                missing: list[dict[str, Any]] = []
+                for m in job.models:
+                    mtype = (m.get("type") or "checkpoints").strip().lower()
+                    filename = (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
+                    if not filename:
+                        continue
+                    visible = await client.list_models_by_type(mtype)
+                    if filename.lower() not in {f.lower() for f in visible}:
+                        missing.append({"type": mtype, "url": m.get("url") or "", "filename": filename})
+                if missing:
+                    res = await runpod_manager.download_models_live(missing)
+                    logger.info(
+                        "[GenQueue] Prefetch for job %s: queued %d model(s) (%s).",
+                        job.job_id, len(missing), res.get("started") or res.get("errors") or "?",
+                    )
+            finally:
+                await client.close()
+        except Exception as exc:
+            logger.warning("[GenQueue] Prefetch for job %s failed (non-fatal): %s", job.job_id, exc)
+
+    async def _maybe_auto_terminate(self) -> None:
+        """$0-idle guarantee: when the queue drains, an AI-started pod stops."""
+        try:
+            from backend.runpod_manager import runpod_manager
+            if (
+                getattr(runpod_manager.state, "ai_started", False)
+                and runpod_manager.state.status in ("running", "creating", "starting")
+            ):
+                logger.info("[GenQueue] Queue drained and the pod was AI-started — auto-terminating pod %s.", runpod_manager.state.pod_id)
+                await runpod_manager.terminate_pod(reason="generation queue drained — pod auto-stopped")
+        except Exception as exc:
+            logger.warning("[GenQueue] Auto-terminate on drain failed: %s", exc)
+
+    # ------------------------------------------------------------------ Broadcast
+
+    async def _broadcast_queue(self) -> None:
+        try:
+            from backend.main import broadcast
+            await broadcast({"type": "queue_updated", "data": {"jobs": self.list_jobs()}})
+        except Exception as exc:
+            logger.warning("[GenQueue] Could not broadcast queue_updated: %s", exc)
+
+    async def _broadcast(self, event: dict[str, Any]) -> None:
+        try:
+            from backend.main import broadcast
+            await broadcast(event)
+        except Exception as exc:
+            logger.warning("[GenQueue] Could not broadcast %s: %s", event.get("type"), exc)
+
+
+# ------------------------------------------------------------------ Singleton
+
+generation_queue = GenerationQueue()

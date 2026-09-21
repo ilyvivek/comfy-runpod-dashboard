@@ -23,6 +23,7 @@ const state = {
     ws: null,
     selectedRecipe: null,   // the recipe id currently driving generation (null = use the workflow template)
     recipeLibrary: null,    // the full library (models + workflows + recipes) for URL lookups
+    queue: [],              // generation queue jobs (user mandate 2026-09-21)
     // AI-set generation settings that have no dedicated input field (the
     // sampler/scheduler/resolution live inside the workflow graph). The AI
     // sets them via set_sampler / set_scheduler / set_resolution; they are
@@ -776,6 +777,18 @@ function handleProgressEvent(event) {
         // Surface the error to the assistant panel so the agent can propose a
         // fix (e.g. add a model) instead of the plan silently stopping.
         if (window.__assistantError) window.__assistantError(String(data.error || "unknown error"));
+    } else if (type === "queue_updated") {
+        // GENERATION QUEUE (user mandate 2026-09-21): the worker broadcasts the
+        // full job list on every change — re-render the panel.
+        state.queue = Array.isArray(data && data.jobs) ? data.jobs : [];
+        renderQueuePanel();
+    } else if (type === "queue_drained") {
+        // The queue is empty — the pod may auto-stop (AI-started pods).
+        state.queue = Array.isArray(data && data.jobs) ? data.jobs : [];
+        renderQueuePanel();
+        log("Generation queue drained — all queued images are done.", "ok");
+        toast("Queue drained — all queued images are done.", "success");
+        pollStatus();
     } else if (type === "agent_run_started") {
         // Bind the run id to the matching plan card so status updates reach it.
         const runId = data && data.run_id;
@@ -1307,9 +1320,16 @@ function updatePodLogVisibility(status) {
 /* ---------------- Generation ---------------- */
 
 async function generate() {
+    // GENERATION QUEUE (user mandate 2026-09-21): the Generate button now
+    // ENQUEUES the image instead of submitting directly. The queue worker runs
+    // jobs one after another on the SAME pod; each job carries its OWN model
+    // set (the current model rows) + params, so later form changes never
+    // affect already-queued jobs.
+    const models = collectModels();
     const payload = {
         workflow: $("workflow-select").value,
         recipe_id: state.selectedRecipe || "",
+        models,
         params: {
             prompt: $("prompt-input").value.trim(),
             negative_prompt: $("negative-input").value.trim(),
@@ -1331,51 +1351,186 @@ async function generate() {
         },
     };
     if (!payload.params.prompt) { toast("Enter a prompt first.", "error"); return; }
+    if (!models.length && !payload.recipe_id) { toast("Add at least one model (or select a recipe) before queuing.", "error"); return; }
 
-    state.generating = true;
-    $("btn-generate").disabled = true;
-    $("progress-fill").style.width = "0%";
-    $("progress-pct").textContent = "";
-    $("progress-label").textContent = "Submitting workflow...";
-    log(`Submitting generation: source=${payload.recipe_id ? `recipe:${payload.recipe_id}` : `workflow:${payload.workflow}`}, steps=${payload.params.steps}, cfg=${payload.params.cfg}, seed=${payload.params.seed}.`);
-
-    // The POST /api/generate is a single blocking request: the backend builds
-    // the workflow, resolves the checkpoint, and submits it to ComfyUI before
-    // returning the prompt_id. That can take a few seconds (or longer if the
-    // pod's model scan is slow), so show a LIVE "still working" status instead
-    // of a frozen label that looks like a hang (seen live 2026-08-25).
-    const submitMsgs = [
-        "Submitting workflow...",
-        "Checking models on the pod...",
-        "Sending to ComfyUI...",
-        "Still working — pod is preparing the image...",
-    ];
-    let submitIdx = 0;
-    const submitTimer = setInterval(() => {
-        submitIdx = (submitIdx + 1) % submitMsgs.length;
-        $("progress-label").textContent = submitMsgs[submitIdx];
-    }, 4000);
+    log(`Enqueuing generation: source=${payload.recipe_id ? `recipe:${payload.recipe_id}` : `workflow:${payload.workflow}`}, ${models.length} model(s), steps=${payload.params.steps}, cfg=${payload.params.cfg}, seed=${payload.params.seed}.`);
 
     try {
-        const res = await api("/api/generate", { method: "POST", body: JSON.stringify(payload) });
-        clearInterval(submitTimer);
-        log(`Workflow accepted by ComfyUI (prompt id ${res.prompt_id}). Streaming progress...`, "ok");
+        const res = await api("/api/queue", { method: "POST", body: JSON.stringify(payload) });
+        if (res && res.ok) {
+            toast(`Image queued (job ${res.job_id}) — the pod will generate it when its turn comes.`, "ok");
+            log(`Image queued: job ${res.job_id} at position ${res.position}.`, "ok");
+            refreshQueue();
+        } else {
+            const msg = (res && res.error) || "unknown error";
+            toast(`Could not queue the image: ${msg}`, "error");
+            log(`Queue add failed: ${msg}`, "err");
+            if (window.__assistantError) window.__assistantError(String(msg));
+        }
     } catch (err) {
-        clearInterval(submitTimer);
-        state.generating = false;
-        $("progress-label").textContent = "Submission failed";
-        log(`Generation submission failed: ${err.message}`, "err");
-        toast(`Generation failed: ${err.message}`, "error");
-        pollStatus();
-        // REAL-TIME AI DIAGNOSIS (fix 2026-08-27, seen live): the "Text
-        // Multiline not found" / "Patch Sage Attention not found" failures
-        // came back as HTTP 502 from /api/generate, which only logged/toasted
-        // here and NEVER told the assistant — so the AI was blind to the
-        // failure. Surface it through the same hook the WebSocket
-        // generation_error path uses, so the assistant auto-diagnoses and
-        // proposes a fix plan in real time.
-        if (window.__assistantError) window.__assistantError(String(err?.message || err || "unknown error"));
+        const msg = err?.message || String(err || "unknown error");
+        toast(`Could not queue the image: ${msg}`, "error");
+        log(`Queue add request error: ${msg}`, "err");
+        // REAL-TIME AI DIAGNOSIS (fix 2026-08-27): surface queue failures to
+        // the assistant so it can propose a fix plan in real time.
+        if (window.__assistantError) window.__assistantError(msg);
     }
+}
+
+/* Queue one image per line in the batch box (same models + settings). */
+async function queueBatchPrompts() {
+    const text = $("batch-prompts-input").value.trim();
+    if (!text) { toast("Enter at least one prompt in the batch box.", "error"); return; }
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) { toast("No prompts found in the batch box.", "error"); return; }
+    const models = collectModels();
+    if (!models.length && !state.selectedRecipe) { toast("Add at least one model (or select a recipe) before queuing.", "error"); return; }
+    let ok = 0;
+    for (const prompt of lines) {
+        const payload = {
+            workflow: $("workflow-select").value,
+            recipe_id: state.selectedRecipe || "",
+            models,
+            params: {
+                prompt,
+                negative_prompt: $("negative-input").value.trim(),
+                seed: parseInt($("seed-input").value, 10) || 0,
+                steps: parseInt($("steps-input").value, 10) || 25,
+                cfg: parseFloat($("cfg-input").value) || 7,
+                lora_strength: parseFloat($("lora-strength-input").value) || 0.8,
+                sampler: state.sampler || undefined,
+                scheduler: state.scheduler || undefined,
+                ...(state.resolution ? {
+                    width: parseResolution(state.resolution, 0),
+                    height: parseResolution(state.resolution, 1),
+                } : {}),
+            },
+        };
+        try {
+            const res = await api("/api/queue", { method: "POST", body: JSON.stringify(payload) });
+            if (res && res.ok) { ok += 1; }
+            else { log(`Batch queue failed for "${prompt.slice(0, 40)}": ${(res && res.error) || "unknown"}`, "err"); }
+        } catch (err) {
+            log(`Batch queue request error for "${prompt.slice(0, 40)}": ${err?.message || err}`, "err");
+        }
+    }
+    toast(`Queued ${ok} of ${lines.length} image(s).`, ok === lines.length ? "ok" : "error");
+    log(`Batch queue: ${ok}/${lines.length} image(s) queued.`, ok === lines.length ? "ok" : "err");
+    $("batch-prompts-input").value = "";
+    refreshQueue();
+}
+
+/* ---------------- Generation Queue panel (user mandate 2026-09-21) ---------------- */
+
+const QUEUE_STATUS_LABEL = {
+    pending: "Waiting",
+    preparing: "Preparing",
+    generating: "Generating",
+    done: "Done",
+    failed: "Failed",
+    cancelled: "Cancelled",
+};
+
+async function refreshQueue() {
+    try {
+        const res = await api("/api/queue");
+        state.queue = Array.isArray(res && res.jobs) ? res.jobs : [];
+    } catch (err) {
+        log(`Queue refresh failed: ${err?.message || err}`, "err");
+        return;
+    }
+    renderQueuePanel();
+}
+
+function renderQueuePanel() {
+    const list = $("queue-list");
+    const empty = $("queue-empty");
+    if (!list) return;
+    if (!state.queue.length) {
+        list.innerHTML = "";
+        if (empty) empty.hidden = false;
+        return;
+    }
+    if (empty) empty.hidden = true;
+    list.innerHTML = "";
+    state.queue.forEach((job, idx) => {
+        const card = document.createElement("div");
+        card.className = `queue-job ${job.status || "pending"}`;
+        const status = job.status || "pending";
+        const source = job.source === "experiment" ? "🧪 Experiment" : (job.source === "ai" ? "AI" : "You");
+        const prompt = String((job.params && job.params.prompt) || "").slice(0, 120);
+        const modelCount = Array.isArray(job.models) ? job.models.length : 0;
+        const res = job.resolution ? job.resolution : (job.params && (job.params.width || job.params.height) ? `${job.params.width || "?"}×${job.params.height || "?"}` : "");
+        const metaBits = [`${modelCount} model(s)`, res, job.recipe_id ? `recipe:${job.recipe_id}` : ""].filter(Boolean).join(" · ");
+
+        let actions = "";
+        if (status === "pending") {
+            actions += `<button class="btn btn-ghost btn-small" data-act="cancel" data-id="${job.job_id}" title="Cancel this job">Cancel</button>`;
+            actions += `<button class="btn btn-ghost btn-small" data-act="remove" data-id="${job.job_id}" title="Remove from the queue">Remove</button>`;
+            if (idx > 0) actions += `<button class="btn btn-ghost btn-small" data-act="up" data-id="${job.job_id}" title="Move up">▲</button>`;
+        } else if (status === "preparing" || status === "generating") {
+            actions += `<button class="btn btn-ghost btn-small" data-act="cancel" data-id="${job.job_id}" title="Cancel this job">Cancel</button>`;
+        } else {
+            actions += `<button class="btn btn-ghost btn-small" data-act="remove" data-id="${job.job_id}" title="Remove from the list">Remove</button>`;
+        }
+
+        const output = (Array.isArray(job.output_files) && job.output_files.length)
+            ? `<div class="queue-job-output">✓ ${job.output_files.map((f) => f.split(/[\\/]/).pop()).join(", ")}</div>` : "";
+        const error = job.error ? `<div class="queue-job-error">⚠ ${job.error}</div>` : "";
+        const progress = (status === "generating" || status === "preparing")
+            ? `<div class="queue-progress"><div class="queue-progress-fill" style="width:${job.progress_pct || 0}%"></div></div>` : "";
+
+        card.innerHTML = `
+            <div class="queue-job-head">
+                <span class="queue-job-num">#${idx + 1}</span>
+                <span class="queue-job-source ${job.source === "experiment" ? "experiment" : ""}">${source}</span>
+                <span class="queue-status ${status}">${QUEUE_STATUS_LABEL[status] || status}</span>
+            </div>
+            <div class="queue-job-prompt">${escapeHtml(prompt) || "(no prompt)"}</div>
+            <div class="queue-job-meta">${metaBits}</div>
+            ${error}
+            ${output}
+            ${progress}
+            <div class="queue-job-actions">${actions}</div>
+        `;
+        list.appendChild(card);
+    });
+}
+
+async function queueJobAction(act, jobId) {
+    try {
+        if (act === "cancel") {
+            const res = await api(`/api/queue/${jobId}/cancel`, { method: "POST" });
+            if (res && res.ok) { toast("Job cancelled.", "ok"); log(`Queue job ${jobId} cancelled.`, "ok"); }
+            else { toast(`Cancel failed: ${(res && res.error) || "unknown"}`, "error"); }
+        } else if (act === "remove") {
+            const res = await api(`/api/queue/${jobId}`, { method: "DELETE" });
+            if (res && res.ok) { toast("Job removed.", "ok"); log(`Queue job ${jobId} removed.`, "ok"); }
+            else { toast(`Remove failed: ${(res && res.error) || "unknown"}`, "error"); }
+        } else if (act === "up") {
+            const pending = state.queue.filter((j) => j.status === "pending").map((j) => j.job_id);
+            const i = pending.indexOf(jobId);
+            if (i > 0) {
+                [pending[i - 1], pending[i]] = [pending[i], pending[i - 1]];
+                const res = await api("/api/queue/reorder", { method: "POST", body: JSON.stringify({ job_ids: pending }) });
+                if (!(res && res.ok)) { toast(`Reorder failed: ${(res && res.error) || "unknown"}`, "error"); }
+            }
+        }
+    } catch (err) {
+        toast(`Queue action failed: ${err?.message || err}`, "error");
+    }
+    refreshQueue();
+}
+
+async function clearFinishedQueue() {
+    try {
+        const res = await api("/api/queue/clear", { method: "POST" });
+        if (res && res.ok) { toast(`Cleared ${res.removed || 0} finished job(s).`, "ok"); }
+        else { toast(`Clear failed: ${(res && res.error) || "unknown"}`, "error"); }
+    } catch (err) {
+        toast(`Clear failed: ${err?.message || err}`, "error");
+    }
+    refreshQueue();
 }
 
 /* ---------------- Gallery ---------------- */
@@ -3208,6 +3363,14 @@ async function init() {
     $("btn-terminate").addEventListener("click", terminatePod);
     $("btn-stall-terminate").addEventListener("click", terminatePod);
     $("btn-generate").addEventListener("click", generate);
+    // GENERATION QUEUE (user mandate 2026-09-21): batch box + panel controls.
+    $("btn-queue-batch").addEventListener("click", queueBatchPrompts);
+    $("btn-queue-clear").addEventListener("click", clearFinishedQueue);
+    $("queue-list").addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-act]");
+        if (btn) queueJobAction(btn.dataset.act, btn.dataset.id);
+    });
+    refreshQueue();
     // STALL POPUP listeners (2026-09-01).
     $("stall-close").addEventListener("click", hideStallPopup);
     $("stall-terminate").addEventListener("click", onStallTerminate);
@@ -3355,6 +3518,7 @@ async function init() {
             case "launch_pod": return "launch the pod (starts billing)";
             case "terminate_pod": return "terminate the pod";
             case "generate": return "start a generation";
+            case "enqueue_generation": return `queue an image generation (${(action.models || []).length} model(s))`;
             case "edit_knowledge": return `edit reference file: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             case "edit_guidelines": return `edit preference guidelines: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             case "request_raw_access": return `request permission to view raw data (${action.scope || "recent tracking history"})`;
@@ -4222,7 +4386,7 @@ async function init() {
                     log("[Dashboard] Pod is ready — generating now.", "ok");
                 }
                 await generate();
-                return "Generation started.";
+                return "Image queued — the pod will generate it when its turn comes.";
             }
             case "edit_knowledge": {
                 const res = await api("/api/assistant/knowledge/apply", {
@@ -5023,8 +5187,10 @@ async function init() {
             "Run an experiment session: read the Open questions blocks in the preference guidelines, " +
             "pick the 2-3 most valuable unanswered questions from DIFFERENT sections, and propose an " +
             "app-plan of test generations that answers them — one variable changed per test against a " +
-            "stable baseline prompt, with a collect_feedback step after each generate step. Keep the " +
-            "batch short (each image costs real GPU money) and explain what each test will teach you.";
+            "stable baseline prompt, with a collect_feedback step after each enqueue_generation step. " +
+            "The tests run through the generation queue on ONE pod session (the pod stays up until the " +
+            "batch drains). Keep the batch short (each image costs real GPU money) and explain what each " +
+            "test will teach you.";
         sendAssistantMessage();
         log("[Dashboard] Experiment session requested — the AI will propose a test plan for approval.");
     });

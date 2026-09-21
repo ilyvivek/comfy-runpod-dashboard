@@ -1555,59 +1555,55 @@ an expert. Read it before proposing any plan that generates an image.
 - Write out your chosen combination (checkpoint + LoRAs + each setting) in
   your reply text so the user can confirm exactly what you picked and why.
 
-### 13.2b MULTIPLE IMAGES IN ONE SESSION — per-prompt configuration
+### 13.2b MULTIPLE IMAGES IN ONE SESSION — the GENERATION QUEUE (user mandate 2026-09-21)
 - The user may want to generate MULTIPLE images or videos in the SAME pod
   session. The pod does NOT need to be relaunched for each one.
-- While a pod is RUNNING, you can change the models and settings for each new
-  prompt INDIVIDUALLY:
-  - `add_model` queues a NEW model download onto the running pod (live
-    download via the port-8189 reporter) — no relaunch needed. BOTH the
-    frontend action path AND the server-side AgentLoop path now trigger the
-    live download (fix 2026-09-01, seen live 00:14 run: the AgentLoop path
-    only queued the model and never downloaded it, so ComfyUI rejected the
-    workflow with "clip_name not in []"). After add_model on a running pod,
-    the generate step WAITS up to 60 s for the new model to appear on the pod
-    before submitting — in BOTH the AgentLoop path AND the frontend
-    `/api/generate` path (fix 2026-09-01, seen live 07:45 run: the frontend
-    path had no wait, so it submitted ~66 s after the text encoder's live
-    download started and ComfyUI rejected it with "clip_name not in []").
-  - **LIVE-DOWNLOAD PROGRESS + STALL POPUP (fix 2026-09-01, seen live 08:20
-    run):** a live download now shows progress (the dashboard logs "Live
-    download: X — Y/Z MB at W MB/s") and a STALLED live download fires the
-    SAME stall popup as a boot download (Terminate / Replace URL / Blacklist /
-    Upload to HF). Previously a stalled live download was INVISIBLE — the
-    generate hung silently for 5+ minutes with no popup. The frontend plan
-    executor also WAITS for the live download to finish (polls
-    /api/pod/live-downloads) before generating.
-  - `set_prompt` / `set_negative_prompt` / `set_seed` / `set_steps` / `set_cfg`
-    / `set_lora_trigger` change the settings for the NEXT generation.
-  - `generate` runs the next image with the CURRENT form values.
-  - **FORM-STATE INJECTION (fix 2026-09-20, seen live 16:37 experiment run):**
-    the frontend sends the CURRENT form state (prompt / negative_prompt /
-    steps / cfg / seed / sampler / scheduler / resolution / lora_strength) with
-    every form-fill ack, and the agent's generate step injects those values into
-    the stored workflow at submit time. So a `set_prompt` / `set_steps` /
-    `set_seed` step followed by `generate` REALLY changes the next image — you
-    do NOT need to rebuild the workflow after every setting change. This is what
-    makes experiment batches work: a fixed seed + one changed variable per test
-    now produces genuinely different images (before the fix, every generate
-    reused the workflow's baked-in baseline and the batch produced 4 IDENTICAL
-    images). For a multi-test experiment, emit set_prompt / set_steps /
-    set_seed BEFORE each generate to vary exactly one variable per test.
-  - **EXPERIMENT INTENT (user mandate 2026-09-20):** EVERY experiment generate
-    step MUST carry an `intent` field — 1–2 plain-English sentences saying what
-    THIS test changes and what the user should look for, e.g.
-    `{"type": "generate", "intent": "Test 2 — steps 12 vs 8: does more sampling fix the plasticky skin?"}`.
-    The app saves the intent into the image's own metadata and shows it in the
-    Details + Rate panes, so the user knows what each test image is for when
-    they rate it. NEVER leave intent empty on an experiment generate step.
+- **THE QUEUE IS THE PRIMARY MECHANISM (2026-09-21):** instead of running
+  `generate` steps inline, emit `enqueue_generation` steps. Each job is FULLY
+  SELF-CONTAINED — its OWN `models` list (type/url/filename) and its OWN
+  `params` (prompt / negative_prompt / steps / cfg / seed / sampler /
+  scheduler / width / height / lora_strength). Jobs may use DIFFERENT models
+  and settings from each other. The queue worker runs them one after another
+  on the SAME pod; the pod stays up until the queue drains, then an AI-started
+  pod auto-terminates ($0-idle guarantee).
+- **PER-JOB MODELS (the key difference from the old flow):** each
+  enqueue_generation carries the models THAT image needs. The worker
+  live-downloads any model not yet on the pod (port-8189 reporter) and waits
+  for it to appear before submitting — no relaunch, no "value not in list".
+  The NEXT job's models are PREFETCHED while the current job generates, so
+  downloads overlap GPU work. PREFER reusing models already on the pod to
+  avoid re-downloads.
+- **LIVE-DOWNLOAD PROGRESS + STALL POPUP (fix 2026-09-01, seen live 08:20
+  run):** a live download shows progress and a STALLED live download fires the
+  SAME stall popup as a boot download (Terminate / Replace URL / Blacklist /
+  Upload to HF). The queue worker's model-presence wait is the same machinery.
+- **EXPERIMENT INTENT (user mandate 2026-09-20):** EVERY experiment
+  enqueue_generation step MUST carry an `intent` field — 1–2 plain-English
+  sentences saying what THIS test changes and what the user should look for,
+  e.g.
+  `{"type": "enqueue_generation", "models": [...], "params": {...}, "intent": "Test 2 — steps 12 vs 8: does more sampling fix the plasticky skin?"}`.
+  The app saves the intent into the image's own metadata and shows it in the
+  Details + Rate panes. NEVER leave intent empty on an experiment enqueue step.
+- **MULTI-IMAGE REQUESTS:** for "generate N images", emit N
+  enqueue_generation steps in ONE plan — each with its own models + params.
+  You can also enqueue jobs while a pod is already generating (the user can
+  add jobs from the queue panel at any time).
+- **POD LIFECYCLE:** the pod stays up until the queue drains. An AI-started
+  pod auto-terminates when the queue empties; a user-started pod stays (the
+  idle watchdog still guards it). The agent's plan does NOT need to wait for
+  its jobs — the queue worker runs them; the run's finally block checks the
+  queue before terminating.
+- **FAILURE ISOLATION:** a failed job (e.g. a dead model URL) is marked failed
+  and the queue CONTINUES with the next job. Diagnose the failed job and
+  re-enqueue it (or fix the URL) rather than aborting the whole batch.
 - For EACH prompt the user requests, select the configuration (checkpoint,
   LoRAs, settings) that best optimizes THAT prompt independently — do not reuse
   the previous prompt's configuration unless it is genuinely the best fit.
 - The recipe library is still the ONLY source of models/settings. Compose the
   best per-setting combination for each new prompt from the building blocks.
-- If a needed model is not yet on the pod, add it via add_model (live download)
-  before generating — the pod downloads it in the background.
+- LEGACY: the old `generate` action still exists (it runs one image inline
+  with the current form state) but is DEPRECATED — use enqueue_generation for
+  all new plans.
 
 ### 13.3 Failure-resolution logic (the diagnostic algorithm)
 - **Generation error → classify:**

@@ -91,6 +91,7 @@ BACKEND_EXECUTABLE = {
     "launch_pod",
     "terminate_pod",
     "generate",
+    "enqueue_generation",
     "add_model",
     "clear_models",
     "add_custom_node",
@@ -655,6 +656,10 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             fallback_strategy="cheapest_fit",
             use_baked_image=False,
         )
+        # AI-STARTED FLAG (generation queue, 2026-09-21): remember that the AI
+        # launched this pod so the queue worker can auto-terminate it when the
+        # queue drains ($0-idle guarantee). User-started pods stay up.
+        runpod_manager.state.ai_started = True
         return f"Pod launch started ({state.gpu_label or state.gpu_id}) — waiting for it to boot."
 
     if action_type == "terminate_pod":
@@ -771,6 +776,30 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
 
     if action_type == "generate":
         return await _execute_generate(action)
+
+    if action_type == "enqueue_generation":
+        # GENERATION QUEUE (user mandate 2026-09-21): add a fully self-contained
+        # job (own models + params + intent) to the queue instead of generating
+        # inline. The queue worker runs jobs one after another on the SAME pod;
+        # the pod stays up until the queue drains. The agent can emit MULTIPLE
+        # enqueue_generation steps in one plan — each becomes its own image.
+        from backend.generation_queue import generation_queue
+        models = [dict(m) for m in (action.get("models") or [])]
+        params = dict(action.get("params") or {})
+        intent = str(action.get("intent") or "").strip()
+        if intent:
+            params["intent"] = intent
+        if not models and not action.get("recipe_id"):
+            raise RuntimeError("enqueue_generation needs a models list (or a recipe_id) — a job with no models cannot generate.")
+        job = await generation_queue.add_job(
+            source="ai",
+            models=models,
+            params=params,
+            recipe_id=str(action.get("recipe_id") or ""),
+            workflow=str(action.get("workflow") or ""),
+            run_id=_active_run_id,
+        )
+        return f"Enqueued generation job {job.job_id} (position {generation_queue.pending_count()}) — the pod will generate it when its turn comes."
 
     if action_type == "use_recipe":
         # Queue the recipe's graph-referenced models AND record the selection.
@@ -977,6 +1006,10 @@ _server_selected_recipe: str = ""
 # The workflow the agent last built/selected server-side (build_workflow /
 # set_workflow). Used as the generate source when no recipe is active.
 _server_workflow_id: str = ""
+# RUN ATTRIBUTION (generation queue, 2026-09-21): the run currently executing
+# backend actions. enqueue_generation tags its jobs with this so the queue
+# panel can show which agent run queued each job.
+_active_run_id: str = ""
 # CURRENT FORM STATE (fix 2026-09-20, seen live 16:37 experiment run): the
 # frontend sends the full form state (prompt/steps/seed/...) with every
 # form-fill ack. _execute_generate merges it into the generate payload's
@@ -1249,6 +1282,11 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
         # creating anything is a harmless no-op.
         if action_type == "launch_pod":
             session.launched_pod = True
+        # RUN ATTRIBUTION (generation queue, 2026-09-21): remember which run is
+        # executing so enqueue_generation can tag its jobs with the run_id (the
+        # model's action payload never carries it).
+        global _active_run_id
+        _active_run_id = session.run_id
         result = await _execute_backend_action(action)
         return result
     if action_type in FORM_FILL_ONLY:
@@ -1475,14 +1513,26 @@ async def _run_agent(session: AgentSession) -> None:
         # failed/cancelled/crashed). terminate_pod is idempotent — safe if the
         # plan already terminated the pod or the user did. This is the $0-idle
         # guarantee for AI-started pods.
+        # QUEUE-AWARE (generation queue, 2026-09-21): if the generation queue
+        # still has pending/running jobs (the user added more, or the plan
+        # enqueued jobs the worker hasn't finished), the pod STAYS UP until the
+        # queue drains — the queue worker auto-terminates an AI-started pod
+        # when it empties.
         if session.launched_pod:
             try:
-                from backend.runpod_manager import runpod_manager
-                await runpod_manager.terminate_pod(reason="agent plan complete — pod auto-stopped")
-                logger.info(
-                    "[AgentLoop] Run %s auto-terminated the pod it launched (plan status '%s').",
-                    session.run_id, session.status,
-                )
+                from backend.generation_queue import generation_queue
+                if generation_queue.has_pending():
+                    logger.info(
+                        "[AgentLoop] Run %s finished but the generation queue still has %d job(s) — pod stays up until the queue drains.",
+                        session.run_id, generation_queue.pending_count(),
+                    )
+                else:
+                    from backend.runpod_manager import runpod_manager
+                    await runpod_manager.terminate_pod(reason="agent plan complete — pod auto-stopped")
+                    logger.info(
+                        "[AgentLoop] Run %s auto-terminated the pod it launched (plan status '%s').",
+                        session.run_id, session.status,
+                    )
             except Exception as exc:
                 logger.error("[AgentLoop] Run %s could not auto-terminate its pod: %s", session.run_id, exc)
         session.done_event.set()

@@ -357,6 +357,11 @@ Guidelines:
   while others hold open questions. (standing method rule)
 - Keep experiment batches SHORT (2–4 generations) — each costs real money
   while the pod runs. (standing method rule)
+- Experiment tests run through the GENERATION QUEUE (user mandate 2026-09-21):
+  emit enqueue_generation (NOT generate) for each test, each with its own
+  models + params + intent. The queue worker runs the whole batch on ONE pod
+  session; the pod stays up until the batch drains, then an AI-started pod
+  auto-terminates. (standing method rule)
 
 Open questions:
 - (method itself is standing guidance; per-area questions live in each

@@ -296,7 +296,22 @@ Available action types:
 - {"type": "launch_pod"}                            — same as the Launch Pod button (bills money!)
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
 - {"type": "rebuild_image"}                         — rebuild the ComfyUI base image in the background
-- {"type": "generate"}                              — same as the Generate button
+- {"type": "generate"}                              — same as the Generate button (LEGACY — prefer enqueue_generation)
+- {"type": "enqueue_generation", "models": [{"type": "...", "url": "...", "filename": "..."}], "params": {"prompt": "...", "steps": 28, "cfg": 7.0, "seed": 0, "sampler": "...", "scheduler": "...", "width": 0, "height": 0, "lora_strength": 0.8}, "intent": "..."}
+                                                    — GENERATION QUEUE (user mandate 2026-09-21): add ONE image
+                                                    generation to the queue. Each job is FULLY SELF-CONTAINED:
+                                                    its OWN models list (type/url/filename — may differ from
+                                                    other jobs), its OWN params (prompt/settings), and an
+                                                    optional "intent" (experiment tests MUST carry one). The
+                                                    queue worker runs jobs one after another on the SAME pod;
+                                                    models not yet on the pod are live-downloaded (and the
+                                                    NEXT job's models are prefetched while the current one
+                                                    generates). The pod stays up until the queue drains; an
+                                                    AI-started pod auto-terminates when it empties. You can
+                                                    emit MULTIPLE enqueue_generation steps in ONE plan — each
+                                                    becomes its own image. PREFER reusing models already on the
+                                                    pod to avoid re-downloads. This REPLACES generate for all
+                                                    new plans.
 - {"type": "edit_knowledge", "find": "exact existing text", "replace": "new text", "reason": "why"}
 - {"type": "edit_guidelines", "find": "exact existing text", "replace": "new text", "reason": "why",
    "episodes": ["optional-filename1.png", "optional-filename2.png"]}
@@ -577,16 +592,23 @@ EXPERIMENTATION: each guidelines section ends with an "Open questions:" block
   experiment button), propose an app-plan of 2–4 test generations. Each test
   answers ONE open question from ONE section by varying AS LITTLE ELSE AS
   POSSIBLE against a stable baseline prompt, with a collect_feedback step
-  after each generate step. Cover sections round-robin — never test the same
-  section twice in a row while others still hold open questions. Every test
-  costs real GPU money while the pod runs, so keep batches short and say so.
-- EVERY experiment generate step MUST carry an "intent" field (user mandate
-  2026-09-20): 1–2 plain-English sentences saying what THIS test changes and
-  what the user should look for, e.g.
-  {"type": "generate", "intent": "Test 2 — steps 12 vs 8: does more sampling fix the plasticky skin?"}
+  after each enqueue_generation step. Cover sections round-robin — never test
+  the same section twice in a row while others still hold open questions.
+  Every test costs real GPU money while the pod runs, so keep batches short
+  and say so.
+- GENERATION QUEUE (user mandate 2026-09-21): experiment tests are QUEUE
+  ITEMS — emit enqueue_generation (NOT generate) for each test. Each test is
+  fully self-contained (its own models + params). The queue worker runs them
+  one after another on the SAME pod; the pod stays up until the whole batch
+  drains, then an AI-started pod auto-terminates. You can enqueue jobs while
+  a pod is already generating.
+- EVERY experiment enqueue_generation step MUST carry an "intent" field (user
+  mandate 2026-09-20): 1–2 plain-English sentences saying what THIS test
+  changes and what the user should look for, e.g.
+  {"type": "enqueue_generation", "models": [...], "params": {...}, "intent": "Test 2 — steps 12 vs 8: does more sampling fix the plasticky skin?"}
   The app saves the intent into the image's own metadata and shows it in the
   Details + Rate panes, so the user knows what each test image is for when
-  they rate it. NEVER leave intent empty on an experiment generate step.
+  they rate it. NEVER leave intent empty on an experiment enqueue step.
 After the user rates the tests, process them like any episode (loop above)
 and update the Open questions block to reflect what was learned.
 
@@ -714,8 +736,15 @@ Full-plan example:
   {"step": 4, "action": {"type": "add_model", "model_type": "loras", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the LoRA you chose"},
   {"step": 5, "action": {"type": "build_workflow", "name": "fresh-from-queued", "params": {"prompt": "the full prompt", "negative_prompt": "the negative", "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple", "width": 0, "height": 0, "seed": 0, "denoise": 1.0}, "context": "Built from the queued models for this prompt"}, "note": "Build a fresh workflow from the queued models (resolution follows the model)"},
   {"step": 6, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING) — GPU auto-selected to fit the queued models"},
-  {"step": 7, "action": {"type": "generate"}, "note": "Generate the image"}
+  {"step": 7, "action": {"type": "enqueue_generation", "models": [{"type": "checkpoints", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}], "params": {"prompt": "the full prompt", "negative_prompt": "the negative", "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple", "width": 0, "height": 0, "seed": 0, "lora_strength": 0.8}}, "note": "Queue the image generation (the queue worker runs it on the pod)"}
 ]}
+```
+MULTI-IMAGE PLANS (generation queue, user mandate 2026-09-21): for "generate N
+images" requests, emit N enqueue_generation steps — each with its OWN models
+and params (they may differ per image). The queue worker runs them one after
+another on the SAME pod; the pod stays up until the queue drains, then an
+AI-started pod auto-terminates. You can also enqueue jobs while a pod is
+already generating.
 ```
 
 NEVER placeholder value ("<from step 3>", "PICKED_FROM_STEP_3", "TBD",

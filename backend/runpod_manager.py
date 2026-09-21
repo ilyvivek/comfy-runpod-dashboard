@@ -157,6 +157,11 @@ class PodState:
     # Models queued for download at launch (type/url/filename each). Kept so
     # generation can wire LoRA loaders for exactly what was requested.
     queued_models: list[dict[str, str]] = field(default_factory=list)
+    # AI-STARTED FLAG (generation queue, 2026-09-21): True when the AI agent
+    # launched this pod. The queue worker uses it to auto-terminate the pod
+    # when the queue drains ($0-idle guarantee). User-started pods stay up
+    # (the idle watchdog still guards them).
+    ai_started: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         now = time.time()
@@ -1306,6 +1311,19 @@ class RunPodManager:
         while self.state.status in ("creating", "starting", "running"):
             idle_for = time.time() - self.state.last_activity
             if self.state.status == "running" and idle_for > limit_seconds:
+                # QUEUE-AWARE (generation queue, 2026-09-21): never kill the pod
+                # while the generation queue still has pending/running jobs —
+                # the queue worker touches activity on each job, but a long
+                # model download between jobs could otherwise trip the idle
+                # limit mid-queue. The queue worker auto-terminates an
+                # AI-started pod when the queue drains.
+                try:
+                    from backend.generation_queue import generation_queue
+                    if generation_queue.has_pending():
+                        await asyncio.sleep(check_interval)
+                        continue
+                except Exception:
+                    pass  # queue module unavailable — fall through to the limit
                 logger.warning("[PodManager] IDLE LIMIT REACHED: no activity for %.1f minutes (limit %d minutes) — auto-terminating pod %s to stop billing.", idle_for / 60, IDLE_TERMINATE_MINUTES, self.state.pod_id)
                 await self.terminate_pod(reason="idle watchdog")
                 return

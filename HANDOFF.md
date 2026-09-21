@@ -1,8 +1,9 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-21 (seventy-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-21 (seventy-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
 `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 79 (2026-09-21) — GENERATION QUEUE (multi-image pod sessions) IMPLEMENTED (exe REBUILT + committed + pushed, pending user verification per Section 3AJ):** the user asked to explore generating multiple images in the same pod session and approved the full queue design (plan: [`plans/generation_queue_plan.md`](plans/generation_queue_plan.md)). IMPLEMENTED: (1) NEW [`backend/generation_queue.py`](backend/generation_queue.py) — `GenerationJob` (fully self-contained: own models + params + intent) + a single asyncio worker that is the ONLY GPU consumer: ensure pod → prefetch next job's models → live-download this job's missing models → build workflow from the job's own model set → submit → wait for THAT job's exact prompt_id via `/history` → download outputs → next. Per-job failures are isolated (queue continues). (2) [`backend/main.py`](backend/main.py) — `GenerateRequest.models` (per-job model set; the endpoint's 5 queued_models reads now use `queued_source`), per-prompt completion events (`_generation_events`/`_generation_results` + `wait_for_generation()`), `_run_generation` records outcomes + sets the event, queue endpoints (`POST/GET /api/queue`, `DELETE /api/queue/{id}`, `POST /api/queue/{id}/cancel`, `POST /api/queue/clear`, `POST /api/queue/reorder`), shutdown logs lost jobs. (3) [`backend/agent_loop.py`](backend/agent_loop.py) — new `enqueue_generation` action (own models/params/intent per job, `_active_run_id` attribution); the finally block checks the queue before terminating (pod stays up until the queue drains). (4) [`backend/runpod_manager.py`](backend/runpod_manager.py) — `PodState.ai_started` flag + the idle watchdog skips termination while the queue has pending jobs. (5) [`backend/comfy_client.py`](backend/comfy_client.py) — `cancel_prompt()` (POST /queue delete). (6) AI knowledge: [`backend/assistant.py`](backend/assistant.py) (enqueue_generation action + multi-image plan example + experiment section), [`backend/assistant_knowledge.md`](backend/assistant_knowledge.md) (13.2b rewritten for the queue), [`backend/assistant_guidelines.md`](backend/assistant_guidelines.md) (experiment queue rule). (7) Frontend: [`frontend/index.html`](frontend/index.html) (Generation Queue panel + "Add to queue" button + batch-prompt box), [`frontend/style.css`](frontend/style.css) (queue job cards/status chips/progress), [`frontend/app.js`](frontend/app.js) (queue panel render, add-to-queue, batch prompts, cancel/remove/reorder/clear, `queue_updated`/`queue_drained` websocket handlers, experiment button text). Verified: `py_compile` + full import smoke test + queue-logic unit test (add/list/remove/cancel/reorder/clear) + `node --check` + `verify_frontend_ids.js` (167 JS IDs, none missing). The user must verify per Section 3AJ.
 **START HERE — SESSION 78 (2026-09-21) — CLEAR-CHAT BUTTON + STALL-POPUP ERROR VISIBILITY + HF UPLOAD DIAGNOSIS (exe REBUILT + committed + pushed, pending user verification per Section 3AI):** the user asked three things: (1) add a "Clear chat" button to the top of the AI agent panel; (2) check the "Upload to HF" issue — what error appeared and why it failed; (3) fix the error popup that appeared BELOW the stall window (blurred, unreadable). FIXED: (1) [`frontend/index.html`](frontend/index.html) — new `#assistant-clear` "🗑 Clear" button in the assistant header; [`frontend/app.js`](frontend/app.js) — the handler wipes `assistantHistory` + `transcriptLines`, clears `#assistant-messages`, restores the greeting, and clears the action bar + `pendingCards` (a truly fresh start). ALSO fixed the STALE greeting ("only with your approval" — approvals were removed in session 77; now "run the full generation plan autonomously"). (2) HF upload error CONFIRMED from `dist/dashboard.log` (2026-09-20 13:36 + 19:55): `[HFUpload] Upload FAILED ... HuggingFace whoami failed (HTTP 401) — check your HF_TOKEN` — the token in `dist/.env` is invalid/revoked. A live whoami check (2026-09-21) shows the CURRENT token is STILL rejected (HTTP 401) and is 37 chars — a valid HF token is 39 (`hf_` + 36) — so it was likely TRUNCATED when pasted. NOT an app bug; the user must re-paste the FULL token into `dist/.env` and restart the app. (3) ROOT CAUSE of the hidden error: the stall popup's buttons showed errors via the toast, which renders BELOW the blurred overlay (toast z-index 100 < overlay z-index 1000) — unreadable. FIXED: new in-modal `#stall-status` line (mirrors the import window's `showImportMessage` pattern) + `showStallStatus()` helper; the HF upload result/error and the replace/blacklist errors now render INSIDE the popup. The user SKIPPED the proposed "Ask the AI to fix this" stall-popup button for now. Verified: `node --check` + `verify_frontend_ids.js` pass (162 JS IDs, none missing). Exe REBUILT + committed + pushed. The user must verify per Section 3AI.
 **START HERE — SESSION 77 (2026-09-21) — FULL AI AUTONOMY (NO APPROVALS) + POD AUTO-STOP + VIEWER STRETCH FIX + EXPERIMENT METADATA CACHE FIX (exe REBUILT + committed + pushed, pending user verification per Section 3AH):** the user asked three things: (1) remove ALL approval steps so the AI agent autonomously controls everything (start pod → launch generation → generate image), with the hard rule that any pod the AI starts is ALWAYS stopped when the plan completes; (2) fix the image viewer stretching the picture to fit the space when the feedback window opens (it resolved on zoom/reopen); (3) diagnose why experiment images 2-4 showed no metadata in the Details pane. FIXED: (1) [`backend/agent_loop.py`](backend/agent_loop.py) — removed the plan-approval gate AND the per-action guarded-approval gate (launch_pod/generate/terminate_pod etc. now execute immediately); added `AgentSession.launched_pod`; the run's `finally` block ALWAYS calls `terminate_pod` when the run launched a pod (covers done/failed/cancelled/crash — the $0-idle guarantee); AI system prompt + knowledge + guidelines updated (agent runs autonomously; pod auto-stops at plan end; GUARDED_ACTIONS kept as documentation only); plan card now says "running autonomously (no approvals needed)"; test harness updated (no approval clicks — waits for the run to finish autonomously); build-verify markers added. (2) [`frontend/style.css`](frontend/style.css) — `object-fit: contain` on the viewer image/video so the picture can NEVER be stretched; [`frontend/app.js`](frontend/app.js) `openViewer` now re-applies the fit transform on `img.onload` / `vid.onloadedmetadata` (the first fit ran before the image loaded, so naturalWidth was 0 and the element box was set to the full stage). (3) ROOT CAUSE of the missing metadata — CONFIRMED: `viewerMetaCache` in `frontend/app.js` was fetched ONCE and never invalidated; it was populated when image 1 was viewed, so images 2-4 (generated afterward) had no entry → "No recipe metadata found." FIXED: `refreshGallery()` now resets `viewerMetaCache = null` (the gallery refreshes after every generation), `viewerOpenRate` re-fetches + re-renders the intent, and `renderViewerDetails` force-refetches once per image if it is missing from the cache. Verified: `node --check` + `verify_frontend_ids.js` (160 IDs, none missing) + `py_compile` + an AST smoke test (no approval gate, launched_pod set, finally-block terminate present). Exe REBUILT (nuked build/ + exe first) and `verify_built_exe.py` reports ALL MARKERS IN BUNDLE including the two new autonomous-agent markers.
 **START HERE — SESSION 76 (2026-09-20) — VIEWER ZOOM-TO-CURSOR + ACTIVE-TIME LABEL + KREA-2 2K RESOLUTION (exe REBUILT + committed + pushed, pending user verification per Section 3AG):** the user asked four things: (1) the image viewer should zoom into the MOUSE position, not the center; (2) replace the top panel's "Idle" with "Active time" showing how long the pod has been running; (3) whether multiple images can be generated in parallel (ANSWERED: a single GPU pod runs ONE diffusion at a time — ComfyUI queues prompts sequentially, so true GPU-parallelism is impossible on one pod and multi-GPU pods cost more; the user's real goal — more images per dollar — is batch generation, which the user chose to SKIP this session); (4) diagnose why the most recent generation (18:06 run, `181251_ComfyRunPod_00001_.png`) produced a horrid close-up of an overexposed, blurred, doll-like face. DIAGNOSIS of (4) — CONFIRMED from `dist/dashboard.log` + `dist/recipe_library.json`: the 18:06 experiment-detail run used the NEW session-75 default of **3840×2160 (4K)** (workflow `wf_22ad8a8f659f2757` node 5 EmptyLatentImage width=3840 height=2160) while every earlier GOOD image (16:39 experiment-baseline, 1024×1024) ran at 1K — Krea-2 turbo is trained around 1K and cannot invent 4K detail directly, so it produces blurry/plastic/doll-like output — AND the experiment set **CFG=7** (the good runs used CFG=1.0; Krea-2 turbo is a distilled model that needs CFG≈1, and high CFG causes the overexposure). FIXED per user direction: `model_max_resolution()` in `recipe_library.py` now returns **2048×1152 (2K 16:9)** for Krea-2 instead of 3840×2160 (docstring + `_KNOWN_KREA2_DIFFUSION` comment updated; the resolution-aware VRAM bump in `runpod_manager.py` reads this function dynamically so the GPU ladder auto-relaxes — a 2K Krea-2 set fits a 24 GB card again, ~$0.22–0.69/hr instead of the 4K-era 48 GB+ requirement); comments in `main.py`/`agent_loop.py`/`recipe_library.py` + AI instructions in `assistant.py` + `assistant_knowledge.md` all updated to 2K. (1) ZOOM-TO-CURSOR: `viewerZoomBy(factor, anchorX, anchorY)` in `frontend/app.js` now takes the cursor's client coordinates and adjusts `viewerPanX`/`viewerPanY` so the image-local point under the cursor stays fixed (pan = rect.topLeft - stageCenter + (w*zoom/2, h*zoom/2) derivation); the wheel handler passes `e.clientX, e.clientY`; the +/− buttons keep center zoom. (2) ACTIVE TIME: `frontend/index.html` label "Idle" → "Active time" and `frontend/app.js` now displays `status.runtime_minutes` (already computed by `PodState.to_dict()`) instead of `idle_minutes`. Verified: `py_compile` + `node --check` + `verify_frontend_ids.js` (160 JS IDs, none missing) pass; `model_max_resolution` smoke test returns Krea2=(2048,1152), Flux=(2048,1152), SDXL=(1536,864), SD15=(1024,576). Exe REBUILT (`dist\ComfyRunPodDashboard.exe`, ALL MARKERS IN BUNDLE) + committed + pushed. The user must verify per Section 3AG.
@@ -546,6 +547,8 @@ outputs locally. Core guarantee: $0.00 idle cost. Full rules in `AGENTS.md` —
 do not duplicate them here.
 
 ## 2. Current state
+
+- **2026-09-21 SESSION 79 — GENERATION QUEUE (multi-image pod sessions) IMPLEMENTED (exe REBUILT, pending user verification per Section 3AJ).** The user asked to explore generating multiple images in the same pod session and approved the full queue design (plan: [`plans/generation_queue_plan.md`](plans/generation_queue_plan.md)). IMPLEMENTED: (1) NEW [`backend/generation_queue.py`](backend/generation_queue.py) — `GenerationJob` (fully self-contained: own models + params + intent) + a single asyncio worker that is the ONLY GPU consumer: ensure pod → prefetch next job's models → live-download this job's missing models → build workflow from the job's own model set → submit → wait for THAT job's exact prompt_id via `/history` → download outputs → next. Per-job failures are isolated (queue continues). (2) [`backend/main.py`](backend/main.py) — `GenerateRequest.models` (per-job model set; the endpoint's 5 queued_models reads now use `queued_source`), per-prompt completion events (`_generation_events`/`_generation_results` + `wait_for_generation()`), `_run_generation` records outcomes + sets the event, queue endpoints (`POST/GET /api/queue`, `DELETE /api/queue/{id}`, `POST /api/queue/{id}/cancel`, `POST /api/queue/clear`, `POST /api/queue/reorder`), shutdown logs lost jobs. (3) [`backend/agent_loop.py`](backend/agent_loop.py) — new `enqueue_generation` action (own models/params/intent per job, `_active_run_id` attribution); the finally block checks the queue before terminating (pod stays up until the queue drains). (4) [`backend/runpod_manager.py`](backend/runpod_manager.py) — `PodState.ai_started` flag + the idle watchdog skips termination while the queue has pending jobs. (5) [`backend/comfy_client.py`](backend/comfy_client.py) — `cancel_prompt()` (POST /queue delete). (6) AI knowledge: [`backend/assistant.py`](backend/assistant.py) (enqueue_generation action + multi-image plan example + experiment section), [`backend/assistant_knowledge.md`](backend/assistant_knowledge.md) (13.2b rewritten for the queue), [`backend/assistant_guidelines.md`](backend/assistant_guidelines.md) (experiment queue rule). (7) Frontend: [`frontend/index.html`](frontend/index.html) (Generation Queue panel + "Add to queue" button + batch-prompt box), [`frontend/style.css`](frontend/style.css) (queue job cards/status chips/progress), [`frontend/app.js`](frontend/app.js) (queue panel render, add-to-queue, batch prompts, cancel/remove/reorder/clear, `queue_updated`/`queue_drained` websocket handlers, experiment button text). Verified: `py_compile` + full import smoke test + queue-logic unit test (add/list/remove/cancel/reorder/clear) + `node --check` + `verify_frontend_ids.js` (167 JS IDs, none missing). Exe REBUILT + committed + pushed.
 
 - **2026-09-21 SESSION 78 — CLEAR-CHAT BUTTON + STALL-POPUP ERROR VISIBILITY + HF UPLOAD DIAGNOSIS (exe REBUILT, pending user verification per Section 3AI).** The user asked three things: (1) a "Clear chat" button for the AI agent panel; (2) check the "Upload to HF" issue; (3) fix the error popup that appeared BELOW the stall window (blurred, unreadable). All three done (frontend-only changes, exe REBUILT): (1) **Clear chat** — new `#assistant-clear` "🗑 Clear" button in the assistant header (`frontend/index.html`); the handler in `frontend/app.js` wipes `assistantHistory` + `transcriptLines`, clears `#assistant-messages`, restores the greeting, and clears the action bar + `pendingCards`. ALSO fixed the STALE greeting ("only with your approval" → "run the full generation plan autonomously" — approvals were removed in session 77). (2) **HF upload error CONFIRMED** from `dist/dashboard.log` (2026-09-20 13:36 + 19:55): `[HFUpload] Upload FAILED ... HuggingFace whoami failed (HTTP 401) — check your HF_TOKEN`. A live whoami check (2026-09-21) shows the CURRENT token in `dist/.env` is STILL rejected (HTTP 401) and is 37 chars — a valid HF token is 39 (`hf_` + 36) — so it was likely TRUNCATED when pasted. NOT an app bug; the user must re-paste the FULL token into `dist/.env` and restart the app. (3) **Hidden-error ROOT CAUSE** — the stall popup's buttons showed errors via the toast, which renders BELOW the blurred overlay (toast z-index 100 < overlay z-index 1000). FIXED: new in-modal `#stall-status` line + `showStallStatus()` helper (mirrors the import window's `showImportMessage` pattern); the HF upload result/error and the replace/blacklist errors now render INSIDE the popup. The user SKIPPED the proposed "Ask the AI to fix this" stall-popup button for now. Verified: `node --check` + `verify_frontend_ids.js` pass (162 JS IDs, none missing). Exe REBUILT + committed + pushed.
 
@@ -1636,6 +1639,38 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3AJ. USER MUST VERIFY THE GENERATION QUEUE (2026-09-21, exe REBUILT, pending user verification)
+
+Session 79's changes are committed and the exe is REBUILT. The user verifies in
+the app (rule 8a — the AI does NOT run tests). Full test list: Section 9 of
+[`plans/generation_queue_plan.md`](plans/generation_queue_plan.md). Short version:
+
+- **Two jobs, same models:** queue 2 images with DIFFERENT prompts but the SAME
+  model set (click "Add to queue" twice). Expected: both appear in the new
+  Generation Queue panel; the pod boots once; image 1 generates, then image 2;
+  both saved; an AI-started pod auto-stops after the queue drains. What failure
+  looks like: a "generation already in progress" 409 (the old lock was not
+  removed) or the pod stops after job 1.
+- **Different models per job:** queue job A (model X) then job B (model Y).
+  Expected: job B's model Y downloads (prefetch) while job A generates; job B
+  runs without a long pause and without a `value_not_in_list` error. What
+  failure looks like: job B fails with a missing-model error.
+- **AI multi-image plan:** ask the AI "Generate 3 images: [prompt 1] with
+  [model A], [prompt 2] with [model B], [prompt 3] with [model A]". Expected:
+  the AI plans 3 `enqueue_generation` steps; the queue shows 3 jobs; the pod
+  stays up until all 3 finish, then auto-stops. What failure looks like: the
+  AI still emits a single `generate` step, or the pod stops after the first.
+- **Experiment batch:** click 🧪 Experiment and approve the plan. Expected:
+  the 2-4 tests appear as queue items with 🧪 chips and intents; they run
+  sequentially on ONE pod; the pod stops when the batch drains. What failure
+  looks like: tests run as separate pod sessions, or intents are missing.
+- **Add while generating:** while a job is generating, click "Add to queue"
+  with a new prompt. Expected: the new job is added as pending and runs after
+  the current one; no 409. What failure looks like: the app rejects the add.
+- **Cancel:** cancel a pending job and a running job. Expected: pending is
+  removed; running is cancelled and the next job starts. What failure looks
+  like: cancel does nothing, or the pod terminates.
 
 ### 3AI. USER MUST VERIFY THE CLEAR-CHAT BUTTON + STALL-POPUP ERROR VISIBILITY (2026-09-21, exe REBUILT, pending user verification)
 
@@ -3264,6 +3299,20 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
  build, confirm no `build_image_on_pod.py --test` / `-m backend.build_image_cli`
  python processes are already running (this session had 4 duplicates from
  interrupted runs).
+- **Generation queue (2026-09-21, session 79):** the app now has an APP-LEVEL
+  generation queue (`backend/generation_queue.py`) — each job is fully
+  self-contained (own models + params + intent); a single asyncio worker is the
+  ONLY GPU consumer (ensure pod → prefetch next job's models → live-download →
+  build workflow from the job's own model set → submit → wait for that job's
+  exact prompt_id via `/history` → next). The manual Generate button, the AI's
+  `enqueue_generation` action, and the experiment 🧪 flow all enqueue. The pod
+  stays up until the queue drains; an AI-started pod (`PodState.ai_started`)
+  auto-terminates when it empties; the idle watchdog and the agent's finally
+  block both check the queue first. The old `generate` action still works
+  (legacy) but is deprecated in the AI instructions. Queue endpoints:
+  `POST/GET /api/queue`, `DELETE /api/queue/{id}`, `POST /api/queue/{id}/cancel`,
+  `POST /api/queue/clear`, `POST /api/queue/reorder`. The queue is in-memory
+  and resets on app restart (pods are ephemeral).
 - **User mandate 2026-08-27:** the AI must NOT run the pod-build `--test` or
   launch pods itself anymore (AGENTS.md 8a). The user runs all tests; the one-time
   exceptions in this session are over.
@@ -3285,20 +3334,22 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
 root, then continue with the pending work in HANDOFF.md section 3. **START with
-HANDOFF.md section 3AI:** the clear-chat button + stall-popup error-visibility
-changes (session 78) are DONE — the exe was REBUILT and committed/pushed. The
-user must verify the short bullet tests in 3AI. Also still pending from
-earlier sessions: 3AH (session-77 full-AI-autonomy + pod-auto-stop + viewer-
-stretch + experiment-metadata verification), 3AG (session-76 zoom-to-cursor +
-Active-time + Krea-2 2K verification), 3AF (session-75 stall-popup relay + 4K
-resolution + experiment intent + viewer-arrow verification — NOTE the 4K
-default was CHANGED to 2K in session 76, so the 3AF "4K 16:9 default" bullet
-is superseded by 3AG's 2K bullet), 3AE (session-74 live-progress +
-experiment-identical-image + full-details verification), 3AD (image-viewer
-overhaul verification), 3AC (image viewer + text-only feedback verification)
-and 3AB (session-72 AI-agent generation fixes — commit/push + HF token
-regeneration). The log at `dist\dashboard.log` captures everything — read it
-before asking the user for evidence (they do not paste logs).
+HANDOFF.md section 3AJ:** the generation queue (session 79) is DONE — the exe
+was REBUILT and committed/pushed. The user must verify the short bullet tests
+in 3AJ (queue two jobs, different models per job, AI multi-image plan,
+experiment batch, add-while-generating, cancel). Also still pending from
+earlier sessions: 3AI (session-78 clear-chat + stall-popup error visibility),
+3AH (session-77 full-AI-autonomy + pod-auto-stop + viewer-stretch +
+experiment-metadata verification), 3AG (session-76 zoom-to-cursor + Active-time
++ Krea-2 2K verification), 3AF (session-75 stall-popup relay + 4K resolution +
+experiment intent + viewer-arrow verification — NOTE the 4K default was CHANGED
+to 2K in session 76, so the 3AF "4K 16:9 default" bullet is superseded by 3AG's
+2K bullet), 3AE (session-74 live-progress + experiment-identical-image +
+full-details verification), 3AD (image-viewer overhaul verification), 3AC
+(image viewer + text-only feedback verification) and 3AB (session-72 AI-agent
+generation fixes — commit/push + HF token regeneration). The log at
+`dist\dashboard.log` captures everything — read it before asking the user for
+evidence (they do not paste logs).
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.
 - HF upload: CONFIRMED a CONFIG issue (2026-09-20, log 13:36:09 + 19:55:04):

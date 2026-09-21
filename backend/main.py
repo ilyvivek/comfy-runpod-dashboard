@@ -94,6 +94,13 @@ app.add_middleware(
 # Active generation session (one at a time — the pod is a single session).
 _active_client: ComfyClient | None = None
 _generation_task: asyncio.Task | None = None
+# PER-PROMPT COMPLETION EVENTS (generation queue, 2026-09-21): the queue
+# worker submits a job and must wait for THAT job's exact prompt to finish
+# (the old newest-output-file heuristic is ambiguous with multiple jobs). The
+# _run_generation task records its outcome here and sets the event; the worker
+# awaits it via wait_for_generation().
+_generation_events: dict[str, asyncio.Event] = {}
+_generation_results: dict[str, dict[str, Any]] = {}
 
 # Recipe drafts built from civitai.red image-page links (TamperMonkey bridge),
 # keyed by the image URL. The bridge POSTs the scraped model metadata here; the
@@ -303,6 +310,11 @@ class GenerateRequest(BaseModel):
     workflow: str = Field(description="Filename of a workflow JSON inside workflows/")
     recipe_id: str = Field(default="", description="Optional recipe id — when set, the recipe's OWN stored graph is used instead of the workflow template")
     params: dict[str, Any] = {}
+    # PER-JOB MODEL SET (generation queue, 2026-09-21): the queue worker passes
+    # the job's OWN models so each queued image can use a different model set.
+    # When absent, the endpoint falls back to the global queued_models (the
+    # manual/legacy path).
+    models: list[dict[str, Any]] | None = None
 
 
 # ------------------------------------------------------------------ Lifecycle failsafes
@@ -322,6 +334,19 @@ async def on_shutdown() -> None:
         await cancel_all_runs()
     except Exception as exc:
         logger.warning("[Server] Could not cancel in-flight agent runs on shutdown: %s", exc)
+    # GENERATION QUEUE (2026-09-21): the queue is in-memory and dies with the
+    # app (pods are ephemeral — a restart starts fresh). Log any jobs that were
+    # lost so the user knows what did not run.
+    try:
+        from backend.generation_queue import generation_queue
+        lost = [j for j in generation_queue.list_jobs() if j.get("status") in ("pending", "preparing", "generating")]
+        if lost:
+            logger.warning(
+                "[Server] Shutdown: %d queued generation job(s) were NOT run (the queue is in-memory and resets on restart): %s",
+                len(lost), ", ".join(j.get("job_id", "?") for j in lost),
+            )
+    except Exception as exc:
+        logger.warning("[Server] Could not log queued jobs on shutdown: %s", exc)
     try:
         from backend.data_backup import backup_data_files
         backup_data_files()
@@ -755,6 +780,18 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             raise HTTPException(status_code=409, detail="ComfyUI did not become ready in time — generation cancelled.")
         logger.info("[Server] ComfyUI became ready — proceeding with generation.")
 
+    # PER-JOB MODEL SET (generation queue, 2026-09-21): the queue worker passes
+    # the job's OWN models so each queued image can use a different model set.
+    # When absent, fall back to the global queued_models (manual/legacy path).
+    # Every queued_models read below uses this single source so a per-job set
+    # flows through the fresh-workflow builder, the model-set preflight, the
+    # loader alignment, and the LoRA chain consistently.
+    queued_source: list[dict[str, Any]] = (
+        [dict(m) for m in (req.models or [])]
+        if req.models is not None
+        else [dict(m) for m in (runpod_manager.state.queued_models or [])]
+    )
+
     # SOURCE OF THE GRAPH: a recipe's OWN stored graph (recipe-driven
     # generation, 2026-08-26) OR a library workflow (AI-created or extracted
     # from an imported image/video). User mandate 2026-08-26: the ONLY allowed
@@ -783,7 +820,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         if not req.workflow:
             from backend.recipe_library import build_workflow_from_models
             _p = dict(req.params or {})
-            queued = [dict(m) for m in (runpod_manager.state.queued_models or [])]
+            queued = [dict(m) for m in queued_source]
             if not queued:
                 logger.error("[Server] No workflow selected and no models queued — cannot build a workflow. Queue models first (add_model / use_recipe).")
                 raise HTTPException(status_code=409, detail="No workflow is selected and no models are queued. Queue models first (add_model / use_recipe) — a pod with no models cannot generate.")
@@ -844,7 +881,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # minute was burned. Fail fast HERE — before submission — when any loader
     # input references a file that is not queued, so the user/AI knows exactly
     # which model to add (or to build a workflow from the queued models).
-    model_set_problems = _validate_workflow_model_set(workflow, runpod_manager.state.queued_models or [])
+    model_set_problems = _validate_workflow_model_set(workflow, queued_source)
     if model_set_problems:
         # QUEUE-STATE AT GENERATE TIME (user mandate 2026-08-31): log the FULL
         # queued model list alongside the mismatch so a 409 is diagnosable from
@@ -858,7 +895,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             len(runpod_manager.state.queued_models or []),
             ", ".join(
                 f"{m.get('filename') or m.get('url', '').rsplit('/', 1)[-1]} ({m.get('type') or '?'})"
-                for m in (runpod_manager.state.queued_models or [])
+                for m in queued_source
             ) or "(empty queue)",
         )
         raise HTTPException(
@@ -930,7 +967,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # see _align_graph_loader_names(). Safe with accumulated model rows.
     substituted = _align_graph_loader_names(
         workflow,
-        runpod_manager.state.queued_models or [],
+        queued_source,
         recipe if is_recipe else None,
     )
     if substituted:
@@ -946,7 +983,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # _align_graph_loader_names, so EVERY generate that reached this line
     # crashed with `NameError: name 'queued_by_type' is not defined`.
     queued_by_type: dict[str, list[str]] = {}
-    for _m in (runpod_manager.state.queued_models or []):
+    for _m in queued_source:
         _fn = ((_m.get("filename") or "").strip() or (_m.get("url") or "").rsplit("/", 1)[-1])
         _fn = _fn.replace("\\", "/").rsplit("/", 1)[-1].strip()
         if _fn:
@@ -973,7 +1010,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # double-apply the LoRAs.
     queued_loras = [
         (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
-        for m in (runpod_manager.state.queued_models or [])
+        for m in queued_source
         if m.get("type") == "loras"
     ]
     if queued_loras and not is_recipe:
@@ -1149,6 +1186,10 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     async def _run_generation() -> None:
         global _active_client
         assert _active_client is not None
+        # PER-PROMPT OUTCOME (generation queue, 2026-09-21): the queue worker
+        # awaits this prompt's completion event; the outcome dict is what it
+        # reads. Recorded in the finally block below.
+        _outcome: dict[str, Any] = {"ok": False, "error": "generation ended without a result"}
         try:
             await _active_client.listen_progress(prompt_id, on_event=lambda e: asyncio.create_task(broadcast(e)))
             saved = await _active_client.download_outputs(prompt_id)
@@ -1165,6 +1206,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                         write_intent_metadata(Path(_p), _intent)
                 except Exception as exc:
                     logger.warning("[Server] Could not write experiment intent into the image metadata: %s", exc)
+            _outcome = {"ok": True, "files": [str(p) for p in saved]}
             await broadcast({"type": "generation_done", "data": {"prompt_id": prompt_id, "files": [str(p) for p in saved]}})
             runpod_manager.touch_activity()
             # Record this generation's settings + output to the tracking file
@@ -1190,14 +1232,109 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             except Exception as exc:
                 logger.warning("[Server] Could not record generation to tracking: %s", exc)
         except Exception as exc:
+            _outcome = {"ok": False, "error": str(exc)}
             logger.error("[Server] Generation failed for prompt %s: %s", prompt_id, exc)
             await broadcast({"type": "generation_error", "data": {"prompt_id": prompt_id, "error": str(exc)}})
         finally:
             await _active_client.close()
             _active_client = None
+            # PER-PROMPT COMPLETION (generation queue, 2026-09-21): record the
+            # outcome and wake the queue worker waiting on this prompt_id.
+            _generation_results[prompt_id] = _outcome
+            _ev = _generation_events.get(prompt_id)
+            if _ev:
+                _ev.set()
 
     _generation_task = asyncio.create_task(_run_generation())
     return {"prompt_id": prompt_id, "status": "submitted"}
+
+
+async def wait_for_generation(prompt_id: str, timeout: float = 900.0) -> dict[str, Any]:
+    """Wait for the generation task for prompt_id to finish and return its outcome.
+
+    GENERATION QUEUE (2026-09-21): the queue worker submits a job and must wait
+    for THAT job's exact prompt to complete — the old newest-output-file
+    heuristic is ambiguous when multiple jobs are in flight. The _run_generation
+    task records {ok, files|error} in _generation_results and sets the event in
+    _generation_events; this helper awaits it. Returns {"ok": False, "error": ...}
+    on timeout so the caller can fail the job cleanly.
+    """
+    ev = _generation_events.setdefault(prompt_id, asyncio.Event())
+    try:
+        await asyncio.wait_for(ev.wait(), timeout=timeout)
+    except asyncio.TimeoutError:
+        _generation_events.pop(prompt_id, None)
+        return {"ok": False, "error": f"Generation timed out after {timeout:.0f} s."}
+    finally:
+        _generation_events.pop(prompt_id, None)
+    return dict(_generation_results.pop(prompt_id, {"ok": False, "error": "no outcome recorded"}))
+
+
+# ------------------------------------------------------------------ Generation queue endpoints
+
+class QueueAddRequest(BaseModel):
+    """One queued image generation — fully self-contained (own models + params)."""
+    models: list[dict[str, Any]] = []
+    params: dict[str, Any] = {}
+    recipe_id: str = ""
+    workflow: str = ""
+    source: str = "user"  # "ai" | "user" | "experiment"
+
+
+@app.post("/api/queue")
+async def queue_add(req: QueueAddRequest) -> dict[str, Any]:
+    """Add a generation job to the queue. The worker runs it when the pod is up."""
+    from backend.generation_queue import generation_queue
+    if not (req.models or req.recipe_id):
+        raise HTTPException(status_code=409, detail="A queued job needs at least one model (or a recipe).")
+    job = await generation_queue.add_job(
+        source=str(req.source or "user"),
+        models=req.models,
+        params=req.params,
+        recipe_id=req.recipe_id,
+        workflow=req.workflow,
+    )
+    return {"ok": True, "job_id": job.job_id, "position": generation_queue.pending_count()}
+
+
+@app.get("/api/queue")
+async def queue_list() -> dict[str, Any]:
+    """Return the full job list for the queue panel."""
+    from backend.generation_queue import generation_queue
+    return {"ok": True, "jobs": generation_queue.list_jobs()}
+
+
+@app.delete("/api/queue/{job_id}")
+async def queue_remove(job_id: str) -> dict[str, Any]:
+    """Remove a PENDING job (never a running one)."""
+    from backend.generation_queue import generation_queue
+    return await generation_queue.remove_job(job_id)
+
+
+@app.post("/api/queue/{job_id}/cancel")
+async def queue_cancel(job_id: str) -> dict[str, Any]:
+    """Cancel a pending job, or a RUNNING job (cancel its ComfyUI prompt)."""
+    from backend.generation_queue import generation_queue
+    return await generation_queue.cancel_job(job_id)
+
+
+@app.post("/api/queue/clear")
+async def queue_clear() -> dict[str, Any]:
+    """Remove done/failed/cancelled jobs (keep pending/running)."""
+    from backend.generation_queue import generation_queue
+    removed = await generation_queue.clear_finished()
+    return {"ok": True, "removed": removed}
+
+
+class QueueReorderRequest(BaseModel):
+    job_ids: list[str] = []
+
+
+@app.post("/api/queue/reorder")
+async def queue_reorder(req: QueueReorderRequest) -> dict[str, Any]:
+    """Set the FIFO order of PENDING jobs."""
+    from backend.generation_queue import generation_queue
+    return await generation_queue.reorder(req.job_ids or [])
 
 
 # ------------------------------------------------------------------ Progress WebSocket
