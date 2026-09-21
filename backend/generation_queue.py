@@ -413,6 +413,34 @@ class GenerationQueue:
                     if missing:
                         logger.info("[GenQueue] Job %s still waiting for %d model(s) to appear on the pod.", job.job_id, len(missing))
                 if missing:
+                    # AUTO-URL-REPAIR (fix 2026-09-21, seen live 17:06 run): a
+                    # model that never appears is usually a DEAD download URL
+                    # (e.g. the TeeKaysTittyTime LoRA -> civitai 101800 -> 404).
+                    # The live-download failure event does not always reach the
+                    # boot/live repair hooks, so the queue itself must try to
+                    # repair + re-download before failing the job.
+                    try:
+                        from backend.url_repair import auto_repair_failed_models
+                        repairs = await auto_repair_failed_models(
+                            [m["filename"] for m in missing],
+                            [{"filename": m["filename"], "url": m["url"], "type": m["type"]} for m in missing],
+                        )
+                        ok = [r for r in repairs if r.get("ok")]
+                        if ok:
+                            logger.info(
+                                "[GenQueue] Job %s auto-repaired %d dead model URL(s): %s — re-checking visibility.",
+                                job.job_id, len(ok), ", ".join(r.get("filename", "?") for r in ok),
+                            )
+                            await asyncio.sleep(15)  # let the re-download land
+                            still_missing: list[dict[str, Any]] = []
+                            for m in missing:
+                                visible = await client.list_models_by_type(m["type"])
+                                if m["filename"].lower() not in {f.lower() for f in visible}:
+                                    still_missing.append(m)
+                            missing = still_missing
+                    except Exception as exc:
+                        logger.warning("[GenQueue] Job %s auto-repair attempt failed: %s", job.job_id, exc)
+                if missing:
                     raise RuntimeError(
                         "The pod is missing model(s) the job needs: "
                         + ", ".join(f"{m['filename']} ({m['type']})" for m in missing)
