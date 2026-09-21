@@ -487,6 +487,9 @@ def _run(cmd: list[str], timeout: int) -> subprocess.CompletedProcess:
         text=True,
         bufsize=1,
         env=env,
+        # Never pop a terminal window on Windows (a failed docker launch
+        # otherwise flashes an error console — seen live 2026-09-21).
+        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
     out_lines: list[str] = []
     assert proc.stdout is not None
@@ -596,6 +599,28 @@ def _download_model(url: str, dest: Path) -> None:
         raise RuntimeError(f"download of {url[:80]} failed: {exc}") from exc
 
 
+def _docker_available() -> bool:
+    """True if the Docker daemon is reachable (docker info succeeds).
+
+    The docker CLI can exist on PATH while Docker Desktop is NOT running —
+    launching `docker build` then fails with Windows error 0x800700e8 and pops
+    a terminal window (seen live 2026-09-21 on every pod termination). Check
+    the daemon BEFORE any build so we skip cleanly instead of spawning a
+    doomed subprocess.
+    """
+    try:
+        proc = subprocess.run(
+            ["docker", "info"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=15,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
 def build_and_push(family: str, models: list[dict[str, Any]]) -> dict[str, Any]:
     """Build + push ONE per-family image to GHCR (public).
 
@@ -617,6 +642,8 @@ def build_and_push(family: str, models: list[dict[str, Any]]) -> dict[str, Any]:
         return {"ok": False, "error": "GHCR_TOKEN is not set in .env — needed to push to GHCR."}
     if shutil.which("docker") is None:
         return {"ok": False, "error": "Docker CLI not found on this machine — install Docker Desktop and ensure 'docker' is on PATH."}
+    if not _docker_available():
+        return {"ok": False, "error": "Docker is not running — start Docker Desktop and try again. (The build was skipped; no terminal window was opened.)"}
 
     image = f"ghcr.io/{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{family}:{GHCR_TAG}"
     tier2 = [m for m in models if _is_tier2(m.get("size_mb"))]
@@ -735,6 +762,8 @@ def build_base_image() -> dict[str, Any]:
         return {"ok": False, "error": "GHCR_TOKEN is not set in .env — needed to push to GHCR."}
     if shutil.which("docker") is None:
         return {"ok": False, "error": "Docker CLI not found on this machine — install Docker Desktop and ensure 'docker' is on PATH."}
+    if not _docker_available():
+        return {"ok": False, "error": "Docker is not running — start Docker Desktop and try again. (The build was skipped; no terminal window was opened.)"}
 
     image = f"ghcr.io/{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{BASE_FAMILY}:{GHCR_TAG}"
 

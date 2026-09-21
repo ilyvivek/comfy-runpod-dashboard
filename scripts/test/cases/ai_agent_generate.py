@@ -320,13 +320,35 @@ async def _check_image(harness: dict) -> dict:
 async def _check_run_done(harness: dict) -> dict:
     run_id = harness.get("run_id")
     ev = harness.get("run_finished_event")
+    # The captured "Run <id> finished" event may be the queue-drain notice
+    # ("finished but the generation queue still has N job(s)") which carries NO
+    # status — the status line "finished with status 'done'" is logged right
+    # after it (seen live 2026-09-21 run ag_2dedf2f2fe81; the app is fine, the
+    # harness grabbed the wrong event). Only accept an event that carries the
+    # status regex; otherwise scan ALL captured events for the status-bearing
+    # line. The scan is instant and must NOT be gated on the remaining budget
+    # (when a previous check timed out, _remaining() is 0 and a gated loop
+    # never runs — seen live 2026-09-21 run ag_08d92095bcb6).
+    if ev and not RUN_FINISHED_RE.search(ev["message"]):
+        ev = None
     if not ev and run_id:
-        try:
-            ev = harness["log_watcher"].wait_for(f"Run {run_id} finished", timeout_ms=min(30000, _remaining(harness["deadline"]) * 1000))
-        except Exception:
-            ev = None
+        for e in harness["log_watcher"].events:
+            if f"Run {run_id} finished" in e["message"] and RUN_FINISHED_RE.search(e["message"]):
+                ev = e
+                break
+        if not ev:
+            # Not captured yet — wait briefly for the status line to be logged.
+            wait_until = time.time() + min(30.0, max(1.0, _remaining(harness["deadline"])))
+            while time.time() < wait_until:
+                for e in harness["log_watcher"].events:
+                    if f"Run {run_id} finished" in e["message"] and RUN_FINISHED_RE.search(e["message"]):
+                        ev = e
+                        break
+                if ev:
+                    break
+                await asyncio.sleep(0.5)
     if not ev:
-        return {"ok": False, "evidence": f"The run {run_id or '?'} did not log a finished line.\n{await _evidence(harness, run_id)}"}
+        return {"ok": False, "evidence": f"The run {run_id or '?'} did not log a status line.\n{await _evidence(harness, run_id)}"}
     m = RUN_FINISHED_RE.search(ev["message"])
     status = m.group(2) if m else "?"
     _log(harness, f"Run {run_id} finished with status '{status}'.")

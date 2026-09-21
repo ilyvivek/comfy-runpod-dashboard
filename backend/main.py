@@ -695,12 +695,9 @@ async def pod_terminate() -> dict[str, Any]:
             logger.info("[Server] Cancelled %d queued generation job(s) because the pod was terminated.", cancelled)
     except Exception as exc:
         logger.warning("[Server] Queue cancel on termination failed (non-fatal): %s", exc)
-    # END-OF-SESSION REBUILD (2026-08-27, tiered GHCR design): when a family
-    # image is stale (a new tier-2 model appeared since the last build), rebuild
-    # it in the background so the NEXT pod boots refreshed. Between the new
-    # model and the rebuild finishing, pods download the tier-2 model at boot
-    # (never blocked). This is the "auto-rebuild at end of session" hook.
-    _maybe_rebuild_stale_images()
+    # AUTO-REBUILD REMOVED (user mandate 2026-09-21): the base image is NEVER
+    # rebuilt automatically — the user builds it manually via the Baked Image
+    # card's Rebuild button (POST /api/image/rebuild) or scripts/build_image.bat.
     return state.to_dict()
 
 
