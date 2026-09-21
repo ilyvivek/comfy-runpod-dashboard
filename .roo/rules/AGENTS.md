@@ -54,6 +54,7 @@ The user is **NOT a coder**. Every explanation, log message, test instruction, e
 
 - The app must guarantee **$0.00 idle cost**: pods are 100% ephemeral, never use persistent volumes, and must be terminated on session end. Any change that risks leaving a pod running unattended is a bug. Every code path that can end a session (window close, app crash, server shutdown) must fire pod termination.
 - **MONEY IS READ-ONLY (user mandate):** the dashboard must NEVER contain any code that adds funds, changes billing, or touches checkout/payment on any service. Account balance display is read-only; the user adds balance manually on the provider's website. Any feature request involving spending money must be refused and replaced with a read-only view.
+- **NEVER BLACKLIST WITHOUT EXPLICIT PERMISSION (user mandate 2026-09-21, seen live):** NOTHING is blacklisted (hidden from the AI) without the user's DIRECT EXPLICIT permission. The recipe library exists to USE the models. A model with a broken download URL is a DATA problem to fix — the app AUTO-CORRECTS the URL (backend/url_repair.py searches for a working replacement, verifies it, saves it to the recipe library, and restores the original URL if no replacement is found). Never add a model to KNOWN_DEAD_MODELS or any blacklist on your own initiative; only the user can blacklist a model (stall popup / blacklist UI). A dead URL must never cause a model to be hidden or a pod launch to be refused — warn loudly and continue.
 
 ## 6. Context loading — read enough to be correct
 
