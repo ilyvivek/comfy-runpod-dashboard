@@ -1400,6 +1400,36 @@ body.resizing .topbar { transition: none; }
     border-color: rgba(248, 113, 113, 0.4);
 }
 
+/* ---------- In-window stall status (fix 2026-09-21) ----------
+   Errors/results from the stall popup's buttons (e.g. Upload to HuggingFace)
+   must be visible INSIDE the modal — the toast renders BELOW the blurred
+   overlay (toast z-index 100 < overlay z-index 1000) and was unreadable. */
+.stall-status {
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    font-size: 12.5px;
+    line-height: 1.5;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-1);
+    word-break: break-word;
+}
+.stall-status[hidden] { display: none; }
+.stall-status.info { color: var(--text-1); }
+.stall-status.error {
+    color: var(--danger);
+    background: var(--danger-dim);
+    border-color: rgba(248, 113, 113, 0.4);
+}
+.stall-status.success {
+    color: var(--accent);
+    border-color: rgba(52, 211, 153, 0.4);
+}
+.stall-status.warn {
+    color: #f59e0b;
+    border-color: rgba(251, 191, 36, 0.4);
+}
+
 /* ---------- Recipe source image (user mandate 2026-08-28) ----------
    Lives in the split-screen image pane; exact pixel size set by JS. */
 .recipe-source-image {

@@ -459,6 +459,7 @@
             <div class="feedback-main">
                 <div class="stall-body">
                     <p class="hint" id="stall-message">The download for this model was flagged as stalled during pod setup. The pod may still be auto-terminated after 5 minutes of no progress — this popup is about the model, not the pod.</p>
+                    <div class="stall-status" id="stall-status" hidden></div>
                     <div class="stall-info-row">
                         <label class="field-label">Stalled model</label>
                         <div class="stall-selectable" id="stall-model-name">—</div>
@@ -500,6 +501,7 @@
             <div class="assistant-header-buttons">
                 <button class="btn btn-ghost btn-small" id="assistant-experiment" title="Ask the AI to design a short batch of test generations that explore your preferences (each test costs GPU money while the pod runs)">🧪 Experiment</button>
                 <button class="btn btn-ghost btn-small" id="assistant-copy" title="Copy the chat transcript to the clipboard">⧉ Copy</button>
+                <button class="btn btn-ghost btn-small" id="assistant-clear" title="Clear the chat and start fresh">🗑 Clear</button>
                 <button class="btn btn-ghost btn-small" id="assistant-settings" title="Choose the AI model">⚙</button>
                 <button class="btn btn-ghost btn-small" id="assistant-close">✕</button>
             </div>
@@ -509,7 +511,7 @@
             <select class="input" id="assistant-model-select"></select>
         </div>
         <div class="assistant-messages" id="assistant-messages">
-            <div class="msg msg-ai">Hi! I can see what the app is doing right now. Ask me anything — GPUs, models, prompts, settings, or costs. I can also fill in forms for you, but only with your approval.</div>
+            <div class="msg msg-ai">Hi! I can see what the app is doing right now. Ask me anything — GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.</div>
         </div>
         <div class="assistant-actionbar" id="assistant-actionbar" style="display:none"></div>
         <div class="assistant-input-row">

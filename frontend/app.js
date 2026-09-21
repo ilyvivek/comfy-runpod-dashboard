@@ -513,12 +513,27 @@ function showStallPopup(model) {
     const results = $("stall-search-results");
     results.hidden = true;
     results.innerHTML = "";
+    // Reset the in-modal status line (fix 2026-09-21).
+    const status = $("stall-status");
+    if (status) { status.hidden = true; status.textContent = ""; }
     $("stall-overlay").hidden = false;
     log(`Stall popup shown for model '${model.filename}' (url=${String(model.url || "").slice(0, 120)}).`, "warn");
 }
 
 function hideStallPopup() {
     $("stall-overlay").hidden = true;
+}
+
+/* Show a message INSIDE the stall popup (fix 2026-09-21): errors/results from
+   the popup's buttons (e.g. Upload to HuggingFace) must be visible in the modal
+   itself — the toast renders BELOW the blurred overlay (toast z-index 100 <
+   overlay z-index 1000) and was unreadable. Mirrors showImportMessage(). */
+function showStallStatus(message, kind = "info") {
+    const box = $("stall-status");
+    if (!box) return;
+    box.hidden = false;
+    box.className = `stall-status ${kind}`;
+    box.textContent = message;
 }
 
 async function onStallTerminate() {
@@ -578,7 +593,7 @@ async function onStallReplace() {
     if (!currentStallModel) return;
     const newUrl = $("stall-replace-url").value.trim();
     if (!/^https?:\/\//i.test(newUrl)) {
-        toast("Paste a real http(s) download URL first.", "error");
+        showStallStatus("Paste a real http(s) download URL first.", "error");
         return;
     }
     try {
@@ -587,15 +602,16 @@ async function onStallReplace() {
             body: JSON.stringify({ filename: currentStallModel.filename, new_url: newUrl }),
         });
         if (res && res.ok) {
+            showStallStatus("URL replaced in the local database — future pod sessions will use the new link.", "success");
             toast(`URL replaced in the local database — future pod sessions will use the new link.`, "success");
             log(`Stall replace: '${currentStallModel.filename}' URL updated to ${newUrl.slice(0, 120)}.`, "ok");
             hideStallPopup();
         } else {
-            toast(`Replace failed: ${res?.error || "unknown"}`, "error");
+            showStallStatus(`Replace failed: ${res?.error || "unknown"}`, "error");
         }
     } catch (err) {
         const msg = err?.message || String(err);
-        toast(`Replace failed: ${msg}`, "error");
+        showStallStatus(`Replace failed: ${msg}`, "error");
         log(`Stall replace FAILED for '${currentStallModel.filename}': ${msg}`, "err");
     }
 }
@@ -608,14 +624,15 @@ async function onStallBlacklist() {
             body: JSON.stringify({ filename: currentStallModel.filename, reason: "Download stalled/failed repeatedly" }),
         });
         if (res && res.ok) {
+            showStallStatus(`'${currentStallModel.filename}' blacklisted — hidden from the AI.`, "success");
             toast(`'${currentStallModel.filename}' blacklisted — hidden from the AI.`, "success");
             log(`Stall blacklist: '${currentStallModel.filename}' added to the blacklist.`, "ok");
         } else {
-            toast(`Blacklist failed: ${res?.error || "unknown"}`, "error");
+            showStallStatus(`Blacklist failed: ${res?.error || "unknown"}`, "error");
         }
     } catch (err) {
         const msg = err?.message || String(err);
-        toast(`Blacklist failed: ${msg}`, "error");
+        showStallStatus(`Blacklist failed: ${msg}`, "error");
         log(`Stall blacklist FAILED for '${currentStallModel.filename}': ${msg}`, "err");
     }
 }
@@ -634,6 +651,7 @@ async function onStallUploadHF() {
     const btn = $("stall-upload-hf");
     btn.disabled = true;
     btn.textContent = "Downloading…";
+    showStallStatus("Downloading the model to a temp file, then uploading to HuggingFace…", "info");
     try {
         const res = await api("/api/pod/models/upload-to-hf", {
             method: "POST",
@@ -650,15 +668,18 @@ async function onStallUploadHF() {
             body: JSON.stringify({ filename: currentStallModel.filename, new_url: hfUrl }),
         });
         if (rep && rep.ok) {
+            showStallStatus("Model uploaded to HuggingFace. URL replaced — future pods use the HF link.", "success");
             toast("Model uploaded to HuggingFace. URL replaced — future pods use the HF link.", "success");
             log(`Stall HF upload: '${currentStallModel.filename}' -> ${hfUrl}`, "ok");
             hideStallPopup();
         } else {
-            toast(`Uploaded, but replacing the URL failed: ${rep?.error || "unknown"}`, "error");
+            showStallStatus(`Uploaded, but replacing the URL failed: ${rep?.error || "unknown"}`, "error");
         }
     } catch (err) {
         const msg = err?.message || String(err);
-        toast(`HF upload failed: ${msg}`, "error");
+        // FIX (2026-09-21): the error must be readable INSIDE the popup — the
+        // toast rendered BELOW the blurred overlay (z-index 100 < 1000).
+        showStallStatus(`HF upload failed: ${msg}`, "error");
         log(`Stall HF upload FAILED for '${currentStallModel.filename}': ${msg}`, "err");
     } finally {
         btn.disabled = false;
@@ -3393,6 +3414,25 @@ async function init() {
             toast("Copy failed — the clipboard is unavailable.", "error");
             log("Transcript copy FAILED: all clipboard methods were unavailable.", "err");
         }
+    });
+
+    // ---- Clear chat button (2026-09-21): wipe the conversation and start fresh ----
+    $("assistant-clear").addEventListener("click", () => {
+        assistantHistory.length = 0;   // API history (sent with the next request)
+        transcriptLines.length = 0;    // Copy-transcript buffer
+        const box = $("assistant-messages");
+        box.innerHTML = "";
+        // Restore the greeting (kept in sync with the index.html default).
+        const greeting = document.createElement("div");
+        greeting.className = "msg msg-ai";
+        greeting.textContent = "Hi! I can see what the app is doing right now. Ask me anything — GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.";
+        box.appendChild(greeting);
+        // Clear any pending action cards so the panel starts truly fresh.
+        const actionbar = $("assistant-actionbar");
+        if (actionbar) actionbar.innerHTML = "";
+        pendingCards.clear();
+        log("Chat cleared — history, transcript, and pending action cards reset.", "ok");
+        toast("Chat cleared — starting fresh.", "success");
     });
 
     // ---- Multi-line input: grows to 5 lines then scrolls; Enter sends ----
