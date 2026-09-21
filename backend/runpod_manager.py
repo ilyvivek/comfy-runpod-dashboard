@@ -187,6 +187,91 @@ class PodState:
         }
 
 
+def _vram_floor_for_set(model_set: list[dict[str, Any]]) -> tuple[float, float, float]:
+    """Compute the VRAM floor (GB) for ONE model set, mirroring the deploy
+    ladder's CONCURRENT-LOAD floor (2026-08-27): only the models that load
+    into VRAM AT THE SAME TIME count — diffusion/checkpoint + text encoder +
+    vae — using the real file size when known (size_mb -> GB), else a
+    conservative per-type default, plus 2 GB headroom, plus the
+    resolution-aware bump for the set's base model (user mandate 2026-09-20).
+
+    Returns (min_vram, concurrent, bump). Used by create_pod for BOTH the
+    per-job floor (generation queue — user mandate 2026-09-21) and the
+    global-queue fallback, so the two paths can never drift apart.
+    """
+    CONCURRENT_TYPES = ("diffusion_models", "checkpoints", "text_encoders", "vae")
+
+    def _model_vram_gb(m: dict[str, Any]) -> float:
+        mtype = (m.get("type") or "").lower()
+        size_mb = m.get("size_mb") or 0.0
+        if size_mb > 0:
+            # A real model file needs ~file GB in VRAM (verified live
+            # 2026-08-26). Convert MB -> GB.
+            return size_mb / 1024.0
+        # Fallback per-type estimates when the real size is unknown.
+        if mtype in ("diffusion_models", "checkpoints"):
+            return 13.0  # a large diffusion model / checkpoint (~12.8 GB)
+        if mtype in ("text_encoders",):
+            return 5.0   # qwen3vl 4B fp16 (~4.8 GB)
+        if mtype in ("vae",):
+            return 1.0   # small
+        return 0.0       # loras/upscale/controlnet/embeddings swap in/out
+
+    if not model_set:
+        return 0.0, 0.0, 0.0
+    concurrent = sum(
+        _model_vram_gb(m) for m in model_set
+        if (m.get("type") or "").lower() in CONCURRENT_TYPES
+    )
+    if concurrent <= 0:
+        # No real sizes and no concurrent types known — fall back to the
+        # largest single model so we never under-size.
+        concurrent = max((_model_vram_gb(m) for m in model_set), default=0.0)
+    if concurrent <= 0:
+        return 0.0, 0.0, 0.0
+    min_vram = concurrent + 2.0  # headroom for activations + ComfyUI
+    bump = 0.0
+    # RESOLUTION-AWARE VRAM BUMP (user mandate 2026-09-20): the concurrent-load
+    # floor above is sized for ~1024x1024. The default resolution now FOLLOWS
+    # the model (Krea-2 -> 2K 2048x1152 since 2026-09-20; was 4K UHD 3840x2160),
+    # and a larger latent needs more VRAM. Conservative estimate: scale the
+    # concurrent load by the latent-pixel ratio, capped at +25 GB so a 4K
+    # Krea-2 set (~19 GB concurrent) demands a 48 GB card (A6000/A40/L40) —
+    # never a 24 GB card that would OOM. The exact number is tuned after the
+    # first real 4K run.
+    try:
+        from backend.recipe_library import model_max_resolution
+        _base = next(
+            (m for m in model_set if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints")),
+            None,
+        )
+        if _base:
+            _mw, _mh = model_max_resolution(_base)
+            _ratio = ((_mw / 8.0) * (_mh / 8.0)) / (128.0 * 128.0)
+            if _ratio > 1.0:
+                # RESOLUTION BUMP (recalibrated 2026-09-21): the bump covers the
+                # EXTRA activation VRAM for a larger latent — only activations
+                # scale with latent pixels, the model weights do not. 2K
+                # (2048x1152, ratio 2.25) needs only a small bump so a 2K
+                # Krea-2 set (~19 GB concurrent with fallback sizes) fits a
+                # 24 GB card again (the session-76 promise was never actually
+                # delivered — the old 4K-era formula still forced ~44 GB).
+                # 4K keeps the old conservative formula (capped +25 GB -> a
+                # 48 GB card, the original intent).
+                if _ratio <= 2.5:
+                    bump = 3.0
+                else:
+                    bump = min(concurrent * (_ratio - 1.0), 25.0)
+                min_vram = concurrent + 2.0 + bump
+                logger.info(
+                    "[PodManager] Resolution-aware VRAM bump: base model max %dx%d -> latent ratio %.1fx, +%.0f GB (floor now %.0f GB).",
+                    _mw, _mh, _ratio, bump, min_vram,
+                )
+    except Exception as exc:
+        logger.warning("[PodManager] Resolution-aware VRAM bump could not run (%s) — using the model-size floor only.", exc)
+    return min_vram, concurrent, bump
+
+
 class RunPodManager:
     """Singleton that owns the single ephemeral pod session."""
 
@@ -794,6 +879,7 @@ class RunPodManager:
         fallback_strategy: Optional[str] = None,
         use_baked_image: bool = False,
         on_live_download: Optional[Any] = None,
+        per_job_sets: list[list[dict[str, Any]]] | None = None,
     ) -> PodState:
         """Deploy a fresh on-demand pod. Refuses if a pod is already active.
 
@@ -963,60 +1049,29 @@ class RunPodManager:
         # 48 GB card even though only ~19 GB loads at once, roughly doubling the
         # hourly cost for no benefit. The DISK (pantry) still holds every file;
         # only the GPU (countertop) needs the concurrent-load number.
-        def _model_vram_gb(m: dict[str, Any]) -> float:
-            mtype = (m.get("type") or "").lower()
-            size_mb = m.get("size_mb") or 0.0
-            if size_mb > 0:
-                # A real model file needs ~file GB in VRAM (verified live
-                # 2026-08-26). Convert MB -> GB.
-                return size_mb / 1024.0
-            # Fallback per-type estimates when the real size is unknown.
-            if mtype in ("diffusion_models", "checkpoints"):
-                return 13.0  # a large diffusion model / checkpoint (~12.8 GB)
-            if mtype in ("text_encoders",):
-                return 5.0   # qwen3vl 4B fp16 (~4.8 GB)
-            if mtype in ("vae",):
-                return 1.0   # small
-            return 0.0       # loras/upscale/controlnet/embeddings swap in/out
-        # Types that genuinely share VRAM at the same time during generation.
-        CONCURRENT_TYPES = ("diffusion_models", "checkpoints", "text_encoders", "vae")
+        # PER-JOB VRAM FLOOR (user mandate 2026-09-21): the generation queue
+        # runs jobs ONE AT A TIME and each job loads only ITS OWN model set
+        # into VRAM at once. Sizing the GPU for the SUM of every queued model
+        # over-sized it (seen live 2026-09-21 11:47: a 3-image plan summed 3
+        # diffusion models -> 47 GB + 25 GB resolution bump = 72 GB floor ->
+        # 96 GB+ machines, while each image only needs ~22 GB). When the
+        # caller knows the per-job model sets (generation queue / agent plan),
+        # size for the LARGEST SINGLE JOB's concurrent load. Fall back to the
+        # global-queue sum when no job sets are known (manual single launches).
         if models:
-            concurrent = sum(
-                _model_vram_gb(m) for m in models
-                if (m.get("type") or "").lower() in CONCURRENT_TYPES
-            )
-            if concurrent <= 0:
-                # No real sizes and no concurrent types known — fall back to the
-                # largest single model so we never under-size.
-                concurrent = max((_model_vram_gb(m) for m in models), default=0.0)
-            min_vram = concurrent + 2.0  # headroom for activations + ComfyUI
-            # RESOLUTION-AWARE VRAM BUMP (user mandate 2026-09-20): the
-            # concurrent-load floor above is sized for ~1024x1024. The default
-            # resolution now FOLLOWS the model (Krea-2 -> 2K 2048x1152 since
-            # 2026-09-20; was 4K UHD 3840x2160), and a larger latent needs more
-            # VRAM. Conservative estimate: scale the concurrent load by the
-            # latent-pixel ratio, capped at +25 GB so a 4K Krea-2 set (~19 GB
-            # concurrent) demands a 48 GB card (A6000/A40/L40) — never a 24 GB
-            # card that would OOM. The exact number is tuned after the first
-            # real 4K run.
-            try:
-                from backend.recipe_library import model_max_resolution
-                _base = next(
-                    (m for m in models if (m.get("type") or "").lower() in ("diffusion_models", "checkpoints")),
-                    None,
-                )
-                if _base:
-                    _mw, _mh = model_max_resolution(_base)
-                    _ratio = ((_mw / 8.0) * (_mh / 8.0)) / (128.0 * 128.0)
-                    if _ratio > 1.0:
-                        _bump = min(concurrent * (_ratio - 1.0), 25.0)
-                        min_vram = concurrent + 2.0 + _bump
-                        logger.info(
-                            "[PodManager] Resolution-aware VRAM bump: base model max %dx%d -> latent ratio %.1fx, +%.0f GB (floor now %.0f GB).",
-                            _mw, _mh, _ratio, _bump, min_vram,
-                        )
-            except Exception as exc:
-                logger.warning("[PodManager] Resolution-aware VRAM bump could not run (%s) — using the model-size floor only.", exc)
+            if per_job_sets:
+                floors = [_vram_floor_for_set(s) for s in per_job_sets if s]
+                floors = [f for f in floors if f[0] > 0]
+                if floors:
+                    min_vram, concurrent, _bump = max(floors, key=lambda f: f[0])
+                    logger.info(
+                        "[PodManager] Per-job VRAM floor: %d queued job(s) -> the LARGEST single job needs >= %.0f GB (the old global-queue sum would have been %.0f GB).",
+                        len(per_job_sets), min_vram, _vram_floor_for_set(models)[0] or 0.0,
+                    )
+                else:
+                    min_vram, concurrent, _bump = _vram_floor_for_set(models)
+            else:
+                min_vram, concurrent, _bump = _vram_floor_for_set(models)
             # USER-PICK-TOO-SMALL WARNING (user mandate 2026-09-20): when the
             # user manually picked a GPU below the resolution-aware floor, say so
             # clearly — the pick will be dropped (never silently downgraded) and

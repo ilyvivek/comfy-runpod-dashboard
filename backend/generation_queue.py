@@ -84,6 +84,10 @@ class GenerationQueue:
         self._lock = asyncio.Lock()
         self._wake = asyncio.Event()
         self._worker_task: asyncio.Task | None = None
+        # POD DISK RECLAIM (user mandate 2026-09-21): between jobs, safely
+        # delete pod-side model files no pending job needs (default ON; the
+        # queue panel has a toggle).
+        self.reclaim_enabled = True
 
     # ------------------------------------------------------------------ Public API
 
@@ -340,6 +344,13 @@ class GenerationQueue:
             "[GenQueue] Job %s DONE — %d output file(s): %s",
             job.job_id, len(job.output_files), ", ".join(job.output_files) or "(none)",
         )
+        # POD DISK RECLAIM (user mandate 2026-09-21): the finished image is
+        # already saved locally, so between jobs we can safely delete pod-side
+        # model files that NO pending job needs anymore — keeps a long
+        # mixed-model queue fitting in a small pod disk. Runs only on SUCCESS
+        # (a failed job's models may be needed for a retry) and only between
+        # jobs (never during generation).
+        await self._reclaim_pod_disk()
         await self._broadcast_queue()
 
     async def _peek_next_pending_after(self, job: GenerationJob) -> GenerationJob | None:
@@ -443,6 +454,76 @@ class GenerationQueue:
                 await client.close()
         except Exception as exc:
             logger.warning("[GenQueue] Prefetch for job %s failed (non-fatal): %s", job.job_id, exc)
+
+    def set_reclaim(self, enabled: bool) -> None:
+        """Enable/disable pod disk reclaim (queue panel toggle, default ON)."""
+        self.reclaim_enabled = bool(enabled)
+        logger.info("[GenQueue] Pod disk reclaim %s.", "ENABLED" if self.reclaim_enabled else "DISABLED")
+
+    async def _reclaim_pod_disk(self) -> None:
+        """POD DISK RECLAIM (user mandate 2026-09-21): between jobs, safely
+        delete pod-side model files that NO pending job needs anymore, so a
+        long mixed-model queue fits in a small pod disk (the pod's disk is
+        sized at launch for the launch-time set; later jobs' models are
+        live-downloaded and can fill it). The finished image is already saved
+        locally, so deleting pod-side files is free. NEVER deletes a model a
+        pending job references, and never runs during generation (called only
+        after a job finishes successfully)."""
+        if not self.reclaim_enabled:
+            return
+        try:
+            from backend.runpod_manager import runpod_manager, STATUS_PORT
+            if runpod_manager.state.status != "running" or not runpod_manager.state.pod_id:
+                return
+            # Keep-set: every model filename any PENDING job references
+            # (includes the next job being prefetched).
+            keep: set[str] = set()
+            for j in self._jobs:
+                if j.status == "pending":
+                    for m in j.models:
+                        fn = (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
+                        if fn:
+                            keep.add(fn.lower())
+            # Candidates: every model the queue has ever handled (all jobs),
+            # minus the keep-set. Deduped by filename.
+            candidates: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for j in self._jobs:
+                for m in j.models:
+                    fn = (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
+                    if not fn or fn.lower() in keep or fn.lower() in seen:
+                        continue
+                    seen.add(fn.lower())
+                    candidates.append({
+                        "type": (m.get("type") or "checkpoints").strip().lower(),
+                        "filename": fn,
+                    })
+            if not candidates:
+                return
+            # Ask the pod's status reporter (port 8189) to delete them. The
+            # reporter sanitizes the paths and only touches /ComfyUI/models/.
+            import httpx
+            status_url = f"https://{runpod_manager.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(f"{status_url}/delete", json={"files": candidates})
+                if resp.status_code != 200:
+                    logger.warning("[GenQueue] Pod disk reclaim: reporter returned HTTP %d — nothing deleted.", resp.status_code)
+                    return
+                data = resp.json()
+            deleted = data.get("deleted") or []
+            errors = data.get("errors") or []
+            if deleted:
+                logger.info(
+                    "[GenQueue] Reclaimed %d model file(s) from the pod disk (no pending job needs them): %s",
+                    len(deleted), ", ".join(f"{d.get('filename')} ({d.get('type')})" for d in deleted),
+                )
+            if errors:
+                logger.warning(
+                    "[GenQueue] Pod disk reclaim: %d file(s) could not be deleted: %s",
+                    len(errors), ", ".join(f"{e.get('filename')} ({e.get('error')})" for e in errors),
+                )
+        except Exception as exc:
+            logger.warning("[GenQueue] Pod disk reclaim failed (non-fatal): %s", exc)
 
     async def _maybe_auto_terminate(self) -> None:
         """$0-idle guarantee: when the queue drains, an AI-started pod stops."""

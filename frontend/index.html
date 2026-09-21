@@ -122,6 +122,12 @@
                     <button class="btn btn-ghost btn-small" id="btn-queue-clear" title="Remove finished jobs (done/failed/cancelled)">Clear finished</button>
                 </div>
                 <p class="hint" id="queue-hint">Queued images run one after another on the SAME pod. Each job carries its own models + settings. An AI-started pod auto-stops when the queue drains.</p>
+                <div class="queue-tools">
+                    <label class="queue-reclaim" title="Between images, delete pod-side model files no pending image needs anymore (the finished image is already saved on your PC). Keeps a long mixed-model queue fitting in a small pod disk.">
+                        <input type="checkbox" id="queue-reclaim" checked> Reclaim pod disk between images
+                    </label>
+                    <span class="queue-gpu-note" id="queue-gpu-note" title="The GPU is sized for the LARGEST single image's model set — not the sum of every queued image (jobs run one at a time)."></span>
+                </div>
                 <div id="queue-list"></div>
                 <p class="hint" id="queue-empty" hidden>Queue is empty — add images with the form above, the batch box, or the AI agent.</p>
             </div>

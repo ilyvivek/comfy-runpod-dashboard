@@ -754,15 +754,15 @@ another on the SAME pod; the pod stays up until the queue drains, then an
 AI-started pod auto-terminates. You can also enqueue jobs while a pod is
 already generating.
 
-PER-IMAGE INDEPENDENCE (HARD RULE, user mandate 2026-09-21): each queued image
-MUST be designed as if it were generated in its OWN separate pod session. You
-MUST select the models AND the settings (prompt, negative prompt, steps, cfg,
-sampler, scheduler, resolution, seed, lora strength) INDEPENDENTLY for EVERY
-image — never copy one combination across all images. Each image gets its own
-best-fit model set and its own settings tuned to THAT image's prompt. Reusing
-the same models/settings for every image is a HARD RULE violation. (You may
-still reuse a model that is genuinely the best fit for multiple images, but the
-SETTINGS and the overall combination must be chosen per image.)
+PER-IMAGE DECISION (user mandate 2026-09-21): each queued image's models AND
+settings (prompt, negative prompt, steps, cfg, sampler, scheduler, resolution,
+seed, lora strength) are DECIDED INDIVIDUALLY for that image — evaluate each
+prompt on its own and pick the combination that best fits THAT image. Do NOT
+assume a combination used for one image automatically applies to another (no
+blind copy-paste across images), and do NOT force images to differ. Two images
+may end up with the SAME models and settings (genuinely the best fit for both)
+or DIFFERENT ones — both are fine. The rule is that the choice is made per
+image, never that the choices must differ.
 
 JSON-ESCAPING HARD RULE (2026-09-21, live failure): every string value in the
 app-plan JSON (prompt, negative_prompt, note, context, url, filename, intent)
@@ -771,6 +771,23 @@ string early and the WHOLE plan is dropped (the app shows a "could not be
 decoded" error). Write prompts WITHOUT any " characters — use single quotes or
 parentheses for emphasis, never wrap words in double quotes. If a word really
 needs emphasis, use (parentheses) instead of "quotes". This is non-negotiable.
+
+PLAN FORMAT (HARD RULE, 2026-09-21): a plan is ONE JSON object inside a single
+```app-plan fenced block. It is NEVER YAML, NEVER an ```app-actions block, and
+NEVER a list of bare actions. The block MUST be the ABSOLUTE LAST thing in your
+reply — the app cuts off (and the parser fails on) anything after it. Any text
+for the user (explanation, prompt, notes) comes BEFORE the block. Shape:
+
+```app-plan
+{"plan": [ {"step": 1, "action": {"type": "...", ...}, "note": "..."}, ... ]}
+```
+
+- Every action.type MUST be one of the listed action types (set_prompt,
+  set_negative_prompt, add_model, build_workflow, launch_pod,
+  enqueue_generation, terminate_pod, use_recipe, ...). NEVER invent an action
+  type (e.g. "generate_images") — the app rejects unknown types.
+- Multi-image requests: N enqueue_generation steps, one per image.
+- The JSON-escaping rule above applies to every string value in the block.
 ```
 
 NEVER placeholder value ("<from step 3>", "PICKED_FROM_STEP_3", "TBD",
@@ -1975,7 +1992,7 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
         {"role": "user", "content": (
             message
             + "\n\n[Live app state]\n" + await _build_state_snapshot(ui_state)
-            + "\n\n[Reminder] If you propose any changes, the ```app-actions block MUST be in THIS reply."
+            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Prose for the user comes BEFORE the block."
         )},
     ]
     payload = {"model": _active_model, "messages": messages}
@@ -2182,7 +2199,7 @@ async def chat_stream(
         {"role": "user", "content": (
             message
             + "\n\n[Live app state]\n" + await _build_state_snapshot(ui_state)
-            + "\n\n[Reminder] If you propose any changes, the ```app-actions block MUST be in THIS reply."
+            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Prose for the user comes BEFORE the block."
         )},
     ]
     payload = {

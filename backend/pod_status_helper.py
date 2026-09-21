@@ -621,6 +621,50 @@ def cmd_server():
             self.end_headers()
             self.wfile.write(data)
 
+        def do_POST(self):
+            # POD DISK RECLAIM (user mandate 2026-09-21): the dashboard asks
+            # the pod to delete model files that NO pending queue job needs
+            # anymore, so a long mixed-model queue fits in a small pod disk
+            # (the disk is sized at launch for the launch-time set; later
+            # jobs' models are live-downloaded and can fill it). The finished
+            # image is already saved locally, so deleting pod-side files is
+            # free. PATH-SAFETY: only files under /ComfyUI/models/ are ever
+            # touched, and the type + filename are sanitized (no separators,
+            # no "..") so a malicious request can never escape the models dir.
+            if self.path.startswith("/delete"):
+                import json as _json
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    body = _json.loads(self.rfile.read(length) or b"{}")
+                except Exception:
+                    body = {}
+                files = body.get("files") or []
+                deleted, errors = [], []
+                for f in files:
+                    mtype = str(f.get("type") or "").strip().replace("/", "").replace("\\", "").replace("..", "")
+                    name = str(f.get("filename") or "").strip().replace("/", "").replace("\\", "").replace("..", "")
+                    if not mtype or not name:
+                        errors.append({"type": mtype, "filename": name, "error": "unsafe path"})
+                        continue
+                    target = f"{COMFYUI_DIR}/models/{mtype}/{name}"
+                    try:
+                        if os.path.isfile(target):
+                            os.remove(target)
+                            deleted.append({"type": mtype, "filename": name})
+                        else:
+                            errors.append({"type": mtype, "filename": name, "error": "not found"})
+                    except Exception as exc:
+                        errors.append({"type": mtype, "filename": name, "error": str(exc)})
+                data = _json.dumps({"ok": True, "deleted": deleted, "errors": errors}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            self.send_response(404)
+            self.end_headers()
+
         def log_message(self, *args):
             pass
 

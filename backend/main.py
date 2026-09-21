@@ -581,6 +581,25 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
                     break  # one popup per event
         await broadcast({"type": "live_download", "data": data})
 
+    # PER-JOB VRAM FLOOR (user mandate 2026-09-21): when the generation queue
+    # has pending jobs, size the GPU for the LARGEST SINGLE JOB's model set
+    # (jobs run one at a time, so only one job's models are in VRAM at once)
+    # instead of the sum of every queued model. The queue worker passes each
+    # job's OWN models, so the union at launch over-sizes the GPU (seen live
+    # 2026-09-21 11:47: a 3-image plan forced a 72 GB floor -> 96 GB+ machines).
+    per_job_sets: list[list[dict[str, Any]]] | None = None
+    try:
+        from backend.generation_queue import generation_queue
+        _jobs = generation_queue.list_jobs()
+        _pending = [j for j in _jobs if j.get("status") in ("pending", "preparing", "generating")]
+        if _pending:
+            per_job_sets = [list(j.get("models") or []) for j in _pending]
+            per_job_sets = [s for s in per_job_sets if s]
+            if per_job_sets:
+                logger.info("[Server] Pod start with %d queued job(s) — GPU will be sized for the largest single job.", len(per_job_sets))
+    except Exception as exc:
+        logger.warning("[Server] Could not read the generation queue for the per-job VRAM floor (falling back to the global-queue sum): %s", exc)
+
     try:
         state = await runpod_manager.create_pod(
             gpu_id=req.gpu_id,
@@ -594,6 +613,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             fallback_strategy=req.fallback_strategy,
             use_baked_image=req.use_baked_image,
             on_live_download=_on_live_download,
+            per_job_sets=per_job_sets,
         )
     except PodSoldOutError as exc:
         # The selected GPU is sold out and the user hasn't chosen a fallback
@@ -1435,6 +1455,24 @@ async def queue_reorder(req: QueueReorderRequest) -> dict[str, Any]:
     """Set the FIFO order of PENDING jobs."""
     from backend.generation_queue import generation_queue
     return await generation_queue.reorder(req.job_ids or [])
+
+
+class QueueReclaimRequest(BaseModel):
+    enabled: bool = True
+
+
+@app.post("/api/queue/reclaim")
+async def queue_reclaim(req: QueueReclaimRequest) -> dict[str, Any]:
+    """Enable/disable pod disk reclaim (queue panel toggle, default ON).
+
+    POD DISK RECLAIM (user mandate 2026-09-21): between jobs, the queue worker
+    safely deletes pod-side model files that no pending job needs anymore, so a
+    long mixed-model queue fits in a small pod disk. The finished image is
+    already saved locally, so deleting pod-side files is free.
+    """
+    from backend.generation_queue import generation_queue
+    generation_queue.set_reclaim(req.enabled)
+    return {"ok": True, "enabled": generation_queue.reclaim_enabled}
 
 
 # ------------------------------------------------------------------ Progress WebSocket

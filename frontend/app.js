@@ -1461,7 +1461,8 @@ function renderQueuePanel() {
         const prompt = String((job.params && job.params.prompt) || "").slice(0, 120);
         const modelCount = Array.isArray(job.models) ? job.models.length : 0;
         const res = job.resolution ? job.resolution : (job.params && (job.params.width || job.params.height) ? `${job.params.width || "?"}×${job.params.height || "?"}` : "");
-        const metaBits = [`${modelCount} model(s)`, res, job.recipe_id ? `recipe:${job.recipe_id}` : ""].filter(Boolean).join(" · ");
+        const vram = jobVramEstimate(job);
+        const metaBits = [`${modelCount} model(s)`, vram > 0 ? `~${vram} GB VRAM` : "", res, job.recipe_id ? `recipe:${job.recipe_id}` : ""].filter(Boolean).join(" · ");
 
         let actions = "";
         if (status === "pending") {
@@ -1495,6 +1496,54 @@ function renderQueuePanel() {
         `;
         list.appendChild(card);
     });
+    updateQueueGpuNote();
+}
+
+function jobVramEstimate(job) {
+    // PER-JOB VRAM ESTIMATE (user mandate 2026-09-21): mirrors the backend's
+    // concurrent-load floor — only diffusion/checkpoint + text encoder + vae
+    // load into VRAM at once (+2 GB headroom). LoRAs swap in/out one at a time.
+    const models = Array.isArray(job && job.models) ? job.models : [];
+    const concurrentTypes = new Set(["diffusion_models", "checkpoints", "text_encoders", "vae"]);
+    let gb = 0;
+    for (const m of models) {
+        const t = String((m && m.type) || "").toLowerCase();
+        if (!concurrentTypes.has(t)) continue;
+        const sizeMb = Number((m && m.size_mb) || 0);
+        if (sizeMb > 0) gb += sizeMb / 1024;
+        else if (t === "diffusion_models" || t === "checkpoints") gb += 13;
+        else if (t === "text_encoders") gb += 5;
+        else if (t === "vae") gb += 1;
+    }
+    if (gb <= 0) return 0;
+    return Math.round((gb + 2) * 10) / 10;
+}
+
+function updateQueueGpuNote() {
+    const note = $("queue-gpu-note");
+    if (!note) return;
+    const jobs = Array.isArray(state.queue) ? state.queue : [];
+    const pending = jobs.filter((j) => j.status === "pending" || j.status === "preparing" || j.status === "generating");
+    if (!pending.length) { note.textContent = ""; return; }
+    const maxVram = Math.max(...pending.map(jobVramEstimate).filter((v) => v > 0), 0);
+    note.textContent = maxVram > 0
+        ? `GPU sized for the largest single image (~${maxVram} GB)`
+        : "GPU sized for the largest single image";
+}
+
+async function toggleQueueReclaim() {
+    const box = $("queue-reclaim");
+    if (!box) return;
+    try {
+        const res = await api("/api/queue/reclaim", { method: "POST", body: JSON.stringify({ enabled: box.checked }) });
+        if (res && res.ok) {
+            log(`Pod disk reclaim ${box.checked ? "enabled" : "disabled"}.`, "ok");
+        } else {
+            toast(`Reclaim toggle failed: ${(res && res.error) || "unknown"}`, "error");
+        }
+    } catch (err) {
+        toast(`Reclaim toggle failed: ${err?.message || err}`, "error");
+    }
 }
 
 async function queueJobAction(act, jobId) {
@@ -3366,6 +3415,8 @@ async function init() {
     // GENERATION QUEUE (user mandate 2026-09-21): batch box + panel controls.
     $("btn-queue-batch").addEventListener("click", queueBatchPrompts);
     $("btn-queue-clear").addEventListener("click", clearFinishedQueue);
+    const reclaimBox = $("queue-reclaim");
+    if (reclaimBox) reclaimBox.addEventListener("change", toggleQueueReclaim);
     $("queue-list").addEventListener("click", (e) => {
         const btn = e.target.closest("button[data-act]");
         if (btn) queueJobAction(btn.dataset.act, btn.dataset.id);

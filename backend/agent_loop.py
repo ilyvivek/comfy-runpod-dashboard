@@ -528,6 +528,18 @@ def _min_vram_for_models(models: list[dict[str, Any]]) -> float:
     return concurrent + 2.0 if concurrent > 0 else 0.0
 
 
+def _min_vram_for_job_sets(job_sets: list[list[dict[str, Any]]]) -> float:
+    """Per-job VRAM floor (user mandate 2026-09-21): the generation queue runs
+    jobs ONE AT A TIME, so the GPU only ever needs to hold the LARGEST SINGLE
+    job's concurrent load — NOT the sum of every queued model (seen live
+    2026-09-21 11:47: a 3-image plan summed 3 diffusion models -> 72 GB floor
+    -> 96 GB+ machines, while each image only needs ~22 GB). Returns the max
+    floor over the job sets (0 when nothing concrete is known)."""
+    floors = [_min_vram_for_models(s) for s in job_sets if s]
+    floors = [f for f in floors if f > 0]
+    return max(floors) if floors else 0.0
+
+
 async def _broadcast_model_queue() -> None:
     """Tell every connected dashboard what the agent's server-side model queue
     currently contains, so the Pod Control panel can mirror it. The agent's
@@ -606,6 +618,30 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 runpod_manager.state.queued_models = models
         if not models:
             raise RuntimeError("No models are queued. Add a model (add_model) before launching — a pod with no models cannot generate.")
+        # PER-JOB VRAM FLOOR (user mandate 2026-09-21): the AI's multi-image
+        # plan queues ALL images' models (add_model steps) BEFORE launch_pod,
+        # but the queue runs jobs one at a time. Gather the plan's
+        # enqueue_generation job model sets so the GPU is sized for the
+        # LARGEST SINGLE JOB, not the sum of every queued model (seen live
+        # 2026-09-21 11:47: a 3-image plan forced a 72 GB floor -> 96 GB+).
+        per_job_sets: list[list[dict[str, Any]]] | None = None
+        try:
+            session = get_session(_active_run_id) if _active_run_id else None
+            if session and session.plan:
+                job_sets = [
+                    list((step.get("action") or {}).get("models") or [])
+                    for step in session.plan
+                    if str((step.get("action") or {}).get("type") or "") == "enqueue_generation"
+                ]
+                job_sets = [s for s in job_sets if s]
+                if job_sets:
+                    per_job_sets = job_sets
+                    logger.info(
+                        "[AgentLoop] launch_pod: %d enqueue_generation job(s) in the plan — GPU sized for the largest single job.",
+                        len(job_sets),
+                    )
+        except Exception as exc:
+            logger.warning("[AgentLoop] Could not gather the plan's job model sets for the per-job VRAM floor: %s", exc)
         # USER GPU CONTROL (user mandate 2026-08-31): the AI has NO GPU control.
         # The GPU is decided by the USER (dashboard dropdown) or the APP (the
         # VRAM-aware auto-pick below when the user left it on auto). Any gpu_id
@@ -624,7 +660,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             # APP AUTO-PICK (the app decides, not the AI): VRAM-aware cheapest
             # GPU that can run the queued models (fix 2026-08-29 — never the
             # bare cheapest; a Krea-2/Flux set must not land on a 6 GB card).
-            min_vram = _min_vram_for_models(models)
+            min_vram = _min_vram_for_job_sets(per_job_sets) if per_job_sets else _min_vram_for_models(models)
             eligible = [g for g in candidates if (g.get("vram_gb") or 0) >= min_vram] if min_vram > 0 else candidates
             chosen = eligible[0] if eligible else None
             if not chosen and min_vram > 0:
@@ -655,6 +691,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             on_boot=None,
             fallback_strategy="cheapest_fit",
             use_baked_image=False,
+            per_job_sets=per_job_sets,
         )
         # AI-STARTED FLAG (generation queue, 2026-09-21): remember that the AI
         # launched this pod so the queue worker can auto-terminate it when the

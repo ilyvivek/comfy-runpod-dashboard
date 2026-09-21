@@ -41,6 +41,24 @@
  + re-fit on image load (no more stretching), and the metadata cache is
  invalidated on every gallery refresh (experiment images 2+ now show their
  recipe in the Details pane).
+- **Per-job GPU sizing + pod disk reclaim (2026-09-21, user-approved):** the
+ generation queue runs jobs ONE AT A TIME, so the GPU is now sized for the
+ LARGEST SINGLE queued job's concurrent VRAM load (diffusion/checkpoint +
+ text encoder + vae + 2 GB + resolution bump), NOT the sum of every queued
+ model (the old sum forced a 72 GB floor -> 96 GB+ machines for a 3-image
+ plan; seen live 2026-09-21 11:47). `create_pod` takes `per_job_sets`;
+ `pod_start` passes the queue's pending job model sets, the agent's
+ `launch_pod` gathers the plan's `enqueue_generation` job sets. The
+ resolution bump was recalibrated for 2K (a 2K Krea-2 set now floors at
+ ~23.6 GB -> a 24 GB card; 4K keeps the old +25 GB cap -> 48 GB). POD DISK
+ RECLAIM: between jobs the queue worker safely deletes pod-side model files
+ no pending job needs (the finished image is already saved locally) via a new
+ `/delete` endpoint on the pod's port-8189 reporter; toggleable in the queue
+ panel (`POST /api/queue/reclaim`). The AI plan format is now a HARD RULE:
+ one JSON `app-plan` block, NEVER YAML/`app-actions`, and it MUST be the LAST
+ thing in the reply (anything after is cut off). Per-image model/settings are
+ DECIDED INDIVIDUALLY per image — same or different across images is fine;
+ the rule is the choice is made per image, never that choices must differ.
 
 ## Core Constraint
 $0.00 idle cost — 100% ephemeral pods, no network volumes, terminate on session end, models downloaded at pod startup via `aria2c`.

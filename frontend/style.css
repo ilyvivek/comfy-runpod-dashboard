@@ -1550,6 +1550,12 @@ body.resizing .topbar { transition: none; }
 
 .queue-progress { margin-top: 8px; height: 4px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
 .queue-progress-fill { height: 100%; width: 0%; background: var(--accent); border-radius: 999px; transition: width 0.4s; }
+
+/* Queue tools row (per-job VRAM note + pod disk reclaim toggle, 2026-09-21) */
+.queue-tools { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 8px 0 10px; }
+.queue-reclaim { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-1); cursor: pointer; user-select: none; }
+.queue-reclaim input { accent-color: var(--accent); cursor: pointer; }
+.queue-gpu-note { font-size: 11px; color: var(--text-2); font-style: italic; }
 .stall-selectable:active { border-color: var(--accent); }
 .stall-actions {
     display: flex;

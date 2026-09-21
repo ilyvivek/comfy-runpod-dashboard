@@ -902,7 +902,7 @@ questions, it is more reliable than a generic web search):
 The app runs the lookup, feeds the results back to you, and you continue.
 You may make up to 3 lookups per turn. This is STRICTLY READ-ONLY — it only
 fetches text and never changes anything. Any change to the app (launch pod,
-edit knowledge, add model, etc.) is made via an ```app-actions block that the
+edit knowledge, add model, etc.) is made via an ```app-plan block that the
 AgentLoop executes AUTONOMOUSLY (user mandate 2026-09-21: no approval cards).
 Never use web-tool to look up or fetch anything that would spend money or
 modify the user's machine.
@@ -990,7 +990,7 @@ can DIAGNOSE and emit the fix. So:
   app ALWAYS terminates it when the plan completes — you do NOT need a
   terminate_pod step and must NOT try to keep the pod alive after the plan.
 - If a step fails, the loop will ask you to fix it; you may emit a web-tool
-  block to research first, then an app-actions block with the fix, or say
+  block to research first, then an app-plan block with the fix, or say
   "give up" if the goal cannot be reached.
 - Form-fill steps (set_prompt, set_seed, etc.) are applied to the dashboard by
   the frontend bridge; backend steps (launch_pod, generate, add_model,
@@ -1103,6 +1103,26 @@ Full-plan example:
   {"step": 7, "action": {"type": "generate"}, "note": "Generate the image"}
 ]}
 ```
+
+### PLAN FORMAT (HARD RULE, 2026-09-21)
+
+A plan is ONE JSON object inside a single ```app-plan fenced block. It is
+NEVER YAML, NEVER an ```app-actions block, and NEVER a list of bare actions.
+The block MUST be the ABSOLUTE LAST thing in your reply — the app cuts off
+(and the parser fails on) anything after it. Any text for the user
+(explanation, prompt, notes) comes BEFORE the block. Shape:
+
+```app-plan
+{"plan": [ {"step": 1, "action": {"type": "...", ...}, "note": "..."}, ... ]}
+```
+
+- Every action.type MUST be one of the listed action types (set_prompt,
+  set_negative_prompt, add_model, build_workflow, launch_pod,
+  enqueue_generation, terminate_pod, use_recipe, ...). NEVER invent an action
+  type (e.g. "generate_images") — the app rejects unknown types.
+- Multi-image requests: N enqueue_generation steps, one per image.
+- The JSON-escaping rule (no literal `"` inside string values) applies to
+  every string value in the block.
 
 NEVER placeholder value ("<from step 3>", "PICKED_FROM_STEP_3", "TBD",
 etc.) in ANY url/filename/value field. A placeholder once reached the pod
