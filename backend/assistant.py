@@ -26,6 +26,14 @@ from typing import Any
 
 import httpx
 
+try:
+    # Optional (2026-09-21): battle-tested repair of LLM-written JSON with
+    # unescaped quotes / trailing commas / stray tokens. The app MUST still
+    # start if this dependency is missing, so the import is defensive.
+    from json_repair import repair_json as _repair_json  # type: ignore
+except Exception:  # pragma: no cover - app still works without the optional dep
+    _repair_json = None
+
 from backend.config import CIVITAI_API_KEY, HF_TOKEN, OPENROUTER_API_KEY, OPENROUTER_MODEL
 from backend.runpod_manager import runpod_manager
 
@@ -745,6 +753,14 @@ and params (they may differ per image). The queue worker runs them one after
 another on the SAME pod; the pod stays up until the queue drains, then an
 AI-started pod auto-terminates. You can also enqueue jobs while a pod is
 already generating.
+
+JSON-ESCAPING HARD RULE (2026-09-21, live failure): every string value in the
+app-plan JSON (prompt, negative_prompt, note, context, url, filename, intent)
+MUST contain NO literal double-quote characters. A stray " terminates the JSON
+string early and the WHOLE plan is dropped (the app shows a "could not be
+decoded" error). Write prompts WITHOUT any " characters — use single quotes or
+parentheses for emphasis, never wrap words in double quotes. If a word really
+needs emphasis, use (parentheses) instead of "quotes". This is non-negotiable.
 ```
 
 NEVER placeholder value ("<from step 3>", "PICKED_FROM_STEP_3", "TBD",
@@ -1612,7 +1628,22 @@ def _repair_actions_json(raw: str):
         obj, _ = json.JSONDecoder().raw_decode(repaired_s)
         return obj
     except (json.JSONDecodeError, ValueError):
-        return None
+        pass
+    # FINAL FALLBACK (2026-09-21, generation-queue multi-image plans): the model
+    # writes prompt text containing literal double quotes (e.g. `"oiled"` /
+    # `"perfect"`), and the hand-rolled repair above fails when a prompt ENDS
+    # with a quoted word (the embedded closing quote is indistinguishable from
+    # the real one — seen live 11:21 + 11:23, the 3-image queue plan). Use the
+    # battle-tested json_repair library as the LAST resort so a valid plan is
+    # NEVER silently dropped.
+    if _repair_json is not None:
+        try:
+            repaired = _repair_json(s, return_objects=True)
+            if isinstance(repaired, (dict, list)):
+                return repaired
+        except Exception:  # pragma: no cover - repair_json is defensive
+            pass
+    return None
 
 
 def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, list[dict[str, Any]], str]:
@@ -2018,6 +2049,11 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
                     "keep the same explanation and the same proposals, and make sure the "
                     "app-actions fenced block contains exactly ONE complete JSON object like "
                     '{"actions": [ ... ]} with no text and no extra braces after the final closing brace.'
+                    " CRITICAL (2026-09-21): the most common cause is a literal double-quote "
+                    'character (") inside a prompt/note/url string value, which terminates the '
+                    "JSON string early and breaks the whole block. REWRITE every string value so "
+                    'it contains NO double-quote characters at all — use single quotes or '
+                    'parentheses for emphasis, never wrap words in "quotes".'
                 )})
                 continue
             if invalid_block:
@@ -2223,6 +2259,11 @@ async def chat_stream(
                             "fenced block contains exactly ONE complete JSON object like "
                             '{"actions": [ ... ]} or {"plan": [ ... ]} with no text and no extra braces '
                             "after the final closing brace."
+                            " CRITICAL (2026-09-21): the most common cause is a literal double-quote "
+                            'character (") inside a prompt/note/url string value, which terminates the '
+                            "JSON string early and breaks the whole block. REWRITE every string value so "
+                            'it contains NO double-quote characters at all — use single quotes or '
+                            'parentheses for emphasis, never wrap words in "quotes".'
                         )})
                         continue
                     if invalid_block:

@@ -937,9 +937,12 @@ debug state as `openrouter_model`.
 If the app-actions or app-plan block is malformed JSON, the backend first
 tries to REPAIR it (strip markdown fences, ignore trailing junk after the
 final brace, drop trailing commas, and escape double quotes that appear INSIDE
-a string value — e.g. a prompt quoting a word like `huge firm "breasts"`) and,
-if that fails, asks the model ONCE to resend the same proposals as valid JSON
-before giving up.
+a string value — e.g. a prompt quoting a word like `huge firm "breasts"`),
+then falls back to the battle-tested `json_repair` library (2026-09-21 — it
+handles the "prompt ends with a quoted word" case the hand-rolled repair
+missed, seen live on a 3-image queue plan), and only if ALL of that fails,
+asks the model ONCE to resend the same proposals as valid JSON before giving
+up.
 
 **The plan is NEVER silently dropped.** If an app-plan block is present but
 still cannot be parsed after the repair + one retry, the backend passes the raw
@@ -950,7 +953,11 @@ only ever see this if the model wrote truly malformed JSON.
 To avoid triggering it, when you write a prompt or negative-prompt value inside
 an app-plan/app-actions block, do NOT wrap individual words in literal double
 quotes (e.g. write `huge firm breasts`, NOT `huge firm "breasts"`). If you need
-to emphasize, use plain text or apostrophes.
+to emphasize, use plain text or apostrophes. This is a HARD RULE (2026-09-21):
+a single stray `"` inside ANY string value (prompt, negative_prompt, note,
+context, url, filename, intent) terminates the JSON string early and the WHOLE
+plan is dropped — the app shows a "could not be decoded" error card. Multi-image
+plans (3+ enqueue_generation steps with long prompts) are the highest-risk case.
 
 ### Real-time awareness
 
@@ -1587,7 +1594,10 @@ an expert. Read it before proposing any plan that generates an image.
 - **MULTI-IMAGE REQUESTS:** for "generate N images", emit N
   enqueue_generation steps in ONE plan — each with its own models + params.
   You can also enqueue jobs while a pod is already generating (the user can
-  add jobs from the queue panel at any time).
+  add jobs from the queue panel at any time). WARNING (2026-09-21): long
+  multi-image plans are the #1 place a stray `"` in a prompt breaks the whole
+  plan JSON — write every prompt with NO double-quote characters (use single
+  quotes or parentheses).
 - **POD LIFECYCLE:** the pod stays up until the queue drains. An AI-started
   pod auto-terminates when the queue empties; a user-started pod stays (the
   idle watchdog still guards it). The agent's plan does NOT need to wait for
