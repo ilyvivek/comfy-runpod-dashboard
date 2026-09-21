@@ -25,6 +25,7 @@ is not changed by the presence or absence of this directory.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -340,6 +341,43 @@ def load_cases(only_names: list[str] | None = None) -> list[dict]:
     return out
 
 
+async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
+    """Run ONE check, but abort it the moment the app process exits.
+
+    USER MANDATE (2026-09-21, seen live): the user closed the app during a
+    harness run and the harness kept waiting out its timeouts for minutes.
+    If the app process dies (the user closed the window, or the app crashed),
+    assume something went wrong: fail the current check with evidence and
+    stop — never keep waiting. The app's own exit failsafe already fired pod
+    termination, so aborting here costs nothing.
+    """
+    app = harness.get("app_process")
+    if app is not None and app.poll() is not None:
+        return {"ok": False, "evidence": "The app was closed before this check ran — aborting (assume something went wrong)."}
+
+    async def _watch_app_exit() -> None:
+        while True:
+            if app is None or app.poll() is not None:
+                return
+            await asyncio.sleep(1)
+
+    check_task = asyncio.create_task(check["fn"](harness))
+    watch_task = asyncio.create_task(_watch_app_exit())
+    done, pending = await asyncio.wait({check_task, watch_task}, return_when=asyncio.FIRST_COMPLETED)
+    for t in pending:
+        t.cancel()
+    if watch_task in done:
+        # The app exited before the check finished — abort with evidence.
+        return {"ok": False, "evidence": "The app was closed during this check — aborting (assume something went wrong)."}
+    try:
+        r = await check_task
+    except asyncio.CancelledError:
+        return {"ok": False, "evidence": "The app was closed during this check — aborting (assume something went wrong)."}
+    except Exception as e:
+        return {"ok": False, "evidence": str(e)}
+    return r
+
+
 async def run_case(case_mod, harness: dict) -> dict:
     results = []
     setup_failed = None
@@ -352,15 +390,16 @@ async def run_case(case_mod, harness: dict) -> dict:
     if not setup_failed:
         try:
             for check in case_mod.checks:
-                try:
-                    r = await check["fn"](harness)
-                    results.append({
-                        "name": check["name"],
-                        "ok": bool(r and r.get("ok")),
-                        "evidence": (r and r.get("evidence")) or "",
-                    })
-                except Exception as e:
-                    results.append({"name": check["name"], "ok": False, "evidence": str(e)})
+                r = await _run_check_with_app_watch(harness, check)
+                results.append({
+                    "name": check["name"],
+                    "ok": bool(r and r.get("ok")),
+                    "evidence": (r and r.get("evidence")) or "",
+                })
+                # USER MANDATE (2026-09-21): the app was closed — stop running
+                # further checks instead of wasting minutes on dead timeouts.
+                if r and "app was closed" in (r.get("evidence") or ""):
+                    break
         finally:
             if callable(getattr(case_mod, "teardown", None)):
                 try:

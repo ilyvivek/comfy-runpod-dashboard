@@ -1,265 +1,188 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-21 16:52:27 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-21 17:49:34 Central Daylight Time
 ========================================================================
-FAIL  ai_agent_generate.py -> 6/8 checks passed
+FAIL  ai_agent_generate.py -> 4/8 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
    OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: deepseek/deepseek-v4-flash-0731 (server active=deepseek/deepseek-v4-flash-0731).
    OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model deepseek/deepseek-v4-flash-0731 (5:00 timer running, 5 min).
-   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_08d92095bcb6.
-   OK   Agent runs the plan autonomously (no approval cards) - Run ag_08d92095bcb6 finished autonomously: [AgentLoop] Run ag_08d92095bcb6 finished but the generation queue still has 1 job(s) - pod stays up until the queue drains.
+   FAIL  AI proposes a plan and the agent run starts - The AI did not propose a plan within 120s: Page.wait_for_selector: Timeout 120000ms exceeded.
+Call log:
+  - waiting for locator(".action-card.agent-readonly") to be visible
+
+--- Harness progress ---
+17:44:27 Opening the AI Assistant panel...
+17:44:27 Assistant panel open (driver mode: webview2).
+17:44:27 Setting the AI model to the env default: deepseek/deepseek-v4-flash-0731
+17:44:28 AI model confirmed: deepseek/deepseek-v4-flash-0731
+17:44:28 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+17:44:29 AI started replying with model deepseek/deepseek-v4-flash-0731.
+17:44:29 Waiting for the AI's plan card (up to 120s)...
+--- Last 30 dashboard.log lines ---
+- realism_engine_krea2_v2
+- bloomgirls-ultrarealism-krea2_4k
+- Purple_Grainy_Kr2_AM
+- RealisticGoodGirlKrea2_krea2_3276695_epoch_10
+- krea2 pussy check up
+Personal notes to weigh:
+- tmph7_o0w4f (realismByStableYogi_v25): "breast shape and size is amazing. Realism could be better... a little smoothened and plasticy. Creative design is cool."
+- tmp_ocr4wb9 (krea2_turbo_fp8 + Krea2-realism-V2 + Cyberpunk): "cinematic effect is incredible... color scheme looks great"
+- tmp4jgiqkz8 (moodyKrea2Mix_v40 + krea2 pussy checkup): "vagina/labia shape incredible. Realism perfect... small squid shaped pussy with clit and labia. No to very minimal..."
+- rc_url_00175b... (krea2Raw_v10 + realism_engine_krea2_v2 + bloomgirls): "Realism is exceptional... breast shape and size nice large yet supple"
+- tmpwfnk0w09 (myKrea2Unlocked + RealisticGoodGirl): "Realism excellent. LOVE shiny oily skin. Breasts shape perfect, would appreciate a little more size"
+Story ideas (3 distinct, creative, seductive, explicit):
+Image 1 - "The Alchemist's Offering": a naked alchemist/sorceress in an ember-lit stone chamber, oiled skin glistening, pouring glowing golden elixir over her breasts. Uses myKrea2Unlocked + RealisticGoodGirl (oily skin love) + realism_engine_krea2_v2 (exceptional realism) + SBBT or TeeKays for breast size. Settings: steps 8, cfg 1, euler, simple.
+Image 2 - "Cyber Siren" / neon-bathed: cinematic cyberpunk night, woman emerging from a dark mirror lake but with neon city glow? Or a cyber priestess in neon rain, fully nude, wet skin. Uses krea2_turbo_fp8_scaled + Krea2-realism-V2 + Cyberpunk_2077 + midjourney_8_2 (the recipe that got "incredible cinematic effect"). Settings: steps 8, cfg 1, euler, s
+2026-09-21 17:45:34,000 CST [Assistant] INFO: [Assistant] AI REPLY (42 chars):
+Three standalone erotic stories, each with
+2026-09-21 17:45:34,000 CST [Assistant] INFO: [Assistant] ===== END AI THINKING =====
+2026-09-21 17:45:38,058 CST [uvicorn.access] INFO: 127.0.0.1:57546 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:43,071 CST [uvicorn.access] INFO: 127.0.0.1:58842 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:48,057 CST [uvicorn.access] INFO: 127.0.0.1:58842 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:53,064 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:53,491 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/account HTTP/1.1" 200
+2026-09-21 17:45:58,071 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:03,067 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:08,069 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:13,063 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:18,070 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:23,067 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:23,481 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/account HTTP/1.1" 200
+2026-09-21 17:46:28,068 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/pod/status HTTP/1.1" 200
+--- Pod status ---
+{'pod_id': None, 'status': 'offline', 'gpu_label': '', 'cost_per_hr': 0.0, 'estimated_cost': 0.0, 'runtime_minutes': 0, 'idle_minutes': 0, 'error': '', 'comfy_url': '', 'comfy_ready': False}
+--- Assistant messages pane ---
+Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
+Create 3 images with separate prompts and models/settings that are highly creative, unique, seductive, and tell an enticing story. They must have explicit sexual content and full body nudity. You have total creative freedom.
+Thinking
+
+Three standalone erotic stories, each with
+   FAIL  Agent runs the plan autonomously (no approval cards) - No log progress for 60s - the run appears stuck.
+--- Harness progress ---
+17:44:27 Opening the AI Assistant panel...
+17:44:27 Assistant panel open (driver mode: webview2).
+17:44:27 Setting the AI model to the env default: deepseek/deepseek-v4-flash-0731
+17:44:28 AI model confirmed: deepseek/deepseek-v4-flash-0731
+17:44:28 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+17:44:29 AI started replying with model deepseek/deepseek-v4-flash-0731.
+17:44:29 Waiting for the AI's plan card (up to 120s)...
+--- Last 30 dashboard.log lines ---
+- tmpwfnk0w09 (myKrea2Unlocked + RealisticGoodGirl): "Realism excellent. LOVE shiny oily skin. Breasts shape perfect, would appreciate a little more size"
+Story ideas (3 distinct, creative, seductive, explicit):
+Image 1 - "The Alchemist's Offering": a naked alchemist/sorceress in an ember-lit stone chamber, oiled skin glistening, pouring glowing golden elixir over her breasts. Uses myKrea2Unlocked + RealisticGoodGirl (oily skin love) + realism_engine_krea2_v2 (exceptional realism) + SBBT or TeeKays for breast size. Settings: steps 8, cfg 1, euler, simple.
+Image 2 - "Cyber Siren" / neon-bathed: cinematic cyberpunk night, woman emerging from a dark mirror lake but with neon city glow? Or a cyber priestess in neon rain, fully nude, wet skin. Uses krea2_turbo_fp8_scaled + Krea2-realism-V2 + Cyberpunk_2077 + midjourney_8_2 (the recipe that got "incredible cinematic effect"). Settings: steps 8, cfg 1, euler, s
+2026-09-21 17:45:34,000 CST [Assistant] INFO: [Assistant] AI REPLY (42 chars):
+Three standalone erotic stories, each with
+2026-09-21 17:45:34,000 CST [Assistant] INFO: [Assistant] ===== END AI THINKING =====
+2026-09-21 17:45:38,058 CST [uvicorn.access] INFO: 127.0.0.1:57546 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:43,071 CST [uvicorn.access] INFO: 127.0.0.1:58842 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:48,057 CST [uvicorn.access] INFO: 127.0.0.1:58842 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:53,064 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:53,491 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/account HTTP/1.1" 200
+2026-09-21 17:45:58,071 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:03,067 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:08,069 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:13,063 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:18,070 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:23,067 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:23,481 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/account HTTP/1.1" 200
+2026-09-21 17:46:28,068 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:29,353 CST [uvicorn.access] INFO: 127.0.0.1:59756 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:33,112 CST [Server] INFO: [Server] Dashboard disconnected from progress stream (0 remain).
+2026-09-21 17:46:33,714 CST [Server] INFO: [Server] Terminate requested from the dashboard (or app exit failsafe).
+2026-09-21 17:46:33,715 CST [PodManager] INFO: [PodManager] Terminate requested (dashboard request) but no pod exists - nothing to do, cost is $0.00.
+2026-09-21 17:46:33,715 CST [uvicorn.access] INFO: 127.0.0.1:59769 - "POST /api/pod/terminate HTTP/1.1" 200
+2026-09-21 17:46:33,716 CST [DesktopApp] INFO: [DesktopApp] Exit failsafe fired: pod termination requested.
+2026-09-21 17:46:33,720 CST [DataBackup] INFO: [DataBackup] Backed up recipe_library.json (302.0 KB) -> C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\backups\20260921_174633\recipe_library.json
+2026-09-21 17:46:33,722 CST [DataBackup] INFO: [DataBackup] Backed up model_tracking.json (27.6 KB) -> C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\backups\20260921_174633\model_tracking.json
+2026-09-21 17:46:33,723 CST [DataBackup] INFO: [DataBackup] Backed up custom_node_registry.json (0.9 KB) -> C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\backups\20260921_174633\custom_node_registry.json
+2026-09-21 17:46:33,724 CST [DataBackup] INFO: [DataBackup] Backup complete: 3 file(s) copied to C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\backups\20260921_174633.
+--- Assistant messages pane ---
+(could not read the assistant messages pane)
    FAIL  Image generated and saved to outputs/ - No 'Image saved' log line within the time budget.
 --- Harness progress ---
-16:47:19 Opening the AI Assistant panel...
-16:47:19 Assistant panel open (driver mode: webview2).
-16:47:19 Setting the AI model to the env default: deepseek/deepseek-v4-flash-0731
-16:47:19 AI model confirmed: deepseek/deepseek-v4-flash-0731
-16:47:19 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
-16:47:20 AI started replying with model deepseek/deepseek-v4-flash-0731.
-16:47:20 Waiting for the AI's plan card (up to 120s)...
-16:48:23 AI plan card appeared.
-16:48:23 Agent run id: ag_08d92095bcb6.
-16:48:35 Agent run finished autonomously (no approvals needed).
-16:48:35 Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...
+17:44:27 Opening the AI Assistant panel...
+17:44:27 Assistant panel open (driver mode: webview2).
+17:44:27 Setting the AI model to the env default: deepseek/deepseek-v4-flash-0731
+17:44:28 AI model confirmed: deepseek/deepseek-v4-flash-0731
+17:44:28 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+17:44:29 AI started replying with model deepseek/deepseek-v4-flash-0731.
+17:44:29 Waiting for the AI's plan card (up to 120s)...
+17:47:36 Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...
 --- Last 30 dashboard.log lines ---
-2026-09-21 16:51:32,341 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-21 16:51:36,923 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:51:42,110 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:51:42,740 CST [PodManager] WARNING: [PodManager] Pod log fetch /alllogs returned HTTP 404 (expected 200).
-2026-09-21 16:51:42,740 CST [Server] WARNING: [Server] Pod log fetch 'all' failed: Reporter returned HTTP 404
-2026-09-21 16:51:42,740 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-21 16:51:46,291 CST [Server] INFO: [Server] Boot progress: stage=Waiting for ComfyUI file=- 0/0 MB (0%) at 0 MB/s ETA 0s stalled=False
-2026-09-21 16:51:46,917 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:51:47,404 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/account HTTP/1.1" 200
-2026-09-21 16:51:52,125 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:51:52,128 CST [PodManager] INFO: [PodManager] Still waiting for ComfyUI... 190 s elapsed (status=running).
-2026-09-21 16:51:53,378 CST [PodManager] WARNING: [PodManager] Pod log fetch /alllogs returned HTTP 404 (expected 200).
-2026-09-21 16:51:53,379 CST [Server] WARNING: [Server] Pod log fetch 'all' failed: Reporter returned HTTP 404
-2026-09-21 16:51:53,379 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-21 16:51:56,922 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:52:01,917 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:52:02,333 CST [PodManager] WARNING: [PodManager] Pod log fetch /alllogs returned HTTP 404 (expected 200).
-2026-09-21 16:52:02,333 CST [Server] WARNING: [Server] Pod log fetch 'all' failed: Reporter returned HTTP 404
-2026-09-21 16:52:02,334 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-21 16:52:06,841 CST [Server] INFO: [Server] Boot progress: stage=Waiting for ComfyUI file=- 0/0 MB (0%) at 0 MB/s ETA 0s stalled=False
-2026-09-21 16:52:07,178 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:52:07,590 CST [PodManager] WARNING: [PodManager] Pod log fetch /alllogs returned HTTP 404 (expected 200).
-2026-09-21 16:52:07,590 CST [Server] WARNING: [Server] Pod log fetch 'all' failed: Reporter returned HTTP 404
-2026-09-21 16:52:07,590 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-21 16:52:12,083 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:52:16,917 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:52:17,262 CST [PodManager] WARNING: [PodManager] Pod log fetch /alllogs returned HTTP 404 (expected 200).
-2026-09-21 16:52:17,262 CST [Server] WARNING: [Server] Pod log fetch 'all' failed: Reporter returned HTTP 404
-2026-09-21 16:52:17,262 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-21 16:52:17,388 CST [uvicorn.access] INFO: 127.0.0.1:50654 - "GET /api/account HTTP/1.1" 200
---- Pod status ---
-{'pod_id': 'ca4s38ofex4qxf', 'status': 'running', 'gpu_label': 'RTX A5000 - 24 GB VRAM', 'cost_per_hr': 0.27, 'estimated_cost': 0.017, 'runtime_minutes': 4, 'idle_minutes': 4, 'error': '', 'comfy_url': 'https://ca4s38ofex4qxf-8188.proxy.runpod.net', 'comfy_ready': False}
+- tmpwfnk0w09 (myKrea2Unlocked + RealisticGoodGirl): "Realism excellent. LOVE shiny oily skin. Breasts shape perfect, would appreciate a little more size"
+Story ideas (3 distinct, creative, seductive, explicit):
+Image 1 - "The Alchemist's Offering": a naked alchemist/sorceress in an ember-lit stone chamber, oiled skin glistening, pouring glowing golden elixir over her breasts. Uses myKrea2Unlocked + RealisticGoodGirl (oily skin love) + realism_engine_krea2_v2 (exceptional realism) + SBBT or TeeKays for breast size. Settings: steps 8, cfg 1, euler, simple.
+Image 2 - "Cyber Siren" / neon-bathed: cinematic cyberpunk night, woman emerging from a dark mirror lake but with neon city glow? Or a cyber priestess in neon rain, fully nude, wet skin. Uses krea2_turbo_fp8_scaled + Krea2-realism-V2 + Cyberpunk_2077 + midjourney_8_2 (the recipe that got "incredible cinematic effect"). Settings: steps 8, cfg 1, euler, s
+2026-09-21 17:45:34,000 CST [Assistant] INFO: [Assistant] AI REPLY (42 chars):
+Three standalone erotic stories, each with
+2026-09-21 17:45:34,000 CST [Assistant] INFO: [Assistant] ===== END AI THINKING =====
+2026-09-21 17:45:38,058 CST [uvicorn.access] INFO: 127.0.0.1:57546 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:43,071 CST [uvicorn.access] INFO: 127.0.0.1:58842 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:48,057 CST [uvicorn.access] INFO: 127.0.0.1:58842 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:53,064 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:53,491 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/account HTTP/1.1" 200
+2026-09-21 17:45:58,071 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:03,067 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:08,069 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:13,063 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:18,070 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:23,067 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:23,481 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/account HTTP/1.1" 200
+2026-09-21 17:46:28,068 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:29,353 CST [uvicorn.access] INFO: 127.0.0.1:59756 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:33,112 CST [Server] INFO: [Server] Dashboard disconnected from progress stream (0 remain).
+2026-09-21 17:46:33,714 CST [Server] INFO: [Server] Terminate requested from the dashboard (or app exit failsafe).
+2026-09-21 17:46:33,715 CST [PodManager] INFO: [PodManager] Terminate requested (dashboard request) but no pod exists - nothing to do, cost is $0.00.
+2026-09-21 17:46:33,715 CST [uvicorn.access] INFO: 127.0.0.1:59769 - "POST /api/pod/terminate HTTP/1.1" 200
+2026-09-21 17:46:33,716 CST [DesktopApp] INFO: [DesktopApp] Exit failsafe fired: pod termination requested.
+2026-09-21 17:46:33,720 CST [DataBackup] INFO: [DataBackup] Backed up recipe_library.json (302.0 KB) -> C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\backups\20260921_174633\recipe_library.json
+2026-09-21 17:46:33,722 CST [DataBackup] INFO: [DataBackup] Backed up model_tracking.json (27.6 KB) -> C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\backups\20260921_174633\model_tracking.json
+2026-09-21 17:46:33,723 CST [DataBackup] INFO: [DataBackup] Backed up custom_node_registry.json (0.9 KB) -> C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\backups\20260921_174633\custom_node_registry.json
+2026-09-21 17:46:33,724 CST [DataBackup] INFO: [DataBackup] Backup complete: 3 file(s) copied to C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\backups\20260921_174633.
 --- Assistant messages pane ---
-Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
-Create an image that is extremely unique, creative, seductive, and tells and enticing story. It must have explicit sexual content and have full body nudity.
-Thinking
-
-Here's my plan - a unique, story-driven scene with explicit full-body nudity: an ancient sunken grotto at moonrise, a nude priestess glistening with oily skin traced in silver runes, offering a glowing elixir to the water - seductive, cinematic, and built around your proven favorites.
-
-Chosen combination:
-
-Diffusion: krea2Raw_v10 (your top-rated for realism + large supple breasts)
-Text encoder: qwen3vl_4b_fp8_scaled + VAE: qwen_image_vae (required companions)
-LoRAs: realism_engine_krea2_v3.1 (realism), snofs_krea_v1_nostrip (natural breast look), RealisticSnapshotKrea2 (skin detail)
-Settings: euler / simple, 8 steps, CFG 1 (Krea-2 turbo), resolution follows model (2K 16:9)
-
-Checklist: prompt OK negative OK models OK complete-set OK combo OK pod OK order OK
-
-Proposed plan (15 steps)
-Unique seductive story scene, full-body explicit
--> set_prompt: "A forbidden midnight ritual in an ancient sunken grotto. A breathtakingly beautiful young woman in full nude, large supple natural breasts with erect nipples, kneels at the edge of a moonlit pool, her glistening oily skin traced with faint silver-blue runes, lips parted in a seductive invitation, one hand caressing her inner thigh as she offers a glowing elixir to the water. Cinematic blue-hour lighting, drifting mist, bioluminescent reflections on wet skin, water droplets beading on her breasts and thighs, spread legs with her pussy exposed and glistening, photorealistic skin with visible pores, explicit, intimate, dreamlike atmosphere, story-driven composition"
-Quality baseline negative
--> set_negative_prompt: "bad anatomy, bad hands, extra fingers, deformed fingers, extra limbs, lowres, jpeg artifacts, watermark, signature, blurry, plastic skin, airbrushed, waxy, smooth featureless skin, mutated, disfigured, text, logo, clothes, underwear"
-Krea-2 turbo steps
--> set_steps: "8"
-Krea-2 turbo CFG
--> set_cfg: "1"
-Sampler
--> set_sampler: "euler"
-Scheduler
--> set_scheduler: "simple"
-Diffusion model (exceptional realism per your notes)
--> add diffusion_models: krea2Raw_v10_2951485.safetensors - https://civitai.com/api/download/models/3072329
-Required text encoder
--> add text_encoders: qwen3vl_4b_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
-Required VAE
--> add vae: qwen_image_vae.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
-Realism LoRA
--> add loras: realism_engine_krea2_v3.1.safetensors - https://huggingface.co/yufusoft/realism_engine_krea2_v3.1/resolve/main/realism_engine_krea2_v3.1.safetensors
-Natural breast LoRA
--> add loras: snofs_krea_v1_nostrip.safetensors - https://civitai.com/api/download/models/3089248
-Skin detail LoRA
--> add loras: RealisticSnapshotKrea2.safetensors - https://civitai.com/api/download/models/3084537
-Build fresh workflow from queued models
--> build_workflow
-Launch pod (starts billing, GPU auto-chosen)
--> launch_pod
-queue an image generation (6 model(s))
--> enqueue_generation
-[wait] Sending this plan to the agent engine...
-OK Agent run ag_08d92095bcb6 started - running autonomously (no approvals needed).
-OK Agent run finished.
-? Step 1: Unique seductive story scene, full-body explicit
-OK Prompt updated.
-? Step 2: Quality baseline negative
-OK Negative prompt updated.
-? Step 3: Krea-2 turbo steps
-OK Steps updated.
-? Step 4: Krea-2 turbo CFG
-OK CFG updated.
-? Step 5: Sampler
-OK Sampler set (used when building a fresh workflow).
-? Step 6: Scheduler
-OK Scheduler set (used when building a fresh workflow).
-? Step 7: Diffusion model (exceptional realism per your notes)
-OK Model queued: krea2Raw_v10_2951485.safetensors (diffusion_models).
-? Step 8: Required text encoder
-OK Model queued: qwen3vl_4b_fp8_scaled.safetensors (text_encoders).
-? Step 9: Required VAE
-OK Model queued: qwen_image_vae.safetensors (vae).
-? Step 10: Realism LoRA
-OK Model queued: realism_engine_krea2_v3.1.safetensors (loras).
-? Step 11: Natural breast LoRA
-OK Model queued: snofs_krea_v1_nostrip.safetensors (loras).
-? Step 12: Skin detail LoRA
-OK Model queued: RealisticSnapshotKrea2.safetensors (loras).
-? Step 13: Build fresh workflow from queued models
-OK Workflow built from the queued models and saved (wf_8d5276d1d37d7bd1) - it is now the active generation source.
-? Step 14: Launch pod (starts billing, GPU auto-chosen)
-OK Pod launch started (RTX A5000 - 24 GB VRAM) - waiting for it to boot.
-? Step 15: {"type":"enqueue_generation","models":[{"type":"diffusion_models","url":"https://civitai.com/api/download/models/3072329","filename":"krea2Raw_v10_2951485.safetensors"},{"type":"text_encoders","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors","filename":"qwen3vl_4b_fp8_scaled.safetensors"},{"type":"vae","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors","filename":"qwen_image_vae.safetensors"},{"type":"loras","url":"https://huggingface.co/yufusoft/realism_engine_krea2_v3.1/resolve/main/realism_engine_krea2_v3.1.safetensors","filename":"realism_engine_krea2_v3.1.safetensors"},{"type":"loras","url":"https://civitai.com/api/download/models/3089248","filename":"snofs_krea_v1_nostrip.safetensors"},{"type":"loras","url":"https://civitai.com/api/download/models/3084537","filename":"RealisticSnapshotKrea2.safetensors"}],"params":{"prompt":"A forbidden midnight ritual in an ancient sunken grotto. A breathtakingly beautiful young woman in full nude, large supple natural breasts with erect nipples, kneels at the edge of a moonlit pool, her glistening oily skin traced with faint silver-blue runes, lips parted in a seductive invitation, one hand caressing her inner thigh as she offers a glowing elixir to the water. Cinematic blue-hour lighting, drifting mist, bioluminescent reflections on wet skin, water droplets beading on her breasts and thighs, spread legs with her pussy exposed and glistening, photorealistic skin with visible pores, explicit, intimate, dreamlike atmosphere, story-driven composition","negative_prompt":"bad anatomy, bad hands, extra fingers, deformed fingers, extra limbs, lowres, jpeg artifacts, watermark, signature, blurry, plastic skin, airbrushed, waxy, smooth featureless skin, mutated, disfigured, text, logo, clothes, underwear","steps":8,"cfg":1,"sampler":"euler","scheduler":"simple","width":0,"height":0,"seed":0,"lora_strength":0.8},"intent":"Unique story-driven explicit scene: grotto elixir ritual at moonrise - judges creativity, realism, and seductive mood"}
-OK Enqueued generation job qj_e7283a565f1f (position 1) - the pod will generate it when its turn comes.
-[Agent] Run ag_08d92095bcb6 finished: done. (15 step(s) succeeded)
-   FAIL  Agent run finished with status 'done' - The run ag_08d92095bcb6 did not log a status line.
+(could not read the assistant messages pane)
+   FAIL  Agent run finished with status 'done' - The run ? did not log a status line.
 --- Harness progress ---
-16:47:19 Opening the AI Assistant panel...
-16:47:19 Assistant panel open (driver mode: webview2).
-16:47:19 Setting the AI model to the env default: deepseek/deepseek-v4-flash-0731
-16:47:19 AI model confirmed: deepseek/deepseek-v4-flash-0731
-16:47:19 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
-16:47:20 AI started replying with model deepseek/deepseek-v4-flash-0731.
-16:47:20 Waiting for the AI's plan card (up to 120s)...
-16:48:23 AI plan card appeared.
-16:48:23 Agent run id: ag_08d92095bcb6.
-16:48:35 Agent run finished autonomously (no approvals needed).
-16:48:35 Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...
+17:44:27 Opening the AI Assistant panel...
+17:44:27 Assistant panel open (driver mode: webview2).
+17:44:27 Setting the AI model to the env default: deepseek/deepseek-v4-flash-0731
+17:44:28 AI model confirmed: deepseek/deepseek-v4-flash-0731
+17:44:28 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+17:44:29 AI started replying with model deepseek/deepseek-v4-flash-0731.
+17:44:29 Waiting for the AI's plan card (up to 120s)...
+17:47:36 Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...
 --- Last 30 dashboard.log lines ---
-2026-09-21 16:51:32,341 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-21 16:51:36,923 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:51:42,110 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:51:42,740 CST [PodManager] WARNING: [PodManager] Pod log fetch /alllogs returned HTTP 404 (expected 200).
-2026-09-21 16:51:42,740 CST [Server] WARNING: [Server] Pod log fetch 'all' failed: Reporter returned HTTP 404
-2026-09-21 16:51:42,740 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-21 16:51:46,291 CST [Server] INFO: [Server] Boot progress: stage=Waiting for ComfyUI file=- 0/0 MB (0%) at 0 MB/s ETA 0s stalled=False
-2026-09-21 16:51:46,917 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:51:47,404 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/account HTTP/1.1" 200
-2026-09-21 16:51:52,125 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:51:52,128 CST [PodManager] INFO: [PodManager] Still waiting for ComfyUI... 190 s elapsed (status=running).
-2026-09-21 16:51:53,378 CST [PodManager] WARNING: [PodManager] Pod log fetch /alllogs returned HTTP 404 (expected 200).
-2026-09-21 16:51:53,379 CST [Server] WARNING: [Server] Pod log fetch 'all' failed: Reporter returned HTTP 404
-2026-09-21 16:51:53,379 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-21 16:51:56,922 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:52:01,917 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:52:02,333 CST [PodManager] WARNING: [PodManager] Pod log fetch /alllogs returned HTTP 404 (expected 200).
-2026-09-21 16:52:02,333 CST [Server] WARNING: [Server] Pod log fetch 'all' failed: Reporter returned HTTP 404
-2026-09-21 16:52:02,334 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-21 16:52:06,841 CST [Server] INFO: [Server] Boot progress: stage=Waiting for ComfyUI file=- 0/0 MB (0%) at 0 MB/s ETA 0s stalled=False
-2026-09-21 16:52:07,178 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:52:07,590 CST [PodManager] WARNING: [PodManager] Pod log fetch /alllogs returned HTTP 404 (expected 200).
-2026-09-21 16:52:07,590 CST [Server] WARNING: [Server] Pod log fetch 'all' failed: Reporter returned HTTP 404
-2026-09-21 16:52:07,590 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-21 16:52:12,083 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:52:16,917 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-21 16:52:17,262 CST [PodManager] WARNING: [PodManager] Pod log fetch /alllogs returned HTTP 404 (expected 200).
-2026-09-21 16:52:17,262 CST [Server] WARNING: [Server] Pod log fetch 'all' failed: Reporter returned HTTP 404
-2026-09-21 16:52:17,262 CST [uvicorn.access] INFO: 127.0.0.1:54654 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-21 16:52:17,388 CST [uvicorn.access] INFO: 127.0.0.1:50654 - "GET /api/account HTTP/1.1" 200
---- Pod status ---
-{'pod_id': 'ca4s38ofex4qxf', 'status': 'running', 'gpu_label': 'RTX A5000 - 24 GB VRAM', 'cost_per_hr': 0.27, 'estimated_cost': 0.017, 'runtime_minutes': 4, 'idle_minutes': 4, 'error': '', 'comfy_url': 'https://ca4s38ofex4qxf-8188.proxy.runpod.net', 'comfy_ready': False}
+- tmpwfnk0w09 (myKrea2Unlocked + RealisticGoodGirl): "Realism excellent. LOVE shiny oily skin. Breasts shape perfect, would appreciate a little more size"
+Story ideas (3 distinct, creative, seductive, explicit):
+Image 1 - "The Alchemist's Offering": a naked alchemist/sorceress in an ember-lit stone chamber, oiled skin glistening, pouring glowing golden elixir over her breasts. Uses myKrea2Unlocked + RealisticGoodGirl (oily skin love) + realism_engine_krea2_v2 (exceptional realism) + SBBT or TeeKays for breast size. Settings: steps 8, cfg 1, euler, simple.
+Image 2 - "Cyber Siren" / neon-bathed: cinematic cyberpunk night, woman emerging from a dark mirror lake but with neon city glow? Or a cyber priestess in neon rain, fully nude, wet skin. Uses krea2_turbo_fp8_scaled + Krea2-realism-V2 + Cyberpunk_2077 + midjourney_8_2 (the recipe that got "incredible cinematic effect"). Settings: steps 8, cfg 1, euler, s
+2026-09-21 17:45:34,000 CST [Assistant] INFO: [Assistant] AI REPLY (42 chars):
+Three standalone erotic stories, each with
+2026-09-21 17:45:34,000 CST [Assistant] INFO: [Assistant] ===== END AI THINKING =====
+2026-09-21 17:45:38,058 CST [uvicorn.access] INFO: 127.0.0.1:57546 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:43,071 CST [uvicorn.access] INFO: 127.0.0.1:58842 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:48,057 CST [uvicorn.access] INFO: 127.0.0.1:58842 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:53,064 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:45:53,491 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/account HTTP/1.1" 200
+2026-09-21 17:45:58,071 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:03,067 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:08,069 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:13,063 CST [uvicorn.access] INFO: 127.0.0.1:62659 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:18,070 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:23,067 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:23,481 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/account HTTP/1.1" 200
+2026-09-21 17:46:28,068 CST [uvicorn.access] INFO: 127.0.0.1:59748 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:29,353 CST [uvicorn.access] INFO: 127.0.0.1:59756 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-21 17:46:33,112 CST [Server] INFO: [Server] Dashboard disconnected from progress stream (0 remain).
+2026-09-21 17:46:33,714 CST [Server] INFO: [Server] Terminate requested from the dashboard (or app exit failsafe).
+2026-09-21 17:46:33,715 CST [PodManager] INFO: [PodManager] Terminate requested (dashboard request) but no pod exists - nothing to do, cost is $0.00.
+2026-09-21 17:46:33,715 CST [uvicorn.access] INFO: 127.0.0.1:59769 - "POST /api/pod/terminate HTTP/1.1" 200
+2026-09-21 17:46:33,716 CST [DesktopApp] INFO: [DesktopApp] Exit failsafe fired: pod termination requested.
+2026-09-21 17:46:33,720 CST [DataBackup] INFO: [DataBackup] Backed up recipe_library.json (302.0 KB) -> C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\backups\20260921_174633\recipe_library.json
+2026-09-21 17:46:33,722 CST [DataBackup] INFO: [DataBackup] Backed up model_tracking.json (27.6 KB) -> C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\backups\20260921_174633\model_tracking.json
+2026-09-21 17:46:33,723 CST [DataBackup] INFO: [DataBackup] Backed up custom_node_registry.json (0.9 KB) -> C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\backups\20260921_174633\custom_node_registry.json
+2026-09-21 17:46:33,724 CST [DataBackup] INFO: [DataBackup] Backup complete: 3 file(s) copied to C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\backups\20260921_174633.
 --- Assistant messages pane ---
-Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
-Create an image that is extremely unique, creative, seductive, and tells and enticing story. It must have explicit sexual content and have full body nudity.
-Thinking
-
-Here's my plan - a unique, story-driven scene with explicit full-body nudity: an ancient sunken grotto at moonrise, a nude priestess glistening with oily skin traced in silver runes, offering a glowing elixir to the water - seductive, cinematic, and built around your proven favorites.
-
-Chosen combination:
-
-Diffusion: krea2Raw_v10 (your top-rated for realism + large supple breasts)
-Text encoder: qwen3vl_4b_fp8_scaled + VAE: qwen_image_vae (required companions)
-LoRAs: realism_engine_krea2_v3.1 (realism), snofs_krea_v1_nostrip (natural breast look), RealisticSnapshotKrea2 (skin detail)
-Settings: euler / simple, 8 steps, CFG 1 (Krea-2 turbo), resolution follows model (2K 16:9)
-
-Checklist: prompt OK negative OK models OK complete-set OK combo OK pod OK order OK
-
-Proposed plan (15 steps)
-Unique seductive story scene, full-body explicit
--> set_prompt: "A forbidden midnight ritual in an ancient sunken grotto. A breathtakingly beautiful young woman in full nude, large supple natural breasts with erect nipples, kneels at the edge of a moonlit pool, her glistening oily skin traced with faint silver-blue runes, lips parted in a seductive invitation, one hand caressing her inner thigh as she offers a glowing elixir to the water. Cinematic blue-hour lighting, drifting mist, bioluminescent reflections on wet skin, water droplets beading on her breasts and thighs, spread legs with her pussy exposed and glistening, photorealistic skin with visible pores, explicit, intimate, dreamlike atmosphere, story-driven composition"
-Quality baseline negative
--> set_negative_prompt: "bad anatomy, bad hands, extra fingers, deformed fingers, extra limbs, lowres, jpeg artifacts, watermark, signature, blurry, plastic skin, airbrushed, waxy, smooth featureless skin, mutated, disfigured, text, logo, clothes, underwear"
-Krea-2 turbo steps
--> set_steps: "8"
-Krea-2 turbo CFG
--> set_cfg: "1"
-Sampler
--> set_sampler: "euler"
-Scheduler
--> set_scheduler: "simple"
-Diffusion model (exceptional realism per your notes)
--> add diffusion_models: krea2Raw_v10_2951485.safetensors - https://civitai.com/api/download/models/3072329
-Required text encoder
--> add text_encoders: qwen3vl_4b_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
-Required VAE
--> add vae: qwen_image_vae.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
-Realism LoRA
--> add loras: realism_engine_krea2_v3.1.safetensors - https://huggingface.co/yufusoft/realism_engine_krea2_v3.1/resolve/main/realism_engine_krea2_v3.1.safetensors
-Natural breast LoRA
--> add loras: snofs_krea_v1_nostrip.safetensors - https://civitai.com/api/download/models/3089248
-Skin detail LoRA
--> add loras: RealisticSnapshotKrea2.safetensors - https://civitai.com/api/download/models/3084537
-Build fresh workflow from queued models
--> build_workflow
-Launch pod (starts billing, GPU auto-chosen)
--> launch_pod
-queue an image generation (6 model(s))
--> enqueue_generation
-[wait] Sending this plan to the agent engine...
-OK Agent run ag_08d92095bcb6 started - running autonomously (no approvals needed).
-OK Agent run finished.
-? Step 1: Unique seductive story scene, full-body explicit
-OK Prompt updated.
-? Step 2: Quality baseline negative
-OK Negative prompt updated.
-? Step 3: Krea-2 turbo steps
-OK Steps updated.
-? Step 4: Krea-2 turbo CFG
-OK CFG updated.
-? Step 5: Sampler
-OK Sampler set (used when building a fresh workflow).
-? Step 6: Scheduler
-OK Scheduler set (used when building a fresh workflow).
-? Step 7: Diffusion model (exceptional realism per your notes)
-OK Model queued: krea2Raw_v10_2951485.safetensors (diffusion_models).
-? Step 8: Required text encoder
-OK Model queued: qwen3vl_4b_fp8_scaled.safetensors (text_encoders).
-? Step 9: Required VAE
-OK Model queued: qwen_image_vae.safetensors (vae).
-? Step 10: Realism LoRA
-OK Model queued: realism_engine_krea2_v3.1.safetensors (loras).
-? Step 11: Natural breast LoRA
-OK Model queued: snofs_krea_v1_nostrip.safetensors (loras).
-? Step 12: Skin detail LoRA
-OK Model queued: RealisticSnapshotKrea2.safetensors (loras).
-? Step 13: Build fresh workflow from queued models
-OK Workflow built from the queued models and saved (wf_8d5276d1d37d7bd1) - it is now the active generation source.
-? Step 14: Launch pod (starts billing, GPU auto-chosen)
-OK Pod launch started (RTX A5000 - 24 GB VRAM) - waiting for it to boot.
-? Step 15: {"type":"enqueue_generation","models":[{"type":"diffusion_models","url":"https://civitai.com/api/download/models/3072329","filename":"krea2Raw_v10_2951485.safetensors"},{"type":"text_encoders","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors","filename":"qwen3vl_4b_fp8_scaled.safetensors"},{"type":"vae","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors","filename":"qwen_image_vae.safetensors"},{"type":"loras","url":"https://huggingface.co/yufusoft/realism_engine_krea2_v3.1/resolve/main/realism_engine_krea2_v3.1.safetensors","filename":"realism_engine_krea2_v3.1.safetensors"},{"type":"loras","url":"https://civitai.com/api/download/models/3089248","filename":"snofs_krea_v1_nostrip.safetensors"},{"type":"loras","url":"https://civitai.com/api/download/models/3084537","filename":"RealisticSnapshotKrea2.safetensors"}],"params":{"prompt":"A forbidden midnight ritual in an ancient sunken grotto. A breathtakingly beautiful young woman in full nude, large supple natural breasts with erect nipples, kneels at the edge of a moonlit pool, her glistening oily skin traced with faint silver-blue runes, lips parted in a seductive invitation, one hand caressing her inner thigh as she offers a glowing elixir to the water. Cinematic blue-hour lighting, drifting mist, bioluminescent reflections on wet skin, water droplets beading on her breasts and thighs, spread legs with her pussy exposed and glistening, photorealistic skin with visible pores, explicit, intimate, dreamlike atmosphere, story-driven composition","negative_prompt":"bad anatomy, bad hands, extra fingers, deformed fingers, extra limbs, lowres, jpeg artifacts, watermark, signature, blurry, plastic skin, airbrushed, waxy, smooth featureless skin, mutated, disfigured, text, logo, clothes, underwear","steps":8,"cfg":1,"sampler":"euler","scheduler":"simple","width":0,"height":0,"seed":0,"lora_strength":0.8},"intent":"Unique story-driven explicit scene: grotto elixir ritual at moonrise - judges creativity, realism, and seductive mood"}
-OK Enqueued generation job qj_e7283a565f1f (position 1) - the pod will generate it when its turn comes.
-[Agent] Run ag_08d92095bcb6 finished: done. (15 step(s) succeeded)
+(could not read the assistant messages pane)
 
 Overall: 0/1 passed, 1 failed. Exit code 1.
