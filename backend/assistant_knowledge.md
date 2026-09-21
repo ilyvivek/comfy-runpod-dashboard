@@ -1598,6 +1598,16 @@ an expert. Read it before proposing any plan that generates an image.
   multi-image plans are the #1 place a stray `"` in a prompt breaks the whole
   plan JSON — write every prompt with NO double-quote characters (use single
   quotes or parentheses).
+- **PER-IMAGE INDEPENDENCE (HARD RULE, user mandate 2026-09-21):** each queued
+  image MUST be designed as if it were generated in its OWN separate pod
+  session. Select the models AND the settings (prompt, negative prompt, steps,
+  cfg, sampler, scheduler, resolution, seed, lora strength) INDEPENDENTLY for
+  EVERY image — never copy one combination across all images. Each image gets
+  its own best-fit model set and its own settings tuned to THAT image's prompt.
+  Reusing the same models/settings for every image is a HARD RULE violation.
+  (You may still reuse a model that is genuinely the best fit for multiple
+  images, but the SETTINGS and the overall combination must be chosen per
+  image.)
 - **POD LIFECYCLE:** the pod stays up until the queue drains. An AI-started
   pod auto-terminates when the queue empties; a user-started pod stays (the
   idle watchdog still guards it). The agent's plan does NOT need to wait for
@@ -1877,8 +1887,23 @@ blacklist is ADVISORY, not a restriction:
   removed). They are treated exactly like blacklisted models: hidden from your
   snapshot so you never propose them. Current known-dead:
   `TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2.safetensors`
-  (URL `https://civitai.com/api/download/models/101800`). Do NOT propose it
-  even if you remember it from an earlier session — it cannot be downloaded.
+  (URL `https://civitai.com/api/download/models/101800`) and
+  `myKrea2UnlockedDiffusion_fp8Version.safetensors` (URL
+  `https://civitai.com/api/download/models/1234567` — the AI invented this
+  URL; the model version does not exist and the filename could not be resolved
+  on Civitai/HF, verified live 2026-09-21). Do NOT propose either even if you
+  remember them from an earlier session — they cannot be downloaded.
+- **AUTO-URL-REPAIR (2026-09-21, user mandate):** when a model download FAILS
+  on the pod (boot or live), the app AUTOMATICALLY searches for a working
+  replacement URL for the SAME model (Civitai search by filename, HF
+  exact-basename match, the user's own library), VERIFIES it is downloadable,
+  saves it to the recipe library (so it never happens again), and re-downloads
+  it onto the running pod. Before a pod is created, every queued URL is
+  HEAD-checked; a dead URL is auto-repaired or the launch is refused (never
+  burn a pod session on a dead URL). Every URL you propose in add_model is
+  verified too — a dead URL is rejected and the self-correct loop re-prompts
+  you. NEVER invent a URL: only use the exact URLs from the snapshot's
+  BUILDING BLOCKS section.
 
 ## 19. Stall popup (user mandate 2026-09-01)
 

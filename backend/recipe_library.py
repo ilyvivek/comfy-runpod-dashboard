@@ -1632,3 +1632,28 @@ def update_model_url(filename: str, new_url: str) -> dict[str, Any]:
         logger.info("[RecipeLib] Recorded new model '%s' with URL %.120s (stall replace).", filename, new_url)
     save_library(data)
     return {"ok": True, "filename": filename, "url": new_url}
+
+
+def clear_model_url(filename: str) -> dict[str, Any]:
+    """Clear a model's download URL in the LOCAL RECIPE DATABASE.
+
+    Used by the automatic URL-repair flow (backend/url_repair.py): before
+    searching for a replacement, the old (dead) URL is cleared so the resolver
+    does NOT find it in the library and return it unchanged. The entry keeps
+    its type/directory metadata; url_status is set to "dead" so the UI can show
+    why the model has no link.
+    """
+    filename = str(filename or "").strip()
+    if not filename:
+        return {"ok": False, "error": "No model filename given."}
+    data = load_library()
+    data.setdefault("models", {})
+    existing = data["models"].get(filename)
+    if not existing:
+        return {"ok": False, "error": f"Model '{filename}' is not in the library."}
+    existing["url"] = ""
+    existing["url_status"] = "dead"
+    existing["updated_ts"] = time.time()
+    save_library(data)
+    logger.info("[RecipeLib] Cleared URL for model '%s' (marked dead — awaiting a replacement).", filename)
+    return {"ok": True, "filename": filename}

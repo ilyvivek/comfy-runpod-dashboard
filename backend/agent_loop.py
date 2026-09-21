@@ -696,6 +696,20 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 f"add_model url host '{_host}' is not a known model host. "
                 "The model must pull from huggingface.co / civitai.com / civitai.red / github.com."
             )
+        # URL HALLUCINATION GUARD (2026-09-21, seen live): the AI once queued a
+        # fake Civitai URL (civitai.com/api/download/models/1234567 -> HTTP 404)
+        # that burned a whole pod session. A dead URL is rejected HERE so the
+        # self-correct loop re-prompts the model before any money is spent.
+        try:
+            from backend.url_repair import verify_download_url
+            _check = await verify_download_url(url, str(action.get("model_type") or action.get("type") or ""))
+        except Exception as exc:
+            _check = {"ok": False, "detail": f"verification failed ({exc})"}
+        if not _check.get("ok"):
+            raise RuntimeError(
+                f"add_model url for '{url[:80]}' is DEAD ({_check.get('detail')}). "
+                "Use a working download URL from the snapshot's BUILDING BLOCKS section."
+            )
         model = {
             "type": str(action.get("model_type") or action.get("type") or "checkpoints"),
             "url": url,

@@ -176,6 +176,35 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
             "These files will be MISSING on the pod and generation will fail with 'not in []'.",
             data["failed_files"],
         )
+        # AUTO-URL-REPAIR (2026-09-21, user mandate): a failed download is no
+        # longer just logged — the app searches for a working replacement URL,
+        # verifies it, saves it to the recipe library (so it never happens
+        # again), and re-downloads it onto the running pod. Runs in the
+        # background so the boot wait is never blocked.
+        try:
+            from backend.url_repair import auto_repair_failed_models
+            queued = runpod_manager.state.queued_models or []
+            failed_names = list(data["failed_files"])
+
+            async def _repair_and_broadcast() -> None:
+                repairs = await auto_repair_failed_models(failed_names, queued)
+                ok = [r for r in repairs if r.get("ok")]
+                bad = [r for r in repairs if not r.get("ok")]
+                if ok:
+                    await broadcast({
+                        "type": "model_url_repaired",
+                        "data": {
+                            "repaired": [{"filename": r["filename"], "new_url": r.get("new_url", "")} for r in ok],
+                            "failed": [{"filename": r["filename"], "error": r.get("error", "")} for r in bad],
+                        },
+                    })
+                if bad:
+                    logger.warning("[Server] Auto-repair could not fix %d model(s): %s",
+                                   len(bad), ", ".join(f"{r.get('filename')} ({r.get('error')})" for r in bad))
+
+            asyncio.create_task(_repair_and_broadcast())
+        except Exception as exc:
+            logger.warning("[Server] Auto-repair kickoff failed (non-fatal): %s", exc)
     # STALL RELAY (2026-09-01): the pod only knows filenames — enrich the
     # event with the queued model's full metadata (url, type, size_mb) so
     # the frontend popup can show WHICH model stalled and where it was
@@ -438,6 +467,34 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
         logger.error("[Server] REFUSING to launch a pod with 0 queued models (gpu=%s) — a pod with no models cannot generate. Nothing was created and nothing is billed.", req.gpu_label or req.gpu_id)
         raise HTTPException(status_code=409, detail="No models are queued. Add at least one model (e.g. via propose_combos → add_model) before launching a pod — a pod with no models cannot generate an image.")
 
+    # PRE-LAUNCH URL VALIDATION (2026-09-21, user mandate): HEAD-check every
+    # queued model URL BEFORE creating the pod. A dead URL (HTTP 404 — removed
+    # model or an AI-invented link) is auto-repaired (search + verify + save to
+    # the recipe library). If a model has NO working URL and cannot be repaired,
+    # refuse to launch — never burn a pod session (and money) on a dead URL.
+    try:
+        from backend.url_repair import preflight_validate_models
+        preflight = await preflight_validate_models([m.model_dump() for m in req.models])
+        if preflight.get("dead"):
+            names = ", ".join(f"{d.get('filename')} ({d.get('error')})" for d in preflight["dead"])
+            logger.error("[Server] REFUSING to launch: %d model(s) have no working download URL and could not be auto-repaired: %s. Nothing was created and nothing is billed.", len(preflight["dead"]), names)
+            raise HTTPException(
+                status_code=409,
+                detail=f"{len(preflight['dead'])} model(s) have no working download URL and could not be auto-repaired: {names}. "
+                       "Replace the URL in the Recipe Library (or remove the model) and try again.",
+            )
+        if preflight.get("repaired"):
+            logger.info("[Server] Pre-launch auto-repaired %d model URL(s): %s",
+                        len(preflight["repaired"]),
+                        ", ".join(r.get("filename", "?") for r in preflight["repaired"]))
+        # Use the repaired model list (updated URLs) for the actual launch.
+        launch_models = preflight["models"] if preflight["models"] else [m.model_dump() for m in req.models]
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("[Server] Pre-launch URL validation failed (non-fatal, continuing): %s", exc)
+        launch_models = [m.model_dump() for m in req.models]
+
     async def _on_boot(stage: int, label: str, status: str) -> None:
         """Relay staged boot progress (template → running → ComfyUI → models)."""
         await broadcast({"type": "boot_stage", "data": {"stage": stage, "total": 4, "label": label, "status": status}})
@@ -471,6 +528,33 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             logger.info("[Server] Live download COMPLETE: %s (%s MB).", ", ".join(d.get("name") for d in done), ", ".join(str(d.get("downloaded_mb")) for d in done))
         if failed:
             logger.error("[Server] Live download FAILED: %s — these files will be MISSING on the pod.", ", ".join(f.get("name") for f in failed))
+            # AUTO-URL-REPAIR (2026-09-21, user mandate): same as boot failures —
+            # search for a working replacement URL, save it to the recipe library,
+            # and re-download it onto the running pod.
+            try:
+                from backend.url_repair import auto_repair_failed_models
+                queued = runpod_manager.state.queued_models or []
+                failed_names = [f.get("name") for f in failed if f.get("name")]
+
+                async def _repair_live() -> None:
+                    repairs = await auto_repair_failed_models(failed_names, queued)
+                    ok = [r for r in repairs if r.get("ok")]
+                    bad = [r for r in repairs if not r.get("ok")]
+                    if ok:
+                        await broadcast({
+                            "type": "model_url_repaired",
+                            "data": {
+                                "repaired": [{"filename": r["filename"], "new_url": r.get("new_url", "")} for r in ok],
+                                "failed": [{"filename": r["filename"], "error": r.get("error", "")} for r in bad],
+                            },
+                        })
+                    if bad:
+                        logger.warning("[Server] Live auto-repair could not fix %d model(s): %s",
+                                       len(bad), ", ".join(f"{r.get('filename')} ({r.get('error')})" for r in bad))
+
+                asyncio.create_task(_repair_live())
+            except Exception as exc:
+                logger.warning("[Server] Live auto-repair kickoff failed (non-fatal): %s", exc)
         # STALL RELAY (same enrichment as boot progress): the pod only knows
         # filenames — attach the queued model's url/type/size so the popup can
         # show WHICH model stalled and where it was downloading from.
@@ -497,7 +581,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             gpu_id=req.gpu_id,
             gpu_label=req.gpu_label,
             cost_per_hr=req.cost_per_hr,
-            models=[m.model_dump() for m in req.models],
+            models=launch_models,
             custom_nodes=req.custom_nodes,
             container_disk_gb=req.container_disk_gb,
             gpu_candidates=[c.model_dump() for c in req.gpu_candidates],
@@ -575,6 +659,17 @@ async def pod_terminate() -> dict[str, Any]:
         logger.info("[Server] Cancelled the pod-readiness waiter (pod terminated).")
         _readiness_task = None
     state = await runpod_manager.terminate_pod(reason="dashboard request")
+    # QUEUE CANCEL ON MANUAL TERMINATION (2026-09-21, user mandate): the user's
+    # intent to stop billing implies they want the queued work stopped too.
+    # Without this, the queue worker kept waiting up to 900 s for a new pod
+    # after a manual termination (seen live 2026-09-21 11:51 run).
+    try:
+        from backend.generation_queue import generation_queue
+        cancelled = await generation_queue.cancel_all_pending(reason="manual pod termination")
+        if cancelled:
+            logger.info("[Server] Cancelled %d queued generation job(s) because the pod was terminated.", cancelled)
+    except Exception as exc:
+        logger.warning("[Server] Queue cancel on termination failed (non-fatal): %s", exc)
     # END-OF-SESSION REBUILD (2026-08-27, tiered GHCR design): when a family
     # image is stale (a new tier-2 model appeared since the last build), rebuild
     # it in the background so the NEXT pod boots refreshed. Between the new
@@ -1756,6 +1851,40 @@ async def pod_models_blacklist_get() -> dict[str, Any]:
     """Return the full blacklist (for UI management)."""
     from backend.model_blacklist import list_blacklisted
     return {"ok": True, "blacklisted": list_blacklisted()}
+
+
+@app.get("/api/hf/status")
+async def hf_status() -> dict[str, Any]:
+    """Check the HuggingFace token WITHOUT exposing it.
+
+    USER MANDATE (2026-09-21): the "Upload to HuggingFace" stall-popup button
+    failed with HTTP 401 for weeks because the token in .env was invalid. This
+    endpoint calls HF's whoami with the configured token and reports
+    {configured, valid, username, error} so the UI can show a clear green/red
+    status and the exact fix steps — no more guessing. The token itself is
+    NEVER returned or logged.
+    """
+    from backend.config import HF_TOKEN
+    if not HF_TOKEN:
+        return {"ok": True, "configured": False, "valid": False, "username": "", "error": "HF_TOKEN is not set in .env"}
+    try:
+        from backend.hf_upload import _hf_username
+        username = await _hf_username()
+        logger.info("[Server] HF token check: VALID (username=%s).", username)
+        return {"ok": True, "configured": True, "valid": True, "username": username, "error": ""}
+    except Exception as exc:
+        msg = str(exc)
+        logger.warning("[Server] HF token check: INVALID — %s", msg)
+        return {
+            "ok": True,
+            "configured": True,
+            "valid": False,
+            "username": "",
+            "error": msg,
+            "fix": "Generate a NEW 'Write' token at https://huggingface.co/settings/tokens, "
+                   "paste the FULL token (starts with hf_) into dist\\.env as HF_TOKEN=... "
+                   "(no quotes, no spaces), then restart the app.",
+        }
 
 
 @app.post("/api/pod/models/replace")

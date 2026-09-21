@@ -91,6 +91,11 @@ REST_INVALID_GPU_IDS = {
     "NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 1g.24gb",
     "NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 2g.48gb",
     "unknown",
+    # VERIFIED LIVE 2026-09-21 (11:47 run): the GraphQL catalog lists
+    # 'AMD Instinct MI350X OAM' but the REST gpuTypeIds enum does NOT include
+    # it — the deploy body was rejected with HTTP 400 "value must be one of
+    # ..." and the ladder wasted an attempt on it.
+    "AMD Instinct MI350X OAM",
 }
 
 

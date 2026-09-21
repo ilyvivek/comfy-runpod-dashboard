@@ -754,6 +754,16 @@ another on the SAME pod; the pod stays up until the queue drains, then an
 AI-started pod auto-terminates. You can also enqueue jobs while a pod is
 already generating.
 
+PER-IMAGE INDEPENDENCE (HARD RULE, user mandate 2026-09-21): each queued image
+MUST be designed as if it were generated in its OWN separate pod session. You
+MUST select the models AND the settings (prompt, negative prompt, steps, cfg,
+sampler, scheduler, resolution, seed, lora strength) INDEPENDENTLY for EVERY
+image — never copy one combination across all images. Each image gets its own
+best-fit model set and its own settings tuned to THAT image's prompt. Reusing
+the same models/settings for every image is a HARD RULE violation. (You may
+still reuse a model that is genuinely the best fit for multiple images, but the
+SETTINGS and the overall combination must be chosen per image.)
+
 JSON-ESCAPING HARD RULE (2026-09-21, live failure): every string value in the
 app-plan JSON (prompt, negative_prompt, note, context, url, filename, intent)
 MUST contain NO literal double-quote characters. A stray " terminates the JSON
@@ -1908,11 +1918,26 @@ async def autocomplete_recipe(draft: dict[str, Any]) -> dict[str, Any]:
                         fname = str(item.get("filename") or "").strip()
                         url = str(item.get("url") or "").strip()
                         if fname and url.startswith("http"):
+                            # URL HALLUCINATION GUARD (2026-09-21, seen live): the
+                            # AI once invented a fake Civitai URL
+                            # (civitai.com/api/download/models/1234567 -> HTTP 404)
+                            # that was saved to the recipe library and then burned a
+                            # whole pod session failing to download. Every AI-proposed
+                            # URL is now VERIFIED (HEAD/GET) before it is accepted.
+                            try:
+                                from backend.url_repair import verify_download_url
+                                check = await verify_download_url(url, str(item.get("type") or ""))
+                            except Exception as exc:
+                                check = {"ok": False, "detail": f"verification failed ({exc})"}
+                            if not check.get("ok"):
+                                logger.warning("[Assistant] REJECTED AI-proposed URL for '%s' (%s) — not saved.", fname, check.get("detail"))
+                                notes.append({"model": fname, "note": f"AI proposed a URL for '{fname}' but it failed verification ({check.get('detail')}) — not saved."})
+                                continue
                             for m in (draft.get("models") or []):
                                 if isinstance(m, dict) and str(m.get("filename") or "").strip() == fname:
                                     m["url"] = url
                                     m["url_status"] = "ai_resolved"
-                                    notes.append({"model": fname, "note": f"AI found the download URL for '{fname}'."})
+                                    notes.append({"model": fname, "note": f"AI found the download URL for '{fname}' (verified)."})
                                     break
                 break
     except Exception as exc:

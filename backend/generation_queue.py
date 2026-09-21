@@ -175,6 +175,36 @@ class GenerationQueue:
             return {"ok": True}
         return {"ok": False, "error": f"Job {job_id} is {job.status} — cannot cancel."}
 
+    async def cancel_all_pending(self, reason: str = "") -> int:
+        """Cancel EVERY pending/preparing/generating job (user mandate 2026-09-21).
+
+        Called when the user MANUALLY terminates the pod: their intent to stop
+        billing implies they want the queued work stopped too. Without this, the
+        queue worker kept waiting up to 900 s for a new pod after a manual
+        termination (seen live 2026-09-21 11:51 run: job qj_aa20ed3401d2 sat
+        "waiting for a pod to be launched (status=terminating)"). Returns how
+        many jobs were cancelled.
+        """
+        jobs = [j for j in self._jobs if j.status in ("pending", "preparing", "generating")]
+        for job in jobs:
+            if job.status in ("preparing", "generating") and job.prompt_id:
+                try:
+                    from backend.comfy_client import ComfyClient
+                    from backend.runpod_manager import runpod_manager
+                    client = ComfyClient(runpod_manager.state.proxy_base_url)
+                    try:
+                        await client.cancel_prompt(job.prompt_id)
+                    finally:
+                        await client.close()
+                except Exception as exc:
+                    logger.warning("[GenQueue] Could not cancel prompt %s on the pod: %s", job.prompt_id, exc)
+            job.status = "cancelled"
+            job.finished_at = time.time()
+        if jobs:
+            logger.info("[GenQueue] Cancelled %d queued job(s) (%s).", len(jobs), reason or "manual pod termination")
+            await self._broadcast_queue()
+        return len(jobs)
+
     async def clear_finished(self) -> int:
         """Remove done/failed/cancelled jobs. Returns how many were removed."""
         async with self._lock:

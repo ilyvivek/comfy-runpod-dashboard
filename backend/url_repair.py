@@ -1,0 +1,189 @@
+"""Automatic model-URL repair — the "a model failed to download" safety net.
+
+USER MANDATE (2026-09-21): when a model's download URL is dead (HTTP 404 — the
+Civitai version was removed, or the AI invented a fake URL), the app must NOT
+just log "the model will be missing". It must:
+
+  1. Search for a working replacement URL for the SAME model (Civitai search by
+     filename, HF exact-basename match, the user's own library).
+  2. VERIFY the replacement is actually downloadable before accepting it.
+  3. Save the working URL into the LOCAL RECIPE DATABASE so FUTURE pod sessions
+     never hit the dead URL again.
+  4. If the pod is still running, re-download the repaired model onto it so the
+     CURRENT session can still use it.
+
+This module is the shared implementation used by:
+  - the boot-progress relay (a model failed during pod setup),
+  - the live-download relay (a model failed after pod launch),
+  - the pre-launch validation (a dead URL is caught BEFORE any money is spent).
+
+All log messages are prefixed [URLRepair] and written in plain English.
+"""
+import logging
+from typing import Any
+
+import httpx
+
+from backend.civitai import is_civitai_url
+from backend.config import CIVITAI_API_KEY, HF_TOKEN
+
+logger = logging.getLogger("url_repair")
+
+
+async def verify_download_url(url: str, model_type: str = "") -> dict[str, Any]:
+    """Check whether a model download URL is ALIVE (downloadable).
+
+    Returns {"ok": True, "status", "size_mb", "detail"} for a live URL, or
+    {"ok": False, ...} for a dead one. CONSERVATIVE by design: only a
+    DEFINITELY-dead URL (HTTP 404/410, or a Civitai API rejection) is reported
+    dead. Ambiguous responses (400 from a presigned R2 bucket that rejects HEAD,
+    401/403 gated, 5xx) are reported ALIVE so a healthy-but-odd URL is never
+    wrongly repaired (seen live 2026-09-21: a working Civitai R2 URL answers
+    HEAD with HTTP 400 but downloads fine).
+    """
+    if not url or not url.startswith(("http://", "https://")):
+        return {"ok": False, "status": 0, "size_mb": 0, "detail": "not an http(s) URL"}
+    headers: dict[str, str] = {}
+    if is_civitai_url(url) and CIVITAI_API_KEY:
+        headers["Authorization"] = f"Bearer {CIVITAI_API_KEY}"
+    elif "huggingface.co" in url and HF_TOKEN:
+        headers["Authorization"] = f"Bearer {HF_TOKEN}"
+    try:
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            resp = await client.head(url, headers=headers)
+    except Exception as exc:
+        # Network error — do NOT call it dead (the URL may be fine; we just
+        # could not reach it). Report alive so nothing is wrongly repaired.
+        return {"ok": True, "status": 0, "size_mb": 0, "detail": f"unreachable ({exc}) — treated as alive"}
+    status = resp.status_code
+    if status in (404, 410):
+        return {"ok": False, "status": status, "size_mb": 0, "detail": "dead (HTTP 404/410 — the file or model version no longer exists)"}
+    if status in (200, 301, 302, 303, 307, 308):
+        size_mb = 0.0
+        try:
+            cl = resp.headers.get("Content-Length")
+            if cl:
+                size_mb = round(int(cl) / (1024 * 1024), 1)
+        except (TypeError, ValueError):
+            pass
+        return {"ok": True, "status": status, "size_mb": size_mb, "detail": "alive"}
+    # 400 (R2 presigned rejects HEAD), 401/403 (gated), 5xx — ambiguous, alive.
+    return {"ok": True, "status": status, "size_mb": 0, "detail": f"ambiguous (HTTP {status}) — treated as alive"}
+
+
+async def repair_model_url(filename: str, model_type: str, old_url: str = "") -> dict[str, Any]:
+    """Find, verify, and SAVE a working replacement URL for a dead model.
+
+    Returns {"ok": True, "filename", "new_url", "old_url"} on success, or
+    {"ok": False, "filename", "error"} when no replacement can be verified.
+    On success the recipe library is updated so FUTURE sessions use the new
+    link (the "never happens again" guarantee).
+    """
+    from backend.recipe_autocomplete import _resolve_model_url
+    from backend.recipe_library import clear_model_url, update_model_url
+
+    filename = str(filename or "").strip()
+    if not filename:
+        return {"ok": False, "filename": filename, "error": "no model filename given"}
+    # The resolver's step 2 looks the model up in the user's OWN library and
+    # would return the SAME dead URL — clear it first so the resolver searches
+    # Civitai/HF for a real replacement.
+    try:
+        clear_model_url(filename)
+    except Exception as exc:
+        logger.warning("[URLRepair] Could not clear the old URL for '%s' before resolving: %s", filename, exc)
+    try:
+        resolved = await _resolve_model_url(filename, model_type or "checkpoints")
+    except Exception as exc:
+        return {"ok": False, "filename": filename, "error": f"replacement search failed: {exc}"}
+    if not resolved or not resolved.get("url"):
+        return {"ok": False, "filename": filename, "error": "no replacement URL found on Civitai/HuggingFace"}
+    new_url = str(resolved["url"]).strip()
+    # VERIFY the replacement is actually downloadable before saving it.
+    check = await verify_download_url(new_url, model_type)
+    if not check.get("ok"):
+        return {"ok": False, "filename": filename, "error": f"replacement URL failed verification ({check.get('detail')})"}
+    try:
+        update_model_url(filename, new_url)
+    except Exception as exc:
+        return {"ok": False, "filename": filename, "error": f"recipe library update failed: {exc}"}
+    logger.info(
+        "[URLRepair] Repaired '%s' (was %.120s -> now %.120s, verified HTTP %s).",
+        filename, old_url, new_url, check.get("status"),
+    )
+    return {"ok": True, "filename": filename, "new_url": new_url, "old_url": old_url}
+
+
+async def auto_repair_failed_models(failed_names: list[str], queued_models: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Auto-repair every model that failed to download on the pod.
+
+    For each failed filename, find its queued entry (url/type), repair it, and
+    if the pod is still running, kick off a LIVE re-download with the new URL so
+    the current session can still use the model. Returns the per-model results.
+    """
+    repairs: list[dict[str, Any]] = []
+    for name in failed_names or []:
+        match = next((m for m in (queued_models or []) if (m.get("filename") or "") == name), None)
+        if not match:
+            logger.warning("[URLRepair] Failed model '%s' is not in the queued list — nothing to repair.", name)
+            continue
+        result = await repair_model_url(name, match.get("type") or "checkpoints", match.get("url", ""))
+        repairs.append(result)
+        if result.get("ok"):
+            # Re-download the repaired model onto the RUNNING pod (live).
+            try:
+                from backend.runpod_manager import runpod_manager
+                if runpod_manager.state.status in ("running", "starting", "creating"):
+                    await runpod_manager.download_models_live([
+                        {"filename": name, "url": result["new_url"], "type": match.get("type") or "checkpoints"}
+                    ])
+                    logger.info("[URLRepair] Re-downloading repaired model '%s' onto the running pod.", name)
+            except Exception as exc:
+                logger.warning("[URLRepair] Live re-download of repaired model '%s' failed: %s", name, exc)
+        else:
+            logger.warning("[URLRepair] Could not auto-repair '%s': %s", name, result.get("error"))
+    return repairs
+
+
+async def preflight_validate_models(models: list[dict[str, Any]]) -> dict[str, Any]:
+    """Pre-launch URL validation: catch dead URLs BEFORE a pod is created.
+
+    HEAD-checks every queued model URL. A DEFINITELY-dead URL (404/410) is
+    auto-repaired (resolve + verify + save to the library). Returns:
+      {"models": <possibly-updated list>, "repaired": [...], "dead": [...]}
+    where "dead" lists models that could NOT be repaired — the caller should
+    refuse to launch (never burn a pod session on a dead URL).
+    """
+    if not models:
+        return {"models": models or [], "repaired": [], "dead": []}
+    updated: list[dict[str, Any]] = []
+    repaired: list[dict[str, Any]] = []
+    dead: list[dict[str, Any]] = []
+    for m in models:
+        entry = dict(m)
+        url = str(entry.get("url") or "").strip()
+        fname = entry.get("filename") or url.rsplit("/", 1)[-1] or "model.bin"
+        if not url:
+            dead.append({"filename": fname, "error": "no URL"})
+            continue
+        check = await verify_download_url(url, entry.get("type") or "")
+        if check.get("ok"):
+            updated.append(entry)
+            continue
+        # Dead URL — try to repair it.
+        logger.warning("[URLRepair] Pre-launch check: '%s' URL is dead (%s) — searching for a replacement.", fname, check.get("detail"))
+        result = await repair_model_url(fname, entry.get("type") or "checkpoints", url)
+        if result.get("ok"):
+            entry["url"] = result["new_url"]
+            entry["url_status"] = "auto_repaired"
+            repaired.append(result)
+            updated.append(entry)
+        else:
+            dead.append({"filename": fname, "error": result.get("error", "could not be repaired")})
+    if repaired:
+        logger.info("[URLRepair] Pre-launch: auto-repaired %d dead URL(s): %s",
+                    len(repaired), ", ".join(r.get("filename", "?") for r in repaired))
+    if dead:
+        logger.error("[URLRepair] Pre-launch: %d model(s) have NO working URL and could not be repaired: %s",
+                     len(dead), ", ".join(d.get("filename", "?") for d in dead))
+    return {"models": updated, "repaired": repaired, "dead": dead}

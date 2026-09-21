@@ -43,6 +43,13 @@ BLACKLIST_FILENAME = "model_blacklist.json"
 KNOWN_DEAD_MODELS: set[str] = {
     # https://civitai.com/api/download/models/101800 -> HTTP 404 (removed).
     "TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2.safetensors",
+    # https://civitai.com/api/download/models/1234567 -> HTTP 404 (the AI
+    # invented this URL — model version 1234567 does not exist; the filename
+    # itself could not be resolved on Civitai or HuggingFace, verified live
+    # 2026-09-21). The AI proposed it from the recipe library and the pod
+    # download failed. Hidden from the AI snapshot so it is never proposed
+    # again; the user can still use it manually if they find a real source.
+    "myKrea2UnlockedDiffusion_fp8Version.safetensors",
 }
 
 

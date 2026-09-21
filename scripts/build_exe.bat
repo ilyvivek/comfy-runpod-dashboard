@@ -48,6 +48,8 @@ echo [INFO] Building standalone executable with PyInstaller ...
     --hidden-import backend.model_blacklist ^
     --hidden-import backend.hf_upload ^
     --hidden-import backend.pod_logs_archive ^
+    --hidden-import backend.url_repair ^
+    --hidden-import backend.generation_queue ^
     --hidden-import json_repair ^
     desktop_app.py
 
