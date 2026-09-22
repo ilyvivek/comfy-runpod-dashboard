@@ -173,6 +173,33 @@ class AppDriver:
         self.log("AppDriver: AI Assistant panel opened (#assistant-tab JS-clicked, .open class present).")
         return True
 
+    async def set_baked_image_toggle(self, on: bool = True, timeout_s: float = 10.0) -> bool:
+        """Turn the "Use pre-built ComfyUI image" toggle ON/OFF.
+
+        The toggle is a checkbox (`#use-baked-image`) whose state the app persists
+        in localStorage (key `useBakedImage`, "1"/"0") and sends with EVERY agent
+        run as `use_baked_image` (frontend/app.js). Set BOTH the checkbox and
+        localStorage, then dispatch a `change` event so the app's own handler runs
+        (it saves the value and logs the change) — otherwise the app's in-memory
+        state and the persisted value can disagree.
+        """
+        script = (
+            "() => {"
+            f"  const on = {str(bool(on)).lower()};"
+            "  try { localStorage.setItem('useBakedImage', on ? '1' : '0'); } catch (e) {}"
+            "  const el = document.querySelector('#use-baked-image');"
+            "  if (!el) return false;"
+            "  el.checked = on;"
+            "  el.dispatchEvent(new Event('change', { bubbles: true }));"
+            "  return true;"
+            "}"
+        )
+        ok = await self._bounded("set_baked_image_toggle", self.page.evaluate(script), timeout_s)
+        if not ok:
+            raise TimeoutError("AppDriver: set_baked_image_toggle: #use-baked-image not found in the DOM.")
+        self.log(f"AppDriver: 'Use pre-built ComfyUI image' toggle set to {'ON' if on else 'OFF'}.")
+        return True
+
     async def send_prompt(self, text: str, timeout_s: float = 20.0) -> bool:
         """Type the prompt into the chat box and click Send (Enter also works)."""
         await self._bounded("send_prompt.fill", self.page.fill("#assistant-input", text, timeout=timeout_s * 1000), timeout_s + 5)

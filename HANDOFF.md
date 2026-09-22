@@ -1687,10 +1687,18 @@ run, see the last bullet):
   for 5 minutes, the log shows `has produced NO setup progress after ...` plus a
   diagnostic dump — and the pod is NOT terminated.
   What failure looks like → the pod is terminated early (that would violate §5a).
-- **Harness run (user-approved):** `.\venv\Scripts\python.exe scripts\test\run.py ai_agent_generate`
-  with the toggle ON.
-  Expected → the pod boots from the baked image and an image is generated.
-  What failure looks like → the run fails at the pod-boot check (report the log).
+- **Harness run (user-approved) — ALREADY PASSED 9/9 (2026-09-22):**
+  `.\venv\Scripts\python.exe scripts\test\run.py ai_agent_generate` with the toggle
+  forced ON by the new `AppDriver.set_baked_image_toggle()`. VERIFIED LIVE:
+  `Backfilled the base image size: 21.8 GB`, `Launching pod from baked image
+  ghcr.io/comfyrunpod/comfy-base:latest`, `occupies ~21.8 GB of the container disk`,
+  `Disk sized up to 43 GB (user asked 30 GB)`, `*** COMFYUI FULLY BOOTED *** after
+  221 s`, `Job ... DONE — 1 output file(s): dist\outputs\2026-09-22\100124_ComfyRunPod_00001_.png`.
+  NOTE: the harness's default 5-min cap is too tight for the full flow (the AI
+  took ~1:32 to plan and the GPU deploy ladder ~2 min of sold-out retries, so a
+  cold pod only got ~1 min to boot); the passing run used
+  `set CRD_TEST_TIMEOUT_MIN=12`. The 5-min cap is a TEST parameter — the app's
+  own generate wait is 900 s and was NOT changed.
 
 ### 3AV. USER MUST VERIFY THE SESSION-91 FIXES (exe REBUILT 2026-09-22; baked-image fix VERIFIED via harness)
 
