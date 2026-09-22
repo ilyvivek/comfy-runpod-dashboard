@@ -1251,6 +1251,14 @@ correct shape yourself). Shape:
   set_negative_prompt, add_model, build_workflow, launch_pod,
   enqueue_generation, terminate_pod, use_recipe, ...). NEVER invent an action
   type (e.g. "generate_images") — the app rejects unknown types.
+- EVERY step MUST carry an "action" object with a "type". NEVER write name-only
+  steps like {"step": "launch_gpu", "notes": "..."} — "launch_gpu" and
+  "wait_for_pod" are NOT action types and the whole plan is rejected (seen
+  live 2026-09-22 14:58). The pod wait and GPU pick are AUTOMATIC: launch_pod
+  blocks until ComfyUI is ready and the app picks the GPU.
+- The block content is JSON ONLY. NEVER Markdown headings (#), bullet lists,
+  or YAML "- action:" lines inside the block (seen live 2026-09-22 15:16) —
+  the app flags the block as unusable and asks you to resend.
 - Multi-image requests: N enqueue_generation steps, one per image.
 - The JSON-escaping rule (no literal `"` inside string values) applies to
   every string value in the block.

@@ -1675,6 +1675,14 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
 _ACTIONS_RE = re.compile(r"```app-actions\s*(\{.*\})[^}]*$", re.DOTALL)
 # Agent-mode plan block: {"plan": [ {step, action, note}, ... ]}
 _PLAN_RE = re.compile(r"```app-plan\s*(\{.*\})[^}]*$", re.DOTALL)
+# GENERIC app-plan fence (2026-09-22, seen live 15:16): the model sometimes
+# fills the fence with MARKDOWN/YAML ("# ===== App Plan =====", "## Step 1:",
+# "- action: launch_pod") instead of ONE JSON object. _PLAN_RE requires the
+# content to start with '{', so such a block was INVISIBLE to the parser — the
+# reply was treated as prose and the retry message LIED ("contained NO
+# app-plan block"), which the model's own thinking quoted in confusion. This
+# matcher catches ANY app-plan fence so the block is honestly flagged.
+_PLAN_FENCE_RE = re.compile(r"```app-plan\s*(.*?)```", re.DOTALL)
 # PLAN-OR-ACTIONS GUARD (live-confirmed BUG-#1, e2e 2026-09-02): when the user
 # is asking to create/generate an image and the model emits ONLY app-actions
 # (no app-plan), the dashboard's frontend POSTs plan=[] to /api/agent/start
@@ -2042,6 +2050,49 @@ def _convert_invented_plan_dict(obj: Any) -> list[dict[str, Any]]:
     return steps
 
 
+def _normalize_plan_steps(plan: list[Any]) -> tuple[bool, str]:
+    """Validate/normalize agent-plan steps in place; return (ok, problem).
+
+    Seen live 2026-09-22 14:58 (prompt 'Create image'): the model emitted a
+    {"plan": [ ... ]} whose steps were NAME-ONLY objects —
+    {"step": "launch_gpu", "notes": "...", "inputs_config": null} — with NO
+    "action" object. The plan passed extraction as 'valid', the AgentLoop then
+    failed step 1 with 'Plan step has no action type', and the self-correct
+    loop burned another 1-3 minute model round-trip to recover. Catch that
+    HERE: salvage steps that carry their action fields at the TOP level
+    ({"step": 1, "type": "set_prompt", "value": ...} — the AgentLoop already
+    tolerates that shape, so wrapping it is safe), and honestly flag the plan
+    for a retry when a step has NO runnable action at all (never silently
+    drop a step — a dropped launch_pod or add_model silently changes what
+    runs).
+    """
+    for idx, step in enumerate(plan):
+        if not isinstance(step, dict):
+            return False, f"plan step {idx + 1} is not an object (got {type(step).__name__})"
+        action = step.get("action")
+        if action is None:
+            if step.get("type"):
+                # SALVAGE: action fields at the top level of the step — wrap
+                # everything except the step/note bookkeeping keys.
+                wrapped = {k: v for k, v in step.items() if k not in ("step", "note")}
+                step["action"] = wrapped
+                logger.info(
+                    "[Assistant] Plan step %d carried its action fields at the top level (type=%s) — wrapped them into an action object.",
+                    idx + 1, step.get("type"),
+                )
+                continue
+            return False, (
+                f"plan step {idx + 1} has NO action object with a type "
+                f"(raw step: {json.dumps(step, ensure_ascii=False)[:200]})"
+            )
+        if not isinstance(action, dict) or not str(action.get("type") or "").strip():
+            return False, (
+                f"plan step {idx + 1} has an action without a type "
+                f"(raw action: {json.dumps(action, ensure_ascii=False)[:200]})"
+            )
+    return True, ""
+
+
 def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, list[dict[str, Any]], str]:
     """Split proposed ```app-actions and ```app-plan blocks out of the reply.
 
@@ -2057,6 +2108,24 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
     """
     # Agent-mode plan block takes precedence over a single actions list.
     plan_match = _PLAN_RE.search(reply)
+    if not plan_match:
+        # GENERIC FENCE FALLBACK (2026-09-22, seen live 15:16): an ```app-plan
+        # fence whose content is Markdown/YAML never matches _PLAN_RE (which
+        # requires '{' right after the fence), so the block was invisible and
+        # the prose-retry message LIED ("contained NO app-plan block") — the
+        # model's own thinking quoted that lie in confusion and re-emitted
+        # prose. Catch ANY non-empty app-plan fence here and flag it honestly.
+        fence_match = _PLAN_FENCE_RE.search(reply)
+        if fence_match and fence_match.group(1).strip():
+            raw_fence = fence_match.group(1).strip()
+            logger.warning(
+                "[Assistant] An app-plan fence is present but its content is NOT JSON (starts with: %.120r) — flagging for an honest retry.",
+                raw_fence,
+            )
+            cleaned = _PLAN_FENCE_RE.sub("", reply).strip()
+            return cleaned, [], True, (
+                "the app-plan block did not contain ONE JSON object — it contained Markdown/YAML text"
+            ), [], raw_fence
     plan: list[dict[str, Any]] = []
     if plan_match:
         raw_plan = plan_match.group(1)
@@ -2112,6 +2181,22 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
                 logger.warning(
                     "[Assistant] Plan block was invalid JSON (%s) — flagging for a retry. Raw: %.300s",
                     error_text or "not a JSON object with a plan list", raw_plan,
+                )
+        if plan and not invalid_plan:
+            # STEP-SHAPE VALIDATION (2026-09-22, seen live 14:58): name-only
+            # steps ({"step": "launch_gpu", "notes": ...}) used to pass as a
+            # 'valid' plan and fail later inside the AgentLoop ("Plan step has
+            # no action type"), costing an extra self-correct round-trip.
+            # Validate here: salvage top-level-action steps, honestly flag
+            # unrunnable ones.
+            ok, problem = _normalize_plan_steps(plan)
+            if not ok:
+                invalid_plan = True
+                error_text = error_text or problem
+                plan = []
+                logger.warning(
+                    "[Assistant] Plan block had UNRUNNABLE step(s) (%s) — flagging for an honest retry instead of letting the AgentLoop fail mid-run.",
+                    problem,
                 )
         cleaned = _PLAN_RE.sub("", reply).strip()
         return cleaned, [], invalid_plan, error_text, plan, raw_plan
@@ -2392,7 +2477,7 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
         {"role": "user", "content": (
             message
             + "\n\n[Live app state]\n" + await _build_state_snapshot(ui_state)
-            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Prose for the user comes BEFORE the block."
+            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Prose for the user comes BEFORE the block. The block is ONE JSON object: {\"plan\": [ {\"step\": 1, \"action\": {\"type\": \"...\", ...}, \"note\": \"...\"} ]} — every step carries an action object with a type; NEVER Markdown headings or YAML lists inside the block."
         )},
     ]
     payload = {"model": _active_model, "messages": messages, "temperature": CREATIVE_TEMPERATURE, **_reasoning_effort_payload()}
@@ -2491,9 +2576,16 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
                     + (f" — it was NOT valid JSON (the parser said: {json_error})" if json_error else " — it was valid JSON but did NOT follow the required shape (ONE JSON object whose top-level key is \"actions\" or \"plan\" and whose value is a LIST of step objects; never invented top-level keys like app_plan / launch_pod / model_queue_downloads / comfyui_workflow_build)")
                     + ", so it was dropped. Send your reply again: "
                     "keep the same explanation and the same proposals, and make sure the "
-                    "app-actions fenced block contains exactly ONE complete JSON object like "
-                    '{"actions": [ ... ]} with no text and no extra braces after the final closing brace.'
-                    " CRITICAL (2026-09-21): the most common cause is a literal double-quote "
+                    + (
+                        "```app-plan fenced block contains exactly ONE complete JSON object like "
+                        '{"plan": [ {"step": 1, "action": {"type": "<action type>", ...}, "note": "..."} ]} '
+                        "— every step carries an action object with a type; NEVER Markdown headings (#) "
+                        "or YAML lists inside the block, and no text after the final closing brace."
+                        if _raw_plan
+                        else "app-actions fenced block contains exactly ONE complete JSON object like "
+                        '{"actions": [ ... ]} with no text and no extra braces after the final closing brace.'
+                    )
+                    + " CRITICAL (2026-09-21): the most common cause is a literal double-quote "
                     'character (") inside a prompt/note/url string value, which terminates the '
                     "JSON string early and breaks the whole block. REWRITE every string value so "
                     'it contains NO double-quote characters at all — use single quotes or '
@@ -2559,6 +2651,8 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
                     + "For a generation request you MUST end your reply with exactly one ```app-plan block: ONE JSON object "
                       'whose ONLY top-level key is "plan" and whose value is a LIST of step objects — '
                       '{"plan": [{"step": 1, "action": {"type": "<action type>", ...}, "note": "..."}]}. '
+                      "NEVER Markdown headings (#) or YAML lists inside the block — JSON only. "
+                      "NEVER Markdown headings (#) or YAML lists inside the block — JSON only. "
                       "NEVER use invented top-level keys (app_plan, launch_pod, model_queue_downloads, "
                       "comfyui_workflow_build, generate, save_locally, job_instructions_for_ui) — every model queue, "
                       "workflow build, pod launch, and generation must be a STEP with an action.type. The plan is the "
@@ -2623,7 +2717,7 @@ async def chat_stream(
         {"role": "user", "content": (
             message
             + "\n\n[Live app state]\n" + await _build_state_snapshot(ui_state)
-            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Prose for the user comes BEFORE the block."
+            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Prose for the user comes BEFORE the block. The block is ONE JSON object: {\"plan\": [ {\"step\": 1, \"action\": {\"type\": \"...\", ...}, \"note\": \"...\"} ]} — every step carries an action object with a type; NEVER Markdown headings or YAML lists inside the block."
         )},
     ]
     payload = {
@@ -2740,10 +2834,17 @@ async def chat_stream(
                             + (f" — it was NOT valid JSON (the parser said: {json_error})" if json_error else " — it was valid JSON but did NOT follow the required shape (ONE JSON object whose top-level key is \"actions\" or \"plan\" and whose value is a LIST of step objects; never invented top-level keys like app_plan / launch_pod / model_queue_downloads / comfyui_workflow_build)")
                             + ", so it was dropped. Send your reply "
                             "again: keep the same explanation and the same proposals, and make sure the "
-                            "fenced block contains exactly ONE complete JSON object like "
-                            '{"actions": [ ... ]} or {"plan": [ ... ]} with no text and no extra braces '
-                            "after the final closing brace."
-                            " CRITICAL (2026-09-21): the most common cause is a literal double-quote "
+                            + (
+                                "```app-plan fenced block contains exactly ONE complete JSON object like "
+                                '{"plan": [ {"step": 1, "action": {"type": "<action type>", ...}, "note": "..."} ]} '
+                                "— every step carries an action object with a type; NEVER Markdown headings (#) "
+                                "or YAML lists inside the block, and no text after the final closing brace."
+                                if _raw_plan
+                                else "fenced block contains exactly ONE complete JSON object like "
+                                '{"actions": [ ... ]} or {"plan": [ ... ]} with no text and no extra braces '
+                                "after the final closing brace."
+                            )
+                            + " CRITICAL (2026-09-21): the most common cause is a literal double-quote "
                             'character (") inside a prompt/note/url string value, which terminates the '
                             "JSON string early and breaks the whole block. REWRITE every string value so "
                             'it contains NO double-quote characters at all — use single quotes or '
@@ -2809,6 +2910,7 @@ async def chat_stream(
                             + "For a generation request you MUST end your reply with exactly one ```app-plan block: ONE JSON object "
                               'whose ONLY top-level key is "plan" and whose value is a LIST of step objects — '
                               '{"plan": [{"step": 1, "action": {"type": "<action type>", ...}, "note": "..."}]}. '
+                              "NEVER Markdown headings (#) or YAML lists inside the block — JSON only. "
                               "NEVER use invented top-level keys (app_plan, launch_pod, model_queue_downloads, "
                               "comfyui_workflow_build, generate, save_locally, job_instructions_for_ui) — every model queue, "
                               "workflow build, pod launch, and generation must be a STEP with an action.type. The plan is the "

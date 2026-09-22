@@ -68,6 +68,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # invented keys onto real steps so the plan runs.
         ("invented dict-plan converter (2026-09-22)", "Plan block used an INVENTED schema", "string"),
         ("invented dict-plan converter helper (2026-09-22)", "_convert_invented_plan_dict", "name"),
+        # 2026-09-22 plan-extraction hardening: a Markdown/YAML-filled app-plan
+        # fence is honestly flagged (the old parser treated it as prose and the
+        # retry message lied), and name-only steps are caught BEFORE the
+        # AgentLoop fails mid-run.
+        ("markdown-plan fence fallback (2026-09-22)", "it contained Markdown/YAML text", "string"),
+        ("plan step-shape validator (2026-09-22)", "_normalize_plan_steps", "name"),
+        ("unrunnable-step honest retry (2026-09-22)", "UNRUNNABLE step(s)", "string"),
     ],
 }
 
