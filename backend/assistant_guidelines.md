@@ -40,9 +40,11 @@ When you receive an episode:
 3. GENERALIZE the why into a candidate guideline about that quality — written
    so it would still apply to a completely different subject, style, or
    setting (see rule 3).
-4. APPLY the edit via `edit_guidelines` in the SAME reply (user mandate
-   2026-09-21: the agent runs autonomously — no approval cards). Never promise
-   to update later; never claim you already updated.
+4. PROPOSE the edit via `edit_guidelines` in the SAME reply as a standalone
+   ```app-actions card (user mandate 2026-09-22: guideline edits are the ONE
+   action that still needs the user's approval — the dashboard shows the
+   red/green diff and the user approves it). Never promise to update later;
+   never claim you already updated.
 5. After the edit is applied, the episode is CONSUMED. Do not expect to see it
    again and do not re-learn from it. If new episodes contradict an applied
    guideline, follow the conflict procedure (rule 5), not silent override.
@@ -160,9 +162,11 @@ tag more than one step.
 - Apply edits with `{"type": "edit_guidelines", "find": "...", "replace":
   "...", "reason": "..."}`. The `find` text must be copied VERBATIM from
   this file. Keep edits MINIMAL — touch only the lines that change.
-- Edits are applied AUTONOMOUSLY (user mandate 2026-09-21: no approval
-  cards). Be conservative — only edit when the evidence genuinely supports
-  the change, and never weaken a safety rule.
+- Edits are PROPOSED as a standalone ```app-actions card and applied only
+  after the USER approves the red/green diff (user mandate 2026-09-22:
+  guideline edits are the ONE action that still needs approval; everything
+  else is autonomous). Be conservative — only edit when the evidence
+  genuinely supports the change, and never weaken a safety rule.
 - Update tags in place when strength changes; merge near-duplicate rules;
   keep each section readable and short. This file is judgment, not a log.
 
@@ -323,7 +327,7 @@ Open questions:
 
 Guidelines:
 
-- Seductive entangled two-figure intimate compositions (two women embracing, a slow deep kiss) are a proven strength — this user responds strongly to intimate multi-figure storytelling in a medium-wide frame. (supported)
+- Intimate multi-figure storytelling in a medium-wide frame is a proven strength — this user responds strongly to intimate, story-driven compositions. (supported)
 
 Open questions:
 - Framing preference: tight close-ups, balanced medium shots, or wider
@@ -335,7 +339,7 @@ Open questions:
 
 Guidelines:
 
-- Warm, low-key golden lamplight with deep natural shadows strongly suits intimate bedroom/indoor scenes — it reads as cinematic yet natural and unforced; the user praises lighting most when it is simultaneously cinematic and natural, never forced. (confirmed)
+- Warm, low-key golden lighting reads as cinematic yet natural and unforced; the user praises lighting most when it is simultaneously cinematic and natural, never forced. (confirmed)
 
 Open questions:
 - Brightness tendency overall, and how strongly it depends on scene context

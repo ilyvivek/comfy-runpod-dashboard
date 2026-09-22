@@ -1088,6 +1088,23 @@ _server_user_gpu_id: str = ""
 _server_use_baked_image: bool = False
 
 
+def reset_agent_context() -> None:
+    """Reset the server-side agent launch state (fix 2026-09-22, user mandate).
+
+    Called on Clear Chat and on pod termination so a new conversation starts
+    from a TRULY fresh state — no stale form state, workflow id, or recipe
+    selection leaks into the next run (seen live 2026-09-21: after a pod
+    terminated, the AI's snapshot still showed the old models as queued and
+    the next generation skipped add_model, then build_workflow failed with
+    "No models are queued").
+    """
+    global _server_form_state, _server_workflow_id, _server_selected_recipe
+    _server_form_state = {}
+    _server_workflow_id = ""
+    _server_selected_recipe = ""
+    logger.info("[AgentLoop] Agent context reset (form state, workflow, recipe cleared).")
+
+
 def _server_custom_nodes() -> list[str]:
     return list(_server_custom_nodes_list)
 
@@ -1332,6 +1349,22 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
         _server_workflow_id = str(action.get("value") or "").strip()
         _server_selected_recipe = ""
 
+    # GUIDELINE EDITS REQUIRE USER APPROVAL (user mandate 2026-09-22): the ONE
+    # action that is NOT autonomous. edit_guidelines changes the AI's learned
+    # preference memory, so it must be proposed as a standalone ```app-actions
+    # card — the frontend renders the red/green diff and the USER approves it.
+    # If it appears inside an autonomous plan, refuse so the self-correct loop
+    # re-prompts the model to emit it as a card (seen live 2026-09-21 22:45:
+    # the AI mixed edit_guidelines into a generation plan and the guidelines
+    # were edited with NO user approval).
+    if action_type == "edit_guidelines":
+        raise RuntimeError(
+            "edit_guidelines cannot run inside an autonomous plan — it requires user approval. "
+            "Emit it as a standalone ```app-actions block (a single edit_guidelines action) so the "
+            "dashboard shows the red/green diff and the user approves it. Do NOT mix it into a "
+            "generation app-plan."
+        )
+
     # GUARDED-ACTION APPROVAL REMOVED (user mandate 2026-09-21): the agent
     # executes EVERY step autonomously — launch_pod, generate, terminate_pod,
     # etc. all run without approval cards. The pod-lifecycle guarantee in
@@ -1545,6 +1578,26 @@ async def _run_agent(session: AgentSession) -> None:
                     return
                 # Execute the fix action(s) inline (they count as results too).
                 fix_actions = fix.get("actions") or []
+                fix_plan = fix.get("plan") or []
+                if not fix_actions and fix_plan:
+                    # SELF-CORRECT PLAN FIX (2026-09-22, seen live): the model
+                    # often replies to a failed step with a full app-plan block
+                    # (add_model → build_workflow → ...) instead of bare
+                    # app-actions. The old code only read "actions", so it
+                    # logged "no actions" and retried the SAME doomed step 4×
+                    # until the run failed (seen live 2026-09-21 22:45-22:49:
+                    # build_workflow failed "No models are queued" and the
+                    # self-correct loop never executed the model's add_model
+                    # fix). Execute the plan's steps as the fix instead.
+                    logger.info(
+                        "[AgentLoop] Run %s self-correct reply carried a %d-step app-plan — executing it as the fix.",
+                        session.run_id, len(fix_plan),
+                    )
+                    fix_actions = [
+                        dict((s or {}).get("action") or {})
+                        for s in fix_plan
+                        if isinstance(s, dict) and isinstance(s.get("action"), dict)
+                    ]
                 if not fix_actions:
                     # The model replied but proposed nothing — treat as a retry.
                     logger.info("[AgentLoop] Run %s self-correct reply had no actions — retrying the failed step.", session.run_id)

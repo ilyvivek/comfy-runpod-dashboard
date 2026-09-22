@@ -2438,6 +2438,31 @@ async def assistant_guidelines_apply(req: GuidelinesEditRequest) -> dict[str, An
     return result
 
 
+@app.post("/api/assistant/clear-context")
+async def assistant_clear_context() -> dict[str, Any]:
+    """CLEAR-CHAT CONTEXT RESET (fix 2026-09-22, user mandate).
+
+    Clear Chat must start a TRULY fresh conversation — NOTHING from the
+    previous chat may leak into the next request. This clears:
+      - the assistant's log ring buffer (the next snapshot has ZERO prior-turn
+        log lines — previously a "[Dashboard] Feedback episode ... sent to the
+        assistant" line told the AI an episode was attached even after Clear
+        Chat, seen live 2026-09-21 22:48);
+      - the server-side agent launch state (form state, workflow id, recipe
+        selection) so a stale queue/workflow never leaks into the next run;
+      - the last-generation error.
+    Called by the frontend's Clear Chat button and on pod termination.
+    """
+    from backend.assistant import clear_recent_logs, set_last_generation_error
+    from backend.agent_loop import reset_agent_context
+
+    clear_recent_logs()
+    reset_agent_context()
+    set_last_generation_error("")
+    logger.info("[Server] Assistant context cleared (log buffer + agent state + last generation error).")
+    return {"ok": True}
+
+
 @app.websocket("/api/ws/progress")
 async def ws_progress(ws: WebSocket) -> None:
     await ws.accept()

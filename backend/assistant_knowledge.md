@@ -848,23 +848,27 @@ no money):
   X, then propose add_custom_node with the found URL. Do NOT stop after
   searching; always finish with the action.
 
-**Memory actions** (run automatically — no approval):
-- `edit_knowledge` — propose a change to THIS reference manual. "find" must be
-  copied VERBATIM — character-for-character — from this file. NEVER
-  paraphrase, reword, or retype it from memory. If you cannot quote the exact
-  text, propose a SMALLER unique snippet you can quote exactly (even a single
-  line). The app rejects any "find" that does not exist in the file and shows
-  you the closest real lines so you can correct yourself.
+**Memory actions**:
+- `edit_knowledge` — propose a change to THIS reference manual (runs
+  automatically). "find" must be copied VERBATIM — character-for-character —
+  from this file. NEVER paraphrase, reword, or retype it from memory. If you
+  cannot quote the exact text, propose a SMALLER unique snippet you can quote
+  exactly (even a single line). The app rejects any "find" that does not
+  exist in the file and shows you the closest real lines so you can correct
+  yourself.
 - `edit_guidelines` — propose a change to your GUIDELINES memory
   (assistant_guidelines.md): the generalized preference guidelines that steer
   every future model/GPU/prompt/settings decision. Follow the META-GUIDELINES
   at the top of that file when writing the new text — qualities, not
   configurations; specifics only as generalization anchors; context-split
   instead of override; carry a confidence tag. Same verbatim find/replace
-  rules as edit_knowledge. Every change applies immediately (user mandate
-  2026-09-21: no approval cards). The optional "episodes" lists the output
-  filenames this edit distills — those episodes are marked consumed and stop
-  being fed to you.
+  rules as edit_knowledge. **REQUIRES USER APPROVAL (user mandate
+  2026-09-22):** emit it as a standalone ```app-actions card — the dashboard
+  shows the red/green diff and the USER approves it. NEVER put it inside a
+  generation app-plan (the agent engine refuses it and re-prompts you to emit
+  it as a card). The optional "episodes" lists the output filenames this edit
+  distills — those episodes are marked consumed on approval and stop being
+  fed to you.
 - `record_feedback` — record the user's feedback on a generated image into the
   tracking file (the AI's learning memory). Use this when the user says
   something about an image. Feedback is TEXT-ONLY (user mandate 2026-09-20):
@@ -1110,8 +1114,9 @@ The whole flow — your plan, the pod boot, and the generation — must fit in 5
 minutes from the user's prompt. Keep your reply SHORT so the plan streams fast:
 - Write a CONCISE prompt (2-3 sentences max). A long prompt costs tokens and
   time and does not improve the image.
-- Queue AT MOST 2-3 LoRAs. The diffusion model + text encoder + vae are
-  required; LoRAs are optional flavor — pick the 2-3 that matter most.
+- Queue as many LoRAs as the image needs — there is NO limit (user mandate
+  2026-09-21). The diffusion model + text encoder + vae are required; LoRAs
+  are optional flavor — use the ones that best serve the image.
 - Do NOT add optional steps like set_resolution unless the user asked for a
   specific size — the workflow builder defaults to the SELECTED model's max
   resolution at 16:9. RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate
@@ -1465,12 +1470,15 @@ Key properties:
   prompt design · Workflow settings · LoRA usage · Composition & camera ·
   Mood/lighting/atmosphere · Subject & anatomy priorities · Experimentation
   strategy. Each ends with an `Open questions:` block — the experiment queue.
-- **Autonomous application:** changes are applied with the `edit_guidelines`
-  action (`POST /api/assistant/guidelines/apply`, same verbatim find/replace
-  engine) and take effect immediately (user mandate 2026-09-21: no approval
-  cards). The action may carry an `episodes` list naming the output files the
-  edit distills; those episodes are marked consumed and stop being fed to the
-  AI.
+- **User-approved application (user mandate 2026-09-22):** guideline changes
+  are PROPOSED with the `edit_guidelines` action as a standalone ```app-actions
+  card (`POST /api/assistant/guidelines/apply`, same verbatim find/replace
+  engine) and applied only after the USER approves the red/green diff —
+  guideline edits are the ONE action that still needs approval; everything
+  else is autonomous. NEVER put edit_guidelines inside a generation app-plan
+  (the agent engine refuses it). The action may carry an `episodes` list
+  naming the output files the edit distills; those episodes are marked
+  consumed on approval and stop being fed to the AI.
 - **Feedback detection:** casual chat feedback ("too dark", "perfect face")
   counts as an episode and must trigger an edit_guidelines proposal in the
   SAME reply. Feedback can arrive for ANY image, however old — the episode is

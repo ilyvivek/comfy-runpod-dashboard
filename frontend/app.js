@@ -298,6 +298,7 @@ const STATUS_LABELS = {
 };
 
 function updatePodUi(status) {
+    const prevStatus = (state.podStatus && state.podStatus.status) || "";
     state.podStatus = status;
     const pill = $("status-pill");
     const dot = $("status-dot");
@@ -350,6 +351,26 @@ function updatePodUi(status) {
     $("cost-idle").textContent = `${status.runtime_minutes || 0} min`;
 
     if (status.error) log(`Pod error: ${status.error}`, "err");
+
+    // POD-TERMINATION RESET (fix 2026-09-22, seen live): when a pod stops, the
+    // server queue is cleared but the form rows were NOT — the AI's snapshot
+    // then showed stale "models queued" and the next generation skipped
+    // add_model, then build_workflow failed with "No models are queued". On
+    // the offline transition, reset the form + model rows to a fresh-app state
+    // so the next AI run behaves exactly like a fresh app start (the user's
+    // requested behavior: settings reset on pod termination).
+    if (status.status === "offline" && prevStatus && prevStatus !== "offline") {
+        const rows = $("model-rows");
+        if (rows) rows.innerHTML = "";
+        for (const id of ["prompt-input", "negative-input", "seed-input", "steps-input", "cfg-input", "trigger-input"]) {
+            const el = $(id);
+            if (el) el.value = "";
+        }
+        log("[Dashboard] Pod terminated — form + model rows reset to a fresh state.", "ok");
+        // Also reset the server-side agent context (form state, workflow,
+        // recipe) so nothing stale leaks into the next run.
+        try { api("/api/assistant/clear-context", { method: "POST" }); } catch (e) { /* best-effort */ }
+    }
 }
 
 async function pollStatus() {
@@ -3795,7 +3816,13 @@ async function init() {
         const actionbar = $("assistant-actionbar");
         if (actionbar) actionbar.innerHTML = "";
         pendingCards.clear();
-        log("Chat cleared — history, transcript, and pending action cards reset.", "ok");
+        // TRULY FRESH (fix 2026-09-22, user mandate): Clear Chat must start a
+        // new conversation with NOTHING from the previous chat — the backend's
+        // log ring buffer (which feeds the AI's snapshot) and the server-side
+        // agent state are cleared too, so no prior-turn log line or stale
+        // form/workflow/recipe state can leak into the next request.
+        try { api("/api/assistant/clear-context", { method: "POST" }); } catch (e) { /* best-effort */ }
+        log("Chat cleared — history, transcript, pending cards, and backend context reset.", "ok");
         toast("Chat cleared — starting fresh.", "success");
     });
 
