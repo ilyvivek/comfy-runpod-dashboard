@@ -356,9 +356,36 @@ async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
         return {"ok": False, "evidence": "The app was closed before this check ran — aborting (assume something went wrong)."}
 
     async def _watch_app_exit() -> None:
+        # ABORT THE MOMENT THE APP WINDOW IS GONE (user mandate, re-tightened
+        # 2026-09-22 — this failed TWICE, so the signal had to change):
+        # closing the pywebview window leaves the EXE running with its BACKEND
+        # still serving, so the process check (app.poll()), the CDP page
+        # (page.is_closed()) and even an HTTP probe ALL still look healthy —
+        # the harness kept waiting minutes AFTER the user closed the window.
+        # The one signal that ALWAYS changes is the app's OWN LOGGING: the
+        # frontend polls GET /api/pod/status every ~5 s, so dashboard.log grows
+        # continuously while the window is open. NO new log lines for 20 s
+        # (four missed polls) means the window is gone.
+        watcher = harness.get("log_watcher")
+        driver = harness.get("driver")
+        last_count = len(watcher.raw_lines) if watcher is not None else 0
+        last_change = time.time()
         while True:
             if app is None or app.poll() is not None:
                 return
+            if driver is not None:
+                try:
+                    page = getattr(driver, "page", None)
+                    if page is not None and page.is_closed():
+                        return
+                except Exception:
+                    return  # the CDP connection is gone — treat as closed
+            if watcher is not None:
+                if len(watcher.raw_lines) != last_count:
+                    last_count = len(watcher.raw_lines)
+                    last_change = time.time()
+                elif time.time() - last_change > 20.0:
+                    return  # the app stopped logging — the window was closed
             await asyncio.sleep(1)
 
     check_task = asyncio.create_task(check["fn"](harness))
@@ -396,9 +423,13 @@ async def run_case(case_mod, harness: dict) -> dict:
                     "ok": bool(r and r.get("ok")),
                     "evidence": (r and r.get("evidence")) or "",
                 })
-                # USER MANDATE (2026-09-21): the app was closed — stop running
-                # further checks instead of wasting minutes on dead timeouts.
-                if r and "app was closed" in (r.get("evidence") or ""):
+                # USER MANDATE (2026-09-21, widened 2026-09-22): the app was
+                # closed — stop running further checks instead of wasting
+                # minutes on dead timeouts. The browser can report "Target
+                # page, context or browser has been closed" BEFORE the process
+                # check fires (seen live 2026-09-22 14:40), so match ANY
+                # "closed" evidence.
+                if r and "closed" in ((r.get("evidence") or "").lower()):
                     break
         finally:
             if callable(getattr(case_mod, "teardown", None)):
