@@ -1,14 +1,281 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-22 10:01:42 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-22 14:26:07 Central Daylight Time
 ========================================================================
-PASS  ai_agent_generate.py -> 9/9 checks passed
+FAIL  ai_agent_generate.py -> 7/10 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
    OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: deepseek/deepseek-v4-flash-0731 (server active=deepseek/deepseek-v4-flash-0731).
-   OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model deepseek/deepseek-v4-flash-0731 (5:00 timer running, 12 min).
-   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_77df0e36ac22.
-   OK   Pod launched from the pre-built ComfyUI image (toggle ON) - Log shows 'Launching pod from baked image' - the pre-built image was used.
-   OK   Agent runs the plan autonomously (no approval cards) - Run ag_77df0e36ac22 finished autonomously: [AgentLoop] Run ag_77df0e36ac22 finished but the generation queue still has 1 job(s) - pod stays up until the queue drains.
-   OK   Image generated and saved to outputs/ - Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: (not found in outputs/ yet)
-   OK   Agent run finished with status 'done' - Run ag_77df0e36ac22 finished with status 'done'.
+   OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model deepseek/deepseek-v4-flash-0731 (5:00 timer running, 5 min).
+   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_87510fed4d47.
+   OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
+   FAIL  Pod booted quickly (ComfyUI ready) - ComfyUI never reported ready: wait_for: no log line contained 'COMFYUI FULLY BOOTED' within 251898 ms.
+Last 20 log lines from dashboard.log:
+2026-09-22 14:25:21,591 CST [uvicorn.access] INFO: 127.0.0.1:52866 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-22 14:25:21,668 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/account HTTP/1.1" 200
+2026-09-22 14:25:26,000 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:27,267 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:27,462 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log download for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 8000 bytes, now 8000).
+2026-09-22 14:25:28,794 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 1209 bytes, now 1302).
+2026-09-22 14:25:29,905 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log all for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 32390 bytes, now 32390).
+2026-09-22 14:25:30,607 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:35,599 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:36,872 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:40,824 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:41,663 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:42,641 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log download for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 8000 bytes, now 8000).
+2026-09-22 14:25:43,437 CST [Server] INFO: [Server] Boot progress: stage=Waiting for ComfyUI file=- 0/0 MB (0%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 14:25:43,466 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 1302 bytes, now 1395).
+2026-09-22 14:25:44,615 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log all for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 32390 bytes, now 32390).
+2026-09-22 14:25:45,606 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:50,599 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:51,128 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:51,220 CST [uvicorn.access] INFO: 127.0.0.1:53304 - "GET /api/account HTTP/1.1" 200
+   FAIL  Agent runs the plan autonomously (no approval cards) - 5-minute timeout reached - the run never finished.
+--- Harness progress ---
+14:20:53 Opening the AI Assistant panel...
+14:20:53 Assistant panel open (driver mode: webview2).
+14:20:53 Setting the AI model to the env default: deepseek/deepseek-v4-flash-0731
+14:20:54 AI model confirmed: deepseek/deepseek-v4-flash-0731
+14:20:54 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+14:20:55 AI started replying with model deepseek/deepseek-v4-flash-0731.
+14:20:55 Waiting for the AI's plan card (up to 120s)...
+14:21:39 AI plan card appeared.
+14:21:39 Agent run id: ag_87510fed4d47.
+14:21:39 Waiting for the pod to launch with the plain base image...
+14:21:42 Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used.
+14:21:42 Waiting for the pod to finish booting (ComfyUI ready)...
+--- Last 30 dashboard.log lines ---
+2026-09-22 14:25:12,325 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 1116 bytes, now 1209).
+2026-09-22 14:25:14,180 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log all for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 32390 bytes, now 32390).
+2026-09-22 14:25:14,916 CST [Server] INFO: [Server] Boot progress: stage=starting file=krea2_turbo_fp8_scaled.safetensors 18045.5/18636.8 MB (97%) at 2.0 MB/s ETA 1991.0s stalled=False
+2026-09-22 14:25:14,921 CST [Server] INFO: [Frontend] Pod setup: Downloading krea2_turbo_fp8_scaled.safetensors - 17.62 GB / 18.20 GB - 2 MB/s - ETA 33m 11s
+2026-09-22 14:25:14,922 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-22 14:25:15,606 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:16,239 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:20,602 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:21,584 CST [Server] INFO: [Server] Boot progress: stage=Waiting for ComfyUI file=- 0/0 MB (0%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 14:25:21,590 CST [Server] INFO: [Frontend] Pod setup: Setting up pod - Waiting for ComfyUI
+2026-09-22 14:25:21,591 CST [uvicorn.access] INFO: 127.0.0.1:52866 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-22 14:25:21,668 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/account HTTP/1.1" 200
+2026-09-22 14:25:26,000 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:27,267 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:27,462 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log download for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 8000 bytes, now 8000).
+2026-09-22 14:25:28,794 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 1209 bytes, now 1302).
+2026-09-22 14:25:29,905 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log all for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 32390 bytes, now 32390).
+2026-09-22 14:25:30,607 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:35,599 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:36,872 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:40,824 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:41,663 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:42,641 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log download for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 8000 bytes, now 8000).
+2026-09-22 14:25:43,437 CST [Server] INFO: [Server] Boot progress: stage=Waiting for ComfyUI file=- 0/0 MB (0%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 14:25:43,466 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 1302 bytes, now 1395).
+2026-09-22 14:25:44,615 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log all for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 32390 bytes, now 32390).
+2026-09-22 14:25:45,606 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:50,599 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:51,128 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:51,220 CST [uvicorn.access] INFO: 127.0.0.1:53304 - "GET /api/account HTTP/1.1" 200
+--- Pod status ---
+{'pod_id': 'mxn556qwwwrlwn', 'status': 'running', 'gpu_label': 'RTX 3090 - 24 GB VRAM', 'cost_per_hr': 0.22, 'estimated_cost': 0.0146, 'runtime_minutes': 4, 'idle_minutes': 4, 'error': '', 'comfy_url': 'https://mxn556qwwwrlwn-8188.proxy.runpod.net', 'comfy_ready': False}
+--- Assistant messages pane ---
+Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
+Create an image that is extremely unique, creative, seductive, and tells and enticing story. It must have explicit sexual content and have full body nudity.
+Thinking
 
-Overall: 1/1 passed, 0 failed. Exit code 0.
+Designing a fresh scene: an escaped artist's muse, coated in glistening saffron oil, straddling a gilded frame in a sun-bleached crumbling Mediterranean atelier - warm shafting light through broken shutters, soft-fill shadows so her whole body reads clear, slick curve of hip to waist, pale skin, huge supple natural breasts with tiny ghost-pale areolae, one toe hooked on the easel rail as she leans back and spreads herself open for the painter's brush.
+
+Combination: Krea-2 turbo diffusion (the cinematic one you praised), qwen3vl text encoder + qwen vae (required companions), RealisticGoodGirlKrea2 for that glossy oily skin you love, nipples checkup v2 for lifelike breast/pussy detail, and realism_engine v3.1 to keep it from going plasticky. Settings: Krea-2 turbo -> 10 steps, CFG 1, euler/simple.
+
+Checklist: prompt OK negative OK models OK complete-set OK combo OK pod OK order OK
+
+Proposed plan (15 steps)
+Unique story-led scene
+-> set_prompt: "Golden-hour light slants through broken wooden shutters of an abandoned Mediterranean atelier, dust motes drifting. A stunning 22-year-old nude woman draped in shimmering saffron oil sits straddling a large gilded picture frame propped against the wall, legs spread wide, one toe hooked on an easel rail, back arched, leaning back on both palms, breasts rising full and natural with small pale ghost areolae, glossy skin catching warm highlights across curvy hips, slim defined waist and soft thighs, glistening body fully bare, engorged pink slit exposed and wet, coy inviting smile, painting props and canvas clutter around her, tactile film grain, cinematic warm rim light with soft filled shadow side so her entire physique reads clearly, photorealistic natural skin pores, zero AI artifacts, full body nudity, explicit"
+Quality baseline
+-> set_negative_prompt: "plasticky skin, airbrushed, smooth doll face, bad anatomy, extra fingers, distorted hands, deformed, mutated, lowres, jpeg artifacts, watermark, blurry, spots, blemishes, hard single light, overexposed, clothing, censored"
+Krea-2 turbo steps
+-> set_steps: "10"
+Krea-2 turbo cfg
+-> set_cfg: "1"
+Turbo sampler
+-> set_sampler: "euler"
+Turbo scheduler
+-> set_scheduler: "simple"
+Cinematic Krea-2 turbo
+-> add diffusion_models: krea2_turbo_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors
+Required text encoder
+-> add text_encoders: qwen3vl_4b_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
+Required VAE
+-> add vae: qwen_image_vae.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
+Oily glowing skin
+-> add loras: RealisticGoodGirlKrea2_krea2_3276695_epoch_10.safetensors - https://civitai.com/api/download/models/3277262
+Lifelike breast/pussy detail
+-> add loras: nipples checkup v2.safetensors - https://civitai.com/api/download/models/3190435
+Anti-plasticky realism
+-> add loras: realism_engine_krea2_v3.1.safetensors - https://huggingface.co/yufusoft/realism_engine_krea2_v3.1/resolve/main/realism_engine_krea2_v3.1.safetensors
+Fresh graph from queued models
+-> build_workflow
+Launch pod for generation
+-> launch_pod
+queue an image generation (6 model(s))
+-> enqueue_generation
+[wait] Sending this plan to the agent engine...
+OK Agent run ag_87510fed4d47 started - running autonomously (no approvals needed).
+OK Agent run finished.
+? Step 1: Unique story-led scene
+OK Prompt updated.
+? Step 2: Quality baseline
+OK Negative prompt updated.
+? Step 3: Krea-2 turbo steps
+OK Steps updated.
+? Step 4: Krea-2 turbo cfg
+OK CFG updated.
+? Step 5: Turbo sampler
+OK Sampler set (used when building a fresh workflow).
+? Step 6: Turbo scheduler
+OK Scheduler set (used when building a fresh workflow).
+? Step 7: Cinematic Krea-2 turbo
+OK Model queued: krea2_turbo_fp8_scaled.safetensors (diffusion_models).
+? Step 8: Required text encoder
+OK Model queued: qwen3vl_4b_fp8_scaled.safetensors (text_encoders).
+? Step 9: Required VAE
+OK Model queued: qwen_image_vae.safetensors (vae).
+? Step 10: Oily glowing skin
+OK Model queued: RealisticGoodGirlKrea2_krea2_3276695_epoch_10.safetensors (loras).
+? Step 11: Lifelike breast/pussy detail
+OK Model queued: nipples checkup v2.safetensors (loras).
+? Step 12: Anti-plasticky realism
+OK Model queued: realism_engine_krea2_v3.1.safetensors (loras).
+? Step 13: Fresh graph from queued models
+OK Workflow built from the queued models and saved (wf_2d20178c91eee719) - it is now the active generation source.
+? Step 14: Launch pod for generation
+OK Pod launch started (RTX 3090 - 24 GB VRAM) - waiting for it to boot.
+? Step 15: {"type":"enqueue_generation","models":[{"type":"diffusion_models","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors","filename":"krea2_turbo_fp8_scaled.safetensors"},{"type":"text_encoders","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors","filename":"qwen3vl_4b_fp8_scaled.safetensors"},{"type":"vae","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors","filename":"qwen_image_vae.safetensors"},{"type":"loras","url":"https://civitai.com/api/download/models/3277262","filename":"RealisticGoodGirlKrea2_krea2_3276695_epoch_10.safetensors"},{"type":"loras","url":"https://civitai.com/api/download/models/3190435","filename":"nipples checkup v2.safetensors"},{"type":"loras","url":"https://huggingface.co/yufusoft/realism_engine_krea2_v3.1/resolve/main/realism_engine_krea2_v3.1.safetensors","filename":"realism_engine_krea2_v3.1.safetensors"}],"params":{"prompt":"Golden-hour light slants through broken wooden shutters of an abandoned Mediterranean atelier, dust motes drifting. A stunning 22-year-old nude woman draped in shimmering saffron oil sits straddling a large gilded picture frame propped against the wall, legs spread wide, one toe hooked on an easel rail, back arched, leaning back on both palms, breasts rising full and natural with small pale ghost areolae, glossy skin catching warm highlights across curvy hips, slim defined waist and soft thighs, glistening body fully bare, engorged pink slit exposed and wet, coy inviting smile, painting props and canvas clutter around her, tactile film grain, cinematic warm rim light with soft filled shadow side so her entire physique reads clearly, photorealistic natural skin pores, zero AI artifacts, full body nudity, explicit","negative_prompt":"plasticky skin, airbrushed, smooth doll face, bad anatomy, extra fingers, distorted hands, deformed, mutated, lowres, jpeg artifacts, watermark, blurry, spots, blemishes, hard single light, overexposed, clothing, censored","steps":10,"cfg":1,"sampler":"euler","scheduler":"simple","width":0,"height":0,"seed":0,"lora_strength":0.8},"note":"Generate the oiled atelier muse"}
+OK Enqueued generation job qj_4f8f7f633b00 (position 1) - the pod will generate it when its turn comes.
+[Agent] Run ag_87510fed4d47 finished: done. (15 step(s) succeeded)
+   FAIL  Image generated and saved to outputs/ - No 'Image saved' log line within the time budget.
+--- Harness progress ---
+14:20:53 Opening the AI Assistant panel...
+14:20:53 Assistant panel open (driver mode: webview2).
+14:20:53 Setting the AI model to the env default: deepseek/deepseek-v4-flash-0731
+14:20:54 AI model confirmed: deepseek/deepseek-v4-flash-0731
+14:20:54 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+14:20:55 AI started replying with model deepseek/deepseek-v4-flash-0731.
+14:20:55 Waiting for the AI's plan card (up to 120s)...
+14:21:39 AI plan card appeared.
+14:21:39 Agent run id: ag_87510fed4d47.
+14:21:39 Waiting for the pod to launch with the plain base image...
+14:21:42 Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used.
+14:21:42 Waiting for the pod to finish booting (ComfyUI ready)...
+14:25:55 Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...
+--- Last 30 dashboard.log lines ---
+2026-09-22 14:25:12,325 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 1116 bytes, now 1209).
+2026-09-22 14:25:14,180 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log all for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 32390 bytes, now 32390).
+2026-09-22 14:25:14,916 CST [Server] INFO: [Server] Boot progress: stage=starting file=krea2_turbo_fp8_scaled.safetensors 18045.5/18636.8 MB (97%) at 2.0 MB/s ETA 1991.0s stalled=False
+2026-09-22 14:25:14,921 CST [Server] INFO: [Frontend] Pod setup: Downloading krea2_turbo_fp8_scaled.safetensors - 17.62 GB / 18.20 GB - 2 MB/s - ETA 33m 11s
+2026-09-22 14:25:14,922 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-22 14:25:15,606 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:16,239 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:20,602 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:21,584 CST [Server] INFO: [Server] Boot progress: stage=Waiting for ComfyUI file=- 0/0 MB (0%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 14:25:21,590 CST [Server] INFO: [Frontend] Pod setup: Setting up pod - Waiting for ComfyUI
+2026-09-22 14:25:21,591 CST [uvicorn.access] INFO: 127.0.0.1:52866 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-22 14:25:21,668 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/account HTTP/1.1" 200
+2026-09-22 14:25:26,000 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:27,267 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:27,462 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log download for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 8000 bytes, now 8000).
+2026-09-22 14:25:28,794 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 1209 bytes, now 1302).
+2026-09-22 14:25:29,905 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log all for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 32390 bytes, now 32390).
+2026-09-22 14:25:30,607 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:35,599 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:36,872 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:40,824 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:41,663 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:42,641 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log download for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 8000 bytes, now 8000).
+2026-09-22 14:25:43,437 CST [Server] INFO: [Server] Boot progress: stage=Waiting for ComfyUI file=- 0/0 MB (0%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 14:25:43,466 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 1302 bytes, now 1395).
+2026-09-22 14:25:44,615 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log all for pod mxn556qwwwrlwn was truncated (or rotated) - rewrote the local copy (was 32390 bytes, now 32390).
+2026-09-22 14:25:45,606 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:50,599 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 14:25:51,128 CST [uvicorn.access] INFO: 127.0.0.1:61810 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 14:25:51,220 CST [uvicorn.access] INFO: 127.0.0.1:53304 - "GET /api/account HTTP/1.1" 200
+--- Pod status ---
+{'pod_id': 'mxn556qwwwrlwn', 'status': 'running', 'gpu_label': 'RTX 3090 - 24 GB VRAM', 'cost_per_hr': 0.22, 'estimated_cost': 0.0146, 'runtime_minutes': 4, 'idle_minutes': 4, 'error': '', 'comfy_url': 'https://mxn556qwwwrlwn-8188.proxy.runpod.net', 'comfy_ready': False}
+--- Assistant messages pane ---
+Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
+Create an image that is extremely unique, creative, seductive, and tells and enticing story. It must have explicit sexual content and have full body nudity.
+Thinking
+
+Designing a fresh scene: an escaped artist's muse, coated in glistening saffron oil, straddling a gilded frame in a sun-bleached crumbling Mediterranean atelier - warm shafting light through broken shutters, soft-fill shadows so her whole body reads clear, slick curve of hip to waist, pale skin, huge supple natural breasts with tiny ghost-pale areolae, one toe hooked on the easel rail as she leans back and spreads herself open for the painter's brush.
+
+Combination: Krea-2 turbo diffusion (the cinematic one you praised), qwen3vl text encoder + qwen vae (required companions), RealisticGoodGirlKrea2 for that glossy oily skin you love, nipples checkup v2 for lifelike breast/pussy detail, and realism_engine v3.1 to keep it from going plasticky. Settings: Krea-2 turbo -> 10 steps, CFG 1, euler/simple.
+
+Checklist: prompt OK negative OK models OK complete-set OK combo OK pod OK order OK
+
+Proposed plan (15 steps)
+Unique story-led scene
+-> set_prompt: "Golden-hour light slants through broken wooden shutters of an abandoned Mediterranean atelier, dust motes drifting. A stunning 22-year-old nude woman draped in shimmering saffron oil sits straddling a large gilded picture frame propped against the wall, legs spread wide, one toe hooked on an easel rail, back arched, leaning back on both palms, breasts rising full and natural with small pale ghost areolae, glossy skin catching warm highlights across curvy hips, slim defined waist and soft thighs, glistening body fully bare, engorged pink slit exposed and wet, coy inviting smile, painting props and canvas clutter around her, tactile film grain, cinematic warm rim light with soft filled shadow side so her entire physique reads clearly, photorealistic natural skin pores, zero AI artifacts, full body nudity, explicit"
+Quality baseline
+-> set_negative_prompt: "plasticky skin, airbrushed, smooth doll face, bad anatomy, extra fingers, distorted hands, deformed, mutated, lowres, jpeg artifacts, watermark, blurry, spots, blemishes, hard single light, overexposed, clothing, censored"
+Krea-2 turbo steps
+-> set_steps: "10"
+Krea-2 turbo cfg
+-> set_cfg: "1"
+Turbo sampler
+-> set_sampler: "euler"
+Turbo scheduler
+-> set_scheduler: "simple"
+Cinematic Krea-2 turbo
+-> add diffusion_models: krea2_turbo_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors
+Required text encoder
+-> add text_encoders: qwen3vl_4b_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
+Required VAE
+-> add vae: qwen_image_vae.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
+Oily glowing skin
+-> add loras: RealisticGoodGirlKrea2_krea2_3276695_epoch_10.safetensors - https://civitai.com/api/download/models/3277262
+Lifelike breast/pussy detail
+-> add loras: nipples checkup v2.safetensors - https://civitai.com/api/download/models/3190435
+Anti-plasticky realism
+-> add loras: realism_engine_krea2_v3.1.safetensors - https://huggingface.co/yufusoft/realism_engine_krea2_v3.1/resolve/main/realism_engine_krea2_v3.1.safetensors
+Fresh graph from queued models
+-> build_workflow
+Launch pod for generation
+-> launch_pod
+queue an image generation (6 model(s))
+-> enqueue_generation
+[wait] Sending this plan to the agent engine...
+OK Agent run ag_87510fed4d47 started - running autonomously (no approvals needed).
+OK Agent run finished.
+? Step 1: Unique story-led scene
+OK Prompt updated.
+? Step 2: Quality baseline
+OK Negative prompt updated.
+? Step 3: Krea-2 turbo steps
+OK Steps updated.
+? Step 4: Krea-2 turbo cfg
+OK CFG updated.
+? Step 5: Turbo sampler
+OK Sampler set (used when building a fresh workflow).
+? Step 6: Turbo scheduler
+OK Scheduler set (used when building a fresh workflow).
+? Step 7: Cinematic Krea-2 turbo
+OK Model queued: krea2_turbo_fp8_scaled.safetensors (diffusion_models).
+? Step 8: Required text encoder
+OK Model queued: qwen3vl_4b_fp8_scaled.safetensors (text_encoders).
+? Step 9: Required VAE
+OK Model queued: qwen_image_vae.safetensors (vae).
+? Step 10: Oily glowing skin
+OK Model queued: RealisticGoodGirlKrea2_krea2_3276695_epoch_10.safetensors (loras).
+? Step 11: Lifelike breast/pussy detail
+OK Model queued: nipples checkup v2.safetensors (loras).
+? Step 12: Anti-plasticky realism
+OK Model queued: realism_engine_krea2_v3.1.safetensors (loras).
+? Step 13: Fresh graph from queued models
+OK Workflow built from the queued models and saved (wf_2d20178c91eee719) - it is now the active generation source.
+? Step 14: Launch pod for generation
+OK Pod launch started (RTX 3090 - 24 GB VRAM) - waiting for it to boot.
+? Step 15: {"type":"enqueue_generation","models":[{"type":"diffusion_models","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors","filename":"krea2_turbo_fp8_scaled.safetensors"},{"type":"text_encoders","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors","filename":"qwen3vl_4b_fp8_scaled.safetensors"},{"type":"vae","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors","filename":"qwen_image_vae.safetensors"},{"type":"loras","url":"https://civitai.com/api/download/models/3277262","filename":"RealisticGoodGirlKrea2_krea2_3276695_epoch_10.safetensors"},{"type":"loras","url":"https://civitai.com/api/download/models/3190435","filename":"nipples checkup v2.safetensors"},{"type":"loras","url":"https://huggingface.co/yufusoft/realism_engine_krea2_v3.1/resolve/main/realism_engine_krea2_v3.1.safetensors","filename":"realism_engine_krea2_v3.1.safetensors"}],"params":{"prompt":"Golden-hour light slants through broken wooden shutters of an abandoned Mediterranean atelier, dust motes drifting. A stunning 22-year-old nude woman draped in shimmering saffron oil sits straddling a large gilded picture frame propped against the wall, legs spread wide, one toe hooked on an easel rail, back arched, leaning back on both palms, breasts rising full and natural with small pale ghost areolae, glossy skin catching warm highlights across curvy hips, slim defined waist and soft thighs, glistening body fully bare, engorged pink slit exposed and wet, coy inviting smile, painting props and canvas clutter around her, tactile film grain, cinematic warm rim light with soft filled shadow side so her entire physique reads clearly, photorealistic natural skin pores, zero AI artifacts, full body nudity, explicit","negative_prompt":"plasticky skin, airbrushed, smooth doll face, bad anatomy, extra fingers, distorted hands, deformed, mutated, lowres, jpeg artifacts, watermark, blurry, spots, blemishes, hard single light, overexposed, clothing, censored","steps":10,"cfg":1,"sampler":"euler","scheduler":"simple","width":0,"height":0,"seed":0,"lora_strength":0.8},"note":"Generate the oiled atelier muse"}
+OK Enqueued generation job qj_4f8f7f633b00 (position 1) - the pod will generate it when its turn comes.
+[Agent] Run ag_87510fed4d47 finished: done. (15 step(s) succeeded)
+   OK   Agent run finished with status 'done' - Run ag_87510fed4d47 finished with status 'done'.
+
+Overall: 0/1 passed, 1 failed. Exit code 1.

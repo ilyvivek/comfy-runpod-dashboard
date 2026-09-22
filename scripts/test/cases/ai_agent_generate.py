@@ -139,12 +139,14 @@ async def _setup(harness: dict) -> None:
     harness["outputs_dir"] = outputs
     harness["outputs_before"] = {str(p) for p in outputs.rglob("*") if p.is_file()} if outputs.is_dir() else set()
     await driver.open_assistant(timeout_s=20.0)
-    # BAKED-IMAGE TOGGLE (session 92): the user asked to confirm the app + AI can
-    # generate an image with the PRE-BUILT ComfyUI image. The toggle is persisted
-    # in localStorage, so a fresh app instance would use whatever the user last
-    # set — force it ON here so the test actually exercises the baked image.
+    # BAKED-IMAGE TOGGLE (2026-09-22, user decision): the user runs with the
+    # PRE-BUILT image toggled OFF — it is a 21.75 GB pull that adds ~2 min to
+    # every boot (the plain runpod/pytorch image is cached on RunPod's nodes and
+    # starts in ~20 s). The toggle is persisted in localStorage, so a fresh app
+    # instance would use whatever the user last set — force it OFF here so the
+    # test exercises the FAST path (plain base image + full bootstrap).
     try:
-        await driver.set_baked_image_toggle(True, timeout_s=10.0)
+        await driver.set_baked_image_toggle(False, timeout_s=10.0)
     except Exception as e:  # noqa: BLE001
         print(f"[harness ai_agent_generate] Could not set the baked-image toggle: {e}", flush=True)
 
@@ -172,7 +174,8 @@ checks = [
     {"name": "AI model set to the env-file default (OPENROUTER_MODEL)", "fn": (lambda harness: _check_set_model(harness))},
     {"name": "Prompt sent to the AI agent (5-minute timer starts here)", "fn": (lambda harness: _check_send(harness))},
     {"name": "AI proposes a plan and the agent run starts", "fn": (lambda harness: _check_plan(harness))},
-    {"name": "Pod launched from the pre-built ComfyUI image (toggle ON)", "fn": (lambda harness: _check_baked_image(harness))},
+    {"name": "Pod launched with the plain base image (pre-built image OFF)", "fn": (lambda harness: _check_plain_image(harness))},
+    {"name": "Pod booted quickly (ComfyUI ready)", "fn": (lambda harness: _check_boot_time(harness))},
     {"name": "Agent runs the plan autonomously (no approval cards)", "fn": (lambda harness: _check_run_autonomous(harness))},
     {"name": "Image generated and saved to outputs/", "fn": (lambda harness: _check_image(harness))},
     {"name": "Agent run finished with status 'done'", "fn": (lambda harness: _check_run_done(harness))},
@@ -187,21 +190,45 @@ async def _check_boot(harness: dict) -> dict:
         return {"ok": True, "evidence": "App process is up (backend responded); frontend-ready line not seen yet."}
 
 
-async def _check_baked_image(harness: dict) -> dict:
-    """Confirm the pod actually launched from the PRE-BUILT image (toggle ON).
+async def _check_plain_image(harness: dict) -> dict:
+    """Confirm the pod launched with the PLAIN base image (pre-built image OFF).
 
-    The app logs `[PodManager] Launching pod from baked image <ref> (skips the
-    ComfyUI install floor).` when the toggle is honored. If the toggle were
-    ignored, the log would instead show `Baked image DISABLED by the user toggle`
-    or `Pre-built image toggle is ON but NO base image is available`.
+    The app logs `[PodManager] Baked image DISABLED by the user toggle — using
+    the default base image + full bootstrap` when the toggle is OFF. This is the
+    FAST path: the plain runpod/pytorch image is cached on RunPod's nodes, so the
+    container starts in ~20 s instead of pulling the 21.75 GB pre-built image.
     """
-    _log(harness, "Waiting for the pod to launch from the pre-built image...")
+    _log(harness, "Waiting for the pod to launch with the plain base image...")
     try:
-        harness["log_watcher"].wait_for("Launching pod from baked image", timeout_ms=180000)
-        _log(harness, "Log shows 'Launching pod from baked image' — the pre-built image was used.")
-        return {"ok": True, "evidence": "Log shows 'Launching pod from baked image' — the pre-built image was used."}
+        harness["log_watcher"].wait_for("Baked image DISABLED by the user toggle", timeout_ms=180000)
+        _log(harness, "Log shows 'Baked image DISABLED by the user toggle' — the plain base image was used.")
+        return {"ok": True, "evidence": "Log shows 'Baked image DISABLED by the user toggle' — the plain base image was used (fast path)."}
     except Exception as e:  # noqa: BLE001
-        return {"ok": False, "evidence": f"The pod did NOT launch from the pre-built image: {e}"}
+        return {"ok": False, "evidence": f"The pod did NOT use the plain base image: {e}"}
+
+
+async def _check_boot_time(harness: dict) -> dict:
+    """Record how long the pod took to boot (ComfyUI ready).
+
+    This is the user's "consistently fast" requirement: the plan-execution
+    window (plan shown -> image generated) must stay inside the 5-minute cap.
+    The app logs `*** COMFYUI FULLY BOOTED *** ... after N s`.
+    """
+    _log(harness, "Waiting for the pod to finish booting (ComfyUI ready)...")
+    # Respect the 5-minute cap: never wait past the deadline (the user's
+    # pass/fail bar is "image generated within 5 minutes of the prompt").
+    budget_ms = max(1000, int(_remaining(harness["deadline"]) * 1000))
+    try:
+        ev = harness["log_watcher"].wait_for("COMFYUI FULLY BOOTED", timeout_ms=budget_ms)
+        m = re.search(r"after (\d+) s", ev["message"])
+        secs = int(m.group(1)) if m else -1
+        harness["boot_seconds"] = secs
+        if secs < 0:
+            return {"ok": True, "evidence": "ComfyUI booted (duration not parsed from the log line)."}
+        _log(harness, f"ComfyUI booted in {secs} s.")
+        return {"ok": secs <= 240, "evidence": f"ComfyUI booted in {secs} s (target: under 240 s)."}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "evidence": f"ComfyUI never reported ready: {e}"}
 
 
 async def _check_panel(harness: dict) -> dict:

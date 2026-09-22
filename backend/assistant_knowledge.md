@@ -224,16 +224,35 @@ desktop_app.py (pywebview window)
        the pod-side diagnostics. It does NOT terminate the pod — the stall
        thresholds are FINAL and user-owned (AGENTS.md §5a); the boot budget and
        the 5-minute zero-byte auto-terminate remain the ONLY kills.
-     - **KNOWN ISSUE (deferred 2026-09-22, user request — fix later):** with
-       the toggle OFF, a pod can HANG at the "Downloading ComfyUI itself"
-       stage: the pod-side `git clone` of ComfyUI stalls (RunPod/GitHub
-       network variance on some nodes) and model downloads never begin. Seen
-       live 2026-09-21 21:41 + 21:44 (pods bmiiatgazkx1ii, otbxtn1qh5z1eb —
-       archived pod logs end at "Cloning into '/ComfyUI'..."). The bootstrap's
-       300 s git-clone timeout eventually fails loudly, but the user usually
-       terminates first. Workaround: turn the toggle ON (the baked image skips
-       the clone entirely). A future fix should add retry/fallback logic for
-       the clone stage (e.g. retry the clone, or fall back to a cached copy).
+     - **FIXED 2026-09-22 — the ComfyUI source is now fetched as a TARBALL
+       first:** with the toggle OFF, a pod could HANG at the "Downloading
+       ComfyUI itself" stage: the pod-side `git clone` of ComfyUI stalled
+       (RunPod/GitHub network variance on some nodes) and model downloads never
+       began. Seen live 2026-09-21 21:41 + 21:44 (pods bmiiatgazkx1ii,
+       otbxtn1qh5z1eb) and 2026-09-22 10:37 + 10:56 (pods i0dsykqzmmtzb1,
+       e8a7m3nkqmsdk9) — every archived pod log ended at
+       "Cloning into '/ComfyUI'...". The bootstrap now downloads the SAME
+       source as a single ~12 MiB HTTP tarball from GitHub's codeload CDN
+       (VERIFIED live 2026-09-22: HTTP 200, 11.93 MiB, top-level dir
+       "ComfyUI-master", contains main.py), retries it twice, and only then
+       falls back to the original `git clone` (unchanged 300 s timeout). One
+       HTTP request replaces git's many protocol round-trips, so the stall is
+       far less likely. The bootstrap also logs `[bootstrap] TIMING: ...` lines
+       (source ready / deps installed / models downloaded / ComfyUI launching)
+       so a slow boot names the phase that ate the time, and the dashboard's
+       detail line now shows "N s elapsed" while the source is fetched instead
+       of a static "0/0 MB".
+     - **FIXED 2026-09-22 — the pip install is OVERLAPPED with the model
+       downloads:** the pip install used to run to completion BEFORE the ~19.5 GB
+       of model downloads started, so the two costs ADDED UP (measured: 7-37 s
+       source + 37-184 s pip + 130-245 s downloads) and pushed a healthy boot
+       past the 5-minute budget. The pip install is now launched in the
+       BACKGROUND and the downloads proceed immediately; BOTH are awaited
+       before ComfyUI launches, so the pip time is off the critical path. The
+       measured setup floor after both fixes is **7-37 s** (was: a git clone
+       that stalled for the full 300 s timeout and never completed). Watch for
+       `[bootstrap] TIMING: ComfyUI source ready at N s` and
+       `ComfyUI deps install STARTED in the background at N s` in the pod log.
      - **Pod-based build (the user's only option — their PC crashes on the
        ~20 GB local build):** `scripts/build_image_on_pod.py` builds + pushes
        images ON a RunPod pod (buildah + skopeo, no Docker daemon — dockerd
@@ -1989,8 +2008,9 @@ a pod is active). If the user reports a slow boot, a stuck download, a GPU
 problem, or a ComfyUI crash, fetch the relevant pod log to diagnose.
 
 BOOT BUDGET: the readiness wait budget is `180 s base + (queued MB / 15 MB/s)`,
-capped at 1500 s. The old 60 s base was too tight — ComfyUI's `git clone` +
-`pip install -r requirements.txt` (torch and all heavy deps) takes ~2-3 min,
+capped at 1500 s. The old 60 s base was too tight — fetching ComfyUI's source
+(tarball first, `git clone` fallback) + `pip install -r requirements.txt`
+(torch and all heavy deps) takes ~2-3 min,
 and 25 MB/s was optimistic, so an 8-model pod could be killed with a FALSE
 "did not become ready" while still installing. The 5-minute zero-byte-growth
 auto-terminate remains the true money-safety net.
@@ -2003,6 +2023,13 @@ types) — never a flat 2 GB. The disk sizing uses the same helper. During the
 wait, if the live port-8189 reporter shows a LARGER total than the estimate,
 the deadline is extended so a healthy pod is never killed mid-download. The
 5-min zero-byte auto-terminate still guards against a true stall.
+
+SIZE-ESTIMATION SPEED (fix 2026-09-22): the same model is sized TWICE per
+launch (container disk + boot budget) and each miss costs a URL resolve + HEAD
+(~1-4 s). The sizes are now CACHED by URL (the second pass is free) and both
+passes run in PARALLEL (`asyncio.gather`), so the slowest single HEAD sets the
+cost instead of the sum — the 10:27 run spent ~24 s on these HEADs before the
+pod was even created.
 
 ## 18. Civitai download auth rule
 

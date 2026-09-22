@@ -36,6 +36,22 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("honest baked stage label (2026-09-22)", "ComfyUI already installed (pre-built image)", "string"),
         ("no-setup-progress warning (2026-09-22)", "has produced NO setup progress after", "string"),
         ("bootstrap disk diagnostics (2026-09-22)", "Disk space after downloads:", "string"),
+        # SESSION 93 (2026-09-22): the ComfyUI source is fetched as a TARBALL
+        # first (one HTTP GET from GitHub's codeload CDN) with the original
+        # `git clone` kept as the last-resort fallback — the fix for the stalled
+        # "Cloning into '/ComfyUI'..." boots (4 of the last 7 toggle-OFF
+        # launches never booted).
+        ("tarball-first ComfyUI source (2026-09-22)", "codeload.github.com/comfyanonymous/ComfyUI/tar.gz", "string"),
+        ("ComfyUI git-clone fallback kept (2026-09-22)", "could not obtain ComfyUI (tarball + git clone both failed)", "string"),
+        ("boot-phase timing lines (2026-09-22)", "[bootstrap] TIMING: ComfyUI source ready at", "string"),
+        ("comfy source elapsed heartbeat (2026-09-22)", "/tmp/comfy_phase.txt", "string"),
+        ("parallel model-size HEADs (2026-09-22)", "_model_size_cache", "string"),
+        # SESSION 93 (2026-09-22): the pip install now runs in the BACKGROUND
+        # so it overlaps the ~19.5 GB of model downloads instead of adding to
+        # them (the two costs used to be serial and pushed a healthy boot past
+        # the 5-minute budget).
+        ("pip install overlapped with downloads (2026-09-22)", "ComfyUI deps install STARTED in the background", "string"),
+        ("pip install awaited before ComfyUI (2026-09-22)", "pip install of ComfyUI requirements failed", "string"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),

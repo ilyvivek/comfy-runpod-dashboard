@@ -565,6 +565,10 @@ class RunPodManager:
             # it, so the failure was invisible. Log the free space at each stage
             # so disk exhaustion is provable from bootstrap.log alone.
             'echo "[bootstrap] Disk space at start:"; df -h / /tmp 2>/dev/null || true',
+            # BOOT-PHASE TIMING (fix 2026-09-22): one epoch anchor so every
+            # later phase logs "at N s" — the next slowdown is then
+            # diagnosable from bootstrap.log alone (which phase ate the time).
+            "BOOT_T0=$(date +%s)",
             "",
             "# ---- GPU HEALTH SAMPLER (user request 2026-08-26) ----",
             "# Logs utilization, temperature, and VRAM every 5 s to /tmp/gpu.log",
@@ -581,7 +585,9 @@ class RunPodManager:
             "fi",
             "",
             "# aria2c for multi-connection downloads",
-            "apt-get update -qq && apt-get install -y -qq aria2 git >/dev/null 2>&1 || true",
+            # curl is used for the ComfyUI source tarball (fix 2026-09-22) —
+            # install it alongside aria2/git so the fast path is always available.
+            "apt-get update -qq && apt-get install -y -qq aria2 git curl >/dev/null 2>&1 || true",
             # ---- Get ComfyUI ITSELF ----
             # Verified 2026-08: the runpod/pytorch base image does NOT ship
             # ComfyUI. Without this clone, `cd /ComfyUI` fails and the pod
@@ -607,15 +613,69 @@ class RunPodManager:
             # the exact error) instead of silently burning the whole budget.
             # SUB-STAGE DETAIL (fix 2026-08-27): report which sub-step is
             # running so a slow clone/pip reads clearly instead of "stuck".
-            'python3 /tmp/pod_status.py detail "Cloning ComfyUI (git clone, up to 5 min)" 2>/dev/null || true',
+            #
+            # TARBALL-FIRST COMFYUI ACQUISITION (fix 2026-09-22, seen live):
+            # the plain `git clone` began STALLING intermittently on RunPod
+            # nodes (first seen 2026-09-21 21:41; 4 of the next 7 launches
+            # never booted — the pod-side bootstrap.log ended at
+            # "Cloning into '/ComfyUI'..." and the 300 s timeout then killed
+            # the pod). GitHub serves the SAME source as a single ~12 MiB
+            # HTTP tarball from its codeload CDN (VERIFIED live 2026-09-22:
+            # HTTP 200, 11.93 MiB, top-level dir "ComfyUI-master", contains
+            # main.py) — one request, no git protocol round-trips, far more
+            # reliable on a datacenter network. Order: tarball (2 tries,
+            # 120 s each) -> the ORIGINAL `git clone` (unchanged 300 s
+            # timeout) as the last-resort fallback. NO stall threshold, boot
+            # budget, or auto-terminate window is touched (AGENTS.md 5a).
+            'python3 /tmp/pod_status.py detail "Fetching ComfyUI source (tarball)" 2>/dev/null || true',
+            # LIVE ELAPSED-TIME HEARTBEAT (fix 2026-09-22, seen live): a static
+            # detail line for minutes reads as "stuck" in the dashboard — the
+            # user killed healthy pods because of it. This background loop
+            # refreshes the detail line every 10 s with the current phase and
+            # its elapsed seconds. The phase is written as "<epoch>|<label>".
+            "COMFY_PHASE_FILE=/tmp/comfy_phase.txt",
+            'echo "$(date +%s)|Fetching ComfyUI source" > "$COMFY_PHASE_FILE"',
+            "( while true; do sleep 10; "
+            'IFS="|" read -r _P_T0 _P_LABEL < "$COMFY_PHASE_FILE" 2>/dev/null || true; '
+            'if [ -n "${_P_T0:-}" ] && [ -n "${_P_LABEL:-}" ]; then '
+            '_P_EL=$(( $(date +%s) - _P_T0 )); '
+            'python3 /tmp/pod_status.py detail "$_P_LABEL - ${_P_EL} s elapsed" 2>/dev/null || true; '
+            "fi; done ) &",
+            "COMFY_HB_PID=$!",
             f"if [ ! -d {COMFYUI_DIR} ]; then "
+            'COMFY_TARBALL="https://codeload.github.com/comfyanonymous/ComfyUI/tar.gz/refs/heads/master"; '
+            "for attempt in 1 2; do "
+            'echo "[bootstrap] ComfyUI tarball attempt $attempt/2 ..."; '
+            'if timeout 120 curl -fsSL --retry 2 -o /tmp/comfyui.tar.gz "$COMFY_TARBALL" '
+            f"&& mkdir -p {COMFYUI_DIR} "
+            f"&& tar -xzf /tmp/comfyui.tar.gz -C {COMFYUI_DIR} --strip-components=1; then "
+            'rm -f /tmp/comfyui.tar.gz; echo "[bootstrap] ComfyUI source extracted from the tarball (attempt $attempt)."; break; fi; '
+            'echo "[bootstrap] WARNING: ComfyUI tarball attempt $attempt failed."; '
+            "rm -f /tmp/comfyui.tar.gz; "
+            "done; fi",
+            f"if [ ! -f {COMFYUI_DIR}/main.py ]; then "
+            'echo "[bootstrap] Falling back to git clone of ComfyUI (up to 5 min)..."; '
+            'echo "$(date +%s)|Cloning ComfyUI (git clone fallback)" > "$COMFY_PHASE_FILE"; '
+            f"rm -rf {COMFYUI_DIR}; "
             f"timeout 300 git clone --depth 1 https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR} "
-            f"|| {{ echo '[bootstrap] FATAL: git clone of ComfyUI timed out or failed after 300s'; exit 1; }}; fi",
-            'python3 /tmp/pod_status.py detail "Installing ComfyUI Python dependencies (pip, up to 10 min)" 2>/dev/null || true',
-            f"if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
-            f"timeout 600 pip install -q -r {COMFYUI_DIR}/requirements.txt "
-            f"|| {{ echo '[bootstrap] FATAL: pip install of ComfyUI requirements timed out or failed after 600s'; exit 1; }}; "
-            f"touch {COMFYUI_DIR}/requirements.txt.installed; fi",
+            f"|| {{ echo '[bootstrap] FATAL: could not obtain ComfyUI (tarball + git clone both failed)'; exit 1; }}; fi",
+            'echo "[bootstrap] TIMING: ComfyUI source ready at $(( $(date +%s) - BOOT_T0 )) s"',
+            # OVERLAP THE PIP INSTALL WITH THE MODEL DOWNLOADS (fix 2026-09-22,
+            # seen live): the pip install (37-184 s across today's nodes) used to
+            # run BEFORE the ~19.5 GB of model downloads, so the two costs ADDED
+            # UP and pushed a healthy boot past the 5-minute budget (measured:
+            # 37 s setup + >214 s downloads on a good node = over the cap). The
+            # pip install is mostly CPU/disk (the base image already ships
+            # torch), so run it in the BACKGROUND and let the downloads proceed;
+            # BOTH are awaited before ComfyUI launches. Expected saving: the
+            # whole pip time on most nodes.
+            'echo "$(date +%s)|Installing ComfyUI Python dependencies" > "$COMFY_PHASE_FILE"',
+            'python3 /tmp/pod_status.py detail "Installing ComfyUI Python dependencies (pip, overlapped with the downloads)" 2>/dev/null || true',
+            f"PIP_PID=\"\"; if [ ! -f {COMFYUI_DIR}/requirements.txt.installed ]; then "
+            f"( timeout 600 pip install -q -r {COMFYUI_DIR}/requirements.txt "
+            f"&& touch {COMFYUI_DIR}/requirements.txt.installed ) & "
+            f"PIP_PID=$!; fi",
+            'echo "[bootstrap] TIMING: ComfyUI deps install STARTED in the background at $(( $(date +%s) - BOOT_T0 )) s (overlapped with the model downloads)"',
             # Include diffusion_models + text_encoders (fix 2026-08-27, seen
             # live): Krea-2 recipes use UNETLoader (models/diffusion_models) and
             # CLIPLoader (models/text_encoders). Without these dirs the files
@@ -624,6 +684,7 @@ class RunPodManager:
             f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,diffusion_models,text_encoders,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings}}",
             "",
             "# ---- Download models at datacenter speed (aria2c, 16 connections) ----",
+            'echo "$(date +%s)|Downloading models" > "$COMFY_PHASE_FILE"',
             'python3 /tmp/pod_status.py stage "Downloading models" 2>/dev/null || true',
             "DL_N=0",
             # Arrays to track each parallel download's log + destination + watcher
@@ -748,6 +809,14 @@ class RunPodManager:
             # DISK GROUND TRUTH (fix 2026-09-22): if the disk is full here, the
             # downloads above silently failed and ComfyUI cannot start.
             'echo "[bootstrap] Disk space after downloads:"; df -h / 2>/dev/null || true; du -sh /ComfyUI 2>/dev/null || true',
+            'echo "[bootstrap] TIMING: models downloaded at $(( $(date +%s) - BOOT_T0 )) s"',
+            # AWAIT THE BACKGROUNDED PIP INSTALL (see the overlap note above).
+            # It ran concurrently with the downloads; ComfyUI cannot start until
+            # its Python deps are in place, so this is the last gate.
+            'if [ -n "$PIP_PID" ]; then wait "$PIP_PID" '
+            '|| { echo "[bootstrap] FATAL: pip install of ComfyUI requirements failed"; exit 1; }; fi',
+            'echo "[bootstrap] TIMING: ComfyUI deps installed at $(( $(date +%s) - BOOT_T0 )) s"',
+            'kill "$COMFY_HB_PID" 2>/dev/null || true',
         ]
         # BAKED-MODEL VERIFICATION (2026-08-27, tiered GHCR design): models that
         # are baked into the image must be present on disk at boot. Verify each
@@ -823,6 +892,7 @@ class RunPodManager:
             'python3 /tmp/pod_status.py stage "Launching ComfyUI" 2>/dev/null || true',
             'python3 /tmp/pod_status.py detail "Starting ComfyUI (loading models, up to ~1 min)" 2>/dev/null || true',
             f'echo "[bootstrap] Launching ComfyUI on port {COMFYUI_PORT}"',
+            'echo "[bootstrap] TIMING: ComfyUI launching at $(( $(date +%s) - BOOT_T0 )) s"',
             # TEE the stdout/stderr to /tmp/comfyui.log (served by the status
             # reporter on /comfylog). Without this, a ComfyUI crash on startup
             # or a model-scan problem is completely invisible — the dashboard
@@ -1154,10 +1224,22 @@ class RunPodManager:
         # space mid-boot. Now the shared _model_download_size_mb() HEADs the
         # URL (pre-resolved + auth headers) when size_mb is missing, so the
         # disk is sized to the REAL file.
+        # PARALLEL SIZING (fix 2026-09-22, seen live): these HEADs used to run
+        # one at a time (~1-4 s each) and the SAME sizes were then HEADed AGAIN
+        # for the boot budget — ~24 s of pre-launch work in the 10:27 run. The
+        # size cache makes the second pass free; gather() makes this pass cost
+        # the slowest single HEAD instead of the sum.
+        _sized = await asyncio.gather(
+            *(self._model_download_size_mb(_m) for _m in (models or [])),
+            return_exceptions=True,
+        )
         total_model_mb = 0.0
-        for _m in models or []:
-            _mb = await self._model_download_size_mb(_m)
-            total_model_mb += _mb
+        for _m, _mb in zip(models or [], _sized):
+            if isinstance(_mb, BaseException):
+                logger.warning("[PodManager] Disk sizing: size lookup failed for %s: %s",
+                               _m.get("filename") or _m.get("url"), _mb)
+                _mb = 0.0
+            total_model_mb += float(_mb)
             _fname = _m.get("filename") or ""
             if not (_m.get("size_mb") or 0.0):
                 logger.warning(
@@ -1679,8 +1761,21 @@ class RunPodManager:
         url = (m.get("url") or "").strip()
         if not url:
             return 0.0
+        # SIZE CACHE (fix 2026-09-22, seen live): the SAME model is sized TWICE
+        # per launch — once for the container disk, once for the boot budget —
+        # and each miss costs a URL resolve + HEAD (~1-4 s). The 10:27 run spent
+        # ~24 s on these HEADs BEFORE the pod was even created. Cache by URL so
+        # the second pass is free, and let the callers run the passes in
+        # parallel (asyncio.gather) so the slowest single HEAD sets the cost
+        # instead of the sum.
+        cache = getattr(self, "_model_size_cache", None)
+        if cache is None:
+            cache = self._model_size_cache = {}
+        if url in cache:
+            return cache[url]
         fname = m.get("filename") or url.rsplit("/", 1)[-1]
         mtype = (m.get("type") or "").lower()
+        size_mb = 0.0
         try:
             head_url = url
             headers: dict[str, str] = {}
@@ -1705,19 +1800,23 @@ class RunPodManager:
                     size_mb = int(cl) / (1024 * 1024)
                     logger.info("[PodManager] Size HEAD for %s: HTTP %d, Content-Length=%s (%.0f MB).",
                                 fname, r.status_code, cl, size_mb)
-                    return size_mb
-                logger.info("[PodManager] Size HEAD for %s: HTTP %d, no Content-Length — using per-type fallback.",
-                            fname, r.status_code)
+                else:
+                    logger.info("[PodManager] Size HEAD for %s: HTTP %d, no Content-Length — using per-type fallback.",
+                                fname, r.status_code)
         except Exception as exc:
             logger.info("[PodManager] Could not HEAD %s for size (%.80s) — using per-type fallback.", url[:80], exc)
-        # CONSERVATIVE per-type fallback (fix 2026-08-31).
-        if mtype in ("diffusion_models", "checkpoints"):
-            return 13.0 * 1024.0  # ~12.8 GB
-        if mtype in ("text_encoders",):
-            return 5.0 * 1024.0   # ~4.8 GB
-        if mtype in ("vae", "loras", "upscale_models", "controlnet", "embeddings"):
-            return 1.0 * 1024.0   # small
-        return 2.0 * 1024.0
+        if size_mb <= 0:
+            # CONSERVATIVE per-type fallback (fix 2026-08-31).
+            if mtype in ("diffusion_models", "checkpoints"):
+                size_mb = 13.0 * 1024.0  # ~12.8 GB
+            elif mtype in ("text_encoders",):
+                size_mb = 5.0 * 1024.0   # ~4.8 GB
+            elif mtype in ("vae", "loras", "upscale_models", "controlnet", "embeddings"):
+                size_mb = 1.0 * 1024.0   # small
+            else:
+                size_mb = 2.0 * 1024.0
+        cache[url] = size_mb
+        return size_mb
 
     async def _estimate_total_download_mb(self) -> float:
         """Estimate the total MB of model downloads queued for this pod.
@@ -1739,10 +1838,21 @@ class RunPodManager:
         models = self.state.queued_models or []
         if not models:
             return 0.0
+        # PARALLEL SIZING (fix 2026-09-22, seen live): these HEADs used to run
+        # one at a time (~1-4 s each, ~10-25 s for a 5-7 model set) BEFORE the
+        # pod was even created. Run them together so the slowest single HEAD
+        # sets the cost instead of the sum.
+        sizes = await asyncio.gather(
+            *(self._model_download_size_mb(m) for m in models),
+            return_exceptions=True,
+        )
         total = 0.0
-        for m in models:
-            size_mb = await self._model_download_size_mb(m)
-            total += size_mb
+        for m, size_mb in zip(models, sizes):
+            if isinstance(size_mb, BaseException):
+                logger.warning("[PodManager] Size lookup failed for %s: %s",
+                               m.get("filename") or m.get("url"), size_mb)
+                size_mb = 0.0
+            total += float(size_mb)
             fname = m.get("filename") or (m.get("url") or "").rsplit("/", 1)[-1]
             logger.info("[PodManager] Model %s estimated %.0f MB.", fname, size_mb)
         logger.info("[PodManager] Total queued download estimate: %.0f MB across %d model(s).", total, len(models))
