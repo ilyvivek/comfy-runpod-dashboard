@@ -804,10 +804,13 @@ no money):
     makes ComfyUI reject the whole prompt with "value not in list" and wastes
     a paid pod minute. If the correct filename is not in the snapshot, say so
     and ask the user instead of guessing.
-- `save_workflow` — save an AI-composed workflow into the library so it can be
-  reused and studied later. Whenever you compose a fresh workflow, save it
-  here WITH a context description of when/why it was used, so future decisions
-  are guided by it. The graph is the API-format workflow you built.
+- `save_workflow` — save an AI-composed workflow into the library. NOTE (user
+  mandate 2026-09-22): AI-composed workflows are ONE-SHOT — the app DELETES
+  them after the image is generated (they are never executed again; the AI
+  always builds a fresh graph) and they are never shown in the Generation
+  dropdown. Saving is only a transient record for the current run — never rely
+  on a saved AI workflow being available later. The graph is the API-format
+  workflow you built.
 - `build_workflow` — MANDATORY: build a FRESH workflow from the EXACT queued
   model files and make it the active generation source. You ALWAYS do this for
   a generation — never select a stored workflow (set_workflow is FORBIDDEN).
@@ -1377,7 +1380,9 @@ lora_name) are specific to the models used. The assistant can propose
 `edit_workflow` to adjust a library workflow's node settings (e.g. sampler,
 resolution, steps) based on user feedback, via `POST /api/workflows/edit`. When
 the AI composes a FRESH workflow, it saves it via `save_workflow` WITH a context
-description so it can be studied and reused later.
+description — but NOTE (user mandate 2026-09-22): AI-composed workflows are
+ONE-SHOT and are DELETED after the image is generated; never rely on one being
+available later.
 
 ### Workflow↔model-set match
 
@@ -1519,10 +1524,12 @@ READ-ONLY catalog of it in every state snapshot.
   links. If a recipe shows missing links, tell the user to complete them in the
   recipe's Edit panel BEFORE launching a pod (a pod with a dead link wastes
   money).
-- **Workflows live in the library:** the Generation dropdown lists library
-  workflows (AI-created or recipe-extracted). There are no `workflows/*.json`
-  template files. When the AI composes a fresh workflow, it saves it via
-  `save_workflow` WITH a context description so it can be studied and reused.
+- **Workflows live in the library:** the Generation dropdown lists RECIPE
+  workflows only (user mandate 2026-09-22) — AI-composed workflows are ONE-SHOT
+  and are DELETED after the image is generated, so they never appear in the
+  dropdown. There are no `workflows/*.json` template files. When the AI composes
+  a fresh workflow, it saves it via `save_workflow` WITH a context description,
+  but that record is transient — never rely on it later.
 - **Custom node packs:** each recipe lists the ComfyUI custom node packs its
   workflow needs (e.g. `comfyui-kjnodes`, `rgthree-comfy`). The app resolves
   pack names to git clone URLs automatically: it first checks the user-editable

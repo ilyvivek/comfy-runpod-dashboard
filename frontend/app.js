@@ -36,6 +36,14 @@ const state = {
     resolution: "",
 };
 
+// BRIDGES to init()-scoped functions (fix 2026-09-22, seen live): submitFeedback
+// lives at the TOP level but sendAssistantMessage / setPanelOpen are nested
+// inside init(), so a direct call threw "sendAssistantMessage is not defined"
+// and the feedback episode was never handed to the AI. init() registers the
+// real functions here; top-level code calls through the bridges.
+let assistantPanelBridge = null;        // () => setPanelOpen(true)
+let sendAssistantMessageBridge = null;  // () => sendAssistantMessage()
+
 function log(message, level = "info") {
     // TIMEZONE-EXPLICIT TIMESTAMP (user mandate 2026-08-31): the in-app log
     // box now shows the fixed zone label "CST" (Central Standard Time) so it
@@ -518,6 +526,12 @@ function showStallPopup(model) {
     const status = $("stall-status");
     if (status) { status.hidden = true; status.textContent = ""; }
     $("stall-overlay").hidden = false;
+    // STALL ACTIONS BUTTON (user mandate 2026-09-22): the "⚠ Stall actions"
+    // button in the Live Progress panel is hidden by default and is revealed
+    // the FIRST time the stall threshold actually triggers. It stays visible
+    // afterwards so the user can reopen the popup any time.
+    const reopenBtn = $("btn-stall-reopen");
+    if (reopenBtn) reopenBtn.hidden = false;
     log(`Stall popup shown for model '${model.filename}' (url=${String(model.url || "").slice(0, 120)}).`, "warn");
 }
 
@@ -1719,11 +1733,23 @@ async function submitFeedback() {
                 const p = ep.previous_feedback;
                 parts.push(`PREVIOUS feedback (the user CHANGED their mind — weigh the direction of the change in their words): ${p.note ? `"${p.note}"` : "(no previous note)"}`);
             }
+            // FEEDBACK → AI FLOW (user mandate 2026-09-22): submitting feedback
+            // must close the image viewer, open the AI agent panel, and send
+            // the episode as the next message. The panel opener + sender are
+            // init()-scoped, so they are reached through the bridges (a direct
+            // call threw "sendAssistantMessage is not defined" — seen live
+            // 2026-09-21 05:17 + 19:50).
+            closeViewer();
+            if (assistantPanelBridge) assistantPanelBridge(true);
             $("assistant-input").value =
                 "[FEEDBACK EPISODE — attached because you just submitted feedback on this image; that submission is the user's consent to share THIS ONE episode. Process it per the META-GUIDELINES and propose edit_guidelines action(s) in your reply, naming this file in the episodes field.]\n\n" +
                 parts.join("\n");
-            sendAssistantMessage();
-            log(`[Dashboard] Feedback episode for ${output} sent to the assistant (user-triggered).`);
+            if (sendAssistantMessageBridge) {
+                sendAssistantMessageBridge();
+                log(`[Dashboard] Feedback episode for ${output} sent to the assistant (user-triggered).`, "ok");
+            } else {
+                log(`[Dashboard] Feedback episode for ${output} prepared but the assistant sender is not ready yet (init not finished) — the text is in the AI input box.`, "warn");
+            }
         } catch (epErr) {
             log(`[Dashboard] Could not attach feedback episode for ${output}: ${epErr?.message || epErr}`, "err");
         }
@@ -3466,11 +3492,16 @@ async function init() {
         // dropdown's default is a placeholder that means "the AI will build a
         // fresh workflow"; a stored workflow is only shown for the user's
         // reference and is never auto-selected.
+        // AI-COMPOSED WORKFLOWS ARE HIDDEN (user mandate 2026-09-22): they are
+        // ONE-SHOT — the AI always builds a fresh graph, so a saved AI workflow
+        // is never executed again and only clutters the dropdown. Only recipe
+        // workflows (the ones use_recipe runs) are listed.
+        const recipeWorkflows = (Array.isArray(workflows) ? workflows : []).filter((wf) => wf.source !== "ai");
         const placeholder = document.createElement("option");
         placeholder.value = "";
         placeholder.textContent = "— AI builds a fresh workflow from the queued models —";
         sel.appendChild(placeholder);
-        for (const wf of workflows) {
+        for (const wf of recipeWorkflows) {
             const opt = document.createElement("option");
             // The dropdown value is the library workflow id; the label shows
             // the name plus a short context hint so the user knows what each
@@ -3481,7 +3512,7 @@ async function init() {
             sel.appendChild(opt);
         }
         sel.value = ""; // ensure the placeholder is selected, never a stored workflow
-        log(`Loaded ${workflows.length} library workflow(s) — none pre-selected (the AI builds a fresh workflow per generation).`);
+        log(`Loaded ${recipeWorkflows.length} recipe workflow(s) — AI-composed workflows are pruned/hidden (the AI builds a fresh workflow per generation).`);
     } catch (err) {
         log(`Could not load workflows: ${err.message}`, "err");
     }
@@ -3682,6 +3713,14 @@ async function init() {
     }
     $("assistant-tab").addEventListener("click", () => setPanelOpen(true));
     $("assistant-close").addEventListener("click", () => setPanelOpen(false));
+
+    // BRIDGE REGISTRATION (fix 2026-09-22): expose the init()-scoped panel
+    // opener + message sender to TOP-LEVEL code (submitFeedback) so the
+    // feedback-episode flow can close the viewer, open the panel, and send.
+    // sendAssistantMessage is a hoisted function declaration, so referencing
+    // it here (before its definition later in init) is safe.
+    assistantPanelBridge = setPanelOpen;
+    sendAssistantMessageBridge = sendAssistantMessage;
 
     // ---- Draggable resize (400–900 px) via the handle on the panel's left edge ----
     const resizeHandle = $("assistant-resize");

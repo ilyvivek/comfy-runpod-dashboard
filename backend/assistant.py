@@ -345,10 +345,13 @@ Available action types:
                                                     of that file when writing the new text — qualities, not
                                                     configurations; specifics only as generalization anchors;
                                                     context-split instead of override; carry a confidence tag.
-                                                    Same verbatim find/replace rules as edit_knowledge. Every
-                                                    change needs user approval. The optional "episodes" lists
-                                                    the output filenames this edit distills — those episodes
-                                                    are marked consumed on approval and stop being fed to you.
+                                                    Same verbatim find/replace rules as edit_knowledge. The
+                                                    edit APPLIES IMMEDIATELY (user mandate 2026-09-21: the
+                                                    agent runs autonomously — there are NO approval cards;
+                                                    the app shows the red/green diff for your reference).
+                                                    The optional "episodes" lists the output filenames this
+                                                    edit distills — those episodes are marked consumed on
+                                                    approval and stop being fed to you.
 - {"type": "request_raw_access", "reason": "why you need it", "scope": "what files"}
                                                     — ask the USER for permission to temporarily see raw data
                                                     (tracking records, feedback history) when it is genuinely

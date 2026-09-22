@@ -348,6 +348,19 @@ class GenerateRequest(BaseModel):
 
 # ------------------------------------------------------------------ Lifecycle failsafes
 
+@app.on_event("startup")
+async def on_startup() -> None:
+    """App starting — prune one-shot AI-composed workflows so the Generation
+    dropdown never shows dead entries (user mandate 2026-09-22). Recipe
+    workflows are never touched. Also pruned on every /api/workflows call and
+    after every successful generation."""
+    try:
+        from backend.recipe_library import prune_ai_workflows
+        prune_ai_workflows()
+    except Exception as exc:
+        logger.warning("[Server] Startup AI-workflow prune failed: %s", exc)
+
+
 @app.on_event("shutdown")
 async def on_shutdown() -> None:
     """Server shutting down — kill any live pod so idle cost is $0.00, cancel
@@ -808,8 +821,19 @@ async def list_workflows() -> list[dict[str, Any]]:
     The old workflows/*.json template files are no longer used. Each entry
     carries its id, name, and context description so the dropdown can show what
     each workflow was built for.
+
+    USER MANDATE (2026-09-22): AI-composed workflows (source="ai") are ONE-SHOT
+    — the AI always builds a fresh graph from the queued models, so a saved AI
+    workflow is never executed again. They are pruned here (and after every
+    generation) and are NEVER shown in the dropdown — only recipe workflows
+    (the ones use_recipe runs) are listed.
     """
-    from backend.recipe_library import load_library
+    from backend.recipe_library import load_library, prune_ai_workflows
+
+    try:
+        prune_ai_workflows()
+    except Exception as exc:
+        logger.warning("[Server] Could not prune AI workflows: %s", exc)
 
     lib = load_library()
     workflows = sorted(
@@ -824,8 +848,9 @@ async def list_workflows() -> list[dict[str, Any]]:
             "source": w.get("source", ""),
         }
         for w in workflows
+        if w.get("source") != "ai"  # AI workflows are one-shot — never shown
     ]
-    logger.info("[Server] Dashboard requested workflow list: %d library workflow(s) found.", len(out))
+    logger.info("[Server] Dashboard requested workflow list: %d recipe workflow(s) found (AI-composed workflows are pruned, not listed).", len(out))
     return out
 
 
@@ -1326,6 +1351,16 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             _outcome = {"ok": True, "files": [str(p) for p in saved]}
             await broadcast({"type": "generation_done", "data": {"prompt_id": prompt_id, "files": [str(p) for p in saved]}})
             runpod_manager.touch_activity()
+            # AI WORKFLOW CLEANUP (user mandate 2026-09-22): AI-composed
+            # workflows are ONE-SHOT — once the image is generated the workflow
+            # is never executed again, so delete it (recipe workflows are never
+            # touched). Runs on success only; a failed generation may need the
+            # workflow for a retry.
+            try:
+                from backend.recipe_library import prune_ai_workflows
+                prune_ai_workflows()
+            except Exception as exc:
+                logger.warning("[Server] Could not prune AI workflows after generation: %s", exc)
             # Record this generation's settings + output to the tracking file
             # so the AI can learn the user's preferences over time.
             try:

@@ -323,7 +323,7 @@ Open questions:
 
 Guidelines:
 
-(none learned yet)
+- Seductive entangled two-figure intimate compositions (two women embracing, a slow deep kiss) are a proven strength — this user responds strongly to intimate multi-figure storytelling in a medium-wide frame. (supported)
 
 Open questions:
 - Framing preference: tight close-ups, balanced medium shots, or wider
@@ -335,7 +335,7 @@ Open questions:
 
 Guidelines:
 
-(none learned yet)
+- Warm, low-key golden lamplight with deep natural shadows strongly suits intimate bedroom/indoor scenes — it reads as cinematic yet natural and unforced; the user praises lighting most when it is simultaneously cinematic and natural, never forced. (confirmed)
 
 Open questions:
 - Brightness tendency overall, and how strongly it depends on scene context
@@ -348,7 +348,8 @@ Open questions:
 
 Guidelines:
 
-(none learned yet)
+- Entangled multi-figure poses risk unnatural body twists (one figure's hips appearing rotated relative to the torso) — disambiguate each body's orientation in the prompt and keep an anti-distortion term for multi-person scenes. (supported)
+- The user wants natural skin TEXTURE (visible pores, real grain) but NOT visible blemishes/spots — texture is praised, skin imperfections are not. (supported)
 
 Open questions:
 - Which physical/aesthetic aspects weigh heaviest for the user (face, skin,

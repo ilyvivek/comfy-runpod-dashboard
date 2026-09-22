@@ -748,6 +748,44 @@ def delete_recipe(recipe_id: str) -> dict[str, Any]:
     return {"ok": True, "removed_models": removed_models, "removed_workflows": removed_workflows}
 
 
+def prune_ai_workflows() -> dict[str, Any]:
+    """Delete AI-composed workflows (source="ai") that no recipe references.
+
+    USER MANDATE (2026-09-22): AI-composed workflows are ONE-SHOT — the AI
+    always builds a fresh graph from the queued models (set_workflow is
+    FORBIDDEN), so a saved AI workflow is never executed again. Once its image
+    is generated it is dead weight that only clutters the Generation dropdown.
+    This function removes every source="ai" workflow that is NOT referenced by
+    any recipe. RECIPE workflows are NEVER touched — a recipe's workflow_id is
+    the only way use_recipe runs a stored graph, so those must stay.
+
+    Called at app startup, after every successful generation, and by the
+    /api/workflows endpoint so the dropdown always reflects only what matters.
+    """
+    data = load_library()
+    used_workflows: set[str] = set()
+    for r in data.get("recipes", {}).values():
+        if isinstance(r, dict) and r.get("workflow_id"):
+            used_workflows.add(str(r["workflow_id"]))
+
+    removed: list[str] = []
+    for wid in list(data.get("workflows", {}).keys()):
+        wf = data["workflows"][wid]
+        if not isinstance(wf, dict):
+            continue
+        if wf.get("source") == "ai" and wid not in used_workflows:
+            removed.append(wid)
+            del data["workflows"][wid]
+
+    if removed:
+        save_library(data)
+        logger.info(
+            "[RecipeLib] Pruned %d AI-composed workflow(s) no recipe references: %s (kept %d recipe workflow(s)).",
+            len(removed), ", ".join(removed[:8]) + ("..." if len(removed) > 8 else ""), len(used_workflows),
+        )
+    return {"ok": True, "removed_workflows": removed}
+
+
 # ------------------------------------------------------- library-sourced combos
 
 def _build_building_blocks(data: dict[str, Any]) -> dict[str, Any]:

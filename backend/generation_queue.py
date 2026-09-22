@@ -361,6 +361,14 @@ class GenerationQueue:
             "[GenQueue] Job %s DONE — %d output file(s): %s",
             job.job_id, len(job.output_files), ", ".join(job.output_files) or "(none)",
         )
+        # AI WORKFLOW CLEANUP (user mandate 2026-09-22): AI-composed workflows
+        # are ONE-SHOT — once the image is generated the workflow is never
+        # executed again, so delete it (recipe workflows are never touched).
+        try:
+            from backend.recipe_library import prune_ai_workflows
+            prune_ai_workflows()
+        except Exception as exc:
+            logger.warning("[GenQueue] Could not prune AI workflows after job %s: %s", job.job_id, exc)
         # POD DISK RECLAIM (user mandate 2026-09-21): the finished image is
         # already saved locally, so between jobs we can safely delete pod-side
         # model files that NO pending job needs anymore — keeps a long
