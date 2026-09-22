@@ -187,6 +187,16 @@ desktop_app.py (pywebview window)
        honored in `create_pod`. The AI's launch_pod uses the SAME persisted
        value (sent with every agent run as `use_baked_image` in
        `/api/agent/start`) — the AI can NEVER change it.
+     - **MANIFEST SELF-HEAL (fix 2026-09-22, seen live):** the base image
+       existed on GHCR (`ghcr.io/comfyrunpod/comfy-base:latest`) but
+       `dist/image_manifest.json` was MISSING (lost during an exe rebuild), so
+       the toggle silently fell back to a full ComfyUI bootstrap. On app
+       STARTUP the app now checks GHCR (read-only, anonymous) and RE-RECORDS
+       the base image if it exists but is not in the manifest
+       (`ensure_base_image_recorded`). The fallback is now LOUD in the log
+       ("Pre-built image toggle is ON but NO base image is available..."), and
+       the Baked Image card's log line no longer falsely claims "base image
+       present" when it is missing.
      - **KNOWN ISSUE (deferred 2026-09-22, user request — fix later):** with
        the toggle OFF, a pod can HANG at the "Downloading ComfyUI itself"
        stage: the pod-side `git clone` of ComfyUI stalls (RunPod/GitHub
@@ -301,8 +311,8 @@ desktop_app.py (pywebview window)
    graph actually references (`graph_model_filenames` from GET /api/recipes,
    collected at any nesting depth) — unused models (e.g. an AI-resolved
    checkpoint the graph never loads) are no longer downloaded on every boot.
-   The baked-image toggle is SESSION-ONLY (never persisted — always resets to
-   OFF on app start, user mandate 2026-09-01), and a stale pod-readiness
+   The baked-image toggle is PERSISTED (2026-09-22, user request — saved in
+   localStorage and restored on every app start), and a stale pod-readiness
    waiter is cancelled on terminate/restart.
 3. `POST /prompt` with a random `client_id`; ComfyUI returns a `prompt_id`.
 3. A WebSocket to `/ws?clientId=...` streams `progress`, `executing` (node),
@@ -1727,9 +1737,14 @@ an expert. Read it before proposing any plan that generates an image.
   idle watchdog still guards it). The agent's plan does NOT need to wait for
   its jobs — the queue worker runs them; the run's finally block checks the
   queue before terminating.
-- **FAILURE ISOLATION:** a failed job (e.g. a dead model URL) is marked failed
-  and the queue CONTINUES with the next job. Diagnose the failed job and
-  re-enqueue it (or fix the URL) rather than aborting the whole batch.
+- **FAILURE ISOLATION + AI SELF-CORRECT (user mandate 2026-09-22):** a failed
+  job (e.g. a dead model URL) is marked failed and the queue CONTINUES with the
+  next job. For AI-sourced jobs the queue worker now AUTOMATICALLY hands the
+  failure to the AI: it diagnoses the error, applies a fix server-side
+  (add_model with a working URL / build_workflow / launch_pod), and RETRIES the
+  job (capped at 2 attempts). You do NOT need to re-enqueue a failed AI job
+  yourself — the app fixes and retries it. If the AI cannot fix it, the job
+  stays failed and the error is shown in the queue panel + the log.
 - For EACH prompt the user requests, select the configuration (checkpoint,
   LoRAs, settings) that best optimizes THAT prompt independently — do not reuse
   the previous prompt's configuration unless it is genuinely the best fit.

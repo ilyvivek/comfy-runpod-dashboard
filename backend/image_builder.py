@@ -379,6 +379,14 @@ def select_image_for_models(models: list[dict[str, Any]]) -> dict[str, Any]:
         }
 
     # No base image built — the pod uses the default base image + full bootstrap.
+    # LOUD (2026-09-22, seen live): this used to be SILENT, so a toggle-ON launch
+    # that fell back to a full ComfyUI bootstrap looked like the toggle was
+    # ignored with no explanation in the log.
+    logger.warning(
+        "[ImageBuilder] No base image is recorded in the manifest — the pod will do a FULL ComfyUI "
+        "bootstrap (clone + pip install). If you built the base image, press Rebuild (or run "
+        "scripts\\build_image.bat) to record it."
+    )
     return {"image": None, "manifest": None, "baked": [], "to_download": [m.get("filename") for m in models]}
 
 
@@ -868,10 +876,75 @@ def record_base_image() -> dict[str, Any]:
         "stale": False,
         "models": [],
         "custom_nodes": BAKED_CUSTOM_NODES,
+        # Record the CURRENT Dockerfile fingerprint so a future Dockerfile change
+        # (e.g. the ENTRYPOINT [] fix) marks this image STALE and it is never
+        # silently used (see select_image_for_models).
+        "dockerfile_fp": _dockerfile_fp(),
     }
     save_manifest(manifest)
     logger.info("[ImageBuilder] Recorded existing base image %s in the manifest (no rebuild).", image)
     return {"ok": True, "image": image}
+
+
+def _ghcr_image_exists(repo: str, tag: str) -> bool:
+    """True if a PUBLIC GHCR image `repo:tag` exists (anonymous pull token).
+
+    Read-only, no auth needed for public images. Never raises — returns False on
+    any error (offline, private, missing).
+    """
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            tok = client.get(
+                "https://ghcr.io/token",
+                params={"scope": f"repository:{repo}:pull", "service": "ghcr.io"},
+            )
+            token = (tok.json() or {}).get("token") if tok.status_code == 200 else None
+            headers = {"Authorization": f"Bearer {token}"} if token else {}
+            r = client.get(f"https://ghcr.io/v2/{repo}/tags/list", headers=headers)
+            if r.status_code != 200:
+                logger.info("[ImageBuilder] GHCR tags/list for %s returned HTTP %s.", repo, r.status_code)
+                return False
+            tags = (r.json() or {}).get("tags") or []
+            return tag in tags
+    except Exception as exc:
+        logger.info("[ImageBuilder] GHCR check for %s:%s failed (%s).", repo, tag, exc)
+        return False
+
+
+def ensure_base_image_recorded() -> dict[str, Any]:
+    """Self-heal: if the manifest has no base image but the GHCR image exists,
+    record it so the "Use pre-built ComfyUI image" toggle actually works.
+
+    (2026-09-22, seen live): the base image existed on GHCR
+    (ghcr.io/comfyrunpod/comfy-base:latest) but dist/image_manifest.json was
+    MISSING (lost during an exe rebuild), so the app silently fell back to a
+    full ComfyUI bootstrap even with the toggle ON. This re-records the image
+    from GHCR so the toggle works again without a rebuild.
+
+    Returns {"ok": bool, "recorded": bool, "image": str?, "error": str?}.
+    """
+    if not GHCR_ENABLED or not GHCR_USER:
+        return {"ok": False, "recorded": False, "error": "GHCR is not enabled."}
+    manifest = load_manifest()
+    base = manifest.get("base") or {}
+    if base.get("image"):
+        return {"ok": True, "recorded": False, "image": base.get("image")}
+    repo = f"{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{BASE_FAMILY}"
+    if not _ghcr_image_exists(repo, GHCR_TAG):
+        logger.warning(
+            "[ImageBuilder] No base image is recorded AND none was found on GHCR (%s:%s) — "
+            "pods will do a FULL ComfyUI bootstrap. Build it with scripts\\build_image.bat.",
+            repo, GHCR_TAG,
+        )
+        return {"ok": False, "recorded": False, "error": "Base image not found on GHCR."}
+    res = record_base_image()
+    if res.get("ok"):
+        logger.info(
+            "[ImageBuilder] Self-healed: recorded the existing GHCR base image %s "
+            "(the local manifest was missing). The pre-built image toggle will now be honored.",
+            res.get("image"),
+        )
+    return {"ok": bool(res.get("ok")), "recorded": bool(res.get("ok")), "image": res.get("image")}
 
 
 def _dockerfile_fp() -> str:

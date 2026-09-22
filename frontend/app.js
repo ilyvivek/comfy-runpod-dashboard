@@ -836,6 +836,24 @@ function handleProgressEvent(event) {
         log("Generation queue drained — all queued images are done.", "ok");
         toast("Queue drained — all queued images are done.", "success");
         pollStatus();
+    } else if (type === "generation_self_correct") {
+        // AI SELF-CORRECT ON GENERATION FAILURE (user mandate 2026-09-22): the
+        // queue worker hands a failed generation to the AI, applies its fix, and
+        // retries the job. Surface each phase so the user can SEE the AI working
+        // instead of the failure just sitting there.
+        const phase = (data && data.phase) || "";
+        const jobId = (data && data.job_id) || "?";
+        if (phase === "asking") {
+            log(`[Queue] Job ${jobId} failed — asking the AI to diagnose and fix it...`, "warn");
+            toast("Generation failed — the AI is diagnosing and fixing it...", "info");
+        } else if (phase === "retrying") {
+            const acts = Array.isArray(data && data.actions) ? data.actions.join(", ") : "";
+            log(`[Queue] AI applied a fix (${acts || "no actions"}) — retrying job ${jobId}.`, "ok");
+            toast("AI applied a fix — retrying the generation.", "success");
+        } else if (phase === "gave_up") {
+            log(`[Queue] AI could not fix job ${jobId}: ${(data && (data.error || data.reply)) || "no fix"}`, "err");
+            toast("The AI could not fix the failed generation — see the log.", "error");
+        }
     } else if (type === "agent_run_started") {
         // Bind the run id to the matching plan card so status updates reach it.
         const runId = data && data.run_id;
@@ -5549,7 +5567,13 @@ async function refreshBakedImages() {
 
         if (families.length === 0) {
             box.innerHTML = '<p class="hint">No baked family images yet. Add recipes with 1–10 GB models, then press "Rebuild" to bake them.</p>';
-            log("[Dashboard] Baked image: enabled, base image present, no family image(s) built yet.");
+            // HONEST MESSAGE (2026-09-22, seen live): this used to always say
+            // "base image present" even when the base image was MISSING, which
+            // made the user believe the pre-built image was available when it
+            // was not. Only claim it when base.image actually exists.
+            log(base && base.image
+                ? "[Dashboard] Baked image: enabled, base image present, no family image(s) built yet."
+                : "[Dashboard] Baked image: enabled, but NO base image is built — pods will do a full ComfyUI bootstrap. Press Rebuild to build it.");
             return;
         }
         for (const fam of families) {

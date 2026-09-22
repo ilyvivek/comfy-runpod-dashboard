@@ -353,7 +353,10 @@ Available action types:
                                                     emit MULTIPLE enqueue_generation steps in ONE plan — each
                                                     becomes its own image. PREFER reusing models already on the
                                                     pod to avoid re-downloads. This REPLACES generate for all
-                                                    new plans.
+                                                    new plans. If a queued job FAILS, the app automatically
+                                                    hands the error to you to diagnose and fix (add_model with
+                                                    a working URL / build_workflow / launch_pod) and RETRIES
+                                                    the job — you do NOT need to re-enqueue it yourself.
 - {"type": "edit_knowledge", "find": "exact existing text", "replace": "new text", "reason": "why"}
 - {"type": "edit_guidelines", "find": "exact existing text", "replace": "new text", "reason": "why",
    "episodes": ["optional-filename1.png", "optional-filename2.png"]}

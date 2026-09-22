@@ -384,6 +384,91 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     return {"error": "Model call exhausted retries."}
 
 
+async def self_correct_generation_failure(job: dict[str, Any], error: str) -> dict[str, Any]:
+    """AI self-correct for a FAILED QUEUE generation (user mandate 2026-09-22).
+
+    WHY THIS EXISTS: the AI's plans enqueue generation jobs; the ACTUAL
+    generation runs later in the queue worker, AFTER the agent run has already
+    finished. So a generation failure never reached the AI's self-correct loop —
+    the job was just marked failed and nothing happened (seen live: the user saw
+    the failure recorded and no fix). This hands the failure to the model,
+    executes its fix server-side, and reports the updated model set + workflow
+    so the queue can RETRY the job.
+
+    Returns {"ok": bool, "reply": str, "actions": [...], "models": [...],
+             "workflow": str, "error": str, "gave_up": bool}.
+    """
+    from backend.runpod_manager import runpod_manager
+
+    session = AgentSession(
+        run_id=f"sc_{uuid.uuid4().hex[:10]}",
+        goal=str((job.get("params") or {}).get("prompt") or "fix a failed generation")[:200],
+        plan=[],
+        messages=[],
+    )
+    job_models = job.get("models") or []
+    prompt = (
+        "[GENERATION FAILED]\n"
+        f"The queued image generation job {job.get('job_id')} failed.\n"
+        f"Error: {error}\n\n"
+        f"The job's prompt: {str((job.get('params') or {}).get('prompt') or '')[:400]}\n"
+        f"The job's models: {_safe_json(job_models)[:800]}\n\n"
+        "Diagnose the root cause from the error and the live app state below, then emit ONE of:\n"
+        "1) an app-actions block with the fix step(s) that make this generation succeed "
+        "(the agent runs them autonomously); or\n"
+        "2) the text 'give up' if the failure cannot be fixed.\n\n"
+        "IMPORTANT: do NOT emit enqueue_generation — the queue will RETRY this same job "
+        "automatically once your fix is applied. Fix the MODELS/WORKFLOW/POD only.\n\n"
+        "COMMON FIXES:\n"
+        "- A DEAD model URL (HTTP 404/410): replace it with a working URL from the snapshot's "
+        "BUILDING BLOCKS section (add_model), then build_workflow.\n"
+        "- A model missing on the pod: add_model the missing file, then build_workflow.\n"
+        "- A workflow/model mismatch: build_workflow from the queued models.\n"
+        "- ComfyUI not ready / pod gone: launch_pod again.\n\n"
+        "[Live app state]\n" + await _live_snapshot_text() +
+        "\n\n[Pod log tail]\n" + (await _pod_log_text())[:1500]
+    )
+    fix = await _call_model(session, prompt)
+    if fix.get("error"):
+        return {"ok": False, "error": fix["error"]}
+    reply = fix.get("reply") or ""
+    if "give up" in reply.lower():
+        return {"ok": False, "reply": reply, "gave_up": True}
+    actions = fix.get("actions") or []
+    plan = fix.get("plan") or []
+    if not actions and plan:
+        actions = [
+            dict((s or {}).get("action") or {})
+            for s in plan
+            if isinstance(s, dict) and isinstance(s.get("action"), dict)
+        ]
+    if not actions:
+        return {"ok": False, "reply": reply, "error": "The AI proposed no fix actions."}
+    executed: list[dict[str, Any]] = []
+    for a in actions:
+        a = _sanitize(a)
+        atype = str(a.get("type") or "")
+        if atype not in BACKEND_EXECUTABLE:
+            # Form-fill actions need the frontend bridge; skip them here (the
+            # job's params already carry the prompt/settings).
+            logger.info("[AgentLoop] self-correct: skipping non-backend action '%s'.", atype)
+            continue
+        try:
+            r = await _execute_backend_action(a)
+            executed.append({"action": a, "result": r, "ok": True})
+            logger.info("[AgentLoop] self-correct fix OK: %s -> %s", atype, str(r)[:200])
+        except Exception as exc:
+            executed.append({"action": a, "result": str(exc), "ok": False})
+            logger.warning("[AgentLoop] self-correct fix FAILED: %s -> %s", atype, exc)
+    return {
+        "ok": any(e.get("ok") for e in executed),
+        "reply": reply,
+        "actions": executed,
+        "models": [dict(m) for m in (runpod_manager.state.queued_models or [])],
+        "workflow": _server_workflow_id,
+    }
+
+
 # ------------------------------------------------------------------ Form bridge
 
 async def _wait_for_form_ack(session: AgentSession, action: dict[str, Any]) -> str:
@@ -1599,8 +1684,14 @@ async def _run_agent(session: AgentSession) -> None:
                         if isinstance(s, dict) and isinstance(s.get("action"), dict)
                     ]
                 if not fix_actions:
-                    # The model replied but proposed nothing — treat as a retry.
-                    logger.info("[AgentLoop] Run %s self-correct reply had no actions — retrying the failed step.", session.run_id)
+                    # The model replied but proposed nothing usable — treat as a
+                    # retry, but LOG the raw reply so a silent retry loop is
+                    # diagnosable (seen live: 4 identical retries with no clue
+                    # why the model's fix was ignored).
+                    logger.warning(
+                        "[AgentLoop] Run %s self-correct reply had no actions and no plan — retrying the failed step. Raw reply: %.500s",
+                        session.run_id, (fix.get("reply") or "(empty)"),
+                    )
                     continue
                 session.messages.append({"role": "assistant", "content": fix.get("reply") or ""})
                 for fix_action in fix_actions:

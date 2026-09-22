@@ -37,6 +37,13 @@ from typing import Any
 
 logger = logging.getLogger("GenQueue")
 
+# AI SELF-CORRECT ON GENERATION FAILURE (user mandate 2026-09-22): the actual
+# generation runs HERE, after the agent run that enqueued it has finished — so a
+# failure never reached the AI's self-correct loop. On failure the worker now
+# hands the error to the AI, applies its fix, and retries the job. Capped so a
+# hopeless job cannot loop forever.
+MAX_JOB_SELF_CORRECT = 2
+
 
 @dataclass
 class GenerationJob:
@@ -56,6 +63,9 @@ class GenerationJob:
     started_at: float = 0.0
     finished_at: float = 0.0
     run_id: str = ""                 # agent run that enqueued it (attribution)
+    # AI SELF-CORRECT (user mandate 2026-09-22): how many times the AI has been
+    # asked to fix this job after a failure (capped at MAX_JOB_SELF_CORRECT).
+    self_correct_attempts: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -73,6 +83,7 @@ class GenerationJob:
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "run_id": self.run_id,
+            "self_correct_attempts": self.self_correct_attempts,
         }
 
 
@@ -274,6 +285,61 @@ class GenerationQueue:
                 job.error = str(exc)
                 job.finished_at = time.time()
                 logger.error("[GenQueue] Job %s FAILED: %s", job.job_id, exc)
+                # Record the error for the assistant snapshot too.
+                try:
+                    from backend.assistant import set_last_generation_error
+                    set_last_generation_error(f"Queued generation {job.job_id} failed: {exc}")
+                except Exception:
+                    pass
+                # AI SELF-CORRECT (user mandate 2026-09-22): the generation runs
+                # HERE, after the agent run that enqueued it has finished — so a
+                # failure never reached the AI's self-correct loop. Hand it to
+                # the AI, apply its fix, and RETRY the job (capped).
+                if job.source == "ai" and job.self_correct_attempts < MAX_JOB_SELF_CORRECT:
+                    job.self_correct_attempts += 1
+                    try:
+                        from backend.agent_loop import self_correct_generation_failure
+                        logger.info(
+                            "[GenQueue] Job %s failed — asking the AI to fix it (attempt %d/%d).",
+                            job.job_id, job.self_correct_attempts, MAX_JOB_SELF_CORRECT,
+                        )
+                        await self._broadcast({"type": "generation_self_correct", "data": {
+                            "job_id": job.job_id, "error": str(exc), "phase": "asking",
+                        }})
+                        fix = await self_correct_generation_failure(job.to_dict(), str(exc))
+                        if fix.get("ok"):
+                            if fix.get("models"):
+                                job.models = [dict(m) for m in fix["models"]]
+                            if fix.get("workflow"):
+                                job.workflow = str(fix["workflow"])
+                            job.status = "pending"
+                            job.error = ""
+                            job.prompt_id = ""
+                            job.finished_at = 0.0
+                            logger.info(
+                                "[GenQueue] Job %s AI self-correct applied (%d fix action(s)) — retrying.",
+                                job.job_id, len(fix.get("actions") or []),
+                            )
+                            await self._broadcast({"type": "generation_self_correct", "data": {
+                                "job_id": job.job_id, "phase": "retrying",
+                                "reply": fix.get("reply") or "",
+                                "actions": [
+                                    str((a.get("action") or {}).get("type") or "?")
+                                    for a in (fix.get("actions") or [])
+                                ],
+                            }})
+                            await self._broadcast_queue()
+                            continue
+                        logger.warning(
+                            "[GenQueue] Job %s AI self-correct produced no usable fix (%s) — leaving it failed.",
+                            job.job_id, fix.get("error") or fix.get("reply") or "no actions",
+                        )
+                        await self._broadcast({"type": "generation_self_correct", "data": {
+                            "job_id": job.job_id, "phase": "gave_up",
+                            "reply": fix.get("reply") or "", "error": fix.get("error") or "",
+                        }})
+                    except Exception as sce:
+                        logger.warning("[GenQueue] Job %s AI self-correct crashed: %s", job.job_id, sce)
                 await self._broadcast_queue()
             # After each job, if the queue is now empty, announce it and let the
             # pod-lifecycle logic decide (AI-started pod auto-terminates).

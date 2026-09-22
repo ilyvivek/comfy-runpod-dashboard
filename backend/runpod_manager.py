@@ -938,6 +938,15 @@ class RunPodManager:
             logger.info("[PodManager] Baked image DISABLED by the user toggle — using the default base image + full bootstrap (everything downloads at boot).")
         if baked_image:
             logger.info("[PodManager] Launching pod from baked image %s (skips the ComfyUI install floor).", baked_image)
+        elif use_baked_image:
+            # LOUD (2026-09-22, seen live): the toggle was ON but no base image
+            # was recorded, so the pod silently did a full ComfyUI bootstrap and
+            # the user thought the toggle was ignored. Say exactly what happened.
+            logger.warning(
+                "[PodManager] Pre-built image toggle is ON but NO base image is available — falling back to the "
+                "default base image + FULL bootstrap (ComfyUI will be cloned). Build/record the base image "
+                "(scripts\\build_image.bat or the Rebuild button) to use the pre-built image."
+            )
         try:
             bootstrap = await self.generate_bootstrap_script(models, custom_nodes, baked_manifest=baked_manifest)
         except Exception:
