@@ -844,6 +844,13 @@ def build_base_image() -> dict[str, Any]:
         "models": [],
         "custom_nodes": BAKED_CUSTOM_NODES,
         "dockerfile_fp": _dockerfile_fp(),
+        # DISK BUDGET (fix 2026-09-22, seen live): the pod's container disk holds
+        # the IMAGE plus the models. `docker image inspect --format {{.Size}}`
+        # gives the UNCOMPRESSED size — exactly what occupies the container disk
+        # — so record it and let create_pod budget for it. Without this the disk
+        # was sized for the PLAIN base image and a baked pod overflowed mid-
+        # download and FROZE.
+        "size_gb": size_gb,
     }
     save_manifest(manifest)
     if size_gb is not None:
@@ -855,7 +862,7 @@ def build_base_image() -> dict[str, Any]:
     return {"ok": True, "image": image, "baked": 0, "size_gb": size_gb}
 
 
-def record_base_image() -> dict[str, Any]:
+def record_base_image(size_gb: float | None = None) -> dict[str, Any]:
     """Record the EXISTING base image into the manifest WITHOUT rebuilding.
 
     Used when the image was already built + pushed (e.g. a manual `docker push`
@@ -863,6 +870,10 @@ def record_base_image() -> dict[str, Any]:
     the app doesn't know the base image exists and falls back to re-cloning
     ComfyUI at boot (seen live 2026-08-28). This writes the manifest entry so
     the next pod launches from the base image.
+
+    size_gb (2026-09-22): the image's EXTRACTED size in GB, used by create_pod to
+    budget the container disk. Pass None when unknown (create_pod then falls back
+    to a GHCR query, then to a conservative constant).
 
     Returns {"ok": bool, "image": str, "error": str?}.
     """
@@ -880,9 +891,13 @@ def record_base_image() -> dict[str, Any]:
         # (e.g. the ENTRYPOINT [] fix) marks this image STALE and it is never
         # silently used (see select_image_for_models).
         "dockerfile_fp": _dockerfile_fp(),
+        # DISK BUDGET (fix 2026-09-22): the image's extracted size, so create_pod
+        # can size the container disk to hold the image PLUS the models.
+        "size_gb": size_gb,
     }
     save_manifest(manifest)
-    logger.info("[ImageBuilder] Recorded existing base image %s in the manifest (no rebuild).", image)
+    logger.info("[ImageBuilder] Recorded existing base image %s in the manifest (no rebuild, size=%s GB).",
+                image, size_gb if size_gb else "unknown")
     return {"ok": True, "image": image}
 
 
@@ -911,6 +926,101 @@ def _ghcr_image_exists(repo: str, tag: str) -> bool:
         return False
 
 
+# Compressed -> extracted size factor for a pytorch/ComfyUI image. The registry
+# reports COMPRESSED layer sizes; the pod's container disk holds the EXTRACTED
+# image. CUDA/torch binaries barely compress, so the real ratio is modest; 1.5 is
+# a deliberately conservative estimate (over-sizing the disk is cheap, under-
+# sizing freezes the pod).
+_IMAGE_EXTRACT_FACTOR = 1.5
+
+
+def _ghcr_image_size_gb(repo: str, tag: str) -> float | None:
+    """COMPRESSED size (GB) of a PUBLIC GHCR image, summed from its manifest layers.
+
+    Read-only, anonymous (same token flow as _ghcr_image_exists). Handles BOTH a
+    single image manifest AND a multi-arch OCI index — the base image IS an index
+    with a linux/amd64 entry (verified live 2026-09-22: 50 layers, 14.5 GB
+    compressed). Returns None on any error. NOTE: the registry reports COMPRESSED
+    layer sizes; callers scale it up for the extracted size (see
+    base_image_size_gb).
+    """
+    accept = (
+        "application/vnd.oci.image.manifest.v1+json,"
+        "application/vnd.docker.distribution.manifest.v2+json,"
+        "application/vnd.oci.image.index.v1+json,"
+        "application/vnd.docker.distribution.manifest.list.v2+json"
+    )
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            tok = client.get(
+                "https://ghcr.io/token",
+                params={"scope": f"repository:{repo}:pull", "service": "ghcr.io"},
+            )
+            token = (tok.json() or {}).get("token") if tok.status_code == 200 else None
+            headers = {"Accept": accept}
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+
+            def _fetch(ref: str) -> dict[str, Any] | None:
+                r = client.get(f"https://ghcr.io/v2/{repo}/manifests/{ref}", headers=headers)
+                if r.status_code != 200:
+                    logger.info("[ImageBuilder] GHCR manifest for %s:%s returned HTTP %s.", repo, ref, r.status_code)
+                    return None
+                return r.json() or {}
+
+            data = _fetch(tag)
+            if data is None:
+                return None
+            # Multi-arch index: follow the linux/amd64 entry (the pod's platform).
+            if not data.get("layers") and data.get("manifests"):
+                entries = [m for m in data["manifests"] if isinstance(m, dict)]
+                pick = next(
+                    (
+                        m for m in entries
+                        if (m.get("platform") or {}).get("os") == "linux"
+                        and (m.get("platform") or {}).get("architecture") == "amd64"
+                    ),
+                    entries[0] if entries else None,
+                )
+                if not pick or not pick.get("digest"):
+                    return None
+                data = _fetch(pick["digest"])
+                if data is None:
+                    return None
+            layers = data.get("layers") or []
+            total = sum(int(l.get("size") or 0) for l in layers if isinstance(l, dict))
+            if not total:
+                return None
+            return round(total / (1024 ** 3), 2)
+    except Exception as exc:
+        logger.info("[ImageBuilder] GHCR size check for %s:%s failed (%s).", repo, tag, exc)
+        return None
+
+
+def base_image_size_gb() -> float | None:
+    """Best-known EXTRACTED size (GB) of the recorded base image.
+
+    Used by create_pod to budget the pod's container disk (which holds the IMAGE
+    plus the models). Prefers the size recorded at build time (docker image
+    inspect = uncompressed = what actually occupies the container disk). Falls
+    back to the GHCR manifest's COMPRESSED size scaled by 2.0 (a pytorch image
+    extracts to roughly twice its compressed size). Returns None when nothing is
+    known — the caller then uses a conservative constant.
+    """
+    manifest = load_manifest()
+    base = manifest.get("base") or {}
+    size = base.get("size_gb")
+    if isinstance(size, (int, float)) and size > 0:
+        return float(size)
+    if not (GHCR_ENABLED and GHCR_USER):
+        return None
+    repo = f"{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{BASE_FAMILY}"
+    compressed = _ghcr_image_size_gb(repo, GHCR_TAG)
+    if compressed:
+        return round(compressed * _IMAGE_EXTRACT_FACTOR, 2)
+    return None
+
+
 def ensure_base_image_recorded() -> dict[str, Any]:
     """Self-heal: if the manifest has no base image but the GHCR image exists,
     record it so the "Use pre-built ComfyUI image" toggle actually works.
@@ -921,6 +1031,9 @@ def ensure_base_image_recorded() -> dict[str, Any]:
     full ComfyUI bootstrap even with the toggle ON. This re-records the image
     from GHCR so the toggle works again without a rebuild.
 
+    Also records the image's size (from the GHCR manifest, scaled up for the
+    extracted size) so create_pod can budget the container disk for it.
+
     Returns {"ok": bool, "recorded": bool, "image": str?, "error": str?}.
     """
     if not GHCR_ENABLED or not GHCR_USER:
@@ -928,6 +1041,21 @@ def ensure_base_image_recorded() -> dict[str, Any]:
     manifest = load_manifest()
     base = manifest.get("base") or {}
     if base.get("image"):
+        # BACKFILL THE SIZE (fix 2026-09-22): a manifest written before the size
+        # field existed (or self-healed) has no size_gb, so create_pod would have
+        # to query GHCR on EVERY launch. Record it once here instead.
+        if not (isinstance(base.get("size_gb"), (int, float)) and base.get("size_gb") > 0):
+            repo = f"{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{BASE_FAMILY}"
+            size_gb = _ghcr_image_size_gb(repo, GHCR_TAG)
+            if size_gb:
+                base["size_gb"] = round(size_gb * _IMAGE_EXTRACT_FACTOR, 2)
+                manifest["base"] = base
+                save_manifest(manifest)
+                logger.info(
+                    "[ImageBuilder] Backfilled the base image size: %.1f GB (extracted estimate from the "
+                    "GHCR manifest) — create_pod will budget the container disk for it.",
+                    base["size_gb"],
+                )
         return {"ok": True, "recorded": False, "image": base.get("image")}
     repo = f"{_ghcr_user()}/{GHCR_IMAGE_PREFIX}-{BASE_FAMILY}"
     if not _ghcr_image_exists(repo, GHCR_TAG):
@@ -937,12 +1065,18 @@ def ensure_base_image_recorded() -> dict[str, Any]:
             repo, GHCR_TAG,
         )
         return {"ok": False, "recorded": False, "error": "Base image not found on GHCR."}
-    res = record_base_image()
+    # Record the size too (compressed GHCR size scaled up for the extracted size)
+    # so the container disk is sized to hold the image PLUS the models.
+    size_gb = _ghcr_image_size_gb(repo, GHCR_TAG)
+    if size_gb:
+        size_gb = round(size_gb * _IMAGE_EXTRACT_FACTOR, 2)
+    res = record_base_image(size_gb=size_gb)
     if res.get("ok"):
         logger.info(
             "[ImageBuilder] Self-healed: recorded the existing GHCR base image %s "
-            "(the local manifest was missing). The pre-built image toggle will now be honored.",
-            res.get("image"),
+            "(the local manifest was missing; estimated extracted size %s GB). "
+            "The pre-built image toggle will now be honored.",
+            res.get("image"), size_gb if size_gb else "unknown",
         )
     return {"ok": bool(res.get("ok")), "recorded": bool(res.get("ok")), "image": res.get("image")}
 

@@ -197,6 +197,33 @@ desktop_app.py (pywebview window)
        ("Pre-built image toggle is ON but NO base image is available..."), and
        the Baked Image card's log line no longer falsely claims "base image
        present" when it is missing.
+     - **CONTAINER-DISK BUDGET MUST INCLUDE THE IMAGE (fix 2026-09-22, seen
+       live — the pod FREEZE):** the pod's container disk holds the IMAGE plus
+       the models. The old formula budgeted a flat 3 GB for "ComfyUI + python
+       env" (the PLAIN base image), so a baked image — which carries ComfyUI +
+       11 custom-node packs + their pip deps and is ~14.5 GB COMPRESSED
+       (verified live from the GHCR manifest) — overflowed the disk mid-download.
+       When the disk fills, EVERY write fails and the WHOLE container freezes:
+       the bootstrap, the GPU sampler and aria2c all stop at the same instant,
+       ComfyUI never launches, and the UI sits at "Waiting for ComfyUI". Seen
+       live 2026-09-22 08:33 (pod y1jt2bep776mfp: bootstrap.log + gpu.log both
+       stop at 13:36:36-37 UTC, comfyui.log never created). FIX: the base
+       image's size is recorded in the manifest (`size_gb`, from
+       `docker image inspect` at build time, or the GHCR manifest's compressed
+       size x 1.5 when self-healed/backfilled) and `create_pod` budgets
+       `max(3 GB, image_size + 2 GB)` instead of a flat 3 GB. The bootstrap now
+       also logs `df -h /` at start / before downloads / after downloads so disk
+       exhaustion is provable from the log.
+     - **HONEST STAGE LABEL (fix 2026-09-22, seen live):** the bootstrap used to
+       emit the stage "Downloading ComfyUI itself" even when the baked image
+       already has ComfyUI and the clone is skipped — which made the user think
+       the pre-built image was being ignored. It now emits "ComfyUI already
+       installed (pre-built image)" on a baked launch.
+     - **NO-SETUP-PROGRESS WARNING (fix 2026-09-22):** if the port-8189 reporter
+       has NEVER come up after 5 minutes, the app logs a loud error and dumps
+       the pod-side diagnostics. It does NOT terminate the pod — the stall
+       thresholds are FINAL and user-owned (AGENTS.md §5a); the boot budget and
+       the 5-minute zero-byte auto-terminate remain the ONLY kills.
      - **KNOWN ISSUE (deferred 2026-09-22, user request — fix later):** with
        the toggle OFF, a pod can HANG at the "Downloading ComfyUI itself"
        stage: the pod-side `git clone` of ComfyUI stalls (RunPod/GitHub

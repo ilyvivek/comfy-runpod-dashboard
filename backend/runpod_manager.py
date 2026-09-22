@@ -293,6 +293,7 @@ class RunPodManager:
         self._boot_stall_warned = False  # warned the user about a stall already
         self._boot_last_sig = None       # last broadcast progress signature
         self._boot_progress_seen = False # got at least one status response
+        self._boot_no_progress_warned = False  # warned that NO setup progress ever arrived
         self._boot_active_since: Optional[float] = None  # first time a download showed active
 
     # ------------------------------------------------------------------ GraphQL
@@ -521,6 +522,14 @@ class RunPodManager:
         # The status reporter is embedded FIRST so every setup phase is visible
         # to the dashboard from the very first second of the pod's life.
         helper_src = _pod_status_helper_source()
+        # HONEST STAGE LABEL (fix 2026-09-22, seen live): the stage used to say
+        # "Downloading ComfyUI itself" even when the baked image already has
+        # ComfyUI and the clone is skipped — which made the user think the
+        # pre-built image was being ignored. Say what is actually happening.
+        comfy_stage = (
+            "ComfyUI already installed (pre-built image)"
+            if baked_manifest else "Downloading ComfyUI itself"
+        )
         lines: list[str] = [
             "#!/bin/bash",
             "set -euo pipefail",
@@ -551,6 +560,11 @@ class RunPodManager:
             logger.warning("[PodManager] Boot-progress reporter NOT embedded (helper source unavailable) — setup will run blind as before.")
         lines += [
             'python3 /tmp/pod_status.py stage "Preparing pod (installing download tools)" 2>/dev/null || true',
+            # DISK GROUND TRUTH (fix 2026-09-22, seen live): a full container disk
+            # freezes the whole pod (every write fails) and the reporter dies with
+            # it, so the failure was invisible. Log the free space at each stage
+            # so disk exhaustion is provable from bootstrap.log alone.
+            'echo "[bootstrap] Disk space at start:"; df -h / /tmp 2>/dev/null || true',
             "",
             "# ---- GPU HEALTH SAMPLER (user request 2026-08-26) ----",
             "# Logs utilization, temperature, and VRAM every 5 s to /tmp/gpu.log",
@@ -585,7 +599,7 @@ class RunPodManager:
             # installed (the image baked them). The clone + pip floor (~1.5-3 min)
             # is skipped entirely. The `if [ ! -d /ComfyUI ]` guard also covers a
             # baked image that already has the directory.
-            'python3 /tmp/pod_status.py stage "Downloading ComfyUI itself" 2>/dev/null || true',
+            f'python3 /tmp/pod_status.py stage "{comfy_stage}" 2>/dev/null || true',
             # HARD TIMEOUTS (fix 2026-08-26, seen live): the clone/pip step
             # HUNG for 9 minutes with no visibility and the pod was killed
             # having produced nothing. `timeout` caps each step so a stuck
@@ -712,6 +726,7 @@ class RunPodManager:
         lines += [
             "",
             "# ---- Wait for all parallel downloads ----",
+            'echo "[bootstrap] Disk space before downloads:"; df -h / 2>/dev/null || true',
             'echo "[bootstrap] All downloads launched in parallel — waiting for them to finish..."',
             "for i in $(seq 1 $DL_N); do",
             '  wait "${DL_WATCHES[$i]}" 2>/dev/null || true',
@@ -730,6 +745,9 @@ class RunPodManager:
             '    echo "[bootstrap] Last download log:"; tail -n 20 "${DL_LOGS[$i]}" 2>/dev/null || true;',
             "  fi",
             "done",
+            # DISK GROUND TRUTH (fix 2026-09-22): if the disk is full here, the
+            # downloads above silently failed and ComfyUI cannot start.
+            'echo "[bootstrap] Disk space after downloads:"; df -h / 2>/dev/null || true; du -sh /ComfyUI 2>/dev/null || true',
         ]
         # BAKED-MODEL VERIFICATION (2026-08-27, tiered GHCR design): models that
         # are baked into the image must be present on disk at boot. Verify each
@@ -1147,13 +1165,44 @@ class RunPodManager:
                     "If the real file is larger, the pod disk will be too small (seen live 2026-08-31: 28.4 GB checkpoint).",
                     _fname, _m.get("type") or "?", _mb,
                 )
-        # ComfyUI + python env + headroom ~= 3 GB; round up to a whole GB.
-        min_disk_gb = int((3.0 * 1024.0 + total_model_mb) / 1024.0) + 1
+        # BAKED-IMAGE DISK BUDGET (fix 2026-09-22, seen live — the pod FREEZE):
+        # the container disk holds the IMAGE plus the models. The old formula
+        # budgeted a flat 3 GB for "ComfyUI + python env" — the PLAIN base image.
+        # A baked image carries ComfyUI + 11 custom-node packs + their pip deps,
+        # so it is several GB larger; with the same model set the disk filled
+        # mid-download, EVERY write failed, and the whole container froze (the
+        # bootstrap, the GPU sampler and aria2c all stopped at the same instant;
+        # ComfyUI never launched). Budget the baked image's real size instead.
+        baked_image_gb = 0.0
+        if baked_image:
+            try:
+                from backend.image_builder import base_image_size_gb
+                baked_image_gb = float(base_image_size_gb() or 0.0)
+            except Exception as exc:
+                logger.info("[PodManager] Could not determine the baked image size (%s).", exc)
+            if baked_image_gb <= 0:
+                # Conservative fallback: a ComfyUI + 11-node pytorch image
+                # extracts to roughly 15 GB. Over-sizing the disk is cheap
+                # (container disk is prorated pennies); under-sizing freezes
+                # the pod and burns money.
+                baked_image_gb = 15.0
+            logger.info(
+                "[PodManager] Baked image %s occupies ~%.1f GB of the container disk — budgeting for it "
+                "(the old formula only allowed 3 GB for the plain base image).",
+                baked_image, baked_image_gb,
+            )
+        # ComfyUI + python env + headroom ~= 3 GB for the PLAIN base image; a
+        # baked image replaces that with its own (larger) footprint + 2 GB
+        # headroom. Round up to a whole GB.
+        image_budget_gb = max(3.0, baked_image_gb + 2.0) if baked_image else 3.0
+        min_disk_gb = int((image_budget_gb * 1024.0 + total_model_mb) / 1024.0) + 1
         disk_gb = max(container_disk_gb, min_disk_gb)
         if disk_gb != container_disk_gb:
             logger.info(
-                "[PodManager] Disk sized up to %d GB (user asked %d GB) to fit ComfyUI + %.0f MB of queued model(s).",
-                disk_gb, container_disk_gb, total_model_mb,
+                "[PodManager] Disk sized up to %d GB (user asked %d GB) to fit %s + %.0f MB of queued model(s).",
+                disk_gb, container_disk_gb,
+                f"the baked image (~{baked_image_gb:.1f} GB)" if baked_image else "ComfyUI (~3 GB)",
+                total_model_mb,
             )
 
         total_attempts = len(options)
@@ -1299,6 +1348,7 @@ class RunPodManager:
         self._boot_stall_warned = False
         self._boot_last_sig = None
         self._boot_progress_seen = False
+        self._boot_no_progress_warned = False
         self._boot_active_since = None
 
         # Start background poller + idle watchdog.
@@ -2019,6 +2069,30 @@ class RunPodManager:
             if elapsed - last_heartbeat >= 60:
                 last_heartbeat = elapsed
                 logger.info("[PodManager] Still waiting for ComfyUI... %.0f s elapsed (status=%s).", elapsed, self.state.status)
+
+            # NO-SETUP-PROGRESS WARNING (fix 2026-09-22, seen live — the baked-
+            # image freeze): when the container's disk fills, the WHOLE container
+            # freezes — the port-8189 reporter dies with it, so the stall /
+            # auto-terminate logic in _assess_boot_progress never runs and the UI
+            # sits at "Waiting for ComfyUI" with no explanation. A healthy pod's
+            # reporter comes up within ~30 s of the container starting, so if it
+            # has NEVER reported after 5 minutes, say so LOUDLY and dump the
+            # pod-side diagnostics so the failure is diagnosable.
+            # WARNING ONLY (user mandate 2026-09-22: "do NOT adjust any of the
+            # stall thresholds"): this NEVER kills the pod. The existing boot
+            # budget and the 5-minute zero-byte auto-terminate remain the ONLY
+            # kills.
+            if (not self._boot_progress_seen) and elapsed > 300.0 and not self._boot_no_progress_warned:
+                self._boot_no_progress_warned = True
+                logger.error(
+                    "[PodManager] Pod %s has produced NO setup progress after %.0f s (the port-%d reporter never "
+                    "came up and ComfyUI never answered). A healthy pod reports within ~30 s of the container "
+                    "starting, so this is either a very slow image pull or a frozen container (the disk-full "
+                    "signature). NOT terminating — the boot budget and the 5-minute zero-byte auto-terminate "
+                    "remain the only kills. Dumping the pod-side diagnostics now.",
+                    self.state.pod_id, elapsed, STATUS_PORT,
+                )
+                await self._dump_pod_diagnostics()
 
             # LIVE SETUP PROGRESS: report download percent/speed/ETA to the UI,
             # and auto-terminate if the download is truly stuck (5 min, no bytes).

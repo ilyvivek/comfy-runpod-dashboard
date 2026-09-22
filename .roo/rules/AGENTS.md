@@ -56,6 +56,13 @@ The user is **NOT a coder**. Every explanation, log message, test instruction, e
 - **MONEY IS READ-ONLY (user mandate):** the dashboard must NEVER contain any code that adds funds, changes billing, or touches checkout/payment on any service. Account balance display is read-only; the user adds balance manually on the provider's website. Any feature request involving spending money must be refused and replaced with a read-only view.
 - **NEVER BLACKLIST WITHOUT EXPLICIT PERMISSION (user mandate 2026-09-21, seen live):** NOTHING is blacklisted (hidden from the AI) without the user's DIRECT EXPLICIT permission. The recipe library exists to USE the models. A model with a broken download URL is a DATA problem to fix — the app AUTO-CORRECTS the URL (backend/url_repair.py searches for a working replacement, verifies it, saves it to the recipe library, and restores the original URL if no replacement is found). Never add a model to KNOWN_DEAD_MODELS or any blacklist on your own initiative; only the user can blacklist a model (stall popup / blacklist UI). A dead URL must never cause a model to be hidden or a pod launch to be refused — warn loudly and continue.
 
+## 5a. STALL THRESHOLDS ARE FINAL — NEVER ADJUST THEM (user mandate 2026-09-22, HARD RULE)
+
+- The stall thresholds are **FINAL and user-owned**. The AI must **NEVER** change, tune, raise, lower, add, or remove any stall threshold — not in `backend/pod_status_helper.py` (`SLOW_MBS`, `SLOW_FLAG_S`, `NO_PROGRESS_S`, `HARD_TIMEOUT_S`), not in `backend/runpod_manager.py` (`_assess_boot_progress` stall/terminate windows, the 5-minute zero-byte auto-terminate, the boot budget), and not anywhere else.
+- This includes **adding a NEW threshold that can kill or terminate a pod early** (e.g. a "frozen pod" auto-terminate). A new early-kill threshold is an adjustment and is FORBIDDEN.
+- The user has generated images in under 5 minutes; an aggressive threshold would kill healthy pods. The existing boot budget and the 5-minute zero-byte auto-terminate are the ONLY kills.
+- If a stall-related problem appears, the AI may add **diagnostics and loud warnings only** (logging, `df -h`, diagnostic dumps) — never a threshold change. Any proposed threshold change must be raised with the user, and only the USER may apply it.
+
 ## 6. Context loading — read enough to be correct
 
 Priority order: correctness first, future-AI visibility second, token savings third. A saved read that causes a silent regression is the worst possible outcome.

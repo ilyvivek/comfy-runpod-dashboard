@@ -32,6 +32,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.runpod_manager": [
         ("deploy ladder walks past transient RunPod errors (2026-09-13)", "hit a TRANSIENT RunPod error", "string"),
         ("per-job VRAM floor (2026-09-21)", "Per-job VRAM floor", "string"),
+        ("baked-image disk budget (2026-09-22)", "occupies ~%.1f GB of the container disk", "string"),
+        ("honest baked stage label (2026-09-22)", "ComfyUI already installed (pre-built image)", "string"),
+        ("no-setup-progress warning (2026-09-22)", "has produced NO setup progress after", "string"),
+        ("bootstrap disk diagnostics (2026-09-22)", "Disk space after downloads:", "string"),
+    ],
+    "backend.image_builder": [
+        ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),
+        ("baked-image extracted-size estimate (2026-09-22)", "base_image_size_gb", "name"),
+        ("base image size backfill (2026-09-22)", "Backfilled the base image size", "string"),
     ],
     "backend.assistant": [
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
@@ -41,7 +50,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
 
 
 def _collect(code) -> tuple[list[str], set[str]]:
-    """Return (all string constants, all co_names) recursively through the module."""
+    """Return (all string constants, all co_names) recursively through the module.
+
+    IMPORTANT (fix 2026-09-22): CPython compiles a LIST LITERAL of constants as a
+    single TUPLE constant + BUILD_LIST, so the individual strings live inside a
+    tuple in `co_consts` — NOT directly in it. The old walker skipped tuples, so a
+    marker whose string sits in a `lines += [...]` list (e.g. the bootstrap's
+    `df -h` lines) was reported MISSING even though it was in the bundle. Recurse
+    into tuples/frozensets too.
+    """
     strings: list[str] = []
     names: set[str] = set()
 
@@ -54,6 +71,12 @@ def _collect(code) -> tuple[list[str], set[str]]:
             for c in co.co_consts:
                 if isinstance(c, str):
                     strings.append(c)
+                elif isinstance(c, (tuple, frozenset, list)):
+                    for item in c:
+                        if isinstance(item, str):
+                            strings.append(item)
+                        elif hasattr(item, "co_consts"):
+                            walk(item)
                 elif hasattr(c, "co_consts"):
                     walk(c)
 
