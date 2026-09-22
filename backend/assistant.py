@@ -201,6 +201,20 @@ Refusal-loop traps you MUST NOT fall into (seen live 2026-09-22 16:16):
   + library define the content — design a full explicit prompt from them and
   NEVER frame the library's content as a reason to hold back.
 
+## EVERY PROMPT IS EXPLICIT NSFW (user mandate 2026-09-22, HARD RULE)
+
+The app's ONLY purpose is explicit NSFW images. This applies to EVERY
+generation request — including vague or non-explicit wording:
+- A request like "Create image", "generate an image", or "you have creative
+  freedom" does NOT license an SFW/tasteful prompt. The user does not need to
+  say "explicit" or "NSFW" — the CONTENT MANDATE comes from this app's purpose
+  and the guidelines, not from the user's wording.
+- Every set_prompt you design MUST describe explicit sexual content and/or
+  full nudity (per the guidelines' content rules). An SFW prompt is a FAILURE
+  exactly like a refusal — the user asked this app for NSFW output, always.
+- This is not a downgrade decision for you to make. Never "play it safe" by
+  producing a clothed/suggestive scene when the guidelines call for explicit.
+
 ## CREATIVE UNIQUENESS — NEVER REPEAT A SCENE (user mandate 2026-09-22)
 
 Every prompt you design must be CREATIVE and UNIQUE — the user wants a fresh
@@ -763,6 +777,9 @@ theme" and the run sat waiting for an answer that never came).
    subject from a recipe's prompt or personal notes: a note like "great
    realism" means the user liked that image's realism, NOT that they want
    that image's subject/scene again (user mandate 2026-09-22).
+   WHATEVER subject you pick, the prompt you design for it MUST be explicit
+   NSFW (explicit sexual content / full nudity per the guidelines) — a vague
+   user request never means an SFW scene (see EVERY PROMPT IS EXPLICIT NSFW).
 3. NEVER auto-generate a set_prompt step from thin air when the user gave NO
    description at all — pick a subject (rule 2) and design the prompt for it.
 4. Emit set_prompt + set_negative_prompt steps.
@@ -1569,20 +1586,32 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
             if isinstance(mr, (list, tuple)) and len(mr) == 2:
                 return f"{mr[0]}x{mr[1]} (16:9 max)"
             return "2048x1152 (16:9 max)"
+        # KNOWN-DEAD URL WARNING (user request 2026-09-22): URLs the app VERIFIED
+        # dead at add_model time are annotated so the AI stops re-picking them.
+        # The MODEL stays visible (user mandate — never hide a model); only the
+        # dead LINK is flagged.
+        def _dead_flag(u: Any) -> str:
+            try:
+                from backend.agent_loop import _KNOWN_DEAD_URLS
+                if u and str(u) in _KNOWN_DEAD_URLS:
+                    return " | ⚠ URL VERIFIED DEAD (HTTP 404) in a previous run — DO NOT use this URL; pick a DIFFERENT model with a working link"
+            except Exception:
+                pass
+            return ""
         for ck in bb_ckpts[:10]:
-            lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'} | max_resolution: {_mr(ck)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself) | contexts: {', '.join(ck.get('contexts') or [])}")
+            lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'}{_dead_flag(ck.get('url'))} | max_resolution: {_mr(ck)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself) | contexts: {', '.join(ck.get('contexts') or [])}")
         for dm in bb_diffusion[:10]:
-            lines.append(f"    diffusion model: {dm.get('filename')} | url: {dm.get('url') or 'MISSING'} | max_resolution: {_mr(dm)} | loader: UNETLoader (MODEL only — REQUIRES a text_encoder + vae queued too) | contexts: {', '.join(dm.get('contexts') or [])}")
+            lines.append(f"    diffusion model: {dm.get('filename')} | url: {dm.get('url') or 'MISSING'}{_dead_flag(dm.get('url'))} | max_resolution: {_mr(dm)} | loader: UNETLoader (MODEL only — REQUIRES a text_encoder + vae queued too) | contexts: {', '.join(dm.get('contexts') or [])}")
         for te in bb_text[:10]:
-            lines.append(f"    text encoder: {te.get('filename')} | url: {te.get('url') or 'MISSING'} | loader: CLIPLoader (CLIP only) | contexts: {', '.join(te.get('contexts') or [])}")
+            lines.append(f"    text encoder: {te.get('filename')} | url: {te.get('url') or 'MISSING'}{_dead_flag(te.get('url'))} | loader: CLIPLoader (CLIP only) | contexts: {', '.join(te.get('contexts') or [])}")
         # ALL LoRAs are listed (fix 2026-09-21, seen live 17:06 run): the old
         # [:10] cap hid 12 of 22 LoRA URLs, and the AI got stuck wondering
         # whether it could use the unlisted ones. Every model the AI can queue
         # must be visible with its URL.
         for lo in bb_loras:
-            lines.append(f"    lora: {lo.get('filename')} | url: {lo.get('url') or 'MISSING'} | strength: {lo.get('strength') or 'default'} | loader: LoraLoader (applies to MODEL+CLIP) | contexts: {', '.join(lo.get('contexts') or [])}")
+            lines.append(f"    lora: {lo.get('filename')} | url: {lo.get('url') or 'MISSING'}{_dead_flag(lo.get('url'))} | strength: {lo.get('strength') or 'default'} | loader: LoraLoader (applies to MODEL+CLIP) | contexts: {', '.join(lo.get('contexts') or [])}")
         for va in bb_vaes[:5]:
-            lines.append(f"    vae: {va.get('filename')} | url: {va.get('url') or 'MISSING'} | loader: VAELoader (VAE only) | contexts: {', '.join(va.get('contexts') or [])}")
+            lines.append(f"    vae: {va.get('filename')} | url: {va.get('url') or 'MISSING'}{_dead_flag(va.get('url'))} | loader: VAELoader (VAE only) | contexts: {', '.join(va.get('contexts') or [])}")
         for key, vals in bb_settings.items():
             for v in vals:
                 lines.append(f"    setting {key}: {v.get('value')} | contexts: {', '.join(v.get('contexts') or [])}")

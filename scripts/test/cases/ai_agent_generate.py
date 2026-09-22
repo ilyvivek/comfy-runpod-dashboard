@@ -65,17 +65,26 @@ def _read_default_model(harness: dict) -> str:
 
     Built exe: dist/.env (BASE_DIR is next to the exe). Source: project-root
     .env. Falls back to config.py's default if the file is missing the key.
+
+    BUG FIX (2026-09-22, seen live): this file sits at scripts/test/cases/, so
+    THREE .parent hops land at scripts/ — NOT the repo root. The old code then
+    looked for scripts/dist/.env (missing) and SILENTLY fell back to the
+    hardcoded deepseek default, so a user env change (z-ai/glm-5.3-flash) was
+    masked. parents[3] is the true repo root. The env path + its existence are
+    now logged so a wrong path can never fail silently again.
     """
-    root = Path(__file__).resolve().parent.parent.parent
+    root = Path(__file__).resolve().parents[3]
     env_path = (root / "dist" / ".env") if harness.get("mode") == "built" else (root / ".env")
+    _log(harness, f"Reading the env default model from: {env_path} (exists: {env_path.is_file()})")
     try:
         for line in env_path.read_text(encoding="utf-8", errors="replace").splitlines():
             line = line.strip()
             if line.startswith("OPENROUTER_MODEL="):
                 val = line.split("=", 1)[1].strip()
                 return val.strip('"').strip("'")
-    except Exception:
-        pass
+    except Exception as e:
+        _log(harness, f"WARNING: could not read {env_path}: {e}")
+    _log(harness, "WARNING: OPENROUTER_MODEL not found in the env file — using the config.py fallback (deepseek/deepseek-v4-flash-0731).")
     return "deepseek/deepseek-v4-flash-0731"  # backend/config.py fallback
 
 
@@ -109,7 +118,7 @@ async def _evidence(harness: dict, run_id: str | None) -> str:
 
 def _find_new_output(harness: dict, before: set[str]) -> str | None:
     """Scan outputs/ for a file that did not exist before the run started."""
-    outputs = Path(harness.get("outputs_dir") or (Path(__file__).resolve().parent.parent.parent / "outputs"))
+    outputs = Path(harness.get("outputs_dir") or (Path(__file__).resolve().parents[3] / "outputs"))
     if not outputs.is_dir():
         return None
     now = set()
@@ -134,7 +143,7 @@ async def _setup(harness: dict) -> None:
     # Snapshot the outputs folder so we can detect the NEW image file. The exe
     # saves to dist/outputs (OUTPUT_DIR is next to the exe); source mode saves
     # to the project-root outputs/.
-    root = Path(__file__).resolve().parent.parent.parent
+    root = Path(__file__).resolve().parents[3]
     outputs = (root / "dist" / "outputs") if harness.get("mode") == "built" else (root / "outputs")
     harness["outputs_dir"] = outputs
     harness["outputs_before"] = {str(p) for p in outputs.rglob("*") if p.is_file()} if outputs.is_dir() else set()

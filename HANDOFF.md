@@ -1,8 +1,9 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-22 (ninety-sixth handoff). Next chat: read `AGENTS.md` (auto-loaded,
-now at `.roo/rules/AGENTS.md` — the root file was DELETED and the rules live in
-`.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+Written 2026-09-22 (ninety-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded,
+now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 97 (2026-09-22) — HARNESS STREAK 1/5 (run 18:25 PASSED 10/10) + 6 FIXES (exe REBUILT + ALL MARKERS IN BUNDLE, NOT yet committed):**
+the user asked to run the harness (prompt "Create image", 5-min cap) until 5 CONSECUTIVE passes, reported the AI agent outputting SFW prompts instead of NSFW ("YOU BROKE IT"), and changed the env default model to `z-ai/glm-5.3-flash`. DIAGNOSED + FIXED this session: (1) **SFW ROOT CAUSE** — the session-87 "never pick a subject from a recipe" rule left the PROMPT-FIRST rule 2 with NO NSFW requirement for vague requests, so "Create image" produced the model's own (SFW-defaulting) creative choice; FIXED with a new "EVERY PROMPT IS EXPLICIT NSFW (HARD RULE)" section in [`backend/assistant.py`](backend/assistant.py) NO-REFUSALS block + rule 2 now ends "WHATEVER subject you pick, the prompt MUST be explicit NSFW" + a rewritten CREATIVE-FREEDOM rule in [`backend/assistant_knowledge.md`](backend/assistant_knowledge.md) (synced to `dist/`); VERIFIED LIVE: both runs designed explicit prompts. (2) **HARNESS ENV-PATH BUG** — `_read_default_model` in [`scripts/test/cases/ai_agent_generate.py`](scripts/test/cases/ai_agent_generate.py) used `parent.parent.parent` from `scripts/test/cases/` which lands at `scripts/`, so it looked for `scripts/dist/.env` (missing) and SILENTLY fell back to hardcoded deepseek — the user's GLM env change was masked (this is why the harness "used DeepSeek"); FIXED with `parents[3]` + loud logging of the env path (3 occurrences fixed). (3) **DEAD-URL AUTO-REPAIR** — add_model on a dead URL now starts a BACKGROUND `repair_model_url` (finds/verifies/SAVES a working replacement to the recipe library, broadcasts `url_repair_done`) and fails the step so the self-correct loop picks a DIFFERENT working model (run continues in parallel); the fake URL `civitai.com/api/download/models/1234567` (myKrea2UnlockedDiffusion_fp8Version) is the known offender — its repair FAILED ("no replacement found", original restored), so a new `_KNOWN_DEAD_URLS` set in [`backend/agent_loop.py`](backend/agent_loop.py) remembers verified-dead URLs and the snapshot annotates them "⚠ URL VERIFIED DEAD — DO NOT use" (model stays VISIBLE per user mandate); VERIFIED LIVE: run 3 the AI skipped that model on its own. (4) **SELF-CORRECT DUPLICATE-EXECUTION** — after a successful fix the loop now advances step_index (was: re-ran the failed step) AND short-circuits the remaining original steps when the fix already enqueued a generation (the 18:25 run re-executed the whole plan: duplicate model queues, a failed 2nd launch_pod, 3 duplicate generation jobs); self-correct prompt gained a MINIMAL FIX RULE. (5) **VISUAL INDICATORS** (user request): new `agent_self_correct` websocket events (phase asking → reply) + `url_repair_done` rendered in the agent panel ("🔧 Step N failed — asking the AI to fix it...", "🔧 AI diagnosis received", "🔧 Broken URL repaired...") so the user never thinks the app is stuck. (6) **NEW RULE in `.roo/rules/AGENTS.md`** (user mandate): FULL-LOG REVIEW AFTER EVERY HARNESS RUN — read the ENTIRE dashboard.log section for the run, not just the harness report (a PASS can hide duplicate jobs etc.). RUNS THIS SESSION: 18:05 run = harness env-path bug (deepseek used, user closed window); 18:09 run = 7/10 (dead-URL self-correct burned the budget, image saved at 4m57s just past the cap); 18:25 run = **PASS 10/10** (4m18s, boot 54s) — streak 1/5; 18:35 run = 9/10 FAIL (plan took 2m25s to arrive, leaving ~1 min; the generation was still downloading when the cap hit — a stall popup fired for krea2_raw_int8_convrot; NOT an app bug, model-side planning latency). STREAK: 1/5 (the 18:35 failure RESETS it — next chat starts runs from 0).
 **START HERE — SESSION 96 (2026-09-22) — HARNESS STREAK RUN 1/5 (run 4 PASSED 10/10, image in 2m46s) + PARTIAL-FILE RACE FIXED + USER-CLOSE EVIDENCE MADE UNAMBIGUOUS (exe REBUILT + ALL MARKERS IN BUNDLE, committed + pushed):**
 the user asked to run the harness with the AI agent, prompt exactly "Create image", 5-minute cap ("any more than 5 minutes is a fail"), until 5 CONSECUTIVE successful generations, and the harness must abort IMMEDIATELY when they close the app. 7 runs total: RUN 4 (17:34) PASSED 10/10 — prompt 17:34:29 → image saved 17:37:15 (2m46s), boot 56 s, run 'done', pod auto-stopped. The other 6 runs failed: run 1 (16:59, 6/8) = the pod node's codeload.github.com tarball fetch failed twice (RunPod→GitHub network variance, NOT an app bug); run 2 (17:06, 8/9) = a REAL BUG now FIXED (see below) + the user closed the window at 17:10:55; run 3 (17:28) aborted by a user window-close at ~17:29:52; run 5 (17:38) = the model put a YAML plan inside the app-plan fence, the honest retry landed the card 2 s AFTER the 120 s plan-wait (plan-wait bumped to 150 s); run 6 (17:44) = the model invented a dict-plan with string step names, retry could not land inside 5 min; run 7 (17:47) = same model-side format flakiness ("STEP LAUNCH POD" markdown in the fence), user closed the window at 17:50:53. FIXED THIS SESSION: (1) **PARTIAL-FILE RACE** in [`backend/generation_queue.py`](backend/generation_queue.py) — run 2's generation died "The safetensors header is too large" because a BOOT download of moodyKrea2Mix_v40 stalled partway, the partial file was VISIBLE to ComfyUI's folder scan, and `_ensure_models` treated "file exists" as "download complete" and submitted ~2 s later; NEW `_active_downloads_for()` (polls BOTH pod stores: /downloads live downloads + /progress.json boot files, matches by basename case-insensitively, status=="active") + `_wait_downloads_settle()` — `_ensure_models` now runs the settle wait PASS 1 for ALL job models BEFORE the visibility check and PASS 2 after a live download; on a 300 s timeout it proceeds with a LOUD warning (no new kill threshold — AGENTS.md 5a respected; the boot budget rule owns every early kill). Smoke-tested (fake manager/client: the queue waited 10 s for the active download to clear instead of submitting into the partial file); AST structure verified (all methods intact); exe REBUILT, ALL MARKERS IN BUNDLE. (2) **USER-CLOSE EVIDENCE UNAMBIGUOUS** (user mandate "make it clear that I manually closed it, no confusion"): [`scripts/test/harness.py`](scripts/test/harness.py) gained `_mark_app_closed()` (records detection timestamp + signal: CDP port closed / log stall / process exit; prints `[harness] APP WINDOW CLOSED at HH:MM:SS`) + `_app_closed_evidence()` — the report now says "THE USER CLOSED THE APP WINDOW (detected at HH:MM:SS, during this check; signal: ...)" instead of a vague "the app was closed". (3) `.roo/rules/AGENTS.md` §19.5 updated with both mandates (unambiguous evidence + investigate-then-CONTINUE). (4) plan-card wait 120 s → 150 s in [`scripts/test/cases/ai_agent_generate.py`](scripts/test/cases/ai_agent_generate.py) (test parameter only; the 5-min cap still governs). **PENDING for the next chat (Section 3BA):** the user changed the default model in the env to `z-ai/glm-5.3-flash` (their message: "I changed the default model in env to z-ai/glm-5.3-flash. Why is your harness still using DeepSeek?") — the harness reads `OPENROUTER_MODEL` from `dist/.env` (built mode) fresh each run, so VERIFY `dist/.env` actually carries the new model (the user may have edited the root `.env`, which the exe does NOT read), then CONTINUE running the harness until 5 consecutive passes.
 **START HERE — SESSION 95 (2026-09-22) — HARNESS PASS 10/10 (prompt "Create image" → image in 3m58s) + FIVE FIXES (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification per Section 3AZ):**
@@ -1666,7 +1667,7 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### 3BA. CONTINUE THE 5-CONSECUTIVE HARNESS STREAK (session 96, 2026-09-22 — streak currently 1/5)
+### 3BB. CONTINUE THE 5-CONSECUTIVE HARNESS STREAK (session 97, 2026-09-22 — streak RESET to 0/5)
 
 The user's task: run the harness `ai_agent_generate` case with the prompt EXACTLY
 "Create image", a 5-minute cap (`CRD_TEST_TIMEOUT_MIN=5` — "any more than 5 minutes
@@ -1693,10 +1694,23 @@ streak). The harness must abort immediately when the user closes the app window
   "THE USER CLOSED THE APP WINDOW (detected at HH:MM:SS, signal: ...)" —
   investigate the logs for what went wrong BEFORE the close, fix if needed,
   then CONTINUE the streak (AGENTS.md §19.5).
-- **Session-96 status:** 7 runs — run 4 PASSED 10/10 (2m46s, boot 56 s); runs
-  1/5/6/7 failed on node network variance or model-side plan-format flakiness;
-  run 2's real bug (partial-file race) is FIXED; runs 3/7 ended by user
-  window-closes. The partial-file race fix is IN the rebuilt exe.
+- **Session-97 status:** 4 runs — 18:25 run PASSED 10/10 (4m18s, boot 54 s);
+  the 18:35 run failed 9/10 on model-side planning latency (plan took 2m25s;
+  the generation was still downloading at the cap — NOT an app bug). The
+  18:35 failure RESETS the streak: next chat starts from 0/5. ALL session-97
+  fixes (SFW mandate, harness env-path, dead-URL auto-repair + memory,
+  self-correct duplicate-execution short-circuit, visual indicators) are IN
+  the rebuilt exe. The session-97 changes are NOT yet committed — commit +
+  push FIRST (AGENTS.md rule 1), then run the streak loop.
+- **After EVERY run (PASS or FAIL):** read the ENTIRE dashboard.log section
+  for that run (new rule in `.roo/rules/AGENTS.md`) — scan for
+  FAILED/WARNING/ERROR/self-correct lines and fix real bugs before re-running.
+- **Known watch items:** (a) the fake URL `civitai.com/api/download/models/1234567`
+  (myKrea2UnlockedDiffusion_fp8Version) has NO replacement on Civitai/HF — the
+  snapshot now warns the AI away from it, but the user may want to fix the
+  link manually in the Recipe Library; (b) model-side planning latency (2m25s
+  in the 18:35 run) is the #1 streak risk with GLM — nothing to fix app-side;
+  (c) live-download 404 noise while the pod is still booting (harmless).
 
 ### 3AZ. USER MUST VERIFY THE SESSION-95 FIXES (exe REBUILT 2026-09-22; harness ALREADY PASSED 10/10)
 
@@ -3895,16 +3909,17 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 ## 5. Transfer sentence (for the user)
 
-**SESSION 96 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
+**SESSION 97 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
 `.roo/rules/AGENTS.md`) in the project root, then continue with the pending work
-in HANDOFF.md section 3 — **START with section 3BA** (continue the 5-consecutive
-harness streak with prompt "Create image" and the 5-minute cap: FIRST verify
-`dist/.env` carries the user's new default model `z-ai/glm-5.3-flash` — the
-harness reads `OPENROUTER_MODEL` from `dist/.env`, not the root `.env` — then
-re-run `scripts\test\run.py ai_agent_generate` until 5 consecutive PASS runs,
-diagnosing any failure from `last-run.txt` + `dist/dashboard.log` + the pod logs
-before re-running; the partial-file race fix and the unambiguous user-close
-abort evidence are already in the rebuilt exe). Then section 3AZ (the user verifies the
+in HANDOFF.md section 3 — **START with section 3BB** (continue the 5-consecutive
+harness streak with prompt "Create image" and the 5-minute cap: FIRST commit +
+push the session-97 changes (they are NOT yet committed), then re-run
+`scripts\test\run.py ai_agent_generate` until 5 consecutive PASS runs — the
+streak was RESET to 0/5 by the 18:35 planning-latency failure — and after EVERY
+run read the ENTIRE dashboard.log section for that run per the new AGENTS.md
+rule; all session-97 fixes (SFW mandate, harness env-path, dead-URL
+auto-repair + memory, self-correct short-circuit, visual indicators) are in
+the rebuilt exe). Then section 3AZ (the user verifies the
 session-95 fixes in the app: no refusals on "Create image", generate
 auto-launches the pod when the plan omitted launch_pod, invalid model types are
 inferred not stored, and closing the app during a harness run aborts in ~1 s).

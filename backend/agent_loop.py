@@ -84,6 +84,12 @@ def _safe_json(obj: Any) -> str:
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_TIMEOUT = 180.0
 MAX_CONSECUTIVE_FAILURES = 4
+# KNOWN-DEAD URL MEMORY (user request 2026-09-22): URLs the app VERIFIED dead
+# (HTTP 404/410) at add_model time. The snapshot annotates these so the AI
+# stops re-picking them. The MODEL is never hidden (user mandate) — only the
+# dead LINK is flagged, and a background repair keeps searching for a
+# replacement. Module-level so it survives across runs in this process.
+_KNOWN_DEAD_URLS: set[str] = set()
 
 # A step is "backend-executable" when the server can perform it without the
 # frontend DOM. Form-fill-only actions are bridged to the frontend instead.
@@ -830,15 +836,62 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # fake Civitai URL (civitai.com/api/download/models/1234567 -> HTTP 404)
         # that burned a whole pod session. A dead URL is rejected HERE so the
         # self-correct loop re-prompts the model before any money is spent.
+        # AUTO-REPAIR (2026-09-22, seen live 18:09 run): a dead URL used to FAIL
+        # the step and burn a full self-correct round-trip (~1-2 min of the
+        # 5-minute budget) even though url_repair.repair_model_url can find,
+        # verify, and SAVE a working replacement in seconds. Now: on a dead URL
+        # the app FIRST tries the auto-repair (user mandate: a bad URL is
+        # CORRECTED, never the model hidden); the step continues with the
+        # repaired URL. Only when no replacement can be verified does the step
+        # fail so the self-correct loop re-prompts the model.
+        _mtype = str(action.get("model_type") or action.get("type") or "")
         try:
             from backend.url_repair import verify_download_url
-            _check = await verify_download_url(url, str(action.get("model_type") or action.get("type") or ""))
+            _check = await verify_download_url(url, _mtype)
         except Exception as exc:
             _check = {"ok": False, "detail": f"verification failed ({exc})"}
         if not _check.get("ok"):
+            # KNOWN-DEAD URL MEMORY (user request 2026-09-22): remember every
+            # URL the app VERIFIED dead so the snapshot can warn the AI away
+            # from it (the model is NEVER hidden — user mandate — but the AI
+            # must stop re-picking a link that 404s every run).
+            _KNOWN_DEAD_URLS.add(url)
+            _filename = str(action.get("filename") or "").strip()
+            if _filename:
+                # BACKGROUND AUTO-REPAIR (user request 2026-09-22): the run must
+                # NOT wait for the URL search. Kick the repair off in the
+                # BACKGROUND (it finds, verifies, and SAVES a working replacement
+                # to the recipe library so FUTURE runs use the fixed link) and
+                # fail THIS step immediately so the self-correct loop picks a
+                # different working model and the run proceeds in parallel.
+                async def _repair_in_background(_fn=_filename, _mt=_mtype, _old=url):
+                    try:
+                        from backend.url_repair import repair_model_url
+                        _rep = await repair_model_url(_fn, _mt, _old)
+                        if _rep.get("ok"):
+                            logger.info(
+                                "[AgentLoop] Background URL repair for '%s' SUCCEEDED: %.100s (verified + saved to the recipe library).",
+                                _fn, str(_rep.get("new_url")),
+                            )
+                            await _broadcast({"type": "url_repair_done", "data": {"filename": _fn, "ok": True, "new_url": _rep.get("new_url")}})
+                        else:
+                            logger.warning(
+                                "[AgentLoop] Background URL repair for '%s' FAILED: %s (the original URL was restored).",
+                                _fn, _rep.get("error"),
+                            )
+                            await _broadcast({"type": "url_repair_done", "data": {"filename": _fn, "ok": False, "error": str(_rep.get("error"))}})
+                    except Exception as _exc:
+                        logger.warning("[AgentLoop] Background URL repair for '%s' crashed: %s", _fn, _exc)
+                        await _broadcast({"type": "url_repair_done", "data": {"filename": _fn, "ok": False, "error": str(_exc)}})
+                asyncio.create_task(_repair_in_background())
+                logger.info(
+                    "[AgentLoop] add_model url for '%s' is DEAD (%s) — background auto-repair started for '%s'; the self-correct loop will pick a working model now.",
+                    url[:80], _check.get("detail"), _filename,
+                )
             raise RuntimeError(
                 f"add_model url for '{url[:80]}' is DEAD ({_check.get('detail')}). "
-                "Use a working download URL from the snapshot's BUILDING BLOCKS section."
+                f"A background repair is already searching for a working link for '{_filename or url[:60]}' — "
+                "for THIS run, pick a DIFFERENT working model from the snapshot's BUILDING BLOCKS section and continue."
             )
         # MODEL-TYPE VALIDATION (fix 2026-09-22, seen live 16:16 run): the AI's
         # add_model step omitted model_type, so `action.get("type")` fell back
@@ -1690,6 +1743,16 @@ async def _run_agent(session: AgentSession) -> None:
                     }})
                     return
 
+                # SELF-CORRECT VISIBILITY (user request 2026-09-22): broadcast
+                # "asking the AI to fix this" so the user SEES the fix is being
+                # worked out and does not think the app is stuck (a user closed
+                # the app mid-fix for exactly this reason).
+                await _broadcast({"type": "agent_self_correct", "data": {
+                    "run_id": session.run_id,
+                    "step_num": step_num,
+                    "phase": "asking",
+                    "error": err[:300],
+                }})
                 # SELF-CORRECT: re-call the model with the failure + live state.
                 # Give it the ORIGINAL plan too, so it can see the remaining
                 # steps (seen live: a failing form-fill step lost all context).
@@ -1705,6 +1768,12 @@ async def _run_agent(session: AgentSession) -> None:
                     "(the agent runs them autonomously), and the loop will run them; or\n"
                     "2) a web-tool block if you need to research first; or\n"
                     "3) the text 'give up' if the goal cannot be reached.\n\n"
+                    "MINIMAL FIX RULE (2026-09-22, seen live 18:25 run): emit ONLY the step(s) "
+                    "that fix the failure — NEVER re-emit the whole remaining plan. Steps that "
+                    "already succeeded (models queued, workflow built, pod launched) are DONE; "
+                    "re-running them causes duplicate model queues, a second launch_pod that "
+                    "fails, and DUPLICATE generation jobs. After your fix, the loop continues "
+                    "with the ORIGINAL plan's remaining steps.\n\n"
                     "WORKFLOW↔MODEL MISMATCH (fix 2026-08-31): if the error is a "
                     "'value not in list' / 'workflow references model file(s) that are "
                     "not queued' / ComfyUI rejected the workflow because a loader input "
@@ -1730,6 +1799,15 @@ async def _run_agent(session: AgentSession) -> None:
                     "\n\n[Pod log tail]\n" + (await _pod_log_text())[:1500]
                 )
                 fix = await _call_model(session, prompt)
+                # SELF-CORRECT VISIBILITY: the AI's diagnosis is back — tell the
+                # user what it decided (fix steps / give up) so the wait is never
+                # silent.
+                await _broadcast({"type": "agent_self_correct", "data": {
+                    "run_id": session.run_id,
+                    "step_num": step_num,
+                    "phase": "reply",
+                    "summary": (fix.get("reply") or "")[:300],
+                }})
                 if fix.get("error"):
                     session.last_error = fix["error"]
                     logger.error("[AgentLoop] Run %s self-correct model failed: %s", session.run_id, fix["error"])
@@ -1771,6 +1849,7 @@ async def _run_agent(session: AgentSession) -> None:
                     )
                     continue
                 session.messages.append({"role": "assistant", "content": fix.get("reply") or ""})
+                fix_ok = False
                 for fix_action in fix_actions:
                     if session.cancelled_event.is_set():
                         break
@@ -1780,11 +1859,45 @@ async def _run_agent(session: AgentSession) -> None:
                         fix_action = _sanitize(fix_action)
                         fix_result = await _execute_step(session, {"action": fix_action, "note": "self-correct fix"})
                         session.results.append({"step_num": step_num, "action": fix_action, "result": fix_result, "ok": True, "fix": True})
+                        fix_ok = True
                         await _broadcast({"type": "agent_step_done", "data": {"run_id": session.run_id, "step_index": session.step_index, "result": fix_result, "fix": True}})
                     except Exception as fexc:
                         session.last_error = str(fexc)
                         logger.warning("[AgentLoop] Run %s self-correct fix failed: %s", session.run_id, fexc)
                         break
+                if fix_ok:
+                    # SKIP-AFTER-SUCCESSFUL-FIX (2026-09-22, seen live 18:09 run):
+                    # the fix plan already accomplished this step's intent (or
+                    # superseded it — e.g. a replacement add_model + build_workflow
+                    # + launch_pod + enqueue_generation). The old code fell through
+                    # WITHOUT advancing step_index, so the while loop RE-RAN the
+                    # original failed step (the dead-URL add_model), which failed
+                    # again and burned another full self-correct round-trip past
+                    # the 5-minute budget. Advance past the failed step; a FAILED
+                    # fix leaves step_index alone so the step is retried.
+                    session.consecutive_failures = 0
+                    session.step_index += 1
+                    # GOAL-REACHED SHORT-CIRCUIT (2026-09-22, seen live 18:25 run):
+                    # the model's fix plan often re-executes the WHOLE remaining
+                    # flow (add_model → build_workflow → launch_pod →
+                    # enqueue_generation). The old code then advanced to the NEXT
+                    # original step and re-ran ALL of them again: duplicate model
+                    # queues, a second launch_pod that FAILED ("never launch two
+                    # pods"), and a DUPLICATE generation job (3 jobs for 1 image).
+                    # When the fix already enqueued/generated, the goal is
+                    # reached — skip the remaining original steps.
+                    _fix_types = {str((r.get("action") or {}).get("type") or "") for r in session.results if r.get("fix") and r.get("ok")}
+                    if _fix_types & {"enqueue_generation", "generate"}:
+                        logger.info(
+                            "[AgentLoop] Run %s self-correct fix already enqueued the generation — skipping the remaining %d original step(s) (goal reached).",
+                            session.run_id, len(session.plan) - session.step_index,
+                        )
+                        session.step_index = len(session.plan)
+                    else:
+                        logger.info(
+                            "[AgentLoop] Run %s self-correct fix succeeded — advancing past failed step %d.",
+                            session.run_id, step_num,
+                        )
 
         # 3) DONE.
         session.status = "done"

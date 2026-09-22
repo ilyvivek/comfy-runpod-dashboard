@@ -870,9 +870,34 @@ function handleProgressEvent(event) {
         const note = (data && data.note) || JSON.stringify((data && data.step && data.step.action) || {});
         appendAgentLine(`▶ Step ${stepIdx + 1}: ${note}`);
     } else if (type === "agent_step_done") {
-        appendAgentLine(`  ✓ ${(data && data.result) || "done"}`);
+        if (data && data.fix) {
+            // SELF-CORRECT VISIBILITY (user request 2026-09-22): a fix step's
+            // result is rendered with a wrench marker so the user can SEE the
+            // AI diagnosing and fixing a failed step in real time.
+            appendAgentLine(`  🔧 AI self-correct fix: ${(data && data.result) || "done"}`, "ok");
+        } else {
+            appendAgentLine(`  ✓ ${(data && data.result) || "done"}`);
+        }
     } else if (type === "agent_step_failed") {
         appendAgentLine(`  ✕ ${(data && data.error) || "failed"}`, "err");
+    } else if (type === "agent_self_correct") {
+        // SELF-CORRECT VISIBILITY (user request 2026-09-22): show BOTH the
+        // "sent to the AI" moment AND the "AI is still processing" state so the
+        // user never thinks the app is stuck and closes it mid-fix.
+        const phase = (data && data.phase) || "";
+        if (phase === "asking") {
+            appendAgentLine(`  🔧 Step ${(data && data.step_num) || "?"} failed — asking the AI to fix it (this can take up to a minute)...`, "warn");
+        } else if (phase === "reply") {
+            appendAgentLine(`  🔧 AI diagnosis received — applying the fix...`, "ok");
+        }
+    } else if (type === "url_repair_done") {
+        // Background URL repair result (dead model link fixed for FUTURE runs).
+        if (data && data.ok) {
+            appendAgentLine(`  🔧 Broken URL repaired for '${(data && data.filename) || "?"}' — a working link was found, verified, and saved to the recipe library.`, "ok");
+            log(`[URLRepair] '${(data && data.filename) || "?"}' repaired — future runs will use the working URL.`, "ok");
+        } else {
+            appendAgentLine(`  ⚠ Could not find a working URL for '${(data && data.filename) || "?"}' (${(data && data.error) || "unknown reason"}). The model may need a manual link in the Recipe Library.`, "err");
+        }
     } else if (type === "agent_approval_needed") {
         handleAgentApproval(data || {});
     } else if (type === "agent_model_queue") {
