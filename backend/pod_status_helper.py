@@ -248,8 +248,18 @@ def cmd_watch_live(name, logpath, pid, dest, url=""):
                         eta_text = m.group(1)
         except OSError:
             pass
-        if total_mb is None and total_parsed:
-            total_mb = total_parsed
+        # TOTAL-SIZE FIX (2026-09-21, seen live 18:39 run): the HEAD size can
+        # be WRONG (a Civitai URL reported 31065.6 MB while aria2c's own
+        # summary showed the real 24 GiB), which made the reporter show a false
+        # "100%" while the download was still at 86% — the app then moved to
+        # "Waiting for ComfyUI" and the boot deadline expired. The aria2c
+        # summary total is the GROUND TRUTH for the actual download, so prefer
+        # it whenever it is available.
+        if total_parsed:
+            if total_mb is None or abs(total_parsed - total_mb) > 1.0:
+                if total_mb is not None:
+                    _log_download(logpath, f"TOTAL-SIZE MISMATCH {name}: HEAD said {total_mb:.1f} MB, aria2c says {total_parsed:.1f} MB — using aria2c's total.")
+                total_mb = total_parsed
         now = time.time()
         dt = now - last_t
         if dt >= 1.0:
@@ -288,7 +298,12 @@ def cmd_watch_live(name, logpath, pid, dest, url=""):
                 else f"exceeded {int(HARD_TIMEOUT_S)}s hard timeout"
             )
             _log_download(logpath, f"STALLED {name}: {reason} — flagged for the dashboard popup (download NOT killed).")
-        _append_download(name, "active", downloaded_mb=round(done, 1), total_mb=round(total_mb or 0, 1), speed_mbs=round(speed, 1), eta_seconds=round(eta or 0), stalled=stalled)
+        # NEVER report 100% while the download is still running (fix 2026-09-21):
+        # a false "done" made the app move to "Waiting for ComfyUI" mid-download.
+        shown_done = done
+        if total_mb and shown_done >= total_mb:
+            shown_done = max(0.0, total_mb - 0.1)
+        _append_download(name, "active", downloaded_mb=round(shown_done, 1), total_mb=round(total_mb or 0, 1), speed_mbs=round(speed, 1), eta_seconds=round(eta or 0), stalled=stalled)
     # Process ended: success = destination present AND no .aria2 control file.
     if os.path.exists(dest + ".aria2") or not os.path.exists(dest):
         _append_download(name, "failed", downloaded_mb=0, total_mb=round(total_mb or 0, 1), speed_mbs=0, eta_seconds=0, stalled=0)
@@ -412,8 +427,18 @@ def cmd_watch(name, logpath, pid, dest, url=""):
                         eta_text = m.group(1)
         except OSError:
             pass
-        if total_mb is None and total_parsed:
-            total_mb = total_parsed
+        # TOTAL-SIZE FIX (2026-09-21, seen live 18:39 run): the HEAD size can
+        # be WRONG (a Civitai URL reported 31065.6 MB while aria2c's own
+        # summary showed the real 24 GiB), which made the reporter show a false
+        # "100%" while the download was still at 86% — the app then moved to
+        # "Waiting for ComfyUI" and the boot deadline expired. The aria2c
+        # summary total is the GROUND TRUTH for the actual download, so prefer
+        # it whenever it is available.
+        if total_parsed:
+            if total_mb is None or abs(total_parsed - total_mb) > 1.0:
+                if total_mb is not None:
+                    _log_download(logpath, f"TOTAL-SIZE MISMATCH {name}: HEAD said {total_mb:.1f} MB, aria2c says {total_parsed:.1f} MB — using aria2c's total.")
+                total_mb = total_parsed
         # Speed measured ourselves from file growth (reliable even when the
         # log is fully buffered).
         now = time.time()
@@ -428,7 +453,12 @@ def cmd_watch(name, logpath, pid, dest, url=""):
             eta = max(0, (total_mb - done) / speed)
         elif eta_text:
             eta = _eta_secs(eta_text)
-        cmd_file(name, "active", round(done, 1), round(total_mb or 0, 1), round(speed, 1), round(eta or 0))
+        # NEVER report 100% while the download is still running (fix 2026-09-21):
+        # a false "done" made the app move to "Waiting for ComfyUI" mid-download.
+        shown_done = done
+        if total_mb and shown_done >= total_mb:
+            shown_done = max(0.0, total_mb - 0.1)
+        cmd_file(name, "active", round(shown_done, 1), round(total_mb or 0, 1), round(speed, 1), round(eta or 0))
 
         # ---- STALL DETECTION (POPUP-ONLY — never kills, never terminates) ----
         # 1. SPEED-BASED: below 100 MB/s for 60 s -> stalled.
@@ -462,7 +492,10 @@ def cmd_watch(name, logpath, pid, dest, url=""):
             )
             _log_download(logpath, f"STALLED {name}: {reason} — flagged for the dashboard popup (download NOT killed).")
             # Write the stalled flag into the file entry (5th value slot).
-            cmd_file(name, "active", round(done, 1), round(total_mb or 0, 1), round(speed, 1), round(eta or 0), 1)
+            shown_done = done
+            if total_mb and shown_done >= total_mb:
+                shown_done = max(0.0, total_mb - 0.1)
+            cmd_file(name, "active", round(shown_done, 1), round(total_mb or 0, 1), round(speed, 1), round(eta or 0), 1)
     # Process ended: success = destination present AND no .aria2 control file.
     if os.path.exists(dest + ".aria2") or not os.path.exists(dest):
         cmd_file(name, "failed", 0, round(total_mb or 0, 1), 0, 0)

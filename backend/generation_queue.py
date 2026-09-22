@@ -120,6 +120,15 @@ class GenerationQueue:
         )
         self._wake.set()
         self._ensure_worker()
+        # PREFETCH-ON-ADD (user mandate 2026-09-21): if a pod is already up,
+        # start downloading this job's models immediately — don't wait for the
+        # job's turn. Fire-and-forget; the job's own _ensure_models retries.
+        try:
+            from backend.runpod_manager import runpod_manager
+            if runpod_manager.state.status in ("running", "creating", "starting") and runpod_manager.state.proxy_base_url:
+                asyncio.create_task(self._prefetch_models([job]))
+        except Exception as exc:
+            logger.warning("[GenQueue] Prefetch-on-add for job %s failed (non-fatal): %s", job.job_id, exc)
         await self._broadcast_queue()
         return job
 
@@ -303,15 +312,23 @@ class GenerationQueue:
         # 2) WAIT FOR COMFYUI READY (with the boot-progress relay so the stall
         #    popup + Live Progress panel work exactly like the pod-start path).
         if not runpod_manager.state.comfy_ready:
-            ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0, on_progress=_relay_boot_progress)
+            # BOOT BUDGET (fix 2026-09-21, seen live 18:39 run): the old hard
+            # 900 s cap killed a healthy pod mid-download of a 24 GiB model.
+            # wait_until_comfy_ready computes its own dynamic budget from the
+            # queued download size; pass a generous cap so the dynamic budget
+            # (not a fixed 15 min) decides when to give up.
+            ready = await runpod_manager.wait_until_comfy_ready(timeout=1800.0, on_progress=_relay_boot_progress)
             if not ready:
                 raise RuntimeError("ComfyUI did not become ready in time — job cancelled.")
 
-        # 3) PREFETCH the NEXT job's models while THIS job generates (network
-        #    and GPU overlap — hides the download latency between jobs).
-        next_job = await self._peek_next_pending_after(job)
-        if next_job:
-            asyncio.create_task(self._prefetch_models(next_job))
+        # 3) PREFETCH ALL pending jobs' models while THIS job generates (user
+        #    mandate 2026-09-21: every queued image's models download as early
+        #    as possible so the download time overlaps generation instead of
+        #    being serialized). Fire-and-forget; each job's own _ensure_models
+        #    retries anything that fails.
+        pending_others = await self._pending_jobs_except(job)
+        if pending_others:
+            asyncio.create_task(self._prefetch_models(pending_others))
 
         # 4) ENSURE THIS JOB'S MODELS are on the pod (live-download + wait).
         await self._ensure_models(job)
@@ -353,17 +370,10 @@ class GenerationQueue:
         await self._reclaim_pod_disk()
         await self._broadcast_queue()
 
-    async def _peek_next_pending_after(self, job: GenerationJob) -> GenerationJob | None:
-        """The next pending job AFTER the given one (for prefetch)."""
+    async def _pending_jobs_except(self, job: GenerationJob) -> list[GenerationJob]:
+        """Every pending job EXCEPT the given one (for prefetch)."""
         async with self._lock:
-            seen = False
-            for j in self._jobs:
-                if j.job_id == job.job_id:
-                    seen = True
-                    continue
-                if seen and j.status == "pending":
-                    return j
-        return None
+            return [j for j in self._jobs if j.status == "pending" and j.job_id != job.job_id]
 
     async def _ensure_models(self, job: GenerationJob) -> None:
         """Live-download the job's models that are missing on the pod, then wait
@@ -450,12 +460,18 @@ class GenerationQueue:
         finally:
             await client.close()
 
-    async def _prefetch_models(self, job: GenerationJob) -> None:
-        """Download the NEXT job's missing models while the current job generates.
+    async def _prefetch_models(self, jobs: list[GenerationJob]) -> None:
+        """Download ALL given jobs' missing models (user mandate 2026-09-21).
 
-        Fire-and-forget: failures are logged, never fatal (the job's own
-        _ensure_models will retry when it becomes the active job).
+        Called on job-add (pod already up) and before each job generates (all
+        other pending jobs), so every queued image's models download as early
+        as possible — the download time overlaps the previous image's
+        generation instead of being serialized. Fire-and-forget: failures are
+        logged, never fatal (each job's own _ensure_models retries when it
+        becomes the active job).
         """
+        if not jobs:
+            return
         try:
             from backend.runpod_manager import runpod_manager
             from backend.comfy_client import ComfyClient
@@ -463,25 +479,37 @@ class GenerationQueue:
                 return
             client = ComfyClient(runpod_manager.state.proxy_base_url)
             try:
+                # Group the wanted files by type so each type's visible list is
+                # fetched ONCE (list_models_by_type can be slow).
+                wanted: dict[str, list[dict[str, Any]]] = {}
+                seen: set[str] = set()
+                for job in jobs:
+                    for m in job.models:
+                        mtype = (m.get("type") or "checkpoints").strip().lower()
+                        filename = (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
+                        if not filename or filename.lower() in seen:
+                            continue
+                        seen.add(filename.lower())
+                        wanted.setdefault(mtype, []).append(
+                            {"type": mtype, "url": m.get("url") or "", "filename": filename}
+                        )
                 missing: list[dict[str, Any]] = []
-                for m in job.models:
-                    mtype = (m.get("type") or "checkpoints").strip().lower()
-                    filename = (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
-                    if not filename:
-                        continue
+                for mtype, items in wanted.items():
                     visible = await client.list_models_by_type(mtype)
-                    if filename.lower() not in {f.lower() for f in visible}:
-                        missing.append({"type": mtype, "url": m.get("url") or "", "filename": filename})
+                    visible_lower = {f.lower() for f in visible}
+                    for it in items:
+                        if it["filename"].lower() not in visible_lower:
+                            missing.append(it)
                 if missing:
                     res = await runpod_manager.download_models_live(missing)
                     logger.info(
-                        "[GenQueue] Prefetch for job %s: queued %d model(s) (%s).",
-                        job.job_id, len(missing), res.get("started") or res.get("errors") or "?",
+                        "[GenQueue] Prefetch: queued %d model(s) for %d pending job(s) (%s).",
+                        len(missing), len(jobs), res.get("started") or res.get("errors") or "?",
                     )
             finally:
                 await client.close()
         except Exception as exc:
-            logger.warning("[GenQueue] Prefetch for job %s failed (non-fatal): %s", job.job_id, exc)
+            logger.warning("[GenQueue] Prefetch for %d pending job(s) failed (non-fatal): %s", len(jobs), exc)
 
     def set_reclaim(self, enabled: bool) -> None:
         """Enable/disable pod disk reclaim (queue panel toggle, default ON)."""

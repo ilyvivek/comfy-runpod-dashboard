@@ -525,6 +525,18 @@ function hideStallPopup() {
     $("stall-overlay").hidden = true;
 }
 
+function reopenStallPopup() {
+    // USER MANDATE (2026-09-21): once the stall popup has been shown and the
+    // user acted (or closed it), they can reopen it from the Live Progress
+    // panel to do something else (search a new URL, blacklist, upload to HF).
+    if (!currentStallModel) {
+        toast("No stalled model to act on right now.", "info");
+        return;
+    }
+    $("stall-overlay").hidden = false;
+    log(`Stall popup reopened for model '${currentStallModel.filename}'.`, "ok");
+}
+
 /* Show a message INSIDE the stall popup (fix 2026-09-21): errors/results from
    the popup's buttons (e.g. Upload to HuggingFace) must be visible in the modal
    itself — the toast renders BELOW the blurred overlay (toast z-index 100 <
@@ -3433,6 +3445,7 @@ async function init() {
     $("stall-blacklist").addEventListener("click", onStallBlacklist);
     $("stall-override").addEventListener("click", onStallOverride);
     $("stall-upload-hf").addEventListener("click", onStallUploadHF);
+    $("btn-stall-reopen").addEventListener("click", reopenStallPopup);
     $("btn-refresh-pod-log").addEventListener("click", refreshPodLog);
     $("btn-add-model").addEventListener("click", () => addModelRow());
     $("btn-resolve-civitai").addEventListener("click", resolveCivitaiLink);

@@ -1489,16 +1489,14 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         for va in bb_vaes[:5]:
             lines.append(f"    vae: {va.get('filename')} | url: {va.get('url') or 'MISSING'} | loader: VAELoader (VAE only) | contexts: {', '.join(va.get('contexts') or [])}")
         for key, vals in bb_settings.items():
-            for v in vals[:6]:
+            for v in vals:
                 lines.append(f"    setting {key}: {v.get('value')} | contexts: {', '.join(v.get('contexts') or [])}")
         lines.append("    ONLY the models listed above have usable URLs — use only those. Never invent a URL or a filename.")
-        if workflows:
-            lines.append("  LIBRARY WORKFLOWS (study these + their context to decide how to structure a fresh workflow for the user's prompt):")
-            for wf in workflows[:10]:
-                ctx = (wf.get("context") or "").replace("\n", " ")[:160]
-                lines.append(f"    • {wf.get('name')} [id={wf.get('id')}]" + (f" — context: {ctx}" if ctx else ""))
-            if len(workflows) > 10:
-                lines.append(f"    ... and {len(workflows) - 10} more workflow(s) not shown.")
+        lines.append("    NO LIMIT on how many models/LoRAs you may queue for one image (user mandate 2026-09-21): the lists above are truncated for brevity only — you may use ANY model in the library, in ANY quantity.")
+        # LIBRARY WORKFLOWS are NOT sent to the AI (user mandate 2026-09-21): the
+        # AI ALWAYS builds a fresh workflow from the queued models (set_workflow is
+        # FORBIDDEN), so the stored workflow list was pure token cost + confusion.
+        # Recipe-extracted workflows still exist in the library for use_recipe.
     except Exception as exc:
         lines.append(f"- Recipe library unavailable: {exc}")
 

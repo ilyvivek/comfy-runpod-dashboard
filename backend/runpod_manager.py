@@ -2036,6 +2036,24 @@ class RunPodManager:
                                 _live_total, total_mb, _new_deadline - deadline,
                             )
                             deadline = _new_deadline
+                    # DOWNLOADS-STILL-ACTIVE EXTENSION (fix 2026-09-21, seen live
+                    # 18:39 run): the reporter can misread a download as 100%
+                    # while aria2c is still going (fixed in pod_status_helper),
+                    # and a big/slow model set can legitimately outlast the
+                    # budget. While ANY download file is still "active", keep
+                    # the deadline at least 120 s in the future so a healthy pod
+                    # is never killed mid-download. The 5-min zero-byte
+                    # auto-terminate still guards a true stall.
+                    _active_files = [f for f in (progress.get("files") or []) if f.get("status") == "active"]
+                    if _active_files:
+                        _min_remaining = 120.0
+                        if deadline - time.time() < _min_remaining:
+                            _new_deadline = time.time() + _min_remaining
+                            logger.warning(
+                                "[PodManager] %d download(s) still active — extending the boot deadline by %.0f s so the pod is not killed mid-download.",
+                                len(_active_files), _new_deadline - deadline,
+                            )
+                            deadline = _new_deadline
                     event = self._assess_boot_progress(progress)
                     if event:
                         try:

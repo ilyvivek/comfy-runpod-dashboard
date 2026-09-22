@@ -753,7 +753,8 @@ bridge):
   stored workflow. Stored workflows are READ-ONLY reference material. You
   ALWAYS build a fresh workflow from the models you selected (build_workflow).
   The ONLY way a stored graph runs is use_recipe (when the user explicitly asks
-  to reproduce a saved recipe).
+  to reproduce a saved recipe). NOTE (2026-09-21): the snapshot no longer lists
+  the stored workflows — you do not need them, you always build fresh.
 - `collect_feedback` — open the structured rating form for an image
 
 **Model actions** (queue models for the pod; NOT guarded — they only queue,
@@ -764,7 +765,9 @@ no money):
   Civitai/HuggingFace for model selection). NEVER use a placeholder like
   "PICKED_FROM_COMBO" or "<from step 3>" — the app rejects non-http URLs and
   the plan dies. Use one add_model step per model you chose (checkpoint, each
-  LoRA, VAE).
+  LoRA, VAE). NO LIMIT (user mandate 2026-09-21): you may queue ANY number of
+  models/LoRAs for one image — the building-blocks list is truncated for
+  brevity only, never a usage cap.
 - `use_recipe` — select a saved recipe as the generation source (mirrors the
   "Use" button): fills the form with the recipe's prompt/settings and queues
   its models, so generation submits the recipe's OWN stored graph. Use this
@@ -1633,9 +1636,11 @@ an expert. Read it before proposing any plan that generates an image.
   enqueue_generation carries the models THAT image needs. The worker
   live-downloads any model not yet on the pod (port-8189 reporter) and waits
   for it to appear before submitting — no relaunch, no "value not in list".
-  The NEXT job's models are PREFETCHED while the current job generates, so
-  downloads overlap GPU work. PREFER reusing models already on the pod to
-  avoid re-downloads.
+  ALL pending jobs' models are PREFETCHED (user mandate 2026-09-21): the
+  moment a job is queued (or the pod becomes ready), its missing models start
+  downloading in the background — so downloads overlap GPU work for EVERY
+  queued image, not just the next one. PREFER reusing models already on the
+  pod to avoid re-downloads.
 - **LIVE-DOWNLOAD PROGRESS + STALL POPUP (fix 2026-09-01, seen live 08:20
   run):** a live download shows progress and a STALLED live download fires the
   SAME stall popup as a boot download (Terminate / Replace URL / Blacklist /
