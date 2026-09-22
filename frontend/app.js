@@ -1794,11 +1794,93 @@ async function refreshGallery() {
                 img.addEventListener("click", () => openViewer(idx));
                 wrap.appendChild(img);
             }
+            // Gallery action buttons (2026-09-22): open in Explorer, save a
+            // copy, delete from local storage. stopPropagation keeps them from
+            // opening the viewer.
+            const actions = document.createElement("div");
+            actions.className = "gallery-actions";
+            const mkBtn = (icon, title, fn) => {
+                const b = document.createElement("button");
+                b.type = "button";
+                b.className = "gallery-action-btn";
+                b.title = title;
+                b.textContent = icon;
+                b.addEventListener("click", (ev) => { ev.stopPropagation(); fn(); });
+                return b;
+            };
+            actions.appendChild(mkBtn("📁", "Open in File Explorer", () => openOutputFolder(item.name)));
+            actions.appendChild(mkBtn("⬇", "Save a copy…", () => saveOutputCopy(item.name)));
+            actions.appendChild(mkBtn("🗑", "Delete from local storage", () => deleteOutput(item.name)));
+            wrap.appendChild(actions);
             gallery.appendChild(wrap);
         });
         log(`Gallery refreshed: ${galleryItems.length} item(s) shown.`);
     } catch (err) {
         log(`Gallery refresh failed: ${err.message}`, "err");
+    }
+}
+
+/* Gallery file actions (2026-09-22): open in Explorer, save a copy, delete. */
+async function openOutputFolder(name) {
+    try {
+        await api("/api/outputs/open-folder", { method: "POST", body: JSON.stringify({ name }) });
+        log(`[Dashboard] Opened Explorer for ${name}.`);
+    } catch (err) {
+        toast(`Could not open the folder: ${err?.message || err}`, "err");
+    }
+}
+
+async function saveOutputCopy(name) {
+    // Desktop app: native Save As dialog via the pywebview bridge.
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.files && window.pywebview.api.files.save_output) {
+        try {
+            const res = await window.pywebview.api.files.save_output(name);
+            if (res && res.ok) {
+                toast(`Saved a copy to ${res.path}`);
+                log(`[Dashboard] Saved a copy of ${name} to ${res.path}.`);
+            } else if (res && res.cancelled) {
+                log(`[Dashboard] Save-as cancelled for ${name}.`);
+            } else {
+                toast(`Save failed: ${(res && res.error) || "unknown error"}`, "err");
+            }
+            return;
+        } catch (err) {
+            toast(`Save failed: ${err?.message || err}`, "err");
+            return;
+        }
+    }
+    // Browser fallback: download the file via the backend endpoint.
+    try {
+        const resp = await fetch("/api/outputs/download", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = name;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        toast(`Downloading ${name}…`);
+    } catch (err) {
+        toast(`Download failed: ${err?.message || err}`, "err");
+    }
+}
+
+async function deleteOutput(name) {
+    if (!confirm(`Delete "${name}" from local storage? This cannot be undone.`)) return;
+    try {
+        await api("/api/outputs", { method: "DELETE", body: JSON.stringify({ name }) });
+        toast(`Deleted ${name}`);
+        log(`[Dashboard] Deleted output ${name}.`);
+        await refreshGallery();
+    } catch (err) {
+        toast(`Delete failed: ${err?.message || err}`, "err");
     }
 }
 

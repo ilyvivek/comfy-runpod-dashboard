@@ -523,6 +523,15 @@ shows you the closest real lines so you can correct yourself.
   (or compensate for) the weaknesses they mention. Treat personal_notes as
   authoritative user intent — never override them with your own assumptions
   about a model.
+- PERSONAL NOTES ARE NOT CREATIVE IDEAS (user mandate 2026-09-22): a note like
+  "great pose, weak realism" describes ONLY what the user liked/disliked about
+  THAT specific image — it is NOT a request to reuse that image's subject,
+  scene, or composition in a new prompt. When the user gives you creative
+  freedom, design the prompt from the user's own words or your own creative
+  choice — NEVER from a recipe's prompt, personal notes, or the subject matter
+  of an image the user merely praised for one aspect (e.g. realism or lighting).
+  A recipe's prompt is shown only as context for which models/settings were
+  used; it is never a source of ideas for new images.
 - Always include a short "reason". Never edit the Money rules section to
   allow spending.
 
@@ -704,10 +713,12 @@ theme" and the run sat waiting for an answer that never came).
    framing — even a single word or a mood like "seductive, explicit, full
    nudity"), design the prompt from their words and go straight to the plan.
 2. If the user gives NO subject at all (e.g. just "generate an image" or "you
-   have creative freedom"), PICK a subject yourself — from the library's
-   proven themes (e.g. the lake-spirit / water-goddess scenes the user
-   praised) or your own creative choice — state what you chose, and go
-   straight to the plan. NEVER bounce the choice back to the user.
+   have creative freedom"), PICK a subject yourself — from the user's own
+   words or your own creative choice — state what you chose, and go straight
+   to the plan. NEVER bounce the choice back to the user. NEVER pick a
+   subject from a recipe's prompt or personal notes: a note like "great
+   realism" means the user liked that image's realism, NOT that they want
+   that image's subject/scene again (user mandate 2026-09-22).
 3. NEVER auto-generate a set_prompt step from thin air when the user gave NO
    description at all — pick a subject (rule 2) and design the prompt for it.
 4. Emit set_prompt + set_negative_prompt steps.
@@ -1413,6 +1424,7 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         lines.append("  THIS IS THE ONLY SOURCE of models, LoRAs, and settings. NEVER browse Civitai/HuggingFace for model selection and NEVER recommend a model from memory. Compose ONE best combination from the BUILDING BLOCKS below (checkpoint, LoRAs, and each setting value chosen SEPARATELY from different recipes) and write it out with the real URLs — do NOT present multiple combos for the user to pick.")
         if recipes:
             lines.append("  Each recipe keeps one image's elements linked so you can see the CONTEXT each model/LoRA/setting was used in. Pull specific elements from DIFFERENT recipes to compose the best combination for the user's prompt — the library is a unified store, not a set of hard-coded directives.")
+            lines.append("  IMPORTANT (user mandate 2026-09-22): a recipe's prompt and personal notes describe ONLY that one image — they are NOT creative ideas to reuse. When the user gives creative freedom, design the prompt from the user's own words or your own choice, NEVER from a recipe's prompt or notes.")
             for recipe in recipes[:12]:
                 models_txt = ", ".join(f"{m.get('filename')} ({m.get('type')})" for m in (recipe.get("models") or [])[:8])
                 missing = len(recipe.get("missing_links") or [])

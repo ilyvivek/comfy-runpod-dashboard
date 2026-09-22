@@ -1499,6 +1499,15 @@ READ-ONLY catalog of it in every state snapshot.
   personal_notes as authoritative user intent — never override them with your
   own assumptions about a model. The notes are visible in the recipe's Edit
   panel and are stored with the recipe.
+- **PERSONAL NOTES ARE NOT CREATIVE IDEAS (user mandate 2026-09-22):** a note
+  like "great pose, weak realism" describes ONLY what the user liked/disliked
+  about THAT specific image — it is NOT a request to reuse that image's
+  subject, scene, or composition in a new prompt. When the user gives creative
+  freedom, design the prompt from the user's own words or your own creative
+  choice — NEVER from a recipe's prompt, personal notes, or the subject matter
+  of an image the user merely praised for one aspect (e.g. realism or
+  lighting). A recipe's prompt is shown only as context for which
+  models/settings were used; it is never a source of ideas for new images.
 - **Recipe-driven generation:** clicking "Use" on a recipe (or the `use_recipe`
   action) makes the app submit the recipe's OWN stored graph. The recipe's
   models are queued for the pod and its custom-node git URLs are pre-filled

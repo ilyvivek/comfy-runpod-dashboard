@@ -319,6 +319,81 @@ class WindowApi:
         return False
 
 
+class FilesApi:
+    """Bridge exposed to the page as `window.pywebview.api.files`.
+
+    Lets the frontend save a generated output to a user-chosen location via a
+    native Windows "Save As" dialog (WebView2 has no browser download manager),
+    and open the outputs folder in Explorer. Mirrors the import dialog's
+    COM-first / legacy-fallback pattern.
+    """
+
+    def _resolve_output(self, name: str):
+        """Find an output file by bare name under the outputs folder (path-safe)."""
+        from backend.config import OUTPUT_DIR
+        if not name or "/" in name or "\\" in name or name in (".", ".."):
+            return None
+        matches = [p for p in OUTPUT_DIR.rglob(name) if p.is_file()]
+        return matches[0] if matches else None
+
+    def save_output(self, name: str) -> dict:
+        """Open a native Save As dialog and copy the output file to the chosen path.
+
+        Returns {"ok": True, "path": ...} on success, {"ok": False,
+        "cancelled": True} when the user cancels, or {"ok": False, "error": ...}
+        on failure.
+        """
+        src = self._resolve_output(name)
+        if not src:
+            logger.warning("[Files] save_output: no output file named %s found.", name)
+            return {"ok": False, "error": f"No output file named {name} was found."}
+        try:
+            import ctypes
+            from ctypes import wintypes  # noqa: F401  (used by _OPENFILENAME)
+
+            dest = None
+            # Modern IFileSaveDialog via COM; fall back to the legacy dialog.
+            try:
+                import comtypes.client  # type: ignore
+                from comtypes import GUID  # type: ignore
+
+                # CLSID_FileSaveDialog
+                dlg = comtypes.client.CreateObject(GUID("{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}"))
+                # FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_NOREADONLYRETURN
+                dlg.SetOptions(0x2 | 0x800 | 0x8000)
+                dlg.SetFileName(src.name)
+                if dlg.Show(None) == 0:  # S_OK
+                    item = dlg.GetResult()
+                    dest = item.GetDisplayName(0x80000000)  # SIGDN_FILESYSPATH
+            except Exception as exc:
+                logger.warning("[Files] COM save dialog open failed (%s) — falling back to legacy.", exc)
+
+            if not dest:
+                buf = ctypes.create_unicode_buffer(1024)
+                ofn = _OPENFILENAME()
+                ofn.lStructSize = ctypes.sizeof(_OPENFILENAME)
+                ofn.lpstrFilter = "Images/Videos\0*.png;*.jpg;*.jpeg;*.webp;*.mp4;*.webm\0All Files\0*.*\0\0"
+                ofn.lpstrFile = buf
+                ofn.nMaxFile = 1024
+                ofn.lpstrDefExt = "png"
+                ofn.lpstrTitle = "Save a copy of the image"
+                ofn.Flags = 0x00000002  # OFN_OVERWRITEPROMPT
+                if not ctypes.windll.comdlg32.GetSaveFileNameW(ctypes.byref(ofn)):
+                    return {"ok": False, "cancelled": True}
+                dest = buf.value
+
+            if not dest:
+                return {"ok": False, "cancelled": True}
+
+            import shutil
+            shutil.copy2(src, dest)
+            logger.info("[Files] Saved output %s -> %s.", src.name, dest)
+            return {"ok": True, "path": dest}
+        except Exception as exc:
+            logger.warning("[Files] save_output failed: %s", exc)
+            return {"ok": False, "error": str(exc)}
+
+
 class AppApi:
     """Combined js_api exposed to the page as `window.pywebview.api`.
 
@@ -330,6 +405,7 @@ class AppApi:
     def __init__(self) -> None:
         self.clipboard = ClipboardApi()
         self.window = WindowApi()
+        self.files = FilesApi()
 
 
 def main() -> None:

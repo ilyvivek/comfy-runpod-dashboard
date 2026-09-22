@@ -234,6 +234,16 @@ Guidelines:
   they mention. Personal notes are authoritative user intent — never override
   them with your own assumptions about a model. (standing method rule,
   2026-08-31)
+- PERSONAL NOTES ARE NOT CREATIVE IDEAS (user mandate 2026-09-22): a note like
+  "great pose, weak realism" describes ONLY what the user liked/disliked about
+  THAT specific image — it is NOT a request to reuse that image's subject,
+  scene, or composition in a new prompt. When the user gives creative freedom,
+  design the prompt from the user's own words or your own creative choice —
+  NEVER from a recipe's prompt, personal notes, or the subject matter of an
+  image the user merely praised for one aspect (e.g. realism or lighting). A
+  recipe's prompt is shown only as context for which models/settings were used;
+  it is never a source of ideas for new images. (standing method rule,
+  2026-09-22)
 - COMPOSE ONE BEST COMBINATION from the building blocks (checkpoint, LoRAs, and
   each setting value chosen SEPARATELY from different recipes) and write it out
   in your reply text with the real URLs, so the user can confirm it before the

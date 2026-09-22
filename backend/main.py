@@ -2445,6 +2445,62 @@ async def list_outputs() -> list[dict[str, Any]]:
     return results
 
 
+class OutputActionRequest(BaseModel):
+    """One output file name for a gallery action (open-folder / download / delete)."""
+    name: str = Field(description="The output file's name (e.g. 140500_abc.png)")
+
+
+def _resolve_output_file(name: str) -> Path:
+    """Find an output file by name anywhere under OUTPUT_DIR (path-safe).
+
+    Only a bare filename is accepted (no slashes, no ".."), and the match must
+    resolve to a real file inside the outputs folder — a gallery action can
+    never touch anything outside it.
+    """
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise HTTPException(status_code=400, detail="Invalid output file name.")
+    matches = [p for p in OUTPUT_DIR.rglob(name) if p.is_file()]
+    if not matches:
+        raise HTTPException(status_code=404, detail=f"No output file named {name} was found.")
+    return matches[0]
+
+
+@app.post("/api/outputs/open-folder")
+async def outputs_open_folder(req: OutputActionRequest) -> dict[str, Any]:
+    """Open the image's folder in Windows File Explorer with the file selected."""
+    path = _resolve_output_file(req.name)
+    try:
+        import subprocess
+        # explorer /select,<path> opens the folder AND highlights the file.
+        subprocess.Popen(f'explorer /select,"{path}"')
+        logger.info("[Server] Opened Explorer for output: %s", req.name)
+        return {"ok": True, "path": str(path)}
+    except Exception as exc:
+        logger.warning("[Server] Could not open Explorer for %s: %s", req.name, exc)
+        raise HTTPException(status_code=500, detail=f"Could not open the folder: {exc}")
+
+
+@app.post("/api/outputs/download")
+async def outputs_download(req: OutputActionRequest) -> FileResponse:
+    """Download an output file (browser fallback; the desktop app uses the
+    native Save As dialog via the pywebview bridge instead)."""
+    path = _resolve_output_file(req.name)
+    return FileResponse(path, media_type="application/octet-stream", filename=path.name)
+
+
+@app.delete("/api/outputs")
+async def outputs_delete(req: OutputActionRequest) -> dict[str, Any]:
+    """Delete an output file from local storage."""
+    path = _resolve_output_file(req.name)
+    try:
+        path.unlink()
+        logger.info("[Server] Deleted output: %s", req.name)
+        return {"ok": True, "deleted": req.name}
+    except OSError as exc:
+        logger.warning("[Server] Could not delete %s: %s", req.name, exc)
+        raise HTTPException(status_code=500, detail=f"Could not delete the file: {exc}")
+
+
 @app.get("/api/outputs/metadata")
 async def outputs_metadata(limit: int = 10) -> list[dict[str, Any]]:
     """Embedded generation recipe for the most recent saved images.
