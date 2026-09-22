@@ -1,15 +1,281 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-22 16:53:05 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-22 17:54:59 Central Daylight Time
 ========================================================================
-PASS  ai_agent_generate.py -> 10/10 checks passed
+FAIL  ai_agent_generate.py -> 4/6 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
    OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: deepseek/deepseek-v4-flash-0731 (server active=deepseek/deepseek-v4-flash-0731).
    OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model deepseek/deepseek-v4-flash-0731 (5:00 timer running, 5 min).
-   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_f25b4dfb166c.
-   OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
-   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 61 s (target: under 240 s).
-   OK   Agent runs the plan autonomously (no approval cards) - Run ag_f25b4dfb166c finished autonomously: [AgentLoop] Run ag_f25b4dfb166c finished but the generation queue still has 1 job(s) - pod stays up until the queue drains.
-   OK   Image generated and saved to outputs/ - Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: (not found in outputs/ yet)
-   OK   Agent run finished with status 'done' - Run ag_f25b4dfb166c finished with status 'done'.
+   FAIL  AI proposes a plan and the agent run starts - The AI did not propose a plan within 150s: Page.wait_for_selector: Timeout 150000ms exceeded.
+Call log:
+  - waiting for locator(".action-card.agent-readonly") to be visible
 
-Overall: 1/1 passed, 0 failed. Exit code 0.
+--- Harness progress ---
+17:51:21 Opening the AI Assistant panel...
+17:51:21 Assistant panel open (driver mode: webview2).
+17:51:23 Setting the AI model to the env default: deepseek/deepseek-v4-flash-0731
+17:51:24 AI model confirmed: deepseek/deepseek-v4-flash-0731
+17:51:26 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+17:51:26 AI started replying with model deepseek/deepseek-v4-flash-0731.
+17:51:28 Waiting for the AI's plan card (up to 150s)...
+--- Last 30 dashboard.log lines ---
+2026-09-22 17:52:05,774 CST [uvicorn.access] INFO: 127.0.0.1:64424 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:52:10,777 CST [uvicorn.access] INFO: 127.0.0.1:64424 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:52:15,779 CST [uvicorn.access] INFO: 127.0.0.1:64424 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:52:16,258 CST [uvicorn.access] INFO: 127.0.0.1:64424 - "GET /api/account HTTP/1.1" 200
+2026-09-22 17:52:20,788 CST [uvicorn.access] INFO: 127.0.0.1:64424 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:52:25,779 CST [uvicorn.access] INFO: 127.0.0.1:64424 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:52:30,778 CST [uvicorn.access] INFO: 127.0.0.1:64424 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:52:35,785 CST [uvicorn.access] INFO: 127.0.0.1:62127 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:52:40,788 CST [uvicorn.access] INFO: 127.0.0.1:62127 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:52:45,779 CST [uvicorn.access] INFO: 127.0.0.1:62127 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:52:46,256 CST [uvicorn.access] INFO: 127.0.0.1:62127 - "GET /api/account HTTP/1.1" 200
+2026-09-22 17:52:50,787 CST [uvicorn.access] INFO: 127.0.0.1:62127 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:52:55,793 CST [uvicorn.access] INFO: 127.0.0.1:53989 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:53:00,780 CST [uvicorn.access] INFO: 127.0.0.1:53989 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:53:05,791 CST [uvicorn.access] INFO: 127.0.0.1:54839 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:53:07,327 CST [Assistant] WARNING: [Assistant] An app-plan fence is present but its content is NOT JSON (starts with: 'PLAN TITLE: "Auburn light" - dreamy editorial portrait with the composed Krea 2 stack (realism checkpoint + Dubnitskiy ) - flagging for an honest retry.
+2026-09-22 17:53:07,327 CST [Assistant] INFO: [Assistant] Streamed reply received (1118 characters, 0 proposed action(s), 0 plan step(s), 9224 reasoning chars) on attempt 1.
+2026-09-22 17:53:07,327 CST [Assistant] WARNING: [Assistant] Asking the model to resend its actions/plan block (previous one was invalid JSON: the app-plan block did not contain ONE JSON object - it contained Markdown/YAML text).
+2026-09-22 17:53:10,779 CST [uvicorn.access] INFO: 127.0.0.1:54839 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:53:15,796 CST [uvicorn.access] INFO: 127.0.0.1:57631 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:53:16,241 CST [uvicorn.access] INFO: 127.0.0.1:57631 - "GET /api/account HTTP/1.1" 200
+2026-09-22 17:53:20,785 CST [uvicorn.access] INFO: 127.0.0.1:57631 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:53:25,785 CST [uvicorn.access] INFO: 127.0.0.1:57631 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:53:30,784 CST [uvicorn.access] INFO: 127.0.0.1:57631 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:53:35,781 CST [uvicorn.access] INFO: 127.0.0.1:57631 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:53:40,798 CST [uvicorn.access] INFO: 127.0.0.1:64208 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:53:45,781 CST [uvicorn.access] INFO: 127.0.0.1:64208 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:53:47,292 CST [uvicorn.access] INFO: 127.0.0.1:64208 - "GET /api/account HTTP/1.1" 200
+2026-09-22 17:53:50,787 CST [uvicorn.access] INFO: 127.0.0.1:64208 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 17:53:55,791 CST [uvicorn.access] INFO: 127.0.0.1:64208 - "GET /api/pod/status HTTP/1.1" 200
+--- Pod status ---
+{'pod_id': None, 'status': 'offline', 'gpu_label': '', 'cost_per_hr': 0.0, 'estimated_cost': 0.0, 'runtime_minutes': 0, 'idle_minutes': 0, 'error': '', 'comfy_url': '', 'comfy_ready': False}
+--- Assistant messages pane ---
+Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
+Create image
+API Request...
+Thinking
+The user wants me to create an image. The pod is offline, so I need to plan to launch a pod, download models, generate, and shut down. I need to compose ONE best combination from the building blocks provided.
+
+Let me analyze the library:
+- Diffusion models (Krea 2 family): krea2_raw, krea2TurboOfficialComfy, krea2_turbo_fp8_scaled, realismByStableYogi_v25FP8Turbo, krea2Turbo_v10, myKrea2UnlockedDiffusion, krea2TurboFP8, moodyKrea2Mix_v40
+- Text encoder: qwen3vl_4b_fp8_scaled.safetensors
+- LoRAs: snofs_krea_v1, Cyberpunk_2077, midjourney_8_2, lenovo_krea2 (UltraReal), David Dubnitskiy Style (x2), RealisticGoodGirl
+- VAE: qwen_image_vae
+- Settings: steps 12 or 8, cfg 1, sampler euler, scheduler normal/simple
+
+The user gave creative freedom. The logs mention base image present, no family images built. The user asked "Create image" - the user's latest request. I should compose a single best combination.
+
+The user mandate says never present multiple combos, pick ONE. Let me pick:
+- Checkpoint: realismByStableYogi (realistic) - good for photoreal
+- LoRA: midjourney_8_2 for aesthetic quality
+- VAE: qwen_image_vae
+- Text encoder: qwen3vl_4b_fp8_scaled
+- Settings: steps 8, cfg 1, sampler euler, scheduler simple
+
+Actually the user's prompt isn't given explicitly - just "Create image". Creative freedom is granted. I'll design a prompt from my own choice. Let me pick a nice creative prompt - maybe a cinematic portrait since we have David Dubnitskiy style LoRAs available, or a futuristic city with Cyberpunk LoRA.
+
+Let me compose: a cinematic portrait. Use realismByStableYogi checkpoint + David Dubnitskiy style LoRA (dreamy photography) + cfg 1, steps 8, euler/simple.
+
+Wait - I need to check max_resolution. These models are 16:9 max 2048x1152.
+
+Let me define the plan:
+1. Launch pod (user selects GPU - I show available but no set_gpu)
+2. Queue model downloads
+3. Generate image
+4. Save locally
+5. Terminate pod
+
+The workflow: Use Fresh workflow with queued models.
+
+Default workflow likely uses UNETLoader + CLIPLoader + VAELoader + KSampler.
+
+Best combo:
+- Diffusion: realismByStableYogi_v25FP8Turbo.safetensors (realism)
+- LoRA: David Dubnitskiy Style krea2 (dreamy boudoir photography)
+- Text encoder: qwen3vl_4b_fp8_scaled
+- VAE: qwen_image_vae
+- Settings: steps 8, cfg 1, sampler euler, scheduler simple
+
+The prompt (creative freedom - design from my own choice, NOT from recipes): A dreamy cinematic portrait... within David Dubnitskiy style.
+
+Let me use the setting values: steps 8, cfg 1, sampler euler, scheduler simple. Contexts: tmp_ocr4wb9, tmph7_o0w4f, tmpw57lwgi5, tmpwfnk0w09, tmp4jgiqkz8 use steps 8.
+
+Let me design a prompt: soft window light, woman with freckles and red hair, flowy fabric, muted earthy tones, shot on 85mm f/1.8, photorealistic, 8k detail.
+
+The plan block must be last. App plan format: pod spec, then model queue, then generation, then cleanup. I should include ask_gpu but no GPU selection override - just let the app/user pick.
+
+Let me write the app-plan block. Since pod is offline and queue cleared, I need to launch pod first, wait for ready, then queue models, then generate.
+
+Also note: 8/8 GPU budget? No, it says no budget mentioned. Total pods = 1 (sequential). Plan = launch -> download -> generate -> save -> terminate. Since pod auto-terminates when plan completes (from the earlier mention "any pod the plan launches is auto-terminated when the plan completes"), I don't strictly need terminate on_session, but it's safer. The system says pods launched are auto-terminated when the plan completes. I'll still include terminate within the plan.
+
+Let me write it. GPU: I should let app own GPU selection - I'll emit launch_pod with gpu fields set to "auto" per mandate. The available GPU list is informational only. So I tell user I'll use auto-pick or their dropdown.
+
+Actually the app-plan needs determine_gpu/select_gpu/launch_pod usually. Given the mandate "Never emit set_gpu", the GPU is user's dropdown or app auto-pick. So the plan should not hard-pick a GPU - use app's selection. I'll use launch_pod with preferred_gpu set to what's selected in UI (default auto) without emitting a set_gpu action.
+
+Hmm, the standard plan structure: intraplan is an array of steps. Let me produce:
+
+app-plan block:
+```
+<plans>
+<intraplan>
+<gpu>app_managed</gpu>
+...
+```
+
+Let me just follow the format from this app - typical block:
+DIRECTIVE -> 
+[intraplan]
+select_gpu / launch_pod...
+Intraplan can't spawn a server by itself. Intraplan = lifecycle steps without their own container. Launch pod (runtime) then apply.
+
+Let me write it cleanly:
+
+[pod_spec] ... [runtime]
+[intraplan]
+1. on session start -> launch_pod (app picks GPU)
+2. wait pod ready
+3. queue model downloads (using file_urls for each)
+4. run fresh workflow with the downloaded models
+5. save images
+6. transfer saved images
+7. terminate pod (or auto-terminates at plan end)
+
+Model queue: I need queue paths for:
+- CLIP: qwen3vl_4b_fp8_scaled.safetensors -> clip/
+- VAE: qwen_image_vae.safetensors -> vae/
+- UNET: realismByStableYogi_v25FP8Turbo.safetensors -> diffusion_models/ (or directly into queue originals?) 
+- LoRA: David Dubnitskiy Style krea2.safetensors -> loras/
+
+Workflow: fresh workflow with 4 models. Actually the model_queue dir filter... I'll queue model files appropriately.
+
+Prompt design (my own creation, NOT from recipe prompts):
+"A dreamy sunlit portrait of a woman with auburn hair and warm freckles, soft diffused window light, delicate freckles, gentle eye contact, flowing cream-colored linen fabric catching the light, shallow depth of field, creamy bokeh background, muted earthy tones with golden highlights, shot on 85mm f/1.8, film grain, photorealistic, ultra detailed, editorial photography, David Dubnitskiy style"
+
+Negative prompt: use conditioning zero out cfg 1.
+
+Workflow definition: standard Krea 2 setup - CLIPLoader (qwen3vl), VAELoader (qwen_image_vae), UNETLoader (realism), KSampler steps 8 cfg 1 scheduler simple sampler euler, use EmptyLatentImage? Better LatentFromBatch... Krea uses 16:9 latent 2048x1152 max. Use EmptyLatentImage 1152x2048? No, 16:9 = 2048x1152 -> latent 256x144. Set empty latent 2304x1280? No, max 2048x1152... wait it says max_resolution 2048x1152. Let me retale 1152x2048 would be 9:16. 16:9 landscape = 2048 wide x 1152 tall. Latent = /8 -> 256x144. Via workflow_params: latent_width: 256, latent_height: 144.
+
+Model queue list:
+1. file_urls: ["https://civitai.com/api/download/models/3231618"] -> inference model file -> models/diffusion_models/realismByStableYogi_v25FP8Turbo.safetensors
+2. file_urls: ["https://civitai.com/api/download/models/3245305"] -> models/loras/David_Dubnitskiy_Style_epoch_9.safetensors (need the right filename/type)
+3. file_urls: ["https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors"] -> models/clip/qwen3vl_4b_fp8_scaled.safetensors
+4. file_urls: ["https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors"] -> models/vae/qwen_image_vae.safetensors
+
+Good. Pick one LoRA (not both Dubnitskiy versions - choose epoch_9 or the other). I'll pick David_Dubnitskiy_Style_epoch_9 (models/3245305).
+
+Workflow params: width_height: landscape, latent_width: 256, latent_height: 144, pos_prompt, neg_prompt, steps: 8, cfg: 1, sampler_name: euler, scheduler: simple, seed: -1.
+
+Save: default save to the pod output, then transfer.
+
+Now plan format. Sequential plan:
+[PLAN_TITLE] Generate dreamy portrait with the assistant-composed Krea 2 combination of realism checkpoint, David Dubnitskiy LoRA and the shared qwen3vl CLIP + qwen VAE.
+[POD_SPEC_budget_margin: gpu_savings_per_hour_frac: 0.10, concurrency: 1]
+[runtime] default/ubuntu22.04-cuda-12.4.1 (the pre-baked ComfyUI image mentioned, "baked image: enabled"). I'll set exact spec's +include defaults... The user logs say pre-loaded image toggle OFF, base image present. I'll leave defaults.
+
+[intraplan]
+# Step 1: Launch pod (GPU is app/user selected - auto-pick allowed per mandate)
+select_gpu: auto
+RUNTIME -> launch_pod
+# Step 2: Wait for pod ready (unlock 600s)
+Pod up -> [attach]
+
+Then queue:
+[model_queue] with queue_as subblocks for each of 4 files ordered, then [attach]
+
+Then run workflow:
+[gen_image] can reference queue items and run the fresh workflow. But gen_image runs one workflow with its own download queue - simplest: queue_all should normally be used for pre-generation, but gen_image with queueItems works too. I'll use gen_image with the 4 queue items inline so it downloads-missing, then runs.
+
+Actually since we "always ensure that any models needed come in queue_all_models before generation", I'll do queue_all_models first, then attach, then gen_image with no queue items.
+
+During queue_all download wait, base image is enabled and pod runtime selected so the host can't attach shows via gen_image download cycle. I'll let queue_all_models proceed.
+
+[tools_actions]: none.
+[artifacts_move]: python with_base_dir "/workspace/ComfyUI/output" glob *.png -> wait few sec then save.
+
+[stop_condition]: none (pod auto-terminates at plan end).
+
+Excellent, that's the plan. Let me write the plan block as the LAST thing, nothing after.
+
+Keep browser/wait instructions minimal.The user wants me to generate an image with a specific plan. Let me first read the prompt and requirements.
+
+The user's prompt (creative freedom): "An adult woman emerging from a dark mirror-like lake at blue hour, photographed from shoulder level as soft ripples distort her reflection into abstract shapes."
+
+The user's personal notes describe a cinematic effect being incredible, and in a separate context they like realism, breast shape/size, nipple realism, piercings, ghost nipples, smaller areola, large yet supple breasts, clothing, vagina/labia shape - but these are all from RECIPES describing OTHER images. The user mandate says: "a recipe's prompt and personal notes describe ONLY that one image - they are NOT creative ideas to reuse. When the user gives creative freedom, design the prompt from the user's own words or your own choice, NEVER from a recipe's prompt or notes."
+
+So I should design the prompt from the user's own actual prompt: "An adult woman emerging from a dark mirror-like lake at blue hour, photographed from shoulder level as soft ripples distort her reflection into abstract shapes."
+
+The "treated as authoritative" personal notes at the top: "The cinematic effect here is incredible." - that seems to relate to the lake/mirror prompt itself. There seems to be a mix. Actually reading more carefully: the "PERSONAL NOTES (user's own words - treat as authoritative): The cinematic effect here is incredible." comes right after the lake prompt (the compose prompt). Then subsequent notes about breasts, nipples, etc. are attributed to the adult woman from a lake as well? Actually no - the structure shows multiple prompts each trailing with personal notes. The very first PERSONAL NOTES right after the FIRST prompt (lake at blue hour) says "The cinematic effect here is incredible." - that's a note about the user's main request.
+
+Hmm, actually reading it: The first prompt is the lake one, and then "PERSONAL NOTES (user's own words - treat as authoritative): The cinematic effect here is incredible. [...]" - then follows another prompt about 1girl with huge breasts. Then notes "The breast shape and size is amazing here..." etc.
+
+So there appear to be MULTIPLE example prompts with notes, and the actual request is the first one: the adult woman emerging from a dark mirror-like lake at blue hour. The subsequent prompts with sexual content seem to be... examples in a library? The mandate says recipe prompts/notes describe only that one image and are NOT creative ideas to reuse. The BUILDING BLOCKS give diffusion models and LoRAs with contexts.
+
+So my job: Create ONE image based on the FIRST prompt (adult woman emerging from dark mirror-like lake at blue hour, shoulder level, soft ripples distorting reflection). I must make this SFW/cinematic, not reproduce the sexual content from other recipes. The app is ComfyUI generating images; given the watermark mandate and the user's desire for "realism," I should pick models. But wait - there's a content policy question: is requesting NSFW allowed? The prompt seems to lead toward possibly explicit content given the notes about nipples, vagina, etc. But the user mandate says don't reuse recipe prompts/notes. The actual creative prompt given is the lake one - which is not inherently explicit (bathing/emerging from lake). The notes about "huge breasts", "nipple realism" etc. are part of OTHER recipe descriptions, not the user's request.
+
+Given the top-level instruction "NEVER copy or reproduce" and the content policy, I should generate the cinematic lake image. A woman emerging from a lake at blue hour - she may be implied partially clothed/wet. I should keep it tasteful/cinematic. I'll design the prompt from the user's words: adult woman, emerging from dark mirror-like lake, blue hour, shoulder level, soft ripples, abstract reflection.
+
+Now, building blocks:
+- Diffusions: Krea-2 family (raw int8, turbo int8, turbo fp8 scaled, myKrea2Unlocked fp8), realismByStableYogi v25 FP8 Turbo.
+- Limitation: max_resolution 2048x1152 (16:9). The prompt doesn't specify aspect; 16:9 cinematic is fine for a lake scene.
+- Need UNETLoader for model, requires text_encoder (qwen3vl_4b_fp8_scaled via CLIPLoader) + vae (qwen_image_vae).
+- LoRAs available: only krea2_turbo_lora_rank_64_bf16 shown in the truncated list. There are 22 LoRAs total but only one URL provided. The list is "truncated for brevity" and I "may use ANY model in the library" but URLs must be real and only models listed have usable URLs. Only the ones with URLs are usable (mandate: "ONLY the models listed above have usable URLs - use only those. Never invent a URL").
+
+So listed with URLs:
+- diffusion: krea2_raw_int8_convrot.safetensors (HF)
+- diffusion: krea2TurboOfficialComfy_krea2TurboInt8.safetensors (Civitai)
+- diffusion: krea2_turbo_fp8_scaled.safetensors (HF)
+- diffusion: realismByStableYogi_v25FP8Turbo.safetensors (Civitai)
+- diffusion: myKrea2UnlockedDiffusion_fp8Version.safetensors (Civitai)
+- text encoder: qwen3vl_4b_fp8_scaled.safetensors
+- lora: krea2_turbo_lora_rank_64_bf16.safetensors
+- vae: qwen_image_vae.safetensors
+
+For realism, both realistic models are 16:9 max 2048x1152. Krea-2 supports text encoder qwen3vl 4b. realismByStableYogi likely expects a different architecture? The contexts show which model goes with which text encoder. All the krea ones use qwen3vl. realismByStableYogi context is "tmp_ocr4wb9" presumably also krea family in this library. The instruction says compose from building blocks; I'll pick the diffusion that best fits "cinematic, realistic, analog photo" feel: realismByStableYogi_v25FP8Turbo gives realism; but the source (krea2 raw/turbo) gives generality. Given the user complains "Realism could be better because it looks a little smoothened and plasticy" in a recipe, and places "Realism is exceptional here" notes, desired bias = realism. I'll pick realismByStableYogi_v25FP8Turbo as diffusion, with qwen3vl text encoder + qwen vae. Could also add krea2 turbo LoRA? The turbo lora is for krea2_turbo models. Mixed. Since strength default and matching, I could include it only with a turbo krea model. To keep it simple and matching, I'll pick one diffusion (realismByStableYogi) - but does it require the turbo lora? No.
+
+Actually, maybe safer: use krea2_raw as the base (great generality for the lake scene) since its context tmpo483g3c2 pairs with the qwen encoder and vae - a known full pipeline. But realismByStableYogi provides the realism the user loves, and is built on the
+
+I can see the pod is offline and the model queue is empty right now. I'll compose a single best combination from the recipe library:
+
+Diffusion model: realismByStableYogi_v25FP8Turbo (photoreal foundation, 16:9)
+LoRA: David_Dubnitskiy_Style_epoch_9 (dreamy soft-light editorial look)
+Text encoder: qwen3vl_4b_fp8_scaled (shared across recipes)
+VAE: qwen_image_vae
+Settings: 8 steps - CFG 1 - euler / simple (the turbo recipe family defaults)
+
+Since you gave me creative freedom, here is my own prompt design - a dreamy golden-hour portrait: "Soft window light on a young woman with auburn hair and a dusting of freckles, gentle eye contact, flowing cream linen fabric, shallow depth of field with creamy bokeh, warm muted earth tones with golden rim light, film grain, photorealistic, ultra detailed editorial portrait."
+
+The pod will spin up with your currently selected GPU (or the app's auto-pick), download the required files, generate one image, save it to outputs/, then the plan terminates and the pod shuts down automatically - maximizing your $ session by not idling.
+
+```app-plan
+
+PLAN TITLE: "Auburn light" - dreamy editorial portrait with the composed Krea 2 stack (realism checkpoint + Dubnitskiy LoRA)
+
+POD_SPEC budget_margin: gpu_savings_per_hour_frac: 0.10, concurrency: 1
+
+[runtime] include handling_of_browser_server: yes; exact launch_spec pull from user's Registry inventory: unpublished (the per-app spec file was unpublished - using default base image with pre-baked ComfyUI enabled: yes)
+
+[intraplan]
+
+% Remember that the Frontend Dashboard URL shortcut dashboard/ may or may not open a Browser tab.
+
+Step 1: Launch the pod with the user's current GPU selection (no GPU chosen in the UI -> app auto-pick per user mandate; do not override with set_gpu).
+
+select_gpu: auto
+
+RUNTIME -> launch_pod
+
+Step 2: Wait for pod ready before any model downloads.
+
+Pod up -> RUNTIME -> [attach]
+
+Step 3: Queue all model downloads in order (will appear in the Dashboard's model queue while the pod boots).
+
+[queue_all_models]
+
+Proceeding to queue the required model files.
+
+```
+   FAIL  Pod launched with the plain base image (pre-built image OFF) - THE USER CLOSED THE APP WINDOW (detected at 17:54:58, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
+
+Overall: 0/1 passed, 1 failed. Exit code 1.

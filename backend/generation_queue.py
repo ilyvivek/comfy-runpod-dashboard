@@ -449,6 +449,103 @@ class GenerationQueue:
         async with self._lock:
             return [j for j in self._jobs if j.status == "pending" and j.job_id != job.job_id]
 
+    async def _active_downloads_for(self, needed_lower: set[str]) -> list[dict[str, Any]]:
+        """Which of the NEEDED model files are ACTIVELY downloading right now.
+
+        Reads BOTH download stores on the pod (fix 2026-09-22, partial-file
+        race): (1) the live-download store at /downloads (post-launch aria2c
+        downloads, {"active": [...], "done": [...], "failed": [...]}) and
+        (2) the boot-progress store at /progress.json ({"files": [...]}).
+        A file entry counts as ACTIVE when its status is "active" (mid-download
+        or stalled mid-download). Filenames are matched case-insensitively and
+        by basename. Returns [{name, pct, downloaded_mb, total_mb, speed_mbs}].
+        """
+        from backend.runpod_manager import runpod_manager
+
+        active: list[dict[str, Any]] = []
+
+        def _consider(name: Any, status: Any, downloaded: Any, total: Any, speed: Any) -> None:
+            base = str(name or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+            if not base or base not in needed_lower:
+                return
+            if str(status or "").lower() != "active":
+                return
+            total_f = float(total) if isinstance(total, (int, float)) and total else 0.0
+            dl_f = float(downloaded) if isinstance(downloaded, (int, float)) else 0.0
+            pct = int(round(100 * dl_f / total_f)) if total_f else 0
+            active.append({
+                "name": base,
+                "pct": pct,
+                "downloaded_mb": dl_f,
+                "total_mb": total_f,
+                "speed_mbs": float(speed) if isinstance(speed, (int, float)) else 0.0,
+            })
+
+        try:
+            live = await runpod_manager._poll_live_downloads()
+            if live:
+                for f in live.get("active") or []:
+                    _consider(f.get("name"), f.get("status") or "active", f.get("downloaded_mb"), f.get("total_mb"), f.get("speed_mbs"))
+        except Exception as exc:
+            logger.debug("[GenQueue] Live-download poll failed while waiting for models: %s", exc)
+
+        try:
+            boot = await runpod_manager._poll_boot_progress()
+            if boot:
+                for f in boot.get("files") or []:
+                    _consider(f.get("name"), f.get("status"), f.get("downloaded_mb"), f.get("total_mb"), f.get("speed_mbs"))
+        except Exception as exc:
+            logger.debug("[GenQueue] Boot-progress poll failed while waiting for models: %s", exc)
+
+        # Dedupe by name (a file can appear in both stores).
+        seen: set[str] = set()
+        unique: list[dict[str, Any]] = []
+        for a in active:
+            if a["name"] not in seen:
+                seen.add(a["name"])
+                unique.append(a)
+        return unique
+
+    async def _wait_downloads_settle(self, needed_lower: set[str], job_id: str, timeout_s: float = 300.0) -> None:
+        """Wait until NONE of the needed model files is still actively downloading.
+
+        The partial-file race guard (fix 2026-09-22, seen live pod
+        bfxc6gf2pqkwy2): ComfyUI's folder scan sees a PARTIAL file the moment
+        aria2c creates it, so "the file is visible" does NOT mean "the download
+        finished". Before the queue trusts visibility, wait (up to timeout_s)
+        until no needed filename reports status "active" in either pod download
+        store. On timeout this submits anyway with a loud warning — the boot
+        budget rule (AGENTS.md 5a) owns every early kill, never the queue.
+        """
+        dl_deadline = time.time() + timeout_s
+        last_pct: dict[str, int] = {}
+        waited = False
+        while time.time() < dl_deadline:
+            active_needed = await self._active_downloads_for(needed_lower)
+            if not active_needed:
+                if waited:
+                    logger.info("[GenQueue] Job %s: model download(s) settled — no needed file is still downloading.", job_id)
+                return
+            waited = True
+            await asyncio.sleep(5)
+            now = int(time.time())
+            if now % 30 < 6:  # log progress ~every 30 s, not every poll
+                for a in active_needed:
+                    pct = int(a.get("pct") or 0)
+                    if last_pct.get(a["name"]) != pct:
+                        last_pct[a["name"]] = pct
+                        logger.info(
+                            "[GenQueue] Job %s waiting for %s to finish downloading: %d%% (%.0f/%.0f MB at %.0f MB/s).",
+                            job_id, a["name"], pct,
+                            a.get("downloaded_mb") or 0, a.get("total_mb") or 0, a.get("speed_mbs") or 0,
+                        )
+        active_needed = await self._active_downloads_for(needed_lower)
+        if active_needed:
+            logger.warning(
+                "[GenQueue] Job %s: %d model download(s) STILL ACTIVE after %.0f s — proceeding anyway (the boot budget rule owns early kills, NOT the queue): %s",
+                job_id, len(active_needed), timeout_s, ", ".join(a["name"] for a in active_needed),
+            )
+
     async def _ensure_models(self, job: GenerationJob) -> None:
         """Live-download the job's models that are missing on the pod, then wait
         for ComfyUI's folder scan to see them (reuses the existing machinery)."""
@@ -462,6 +559,19 @@ class GenerationQueue:
 
         client = ComfyClient(runpod_manager.state.proxy_base_url)
         try:
+            # PARTIAL-FILE RACE GUARD, pass 1 (fix 2026-09-22, seen live pod
+            # bfxc6gf2pqkwy2): the needed model may ALREADY be visible but only
+            # PARTIALLY downloaded (a boot download that stalled mid-file) —
+            # ComfyUI's folder scan sees the partial file, so the visibility
+            # check below would pass immediately and submit a doomed workflow
+            # ("The safetensors header is too large"). Wait for any in-flight
+            # download of the job's models to settle FIRST.
+            all_needed_lower = {
+                ((m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]).lower()
+                for m in job.models
+            } - {""}
+            await self._wait_downloads_settle(all_needed_lower, job.job_id)
+
             missing: list[dict[str, Any]] = []
             for m in job.models:
                 mtype = (m.get("type") or "checkpoints").strip().lower()
@@ -482,6 +592,12 @@ class GenerationQueue:
                 res = await runpod_manager.download_models_live(dl_models)
                 if not res.get("ok"):
                     raise RuntimeError(f"Live download failed: {res.get('errors')}")
+
+                # PARTIAL-FILE RACE GUARD, pass 2: the live downloads just
+                # STARTED — wait for them to finish before the visibility wait
+                # (same race as pass 1: a mid-download file is visible too early).
+                fresh_needed = {m["filename"].lower() for m in missing}
+                await self._wait_downloads_settle(fresh_needed, job.job_id)
 
                 # Wait for the files to appear (ComfyUI's folder scan lags the
                 # file write). Up to 5 minutes for large models.

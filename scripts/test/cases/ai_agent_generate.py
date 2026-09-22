@@ -299,8 +299,14 @@ async def _check_plan(harness: dict) -> dict:
     driver = harness["driver"]
     deadline = harness["deadline"]
     # The plan card (agent-readonly) appears once the AI streams its plan.
-    # STRICT cap: the AI should reply within 120s; never wait the whole budget.
-    plan_wait = min(120.0, _remaining(deadline))
+    # STRICT cap: the AI should reply within 150s; never wait the whole budget.
+    # 150s (was 120s, 2026-09-22): a model-side plan-format slip (a YAML plan
+    # inside the app-plan fence) triggers an honest retry, and the retry's
+    # plan card landed 2 s AFTER the old 120 s cap (seen live 17:38 run) —
+    # the run was still viable inside the 5-minute overall deadline. The
+    # overall 5-min cap still governs; this only stops missing a card that
+    # arrives at ~2:05.
+    plan_wait = min(150.0, _remaining(deadline))
     _log(harness, f"Waiting for the AI's plan card (up to {plan_wait:.0f}s)...")
     try:
         await driver.wait_for_plan_card(timeout_s=plan_wait)

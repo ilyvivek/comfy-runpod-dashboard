@@ -48,6 +48,39 @@ from pathlib import Path
 # and raises immediately. Cleared before each check by the core wrapper.
 APP_CLOSED_EVENT = threading.Event()
 
+# USER-CLOSE CLARITY (user mandate 2026-09-22): when the watcher fires, it
+# records WHEN the close was detected and WHICH signal fired, so the report
+# says unambiguously "the user closed the app window" — never a vague "the
+# app was closed". The AI reads this from the report and knows to (a) treat
+# the close as a user action, (b) investigate the logs for what went wrong
+# before the close, and (c) continue the task afterwards.
+APP_CLOSED_AT: float | None = None
+APP_CLOSED_REASON: str = ""
+
+
+def _mark_app_closed(reason: str) -> None:
+    global APP_CLOSED_AT, APP_CLOSED_REASON
+    APP_CLOSED_AT = time.time()
+    APP_CLOSED_REASON = reason
+    print(
+        f"[harness] APP WINDOW CLOSED at {time.strftime('%H:%M:%S')} "
+        f"(detected via: {reason}) — aborting the current check.",
+        flush=True,
+    )
+
+
+def _app_closed_evidence(context: str) -> str:
+    """Unambiguous abort evidence (user mandate 2026-09-22): the report must
+    say WHO closed the app (the user), WHEN it was detected, and WHY the
+    watcher fired — never a vague "the app was closed"."""
+    ts = time.strftime("%H:%M:%S", time.localtime(APP_CLOSED_AT)) if APP_CLOSED_AT else time.strftime("%H:%M:%S")
+    reason = APP_CLOSED_REASON or "unknown signal"
+    return (
+        f"THE USER CLOSED THE APP WINDOW (detected at {ts}, {context}; "
+        f"signal: {reason}) — aborting (assume something went wrong; "
+        f"investigate the logs before continuing)."
+    )
+
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 APP_HOST = "127.0.0.1"
@@ -375,7 +408,8 @@ async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
     """
     app = harness.get("app_process")
     if app is not None and app.poll() is not None:
-        return {"ok": False, "evidence": "The app was closed before this check ran — aborting (assume something went wrong)."}
+        _mark_app_closed("app process exited before the check ran")
+        return {"ok": False, "evidence": "THE USER CLOSED THE APP WINDOW before this check ran — aborting (assume something went wrong)."}
 
     # THREAD-BASED WATCHER (fix 2026-09-22, user mandate "FIX IT PERMANENTLY"):
     # the ASYNC watcher failed live (16:37 run): a case's blocking
@@ -398,6 +432,7 @@ async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
         while not APP_CLOSED_EVENT.is_set():
             try:
                 if app is None or app.poll() is not None:
+                    _mark_app_closed("the app process exited")
                     APP_CLOSED_EVENT.set()
                     return
                 if probe_cdp:
@@ -407,6 +442,7 @@ async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
                     except OSError:
                         cdp_failures += 1
                         if cdp_failures >= 2:
+                            _mark_app_closed("the app's WebView2 CDP debug port closed (the window was closed)")
                             APP_CLOSED_EVENT.set()
                             return  # the app's CDP port is gone — the window was closed
                 if watcher is not None:
@@ -414,14 +450,19 @@ async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
                         last_count = len(watcher.raw_lines)
                         last_change = time.time()
                     elif time.time() - last_change > 20.0:
+                        _mark_app_closed("the app stopped writing to dashboard.log for 20 s (the window was closed)")
                         APP_CLOSED_EVENT.set()
                         return  # the app stopped logging — the window was closed
             except Exception:
+                _mark_app_closed("watcher error (fail-safe: assume the window was closed)")
                 APP_CLOSED_EVENT.set()
                 return  # any watcher error — fail safe (assume closed)
             time.sleep(0.5)
 
     APP_CLOSED_EVENT.clear()
+    global APP_CLOSED_AT, APP_CLOSED_REASON
+    APP_CLOSED_AT = None
+    APP_CLOSED_REASON = ""
     watch_thread = threading.Thread(target=_watch_app_exit_thread, daemon=True)
     watch_thread.start()
 
@@ -440,16 +481,16 @@ async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
     if watch_task in done:
         # The app exited before the check finished — abort with evidence.
         watch_thread.join(timeout=2.0)
-        return {"ok": False, "evidence": "The app was closed during this check — aborting (assume something went wrong)."}
+        return {"ok": False, "evidence": _app_closed_evidence("during this check")}
     try:
         r = await check_task
     except asyncio.CancelledError:
         watch_thread.join(timeout=2.0)
-        return {"ok": False, "evidence": "The app was closed during this check — aborting (assume something went wrong)."}
+        return {"ok": False, "evidence": _app_closed_evidence("during this check")}
     except Exception as e:
         watch_thread.join(timeout=2.0)
         if APP_CLOSED_EVENT.is_set():
-            return {"ok": False, "evidence": "The app was closed during this check — aborting (assume something went wrong)."}
+            return {"ok": False, "evidence": _app_closed_evidence("during this check")}
         return {"ok": False, "evidence": str(e)}
     watch_thread.join(timeout=2.0)
     return r
