@@ -61,6 +61,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.assistant": [
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
         ("no-double-quotes retry instruction (2026-09-21)", "contains NO double-quote characters at all", "string"),
+        # SESSION 94 (2026-09-22): the model sometimes wraps a GOOD plan in an
+        # INVENTED dict schema (app_plan / launch_pod / model_queue_downloads /
+        # comfyui_workflow_build / generate) — the old parser silently read it
+        # as a 0-step plan and nothing ever ran. The converter now maps the
+        # invented keys onto real steps so the plan runs.
+        ("invented dict-plan converter (2026-09-22)", "Plan block used an INVENTED schema", "string"),
+        ("invented dict-plan converter helper (2026-09-22)", "_convert_invented_plan_dict", "name"),
     ],
 }
 

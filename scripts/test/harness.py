@@ -366,10 +366,22 @@ async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
         # frontend polls GET /api/pod/status every ~5 s, so dashboard.log grows
         # continuously while the window is open. NO new log lines for 20 s
         # (four missed polls) means the window is gone.
+        #
+        # FAST SIGNAL (added 2026-09-22, seen live 15:13 run — the 20 s
+        # log-stall alone was too slow for the user's "stop immediately"
+        # mandate): in webview2 mode the app's WebView2 browser process serves
+        # the CDP debug port. When the user closes the window, that process
+        # exits and the port closes within ~1 s — long before any log stall.
+        # TWO consecutive failed probes = the window is gone. The 20 s
+        # log-stall stays as the fallback (browser-fallback mode has no app
+        # CDP port to probe).
         watcher = harness.get("log_watcher")
         driver = harness.get("driver")
+        cdp_port = harness.get("cdp_port")
+        probe_cdp = bool(driver is not None and getattr(driver, "mode", None) == "webview2" and cdp_port)
         last_count = len(watcher.raw_lines) if watcher is not None else 0
         last_change = time.time()
+        cdp_failures = 0
         while True:
             if app is None or app.poll() is not None:
                 return
@@ -380,13 +392,26 @@ async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
                         return
                 except Exception:
                     return  # the CDP connection is gone — treat as closed
+            if probe_cdp:
+                try:
+                    _reader, _writer = await asyncio.wait_for(
+                        asyncio.open_connection("127.0.0.1", int(cdp_port)), timeout=1.0
+                    )
+                    _writer_close = getattr(_writer, "close", None)
+                    if callable(_writer_close):
+                        _writer_close()
+                    cdp_failures = 0
+                except Exception:
+                    cdp_failures += 1
+                    if cdp_failures >= 2:
+                        return  # the app's CDP port is gone — the window was closed
             if watcher is not None:
                 if len(watcher.raw_lines) != last_count:
                     last_count = len(watcher.raw_lines)
                     last_change = time.time()
                 elif time.time() - last_change > 20.0:
                     return  # the app stopped logging — the window was closed
-            await asyncio.sleep(1)
+            await asyncio.sleep(0.5)
 
     check_task = asyncio.create_task(check["fn"](harness))
     watch_task = asyncio.create_task(_watch_app_exit())
@@ -434,7 +459,10 @@ async def run_case(case_mod, harness: dict) -> dict:
         finally:
             if callable(getattr(case_mod, "teardown", None)):
                 try:
-                    await case_mod.teardown(harness)
+                    # BOUNDED TEARDOWN (2026-09-22): after an app-close abort the
+                    # backend may be dying — an unbounded teardown (HTTP POST +
+                    # Playwright close) once added ~26 s to the abort. Cap it.
+                    await asyncio.wait_for(case_mod.teardown(harness), timeout=45.0)
                 except Exception as e:
                     results.append({"name": "teardown", "ok": False, "evidence": str(e)})
     all_ok = all(r["ok"] for r in results)

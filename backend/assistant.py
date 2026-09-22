@@ -837,10 +837,25 @@ PLAN FORMAT (HARD RULE, 2026-09-21): a plan is ONE JSON object inside a single
 ```app-plan fenced block. It is NEVER YAML, NEVER an ```app-actions block, and
 NEVER a list of bare actions. The block MUST be the ABSOLUTE LAST thing in your
 reply — the app cuts off (and the parser fails on) anything after it. Any text
-for the user (explanation, prompt, notes) comes BEFORE the block. Shape:
+for the user (explanation, prompt, notes) comes BEFORE the block. The ONLY
+top-level key is "plan" and its value is a LIST of step objects. NEVER invent a
+different schema: top-level keys like "app_plan", "launch_pod",
+"model_queue_downloads", "comfyui_workflow_build", "generate", "save_locally",
+"job_instructions_for_ui" are FORBIDDEN — they produce a plan with ZERO runnable
+steps and NOTHING runs (seen live 2026-09-22: a whole generation was lost this
+way). Shape (a complete single-image example — copy this structure exactly):
 
 ```app-plan
-{"plan": [ {"step": 1, "action": {"type": "...", ...}, "note": "..."}, ... ]}
+{"plan": [
+  {"step": 1, "action": {"type": "set_prompt", "value": "<the full designed prompt>"}, "note": "prompt"},
+  {"step": 2, "action": {"type": "set_negative_prompt", "value": "<negative prompt>"}, "note": "negative"},
+  {"step": 3, "action": {"type": "add_model", "model_type": "diffusion_models", "url": "<REAL url from BUILDING BLOCKS>", "filename": "<exact filename>"}, "note": "diffusion model"},
+  {"step": 4, "action": {"type": "add_model", "model_type": "text_encoders", "url": "<REAL url>", "filename": "<exact filename>"}, "note": "text encoder"},
+  {"step": 5, "action": {"type": "add_model", "model_type": "vae", "url": "<REAL url>", "filename": "<exact filename>"}, "note": "vae"},
+  {"step": 6, "action": {"type": "build_workflow", "name": "fresh-from-queued", "params": {"prompt": "<full prompt>", "negative_prompt": "<negative>", "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple", "width": 0, "height": 0, "seed": 0, "denoise": 1.0}}, "note": "fresh workflow from the queued models"},
+  {"step": 7, "action": {"type": "launch_pod"}, "note": "launch the pod (the app picks the GPU)"},
+  {"step": 8, "action": {"type": "generate"}, "note": "generate the image"}
+]}
 ```
 
 - Every action.type MUST be one of the listed action types (set_prompt,
@@ -1838,6 +1853,195 @@ def _repair_actions_json(raw: str):
     return None
 
 
+def _resolve_models_from_urls(urls: list[str]) -> list[dict[str, Any]]:
+    """Resolve download URLs to add_model actions for the plan converter.
+
+    The recipe library is the authoritative source (the AI picked these URLs
+    from the snapshot's BUILDING BLOCKS, which come from the library). Falls
+    back to a path-based guess and logs a loud warning when the library has no
+    entry for a URL — a guessed type downloads to the wrong folder, so the
+    add_model executor's own validation is the final guard.
+    """
+    try:
+        from backend.recipe_library import load_library
+        models = (load_library() or {}).get("models") or {}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("[Assistant] Plan converter could not read the recipe library (%s) — falling back to filename guesses.", exc)
+        models = {}
+    by_exact: dict[str, tuple[str, str]] = {}
+    by_bare: dict[str, tuple[str, str]] = {}
+    for filename, entry in models.items():
+        if not isinstance(entry, dict):
+            continue
+        url = str(entry.get("url") or "").strip()
+        if not url:
+            continue
+        mtype = str(entry.get("type") or "").strip() or "checkpoints"
+        if mtype == "models":
+            mtype = "checkpoints"
+        by_exact[url] = (str(filename), mtype)
+        bare = url.split("?", 1)[0].split("#", 1)[0]
+        by_bare.setdefault(bare, (str(filename), mtype))
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for url in urls:
+        bare = url.split("?", 1)[0].split("#", 1)[0]
+        hit = by_exact.get(url) or by_bare.get(bare)
+        if hit:
+            filename, mtype = hit
+        else:
+            filename = bare.rstrip("/").rsplit("/", 1)[-1] or "model.safetensors"
+            low = bare.lower()
+            if "text_encoder" in low or "/clip/" in low:
+                mtype = "text_encoders"
+            elif "/vae/" in low or "vae" in filename.lower():
+                mtype = "vae"
+            elif "lora" in low:
+                mtype = "loras"
+            else:
+                mtype = "diffusion_models"
+            logger.warning(
+                "[Assistant] Plan converter: URL %s is NOT in the recipe library — GUESSING filename '%s' type '%s' (the add_model executor validates it).",
+                url, filename, mtype,
+            )
+        if filename in seen:
+            continue
+        seen.add(filename)
+        out.append({"type": "add_model", "model_type": mtype, "url": url, "filename": filename})
+    return out
+
+
+def _convert_invented_plan_dict(obj: Any) -> list[dict[str, Any]]:
+    """Convert an INVENTED dict-shaped app-plan into proper steps (2026-09-22).
+
+    Seen live (harness run, prompt 'Create image'): the model wrapped a GOOD
+    generation plan in an ```app-plan block with INVENTED top-level keys
+    ("app_plan", "launch_pod", "model_queue_downloads", "comfyui_workflow_build",
+    "generate", "save_locally", "job_instructions_for_ui") instead of the
+    required {"plan": [ ... ]} steps array. The old parser silently read that as
+    a 0-step plan (the get("plan", []) default) and the retry message lied
+    ("prose with NO plan block"), so the model re-emitted the same wrong shape
+    and NOTHING ever ran. This converter maps the known invented keys onto real
+    action steps in the canonical order (prompt -> negative -> models ->
+    build_workflow -> launch_pod -> generate) so the plan actually runs.
+    Returns [] when nothing recognizable is found (the caller then flags the
+    plan for an honest retry).
+    """
+    if not isinstance(obj, dict):
+        return []
+    steps: list[dict[str, Any]] = []
+
+    def _add(action: dict[str, Any], note: str = "") -> None:
+        steps.append({"step": len(steps) + 1, "action": action, "note": note})
+
+    # --- 1) Prompt + negative prompt -------------------------------------
+    prompt_text = ""
+    sp = obj.get("set_prompt")
+    if isinstance(sp, dict) and (sp.get("value") or sp.get("prompt")):
+        prompt_text = str(sp.get("value") or sp.get("prompt"))
+    elif isinstance(obj.get("prompt"), str) and obj.get("prompt").strip():
+        prompt_text = str(obj.get("prompt"))
+    wf: Any = None
+    wants_build = False
+    for key in ("comfyui_workflow_build", "workflow_build", "comfyui_workflow", "build_workflow", "workflow"):
+        if key in obj:
+            wants_build = True
+        val = obj.get(key)
+        if isinstance(val, dict) and wf is None:
+            wf = val
+    if prompt_text == "" and isinstance(wf, dict):
+        for inp in wf.get("inputs") or []:
+            if isinstance(inp, dict) and inp.get("node_class") == "CLIPTextEncode" and str(inp.get("input") or "") == "text":
+                prompt_text = str(inp.get("value") or "")
+                break
+    neg = obj.get("negative_prompt")
+    if isinstance(neg, dict):
+        neg = neg.get("value") or neg.get("prompt") or neg.get("negative_prompt")
+    if prompt_text:
+        _add({"type": "set_prompt", "value": prompt_text}, "designed prompt")
+    if isinstance(neg, str) and neg.strip():
+        _add({"type": "set_negative_prompt", "value": neg}, "negative prompt")
+
+    # --- 2) Models --------------------------------------------------------
+    am = obj.get("add_model") or obj.get("add_models") or obj.get("models")
+    model_actions: list[dict[str, Any]] = []
+    raw_model_items: list[Any] = []
+    if isinstance(am, list):
+        raw_model_items = am
+    elif isinstance(am, dict):
+        raw_model_items = list(am.values())
+    for item in raw_model_items:
+        if isinstance(item, dict) and str(item.get("url") or "").startswith("http"):
+            mtype = str(item.get("model_type") or item.get("type") or "").strip() or "checkpoints"
+            model_actions.append({"type": "add_model", "model_type": mtype, "url": str(item["url"]), "filename": str(item.get("filename") or "")})
+    urls: list[str] = []
+    for key in ("model_queue_downloads", "models_to_download", "model_downloads", "download_urls"):
+        val = obj.get(key)
+        if isinstance(val, list):
+            urls.extend([u for u in val if isinstance(u, str) and u.startswith("http")])
+    if urls:
+        model_actions.extend(_resolve_models_from_urls(urls))
+    for a in model_actions:
+        _add(a, "queue model")
+
+    # --- 3) Workflow build ------------------------------------------------
+    if wants_build:
+        params: dict[str, Any] = {}
+        if isinstance(wf, dict):
+            for inp in wf.get("inputs") or []:
+                if not isinstance(inp, dict):
+                    continue
+                nc = inp.get("node_class")
+                name = inp.get("input")
+                val = inp.get("value")
+                if nc == "KSampler":
+                    if name == "steps":
+                        params["steps"] = val
+                    elif name == "cfg":
+                        params["cfg"] = val
+                    elif name == "sampler_name":
+                        params["sampler"] = val
+                    elif name == "scheduler":
+                        params["scheduler"] = val
+                    elif name == "seed" and isinstance(val, (int, float)):
+                        params["seed"] = int(val)
+                    elif name == "denoise":
+                        params["denoise"] = val
+                elif nc == "EmptyLatentImage":
+                    if name == "width":
+                        params["width"] = val
+                    elif name == "height":
+                        params["height"] = val
+            if not params and isinstance(wf.get("params"), dict):
+                params = dict(wf.get("params"))
+        build_action: dict[str, Any] = {"type": "build_workflow", "name": "fresh-from-queued"}
+        if params:
+            build_action["params"] = params
+        _add(build_action, "build a fresh workflow from the queued models")
+
+    # --- 4) Pod launch ----------------------------------------------------
+    if any(k in obj for k in ("launch_pod", "pod_launch", "start_pod", "create_pod")):
+        _add({"type": "launch_pod"}, "launch the pod (the app picks the GPU)")
+
+    # --- 5) Generation ----------------------------------------------------
+    jobs = obj.get("enqueue_generation") or obj.get("jobs") or obj.get("images")
+    if isinstance(jobs, list) and jobs and all(isinstance(j, dict) for j in jobs):
+        for job in jobs:
+            gen_action: dict[str, Any] = {"type": "enqueue_generation"}
+            job_models = job.get("models")
+            if isinstance(job_models, list) and job_models:
+                gen_action["models"] = [m for m in job_models if isinstance(m, dict)]
+            if isinstance(job.get("params"), dict):
+                gen_action["params"] = dict(job["params"])
+            if job.get("intent"):
+                gen_action["intent"] = str(job["intent"])
+            steps.append({"step": len(steps) + 1, "action": gen_action, "note": "queue the image generation"})
+    elif "generate" in obj or "generate_images" in obj or "enqueue_generation" in obj:
+        _add({"type": "generate"}, "generate the image")
+
+    return steps
+
+
 def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, list[dict[str, Any]], str]:
     """Split proposed ```app-actions and ```app-plan blocks out of the reply.
 
@@ -1877,18 +2081,38 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
                 logger.info("[Assistant] Plan JSON REPAIRED (original parser error: %s).", error_text)
                 error_text = ""
         invalid_plan = False
-        if isinstance(parsed_plan, dict) and isinstance(parsed_plan.get("plan", []), list):
-            plan = parsed_plan.get("plan", [])
+        if isinstance(parsed_plan, dict) and isinstance(parsed_plan.get("plan"), list):
+            plan = parsed_plan.get("plan") or []
             logger.info("[Assistant] Reply proposes an agent PLAN with %d step(s).", len(plan))
+        elif isinstance(parsed_plan, list) and parsed_plan and all(isinstance(item, dict) for item in parsed_plan):
+            # SHAPE-TOLERANT (2026-09-22): a bare JSON array of step objects
+            # inside the app-plan block is accepted, same as the actions path.
+            plan = list(parsed_plan)
+            logger.info("[Assistant] Accepted a bare JSON array inside the app-plan block as %d step(s).", len(plan))
         else:
-            # A plan block was present but unusable — flag it so the caller can
-            # ask the model to resend (a silently-dropped plan means the user
-            # never sees an approval card, seen live 2026-08-29).
-            invalid_plan = True
-            logger.warning(
-                "[Assistant] Plan block was invalid JSON (%s) — flagging for a retry. Raw: %.300s",
-                error_text or "not a JSON object with a plan list", raw_plan,
-            )
+            # NEW (2026-09-22, seen live with the prompt 'Create image'): the
+            # model sometimes wraps a GOOD plan in an INVENTED dict schema
+            # (top-level keys like app_plan / launch_pod / model_queue_downloads /
+            # comfyui_workflow_build / generate / save_locally). The old code read
+            # that as a silent 0-step plan (the get("plan", []) default) and the
+            # retry message lied ('prose with NO plan block'), so nothing ever
+            # ran. Try to CONVERT the invented shape into real steps first.
+            converted = _convert_invented_plan_dict(parsed_plan) if isinstance(parsed_plan, dict) else []
+            if converted:
+                plan = converted
+                logger.warning(
+                    "[Assistant] Plan block used an INVENTED schema (top-level keys: %s) — converted it to %d proper step(s) so the plan runs.",
+                    sorted(parsed_plan.keys()), len(plan),
+                )
+            else:
+                # A plan block was present but unusable — flag it so the caller
+                # can ask the model to resend (a silently-dropped plan means the
+                # user never sees an approval card, seen live 2026-08-29).
+                invalid_plan = True
+                logger.warning(
+                    "[Assistant] Plan block was invalid JSON (%s) — flagging for a retry. Raw: %.300s",
+                    error_text or "not a JSON object with a plan list", raw_plan,
+                )
         cleaned = _PLAN_RE.sub("", reply).strip()
         return cleaned, [], invalid_plan, error_text, plan, raw_plan
 
@@ -2263,8 +2487,9 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
                 logger.warning("[Assistant] Asking the model to resend its actions block (previous one was invalid JSON: %s).", json_error)
                 messages.append({"role": "assistant", "content": reply})
                 messages.append({"role": "user", "content": (
-                    "Your previous reply ended with an app-actions block that was NOT valid "
-                    f"JSON (the parser said: {json_error}), so it was dropped. Send your reply again: "
+                    "Your previous reply ended with an app-actions or app-plan block that could not be used"
+                    + (f" — it was NOT valid JSON (the parser said: {json_error})" if json_error else " — it was valid JSON but did NOT follow the required shape (ONE JSON object whose top-level key is \"actions\" or \"plan\" and whose value is a LIST of step objects; never invented top-level keys like app_plan / launch_pod / model_queue_downloads / comfyui_workflow_build)")
+                    + ", so it was dropped. Send your reply again: "
                     "keep the same explanation and the same proposals, and make sure the "
                     "app-actions fenced block contains exactly ONE complete JSON object like "
                     '{"actions": [ ... ]} with no text and no extra braces after the final closing brace.'
@@ -2329,10 +2554,16 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
                 logger.warning("[Assistant] Generation request got prose with NO plan/actions — re-prompting for the app-plan block.")
                 messages.append({"role": "assistant", "content": reply})
                 messages.append({"role": "user", "content": (
-                    "Your previous reply was prose only — it contained NO ```app-plan block and NO ```app-actions block. "
-                    "For a generation request you MUST end your reply with exactly one ```app-plan block (the plan is "
-                    "the LAST thing you output; prose for the user comes BEFORE it). Re-emit your reply with the SAME "
-                    "content plus the app-plan block."
+                    "Your previous reply did not produce a RUNNABLE plan. "
+                    + ("You DID emit an ```app-plan block, but it did not follow the required format. " if _raw_plan else "It contained NO ```app-plan block and NO ```app-actions block. ")
+                    + "For a generation request you MUST end your reply with exactly one ```app-plan block: ONE JSON object "
+                      'whose ONLY top-level key is "plan" and whose value is a LIST of step objects — '
+                      '{"plan": [{"step": 1, "action": {"type": "<action type>", ...}, "note": "..."}]}. '
+                      "NEVER use invented top-level keys (app_plan, launch_pod, model_queue_downloads, "
+                      "comfyui_workflow_build, generate, save_locally, job_instructions_for_ui) — every model queue, "
+                      "workflow build, pod launch, and generation must be a STEP with an action.type. The plan is the "
+                      "LAST thing you output; prose for the user comes BEFORE it. Re-emit your reply with the SAME "
+                      "content plus a CORRECT app-plan block."
                 )})
                 continue
             # EMPTY-REPLY GUARD (seen live 2026-08-25): some models return
@@ -2505,8 +2736,9 @@ async def chat_stream(
                         logger.warning("[Assistant] Asking the model to resend its actions/plan block (previous one was invalid JSON: %s).", json_error)
                         messages.append({"role": "assistant", "content": reply})
                         messages.append({"role": "user", "content": (
-                            "Your previous reply ended with an app-actions or app-plan block that was NOT "
-                            f"valid JSON (the parser said: {json_error}), so it was dropped. Send your reply "
+                            "Your previous reply ended with an app-actions or app-plan block that could not be used"
+                            + (f" — it was NOT valid JSON (the parser said: {json_error})" if json_error else " — it was valid JSON but did NOT follow the required shape (ONE JSON object whose top-level key is \"actions\" or \"plan\" and whose value is a LIST of step objects; never invented top-level keys like app_plan / launch_pod / model_queue_downloads / comfyui_workflow_build)")
+                            + ", so it was dropped. Send your reply "
                             "again: keep the same explanation and the same proposals, and make sure the "
                             "fenced block contains exactly ONE complete JSON object like "
                             '{"actions": [ ... ]} or {"plan": [ ... ]} with no text and no extra braces '
@@ -2572,10 +2804,16 @@ async def chat_stream(
                         logger.warning("[Assistant] Generation request got prose with NO plan/actions (stream) — re-prompting for the app-plan block.")
                         messages.append({"role": "assistant", "content": reply})
                         messages.append({"role": "user", "content": (
-                            "Your previous reply was prose only — it contained NO ```app-plan block and NO ```app-actions block. "
-                            "For a generation request you MUST end your reply with exactly one ```app-plan block (the plan is "
-                            "the LAST thing you output; prose for the user comes BEFORE it). Re-emit your reply with the SAME "
-                            "content plus the app-plan block."
+                            "Your previous reply did not produce a RUNNABLE plan. "
+                            + ("You DID emit an ```app-plan block, but it did not follow the required format. " if _raw_plan else "It contained NO ```app-plan block and NO ```app-actions block. ")
+                            + "For a generation request you MUST end your reply with exactly one ```app-plan block: ONE JSON object "
+                              'whose ONLY top-level key is "plan" and whose value is a LIST of step objects — '
+                              '{"plan": [{"step": 1, "action": {"type": "<action type>", ...}, "note": "..."}]}. '
+                              "NEVER use invented top-level keys (app_plan, launch_pod, model_queue_downloads, "
+                              "comfyui_workflow_build, generate, save_locally, job_instructions_for_ui) — every model queue, "
+                              "workflow build, pod launch, and generation must be a STEP with an action.type. The plan is the "
+                              "LAST thing you output; prose for the user comes BEFORE it. Re-emit your reply with the SAME "
+                              "content plus a CORRECT app-plan block."
                         )})
                         continue
                     # EMPTY-REPLY GUARD (seen live 2026-08-25): reasoning-only,

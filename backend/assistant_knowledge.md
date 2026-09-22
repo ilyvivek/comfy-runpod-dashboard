@@ -1224,10 +1224,27 @@ A plan is ONE JSON object inside a single ```app-plan fenced block. It is
 NEVER YAML, NEVER an ```app-actions block, and NEVER a list of bare actions.
 The block MUST be the ABSOLUTE LAST thing in your reply — the app cuts off
 (and the parser fails on) anything after it. Any text for the user
-(explanation, prompt, notes) comes BEFORE the block. Shape:
+(explanation, prompt, notes) comes BEFORE the block. The ONLY top-level key is
+"plan" and its value is a LIST of step objects. NEVER invent a different
+schema: top-level keys like "app_plan", "launch_pod", "model_queue_downloads",
+"comfyui_workflow_build", "generate", "save_locally",
+"job_instructions_for_ui" are FORBIDDEN — they produce a plan with ZERO
+runnable steps and NOTHING runs (seen live 2026-09-22 with the prompt
+"Create image": a whole generation was lost this way; the app now CONVERTS
+that invented shape into real steps as a safety net, but you must emit the
+correct shape yourself). Shape:
 
 ```app-plan
-{"plan": [ {"step": 1, "action": {"type": "...", ...}, "note": "..."}, ... ]}
+{"plan": [
+  {"step": 1, "action": {"type": "set_prompt", "value": "<the full designed prompt>"}, "note": "prompt"},
+  {"step": 2, "action": {"type": "set_negative_prompt", "value": "<negative prompt>"}, "note": "negative"},
+  {"step": 3, "action": {"type": "add_model", "model_type": "diffusion_models", "url": "<REAL url from BUILDING BLOCKS>", "filename": "<exact filename>"}, "note": "diffusion model"},
+  {"step": 4, "action": {"type": "add_model", "model_type": "text_encoders", "url": "<REAL url>", "filename": "<exact filename>"}, "note": "text encoder"},
+  {"step": 5, "action": {"type": "add_model", "model_type": "vae", "url": "<REAL url>", "filename": "<exact filename>"}, "note": "vae"},
+  {"step": 6, "action": {"type": "build_workflow", "name": "fresh-from-queued", "params": {"prompt": "<full prompt>", "negative_prompt": "<negative>", "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple", "width": 0, "height": 0, "seed": 0, "denoise": 1.0}}, "note": "fresh workflow from the queued models"},
+  {"step": 7, "action": {"type": "launch_pod"}, "note": "launch the pod (the app picks the GPU)"},
+  {"step": 8, "action": {"type": "generate"}, "note": "generate the image"}
+]}
 ```
 
 - Every action.type MUST be one of the listed action types (set_prompt,

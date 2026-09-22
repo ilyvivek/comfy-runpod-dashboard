@@ -153,14 +153,16 @@ async def _setup(harness: dict) -> None:
 
 async def _teardown(harness: dict) -> None:
     # $0.00 idle guarantee: always terminate the pod, even on failure/timeout.
+    # BOUNDED (2026-09-22): after an app-close abort the backend may be dying —
+    # an unbounded HTTP POST / Playwright close once added ~26 s to the abort.
     try:
-        harness["terminate_pod"]()
+        await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=12.0)
         print("[harness ai_agent_generate] Pod termination requested (teardown).", flush=True)
     except Exception as e:
         print(f"[harness ai_agent_generate] Pod termination failed: {e}", flush=True)
     if harness.get("driver"):
         try:
-            await harness["driver"].close()
+            await asyncio.wait_for(harness["driver"].close(), timeout=15.0)
         except Exception:
             pass
 
