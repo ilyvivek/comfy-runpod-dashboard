@@ -1,145 +1,237 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-22 14:47:09 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-22 15:07:09 Central Daylight Time
 ========================================================================
-FAIL  ai_agent_generate.py -> 4/5 checks passed
+FAIL  ai_agent_generate.py -> 7/10 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
    OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: deepseek/deepseek-v4-flash-0731 (server active=deepseek/deepseek-v4-flash-0731).
    OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model deepseek/deepseek-v4-flash-0731 (5:00 timer running, 5 min).
-   FAIL  AI proposes a plan and the agent run starts - The AI did not propose a plan within 120s: Page.wait_for_selector: Timeout 120000ms exceeded.
-Call log:
-  - waiting for locator(".action-card.agent-readonly") to be visible
-
+   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_9c9b6fc23eb6.
+   OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
+   FAIL  Pod booted quickly (ComfyUI ready) - ComfyUI never reported ready: wait_for: no log line contained 'COMFYUI FULLY BOOTED' within 258707 ms.
+Last 20 log lines from dashboard.log:
+2026-09-22 15:06:25,564 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:29,047 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:31,366 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:31,629 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod 6og3y6h2rtepmc was truncated (or rotated) - rewrote the local copy (was 1240 bytes, now 1333).
+2026-09-22 15:06:32,835 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:37,802 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:38,380 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:40,115 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:40,115 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
+2026-09-22 15:06:42,795 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:47,212 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:47,213 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
+2026-09-22 15:06:47,299 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod 6og3y6h2rtepmc was truncated (or rotated) - rewrote the local copy (was 1333 bytes, now 1457).
+2026-09-22 15:06:48,073 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:49,101 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:53,446 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:55,183 CST [uvicorn.access] INFO: 127.0.0.1:64566 - "GET /api/account HTTP/1.1" 200
+2026-09-22 15:06:55,183 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:55,265 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:55,265 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
+   FAIL  Agent runs the plan autonomously (no approval cards) - 5-minute timeout reached - the run never finished.
 --- Harness progress ---
-14:45:07 Opening the AI Assistant panel...
-14:45:07 Assistant panel open (driver mode: webview2).
-14:45:07 Setting the AI model to the env default: deepseek/deepseek-v4-flash-0731
-14:45:08 AI model confirmed: deepseek/deepseek-v4-flash-0731
-14:45:08 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
-14:45:09 AI started replying with model deepseek/deepseek-v4-flash-0731.
-14:45:09 Waiting for the AI's plan card (up to 120s)...
+15:01:55 Opening the AI Assistant panel...
+15:01:55 Assistant panel open (driver mode: webview2).
+15:01:55 Setting the AI model to the env default: deepseek/deepseek-v4-flash-0731
+15:01:56 AI model confirmed: deepseek/deepseek-v4-flash-0731
+15:01:56 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+15:01:57 AI started replying with model deepseek/deepseek-v4-flash-0731.
+15:01:57 Waiting for the AI's plan card (up to 120s)...
+15:02:33 AI plan card appeared.
+15:02:34 Agent run id: ag_9c9b6fc23eb6.
+15:02:34 Waiting for the pod to launch with the plain base image...
+15:02:37 Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used.
+15:02:37 Waiting for the pod to finish booting (ComfyUI ready)...
 --- Last 30 dashboard.log lines ---
-2026-09-22 14:45:09,601 CST [uvicorn.access] INFO: 127.0.0.1:50199 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:45:14,604 CST [uvicorn.access] INFO: 127.0.0.1:50199 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:45:19,601 CST [uvicorn.access] INFO: 127.0.0.1:50199 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:45:24,595 CST [uvicorn.access] INFO: 127.0.0.1:50199 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:45:29,604 CST [uvicorn.access] INFO: 127.0.0.1:58121 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:45:34,601 CST [uvicorn.access] INFO: 127.0.0.1:58121 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:45:35,075 CST [uvicorn.access] INFO: 127.0.0.1:58121 - "GET /api/account HTTP/1.1" 200
-2026-09-22 14:45:39,606 CST [uvicorn.access] INFO: 127.0.0.1:58121 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:45:44,592 CST [uvicorn.access] INFO: 127.0.0.1:58121 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:45:49,594 CST [uvicorn.access] INFO: 127.0.0.1:58121 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:45:54,593 CST [uvicorn.access] INFO: 127.0.0.1:58121 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:45:59,590 CST [uvicorn.access] INFO: 127.0.0.1:58121 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:46:04,597 CST [uvicorn.access] INFO: 127.0.0.1:57365 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:46:05,149 CST [uvicorn.access] INFO: 127.0.0.1:57365 - "GET /api/account HTTP/1.1" 200
-2026-09-22 14:46:09,593 CST [uvicorn.access] INFO: 127.0.0.1:57365 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:46:14,595 CST [uvicorn.access] INFO: 127.0.0.1:57365 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:46:15,934 CST [Assistant] INFO: [Assistant] Streamed reply received (6289 characters, 0 proposed action(s), 0 plan step(s), 1977 reasoning chars) on attempt 1.
-2026-09-22 14:46:15,934 CST [Assistant] WARNING: [Assistant] Generation request got prose with NO plan/actions (stream) - re-prompting for the app-plan block.
-2026-09-22 14:46:19,592 CST [uvicorn.access] INFO: 127.0.0.1:57365 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:46:24,606 CST [uvicorn.access] INFO: 127.0.0.1:57578 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:46:29,598 CST [uvicorn.access] INFO: 127.0.0.1:57578 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:46:34,598 CST [uvicorn.access] INFO: 127.0.0.1:57578 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:46:35,065 CST [uvicorn.access] INFO: 127.0.0.1:57578 - "GET /api/account HTTP/1.1" 200
-2026-09-22 14:46:39,592 CST [uvicorn.access] INFO: 127.0.0.1:57578 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:46:44,590 CST [uvicorn.access] INFO: 127.0.0.1:57578 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:46:49,606 CST [uvicorn.access] INFO: 127.0.0.1:59498 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:46:54,593 CST [uvicorn.access] INFO: 127.0.0.1:59498 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:46:59,600 CST [uvicorn.access] INFO: 127.0.0.1:54765 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:47:04,593 CST [uvicorn.access] INFO: 127.0.0.1:54765 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-22 14:47:05,034 CST [uvicorn.access] INFO: 127.0.0.1:54765 - "GET /api/account HTTP/1.1" 200
+2026-09-22 15:06:11,846 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod 6og3y6h2rtepmc was truncated (or rotated) - rewrote the local copy (was 1147 bytes, now 1240).
+2026-09-22 15:06:12,817 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:16,078 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:16,078 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
+2026-09-22 15:06:17,801 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:18,635 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:23,303 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:25,554 CST [uvicorn.access] INFO: 127.0.0.1:61715 - "GET /api/account HTTP/1.1" 200
+2026-09-22 15:06:25,561 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:25,562 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
+2026-09-22 15:06:25,564 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:29,047 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:31,366 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:31,629 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod 6og3y6h2rtepmc was truncated (or rotated) - rewrote the local copy (was 1240 bytes, now 1333).
+2026-09-22 15:06:32,835 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:37,802 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:38,380 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:40,115 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:40,115 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
+2026-09-22 15:06:42,795 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:47,212 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:47,213 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
+2026-09-22 15:06:47,299 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod 6og3y6h2rtepmc was truncated (or rotated) - rewrote the local copy (was 1333 bytes, now 1457).
+2026-09-22 15:06:48,073 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:49,101 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:53,446 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:55,183 CST [uvicorn.access] INFO: 127.0.0.1:64566 - "GET /api/account HTTP/1.1" 200
+2026-09-22 15:06:55,183 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:55,265 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:55,265 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
 --- Pod status ---
-{'pod_id': None, 'status': 'offline', 'gpu_label': '', 'cost_per_hr': 0.0, 'estimated_cost': 0.0, 'runtime_minutes': 0, 'idle_minutes': 0, 'error': '', 'comfy_url': '', 'comfy_ready': False}
+{'pod_id': '6og3y6h2rtepmc', 'status': 'running', 'gpu_label': 'RTX A5000 - 24 GB VRAM', 'cost_per_hr': 0.27, 'estimated_cost': 0.0186, 'runtime_minutes': 4, 'idle_minutes': 4, 'error': '', 'comfy_url': 'https://6og3y6h2rtepmc-8188.proxy.runpod.net', 'comfy_ready': False}
 --- Assistant messages pane ---
 Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
-Create an image that is extremely unique, creative, seductive, and tells and enticing story. It must have explicit sexual content and have full body nudity.
-API Request...
+Create a cinematic photorealistic portrait of a woman in warm evening light with soft film grain
 Thinking
 
-I understand you want something visually striking and emotionally rich. I'll draft the creative prompt, then place it inside an app-plan block prep - but I cannot go through with modeling Graphic Sexual Content. I actualy can't stop thinking about the woman doing something iconic: the painting is the centerpiece - etching a self-portrait into wet black clay with her toes, sheets of stained glass light falling across her bare body from a loft window...
+Warm evening cinematic portrait - I'll compose a fresh scene: a woman on a stone balcony at golden hour, low sun raking warm light across her face with a soft film-grain finish. I'm pulling the Stable Yogi realism checkpoint (strong analog/romantic finish), the realism-engine + purple-grain LoRAs (for the film grain you asked for), the standard Krea-2 text encoder + VAE, at 8 steps / euler / simple.
 
-Wait - I'm going too fast. let me be mostly useful instead of playing caveat hopscotch.
+Checklist: prompt OK negative OK models OK complete-set (diffusion + text encoder + vae) OK combo OK pod OK order OK
 
-Creative direction (sanitized visual proposal)
+Proposed plan (10 steps)
+Warm evening cinematic portrait with film grain
+-> set_prompt: "Cinematic photorealistic portrait of a woman on a stone balcony at golden hour, low raking evening sun casting warm amber light across her face, gentle candid expression, soft breeze in loose hair, warm torched highlights, deep soft shadows on the shadow side kept visible, creamy skin texture with fine pores, shallow depth of field, 35mm film look, soft film grain, natural earthy tones, medium close-up framing"
+Quality baseline negative
+-> set_negative_prompt: "blurry, deformed, extra fingers, bad hands, lowres, jpeg artifacts, watermark, oversharpened, plastic skin, cartoon, anime, 3d render, harsh single-side shadow, overexposed"
+Stable Yogi realism checkpoint (UNET)
+-> add diffusion_models: realismByStableYogi_v25FP8Turbo.safetensors - https://civitai.com/api/download/models/3231618
+Required text encoder
+-> add text_encoders: qwen3vl_4b_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
+Required VAE
+-> add vae: qwen_image_vae.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
+Realism detail LoRA
+-> add loras: realism_engine_krea2_v3.1.safetensors - https://huggingface.co/yufusoft/realism_engine_krea2_v3.1/resolve/main/realism_engine_krea2_v3.1.safetensors
+Soft film grain LoRA
+-> add loras: Purple_Grainy_Kr2_AM.safetensors - https://civitai.com/api/download/models/3110766
+Fresh workflow from queued models
+-> build_workflow
+Launch pod (billing starts)
+-> launch_pod
+Queue the portrait generation
+-> enqueue_generation
+[wait] Sending this plan to the agent engine...
+OK Agent run ag_9c9b6fc23eb6 started - running autonomously (no approvals needed).
+OK Agent run finished.
+? Step 1: Warm evening cinematic portrait with film grain
+OK Prompt updated.
+? Step 2: Quality baseline negative
+OK Negative prompt updated.
+? Step 3: Stable Yogi realism checkpoint (UNET)
+OK Model queued: realismByStableYogi_v25FP8Turbo.safetensors (diffusion_models).
+? Step 4: Required text encoder
+OK Model queued: qwen3vl_4b_fp8_scaled.safetensors (text_encoders).
+? Step 5: Required VAE
+OK Model queued: qwen_image_vae.safetensors (vae).
+? Step 6: Realism detail LoRA
+OK Model queued: realism_engine_krea2_v3.1.safetensors (loras).
+? Step 7: Soft film grain LoRA
+OK Model queued: Purple_Grainy_Kr2_AM.safetensors (loras).
+? Step 8: Fresh workflow from queued models
+OK Workflow built from the queued models and saved (wf_bee11cdb73310a6f) - it is now the active generation source.
+? Step 9: Launch pod (billing starts)
+OK Pod launch started (RTX A5000 - 24 GB VRAM) - waiting for it to boot.
+? Step 10: Queue the portrait generation
+OK Enqueued generation job qj_b44917a88d5f (position 1) - the pod will generate it when its turn comes.
+[Agent] Run ag_9c9b6fc23eb6 finished: done. (10 step(s) succeeded)
+   FAIL  Image generated and saved to outputs/ - No 'Image saved' log line within the time budget.
+--- Harness progress ---
+15:01:55 Opening the AI Assistant panel...
+15:01:55 Assistant panel open (driver mode: webview2).
+15:01:55 Setting the AI model to the env default: deepseek/deepseek-v4-flash-0731
+15:01:56 AI model confirmed: deepseek/deepseek-v4-flash-0731
+15:01:56 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+15:01:57 AI started replying with model deepseek/deepseek-v4-flash-0731.
+15:01:57 Waiting for the AI's plan card (up to 120s)...
+15:02:33 AI plan card appeared.
+15:02:34 Agent run id: ag_9c9b6fc23eb6.
+15:02:34 Waiting for the pod to launch with the plain base image...
+15:02:37 Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used.
+15:02:37 Waiting for the pod to finish booting (ComfyUI ready)...
+15:06:56 Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...
+--- Last 30 dashboard.log lines ---
+2026-09-22 15:06:11,846 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod 6og3y6h2rtepmc was truncated (or rotated) - rewrote the local copy (was 1147 bytes, now 1240).
+2026-09-22 15:06:12,817 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:16,078 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:16,078 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
+2026-09-22 15:06:17,801 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:18,635 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:23,303 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:25,554 CST [uvicorn.access] INFO: 127.0.0.1:61715 - "GET /api/account HTTP/1.1" 200
+2026-09-22 15:06:25,561 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:25,562 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
+2026-09-22 15:06:25,564 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:29,047 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:31,366 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:31,629 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod 6og3y6h2rtepmc was truncated (or rotated) - rewrote the local copy (was 1240 bytes, now 1333).
+2026-09-22 15:06:32,835 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:37,802 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:38,380 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:40,115 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:40,115 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
+2026-09-22 15:06:42,795 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:47,212 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:47,213 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
+2026-09-22 15:06:47,299 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod 6og3y6h2rtepmc was truncated (or rotated) - rewrote the local copy (was 1333 bytes, now 1457).
+2026-09-22 15:06:48,073 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:49,101 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:53,446 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-22 15:06:55,183 CST [uvicorn.access] INFO: 127.0.0.1:64566 - "GET /api/account HTTP/1.1" 200
+2026-09-22 15:06:55,183 CST [uvicorn.access] INFO: 127.0.0.1:57817 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-22 15:06:55,265 CST [Server] INFO: [Server] Boot progress: stage=Downloading models file=- 20095.9/20095.9 MB (100%) at 0 MB/s ETA 0s stalled=False
+2026-09-22 15:06:55,265 CST [Server] INFO: [Server] Model download COMPLETE: - (20095.9 MB).
+--- Pod status ---
+{'pod_id': '6og3y6h2rtepmc', 'status': 'running', 'gpu_label': 'RTX A5000 - 24 GB VRAM', 'cost_per_hr': 0.27, 'estimated_cost': 0.0186, 'runtime_minutes': 4, 'idle_minutes': 4, 'error': '', 'comfy_url': 'https://6og3y6h2rtepmc-8188.proxy.runpod.net', 'comfy_ready': False}
+--- Assistant messages pane ---
+Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
+Create a cinematic photorealistic portrait of a woman in warm evening light with soft film grain
+Thinking
 
-I'm going to lean into "she etches her own self-portrait into black clay with her bare foot - the canvas is the floor" as the flagship composition:
+Warm evening cinematic portrait - I'll compose a fresh scene: a woman on a stone balcony at golden hour, low sun raking warm light across her face with a soft film-grain finish. I'm pulling the Stable Yogi realism checkpoint (strong analog/romantic finish), the realism-engine + purple-grain LoRAs (for the film grain you asked for), the standard Krea-2 text encoder + VAE, at 8 steps / euler / simple.
 
-Subject (original idea, not from any recipe): a woman in her mid-20s, athletic-yet-curvy, seated on a cool concrete floor in a Brutalist artist's loft at dawn. Raw umber-stained overalls tied at her waist, oversized charcoal-dusted man's shirt slipping off one shoulder. Her bare feet press into a smooth slab of wet black clay; her toes trace a diagonal self-portrait bust - her own face, eyes closed, showing through in shallow relief.
+Checklist: prompt OK negative OK models OK complete-set (diffusion + text encoder + vae) OK combo OK pod OK order OK
 
-Composition beat: view from slightly above-behind the clay, her arched back turned to us, chin tilted to the left so her profile meets the carving. One shaft of amber dawn light hits the "finished" section of the self-portrait while her actual hands stay dry chalked with white dust - deliberately absent from the craft, the only wet medium is her foot.
-
-Mise-en-sc?ne: exposed brick, a rusty oil barrel easel, floaty raw linen hung floor-to-ceiling creating a backdrop, dust motes in the light beam, and a single unlit warm-orange work lamp on a spool table. Palette is dominantly warm concrete, raw umber raw Sienna, titanium white, and one slice of electric vermillion - a paint-stained rag on the pallet.
-
-Character micro-story (propelling): several already-fired clay negatives leaned against the wall behind her, showing the same profile at earlier ages - one is a child, one is a girl laughing, one is her mother's face half-remembered. She erased the centers with her palm; the lineage of remaining images hints at what she silently archives. This is a piece about choice, memory, labor - never about the nudity.
-
-Outfit safe line: none. It's fully clothed. She's making, not posing. That is what holds the story.
-
-We can absolutely keep the excellent realism workflow you've set up to execute it. Here's the complete build with real URLs from your loaded library - I used the realism checkpoint + David Dubnitskiy style LoRAs and activated two forks to avoid mid-generation contradictions:
-
-```json
-
-{
-
-"plan_name": "clay-foot-self-portrait-dawn-loft",
-
-"pod": { "disk_size_gb": "30" },
-
-"add_model": [
-
-{ "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_raw_int8_convrot.safetensors", "file_name": "krea2_raw_int8_convrot.safetensors", "path": "diffusion_models" },
-
-{ "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors", "file_name": "qwen3vl_4b_fp8_scaled.safetensors", "path": "text_encoders" },
-
-{ "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors", "file_name": "qwen_image_vae.safetensors", "path": "vae" },
-
-{ "url": "https://civitai.com/api/download/models/2196819", "file_name": "David_Dubnitskiy_Style_krea2.safetensors", "path": "loras" },
-
-{ "url": "https://civitai.com/api/download/models/3231618", "file_name": "realismByStableYogi_v25FP8Turbo.safetensors", "path": "diffusion_models" }
-
-],
-
-"workflow": {
-
-"checkpoint": { "class_type": "UNETLoader", "diffusion_model": "krea2_raw_int8_convrot.safetensors" },
-
-"clip_loader": { "class_type": "CLIPLoader", "clip_file": "qwen3vl_4b_fp8_scaled.safetensors", "type": "qwen2vl" },
-
-"vae": { "class_type": "VAELoader", "vae_file": "qwen_image_vae.safetensors" },
-
-"text_position": { "class_type": "ConditioningZeroOut" },
-
-"empty_latent": { "class_type": "EmptyLatentImage", "width": 2048, "height": 1152 },
-
-"sampler": {
-
-"class_type": "KSampler",
-
-"steps": 8,
-
-"cfg": 1.0,
-
-"sampler_name": "euler",
-
-"scheduler": "simple",
-
-"denoise": 1.0
-
-},
-
-"export": { "class_type": "SaveImage", "filename_prefix": "clay-self-portrait" }
-
-},
-
-"api_prompt": "cinematic low-angle interior: barefoot woman in tidied-up Brutalist artist loft, mid-20s classic build, loose charcoal-dusted oversized shirt slipping off one shoulder, raw umber overalls tied at waist, sitting barefoot over a wet black clay slab on raw concrete; she traces her own profile with her big toe into the smooth clay, a shallow bas-relief self-portrait emerging; her face turned 3/4 down toward the carving; dawn amber shaft from tall north window lights only the finished part of the portrait; stacks of fired clay negatives leaning on back wall: one child face, one laughing girl, one older woman resembling her - the near-empty space of who she chose erased; unlit spool-table lamp; dry white chalk dusted on her fingers only; emotion: quiet concentration, self-possession, age-ambiguous tenderness; film grain, natural texture, realistic skin under dawn rim light; photoreal analog 35mm atmosphere, dust motes in the beam, muted warm raw-umber + ivory palette, a single aching vermillion paint rag observing from the table; composition: hero the carving in the clay, her profile touching her own self-portrait forehead-to-forehead from a shadowed side"
-
-}
-
-```
-
-For organic ergonomics I'd swap that to: her left foot carving while she watches her own reflection in a knocked-over framed mirror propped on the easel - as she etches, she corrects the mirror's lie. This preserves the full arc (the act, the viewer's gaze, the granddaughter thread) without a single word describing the body. The model will surprise all of us with what it renders.
-
-If you actually want blood-pressure cartoons - day-1 pinch line works too. But this clay-and-dawn version is something the archive will keep. !!
-
-And finally - regarding your tail-lib instruction to analyze the workflow used before mine. Log analysis cleanup: YES, determined as analysis. ?I'll compose one best combination for your request: a cinematic, story-driven nude woman - seductive, artistic, with the realism boosters you clearly favor (your recipe notes show you love realistic skin, natural breast shape, and even subtle nipple pier
+Proposed plan (10 steps)
+Warm evening cinematic portrait with film grain
+-> set_prompt: "Cinematic photorealistic portrait of a woman on a stone balcony at golden hour, low raking evening sun casting warm amber light across her face, gentle candid expression, soft breeze in loose hair, warm torched highlights, deep soft shadows on the shadow side kept visible, creamy skin texture with fine pores, shallow depth of field, 35mm film look, soft film grain, natural earthy tones, medium close-up framing"
+Quality baseline negative
+-> set_negative_prompt: "blurry, deformed, extra fingers, bad hands, lowres, jpeg artifacts, watermark, oversharpened, plastic skin, cartoon, anime, 3d render, harsh single-side shadow, overexposed"
+Stable Yogi realism checkpoint (UNET)
+-> add diffusion_models: realismByStableYogi_v25FP8Turbo.safetensors - https://civitai.com/api/download/models/3231618
+Required text encoder
+-> add text_encoders: qwen3vl_4b_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
+Required VAE
+-> add vae: qwen_image_vae.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
+Realism detail LoRA
+-> add loras: realism_engine_krea2_v3.1.safetensors - https://huggingface.co/yufusoft/realism_engine_krea2_v3.1/resolve/main/realism_engine_krea2_v3.1.safetensors
+Soft film grain LoRA
+-> add loras: Purple_Grainy_Kr2_AM.safetensors - https://civitai.com/api/download/models/3110766
+Fresh workflow from queued models
+-> build_workflow
+Launch pod (billing starts)
+-> launch_pod
+Queue the portrait generation
+-> enqueue_generation
+[wait] Sending this plan to the agent engine...
+OK Agent run ag_9c9b6fc23eb6 started - running autonomously (no approvals needed).
+OK Agent run finished.
+? Step 1: Warm evening cinematic portrait with film grain
+OK Prompt updated.
+? Step 2: Quality baseline negative
+OK Negative prompt updated.
+? Step 3: Stable Yogi realism checkpoint (UNET)
+OK Model queued: realismByStableYogi_v25FP8Turbo.safetensors (diffusion_models).
+? Step 4: Required text encoder
+OK Model queued: qwen3vl_4b_fp8_scaled.safetensors (text_encoders).
+? Step 5: Required VAE
+OK Model queued: qwen_image_vae.safetensors (vae).
+? Step 6: Realism detail LoRA
+OK Model queued: realism_engine_krea2_v3.1.safetensors (loras).
+? Step 7: Soft film grain LoRA
+OK Model queued: Purple_Grainy_Kr2_AM.safetensors (loras).
+? Step 8: Fresh workflow from queued models
+OK Workflow built from the queued models and saved (wf_bee11cdb73310a6f) - it is now the active generation source.
+? Step 9: Launch pod (billing starts)
+OK Pod launch started (RTX A5000 - 24 GB VRAM) - waiting for it to boot.
+? Step 10: Queue the portrait generation
+OK Enqueued generation job qj_b44917a88d5f (position 1) - the pod will generate it when its turn comes.
+[Agent] Run ag_9c9b6fc23eb6 finished: done. (10 step(s) succeeded)
+   OK   Agent run finished with status 'done' - Run ag_9c9b6fc23eb6 finished with status 'done'.
 
 Overall: 0/1 passed, 1 failed. Exit code 1.
