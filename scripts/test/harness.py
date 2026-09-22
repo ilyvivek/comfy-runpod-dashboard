@@ -32,10 +32,21 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+# APP-CLOSE ABORT FLAG (fix 2026-09-22, user mandate "FIX IT PERMANENTLY"):
+# a case's check can BLOCK the asyncio event loop with a synchronous
+# LogWatcher.wait_for(...) call — the loop-starvation is exactly why the
+# 16:37 run kept waiting ~2 min after the user closed the window (the async
+# CDP-port watcher never got scheduled). This event is set by a plain daemon
+# THREAD (threads are immune to event-loop starvation) the moment the app
+# window/CDP port/process is gone; every blocking wait checks it every poll
+# and raises immediately. Cleared before each check by the core wrapper.
+APP_CLOSED_EVENT = threading.Event()
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
@@ -132,9 +143,17 @@ class LogWatcher:
 
     # -- public API ----------------------------------------------------------
     def wait_for(self, substring: str, timeout_ms: int = 30000) -> dict:
-        """Resolve when a log line containing `substring` appears, or raise on timeout."""
+        """Resolve when a log line containing `substring` appears, or raise on timeout.
+
+        APP-CLOSE ABORT (fix 2026-09-22, user mandate "FIX IT PERMANENTLY"):
+        every poll checks APP_CLOSED_EVENT — the daemon thread watcher sets it
+        the moment the app window/CDP port is gone, even while THIS blocking
+        loop is starving the asyncio event loop. Raises immediately.
+        """
         deadline = time.time() + timeout_ms / 1000.0
         while time.time() < deadline:
+            if APP_CLOSED_EVENT.is_set():
+                raise TimeoutError("The app was closed during this wait — aborting immediately.")
             for e in self.events:
                 if substring in e["message"]:
                     return e
@@ -145,9 +164,12 @@ class LogWatcher:
         )
 
     def wait_for_any(self, substrings: list[str], timeout_ms: int = 30000) -> tuple[str, dict]:
-        """Resolve when ANY of the substrings appears. Returns (matched, event)."""
+        """Resolve when ANY of the substrings appears. Returns (matched, event).
+        Also aborts the moment APP_CLOSED_EVENT is set (see wait_for)."""
         deadline = time.time() + timeout_ms / 1000.0
         while time.time() < deadline:
+            if APP_CLOSED_EVENT.is_set():
+                raise TimeoutError("The app was closed during this wait — aborting immediately.")
             for e in self.events:
                 for s in substrings:
                     if s in e["message"]:
@@ -355,26 +377,17 @@ async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
     if app is not None and app.poll() is not None:
         return {"ok": False, "evidence": "The app was closed before this check ran — aborting (assume something went wrong)."}
 
-    async def _watch_app_exit() -> None:
-        # ABORT THE MOMENT THE APP WINDOW IS GONE (user mandate, re-tightened
-        # 2026-09-22 — this failed TWICE, so the signal had to change):
-        # closing the pywebview window leaves the EXE running with its BACKEND
-        # still serving, so the process check (app.poll()), the CDP page
-        # (page.is_closed()) and even an HTTP probe ALL still look healthy —
-        # the harness kept waiting minutes AFTER the user closed the window.
-        # The one signal that ALWAYS changes is the app's OWN LOGGING: the
-        # frontend polls GET /api/pod/status every ~5 s, so dashboard.log grows
-        # continuously while the window is open. NO new log lines for 20 s
-        # (four missed polls) means the window is gone.
-        #
-        # FAST SIGNAL (added 2026-09-22, seen live 15:13 run — the 20 s
-        # log-stall alone was too slow for the user's "stop immediately"
-        # mandate): in webview2 mode the app's WebView2 browser process serves
-        # the CDP debug port. When the user closes the window, that process
-        # exits and the port closes within ~1 s — long before any log stall.
-        # TWO consecutive failed probes = the window is gone. The 20 s
-        # log-stall stays as the fallback (browser-fallback mode has no app
-        # CDP port to probe).
+    # THREAD-BASED WATCHER (fix 2026-09-22, user mandate "FIX IT PERMANENTLY"):
+    # the ASYNC watcher failed live (16:37 run): a case's blocking
+    # LogWatcher.wait_for() starved the asyncio loop, so the async watcher
+    # never ran until the blocking wait timed out — the abort landed ~2 min
+    # after the user closed the window. A plain daemon THREAD is immune to
+    # event-loop starvation: it sets APP_CLOSED_EVENT within ~1.5 s, and every
+    # blocking wait + async sleep point checks that event and raises.
+    # Signals (unchanged, both verified live): (1) FAST — the WebView2 CDP
+    # debug port closes within ~1 s of the window closing (2 consecutive
+    # failed TCP connects); (2) FALLBACK — no new log lines for 20 s.
+    def _watch_app_exit_thread() -> None:
         watcher = harness.get("log_watcher")
         driver = harness.get("driver")
         cdp_port = harness.get("cdp_port")
@@ -382,51 +395,63 @@ async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
         last_count = len(watcher.raw_lines) if watcher is not None else 0
         last_change = time.time()
         cdp_failures = 0
-        while True:
-            if app is None or app.poll() is not None:
-                return
-            if driver is not None:
-                try:
-                    page = getattr(driver, "page", None)
-                    if page is not None and page.is_closed():
-                        return
-                except Exception:
-                    return  # the CDP connection is gone — treat as closed
-            if probe_cdp:
-                try:
-                    _reader, _writer = await asyncio.wait_for(
-                        asyncio.open_connection("127.0.0.1", int(cdp_port)), timeout=1.0
-                    )
-                    _writer_close = getattr(_writer, "close", None)
-                    if callable(_writer_close):
-                        _writer_close()
-                    cdp_failures = 0
-                except Exception:
-                    cdp_failures += 1
-                    if cdp_failures >= 2:
-                        return  # the app's CDP port is gone — the window was closed
-            if watcher is not None:
-                if len(watcher.raw_lines) != last_count:
-                    last_count = len(watcher.raw_lines)
-                    last_change = time.time()
-                elif time.time() - last_change > 20.0:
-                    return  # the app stopped logging — the window was closed
-            await asyncio.sleep(0.5)
+        while not APP_CLOSED_EVENT.is_set():
+            try:
+                if app is None or app.poll() is not None:
+                    APP_CLOSED_EVENT.set()
+                    return
+                if probe_cdp:
+                    try:
+                        with socket.create_connection(("127.0.0.1", int(cdp_port)), timeout=1.0):
+                            cdp_failures = 0
+                    except OSError:
+                        cdp_failures += 1
+                        if cdp_failures >= 2:
+                            APP_CLOSED_EVENT.set()
+                            return  # the app's CDP port is gone — the window was closed
+                if watcher is not None:
+                    if len(watcher.raw_lines) != last_count:
+                        last_count = len(watcher.raw_lines)
+                        last_change = time.time()
+                    elif time.time() - last_change > 20.0:
+                        APP_CLOSED_EVENT.set()
+                        return  # the app stopped logging — the window was closed
+            except Exception:
+                APP_CLOSED_EVENT.set()
+                return  # any watcher error — fail safe (assume closed)
+            time.sleep(0.5)
+
+    APP_CLOSED_EVENT.clear()
+    watch_thread = threading.Thread(target=_watch_app_exit_thread, daemon=True)
+    watch_thread.start()
+
+    # ASYNC ABORT TASK (runs on the event loop for the async portions of a
+    # check): completes as soon as APP_CLOSED_EVENT is set, cancelling the
+    # check coroutine.
+    async def _watch_event() -> None:
+        while not APP_CLOSED_EVENT.is_set():
+            await asyncio.sleep(0.2)
 
     check_task = asyncio.create_task(check["fn"](harness))
-    watch_task = asyncio.create_task(_watch_app_exit())
+    watch_task = asyncio.create_task(_watch_event())
     done, pending = await asyncio.wait({check_task, watch_task}, return_when=asyncio.FIRST_COMPLETED)
     for t in pending:
         t.cancel()
     if watch_task in done:
         # The app exited before the check finished — abort with evidence.
+        watch_thread.join(timeout=2.0)
         return {"ok": False, "evidence": "The app was closed during this check — aborting (assume something went wrong)."}
     try:
         r = await check_task
     except asyncio.CancelledError:
+        watch_thread.join(timeout=2.0)
         return {"ok": False, "evidence": "The app was closed during this check — aborting (assume something went wrong)."}
     except Exception as e:
+        watch_thread.join(timeout=2.0)
+        if APP_CLOSED_EVENT.is_set():
+            return {"ok": False, "evidence": "The app was closed during this check — aborting (assume something went wrong)."}
         return {"ok": False, "evidence": str(e)}
+    watch_thread.join(timeout=2.0)
     return r
 
 

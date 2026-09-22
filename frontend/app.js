@@ -4261,8 +4261,15 @@ async function init() {
     /* Execute one approved action. Returns a human-readable result. */
     async function applyAction(action) {
         switch (action.type) {
-            case "set_prompt": $("prompt-input").value = action.value; return "Prompt updated.";
-            case "set_negative_prompt": $("negative-input").value = action.value; return "Negative prompt updated.";
+            // UNDEFINED GUARD (fix 2026-09-22, seen live 16:16 run): a plan step
+            // with a missing value used to set the prompt box to the literal
+            // string "undefined". Never write undefined/null into a form field.
+            case "set_prompt":
+                $("prompt-input").value = String(action.value ?? "");
+                return action.value ? "Prompt updated." : "Prompt cleared (the step carried NO text — the AI must resend the prompt).";
+            case "set_negative_prompt":
+                $("negative-input").value = String(action.value ?? "");
+                return "Negative prompt updated.";
             case "set_seed": $("seed-input").value = action.value; return "Seed updated.";
             case "set_steps": $("steps-input").value = action.value; return "Steps updated.";
             case "set_cfg": $("cfg-input").value = action.value; return "CFG updated.";

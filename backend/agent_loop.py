@@ -840,8 +840,45 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 f"add_model url for '{url[:80]}' is DEAD ({_check.get('detail')}). "
                 "Use a working download URL from the snapshot's BUILDING BLOCKS section."
             )
+        # MODEL-TYPE VALIDATION (fix 2026-09-22, seen live 16:16 run): the AI's
+        # add_model step omitted model_type, so `action.get("type")` fell back
+        # to the ACTION name "add_model" and THAT was stored as the model's
+        # type. build_workflow then failed with "Queued types: ['add_model']"
+        # and every self-correct recovery was doomed (duplicate-skip kept the
+        # broken type forever). Validate the type; when it is not a known model
+        # folder, INFER it from the download URL path; never store the action
+        # name as a model type.
+        _KNOWN_MODEL_TYPES = (
+            "checkpoints", "diffusion_models", "text_encoders", "vae", "loras",
+            "upscale_models", "controlnet", "clip", "clip_vision", "embeddings",
+        )
+        raw_type = str(action.get("model_type") or "").strip().lower()
+        if raw_type == "models":
+            raw_type = "checkpoints"
+        if raw_type not in _KNOWN_MODEL_TYPES:
+            _low = url.lower()
+            if "diffusion_model" in _low or "/diffusion/" in _low or "unet" in _low:
+                raw_type = "diffusion_models"
+            elif "text_encoder" in _low or "/clip/" in _low or "/clip_vision/" in _low:
+                raw_type = "text_encoders"
+            elif "/vae/" in _low or "vae" in (url.rsplit("/", 1)[-1].lower()):
+                raw_type = "vae"
+            elif "lora" in _low:
+                raw_type = "loras"
+            elif "controlnet" in _low:
+                raw_type = "controlnet"
+            elif "upscale" in _low:
+                raw_type = "upscale_models"
+            elif "embedding" in _low:
+                raw_type = "embeddings"
+            else:
+                raw_type = "checkpoints"
+            logger.warning(
+                "[AgentLoop] add_model: model_type was missing/invalid (%r) — inferred '%s' from the URL %s",
+                str(action.get("model_type") or action.get("type") or ""), raw_type, url[:120],
+            )
         model = {
-            "type": str(action.get("model_type") or action.get("type") or "checkpoints"),
+            "type": raw_type,
             "url": url,
             "filename": str(action.get("filename") or "").strip(),
             "size_mb": float(action.get("size_mb") or 0),
@@ -867,6 +904,20 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         if not dupe:
             queued.append(model)
             runpod_manager.state.queued_models = queued
+        else:
+            # DUPLICATE-TYPE UPGRADE (fix 2026-09-22, seen live 16:16 run): a
+            # queued twin with an INVALID type (e.g. the old 'add_model' leak)
+            # used to stay broken forever because the dupe-skip prevented the
+            # correctly-typed re-add from landing. Repair the stored type here.
+            for _m in queued:
+                if _m.get("url") == url or (model["filename"] and str(_m.get("filename") or "") == model["filename"]):
+                    if str(_m.get("type") or "").lower() not in _KNOWN_MODEL_TYPES:
+                        logger.warning(
+                            "[AgentLoop] add_model: duplicate '%s' had INVALID type %r — upgraded it to '%s'.",
+                            model["filename"] or url.rsplit("/", 1)[-1], _m.get("type"), raw_type,
+                        )
+                        _m["type"] = raw_type
+                    break
         # LIVE DOWNLOAD ON A RUNNING POD (fix 2026-09-01, seen live 00:14 run):
         # the frontend path calls triggerLiveDownload, but the AgentLoop path
         # only appended to the server queue — the model was NEVER downloaded
@@ -1228,9 +1279,29 @@ async def _execute_generate(action: dict[str, Any]) -> str:
                 raise RuntimeError("ComfyUI did not become ready in time — generation cancelled.")
             logger.info("[AgentLoop] ComfyUI is ready — proceeding with generation.")
     elif runpod_manager.state.status != "running":
-        raise RuntimeError(
-            f"Pod is not running (status: {runpod_manager.state.status}). Launch the pod first — a pod must be running before generating."
-        )
+        # AUTO-LAUNCH RECOVERY (fix 2026-09-22, seen live 16:18 run): the AI's
+        # plan omitted launch_pod, so generate ran with the pod offline and the
+        # step failed "Pod is not running (status: offline)". The self-correct
+        # round-trips could not recover within the 5-minute budget. When models
+        # ARE queued (the plan's add_model steps ran), LAUNCH THE POD HERE and
+        # wait for ComfyUI — generate then proceeds on the same call.
+        _queued_now = [dict(m) for m in (runpod_manager.state.queued_models or [])]
+        if _queued_now:
+            logger.warning(
+                "[AgentLoop] generate: pod is %s but %d model(s) are queued — launching the pod automatically (the plan omitted launch_pod).",
+                runpod_manager.state.status, len(_queued_now),
+            )
+            _launch_action = {"type": "launch_pod"}
+            await _execute_backend_action(_launch_action)
+            logger.info("[AgentLoop] generate: pod launch started — waiting for ComfyUI readiness before submitting.")
+            ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0, on_progress=_relay_boot_progress)
+            if not ready:
+                raise RuntimeError("ComfyUI did not become ready in time — generation cancelled.")
+            logger.info("[AgentLoop] generate: ComfyUI is ready — proceeding with generation.")
+        else:
+            raise RuntimeError(
+                f"Pod is not running (status: {runpod_manager.state.status}). Launch the pod first — a pod must be running before generating."
+            )
 
     # PRE-GENERATE MODEL VERIFICATION (seen live 2026-08-29): the pod booted
     # with the checkpoint + LoRAs but the diffusion model and text encoder were
@@ -1642,8 +1713,14 @@ async def _run_agent(session: AgentSession) -> None:
                     "prompt/settings params) so the graph's loader inputs are literally "
                     "the queued filenames, then generate again. If the queued set is "
                     "missing a required type (e.g. a diffusion model needs a text "
-                    "encoder + vae), queue the missing model(s) FIRST with add_model, "
-                    "then build_workflow, then generate. REMEMBER (user mandate "
+                    "encoder + vae), queue the missing model(s) FIRST with add_model "
+                    "(ALWAYS set model_type: checkpoints/diffusion_models/text_encoders/"
+                    "vae/loras — never omit it), "
+                    "then build_workflow, then generate. "
+                    "POD OFFLINE (fix 2026-09-22): if the error is 'Pod is not running "
+                    "(status: offline)' or the run never launched a pod, the FIX is to "
+                    "emit launch_pod BEFORE generate (models queued + no pod = launch). "
+                    "REMEMBER (user mandate "
                     "2026-08-31): you ALWAYS build a fresh workflow — never select a "
                     "stored workflow (set_workflow is FORBIDDEN). Stored workflows are "
                     "read-only reference material; use_recipe is the only way a stored "
