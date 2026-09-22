@@ -1630,6 +1630,10 @@ class AgentRunStartRequest(BaseModel):
     # the dashboard dropdown. The AI has NO GPU control — launch_pod uses ONLY
     # this (or the app's VRAM-aware auto-pick when empty).
     user_gpu_id: str = ""
+    # PERSISTED TOGGLE (2026-09-22, user request): the user's "Use pre-built
+    # ComfyUI image" choice, persisted in the frontend and sent with every
+    # agent run. The AI has NO control over it.
+    use_baked_image: bool = False
 
 
 class AgentApprovalRequest(BaseModel):
@@ -1663,11 +1667,16 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
     # fix: if the re-prompt still slips, the run is still recoverable.
     # USER GPU CONTROL (user mandate 2026-08-31): the user's selected GPU (or
     # the app's VRAM-aware auto-pick) is passed in either case.
-    result = await start_agent_run(req.goal, req.plan, req.messages, user_gpu_id=req.user_gpu_id)
-    logger.info("[Server] Agent run started: %s (plan=%d step(s) — %s, goal=%.60s, user GPU: %s).",
+    result = await start_agent_run(
+        req.goal, req.plan, req.messages,
+        user_gpu_id=req.user_gpu_id,
+        use_baked_image=req.use_baked_image,
+    )
+    logger.info("[Server] Agent run started: %s (plan=%d step(s) — %s, goal=%.60s, user GPU: %s, pre-built image: %s).",
                 result.get("run_id"), len(req.plan),
                 "assembled from goal (plan was empty)" if not req.plan else "supplied by dashboard",
-                req.goal, req.user_gpu_id or "(auto)")
+                req.goal, req.user_gpu_id or "(auto)",
+                "ON" if req.use_baked_image else "OFF")
     return result
 
 

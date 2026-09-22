@@ -3642,6 +3642,21 @@ async function init() {
         if (localStorage.getItem("viewerStripHidden") === "1") viewerToggleStrip();
     } catch (e) { /* ignore */ }
 
+    // PERSISTED TOGGLE (2026-09-22, user request): the "Use pre-built ComfyUI
+    // image" toggle must remember its state across app restarts. Restore the
+    // saved value at startup and save on every change.
+    const bakedToggle = $("use-baked-image");
+    if (bakedToggle) {
+        try {
+            const saved = localStorage.getItem("useBakedImage");
+            if (saved !== null) bakedToggle.checked = (saved === "1");
+        } catch (e) { /* ignore */ }
+        bakedToggle.addEventListener("change", () => {
+            try { localStorage.setItem("useBakedImage", bakedToggle.checked ? "1" : "0"); } catch (e2) { /* ignore */ }
+            log(`[Dashboard] Pre-built ComfyUI image toggle: ${bakedToggle.checked ? "ON" : "OFF"} (saved for future sessions).`);
+        });
+    }
+
     // ---- GPU fallback modal (sold-out GPU) ----
     const closeGpuFallback = () => { $("gpu-fallback-overlay").hidden = true; };
     $("gpu-fallback-close").addEventListener("click", closeGpuFallback);
@@ -5293,6 +5308,11 @@ async function init() {
                     // the user has selected in the dropdown so the agent's
                     // launch_pod uses it. The AI can never choose a GPU.
                     const userGpuId = $("gpu-select") ? $("gpu-select").value || "" : "";
+                    // PERSISTED TOGGLE (2026-09-22): send the user's pre-built
+                    // ComfyUI image choice with every agent run so the agent's
+                    // launch_pod uses the SAME image the user picked in the UI
+                    // (the AI can never change this — user preference only).
+                    const useBakedImage = $("use-baked-image") ? $("use-baked-image").checked : false;
                     const res = await api("/api/agent/start", {
                         method: "POST",
                         body: JSON.stringify({
@@ -5300,6 +5320,7 @@ async function init() {
                             plan,
                             messages: assistantHistory.slice(-12),
                             user_gpu_id: userGpuId,
+                            use_baked_image: useBakedImage,
                         }),
                     });
                     if (res && res.run_id) {

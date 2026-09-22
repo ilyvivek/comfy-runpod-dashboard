@@ -677,6 +677,14 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 "[AgentLoop] App auto-selecting the cheapest GPU that can run the queued models (need >= %.0f GB VRAM): %s.",
                 min_vram, chosen.get("label"),
             )
+        # PERSISTED TOGGLE (2026-09-22, user request): the agent's launch uses
+        # the user's "Use pre-built ComfyUI image" choice (sent with every
+        # agent run) — previously this was hardcoded False, so the toggle only
+        # ever affected manual pod starts.
+        logger.info(
+            "[AgentLoop] launch_pod: pre-built ComfyUI image %s (user's persisted toggle; the AI cannot change it).",
+            "ON" if _server_use_baked_image else "OFF",
+        )
         state = await runpod_manager.create_pod(
             gpu_id=chosen["id"],
             gpu_label=chosen.get("label") or chosen["id"],
@@ -690,7 +698,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             gpu_candidates=candidates,
             on_boot=None,
             fallback_strategy="cheapest_fit",
-            use_baked_image=False,
+            use_baked_image=_server_use_baked_image,
             per_job_sets=per_job_sets,
         )
         # AI-STARTED FLAG (generation queue, 2026-09-21): remember that the AI
@@ -1073,6 +1081,12 @@ _server_form_state: dict[str, Any] = {}
 # Empty = the user left it on auto — the app auto-picks (VRAM-aware).
 _server_user_gpu_id: str = ""
 
+# PERSISTED TOGGLE (2026-09-22, user request): the user's "Use pre-built
+# ComfyUI image" choice, sent by the frontend with every agent run. The AI can
+# NEVER change it — launch_pod uses ONLY this value (default False = the
+# classic full-bootstrap flow).
+_server_use_baked_image: bool = False
+
 
 def _server_custom_nodes() -> list[str]:
     return list(_server_custom_nodes_list)
@@ -1353,6 +1367,7 @@ async def start_agent_run(
     plan: list[dict[str, Any]],
     messages: list[dict[str, str]],
     user_gpu_id: str = "",
+    use_baked_image: bool = False,
 ) -> dict[str, Any]:
     """Create and start an AgentLoop run. Returns {ok, run_id}.
 
@@ -1360,9 +1375,14 @@ async def start_agent_run(
     dashboard dropdown. The AI has NO GPU control — launch_pod uses ONLY this
     (or the app's VRAM-aware auto-pick when it is empty). The AI can never
     change it.
+
+    use_baked_image (2026-09-22, user request): the user's "Use pre-built
+    ComfyUI image" toggle, persisted in the frontend and sent with every agent
+    run. The AI has NO control over it — launch_pod uses ONLY this value.
     """
-    global _server_user_gpu_id
+    global _server_user_gpu_id, _server_use_baked_image
     _server_user_gpu_id = str(user_gpu_id or "").strip()
+    _server_use_baked_image = bool(use_baked_image)
     run_id = f"ag_{uuid.uuid4().hex[:12]}"
     session = AgentSession(
         run_id=run_id,
@@ -1374,8 +1394,9 @@ async def start_agent_run(
     await register_session(session)
     asyncio.create_task(_run_agent(session))
     logger.info(
-        "[AgentLoop] Run %s started (goal=%.80s, %d plan step(s), user GPU: %s).",
+        "[AgentLoop] Run %s started (goal=%.80s, %d plan step(s), user GPU: %s, pre-built image: %s).",
         run_id, session.goal, len(session.plan), _server_user_gpu_id or "(auto — app picks)",
+        "ON" if _server_use_baked_image else "OFF",
     )
     # FULL-PLAN LOGGING (user mandate 2026-08-31): the complete plan (every
     # step's action type + compact payload) is written to dashboard.log at run

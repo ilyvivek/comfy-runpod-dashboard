@@ -178,13 +178,25 @@ desktop_app.py (pywebview window)
        mismatch and FALLS BACK to the default base image + full bootstrap
        (never launches a broken image), and `build_image_cli.py` auto-rebuilds.
      - **"Use pre-built ComfyUI image" toggle:** the GPU tier panel has a
-       checkbox (default OFF — user mandate 2026-09-01). The toggle is
-       SESSION-ONLY and NEVER persisted: it always resets to OFF on every app
-       start, even if the user toggles it ON during a session. When OFF, the
+       checkbox (default OFF). PERSISTED (2026-09-22, user request): the
+       checkbox state is saved in the browser's localStorage and RESTORED on
+       every app start, so the user's choice survives restarts. When OFF, the
        pod uses the default base image and downloads EVERYTHING at boot (the
        classic flow before the image existed) — a safe bypass if the baked
        image is broken. Sent as `use_baked_image` in the pod-start request;
-       honored in `create_pod`. The AI's launch_pod also defaults to OFF.
+       honored in `create_pod`. The AI's launch_pod uses the SAME persisted
+       value (sent with every agent run as `use_baked_image` in
+       `/api/agent/start`) — the AI can NEVER change it.
+     - **KNOWN ISSUE (deferred 2026-09-22, user request — fix later):** with
+       the toggle OFF, a pod can HANG at the "Downloading ComfyUI itself"
+       stage: the pod-side `git clone` of ComfyUI stalls (RunPod/GitHub
+       network variance on some nodes) and model downloads never begin. Seen
+       live 2026-09-21 21:41 + 21:44 (pods bmiiatgazkx1ii, otbxtn1qh5z1eb —
+       archived pod logs end at "Cloning into '/ComfyUI'..."). The bootstrap's
+       300 s git-clone timeout eventually fails loudly, but the user usually
+       terminates first. Workaround: turn the toggle ON (the baked image skips
+       the clone entirely). A future fix should add retry/fallback logic for
+       the clone stage (e.g. retry the clone, or fall back to a cached copy).
      - **Pod-based build (the user's only option — their PC crashes on the
        ~20 GB local build):** `scripts/build_image_on_pod.py` builds + pushes
        images ON a RunPod pod (buildah + skopeo, no Docker daemon — dockerd
