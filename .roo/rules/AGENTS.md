@@ -265,6 +265,7 @@ The Playwright UI test harness lives in [`scripts/test/`](../scripts/test/) (mir
 - The file tracks modifications the user wants now and later. Structure: a `Now:` section (implement when asked), a `To verify:` section (recently implemented mods awaiting log verification), and a `Later:` section (brainstorm/plan only — do NOT implement until the user moves an item to Now or explicitly asks).
 - When the user says "implement the changes in Mods_to_make.md" (or similar), READ the file and implement the `Now:` items WITHOUT editing the file. Marking items done is the USER's job.
 - Items in `Later:` may be discussed/brainstormed when asked, but never implemented on your own initiative.
+- **LINE-NUMBER REFERENCES (user mandate 2026-09-23):** whenever referring to a specific mod in the file, ALWAYS cite its line number (e.g. "the stall-history mod at [Mods_to_make.md:5](../../Mods_to_make.md#L5)") so the user knows exactly which mod is meant — the file's sections are loose paragraphs and a line number is the only unambiguous locator. Re-read the file first to get the CURRENT line numbers; they shift whenever the user edits the file.
 
 ### 20.1 Reference-trigger protocol (user mandate 2026-09-23)
 
