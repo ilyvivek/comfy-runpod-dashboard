@@ -1,7 +1,27 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-seventeenth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-eighteenth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 118 (2026-09-23) — SPEED CAMPAIGN: 3 CONSECUTIVE GENERATIONS + FULL PHASE-TIMING ANALYSIS (NO code changes, NO exe rebuild needed):**
+the user asked to run the harness (prompt "Create image", 5-min cap, ONE attempt per run) until
+3 consecutive successful generations, with a deep pod-performance analysis after each run to find
+the weak points in the generation sequence. RUNS (all 3 generated images; pods auto-terminated):
+run 1 17:03 pod wgijkgci88i5n5 PASS 10/10, prompt→image 3:57 (planning 25 s, boot 64 s, sampling
+87 s); run 2 17:08 pod yizeae1xmkicmq PASS 10/10, 3:43 (planning 33 s, boot 55 s, sampling 86 s);
+run 3 17:12 pod k7m3a52f78au85 image saved 17:17:34 — 4:59.2, missed the harness cap by <1 s
+(harness FAIL 9/10) BUT the user RULED IT A SUCCESS (image generated). Run 3's overrun root cause:
+AI planning took 109 s (11,407 reasoning chars vs 470/610 in runs 1-2) — model-inherent
+glm-5.3-flash deliberation variance; everything pod-side was identical to the passing runs.
+SPEED FINDINGS (ranked, full detail + proposed fixes in Section 3BK): (1) SAMPLING ~86-88 s =
+37-40% of total — RTX A5000 is slow; RTX 3090 ($0.22) is cheaper AND faster but the user's 24 GB
+UI pick pins A5000 first on the ladder; (2) AI PLANNING 25-109 s = the biggest VARIANCE source;
+(3) model load into VRAM ~18-20 s; (4) bootstrap non-download overhead ~30-40 s (git clone + pip)
+— the baked-image toggle (OFF) would cut it; (5) launch prep ~13 s with DOUBLE URL resolution
+(all 9 URLs resolved twice per launch) + 9 size HEADs (no stored size_mb) + a guaranteed
+COMMUNITY-cloud rejection (~1.5-2 s every run); (6) minor: reporter MB/s figures misleading,
+"file=-" parse oddity, run-1 GenQueue prefetch line. CONFUSION LEDGER: +1 new entry (run 3:
+Krea2-realism-V2 purpose UNKNOWN) — propose the user define it via edit_model_notes. NO code
+changes were made → NO rebuild; findings await user decisions (Section 3BK).
 **START HERE — SESSION 117 (2026-09-23) — STALL-SEARCH VARIANT FIX (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
 the user said "mods to make" (§20.1 protocol). DIAGNOSED WITH EVIDENCE (dist/dashboard.log
 15:53-15:55): the stall history DID record both stalled URLs (gonzalomoKrea2_v20_3036443 →
@@ -2069,6 +2089,43 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3BK. SPEED-OPTIMIZATION FINDINGS FROM THE 3-RUN CAMPAIGN (session 118, 2026-09-23 — DECISIONS PENDING, no code changed)
+
+Three harness runs (prompt "Create image", 5-min cap, ONE attempt each) ALL generated images;
+pods auto-terminated each time. Prompt→image totals: run 1 3:57, run 2 3:43, run 3 4:59
+(AI-planning spike; the user ruled run 3 a success). Ranked weak points:
+
+1. **SAMPLING ~86-88 s (37-40% of total):** 12 steps × ~7.2 s/step at 2048x1152 on RTX A5000
+   (SECURE, $0.27). The ladder put A5000 first because the user's UI pick is 24 GB ("the user's
+   pick goes first"), but RTX 3090 @COMMUNITY $0.22 is BOTH cheaper AND ~1.5x faster, and
+   RTX 4090 @COMMUNITY $0.34 is ~2x faster. PROPOSAL (needs user approval): a speed-aware GPU
+   preference — when the user's pick is auto, order same-VRAM options by estimated sampling
+   speed per dollar (3090 before A5000). NOT implemented.
+2. **AI PLANNING 25 s / 33 s / 109 s:** the single biggest VARIANCE source (run 3's 11,407-char
+   deliberation nearly blew the 5-min cap; the image landed 0.9 s past it). Levers: the ⚙ model
+   dropdown (a lower-reasoning model) or tighter Speed-discipline guidelines. Model-inherent;
+   no code bug.
+3. **MODEL LOAD INTO VRAM ~18-20 s:** 12.9 GB int8 UNET + 5.7 GB encoder from cold container
+   disk before sampler step 1. Largely unavoidable on a fresh pod.
+4. **BOOTSTRAP NON-DOWNLOAD OVERHEAD ~30-40 s:** container start + git clone ComfyUI + pip
+   install before downloads/launch. The baked-image path (ghcr.io/comfyrunpod/comfy-base:latest
+   is present) would cut this — the user's toggle is OFF. PROPOSAL: turn the pre-built image
+   toggle ON (user decision; models still download ~25-30 s at ~700-900 MB/s).
+5. **LAUNCH PREP ~13 s:** all 9 model URLs are resolved TWICE per launch (once for the bootstrap
+   script, again for disk sizing) + 9 size HEADs every launch (no size_mb stored in the recipe
+   library) + attempt 1 (COMMUNITY) is rejected EVERY run ("no instances currently available",
+   ~1.5-2 s). PROPOSALS: cache URL resolutions per session; store size_mb in the recipe library
+   after the first HEAD; remember recent COMMUNITY rejections within the session. NOT implemented.
+6. **Minor / diagnostics-only:** the boot reporter's MB/s figures are misleading (showed
+   41.9 MB/s while the real average was ~700+); "Model download COMPLETE: - (21301.8 MB)"
+   file="-" parse oddity; run 1 logged a GenQueue prefetch "Queued live download" of the 20 GB
+   diffusion model AFTER boot (did not block generation — verify it skips existing files).
+
+CONFUSION LEDGER: +1 (run 3): "Krea2-realism-V2 — untested/unknown purpose". PROPOSED FIX: the
+user defines its purpose via an edit_model_notes approval card (or blacklists it) so the AI stops
+flagging it. WATCH: run 3's AI added a set_disk 45 GB step (worked fine); run 2 swapped the
+diffusion model to krea2TurboOfficialComfy_krea2TurboInt8 (same 12.9 GB size, same speed).
 
 ### 3BJ. VERIFY THE MALFORMED-CARD FIX (session 114, 2026-09-23 — pending user verification)
 
