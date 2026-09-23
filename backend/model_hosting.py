@@ -41,7 +41,9 @@ from typing import Any
 
 import httpx
 
+from backend.civitai import is_civitai_url, resolve_final_download_url
 from backend.config import (
+    CIVITAI_API_KEY,
     HF_TOKEN,
     R2_ACCOUNT_ID,
     R2_ACCESS_KEY_ID,
@@ -104,13 +106,48 @@ def r2_size_warning(size_mb: float) -> str | None:
 # --------------------------------------------------------------------------- #
 
 async def _download_to_temp(original_url: str, filename: str) -> tuple[Path, float]:
-    """Download the model to a temp file on the local computer. Returns (path, size_mb)."""
+    """Download the model to a temp file on the local computer. Returns (path, size_mb).
+
+    CIVITAI AUTH FIX (2026-09-23, seen live): re-hosting a Civitai model failed
+    with HTTP 401 because this download sent NO credentials. Civitai download
+    URLs require the user's API key (a browser works only because it is logged
+    in). Mirrors the pod-side logic in runpod_manager.generate_bootstrap_script:
+      1. Resolve the Civitai URL to its final address (usually a presigned
+         Cloudflare R2 URL) — the resolver itself sends the bearer key.
+      2. Send the Authorization header ONLY if the final URL is STILL a Civitai
+         domain — presigned R2 URLs REJECT an extra auth header (S3 signature
+         validation fails).
+      3. HuggingFace URLs get the HF token when one is configured.
+    """
+    url = original_url
+    headers: dict[str, str] = {}
+    if is_civitai_url(url):
+        try:
+            resolved = await resolve_final_download_url(url)
+        except Exception as exc:
+            logger.warning("[ModelHosting] Could not resolve Civitai URL for %s: %s (using original)", filename, exc)
+            resolved = url
+        if resolved:
+            url = resolved
+        if is_civitai_url(url) and CIVITAI_API_KEY:
+            headers["Authorization"] = f"Bearer {CIVITAI_API_KEY}"
+    elif "huggingface.co" in url and HF_TOKEN:
+        headers["Authorization"] = f"Bearer {HF_TOKEN}"
+
+    auth_label = "civitai bearer key" if ("Authorization" in headers and is_civitai_url(url)) else (
+        "hf token" if "Authorization" in headers else "none (presigned or plain URL)"
+    )
+    logger.info(
+        "[ModelHosting] Re-host download for %s: auth=%s, url starts with: %s",
+        filename, auth_label, url[:100],
+    )
+
     with tempfile.NamedTemporaryFile(prefix="hosting_upload_", suffix=".bin", delete=False) as tmp:
         tmp_path = Path(tmp.name)
     try:
         timeout = httpx.Timeout(3600.0, connect=30.0)
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            async with client.stream("GET", original_url) as resp:
+            async with client.stream("GET", url, headers=headers) as resp:
                 if resp.status_code != 200:
                     raise RuntimeError(f"Download from the original URL failed (HTTP {resp.status_code}).")
                 with open(tmp_path, "wb") as f:

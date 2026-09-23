@@ -2239,6 +2239,14 @@ persists even if the pod is later auto-terminated. The user can:
   Status endpoint: `GET /api/hosting/status` (booleans only, NEVER keys).
   Upload endpoint: `POST /api/pod/models/upload-to-host` {filename,
   original_url, provider} — can take many minutes for large models.
+  The upload's re-host download (model -> local temp file -> provider) sends
+  Civitai/HF credentials since the 2026-09-23 401 fix: Civitai URLs are
+  resolved to the final address first (the resolver itself sends the bearer
+  key) and the key is attached ONLY if the final URL is still a Civitai
+  domain (presigned Cloudflare URLs reject an extra auth header). Before the
+  fix, re-hosting a Civitai model failed "Download from the original URL
+  failed (HTTP 401)" while the pod-side download and the user's logged-in
+  browser both worked.
 
 **The stall popup fires during AGENT and MANUAL generations too (fix
 2026-09-20, seen live 17:15 run):** the AgentLoop's generate path and the

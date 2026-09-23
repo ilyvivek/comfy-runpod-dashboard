@@ -1,7 +1,24 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-second handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 103 (2026-09-23) — CIVITAI RE-HOST 401 FIXED (exe REBUILT + committed + pushed, pending user verification):**
+the user reported "a stalled model wasn't able to download; I downloaded it manually through the URL and it worked".
+DIAGNOSED WITH EVIDENCE (`dist/dashboard.log` + the user's screenshot of the stall popup): the POD download actually
+SUCCEEDED (`Model download COMPLETE: krea2TurboOfficialComfy_krea2TurboInt8.safetensors` at 00:16:39 — the popup fired
+only because the speed was 2-6 MB/s); what failed was the "Upload to Zenodo" re-host step: "Stall upload FAILED ...
+Download from the original URL failed (HTTP 401)". ROOT CAUSE: `_download_to_temp` in
+[`backend/model_hosting.py`](backend/model_hosting.py) sent a BARE GET with NO Civitai credentials (the user's browser
+works because it is logged into Civitai; the pod-side downloader works because it resolves the URL and sends the
+bearer key). FIXED: the re-host download now (1) resolves Civitai URLs via `resolve_final_download_url` (which itself
+sends the key), (2) attaches `Authorization: Bearer <CIVITAI_API_KEY>` ONLY if the final URL is still a Civitai domain
+(presigned Cloudflare URLs REJECT an extra auth header), (3) sends the HF token for HuggingFace URLs; loud log line
+"[ModelHosting] Re-host download for <file>: auth=<...>" added. VERIFIED LIVE with a 1 MB probe of the EXACT failing
+URL (civitai.com/api/download/models/3091481): resolved to the Cloudflare delivery address, HTTP 200, 1 MB read
+(was 401 before). Knowledge file §19 synced; 2 new verify markers in
+[`scripts/verify_built_exe.py`](scripts/verify_built_exe.py) — ALL MARKERS IN BUNDLE. NOT changed (user chose
+"only fix the auth headers"): the stall-popup re-fire-after-completion nag and the popup's misleading wording.
+USER TEST (stall → Upload to Zenodo on a Civitai model) is in the session-103 completion summary.
 **START HERE — SESSION 102 (2026-09-23) — EXPERIMENT FEATURE EXTENDED: MODEL/LoRA KNOWLEDGE + COMBINATION TESTS (exe REBUILT + committed + pushed, pending user verification per Section 3BF):**
 the user asked to extend the 🧪 Experiment feature so experiments also teach the AI what specific
 LoRAs and models are FOR and how they compare (the AI's thinking had revealed it did not know how

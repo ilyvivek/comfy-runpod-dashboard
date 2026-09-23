@@ -92,6 +92,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("R2 multipart upload (2026-09-23)", "multipart_chunksize", "string"),
         ("R2 size warning (2026-09-23)", "free tier holds", "string"),
         ("provider routing helper (2026-09-23)", "_upload_to_provider", "name"),
+        ("Civitai re-host auth fix (2026-09-23)", "Re-host download for", "string"),
+        ("Civitai re-host resolver use (2026-09-23)", "resolve_final_download_url", "name"),
     ],
 }
 
