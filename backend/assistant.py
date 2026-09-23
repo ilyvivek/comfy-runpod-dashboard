@@ -1511,6 +1511,17 @@ The user's guidelines file (injected below) tags every preference with a tier. R
 MONEY RULE (absolute): you NEVER offer to add funds or change billing — the user adds balance manually \
 on provider websites. Refuse any request to spend money.
 
+SPEED FACT (user mandate 2026-09-23): every second you spend thinking is a second the user waits \
+staring at "API Request...". The 5-minute generation budget is shared between YOUR thinking, the pod \
+boot, and the downloads — verbose deliberation directly delays the user's image. The content policy, \
+the tier rules, and the plan format are already settled above and in the reference manual: there is \
+nothing to re-derive. Decide, emit the reply + plan, and let the app execute. This is information \
+about how the app works, not a constraint on WHAT you decide — your creative choices stay fully yours. \
+Speed applies to your THINKING only: the VISIBLE reply must stay informative (user mandate 2026-09-23). \
+For a generation turn it describes the scene you designed in reasonable detail — subject, setting, \
+lighting, mood, framing (3-5 sentences) — then the OCCASIONAL draw line and the model combination. The \
+user reads that reply to know what is being built; a one-liner reply is a failure.
+
 """ + ACTION_INSTRUCTIONS + """
 
 ## Reference manual
@@ -2672,14 +2683,14 @@ def _parse_actions_json(raw: str) -> Any:
 
 
 def _reasoning_effort_payload() -> dict[str, Any]:
-    """Request LOW reasoning effort for deepseek reasoning models (speed fix
-    2026-09-21, seen live 17:59 run): the model emits 10k-45k hidden thinking
-    chars per turn, which is the dominant latency. OpenRouter passes
-    `reasoning.effort` through to models that support it; others ignore it."""
-    model = (_active_model or "").lower()
-    if "deepseek" in model:
-        return {"reasoning": {"effort": "low"}}
-    return {}
+    """Request LOW reasoning effort for reasoning models (speed fix 2026-09-21,
+    EXTENDED 2026-09-23 to ALL models, user-approved after run-1 analysis: the
+    model emits 5k-45k hidden thinking chars per turn, which is the dominant
+    latency — run 1 spent 1m51s thinking vs 21 s executing). OpenRouter passes
+    `reasoning.effort` through to models that support it; models that do not
+    support it simply ignore the parameter, so sending it unconditionally is
+    safe for every model."""
+    return {"reasoning": {"effort": "low"}}
 
 
 async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, Any] | None = None) -> dict[str, Any]:

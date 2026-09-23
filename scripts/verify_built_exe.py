@@ -75,6 +75,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("markdown-plan fence fallback (2026-09-22)", "it contained Markdown/YAML text", "string"),
         ("plan step-shape validator (2026-09-22)", "_normalize_plan_steps", "name"),
         ("unrunnable-step honest retry (2026-09-22)", "UNRUNNABLE step(s)", "string"),
+        # SESSION 99 (2026-09-23, user-approved after run-1 analysis): LOW
+        # reasoning effort is now requested for ALL models (OpenRouter ignores
+        # it where unsupported) and a SPEED FACT line tells the AI its thinking
+        # time directly delays the user's image.
+        ("reasoning effort low for ALL models (2026-09-23)", "EXTENDED 2026-09-23 to ALL models", "string"),
+        ("speed-fact prompt line (2026-09-23)", "SPEED FACT (user mandate 2026-09-23)", "string"),
     ],
 }
 
