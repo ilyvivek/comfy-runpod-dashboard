@@ -146,11 +146,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("model_info web tool (2026-09-23)", "_model_info_lookup", "name"),
         ("model_info parser key (2026-09-23)", "model_info", "string"),
         ("comparison verdicts instruction (2026-09-23)", "COMPARISON VERDICTS ON THE MODEL", "string"),
-        ("model knowledge lookup instruction (2026-09-23)", "MODEL KNOWLEDGE + model_info LOOKUP", "string"),
+        ("model knowledge lookup instruction (2026-09-23)", "MODEL KNOWLEDGE + LOOKUP ROUTING", "string"),
         # 2026-09-23 (user-approved AI-search policy): generation-only selection
         # scope + research-is-different wording + edit_model_notes url field.
         ("AI-search policy reword (2026-09-23)", "RESEARCH IS DIFFERENT", "string"),
         ("model_info research pointer (2026-09-23)", "knowledge section 13.5", "string"),
+        # 2026-09-23 (live confusion fix): model_info is Civitai-link-only —
+        # the lookup instruction + snapshot UNKNOWN line now route by URL type.
+        ("lookup routing by URL type (2026-09-23)", "ROUTED BY THE MODEL'S URL TYPE", "string"),
+        ("snapshot UNKNOWN routing line (2026-09-23)", "look it up ROUTED BY URL TYPE", "string"),
     ],
     "backend.agent_loop": [
         # 2026-09-23 (user-approved plan): edit_model_notes action.

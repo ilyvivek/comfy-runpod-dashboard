@@ -2,6 +2,24 @@
 
 Written 2026-09-23 (hundred-and-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 111 (2026-09-23) — THINKING-BLOCK ANALYSIS: LOOKUP ROUTING + MECHANICS CLARIFIED (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
+the user captured the agent's thinking with the NEW per-block copy button (it works) and asked me to find
+the confusion. ANALYSIS: the agent reasoned WELL about the root cause (HF URLs → no Civitai metadata
+auto-capture → purpose UNKNOWN; official Comfy-Org/Qwen files have NO Civitai page at all; one Civitai
+file had an empty description) but GUESSED at mechanics in 5 places, and ONE GUESS WAS WRONG: it planned
+model_info lookups for HF-HOSTED models — model_info only reads a Civitai link ALREADY in the library, so
+those lookups always fail (exactly what happened in the earlier conversation). The system prompt itself
+steered it there. FIXED: (1) assistant.py MODEL KNOWLEDGE instruction renamed to "MODEL KNOWLEDGE +
+LOOKUP ROUTING" and now routes by URL TYPE (civitai.com link → model_info; HF/other → knowledge §13.5
+Civitai JSON search fetch); (2) the snapshot's "purpose: UNKNOWN" line carries the same routing; (3) NEW
+knowledge §13.5 "Mechanics" block documents the 6 exact rules the agent had to guess: model_info is
+Civitai-link-only; turn = one user message (3 web-tool calls per USER MESSAGE, multiple blocks in one
+reply OK, they run in one round-trip); edit_model_notes empty find = APPEND (don't guess current text);
+one app-actions block can carry MULTIPLE actions; structural facts evidenced by the library are NOT
+guessing (cite the evidence); never build a URL from memory — from live lookup data is OK, app verifies
+on approval. dist knowledge copy synced; py_compile + AST pass; 2 new verify markers + 1 renamed; exe
+REBUILT — ALL MARKERS IN BUNDLE (one stale-marker false alarm fixed by updating the marker string, the
+build itself was fresh).
 **START HERE — SESSION 110 (2026-09-23) — GUIDELINES CONTRADICTION FIXED + Mods_to_make.md UI MODS (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
 follow-up to session 109: the user tested and the agent's second response was slow/confused (24k+27k+9k
 reasoning chars, 3 attempts, a malformed-JSON repair) BUT the new flow WORKS — the agent fetched the

@@ -2039,6 +2039,37 @@ API URL directly instead of burning a call on a generic search engine first.
 library. Record the facts you learned in the same way (field `purpose`,
 `use_when`, …). Never save anything without the approval card.
 
+**Mechanics — the exact rules, so you never have to guess them (added
+2026-09-23 after live deliberation):**
+
+1. **model_info is CIVITAI-LINK-ONLY.** It reads the Civitai link ALREADY
+   stored in the library entry. For a model whose url is HuggingFace (or any
+   non-Civitai link) it returns "no Civitai link" and does nothing — do NOT
+   spend a call on it for those. Route by URL type: civitai.com link →
+   `model_info`; HF/other link → the fetch recipes above.
+2. **Turn = one user message.** The 3-web-tool cap is per USER MESSAGE, not
+   per reply attempt: the app executes your blocks, feeds the results back,
+   and you continue — all within the same turn. You MAY emit several web-tool
+   blocks in ONE reply (e.g. three `model_info` blocks at once); they run in a
+   single round-trip. Once 3 calls are spent, no more web tools until the
+   user's next message — plan the order accordingly.
+3. **edit_model_notes find/replace:** `find` must appear VERBATIM in the
+   field's current value. When the field is EMPTY (the usual case for
+   `purpose: UNKNOWN`), use `"find": ""` — an empty find APPENDS the
+   replacement. Do not guess the current text.
+4. **One app-actions block can carry MULTIPLE actions** — bundle all your
+   edit_model_notes proposals for the turn into ONE block; the user reviews
+   and approves them together.
+5. **Structural facts are NOT guessing.** A purpose evidenced by the library
+   itself (e.g. every Krea-2 recipe pairs the qwen VAE + qwen3vl encoder; the
+   turbo-rank-64 LoRA's own author note says it is "for use with Krea 2 Raw")
+   may be recorded via edit_model_notes WITH THE EVIDENCE CITED. Guessing =
+   inventing a purpose with no evidence; citing evidence is recording.
+6. **Never build a download URL from memory.** A URL constructed from a
+   version id RETURNED BY A LIVE LOOKUP is allowed (the app verifies it when
+   the user approves the save), but prefer copying the exact `downloadUrl`
+   from the version JSON when it is present.
+
 ## 14. Debugging playbook
 
 When a generation or boot fails, diagnose systematically. Read the "Recent app

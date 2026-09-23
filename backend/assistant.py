@@ -745,17 +745,24 @@ LoRAs, and settings actually work. Two ways to explore:
      user approves separately.
   A purpose learned this way is VERIFIED — record it even if the user's
   belief differed from what the images showed.
-- MODEL KNOWLEDGE + model_info LOOKUP (user-approved plan 2026-09-23): every
-  building block in your snapshot now carries the model's knowledge (purpose,
-  trigger words, author description, strengths/weaknesses, works-with /
-  conflicts, comparisons). When a model's knowledge says "purpose: UNKNOWN",
-  DO NOT guess: emit a web-tool block with {"model_info": "<filename>"} to
-  fetch its Civitai page facts (read-only knowledge lookup — model SELECTION
-  still comes ONLY from the library). If the lookup still does not settle it,
-  design an isolation test or ask the user after the run. When the lookup
-  reveals facts missing from the record, propose an edit_model_notes action
-  (user-approved diff) so the knowledge persists ON THE MODEL — it then
-  follows the model across every recipe.
+- MODEL KNOWLEDGE + LOOKUP ROUTING (user-approved plan 2026-09-23; routing
+  clarified 2026-09-23 after live confusion): every building block in your
+  snapshot now carries the model's knowledge (purpose, trigger words, author
+  description, strengths/weaknesses, works-with / conflicts, comparisons).
+  When a model's knowledge says "purpose: UNKNOWN", DO NOT guess — look it up,
+  ROUTED BY THE MODEL'S URL TYPE:
+  * url is a civitai.com link → emit {"model_info": "<filename>"} (fetches that
+    Civitai page's facts).
+  * url is a HuggingFace (or other non-Civitai) link → model_info CANNOT help
+    (it only reads a Civitai link already stored in the library) — use the
+    knowledge section 13.5 fetch recipes instead: fetch the Civitai JSON search
+    (civitai.com/api/v1/models?query=<name>) and match the exact filename.
+  Read-only knowledge lookup only — model SELECTION still comes ONLY from the
+  library. If the lookup still does not settle it, design an isolation test or
+  ask the user after the run. When the lookup reveals facts missing from the
+  record, propose an edit_model_notes action (user-approved diff) so the
+  knowledge persists ON THE MODEL — it then follows the model across every
+  recipe.
 - COMPARISON VERDICTS ON THE MODEL (user-approved plan 2026-09-23): when two
   or more library models advertise the SAME quality (e.g. two "realism"
   checkpoints) and the guidelines do not already settle which to use, pick
@@ -1891,7 +1898,7 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
                     bits.append(f"[{m['confidence']}]")
                 out.append("      " + " | ".join(bits))
             else:
-                out.append("      purpose: UNKNOWN — run a model_info web-tool lookup for this filename, or design an isolation test, or ask the user after the run; do NOT guess silently")
+                out.append("      purpose: UNKNOWN — look it up ROUTED BY URL TYPE: civitai.com link → {\"model_info\": \"<filename>\"}; HuggingFace/other link → model_info CANNOT help, fetch the Civitai JSON search instead (knowledge section 13.5). Or design an isolation test, or ask the user after the run; do NOT guess silently")
             return out
         for ck in bb_ckpts:
             lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'}{_dead_flag(ck.get('url'))} | max_resolution: {_mr(ck)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself) | contexts: {', '.join(ck.get('contexts') or [])}")
