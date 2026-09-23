@@ -4329,8 +4329,22 @@ async function init() {
             // with MISSING find/replace fields, which rendered as approvable-
             // looking diffs saying replace "undefined" with "undefined".
             // Show a clear skipped-card instead — never an empty diff.
+            // GUARD FIX (live bug 2026-09-23): empty find = APPEND for
+            // edit_recipe_notes AND edit_model_notes (update_recipe_notes /
+            // update_model_notes both append when find is empty) — five VALID
+            // append proposals (find:"") were wrongly flagged malformed here.
+            // The 2026-08-25 bug was fields MISSING entirely (undefined), not
+            // an empty-string find. Malformed now means: nothing to write (both
+            // sides empty) for the append-capable types, or an empty find for
+            // the strict find/replace types (edit_knowledge / edit_guidelines —
+            // their backend rejects an empty search text).
             const isModelNotesValued = action.type === "edit_model_notes" && action.value !== undefined && action.value !== null;
-            if (!String(action.replace || "").trim() || (action.type !== "edit_recipe_notes" && !isModelNotesValued && !String(action.find || "").trim())) {
+            const appendCapable = action.type === "edit_recipe_notes" || action.type === "edit_model_notes";
+            const guardFind = String(action.find || "");
+            const guardReplace = String(action.replace || "");
+            if (!isModelNotesValued && (appendCapable
+                    ? (!guardReplace.trim() && !guardFind.trim())
+                    : (!guardReplace.trim() || !guardFind.trim()))) {
                 const info = document.createElement("div");
                 info.className = "diff-box";
                 info.style.borderColor = "rgba(248, 113, 113, 0.55)";

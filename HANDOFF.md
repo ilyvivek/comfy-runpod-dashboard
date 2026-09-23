@@ -1,7 +1,42 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-fourteenth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 114 (2026-09-23) — MALFORMED-CARD BUG FIXED + SPEED RULES ADDED (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
+the user pasted the 13:04 agent transcript (5 edit_model_notes cards all flagged "Malformed —
+find/replace text was missing") and asked what happened + how to make the agent faster. LOG-VERIFIED
+ROOT CAUSE: the AI's actions were VALID — backend/assistant.py emitted 5 well-formed edit_model_notes
+actions with "find": "" (append semantics) and full replace text (dashboard.log 13:04:26 "AI ACTIONS
+(5)"), and the backend apply path (recipe_library.update_model_notes) fully supports empty-find append.
+The bug was the FRONTEND guard (frontend/app.js ~line 4333, added 2026-08-25 for actions with fields
+MISSING entirely): it required a non-empty find for edit_model_notes unless a structured "value" was
+present, so every legitimate append proposal (find:"") was wrongly flagged malformed. FIXED: the guard
+now treats edit_recipe_notes + edit_model_notes as append-capable (malformed only when BOTH find and
+replace are empty/missing); edit_knowledge/edit_guidelines keep the strict both-sides-required rule
+(their backend rejects an empty search text). SPEED RULES ADDED after reading the 16.7k-char thinking:
+knowledge §13.5 mechanics rule 2 gained "THE APP DOES THE COUNTING" (never re-derive the web-tool cap
+audit — the app's result message is authoritative) + new rules 7 (recording an evidenced fact IS the
+deliverable — propose immediately, no worthiness debate) and 8 (re-propose = re-emit the SAME block,
+no re-planning); guidelines Speed discipline gained the same three rules. dist knowledge + guidelines
+copies synced; node --check PASS; exe REBUILT — ALL MARKERS IN BUNDLE. NOTE: the 13:06 re-propose turn
+already worked (1020 reasoning chars, attempt 1) — the cards it emitted were ALSO swallowed by the
+same frontend guard, so the user never saw approvable cards from either turn.
+**START HERE — SESSION 113 (2026-09-23) — SESSION END (New chat requested). STATE AT HANDOFF:**
+the user ran the agent again after the session-111/112 instruction fixes. LOG-VERIFIED OUTCOME
+(dist/dashboard.log 12:49–12:55): the agent COMPLETED its response — 4 web-tool lookups across the
+turn (SBBT model_info, Dubnitskiy model_info [404 — dead version id 2196819], Krea2-realism Civitai
+search [no exact-filename match], Dubnitskiy Civitai search [found the style facts]) and PROPOSED
+2 edit_model_notes approval cards at 12:55:29 (SBBT_B_e46 purpose correction: "VERIFIED (Civitai
+lookup): anime CHARACTER LoRA — NOT a breast-shaping LoRA, wrong base family for Krea-2" + a second
+edit, likely the Dubnitskiy style purpose). NO APPROVAL events in the log yet — the database is NOT
+updated until the USER clicks the green approve on those cards (by design: every permanent change
+needs explicit approval). NEXT CHAT: ask the user whether they approved the two cards; if approved,
+verify the library records changed (dist/recipe_library.json); the remaining UNKNOWN models
+(Krea2-realism-V2, lenovo_krea2, z_image_turbo_ukgirl, Famegrid_Z_Image — all HF-hosted) can be
+settled via their HF README fetches in a later turn. Sessions 109–112 work (AI-search policy,
+guidelines contradiction fix, lookup routing, mechanics block, speed discipline, Mods_to_make.md UI
+mods) is all REBUILT into the exe and pending user verification.
+**START HERE — SESSION 112 (2026-09-23) — SPEED DISCIPLINE ADDED TO THE BINDING GUIDELINES (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
 **START HERE — SESSION 112 (2026-09-23) — SPEED DISCIPLINE ADDED TO THE BINDING GUIDELINES (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
 the user's goal: the agent must act as fast as possible without losing accuracy/adherence — no more
 minutes-long thinking that then fails the request. Analyzed the full captured transcript (the copy
@@ -1935,6 +1970,20 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3BJ. VERIFY THE MALFORMED-CARD FIX (session 114, 2026-09-23 — pending user verification)
+
+The exe is REBUILT with the frontend guard fix: edit_model_notes / edit_recipe_notes proposals
+with an EMPTY find (append semantics) now render as normal approvable red/green cards instead of
+"⚠ Malformed — find/replace text was missing". The user verifies in the app:
+
+- Step -> Ask the assistant something that makes it propose model facts, e.g.
+  "Record on krea2_raw_int8_convrot that it is the official Comfy-Org Krea 2 Raw release".
+- Expected -> ONE red/green approval card per model with the green side holding the new text
+  (red side empty = append); clicking the green Approve saves it and the model's purpose in the
+  library updates. dashboard.log shows "[RecipeLib] User-approved knowledge edit on model ...".
+- What failure looks like -> Cards again say "⚠ Malformed edit_model_notes proposal" — paste the
+  transcript + the log lines to the next chat (the guard condition is frontend/app.js ~line 4345).
 
 ### 3BI. VERIFY THE AI-SEARCH POLICY (session 109, 2026-09-23 — pending user verification)
 
@@ -4359,84 +4408,12 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 ## 5. Transfer sentence (for the user)
 
-**SESSION 97 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
+**SESSION 114 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
 `.roo/rules/AGENTS.md`) in the project root, then continue with the pending work
-in HANDOFF.md section 3 — **START with section 3BB** (continue the 5-consecutive
-harness streak with prompt "Create image" and the 5-minute cap: FIRST commit +
-push the session-97 changes (they are NOT yet committed), then re-run
-`scripts\test\run.py ai_agent_generate` until 5 consecutive PASS runs — the
-streak was RESET to 0/5 by the 18:35 planning-latency failure — and after EVERY
-run read the ENTIRE dashboard.log section for that run per the new AGENTS.md
-rule; all session-97 fixes (SFW mandate, harness env-path, dead-URL
-auto-repair + memory, self-correct short-circuit, visual indicators) are in
-the rebuilt exe). Then section 3AZ (the user verifies the
-session-95 fixes in the app: no refusals on "Create image", generate
-auto-launches the pod when the plan omitted launch_pod, invalid model types are
-inferred not stored, and closing the app during a harness run aborts in ~1 s).
-Then 3AX (the user verifies the
-session-93 plan-execution SPEED fixes in the app: the ComfyUI fetch no longer
-stalls, the pip install overlaps the model downloads, the boot is back to
-40-120 s, the size lookups are instant, and the dashboard never shows a bare
-`0/0 MB`). Then keep running the harness `ai_agent_generate` case until there
-are 3 CONSECUTIVE image-generation successes — use the 5-minute cap and the
-pre-built-image toggle OFF (the case forces it), and note that the AI model
-REFUSES the default explicit prompt, so pass a safe prompt via
-`set "CRD_TEST_PROMPT=Create a cinematic photorealistic portrait of a woman in
-warm evening light with soft film grain"` to verify the pipeline speed, or
-switch to a less-censored model to test the explicit path. The exe is REBUILT
-(`dist\ComfyRunPodDashboard.exe`) and committed/pushed (`7bccc58`, `357ccb8`).
-`dist\dashboard.log` was rotated to
-`dist\dashboard.log.2026-09-22-ai-plan-degradation-archived`; read the live log
-before asking the user for evidence (they do not paste logs).
+in HANDOFF.md section 3 — **START with section 3BJ** (verify the malformed-card
+fix: ask the assistant to record model facts and approve the red/green card),
+then continue down the section list.
 
-Read HANDOFF.md and AGENTS.md (now at `.roo/rules/AGENTS.md`) in the project
-root, then continue with the pending work in HANDOFF.md section 3. **START with
-HANDOFF.md section 3AV:** the user must verify the session-91 changes in the
-app — (1) with the "Use pre-built ComfyUI image" toggle ON, a launch uses the
-baked image (the log shows "Launching pod from baked image ... (skips the
-ComfyUI install floor)" and does NOT clone ComfyUI), (2) the Baked Image card's
-log line is honest about whether a base image exists, and (3) a failed queued
-generation is automatically handed to the AI, fixed, and retried (the log shows
-"asking the AI to fix it" then "AI self-correct applied ... retrying"). The
-baked-image fix is ALREADY VERIFIED live via the harness. Then section 3AS: the
-user must verify the session-88 changes in the
-app — (1) the Generation dropdown lists ONLY recipe workflows (AI-composed
-workflows are pruned at startup + after every generation; recipe workflows are
-never touched), (2) the "⚠ Stall actions" button is hidden until the stall
-threshold triggers once, then stays visible, (3) submitting feedback closes
-the viewer, opens the AI panel, and sends the episode, and (4) the AI's
-edit_guidelines actions now consistently use the correct action name — the exe
-is REBUILT and committed/pushed. Then section 3AR: the user must verify the
-session-87 changes (the AI no longer borrows creative ideas from recipes when
-given creative freedom; the three gallery thumbnail buttons 📁 ⬇ 🗑). Then
-section 3AP: the user must verify the session-84 harness abort-on-close (close
-the app mid-run and confirm the harness stops immediately with "The app was
-closed during this check — aborting") and decide on the pending dead-URL fix
-(TeeKaysTittyTime URL 101800 → 404 blocks the queue's model wait; fix =
-auto-repair in the live-download path or replace the URL in the recipe library
-— NEVER blacklist it). Then section 3AO: the user must verify the session-83
-changes in the app (AI never asks clarifying questions for generation requests
-+ brainstorm exception, no refusals, no hedging,
-missing-link skip+notify, no Docker terminal window on close, manual image
-build still works) — the exe is REBUILT and committed/pushed. The session-82
-harness run (3AN) is DONE (boot 3/3 PASS;
-ai_agent_generate 7/8 then 6/8 — session-82 mods verified; the harness
-status-check bug was fixed). The user also verifies the short bullet tests in
-3AM (per-job VRAM floor log, queue-panel GPU note, pod disk reclaim, reclaim
-toggle, plan-is-last format, per-image decision, non-generation question).
-Also still pending from earlier sessions: 3AJ (session-79 generation queue
-verification), 3AI (session-78 clear-chat + stall-popup error visibility),
-3AH (session-77 full-AI-autonomy + pod-auto-stop + viewer-stretch +
-experiment-metadata verification), 3AG (session-76 zoom-to-cursor + Active-time
-+ Krea-2 2K verification), 3AF (session-75 stall-popup relay + 4K resolution +
-experiment intent + viewer-arrow verification — NOTE the 4K default was CHANGED
-to 2K in session 76, so the 3AF "4K 16:9 default" bullet is superseded by 3AG's
-2K bullet), 3AE (session-74 live-progress + experiment-identical-image +
-full-details verification), 3AD (image-viewer overhaul verification), 3AC
-(image viewer + text-only feedback verification) and 3AB (session-72 AI-agent
-generation fixes — commit/push + HF token regeneration). The log at
-`dist\dashboard.log` captures everything — read it before asking the user for
-evidence (they do not paste logs).
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.
 - HF upload: CONFIRMED a CONFIG issue (2026-09-20, log 13:36:09 + 19:55:04):

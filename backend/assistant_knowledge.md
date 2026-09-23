@@ -2053,6 +2053,12 @@ library. Record the facts you learned in the same way (field `purpose`,
    blocks in ONE reply (e.g. three `model_info` blocks at once); they run in a
    single round-trip. Once 3 calls are spent, no more web tools until the
    user's next message — plan the order accordingly.
+   **THE APP DOES THE COUNTING (added 2026-09-23 after live deliberation):**
+   every result message tells you whether you may emit another block. NEVER
+   re-derive or audit the call count yourself, never re-read the cap rule in
+   your thinking, and never deliberate about "the app's accounting" — read the
+   app's reminder and act on it immediately. If it says you may emit one more,
+   emit the single highest-value call with zero deliberation.
 3. **edit_model_notes find/replace:** `find` must appear VERBATIM in the
    field's current value. When the field is EMPTY (the usual case for
    `purpose: UNKNOWN`), use `"find": ""` — an empty find APPENDS the
@@ -2069,6 +2075,15 @@ library. Record the facts you learned in the same way (field `purpose`,
    version id RETURNED BY A LIVE LOOKUP is allowed (the app verifies it when
    the user approves the save), but prefer copying the exact `downloadUrl`
    from the version JSON when it is present.
+7. **Recording an evidenced fact IS the deliverable.** If the user asked for
+   model info and you hold evidence from the library or a live lookup, propose
+   the edit_model_notes card IMMEDIATELY — never spend thinking on whether a
+   proposal is "worth an approval card" (added 2026-09-23 after live
+   deliberation burned minutes on exactly that).
+8. **Re-propose = re-emit, not re-plan.** If the user says your proposals were
+   malformed or skipped, re-emit the SAME app-actions block with the same JSON
+   — no re-planning, no lookups, no re-deriving what you already concluded
+   (added 2026-09-23 after a live re-propose turn).
 
 ## 14. Debugging playbook
 
