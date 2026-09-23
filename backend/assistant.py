@@ -1695,6 +1695,20 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
             # 12-recipe cap and 160/200-char truncations are DELETED. The user
             # was explicit: the AI must ALWAYS have the entire recipe database.
             lines.append("  THEMES ARE A POOL, NOT BANNED MATERIAL (user mandate 2026-09-23): recipe prompts and notes are ALSO the rotation pool of subjects the user has ENJOYED — revisiting a praised theme with fresh variation (new setting/framing/story) is WANTED. Never copy a scene wholesale; prefer a semi-random draw over the safest pick. A theme the user enjoyed must never be treated as forbidden.")
+            # BLACKLIST FILTER FOR RECIPES (fix 2026-09-23, seen live: the
+            # blacklisted PAWGK2.2 LoRA reached the AI through its recipe's
+            # models line): the blacklist filter (session 56) covered ONLY the
+            # building blocks, and session 98's "FULL LIBRARY, NO CAP" change
+            # started rendering EVERY recipe with EVERY model — so a
+            # blacklisted model leaked back into the AI's view via the recipe
+            # section. The SAME blacklist now filters recipe model lines too.
+            # The recipe itself (prompt/notes/settings/other models) stays
+            # fully visible; only the blacklisted filename disappears.
+            try:
+                from backend.model_blacklist import blacklisted_filenames as _blfn
+                _recipe_bl = _blfn()
+            except Exception:
+                _recipe_bl = set()
             for recipe in recipes:
                 # DEAD-URL LABELS INLINE (user mandate 2026-09-23): a model in
                 # the recipe whose URL is verified dead is labeled ON THE SAME
@@ -1711,6 +1725,8 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
                     return ""
                 model_parts = []
                 for m in (recipe.get("models") or []):
+                    if _recipe_bl and m.get("filename") in _recipe_bl:
+                        continue  # blacklisted — hidden from the AI (advisory)
                     model_parts.append(f"{m.get('filename')} ({m.get('type')}){_recipe_dead(m.get('url'))}")
                 models_txt = ", ".join(model_parts)
                 missing = len(recipe.get("missing_links") or [])
