@@ -1,4 +1,4 @@
-"""Comfy RunPod Dashboard — automated test harness.
+ot b"""Comfy RunPod Dashboard — automated test harness.
 
 Plain-English auto-runner for the Comfy RunPod Dashboard desktop app. The
 harness spawns the REAL app (the packaged exe, or source mode), tails its

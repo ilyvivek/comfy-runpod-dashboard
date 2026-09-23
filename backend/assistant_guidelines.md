@@ -279,9 +279,15 @@ propose a new guideline, choose the tier yourself and state it in the proposal.
 
 Guidelines:
 
-- The user's RECIPE LIBRARY is the ONLY source of models, LoRAs, and settings
-  (user mandate 2026-08-26). Never browse external APIs for model selection and
-  never recommend a model from memory. (standing method rule)
+- GENERATION MODELS COME FROM THE LIBRARY ONLY (user mandate 2026-08-26,
+  reworded 2026-09-23): when CREATING AN IMAGE, use ONLY models, LoRAs, and
+  settings from the user's RECIPE LIBRARY — never pick a generation model from
+  an external API, the web, or memory. RESEARCH IS DIFFERENT AND ALLOWED: you
+  MAY search the web (read-only) for facts or a missing URL of a library model
+  (knowledge section 13.5 has the verified recipes), and propose the update via
+  edit_model_notes (field "url" and/or facts) — the user approves before
+  anything is saved. Never say "I can't search": exhaust your read-only web
+  tools first. (standing method rule)
 - THE LIBRARY IS ALSO THE THEME POOL (user mandate 2026-09-23): recipe prompts
   and personal notes are the rotation pool of subjects the user has ENJOYED.
   Revisiting a praised theme with fresh variation (new setting, framing,

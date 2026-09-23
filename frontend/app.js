@@ -347,8 +347,14 @@ function updatePodUi(status) {
     session.textContent = `$${(status.estimated_cost || 0).toFixed(4)}`;
     session.classList.toggle("billing", status.status === "running");
     // ACTIVE TIME (user request 2026-09-20): show how long the pod has been
-    // RUNNING (runtime_minutes), not how long it has been idle.
-    $("cost-idle").textContent = `${status.runtime_minutes || 0} min`;
+    // ACTIVE TIME in mm:ss (Mods_to_make.md "Now", 2026-09-23): the backend now
+    // sends second-precision runtime_seconds; fall back to whole minutes when
+    // an older backend does not. Minutes run past 59 for long sessions (e.g.
+    // 75:05) — mm:ss literally, as requested.
+    const rtSec = Number(status.runtime_seconds);
+    $("cost-idle").textContent = (Number.isFinite(rtSec) && rtSec > 0)
+        ? `${String(Math.floor(rtSec / 60)).padStart(2, "0")}:${String(Math.floor(rtSec) % 60).padStart(2, "0")}`
+        : `${String(status.runtime_minutes || 0).padStart(2, "0")}:00`;
 
     if (status.error) log(`Pod error: ${status.error}`, "err");
 
@@ -4021,8 +4027,37 @@ async function init() {
     });
 
     // ---- Copy transcript button ----
+    // LIVE SNAPSHOT COPY (Mods_to_make.md "Now", 2026-09-23): the transcript is
+    // built from the chat DOM AT COPY TIME, so it always includes ALL messages
+    // and thinking blocks — including replies and thoughts that are STILL BEING
+    // STREAMED right now (their live text is captured mid-stream). Action cards
+    // are included with their current status (approved/denied) text.
+    function buildLiveTranscript() {
+        const parts = [];
+        const box = $("assistant-messages");
+        for (const el of Array.from(box.children || [])) {
+            if (el.classList.contains("msg-user")) {
+                const t = (el.textContent || "").trim();
+                if (t) parts.push(`You: ${t}`);
+            } else if (el.classList.contains("assistant-thinking")) {
+                const body = el.querySelector(".assistant-thinking-body");
+                const t = ((body && body.textContent) || "").trim();
+                if (t) parts.push(`   [Thinking]\n${t}`);
+            } else if (el.classList.contains("msg-ai") && !el.classList.contains("assistant-status")) {
+                const t = (el.innerText || el.textContent || "").trim();
+                if (t) parts.push(`Assistant: ${t}`);
+            } else if (el.classList.contains("action-card")) {
+                const t = (el.innerText || "").trim();
+                if (t) parts.push(`   [Action card]\n${t}`);
+            } else if (el.classList.contains("action-status")) {
+                const t = (el.textContent || "").trim();
+                if (t) parts.push(`   [${t}]`);
+            }
+        }
+        return `Comfy RunPod Dashboard — AI assistant transcript (${new Date().toLocaleString()})\n\n${parts.join("\n\n")}\n`;
+    }
     $("assistant-copy").addEventListener("click", async () => {
-        const transcript = `Comfy RunPod Dashboard — AI assistant transcript (${new Date().toLocaleString()})\n\n${transcriptLines.join("\n\n")}\n`;
+        const transcript = buildLiveTranscript();
         const ok = await copyToClipboard(transcript);
         if (ok) {
             toast("Chat transcript copied to the clipboard.", "success");
@@ -5398,6 +5433,22 @@ async function init() {
         thinkingToggle.hidden = true;
         const thinkingSummary = document.createElement("summary");
         thinkingSummary.textContent = "Thinking";
+        // PER-THINKING-BLOCK COPY BUTTON (Mods_to_make.md "Now", 2026-09-23):
+        // copies ONLY this thinking block, in REAL TIME — it reads the LIVE
+        // textContent, so it works even while the thoughts are still streaming.
+        const thinkingCopyBtn = document.createElement("button");
+        thinkingCopyBtn.className = "thinking-copy-btn";
+        thinkingCopyBtn.type = "button";
+        thinkingCopyBtn.title = "Copy this thinking block (works while it is still streaming)";
+        thinkingCopyBtn.textContent = "⧉";
+        thinkingCopyBtn.addEventListener("click", async (e) => {
+            // preventDefault stops the <summary> from toggling the block.
+            e.preventDefault();
+            e.stopPropagation();
+            const ok = await copyToClipboard(thinkingBody.textContent || "");
+            toast(ok ? "Thinking block copied." : "Copy failed — the clipboard is unavailable.", ok ? "success" : "error");
+        });
+        thinkingSummary.appendChild(thinkingCopyBtn);
         const thinkingBody = document.createElement("div");
         thinkingBody.className = "assistant-thinking-body";
         thinkingToggle.appendChild(thinkingSummary);

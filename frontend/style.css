@@ -700,6 +700,27 @@ body.resizing .topbar { transition: none; }
 }
 .assistant-thinking[open] summary::before { transform: rotate(90deg); }
 .assistant-thinking summary:hover { color: var(--text-0); }
+/* PER-THINKING-BLOCK COPY BUTTON (Mods_to_make.md "Now", 2026-09-23): small
+   ghost button inside the summary row; pushes to the far right of the row,
+   matches the glassmorphic tokens, and highlights on hover. */
+.thinking-copy-btn {
+    margin-left: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-1);
+    font-size: 11px;
+    line-height: 1;
+    padding: 3px 7px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.thinking-copy-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-0);
+    border-color: var(--accent);
+}
+.thinking-copy-btn:active { transform: scale(0.94); }
 .assistant-thinking-body {
     padding: 0 12px 10px;
     /* SCROLL CONTAINMENT (user report 2026-08-25): without this, scrolling

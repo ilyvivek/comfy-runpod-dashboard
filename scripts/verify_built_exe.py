@@ -52,6 +52,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the 5-minute budget).
         ("pip install overlapped with downloads (2026-09-22)", "ComfyUI deps install STARTED in the background", "string"),
         ("pip install awaited before ComfyUI (2026-09-22)", "pip install of ComfyUI requirements failed", "string"),
+        # 2026-09-23 (Mods_to_make.md "Now"): second-precision runtime so the
+        # dashboard's "Active time" line can show mm:ss.
+        ("second-precision runtime for mm:ss (2026-09-23)", "runtime_seconds", "string"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),

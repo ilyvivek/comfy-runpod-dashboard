@@ -2,6 +2,26 @@
 
 Written 2026-09-23 (hundred-and-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 110 (2026-09-23) — GUIDELINES CONTRADICTION FIXED + Mods_to_make.md UI MODS (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
+follow-up to session 109: the user tested and the agent's second response was slow/confused (24k+27k+9k
+reasoning chars, 3 attempts, a malformed-JSON repair) BUT the new flow WORKS — the agent fetched the
+Civitai JSON API and PROPOSED edit_model_notes actions (e.g. lenovo_krea2 purpose + Civitai model id).
+ROOT CAUSE of the deliberation: the BINDING guidelines file still had the OLD blanket rule "Never browse
+external APIs for model selection" (backend/assistant_guidelines.md line ~282) contradicting the reworded
+knowledge §13.4 — FIXED: the guidelines rule now states the two-activity policy (generation = library
+only; research allowed + propose via edit_model_notes with user approval; never say "I can't search").
+dist/assistant_guidelines.md synced. ALSO (user mandate): NEW FILE Mods_to_make.md in the project root is
+USER-ONLY (AI read-only; Now:/Later: sections; implement Now: when asked, never edit the file) — rule
+added as §20 of .roo/rules/AGENTS.md. IMPLEMENTED the Mods_to_make.md "Now" items: (1) per-thinking-block
+copy button (frontend/app.js — reads LIVE textContent so it works mid-stream; .thinking-copy-btn in
+style.css, glassmorphic); (2) the transcript copy button now builds a LIVE SNAPSHOT from the chat DOM at
+copy time (buildLiveTranscript) so it includes ALL messages + thinking blocks + action cards INCLUDING
+partial messages still streaming; (3) "Active time" now shows mm:ss (backend runpod_manager.py sends
+runtime_seconds; frontend formats, falls back to whole minutes). node --check + verify_frontend_ids.js
+PASS (178 IDs); py_compile pass; 1 new verify marker; exe REBUILT — ALL MARKERS IN BUNDLE.
+NOTE: the AI's per-attempt THINKING text is NOT in dashboard.log — only the final turn summary
+(truncated to 4000 chars) after the whole turn completes; the UI streams reasoning live but does not
+persist it (the new copy button is the user's real-time capture path).
 **START HERE — SESSION 109 (2026-09-23) — AI-SEARCH POLICY: THE AGENT CAN NOW RESEARCH + PROPOSE URL UPDATES (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification per Section 3BI):**
 the user asked whether the most recent AI agent conversation properly executed the AI search (it had NOT —
 the agent told the user "I can't search Civitai for model selection" after its 3 model_info lookups came

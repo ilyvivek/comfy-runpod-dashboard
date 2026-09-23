@@ -1,4 +1,4 @@
-# AI Preference Tiers + Snapshot De-cluttering + Confusion Ledger (2026-09-23)
+s# AI Preference Tiers + Snapshot De-cluttering + Confusion Ledger (2026-09-23)
 
 > STATUS: APPROVED by the user after a 5-run harness deep-dive (session 98) and
 > three brainstorm rounds. This file is the implementation spec.

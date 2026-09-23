@@ -180,6 +180,10 @@ class PodState:
             "cost_per_hr": self.cost_per_hr,
             "estimated_cost": round(runtime_hours * self.cost_per_hr, 4),
             "runtime_minutes": round((now - self.running_since) / 60) if self.running_since else 0,
+            # SECOND-PRECISION RUNTIME (Mods_to_make.md "Now", 2026-09-23): the
+            # dashboard's "Active time" line shows mm:ss, which needs seconds —
+            # runtime_minutes stays for the AI snapshot and older consumers.
+            "runtime_seconds": int(max(0.0, now - self.running_since)) if self.running_since else 0,
             "idle_minutes": round((now - self.last_activity) / 60) if self.last_activity else 0,
             "error": self.error,
             "comfy_url": self.proxy_base_url,
