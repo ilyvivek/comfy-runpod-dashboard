@@ -1,7 +1,30 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundredth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 101 (2026-09-23) — MODEL HOSTING (ZENODO + R2) BUILT + STALL-SEARCH FIX + exe REBUILT (ALL MARKERS IN BUNDLE, committed; LIVE STALL-POPUP TEST DEFERRED BY THE USER — see Section 3BE):**
+the user asked for FREE alternatives to HuggingFace (token rejected 401 repeatedly) for re-hosting
+stalled models, then decided: build BOTH Zenodo and Cloudflare R2 with a selector in the stall
+popup, design for future move-between-providers, and test via the harness. BUILT: new
+[`backend/model_hosting.py`](backend/model_hosting.py) (provider abstraction zenodo/r2/hf; Zenodo
+legacy-shim API with STRING upload_type/resource_type — an object shape is silently dropped and
+publish fails; size-verify BEFORE publish; delete-draft-on-failure; 4×20s retry on Zenodo 500s;
+R2 boto3 multipart 64MB; direct links verified anonymous+resumable), config keys
+(ZENODO_TOKEN, R2_* — user's real keys are in dist/.env AND root .env, gitignored),
+`GET /api/hosting/status` + `POST /api/pod/models/upload-to-host` in main.py, stall-popup
+"Upload to:" dropdown (frontend/index.html + app.js `onStallUploadProvider` +
+`refreshHostingOptions`), stall-search FIX (frontend sends current_url; backend
+`_norm_url_for_compare` excludes it + HEAD-verifies candidates via url_repair), knowledge file
+§19 synced, boto3 in requirements + build_exe.bat hidden-imports, verify markers. VERIFIED LIVE:
+Zenodo publish works (records 22908872/22908941/22909080 are small permanent test records on the
+user's account), R2 works, both direct links anonymous-GET + Range 206. Harness: uploads through
+the app PASSED (Zenodo 8.3s, R2 1.5s); the pod-launch check failed due to a TEST BUG (the deleted
+case called /api/pod/start directly with 0 models — the 0-MODEL GUARD correctly refused; the
+AI-agent path is the correct test, user directive). AI-agent harness run with prompt naming
+moodyKrea2Mix_v40 PASSED 7/8 (pod booted 73s) but the model did NOT stall (user closed the
+window; run aborted). Orphan pod d2xgh6j7vxhs5t killed via kill_pods.py. THE LIVE STALL-POPUP
+TEST IS DEFERRED — the exact checklist is Section 9 of
+[`plans/model_hosting_zenodo_r2_plan.md`](plans/model_hosting_zenodo_r2_plan.md).
 **START HERE — SESSION 100 (2026-09-23) — QUEUE-SCENARIO TEST CAMPAIGN BUILT THEN DEFERRED BY THE USER (exe REBUILT + committed, tests NOT yet run to completion):**
 the user asked for two queue tests via the harness (prompt exactly "Create image", 3 images each,
 10-min cap): (1) same app session + same conversation but DIFFERENT pod sessions (the reported
@@ -1702,6 +1725,20 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3BE. DEFERRED LIVE STALL-POPUP TEST — MODEL HOSTING (Zenodo + R2) (user directive 2026-09-23: "take note of what we did in this conversation and what we need to confirm is working and how. Let's test this later")
+
+The feature is BUILT, the exe is REBUILT (ALL MARKERS IN BUNDLE), and the
+provider APIs are VERIFIED LIVE (uploads through the app's own endpoint PASSED:
+Zenodo 8.3 s, R2 1.5 s, both links anonymous-downloadable with matching bytes).
+What is NOT yet proven in the real app: the stall popup's upload flow end-to-end
+with a genuinely stalling model, the hosted link being used by a FUTURE pod, and
+the stall-search same-URL exclusion. The EXACT test checklist (Tests A-D, the
+candidate model `moodyKrea2Mix_v40.safetensors` ~24 GiB, and how to reach the
+popup) is **Section 9 of [`plans/model_hosting_zenodo_r2_plan.md`](plans/model_hosting_zenodo_r2_plan.md)**.
+When the user says "test the hosting now", follow that section. The AI-agent
+harness path (CRD_TEST_PROMPT naming the model) is the correct way to drive the
+pod side — do NOT call /api/pod/start directly (0-model guard refuses; seen live).
 
 ### 3BD. DEFERRED QUEUE-SCENARIO TEST CAMPAIGN (user directive 2026-09-23: "let's put these tests off for now. They are not too urgent. I want you to note down everything we wanted to test")
 

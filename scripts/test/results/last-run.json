@@ -1,7 +1,7 @@
 {
   "cases": [
     {
-      "name": "ai_agent_repeat_generations",
+      "name": "ai_agent_generate",
       "ok": false,
       "status": "FAIL",
       "results": [
@@ -18,25 +18,35 @@
         {
           "name": "AI model set to the env-file default (OPENROUTER_MODEL)",
           "ok": true,
-          "evidence": "AI model set to the env default: z-ai/glm-5.3-flash."
+          "evidence": "AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash)."
         },
         {
-          "name": "Attempt 1: prompt sent in the SAME conversation (timer starts)",
+          "name": "Prompt sent to the AI agent (5-minute timer starts here)",
           "ok": true,
-          "evidence": "Prompt sent (model z-ai/glm-5.3-flash); 10-min timer running."
+          "evidence": "Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 10 min)."
         },
         {
-          "name": "Attempt 1: AI proposes a plan and the agent run starts",
+          "name": "AI proposes a plan and the agent run starts",
           "ok": true,
-          "evidence": "Attempt 1: plan card appeared; agent run id: ag_0360351e1322."
+          "evidence": "Plan card appeared; agent run id: ag_2ce18cba5ae2."
         },
         {
-          "name": "Attempt 1: image generated and saved to outputs/",
+          "name": "Pod launched with the plain base image (pre-built image OFF)",
+          "ok": true,
+          "evidence": "Log shows 'Baked image DISABLED by the user toggle' \u2014 the plain base image was used (fast path)."
+        },
+        {
+          "name": "Pod booted quickly (ComfyUI ready)",
+          "ok": true,
+          "evidence": "ComfyUI booted in 73 s (target: under 240 s)."
+        },
+        {
+          "name": "Agent runs the plan autonomously (no approval cards)",
           "ok": false,
-          "evidence": "THE USER CLOSED THE APP WINDOW (detected at 22:14:17, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) \u2014 aborting (assume something went wrong; investigate the logs before continuing)."
+          "evidence": "THE USER CLOSED THE APP WINDOW (detected at 23:19:44, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) \u2014 aborting (assume something went wrong; investigate the logs before continuing)."
         }
       ]
     }
   ],
-  "generated": "2026-09-22 22:14:18 Central Daylight Time"
+  "generated": "2026-09-22 23:19:45 Central Daylight Time"
 }

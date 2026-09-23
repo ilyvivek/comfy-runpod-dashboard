@@ -47,10 +47,14 @@ echo [INFO] Building standalone executable with PyInstaller ...
     --hidden-import backend.agent_listeners ^
     --hidden-import backend.model_blacklist ^
     --hidden-import backend.hf_upload ^
+    --hidden-import backend.model_hosting ^
     --hidden-import backend.pod_logs_archive ^
     --hidden-import backend.url_repair ^
     --hidden-import backend.generation_queue ^
     --hidden-import json_repair ^
+    --hidden-import boto3 ^
+    --hidden-import botocore ^
+    --hidden-import boto3.s3.transfer ^
     desktop_app.py
 
 if errorlevel 1 (

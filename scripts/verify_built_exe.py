@@ -82,6 +82,17 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("reasoning effort low for ALL models (2026-09-23)", "EXTENDED 2026-09-23 to ALL models", "string"),
         ("speed-fact prompt line (2026-09-23)", "SPEED FACT (user mandate 2026-09-23)", "string"),
     ],
+    "backend.model_hosting": [
+        # SESSION 100b (2026-09-23): Zenodo + Cloudflare R2 hosting providers —
+        # the stall popup can upload a stalled model to the user's own free
+        # hosting so future pods download from a stable direct link.
+        ("Zenodo re-hosted metadata string (2026-09-23)", "re-hosted by the Comfy RunPod Dashboard", "string"),
+        ("Zenodo size check before publish (2026-09-23)", "Zenodo size check FAILED before publish", "string"),
+        ("Zenodo direct link format (2026-09-23)", "/files/", "string"),
+        ("R2 multipart upload (2026-09-23)", "multipart_chunksize", "string"),
+        ("R2 size warning (2026-09-23)", "free tier holds", "string"),
+        ("provider routing helper (2026-09-23)", "_upload_to_provider", "name"),
+    ],
 }
 
 

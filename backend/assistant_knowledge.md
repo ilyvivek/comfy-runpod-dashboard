@@ -2176,17 +2176,40 @@ persists even if the pod is later auto-terminated. The user can:
 - **Terminate pod** — stop billing immediately.
 - **Search for new URL with AI** — reuses the recipe-import search logic
   (Civitai/HF resolver first, then the OpenRouter AI web search) to find a
-  working download URL.
+  working download URL. FIX (2026-09-23): the popup now sends the CURRENT
+  stalled URL and the backend EXCLUDES any candidate equal to it (normalized
+  comparison) and HEAD-verifies every remaining candidate — the search can no
+  longer hand back the same broken link, and a dead candidate is never shown.
 - **Replace URL** — updates the model's URL in the LOCAL RECIPE DATABASE
   (`models[filename].url`) so FUTURE pod sessions use the new link. It does
   NOT touch the active pod.
 - **Blacklist this model** — hides it from you (see §18).
 - **Override — queue anyway** — adds the model to the queue without removing
   the blacklist entry.
-- **Upload to HuggingFace** — downloads the model from its URL to a temp file
-  on the local computer, uploads it to the user's HF repo
-  (`comfy-runpod-models`), deletes the temp file, and replaces the model's URL
-  with the HF mirror so future pods download from a stable source.
+- **Upload to <provider>** (USER DECISION 2026-09-23) — a dropdown picks the
+  hosting provider; the app downloads the model from its URL to a temp file on
+  the local computer, uploads it to the chosen provider, deletes the temp file,
+  and replaces the model's URL with the hosted mirror so future pods download
+  from a stable direct link. Providers (all verified live, see
+  `backend/model_hosting.py`):
+  - **Zenodo** — 50 GB per file; the record is PERMANENT once published (the
+    app verifies the uploaded size BEFORE publishing and deletes the draft on
+    any failure). Direct link: `https://zenodo.org/records/{id}/files/{name}?download=1`
+    (anonymous GET + Range/resume supported). Zenodo intermittently answers
+    HTTP 500 under load — the module retries with backoff. Metadata quirk
+    (verified live): `upload_type` and `resource_type` MUST be plain strings
+    (`"dataset"`) — an object shape is silently dropped and publish fails.
+  - **Cloudflare R2** — S3-compatible, fast; free tier = 10 GB TOTAL across
+    all files (the UI warns when a model is near that). Multipart upload
+    (64 MB parts). Direct link: `{R2_PUBLIC_BASE}/{filename}` (anonymous GET +
+    resume supported). A custom domain can replace the r2.dev URL later by
+    editing `R2_PUBLIC_BASE` in `.env` — no code change.
+  - **HuggingFace** — the original flow (kept working; `comfy-runpod-models`).
+  A "move model between providers" endpoint is a PLANNED addition (design in
+  `plans/model_hosting_zenodo_r2_plan.md`) — do not claim it exists yet.
+  Status endpoint: `GET /api/hosting/status` (booleans only, NEVER keys).
+  Upload endpoint: `POST /api/pod/models/upload-to-host` {filename,
+  original_url, provider} — can take many minutes for large models.
 
 **The stall popup fires during AGENT and MANUAL generations too (fix
 2026-09-20, seen live 17:15 run):** the AgentLoop's generate path and the

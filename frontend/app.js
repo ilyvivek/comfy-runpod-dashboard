@@ -554,6 +554,7 @@ function showStallPopup(model) {
     const reopenBtn = $("btn-stall-reopen");
     if (reopenBtn) reopenBtn.hidden = false;
     log(`Stall popup shown for model '${model.filename}' (url=${String(model.url || "").slice(0, 120)}).`, "warn");
+    refreshHostingOptions();  // keep the upload-provider dropdown's disabled state current
 }
 
 function hideStallPopup() {
@@ -584,6 +585,7 @@ function openStallPopupForModel(model) {
     const reopenBtn = $("btn-stall-reopen");
     if (reopenBtn) reopenBtn.hidden = false;
     log(`Stall popup opened for dead-URL resolve of model '${model.filename}'.`, "warn");
+    refreshHostingOptions();
 }
 
 function reopenStallPopup() {
@@ -596,6 +598,7 @@ function reopenStallPopup() {
     }
     $("stall-overlay").hidden = false;
     log(`Stall popup reopened for model '${currentStallModel.filename}'.`, "ok");
+    refreshHostingOptions();
 }
 
 /* Show a message INSIDE the stall popup (fix 2026-09-21): errors/results from
@@ -622,11 +625,17 @@ async function onStallSearchUrl() {
     btn.textContent = "Searching…";
     const results = $("stall-search-results");
     results.hidden = false;
-    results.innerHTML = '<p class="hint">Searching for a working download URL…</p>';
+    results.innerHTML = '<p class="hint">Searching for a DIFFERENT working download URL…</p>';
     try {
+        // FIX (2026-09-23): send the CURRENT stalled URL so the backend can
+        // EXCLUDE it — the old search could hand back the same broken link.
         const res = await api("/api/pod/models/search-url", {
             method: "POST",
-            body: JSON.stringify({ filename: currentStallModel.filename, type: currentStallModel.type }),
+            body: JSON.stringify({
+                filename: currentStallModel.filename,
+                type: currentStallModel.type,
+                current_url: currentStallModel.url || "",
+            }),
         });
         const list = Array.isArray(res.results) ? res.results : [];
         if (!list.length) {
@@ -720,44 +729,81 @@ function onStallOverride() {
     hideStallPopup();
 }
 
-async function onStallUploadHF() {
+const PROVIDER_LABELS = { zenodo: "Zenodo", r2: "Cloudflare R2", hf: "HuggingFace" };
+
+async function onStallUploadProvider() {
     if (!currentStallModel) return;
+    const provider = ($("stall-upload-provider")?.value || "zenodo").trim();
+    const label = PROVIDER_LABELS[provider] || provider;
     const btn = $("stall-upload-hf");
     btn.disabled = true;
-    btn.textContent = "Downloading…";
-    showStallStatus("Downloading the model to a temp file, then uploading to HuggingFace…", "info");
+    showStallStatus(`Downloading the model to a temp file, then uploading to ${label}… (large models take a while)`, "info");
+    log(`Stall upload started: '${currentStallModel.filename}' -> ${label}`, "info");
     try {
-        const res = await api("/api/pod/models/upload-to-hf", {
+        const res = await api("/api/pod/models/upload-to-host", {
             method: "POST",
-            body: JSON.stringify({ filename: currentStallModel.filename, original_url: currentStallModel.url }),
+            body: JSON.stringify({
+                filename: currentStallModel.filename,
+                original_url: currentStallModel.url,
+                provider,
+            }),
         });
         if (!res || !res.ok) {
             throw new Error(res?.error || "upload failed");
         }
-        const hfUrl = res.hf_url;
-        // Replace the local database URL with the HF mirror so future pods
+        const hostedUrl = res.url;
+        if (res.warning) {
+            showStallStatus(`Uploaded, but: ${res.warning}`, "error");
+        }
+        // Replace the local database URL with the hosted mirror so future pods
         // download from a stable source.
         const rep = await api("/api/pod/models/replace", {
             method: "POST",
-            body: JSON.stringify({ filename: currentStallModel.filename, new_url: hfUrl }),
+            body: JSON.stringify({ filename: currentStallModel.filename, new_url: hostedUrl }),
         });
         if (rep && rep.ok) {
-            showStallStatus("Model uploaded to HuggingFace. URL replaced — future pods use the HF link.", "success");
-            toast("Model uploaded to HuggingFace. URL replaced — future pods use the HF link.", "success");
-            log(`Stall HF upload: '${currentStallModel.filename}' -> ${hfUrl}`, "ok");
+            showStallStatus(`Model uploaded to ${label}. URL replaced — future pods use the new link.`, "success");
+            toast(`Model uploaded to ${label}. URL replaced — future pods use the new link.`, "success");
+            log(`Stall upload: '${currentStallModel.filename}' -> ${label}: ${hostedUrl}`, "ok");
             hideStallPopup();
         } else {
             showStallStatus(`Uploaded, but replacing the URL failed: ${rep?.error || "unknown"}`, "error");
         }
     } catch (err) {
         const msg = err?.message || String(err);
-        // FIX (2026-09-21): the error must be readable INSIDE the popup — the
-        // toast rendered BELOW the blurred overlay (z-index 100 < 1000).
-        showStallStatus(`HF upload failed: ${msg}`, "error");
-        log(`Stall HF upload FAILED for '${currentStallModel.filename}': ${msg}`, "err");
+        // The error must be readable INSIDE the popup (2026-09-21 fix).
+        showStallStatus(`${label} upload failed: ${msg}`, "error");
+        log(`Stall upload FAILED for '${currentStallModel.filename}' -> ${label}: ${msg}`, "err");
     } finally {
         btn.disabled = false;
-        btn.textContent = "Upload to HuggingFace";
+        btn.textContent = "Upload";
+    }
+}
+
+// Refresh the provider dropdown's disabled options from /api/hosting/status —
+// a provider whose keys are missing is disabled with a short hint.
+async function refreshHostingOptions() {
+    const sel = $("stall-upload-provider");
+    if (!sel) return;
+    try {
+        const res = await api("/api/hosting/status");
+        const providers = res?.providers || {};
+        for (const opt of sel.options) {
+            const info = providers[opt.value];
+            if (!info) continue;
+            opt.disabled = !info.configured;
+            if (!info.configured && info.hint) {
+                opt.textContent = `${PROVIDER_LABELS[opt.value] || opt.value} — ${info.hint}`;
+            } else {
+                opt.textContent = `${PROVIDER_LABELS[opt.value] || opt.value}`
+                    + (opt.value === "zenodo" ? " (50 GB per file, permanent)" : opt.value === "r2" ? " (fast, 10 GB free total)" : "");
+            }
+        }
+        // Prefer the first CONFIGURED provider; default to zenodo otherwise.
+        const firstOk = Array.from(sel.options).find((o) => !o.disabled);
+        if (firstOk) sel.value = firstOk.value;
+    } catch (err) {
+        log(`Hosting status check failed: ${err?.message || String(err)}`, "warn");
     }
 }
 
@@ -3670,7 +3716,7 @@ async function init() {
     });
     $("stall-blacklist").addEventListener("click", onStallBlacklist);
     $("stall-override").addEventListener("click", onStallOverride);
-    $("stall-upload-hf").addEventListener("click", onStallUploadHF);
+    $("stall-upload-hf").addEventListener("click", onStallUploadProvider);
     $("btn-stall-reopen").addEventListener("click", reopenStallPopup);
     $("btn-refresh-pod-log").addEventListener("click", refreshPodLog);
     $("btn-add-model").addEventListener("click", () => addModelRow());

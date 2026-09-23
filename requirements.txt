@@ -7,6 +7,9 @@ python-dotenv>=1.0
 pydantic>=2.9
 json-repair>=0.63.4
 
+# Model hosting providers (Cloudflare R2 uploads from the stall popup)
+boto3>=1.35
+
 # Desktop application shell
 pywebview>=5.4
 

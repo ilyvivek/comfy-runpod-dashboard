@@ -49,6 +49,28 @@ GHCR_IMAGE_PREFIX: str = os.getenv("GHCR_IMAGE_PREFIX", "comfy").strip()
 GHCR_TAG: str = os.getenv("GHCR_TAG", "latest").strip()
 GHCR_TOKEN: str = os.getenv("GHCR_TOKEN", "").strip()
 
+# --- Model hosting providers (2026-09-23, user-approved plan) ---
+# When a model download stalls, the stall popup can upload the model to the
+# user's OWN hosting so FUTURE pods download from a stable direct link.
+# Providers: Zenodo (50 GB/file, permanent once published) and Cloudflare R2
+# (fast S3-compatible storage, 10 GB free total). HuggingFace stays available
+# via the existing hf_upload module. Keys are NEVER logged and NEVER sent to
+# the frontend (AGENTS.md rule 15) — /api/hosting/status only reports booleans.
+#
+# Zenodo: personal access token with deposit:write scope (zenodo.org).
+ZENODO_TOKEN: str = os.getenv("ZENODO_TOKEN", "").strip()
+# Cloudflare R2: S3-compatible API + a PUBLIC base URL for direct downloads
+# (the r2.dev subdomain or a custom domain attached to the bucket).
+R2_ACCOUNT_ID: str = os.getenv("R2_ACCOUNT_ID", "").strip()
+R2_ACCESS_KEY_ID: str = os.getenv("R2_ACCESS_KEY_ID", "").strip()
+R2_SECRET_ACCESS_KEY: str = os.getenv("R2_SECRET_ACCESS_KEY", "").strip()
+R2_BUCKET: str = os.getenv("R2_BUCKET", "").strip()
+R2_PUBLIC_BASE: str = os.getenv("R2_PUBLIC_BASE", "").strip()
+# Optional Cloudflare API token (cfut_...) — reserved for bucket-usage queries.
+R2_API_TOKEN: str = os.getenv("R2_API_TOKEN", "").strip()
+# R2 free tier holds 10 GB TOTAL — warn in the UI when a model is near this.
+R2_FREE_TIER_GB: float = float(os.getenv("R2_FREE_TIER_GB", "10"))
+
 # --- Local asset storage ---
 _raw_output_dir = Path(os.getenv("OUTPUT_DIR", "./outputs"))
 OUTPUT_DIR: Path = _raw_output_dir if _raw_output_dir.is_absolute() else (BASE_DIR / _raw_output_dir)

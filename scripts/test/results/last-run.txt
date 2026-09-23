@@ -1,11 +1,13 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-22 22:14:18 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-22 23:19:45 Central Daylight Time
 ========================================================================
-FAIL  ai_agent_repeat_generations.py -> 5/6 checks passed
+FAIL  ai_agent_generate.py -> 7/8 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
-   OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash.
-   OK   Attempt 1: prompt sent in the SAME conversation (timer starts) - Prompt sent (model z-ai/glm-5.3-flash); 10-min timer running.
-   OK   Attempt 1: AI proposes a plan and the agent run starts - Attempt 1: plan card appeared; agent run id: ag_0360351e1322.
-   FAIL  Attempt 1: image generated and saved to outputs/ - THE USER CLOSED THE APP WINDOW (detected at 22:14:17, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
+   OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash).
+   OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 10 min).
+   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_2ce18cba5ae2.
+   OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
+   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 73 s (target: under 240 s).
+   FAIL  Agent runs the plan autonomously (no approval cards) - THE USER CLOSED THE APP WINDOW (detected at 23:19:44, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
 
 Overall: 0/1 passed, 1 failed. Exit code 1.

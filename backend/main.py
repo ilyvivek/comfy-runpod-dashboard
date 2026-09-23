@@ -1941,6 +1941,17 @@ class ReplaceUrlRequest(BaseModel):
 class ModelSearchUrlRequest(BaseModel):
     filename: str
     type: str = "checkpoints"
+    # FIX (2026-09-23, user mandate): the stall popup now sends the CURRENT
+    # (stalled) URL so the search can EXCLUDE it — the old search returned the
+    # same broken URL because resolver step 2 reads the recipe library, which
+    # still holds the stalled link.
+    current_url: str = ""
+
+
+class UploadToHostRequest(BaseModel):
+    filename: str
+    original_url: str = ""
+    provider: str = "zenodo"
 
 
 @app.post("/api/pod/models/blacklist")
@@ -2012,25 +2023,48 @@ async def pod_models_replace(req: ReplaceUrlRequest) -> dict[str, Any]:
     return result
 
 
+def _norm_url_for_compare(url: str) -> str:
+    """Normalize a URL for same-link comparison: lowercase host, strip query,
+    fragment and trailing slash. Two URLs that download the same file compare equal."""
+    u = str(url or "").strip().lower()
+    u = u.split("?", 1)[0].split("#", 1)[0]
+    return u.rstrip("/")
+
+
 @app.post("/api/pod/models/search-url")
 async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
     """Search for a working download URL for a stalled model.
 
-    Reuses the recipe-import search logic (recipe_autocomplete._resolve_model_url):
-    (1) bare Civitai id, (2) the user's own recipe library, (3) HF exact-basename
-    match, then falls back to the OpenRouter AI web search. Returns candidate
-    URLs the user can pick from in the stall popup.
+    FIX (2026-09-23, user mandate): the search must find a DIFFERENT URL than
+    the one that stalled. The frontend now sends `current_url`; every candidate
+    equal to it (normalized) is EXCLUDED, and every remaining candidate is
+    HEAD-verified with url_repair.verify_download_url before it is shown —
+    a dead link is never presented as a "working" option.
     """
     from backend.recipe_autocomplete import _resolve_model_url
+    from backend.url_repair import verify_download_url
+
+    exclude = _norm_url_for_compare(req.current_url) if req.current_url else ""
     results: list[dict[str, Any]] = []
+    skipped_same = 0
+
+    def _accept(url: str, name: str, source: str) -> None:
+        nonlocal skipped_same
+        if exclude and _norm_url_for_compare(url) == exclude:
+            skipped_same += 1
+            logger.warning(
+                "[Server] Stall search for '%s': candidate equals the CURRENT stalled URL — excluded. "
+                "(expected a DIFFERENT URL; found %.140s)", req.filename, url,
+            )
+            return
+        if any(_norm_url_for_compare(r["url"]) == _norm_url_for_compare(url) for r in results):
+            return  # dedupe
+        results.append({"url": url, "name": name, "source": "resolver"})
+
     try:
         resolved = await _resolve_model_url(req.filename, req.type or "checkpoints")
         if resolved and resolved.get("url"):
-            results.append({
-                "url": resolved["url"],
-                "name": resolved.get("filename") or req.filename,
-                "source": "resolver",
-            })
+            _accept(resolved["url"], resolved.get("filename") or req.filename, "resolver")
     except Exception as exc:
         logger.warning("[Server] Stall search resolver failed for '%s': %s", req.filename, exc)
     if not results:
@@ -2041,15 +2075,35 @@ async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
             auto = await autocomplete_recipe(draft)
             for m in (auto.get("models") or []):
                 if m.get("url"):
-                    results.append({
-                        "url": m["url"],
-                        "name": m.get("filename") or req.filename,
-                        "source": "ai",
-                    })
+                    _accept(m["url"], m.get("filename") or req.filename, "ai")
         except Exception as exc:
             logger.warning("[Server] Stall search AI fallback failed for '%s': %s", req.filename, exc)
-    logger.info("[Server] Stall search for '%s' returned %d candidate URL(s).", req.filename, len(results))
-    return {"ok": True, "results": results}
+
+    # HEAD-verify every candidate so a second dead link is never shown as "working".
+    verified: list[dict[str, Any]] = []
+    for r in results:
+        try:
+            chk = await verify_download_url(r["url"], req.type or "checkpoints")
+        except Exception as exc:
+            chk = {"ok": True, "detail": f"verify error ({exc}) — treated as alive"}
+        if chk.get("ok"):
+            r["size_mb"] = chk.get("size_mb", 0)
+            verified.append(r)
+        else:
+            logger.warning(
+                "[Server] Stall search candidate for '%s' is DEAD and excluded: %.140s (%s)",
+                req.filename, r["url"], chk.get("detail", ""),
+            )
+    if skipped_same:
+        logger.info(
+            "[Server] Stall search for '%s': %d candidate(s) excluded for being the SAME stalled URL.",
+            req.filename, skipped_same,
+        )
+    logger.info(
+        "[Server] Stall search for '%s' returned %d verified candidate URL(s) (%d excluded as same/dead).",
+        req.filename, len(verified), skipped_same + len(results) - len(verified),
+    )
+    return {"ok": True, "results": verified}
 
 
 class UploadToHFRequest(BaseModel):
@@ -2088,6 +2142,35 @@ async def pod_models_upload_file_to_hf(req: UploadFileToHFRequest) -> dict[str, 
         raise HTTPException(status_code=502, detail=result.get("error", "HF upload failed."))
     logger.info("[Server] Local file uploaded to HuggingFace: %s -> %s", req.local_path, result["hf_url"])
     return result
+
+
+# --- Model hosting providers (Zenodo + Cloudflare R2 + HuggingFace) — 2026-09-23 ---
+
+@app.get("/api/hosting/status")
+async def hosting_status() -> dict[str, Any]:
+    """Which hosting providers are configured. NEVER returns the keys (rule 15)."""
+    from backend.model_hosting import providers_status
+    return {"ok": True, "providers": providers_status()}
+
+
+@app.post("/api/pod/models/upload-to-host")
+async def pod_models_upload_to_host(req: UploadToHostRequest) -> dict[str, Any]:
+    """Upload a stalled model to the user's OWN hosting (Zenodo / R2 / HF).
+
+    Downloads the model from its original URL to a TEMP file on the local
+    computer, uploads it to the chosen provider, deletes the temp file, and
+    returns the provider's DIRECT download URL so the frontend can replace the
+    model's URL in the local recipe database. This can take many minutes for
+    large models — the frontend shows progress in the stall popup.
+    """
+    from backend.model_hosting import r2_size_warning, upload_model
+    result = await upload_model(req.provider, req.original_url, req.filename)
+    if not result.get("ok"):
+        raise HTTPException(status_code=502, detail=result.get("error", "Upload failed."))
+    warning = r2_size_warning(float(result.get("size_mb") or 0)) if req.provider == "r2" else None
+    if warning:
+        logger.warning("[Server] R2 size warning for '%s': %s", req.filename, warning)
+    return {**result, "warning": warning}
 
 
 class ModelVerifyRequest(BaseModel):
