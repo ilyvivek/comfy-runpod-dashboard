@@ -539,6 +539,8 @@ function showStallPopup(model) {
     $("stall-model-name").textContent = model.filename;
     $("stall-model-url").textContent = model.url || "—";
     $("stall-model-type").textContent = model.type || "—";
+    $("stall-model-size").textContent =
+        typeof model.size_mb === "number" && model.size_mb > 0 ? fmtHostMb(model.size_mb) : "unknown";
     $("stall-replace-url").value = "";
     const results = $("stall-search-results");
     results.hidden = true;
@@ -580,6 +582,8 @@ function openStallPopupForModel(model) {
     $("stall-model-name").textContent = model.filename;
     $("stall-model-url").textContent = model.url || "—";
     $("stall-model-type").textContent = model.type || "—";
+    $("stall-model-size").textContent =
+        typeof model.size_mb === "number" && model.size_mb > 0 ? fmtHostMb(model.size_mb) : "unknown";
     $("stall-replace-url").value = "";
     const results = $("stall-search-results");
     results.hidden = true;
@@ -747,6 +751,16 @@ let lastHostingSig = "";
 function fmtHostMb(mb) {
     return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 }
+function fmtEta(seconds) {
+    if (typeof seconds !== "number" || seconds <= 0 || !isFinite(seconds)) return null;
+    if (seconds < 60) return `${Math.round(seconds)}s`;
+    if (seconds < 3600) {
+        const m = Math.floor(seconds / 60), s = Math.round(seconds % 60);
+        return `${m}m ${String(s).padStart(2, "0")}s`;
+    }
+    const h = Math.floor(seconds / 3600), m = Math.round((seconds % 3600) / 60);
+    return `${h}h ${String(m).padStart(2, "0")}m`;
+}
 function handleHostingProgress(d) {
     const bar = $("stall-progress");
     const fill = $("stall-progress-fill");
@@ -767,9 +781,11 @@ function handleHostingProgress(d) {
     const providerLabel = d.provider === "r2" ? "Cloudflare R2" : d.provider === "hf" ? "HuggingFace" : "Zenodo";
     let msg = null;
     if (phase === "download") {
+        const eta = fmtEta(d.eta_s);
         msg = `Downloading ${d.filename || "model"}… ` +
             (total ? `${fmtHostMb(mb || 0)} / ${fmtHostMb(total)} (${Math.round(pct || 0)}%)` : `${fmtHostMb(mb || 0)} downloaded`) +
-            (speed ? ` at ${speed} MB/s` : "");
+            (speed ? ` at ${speed} MB/s` : "") +
+            (eta ? ` — ETA ${eta}` : "");
     } else if (phase === "download_done") {
         msg = `Download complete (${fmtHostMb(mb || 0)}) — uploading to ${providerLabel}…`;
     } else if (phase === "upload") {

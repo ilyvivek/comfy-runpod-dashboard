@@ -180,14 +180,19 @@ async def _download_to_temp(original_url: str, filename: str, progress=None) -> 
                         downloaded += len(chunk)
                         now = time.monotonic()
                         if progress is not None and (now - last_t) >= 1.0:
-                            speed = (downloaded - last_b) / max(now - last_t, 0.001) / (1024 * 1024)
+                            dt = max(now - last_t, 0.001)
+                            speed_bps = (downloaded - last_b) / dt
+                            remaining = total_bytes - downloaded if total_bytes else None
                             _emit(progress, {
                                 "phase": "download",
                                 "filename": filename,
                                 "downloaded_mb": round(downloaded / (1024 * 1024), 1),
                                 "total_mb": round(total_bytes / (1024 * 1024), 1) if total_bytes else None,
                                 "percent": round(100 * downloaded / total_bytes, 1) if total_bytes else None,
-                                "speed_mbs": round(speed, 1),
+                                "speed_mbs": round(speed_bps / (1024 * 1024), 1),
+                                # ETA from the recent speed (rounded to 5 s so it
+                                # does not flicker every second).
+                                "eta_s": round(remaining / speed_bps / 5.0) * 5 if (remaining and speed_bps > 0) else None,
                             })
                             last_t, last_b = now, downloaded
         size_mb = round(tmp_path.stat().st_size / (1024 * 1024), 1)

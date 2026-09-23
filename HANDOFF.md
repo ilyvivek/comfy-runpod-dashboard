@@ -1,7 +1,16 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-third handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 105 (2026-09-23) — DOWNLOAD ETA + STALL-POPUP SIZE ROW (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
+follow-ups to session 104's re-host progress work: (1) **ETA** — `_download_to_temp` in
+[`backend/model_hosting.py`](backend/model_hosting.py) now includes `eta_s` in the hosting_progress event
+(remaining bytes / recent speed, rounded to 5 s so it does not flicker); the stall popup status line shows
+"Downloading X / Y (N%) at Z MB/s — ETA 3m 20s" (new `fmtEta` helper in frontend/app.js). (2) **SIZE ROW** —
+the stall popup gained a "Size" row (`#stall-model-size` chip in frontend/index.html); the backend ALREADY sent
+`size_mb` in the stalled_model dict (main.py line ~222) — showStallPopup + openStallPopupForModel now display it
+via the shared `fmtHostMb` (e.g. "18.9 GB"), "unknown" when the recipe library has no size. node --check +
+verify_frontend_ids.js PASS (174 JS IDs, none missing). No thresholds touched.
 **START HERE — SESSION 104 (2026-09-23) — RE-HOST 19 GB MALLOC CRASH FIXED + LIVE UPLOAD PROGRESS BAR (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
 continuing session 103: the user tested "Upload to Zenodo" on qwen3vl_4b_fp8_scaled.safetensors (19 GB, HF URL).
 CONFIRMED WITH EVIDENCE (`dist/dashboard.log`): the session-103 AUTH FIX WORKED (00:29:29 "auth=hf token", NO 401;
