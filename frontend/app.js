@@ -660,6 +660,12 @@ async function onStallSearchUrl() {
             const url = document.createElement("div");
             url.className = "stall-result-url";
             url.textContent = r.url;
+            // Where the candidate came from (civarchive mirror / resolver / AI)
+            // and its verified size, so the user can tell mirrors apart.
+            const meta = document.createElement("div");
+            meta.className = "hint";
+            const sizeTxt = r.size_mb ? ` · ${fmtHostMb(r.size_mb)}` : "";
+            meta.textContent = `Source: ${r.source || "search"}${sizeTxt}`;
             const use = document.createElement("button");
             use.className = "btn btn-ghost btn-small";
             use.textContent = "Use this URL";
@@ -668,6 +674,7 @@ async function onStallSearchUrl() {
                 toast("URL filled — click Replace to save it to the local database.", "info");
             });
             card.appendChild(url);
+            card.appendChild(meta);
             card.appendChild(use);
             results.appendChild(card);
         }

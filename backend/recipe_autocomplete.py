@@ -110,13 +110,18 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
          directly via the Civitai API.
       2. The user's OWN recipe library → if the model is already saved there
          with a link, reuse it.
-      3. HuggingFace EXACT-basename match → for models hosted on HF (e.g. the
+      3. civarchive.com mirrors (USER MANDATE 2026-09-23: the FIRST stop before
+         HuggingFace and Civitai) → the community archive of Civitai files.
+         EXACT full filename only — never a similar-named model. Every URL on
+         a sha256 page is the byte-identical file, so any mirror there is a
+         valid replacement (verified live 2026-09-23).
+      4. HuggingFace EXACT-basename match → for models hosted on HF (e.g. the
          Comfy-Org/Krea-2 text encoder + image VAE), find the file whose
          basename matches the target EXACTLY and return its `resolve/main/<file>`
          URL. This is the most reliable for HF-hosted files (verified live
          2026-08-28: `qwen_image_vae.safetensors` and `qwen3vl_4b_fp8_scaled.
          safetensors` live in `Comfy-Org/Krea-2` subfolders).
-      4. Search Civitai by the model's filename, trying MULTIPLE query forms.
+      5. Search Civitai by the model's filename, trying MULTIPLE query forms.
          VERIFIED LIVE (2026-08-28): Civitai's search returns 0 results for a
          full camelCase filename (e.g. `museByStableYogi_v35Fp8Extended`), but
          finds the model when the query is word-split (`muse StableYogi` →
@@ -146,7 +151,18 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
     except Exception as exc:
         logger.warning("[RecipeAuto] Library lookup for '%s' failed: %s", filename, exc)
 
-    # 3. HuggingFace EXACT-basename match first (most reliable for HF-hosted
+    # 3. civarchive.com mirrors FIRST (USER MANDATE 2026-09-23: before
+    #    HuggingFace and Civitai). EXACT full filename only — never a
+    #    similar-named model. Verified live 2026-09-23.
+    try:
+        from backend.civarchive import find_model_url
+        archived = await find_model_url(filename)
+        if archived:
+            return archived
+    except Exception as exc:
+        logger.warning("[RecipeAuto] civarchive lookup for '%s' failed: %s", filename, exc)
+
+    # 4. HuggingFace EXACT-basename match (most reliable for HF-hosted
     #    files like the Comfy-Org/Krea-2 text encoder + VAE).
     try:
         hf = await _resolve_hf_url(filename)
@@ -155,7 +171,7 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
     except Exception as exc:
         logger.warning("[RecipeAuto] HuggingFace lookup for '%s' failed: %s", filename, exc)
 
-    # 4. Search Civitai for the EXACT filename first (scanning ALL versions of
+    # 5. Search Civitai for the EXACT filename first (scanning ALL versions of
     #    each model). VERIFIED LIVE (2026-08-28): a model can have multiple
     #    versions whose files differ only by variant (e.g. "Muse By Stable Yogi
     #    Krea2" has `museByStableYogi_v35Int8Extended.safetensors` AND

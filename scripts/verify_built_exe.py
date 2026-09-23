@@ -97,6 +97,19 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("Zenodo streamed PUT fix (2026-09-23)", "STREAMED (2026-09-23 fix", "string"),
         ("Re-host progress events (2026-09-23)", "download_done", "string"),
     ],
+    "backend.civarchive": [
+        # 2026-09-23 (user mandate): civarchive.com mirrors are the FIRST stop
+        # in every model-URL search — strict EXACT-filename match only.
+        ("civarchive mirror search (2026-09-23)", "mirror URL(s) for", "string"),
+        ("civarchive strict-match guard (2026-09-23)", "strict-match mandate", "string"),
+    ],
+    "backend.main": [
+        ("stall-search civarchive first source (2026-09-23)", "Stall search civarchive failed for", "string"),
+        ("stall-search AI fallback order fix (2026-09-23)", "no candidate survived the same-URL exclusion", "string"),
+    ],
+    "backend.recipe_autocomplete": [
+        ("resolver civarchive step before HF/Civitai (2026-09-23)", "civarchive lookup for", "string"),
+    ],
 }
 
 

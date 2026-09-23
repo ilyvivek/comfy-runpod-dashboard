@@ -2040,6 +2040,14 @@ async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
     equal to it (normalized) is EXCLUDED, and every remaining candidate is
     HEAD-verified with url_repair.verify_download_url before it is shown —
     a dead link is never presented as a "working" option.
+
+    USER MANDATE (2026-09-23): civarchive.com mirrors are the FIRST source —
+    the community archive lists several byte-identical mirrors for the EXACT
+    file (strict full-filename match, never a similar-named model). The
+    resolver (library → civarchive → HF → Civitai) runs next, and the
+    OpenRouter AI web-search runs whenever NOTHING survived the same-URL
+    exclusion (previously it was skipped whenever the resolver returned the
+    same stalled URL — seen live 2026-09-23).
     """
     from backend.recipe_autocomplete import _resolve_model_url
     from backend.url_repair import verify_download_url
@@ -2059,16 +2067,35 @@ async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
             return
         if any(_norm_url_for_compare(r["url"]) == _norm_url_for_compare(url) for r in results):
             return  # dedupe
-        results.append({"url": url, "name": name, "source": "resolver"})
+        results.append({"url": url, "name": name, "source": source})
 
+    # Source 1 (USER MANDATE 2026-09-23): civarchive.com mirrors FIRST — the
+    # community archive almost always lists several working mirrors for the
+    # EXACT same file (every URL on a sha256 page is byte-identical).
+    try:
+        from backend.civarchive import search_mirrors
+        for m in await search_mirrors(req.filename):
+            _accept(m["url"], m.get("name") or req.filename, "civarchive")
+    except Exception as exc:
+        logger.warning("[Server] Stall search civarchive failed for '%s': %s", req.filename, exc)
+
+    # Source 2: the shared resolver (library → civarchive → HF → Civitai).
     try:
         resolved = await _resolve_model_url(req.filename, req.type or "checkpoints")
         if resolved and resolved.get("url"):
             _accept(resolved["url"], resolved.get("filename") or req.filename, "resolver")
     except Exception as exc:
         logger.warning("[Server] Stall search resolver failed for '%s': %s", req.filename, exc)
+
+    # FIX (2026-09-23, seen live): the AI web-search used to be SKIPPED whenever
+    # the resolver returned the SAME stalled URL — that counted as a "result",
+    # so the fallback never ran and the search returned 0. Run it whenever
+    # NOTHING survived the same-URL exclusion.
     if not results:
-        # Fall back to the OpenRouter AI web search (same as recipe autocomplete step 2).
+        logger.info(
+            "[Server] Stall search for '%s': no candidate survived the same-URL exclusion — "
+            "consulting the OpenRouter AI web search as the last resort.", req.filename,
+        )
         try:
             from backend.assistant import autocomplete_recipe
             draft = {"models": [{"filename": req.filename, "type": req.type or "checkpoints", "url": ""}]}

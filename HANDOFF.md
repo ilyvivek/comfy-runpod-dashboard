@@ -1,7 +1,31 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 107 (2026-09-23) — CIVARCHIVE.COM MIRROR SEARCH (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification per Section 3BG):**
+the user asked why "Search for new URL with AI" found nothing for the stalled models and asked the AI to
+search civarchive.com (community archive of Civitai files — the user always finds mirrors there manually).
+DIAGNOSED WITH EVIDENCE (`dist/dashboard.log` + source): the stall search NEVER reached the AI — the
+resolver's first stop (the user's own recipe library) returned the SAME stalled URL, that counted as a
+"result" so the OpenRouter AI fallback was SKIPPED, then the same-URL exclusion removed it (0 results).
+No search source knew about civarchive.com. VERIFIED LIVE (temp probes, deleted after): the civarchive
+API is `GET /api/search?q=<text>` (results[].url = human page "/sha256/<hash>") and `GET /api/sha256/<hash>`
+(JSON {"files":[{filename,url,source,deletedAt,is_gated,is_paid}]}); every URL on one sha256 page is the
+BYTE-IDENTICAL file. Header quirk: an "Accept: application/json"-only header makes /api/sha256 answer
+HTML — use the browser-like header set; the JSON lives at /api/sha256/, NOT /sha256/. BUILT (user mandate:
+civarchive is the FIRST stop in EVERY URL search, before HF and Civitai; STRICT EXACT full-filename match
+only, never a similar-named model): new [`backend/civarchive.py`](backend/civarchive.py)
+(search_mirrors/find_model_url; skips gated/paid/deleted mirrors; prefers non-Civitai mirrors for the
+single-URL resolver path since the Civitai original is usually what stalled); wired into
+recipe_autocomplete._resolve_model_url (step 3, before HF/Civitai — covers import autocomplete + url_repair
+auto-repair + preflight automatically), into the stall-search endpoint
+(`POST /api/pod/models/search-url` — mirrors are source #1, resolver #2), and FIXED the AI-fallback order
+bug (now runs whenever NO candidate survived the same-URL exclusion). Stall popup result cards show
+"Source: civarchive/resolver/ai" + verified size. Live smoke test PASSED (19 mirrors found for
+krea2TurboOfficialComfy_krea2TurboInt8; strict-match guard rejects near-misses; 0 for not-in-index).
+py_compile + node --check + verify_frontend_ids.js PASS (174 IDs); 4 new verify markers; knowledge §19
+synced (+ dist copy). NOTE: files NOT in the civarchive index (e.g. the renamed krea2Turbo_v10_2951489)
+honestly return 0 mirrors — exact-name mandate, no fuzzy fallback.
 **START HERE — SESSION 106 (2026-09-23) — BLACKLIST RECIPE-SECTION LEAK FIXED (exe REBUILT + ALL MARKERS IN BUNDLE, committed + pushed `573149d`, pending user verification):**
 the user reported "I just tried blacklisting a stalled model, but the AI was still able to see it" (the
 PAWGK2.2 LoRA). DIAGNOSED WITH EVIDENCE: the blacklist WAS working — `dist/model_blacklist.json` has the
@@ -1812,6 +1836,28 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3BG. VERIFY THE CIVARCHIVE MIRROR SEARCH (session 107, 2026-09-23 — pending user verification)
+
+The exe is REBUILT with civarchive.com as the FIRST mirror source in every
+model-URL search (stall popup, import autocomplete, dead-URL auto-repair,
+pre-launch validation). The user verifies in the app:
+
+- Step -> Open the app, stall a model (or reopen the stall popup via the
+  "⚠ Stall actions" button), click "Search for new URL with AI".
+- Expected -> The popup lists one or more candidates labeled
+  "Source: civarchive" (HuggingFace mirrors of the EXACT file) plus the
+  resolver/AI candidates; each is a DIFFERENT URL than the stalled one, and
+  the dashboard.log line reads "Found N mirror URL(s) for '<file>'" /
+  "... returned N verified candidate URL(s)" with N >= 1.
+- What failure looks like -> "No working URL found automatically" — check
+  whether the log says "is not in the civarchive index" (the exact filename is
+  not archived; honest, expected for renamed/private files) vs an error line.
+- Step -> Click "Use this URL" on a civarchive mirror, then Replace, and let a
+  pod download the model from the mirror.
+- Expected -> The download completes from the mirror URL.
+- What failure looks like -> The mirror download fails — paste the log lines
+  ("Re-host"/"download" section) to the next chat.
 
 ### 3BF. VERIFY THE EXTENDED EXPERIMENT FEATURE (session 102, 2026-09-23 — pending user verification)
 

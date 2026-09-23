@@ -50,6 +50,7 @@ echo [INFO] Building standalone executable with PyInstaller ...
     --hidden-import backend.model_hosting ^
     --hidden-import backend.pod_logs_archive ^
     --hidden-import backend.url_repair ^
+    --hidden-import backend.civarchive ^
     --hidden-import backend.generation_queue ^
     --hidden-import json_repair ^
     --hidden-import boto3 ^

@@ -4,8 +4,9 @@ USER MANDATE (2026-09-21): when a model's download URL is dead (HTTP 404 — the
 Civitai version was removed, or the AI invented a fake URL), the app must NOT
 just log "the model will be missing". It must:
 
-  1. Search for a working replacement URL for the SAME model (Civitai search by
-     filename, HF exact-basename match, the user's own library).
+  1. Search for a working replacement URL for the SAME model (civarchive.com
+     mirrors FIRST per the user mandate 2026-09-23, then the user's own
+     library, HF exact-basename match, Civitai search by filename).
   2. VERIFY the replacement is actually downloadable before accepting it.
   3. Save the working URL into the LOCAL RECIPE DATABASE so FUTURE pod sessions
      never hit the dead URL again.

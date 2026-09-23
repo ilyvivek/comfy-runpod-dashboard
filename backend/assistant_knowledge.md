@@ -2203,12 +2203,28 @@ MODEL and its URL in the local recipe database — NOT the pod session. It
 persists even if the pod is later auto-terminated. The user can:
 
 - **Terminate pod** — stop billing immediately.
-- **Search for new URL with AI** — reuses the recipe-import search logic
-  (Civitai/HF resolver first, then the OpenRouter AI web search) to find a
-  working download URL. FIX (2026-09-23): the popup now sends the CURRENT
-  stalled URL and the backend EXCLUDES any candidate equal to it (normalized
-  comparison) and HEAD-verifies every remaining candidate — the search can no
-  longer hand back the same broken link, and a dead candidate is never shown.
+- **Search for new URL with AI** — searches for a working download URL.
+  USER MANDATE (2026-09-23): **civarchive.com mirrors are the FIRST source** —
+  the community archive of Civitai files lists several byte-identical mirrors
+  for the EXACT file (strict full-filename match, NEVER a similar-named model).
+  Then the shared resolver (library -> civarchive -> HF -> Civitai), then the
+  OpenRouter AI web search whenever NOTHING survived the same-URL exclusion
+  (FIX 2026-09-23, seen live: the AI fallback used to be SKIPPED whenever the
+  resolver returned the same stalled URL, so the search returned 0 without
+  ever consulting the AI). The popup sends the CURRENT stalled URL and the
+  backend EXCLUDES any candidate equal to it (normalized comparison) and
+  HEAD-verifies every remaining candidate — the search can no longer hand
+  back the same broken link, and a dead candidate is never shown.
+  Civarchive API (verified live 2026-09-23): GET /api/search?q=<exact
+  filename> returns results whose "url" is a human page "/sha256/<hash>";
+  GET /api/sha256/<hash> returns JSON {"files":[{filename, url, source,
+  deletedAt, is_gated, is_paid}]}. Every URL on one sha256 page is the
+  BYTE-IDENTICAL file (the page is keyed by the file's hash), so any
+  non-gated, non-paid, non-deleted mirror there is a valid replacement.
+  Files not in the archive index honestly return 0 mirrors. This same
+  civarchive-first order applies EVERYWHERE a URL is searched: the stall
+  popup, the import autocomplete (_resolve_model_url), the automatic
+  dead-URL repair (url_repair), and the pre-launch validation.
 - **Replace URL** — updates the model's URL in the LOCAL RECIPE DATABASE
   (`models[filename].url`) so FUTURE pod sessions use the new link. It does
   NOT touch the active pod.
