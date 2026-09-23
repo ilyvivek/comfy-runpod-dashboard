@@ -3965,6 +3965,7 @@ async function init() {
             case "edit_knowledge": return `edit reference file: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             case "edit_guidelines": return `edit preference guidelines: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             case "edit_recipe_notes": return `edit recipe notes (${action.recipe_id || "?"}): replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
+            case "edit_model_notes": return `edit model knowledge (${action.filename || "?"}) field ${action.field || "?"}: ${action.value !== undefined && action.value !== null ? `set to ${JSON.stringify(action.value).slice(0, 300)}` : `replace "${String(action.find || "").slice(0, 300)}" with "${String(action.replace).slice(0, 300)}"`}`;
             case "request_raw_access": return `request permission to view raw data (${action.scope || "recent tracking history"})`;
             case "record_feedback": return `record feedback on ${action.output}`;
             case "collect_feedback": return `ask for feedback on ${action.output}`;
@@ -4288,12 +4289,13 @@ async function init() {
             info.className = "diff-box";
             info.textContent = "+ Start a generation now";
             card.appendChild(info);
-        } else if (action.type === "edit_knowledge" || action.type === "edit_guidelines" || action.type === "edit_recipe_notes") {
+        } else if (action.type === "edit_knowledge" || action.type === "edit_guidelines" || action.type === "edit_recipe_notes" || action.type === "edit_model_notes") {
             // GUARD (live bug 2026-08-25): a model retry emitted edit actions
             // with MISSING find/replace fields, which rendered as approvable-
             // looking diffs saying replace "undefined" with "undefined".
             // Show a clear skipped-card instead — never an empty diff.
-            if (!String(action.replace || "").trim() || (action.type !== "edit_recipe_notes" && !String(action.find || "").trim())) {
+            const isModelNotesValued = action.type === "edit_model_notes" && action.value !== undefined && action.value !== null;
+            if (!String(action.replace || "").trim() || (action.type !== "edit_recipe_notes" && !isModelNotesValued && !String(action.find || "").trim())) {
                 const info = document.createElement("div");
                 info.className = "diff-box";
                 info.style.borderColor = "rgba(248, 113, 113, 0.55)";
@@ -4309,12 +4311,29 @@ async function init() {
             // approves the diff. Empty find = append to the notes.
             const isGuidelines = action.type === "edit_guidelines";
             const isNotes = action.type === "edit_recipe_notes";
-            const label = isNotes ? `edit RECIPE NOTES (${action.recipe_id || "?"})` : isGuidelines ? "edit preference guidelines" : "edit reference file";
-            card._summary = `${label}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
-            addEditableDiff(card, edits, "replace",
-                isNotes ? "Recipe note text to replace (empty = append)" : isGuidelines ? "Guideline text to replace" : "Text to replace", action.find || "",
-                isNotes ? "New recipe note text" : isGuidelines ? "New guideline text" : "New text", action.replace,
-                (v) => applyAction({ ...action, replace: v }));
+            const isModelNotes = action.type === "edit_model_notes";
+            // edit_model_notes (user-approved plan 2026-09-23): the AI PROPOSES
+            // edits to a MODEL's knowledge record (purpose, use_when,
+            // strengths/weaknesses, comparisons, works_with / conflicts_with)
+            // so lessons follow the model across recipes. Structured fields
+            // (value present) show the JSON value; text fields use the diff.
+            if (isModelNotes && action.value !== undefined && action.value !== null) {
+                const label = `edit MODEL KNOWLEDGE (${action.filename || "?"}) field ${action.field || "?"}`;
+                card._summary = `${label}: set to ${JSON.stringify(action.value).slice(0, 400)}`;
+                const info = document.createElement("div");
+                info.className = "diff-box";
+                info.textContent = `+ Set ${label} to: ${JSON.stringify(action.value).slice(0, 400)}`;
+                card.appendChild(info);
+            } else {
+                const label = isModelNotes
+                    ? `edit MODEL KNOWLEDGE (${action.filename || "?"}) field ${action.field || "?"}`
+                    : isNotes ? `edit RECIPE NOTES (${action.recipe_id || "?"})` : isGuidelines ? "edit preference guidelines" : "edit reference file";
+                card._summary = `${label}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
+                addEditableDiff(card, edits, "replace",
+                    isModelNotes ? `Model knowledge '${action.field || "?"}' — text to replace (empty = append)` : isNotes ? "Recipe note text to replace (empty = append)" : isGuidelines ? "Guideline text to replace" : "Text to replace", action.find || "",
+                    isModelNotes ? `New '${action.field || "?"}' knowledge text` : isNotes ? "New recipe note text" : isGuidelines ? "New guideline text" : "New text", action.replace,
+                    (v) => applyAction({ ...action, replace: v }));
+            }
         } else if (action.type === "request_raw_access") {
             const info = document.createElement("div");
             info.className = "diff-box";
@@ -4919,6 +4938,21 @@ async function init() {
                 });
                 if (!res.ok) throw new Error(res.error || "Recipe note edit rejected");
                 return res.message || "Recipe notes updated.";
+            }
+            case "edit_model_notes": {
+                // USER-APPROVED MODEL-KNOWLEDGE EDIT (user-approved plan 2026-09-23).
+                const res = await api("/api/models/notes/apply", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        filename: action.filename || "",
+                        field: action.field || "",
+                        find: action.find || "",
+                        replace: action.replace || "",
+                        value: action.value !== undefined ? action.value : null,
+                    }),
+                });
+                if (!res.ok) throw new Error(res.error || "Model knowledge edit rejected");
+                return res.message || "Model knowledge updated.";
             }
             case "record_feedback": {
                 const res = await api("/api/tracking/feedback", {
@@ -5678,33 +5712,32 @@ async function init() {
     $("assistant-send").addEventListener("click", sendAssistantMessage);
 
     // ---- Experimentation (manual batch mode, user mandate 2026-08-25) ----
-    // The button asks the AI to design a SHORT experiment plan: each test
-    // generation answers ONE open question from ONE guidelines section by
-    // varying as little as possible, with feedback collection after each.
-    // The AI proposes it as an app-plan; nothing runs without approval and
-    // every test costs real GPU money while the pod runs.
-    // EXTENDED (user mandate 2026-09-23): experiments explore PRIMARILY the
-    // visual elements (body shape, lighting, realism, framing) but also model
-    // showdowns, LoRA isolation + COMBINATION (compatibility) tests, prompt
-    // design, and settings. Comparison variants share the same seed so the
-    // only difference is the tested variable.
+    // REWORKED (user mandate 2026-09-23): clicking 🧪 opens a small textbox for
+    // OPTIONAL custom focus instructions (lighting, posing, realism, LoRA
+    // combos...). Run sends a SHORT request — "Run an experiment session" plus
+    // the focus line when given; blank behaves exactly like before. ALL the
+    // experiment how-to (question kinds, one variable per test, shared seed,
+    // isolation/combination tests, queue behavior) lives in the AI's own
+    // instructions (backend/assistant.py EXPERIMENTATION section) — never in
+    // the sent prompt.
     $("assistant-experiment").addEventListener("click", () => {
         setPanelOpen(true);
-        $("assistant-input").value =
-            "Run an experiment session: read the Open questions blocks in the preference guidelines, " +
-            "pick the 2-3 most valuable unanswered questions from DIFFERENT sections — [visual] " +
-            "questions (body shape, lighting, realism, framing) FIRST, then model/LoRA/prompt/setting " +
-            "questions — and propose an app-plan of test generations that answers them — one variable " +
-            "changed per test against a stable baseline prompt, with a collect_feedback step after each " +
-            "enqueue_generation step. For any model or LoRA whose purpose is unknown or untested, include " +
-            "an isolation test (baseline vs baseline + that model/LoRA at the SAME seed) and ask me what " +
-            "I believe it is for; if a LoRA combination is untested or produced mangled output before, " +
-            "include a combination test (baseline alone / each pair / the full stack, same seed) to find " +
-            "which sets work together. The tests run through the generation queue on ONE pod session (the " +
-            "pod stays up until the batch drains). Keep the batch short (each image costs real GPU money) " +
-            "and explain what each test will teach you.";
+        const box = $("assistant-experiment-box");
+        const show = box.style.display === "none" || !box.style.display;
+        box.style.display = show ? "block" : "none";
+        if (show) $("assistant-experiment-focus").focus();
+    });
+    $("assistant-experiment-run").addEventListener("click", () => {
+        const focus = ($("assistant-experiment-focus").value || "").trim();
+        $("assistant-experiment-box").style.display = "none";
+        $("assistant-input").value = focus
+            ? "Run an experiment session. Focus for this batch: " + focus
+            : "Run an experiment session.";
         sendAssistantMessage();
-        log("[Dashboard] Experiment session requested — the AI will propose a test plan for approval.");
+        log("[Dashboard] Experiment session requested" + (focus ? " (focus: " + focus.slice(0, 80) + ")" : " (no focus — the AI picks from the open questions)") + " — the AI will propose a test plan for approval.");
+    });
+    $("assistant-experiment-cancel").addEventListener("click", () => {
+        $("assistant-experiment-box").style.display = "none";
     });
     chatInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey) {

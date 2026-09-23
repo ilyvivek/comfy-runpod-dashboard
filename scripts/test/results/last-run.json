@@ -1,7 +1,7 @@
 {
   "cases": [
     {
-      "name": "ai_agent_generate",
+      "name": "ai_agent_experiment",
       "ok": false,
       "status": "FAIL",
       "results": [
@@ -21,32 +21,17 @@
           "evidence": "AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash)."
         },
         {
-          "name": "Prompt sent to the AI agent (5-minute timer starts here)",
+          "name": "Experiment triggered via the \ud83e\uddea button (timer starts here)",
           "ok": true,
-          "evidence": "Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 10 min)."
+          "evidence": "Experiment triggered via the \ud83e\uddea button; AI replying with model z-ai/glm-5.3-flash (20 min timer)."
         },
         {
-          "name": "AI proposes a plan and the agent run starts",
-          "ok": true,
-          "evidence": "Plan card appeared; agent run id: ag_2ce18cba5ae2."
-        },
-        {
-          "name": "Pod launched with the plain base image (pre-built image OFF)",
-          "ok": true,
-          "evidence": "Log shows 'Baked image DISABLED by the user toggle' \u2014 the plain base image was used (fast path)."
-        },
-        {
-          "name": "Pod booted quickly (ComfyUI ready)",
-          "ok": true,
-          "evidence": "ComfyUI booted in 73 s (target: under 240 s)."
-        },
-        {
-          "name": "Agent runs the plan autonomously (no approval cards)",
+          "name": "AI proposes an experiment plan and the agent run starts",
           "ok": false,
-          "evidence": "THE USER CLOSED THE APP WINDOW (detected at 23:19:44, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) \u2014 aborting (assume something went wrong; investigate the logs before continuing)."
+          "evidence": "The AI did not propose an experiment plan within 300s: Page.wait_for_selector: Target page, context or browser has been closed\nCall log:\n  - waiting for locator(\".action-card.agent-readonly\") to be visible\n\n--- Harness progress ---\n10:50:55 Opening the AI Assistant panel...\n10:50:55 Assistant panel open (driver mode: webview2).\n10:50:57 Reading the env default model from: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\dist\\.env (exists: True)\n10:50:57 Setting the AI model to the env default: z-ai/glm-5.3-flash\n10:50:57 AI model confirmed: z-ai/glm-5.3-flash\n10:50:59 Triggering the experiment via the \ud83e\uddea button \u2014 timer starts NOW (20 min, focus: blank).\n10:51:00 AI started replying with model z-ai/glm-5.3-flash.\n10:51:02 Waiting for the AI's experiment plan card (up to 300s)...\n--- Last 30 dashboard.log lines ---\n2026-09-23 10:52:09,433 CST [uvicorn.access] INFO: 127.0.0.1:54269 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:52:14,436 CST [uvicorn.access] INFO: 127.0.0.1:54269 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:52:19,576 CST [uvicorn.access] INFO: 127.0.0.1:49677 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:52:20,204 CST [uvicorn.access] INFO: 127.0.0.1:49677 - \"GET /api/account HTTP/1.1\" 200\n2026-09-23 10:52:24,440 CST [uvicorn.access] INFO: 127.0.0.1:49677 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:52:29,465 CST [uvicorn.access] INFO: 127.0.0.1:50217 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:52:34,428 CST [uvicorn.access] INFO: 127.0.0.1:50217 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:52:39,426 CST [uvicorn.access] INFO: 127.0.0.1:50217 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:52:44,440 CST [uvicorn.access] INFO: 127.0.0.1:59293 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:52:49,437 CST [uvicorn.access] INFO: 127.0.0.1:59293 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:52:49,903 CST [uvicorn.access] INFO: 127.0.0.1:59293 - \"GET /api/account HTTP/1.1\" 200\n2026-09-23 10:52:54,433 CST [uvicorn.access] INFO: 127.0.0.1:59293 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:52:59,438 CST [uvicorn.access] INFO: 127.0.0.1:49341 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:53:04,467 CST [uvicorn.access] INFO: 127.0.0.1:60982 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:53:09,434 CST [uvicorn.access] INFO: 127.0.0.1:60982 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:53:14,488 CST [uvicorn.access] INFO: 127.0.0.1:59868 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:53:19,436 CST [uvicorn.access] INFO: 127.0.0.1:59868 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:53:20,091 CST [uvicorn.access] INFO: 127.0.0.1:59868 - \"GET /api/account HTTP/1.1\" 200\n2026-09-23 10:53:20,468 CST [ImageMeta] INFO: [ImageMeta] Summarized 25 recent generation(s); newest is 104620_ComfyRunPod_00002_.png.\n2026-09-23 10:53:20,468 CST [Server] INFO: [Server] Metadata requested for up to 25 recent generation(s); returning 25.\n2026-09-23 10:53:20,469 CST [uvicorn.access] INFO: 127.0.0.1:59868 - \"GET /api/outputs/metadata?limit=25 HTTP/1.1\" 200\n2026-09-23 10:53:20,473 CST [Server] INFO: [Frontend] [Dashboard] Viewer opened: 104620_ComfyRunPod_00002_.png (1/56).\n2026-09-23 10:53:20,473 CST [uvicorn.access] INFO: 127.0.0.1:63552 - \"POST /api/log/frontend HTTP/1.1\" 200\n2026-09-23 10:53:24,430 CST [uvicorn.access] INFO: 127.0.0.1:63552 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:53:29,436 CST [uvicorn.access] INFO: 127.0.0.1:51325 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:53:32,706 CST [Server] INFO: [Frontend] [Dashboard] Viewer closed.\n2026-09-23 10:53:32,707 CST [uvicorn.access] INFO: 127.0.0.1:51325 - \"POST /api/log/frontend HTTP/1.1\" 200\n2026-09-23 10:53:34,438 CST [uvicorn.access] INFO: 127.0.0.1:51325 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:53:39,432 CST [uvicorn.access] INFO: 127.0.0.1:51325 - \"GET /api/pod/status HTTP/1.1\" 200\n2026-09-23 10:53:44,515 CST [uvicorn.access] INFO: 127.0.0.1:53629 - \"GET /api/pod/status HTTP/1.1\" 200\n--- Pod status ---\n{'pod_id': None, 'status': 'offline', 'gpu_label': '', 'cost_per_hr': 0.0, 'estimated_cost': 0.0, 'runtime_minutes': 0, 'idle_minutes': 0, 'error': '', 'comfy_url': '', 'comfy_ready': False}\n--- Generation queue ---\n--- Assistant messages pane ---\n(could not read the assistant messages pane)"
         }
       ]
     }
   ],
-  "generated": "2026-09-22 23:19:45 Central Daylight Time"
+  "generated": "2026-09-23 10:53:56 Central Daylight Time"
 }

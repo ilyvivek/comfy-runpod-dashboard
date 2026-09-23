@@ -169,6 +169,14 @@ def _rest_kill_all_pods() -> str:
     billing). This path does not depend on the app being alive: it lists ALL
     account pods and DELETEs every one, then re-lists to verify. Returns a
     human-readable result line."""
+    # IMPORT-PATH FIX (2026-09-23, seen live in the ai_agent_experiment run:
+    # "No module named 'backend'"): the harness process runs from scripts/test
+    # and NEVER puts the repo root on sys.path, so this import failed and the
+    # orphan-pod verify was silently skipped. Add the repo root explicitly.
+    import sys as _sys
+    _root = str(Path(__file__).resolve().parents[3])
+    if _root not in _sys.path:
+        _sys.path.insert(0, _root)
     import httpx
 
     from backend import config

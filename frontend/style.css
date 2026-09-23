@@ -734,6 +734,25 @@ body.resizing .topbar { transition: none; }
 .assistant-model-label { font-size: 11px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-2); white-space: nowrap; }
 .assistant-model-row .input { flex: 1; }
 
+/* Experiment focus box (user mandate 2026-09-23): clicking 🧪 opens this
+   small frosted panel for OPTIONAL custom focus instructions. Blank = the AI
+   picks from the guidelines' open questions (the previous default behavior). */
+.assistant-experiment-box {
+    margin-top: 10px;
+    padding: 10px 12px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    backdrop-filter: blur(8px);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.assistant-experiment-label { font-size: 11px; font-weight: 600; letter-spacing: 0.6px; text-transform: uppercase; color: var(--text-2); }
+.assistant-experiment-optional { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--text-2); opacity: 0.75; }
+.assistant-experiment-box textarea { resize: vertical; min-height: 56px; font-size: 12.5px; }
+.assistant-experiment-actions { display: flex; gap: 8px; justify-content: flex-end; }
+
 /* Proposed-action cards (approval flow) */
 .action-card {
     align-self: stretch;

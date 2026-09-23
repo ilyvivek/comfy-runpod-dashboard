@@ -844,7 +844,19 @@ def _build_building_blocks(data: dict[str, Any]) -> dict[str, Any]:
         # RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20): show
         # each model's max resolution (16:9) so the AI uses the SELECTED
         # model's max — it NEVER picks a model for its resolution.
-        entry = {**entry, "max_resolution": model_max_resolution(entry)}
+        # MODEL KNOWLEDGE RIDES ALONG (user-approved plan 2026-09-23): the
+        # shared models-map entry carries the knowledge fields (purpose,
+        # trigger_words, civitai_summary, works_with, ...) — copy them onto
+        # the building block so the AI sees WHAT each model is for without a
+        # second lookup.
+        lib_entry = data.get("models", {}).get(filename) or {}
+        knowledge = {k: lib_entry[k] for k in
+                     ("base_model", "trigger_words", "civitai_summary",
+                      "purpose", "use_when", "recommended_strength",
+                      "strengths", "weaknesses", "works_with",
+                      "conflicts_with", "comparisons", "confidence", "source")
+                     if lib_entry.get(k)}
+        entry = {**entry, "max_resolution": model_max_resolution(entry), **knowledge}
         if mtype == "checkpoints":
             seen_ckpt.add(filename); checkpoints.append(entry)
         elif mtype == "diffusion_models":
@@ -1704,6 +1716,136 @@ def update_recipe_notes(recipe_id: str, find: str, replace: str) -> dict[str, An
     logger.info("[RecipeLib] User-approved note edit on recipe %s (%s): replaced %.60s with %.60s.",
                 recipe_id, rec.get("name"), find_txt, replace_txt)
     return {"ok": True, "recipe_id": recipe_id, "notes": new_notes}
+
+
+# ----------------------------------------------------------------- model knowledge
+
+# Text fields of the MODEL knowledge record the user may approve edits to
+# (via the AI's edit_model_notes action). Structured fields
+# (works_with / conflicts_with / recommended_strength / confidence) are set
+# wholesale, not find/replace — see update_model_knowledge.
+MODEL_NOTE_TEXT_FIELDS = ("purpose", "use_when", "strengths", "weaknesses", "comparisons")
+MODEL_KNOWLEDGE_FIELDS = MODEL_NOTE_TEXT_FIELDS + (
+    "works_with", "conflicts_with", "recommended_strength", "confidence", "source",
+)
+
+
+def get_model_entry(filename: str) -> dict[str, Any] | None:
+    """Return the shared models-map entry for a filename (or None)."""
+    filename = str(filename or "").strip()
+    if not filename:
+        return None
+    data = load_library()
+    entry = (data.get("models") or {}).get(filename)
+    return entry if isinstance(entry, dict) else None
+
+
+def update_model_notes(filename: str, field: str, find: str, replace: str) -> dict[str, Any]:
+    """Apply ONE user-approved find/replace edit to a MODEL KNOWLEDGE text field.
+
+    USER-APPROVED PLAN (2026-09-23, plans/model_knowledge_plan.md): the AI may
+    PROPOSE edits to a model's knowledge (purpose, use_when, strengths,
+    weaknesses, comparisons) so lessons learned in one recipe follow the MODEL
+    across recipes — but they are applied ONLY after the user approves the
+    red/green diff (same policy as recipe-note edits). `find` must appear
+    VERBATIM in the field (or the field must be empty and find empty, which
+    APPENDS the replacement).
+    """
+    filename = str(filename or "").strip()
+    field = str(field or "").strip()
+    find_txt = str(find or "")
+    replace_txt = str(replace or "")
+    if not filename:
+        return {"ok": False, "error": "No model filename given."}
+    if field not in MODEL_NOTE_TEXT_FIELDS:
+        return {"ok": False, "error": f"Field '{field}' is not a model-note text field (use one of: {', '.join(MODEL_NOTE_TEXT_FIELDS)})."}
+    data = load_library()
+    entry = (data.get("models") or {}).get(filename)
+    if not isinstance(entry, dict):
+        return {"ok": False, "error": f"Model '{filename}' is not in the library."}
+    existing = str(entry.get(field) or "")
+    if find_txt and find_txt not in existing:
+        return {"ok": False, "error": f"The find text was not found in this model's '{field}' (it must match VERBATIM)."}
+    if not find_txt:
+        new_value = (existing + ("\n" if existing and replace_txt else "") + replace_txt).strip()
+    else:
+        new_value = existing.replace(find_txt, replace_txt, 1)
+    entry[field] = new_value
+    if not entry.get("source"):
+        entry["source"] = "user"
+    entry["updated_ts"] = time.time()
+    save_library(data)
+    logger.info("[RecipeLib] User-approved knowledge edit on model '%s' field '%s': replaced %.60s with %.60s.",
+                filename, field, find_txt, replace_txt)
+    return {"ok": True, "filename": filename, "field": field, "value": new_value}
+
+
+def set_model_knowledge_field(filename: str, field: str, value: Any) -> dict[str, Any]:
+    """Set a STRUCTURED knowledge field wholesale (user-approved, not find/replace).
+
+    Used for: works_with / conflicts_with (lists of filenames), a
+    recommended_strength (number), confidence (a guidelines-style tag), and
+    source. Only the fields in MODEL_KNOWLEDGE_FIELDS are writable.
+    """
+    filename = str(filename or "").strip()
+    field = str(field or "").strip()
+    if not filename:
+        return {"ok": False, "error": "No model filename given."}
+    if field not in MODEL_KNOWLEDGE_FIELDS:
+        return {"ok": False, "error": f"Field '{field}' is not a settable knowledge field (use one of: {', '.join(MODEL_KNOWLEDGE_FIELDS)})."}
+    data = load_library()
+    entry = (data.get("models") or {}).get(filename)
+    if not isinstance(entry, dict):
+        return {"ok": False, "error": f"Model '{filename}' is not in the library."}
+    entry[field] = value
+    entry["updated_ts"] = time.time()
+    save_library(data)
+    logger.info("[RecipeLib] Knowledge field '%s' set on model '%s' (value: %.80s).",
+                field, filename, json.dumps(value, ensure_ascii=False)[:80])
+    return {"ok": True, "filename": filename, "field": field, "value": value}
+
+
+def enrich_model_knowledge_entry(entry: dict[str, Any], *, base_model: str,
+                                 trigger_words: list[str], civitai_summary: str) -> bool:
+    """Merge auto-fetched Civitai facts into ONE models-map entry (in memory).
+
+    ONLY knowledge-free fields are written — a fetch never overwrites anything
+    (least the user's approved lessons). Returns True when anything changed.
+    Caller is responsible for save_library().
+    """
+    changed = False
+    if base_model and not entry.get("base_model"):
+        entry["base_model"] = base_model
+        changed = True
+    if trigger_words and not entry.get("trigger_words"):
+        entry["trigger_words"] = trigger_words
+        changed = True
+    if civitai_summary and not entry.get("civitai_summary"):
+        entry["civitai_summary"] = civitai_summary
+        changed = True
+    if changed:
+        entry["knowledge_ts"] = time.time()
+    return changed
+
+
+def models_missing_knowledge() -> list[str]:
+    """Filenames of library models that have NO auto-knowledge yet.
+
+    Used by the startup catch-up sweep (main.py): models whose enrichment
+    failed transiently get retried on a later launch. Models WITHOUT a Civitai
+    URL are excluded — they can never be auto-enriched (they learn via
+    experiments and user answers instead).
+    """
+    from backend.civitai import parse_civitai_url
+    out: list[str] = []
+    for filename, entry in (load_library().get("models") or {}).items():
+        if not isinstance(entry, dict):
+            continue
+        if any(entry.get(k) for k in ("base_model", "trigger_words", "civitai_summary")):
+            continue
+        if entry.get("url") and parse_civitai_url(str(entry["url"])):
+            out.append(filename)
+    return out
 
 
 def clear_model_url(filename: str) -> dict[str, Any]:

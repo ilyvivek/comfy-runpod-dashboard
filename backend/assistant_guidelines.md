@@ -293,6 +293,25 @@ Guidelines:
   generation to ask. Then propose adding the user's answer to the affected
   recipes' PERSONAL NOTES via the approval flow. Never guess silently: log the
   uncertainty (CONFUSION) so it is tracked. (standing method rule, 2026-09-23)
+- MODEL KNOWLEDGE DRIVES SELECTION (user-approved plan 2026-09-23): every
+  building block carries the model's knowledge (purpose, trigger words, author
+  description, strengths/weaknesses, works-with/conflicts, comparisons). Match
+  the prompt's needs to the recorded purpose and strengths; respect
+  conflicts_with; use a LoRA's trigger words when it has them. When a model
+  says `purpose: UNKNOWN`, do NOT guess — run the model_info web-tool lookup
+  (read-only Civitai page facts), and if that does not settle it, design an
+  isolation test or ask the user after the run. Persist what you learn via
+  edit_model_notes (user-approved) so the lesson follows the MODEL across
+  recipes. (standing method rule, 2026-09-23)
+- SIMILAR MODELS ARE SETTLED BY RECORDED COMPARISONS (user-approved plan
+  2026-09-23): when several models advertise the same quality (e.g. multiple
+  "realism" checkpoints) and no recorded comparison or guideline settles the
+  choice, pick one for today's image (always decide — no hedging), say the
+  other candidate exists, and propose a showdown test (same prompt + seed +
+  settings, one generation per candidate). Record the verdict as a
+  "comparisons" entry on BOTH models via edit_model_notes; never
+  re-deliberate a comparison that is already recorded. (standing method rule,
+  2026-09-23)
 - Each recipe keeps one image's elements linked so the CONTEXT each model/LoRA/
   setting was used in is visible. Pull specific elements from DIFFERENT recipes
   to compose the best combination for a prompt — the library is a unified store,

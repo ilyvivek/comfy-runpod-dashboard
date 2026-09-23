@@ -1600,6 +1600,14 @@ Key properties:
   section, collect_feedback after each generate) and semi-auto (after a
   normal generation the AI may suggest ONE targeted follow-up test when a
   guideline is tentative or contested). Every test costs real GPU money.
+- **USER-PROVIDED EXPERIMENT FOCUS (user mandate 2026-09-23):** the 🧪 button
+  opens a small textbox where the user MAY attach custom focus instructions
+  (e.g. "focus on lighting", "explore posing"). The button then sends a SHORT
+  request ("Run an experiment session" + the focus line) — ALL experiment
+  how-to lives in the AI instructions, never in the sent prompt. A focus
+  guides the WHOLE batch: every test explores the named area(s), round-robin
+  section coverage is suspended, and new testable questions in that area are
+  recorded in the guidelines afterwards.
 - **EXPERIMENT QUESTION KINDS (user mandate 2026-09-23):** experiments
   explore PRIMARILY the VISUAL elements of the image (body shape, lighting,
   realism, framing, mood) but also model selection, LoRA usage, prompt
@@ -1688,6 +1696,46 @@ READ-ONLY catalog of it in every state snapshot.
   unknown MODEL purpose: ask the user in chat AFTER the current run completes
   (never block a generation), then propose adding their answer to the affected
   recipes' PERSONAL NOTES via the approval flow.
+- **MODEL KNOWLEDGE RECORD (user-approved plan 2026-09-23):** every model in
+  the library's models map carries KNOWLEDGE fields: `base_model`,
+  `trigger_words` (LoRA trigger words), `civitai_summary` (the author's own
+  description, trimmed), plus user/experiment lessons: `purpose`, `use_when`,
+  `recommended_strength`, `strengths`, `weaknesses`, `works_with`,
+  `conflicts_with`, `comparisons`, `confidence`, `source`. These ride onto the
+  building-block lines in your snapshot — READ them and let them drive your
+  model choice: match the prompt's needs to the model's recorded purpose and
+  strengths; respect conflicts_with; use trigger words for LoRAs that have
+  them. Auto-facts (base/trigger/summary) come from Civitai at import/resolve
+  time and via a startup catch-up sweep; user/experiment lessons are added
+  ONLY through the user-approved `edit_model_notes` action.
+- **model_info WEB TOOL (user-approved plan 2026-09-23):** when a building
+  block says `purpose: UNKNOWN`, emit a web-tool block with
+  {"model_info": "<filename>"} — the app fetches that library model's Civitai
+  page facts (name, author description, base model, trigger words, tags).
+  KNOWLEDGE LOOKUP ONLY: it can never add a model to the library or suggest
+  one that is not already there; model SELECTION still comes ONLY from the
+  library. If the lookup reveals facts missing from the record, propose an
+  `edit_model_notes` action so they persist on the model.
+- **edit_model_notes ACTION (user-approved plan 2026-09-23):** propose
+  {"type": "edit_model_notes", "filename": "...", "field": "purpose",
+  "find": "...", "replace": "..."} to edit a model's knowledge text fields
+  (purpose / use_when / strengths / weaknesses / comparisons), or
+  {"type": "edit_model_notes", "filename": "...", "field": "works_with",
+  "value": [...]} to set structured fields (works_with / conflicts_with /
+  recommended_strength / confidence / source) wholesale. The frontend shows
+  the red/green diff and the USER approves — like edit_recipe_notes, it can
+  NEVER run inside an autonomous plan. Knowledge saved this way follows the
+  MODEL across every recipe, unlike recipe personal_notes which stay on one
+  recipe.
+- **COMPARISON VERDICTS (user-approved plan 2026-09-23):** when two or more
+  library models advertise the SAME quality (e.g. two "realism" checkpoints)
+  and the guidelines do not already settle it: pick one for today's image
+  (always decide — no hedging), say the other candidate exists, and propose a
+  showdown test (same prompt + seed + settings, one generation per candidate).
+  After the user rates, propose the verdict via edit_model_notes as a
+  "comparisons" entry on BOTH models; the taste lesson goes to
+  edit_guidelines as usual. NEVER re-deliberate a comparison that is already
+  recorded on the models — the recorded verdict decides instantly.
 - **NO GENERATION HISTORY (user mandate 2026-09-23):** the snapshot contains
   NO generation history and no recent outputs. On REGULAR requests it also
   contains NO log lines. Log lines attach AUTOMATICALLY only when a
@@ -1854,6 +1902,11 @@ an expert. Read it before proposing any plan that generates an image.
   `{"type": "enqueue_generation", "models": [...], "params": {...}, "intent": "Test 2 — steps 12 vs 8: does more sampling fix the plasticky skin?"}`.
   The app saves the intent into the image's own metadata and shows it in the
   Details + Rate panes. NEVER leave intent empty on an experiment enqueue step.
+  INTENT IS EXCLUSIVE TO EXPERIMENTS (user mandate 2026-09-23): NEVER put an
+  `intent` field on a REGULAR (non-experiment) enqueue_generation or generate
+  step — an intent on a normal generation makes a NON-experiment image display
+  an experiment prompt in the feedback window. Regular generations carry NO
+  intent field at all.
 - **MULTI-IMAGE REQUESTS:** for "generate N images", emit N
   enqueue_generation steps in ONE plan — each with its own models + params.
   You can also enqueue jobs while a pod is already generating (the user can

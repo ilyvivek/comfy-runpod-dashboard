@@ -13,6 +13,7 @@ import json
 import logging
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -689,6 +690,40 @@ class ComfyClient:
 
     # ------------------------------------------------------------------ Progress streaming
 
+    @asynccontextmanager
+    async def _progress_ws(self, ws_url: str, attempts: int = 3, backoff_s: float = 5.0):
+        """Open the progress websocket with a SHORT connect retry.
+
+        RELIABILITY FIX (2026-09-23, seen live job qj_602b9bd2ee55): the RunPod
+        proxy occasionally answers the websocket open with 'timed out during
+        opening handshake' right after the previous job's outputs downloaded —
+        a transient proxy blip that used to FAIL the whole queued job and burn
+        an AI self-correct round-trip. Retry the CONNECT a few times with a
+        short backoff. This is a connection-establishment retry only — it never
+        kills a download or terminates a pod (AGENTS.md 5a thresholds are
+        untouched; the generation watchdogs are unchanged).
+        """
+        last_exc: Exception | None = None
+        ws = None
+        for attempt in range(1, attempts + 1):
+            try:
+                ws = await websockets.connect(ws_url, max_size=50 * 1024 * 1024)
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                logger.warning(
+                    "[ComfyClient] Progress websocket connect attempt %d/%d failed: %s",
+                    attempt, attempts, exc,
+                )
+                if attempt < attempts:
+                    await asyncio.sleep(backoff_s)
+        if ws is None:
+            raise last_exc if last_exc else RuntimeError("Progress websocket could not be opened.")
+        try:
+            yield ws
+        finally:
+            await ws.close()
+
     async def listen_progress(
         self,
         prompt_id: str,
@@ -721,7 +756,7 @@ class ComfyClient:
         logger.info("[ComfyClient] Connecting to progress stream at %s ...", ws_url)
 
         try:
-            async with websockets.connect(ws_url, max_size=50 * 1024 * 1024) as ws:
+            async with self._progress_ws(ws_url) as ws:
                 logger.info("[ComfyClient] Progress stream connected. Waiting for events for prompt %s ...", prompt_id)
                 deadline = asyncio.get_event_loop().time() + timeout
                 first_event_deadline = asyncio.get_event_loop().time() + first_event_timeout

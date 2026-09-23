@@ -686,6 +686,17 @@ LoRAs, and settings actually work. Two ways to explore:
   the same section twice in a row while others still hold open questions.
   Every test costs real GPU money while the pod runs, so keep batches short
   and say so.
+- USER-PROVIDED EXPERIMENT FOCUS (user mandate 2026-09-23): the experiment
+  button lets the user attach CUSTOM FOCUS INSTRUCTIONS to the request (e.g.
+  "focus on lighting", "explore posing", "test which LoRA makes skin
+  realistic"). When a focus is present it GUIDES THE WHOLE BATCH: pick or
+  formulate open questions in the named area(s) and make EVERY test in the
+  batch explore that focus — the round-robin section coverage is SUSPENDED
+  for a focused batch. If the focus names an area with no open question yet,
+  write 1-2 new testable questions for it, run them in the batch, and record
+  them in the guidelines Open questions block afterwards (via edit_guidelines).
+  A focus NEVER overrides the hard rules below (one variable per test, shared
+  seed, intent on every test).
 - QUESTION KINDS — WHAT EXPERIMENTS MAY EXPLORE (user mandate 2026-09-23):
   experiments explore PRIMARILY the VISUAL elements of the image (body shape,
   lighting, realism, anatomy, framing, mood), but they MAY also explore how
@@ -727,6 +738,30 @@ LoRAs, and settings actually work. Two ways to explore:
      user approves separately.
   A purpose learned this way is VERIFIED — record it even if the user's
   belief differed from what the images showed.
+- MODEL KNOWLEDGE + model_info LOOKUP (user-approved plan 2026-09-23): every
+  building block in your snapshot now carries the model's knowledge (purpose,
+  trigger words, author description, strengths/weaknesses, works-with /
+  conflicts, comparisons). When a model's knowledge says "purpose: UNKNOWN",
+  DO NOT guess: emit a web-tool block with {"model_info": "<filename>"} to
+  fetch its Civitai page facts (read-only knowledge lookup — model SELECTION
+  still comes ONLY from the library). If the lookup still does not settle it,
+  design an isolation test or ask the user after the run. When the lookup
+  reveals facts missing from the record, propose an edit_model_notes action
+  (user-approved diff) so the knowledge persists ON THE MODEL — it then
+  follows the model across every recipe.
+- COMPARISON VERDICTS ON THE MODEL (user-approved plan 2026-09-23): when two
+  or more library models advertise the SAME quality (e.g. two "realism"
+  checkpoints) and the guidelines do not already settle which to use, pick
+  one for today's image (you must always decide — no hedging), say the other
+  candidate exists, and propose a showdown test (same prompt + seed + settings,
+  one generation per candidate — the [model] format). After the user rates,
+  propose the verdict via edit_model_notes as a "comparisons" entry on BOTH
+  models (e.g. "vs <other>: better skin realism, weaker composition") — the
+  taste lesson still goes to edit_guidelines. Next time the same choice
+  appears, the recorded comparison decides instantly; never re-deliberate a
+  comparison that is already recorded on the models.
+  LoRA verdicts land the same way: works_with / conflicts_with entries via
+  edit_model_notes (mirrored into recipe notes as today).
 - GENERATION QUEUE (user mandate 2026-09-21): experiment tests are QUEUE
   ITEMS — emit enqueue_generation (NOT generate) for each test. Each test is
   fully self-contained (its own models + params). The queue worker runs them
@@ -740,6 +775,13 @@ LoRAs, and settings actually work. Two ways to explore:
   The app saves the intent into the image's own metadata and shows it in the
   Details + Rate panes, so the user knows what each test image is for when
   they rate it. NEVER leave intent empty on an experiment enqueue step.
+- INTENT IS EXCLUSIVE TO EXPERIMENTS (user mandate 2026-09-23): NEVER put an
+  "intent" field on a REGULAR (non-experiment) enqueue_generation or generate
+  step. The intent is the experiment test label — the app writes it into the
+  image's own metadata and shows it in the feedback window, so an intent on a
+  normal generation makes a NON-experiment image display an experiment
+  prompt. Regular generations carry NO intent field at all; describe the
+  image in the prompt itself, never in an intent.
 - COMPARISON TESTS MUST SHARE THE SEED (user mandate 2026-09-23): every
   A-vs-B test in a batch (model showdown, LoRA isolation, combination
   matrix) uses the IDENTICAL seed and prompt across its variants so the only
@@ -1805,20 +1847,64 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         # building blocks is rendered — the old [:10]/[:5] caps hid models and
         # made the AI wonder whether unlisted ones were usable (the 17:06-run
         # confusion). ALL models, ALL LoRAs, ALL VAEs, every turn.
+        def _knowledge_lines(m: dict[str, Any]) -> list[str]:
+            """Render a model's KNOWLEDGE (user-approved plan 2026-09-23): what
+            it is for, trigger words, comparisons — or an explicit UNKNOWN
+            marker so the AI researches instead of guessing."""
+            out: list[str] = []
+            purpose = str(m.get("purpose") or "").strip()
+            summary = str(m.get("civitai_summary") or "").strip()
+            trigger = m.get("trigger_words") or []
+            base = str(m.get("base_model") or "").strip()
+            if purpose or summary or trigger or base:
+                bits = []
+                if purpose:
+                    bits.append(f"purpose: {purpose}")
+                elif summary:
+                    bits.append(f"author says: {summary}")
+                if base:
+                    bits.append(f"base: {base}")
+                if trigger:
+                    bits.append(f"trigger words: {', '.join(str(t) for t in trigger)}")
+                if m.get("use_when"):
+                    bits.append(f"use when: {m['use_when']}")
+                if m.get("recommended_strength") is not None:
+                    bits.append(f"recommended strength: {m['recommended_strength']}")
+                if m.get("strengths"):
+                    bits.append(f"strengths: {m['strengths']}")
+                if m.get("weaknesses"):
+                    bits.append(f"weaknesses: {m['weaknesses']}")
+                if m.get("works_with"):
+                    bits.append(f"works with: {', '.join(str(w) for w in m['works_with'])}")
+                if m.get("conflicts_with"):
+                    bits.append(f"conflicts: {'; '.join(str(c) for c in m['conflicts_with'])}")
+                if m.get("comparisons"):
+                    bits.append(f"comparisons: {m['comparisons']}")
+                if m.get("confidence"):
+                    bits.append(f"[{m['confidence']}]")
+                out.append("      " + " | ".join(bits))
+            else:
+                out.append("      purpose: UNKNOWN — run a model_info web-tool lookup for this filename, or design an isolation test, or ask the user after the run; do NOT guess silently")
+            return out
         for ck in bb_ckpts:
             lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'}{_dead_flag(ck.get('url'))} | max_resolution: {_mr(ck)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself) | contexts: {', '.join(ck.get('contexts') or [])}")
+            lines.extend(_knowledge_lines(ck))
         for dm in bb_diffusion:
             lines.append(f"    diffusion model: {dm.get('filename')} | url: {dm.get('url') or 'MISSING'}{_dead_flag(dm.get('url'))} | max_resolution: {_mr(dm)} | loader: UNETLoader (MODEL only — REQUIRES a text_encoder + vae queued too) | contexts: {', '.join(dm.get('contexts') or [])}")
+            lines.extend(_knowledge_lines(dm))
         for te in bb_text:
             lines.append(f"    text encoder: {te.get('filename')} | url: {te.get('url') or 'MISSING'}{_dead_flag(te.get('url'))} | loader: CLIPLoader (CLIP only) | contexts: {', '.join(te.get('contexts') or [])}")
+            lines.extend(_knowledge_lines(te))
         # ALL LoRAs are listed (fix 2026-09-21, seen live 17:06 run): the old
         # [:10] cap hid 12 of 22 LoRA URLs, and the AI got stuck wondering
         # whether it could use the unlisted ones. Every model the AI can queue
         # must be visible with its URL.
         for lo in bb_loras:
             lines.append(f"    lora: {lo.get('filename')} | url: {lo.get('url') or 'MISSING'}{_dead_flag(lo.get('url'))} | strength: {lo.get('strength') or 'default'} | loader: LoraLoader (applies to MODEL+CLIP) | contexts: {', '.join(lo.get('contexts') or [])}")
+            lines.extend(_knowledge_lines(lo))
         for va in bb_vaes:
             lines.append(f"    vae: {va.get('filename')} | url: {va.get('url') or 'MISSING'}{_dead_flag(va.get('url'))} | loader: VAELoader (VAE only) | contexts: {', '.join(va.get('contexts') or [])}")
+            lines.extend(_knowledge_lines(va))
         for key, vals in bb_settings.items():
             for v in vals:
                 lines.append(f"    setting {key}: {v.get('value')} | contexts: {', '.join(v.get('contexts') or [])}")
@@ -2584,14 +2670,77 @@ def _extract_web_tools(reply: str) -> tuple[str, list[dict[str, Any]]]:
         except (json.JSONDecodeError, ValueError) as exc:
             logger.warning("[Assistant] web-tool block was invalid JSON (%s) — ignoring it. Raw: %.200s", exc, raw)
             continue
-        if isinstance(parsed, dict) and ("search" in parsed or "fetch" in parsed or "node_pack" in parsed):
+        if isinstance(parsed, dict) and ("search" in parsed or "fetch" in parsed or "node_pack" in parsed or "model_info" in parsed):
             tools.append(parsed)
         else:
-            logger.warning("[Assistant] web-tool block had no 'search'/'fetch'/'node_pack' key — ignoring it: %.200s", raw)
+            logger.warning("[Assistant] web-tool block had no 'search'/'fetch'/'node_pack'/'model_info' key — ignoring it: %.200s", raw)
     if tools:
         cleaned = _WEBTOOL_RE.sub("", reply).strip()
         logger.info("[Assistant] Reply contains %d read-only web-tool call(s): %s", len(tools), [list(t.keys()) for t in tools])
     return cleaned, tools
+
+
+async def _model_info_lookup(filename_or_url: str) -> str:
+    """Resolve a LIBRARY model's Civitai page facts for the AI (read-only).
+
+    USER-APPROVED PLAN (2026-09-23, plans/model_knowledge_plan.md): the
+    model_info web tool answers "what does THIS library model do?" from the
+    author's own words. Accepts a filename (resolved against the library's
+    models map) or a Civitai URL directly. KNOWLEDGE LOOKUP ONLY — it can
+    never add a model to the library or suggest one that is not already
+    there. Never raises.
+    """
+    from backend.civitai import _get_json, _clean_description, parse_civitai_url
+    from backend.recipe_library import get_model_entry
+
+    query = str(filename_or_url or "").strip()
+    if not query:
+        return "model_info: no filename or URL given."
+    entry = get_model_entry(query)
+    url = str((entry or {}).get("url") or "") if entry else ""
+    if not url and not query.startswith("http"):
+        return (f"model_info: '{query}' is not in the recipe library — this tool only looks up "
+                "models the library already has (model selection stays library-only).")
+    parsed = parse_civitai_url(url or query)
+    if not parsed:
+        return f"model_info: '{query}' has no Civitai link in the library — its knowledge can only come from experiments or the user."
+    try:
+        if parsed.get("kind") == "version":
+            version = await _get_json(f"/model-versions/{parsed['version_id']}")
+            model_id = version.get("modelId") or parsed.get("model_id")
+            base_model = str(version.get("baseModel") or "").strip()
+            trigger_words = [str(w).strip() for w in (version.get("trainedWords") or []) if str(w).strip()]
+        else:
+            model_item = await _get_json(f"/models/{parsed['model_id']}")
+            versions = model_item.get("modelVersions") or []
+            version = versions[0] if versions else {}
+            model_id = model_item.get("id") or parsed.get("model_id")
+            base_model = str(version.get("baseModel") or "").strip()
+            trigger_words = [str(w).strip() for w in (version.get("trainedWords") or []) if str(w).strip()]
+        name, summary, tags = "", "", []
+        if model_id:
+            try:
+                desc = await _get_json(f"/models/{int(model_id)}")
+                name = str(desc.get("name") or "")
+                summary = _clean_description(str(desc.get("description") or ""))
+                tags = [str(t) for t in (desc.get("tags") or [])][:10]
+            except Exception as exc:
+                logger.info("[Assistant] model_info description fetch failed for model %s: %s", model_id, exc)
+    except Exception as exc:
+        return f"model_info: Civitai lookup failed for '{query}': {exc}"
+    lines = [f"model_info for {query}:"]
+    if name:
+        lines.append(f"  Civitai name: {name}")
+    if base_model:
+        lines.append(f"  Base model: {base_model}")
+    if trigger_words:
+        lines.append(f"  Trigger words: {', '.join(trigger_words)}")
+    if summary:
+        lines.append(f"  Author description: {summary}")
+    if tags:
+        lines.append(f"  Tags: {', '.join(tags)}")
+    lines.append("  If these facts are missing from the model's knowledge record, propose an edit_model_notes action so they persist (user approves).")
+    return "\n".join(lines)
 
 
 async def _run_web_tools(tools: list[dict[str, Any]]) -> str:
@@ -2615,6 +2764,14 @@ async def _run_web_tools(tools: list[dict[str, Any]]) -> str:
             # reliable than a generic web search for this question).
             from backend.custom_node_registry import search_node_pack
             parts.append(search_node_pack(str(tool.get("node_pack") or "")))
+        elif "model_info" in tool:
+            # MODEL-KNOWLEDGE LOOKUP (user-approved plan 2026-09-23): fetch a
+            # LIBRARY model's Civitai page facts (author description, base
+            # model, trigger words) so the AI learns what it is for. KNOWLEDGE
+            # ONLY — this can never add a model to the library or suggest one
+            # that is not already there (the library-only selection mandate
+            # stays intact).
+            parts.append(await _model_info_lookup(str(tool.get("model_info") or "")))
     if not parts:
         return ""
     return "\n\n".join(parts)

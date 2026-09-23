@@ -114,6 +114,41 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall-search civitai.red first source (2026-09-23)", "Stall search civitai.red variant failed for", "string"),
         ("stall-search civarchive source (2026-09-23)", "Stall search civarchive failed for", "string"),
         ("stall-search AI fallback order fix (2026-09-23)", "no candidate survived the same-URL exclusion", "string"),
+        # 2026-09-23 (user-approved plan): model-knowledge enrichment — startup
+        # catch-up sweep + post-import hook + the user-approved apply endpoint.
+        ("knowledge sweep startup task (2026-09-23)", "_enrich_missing_knowledge_task", "name"),
+        ("post-import knowledge enrichment (2026-09-23)", "enrich_models_for_filenames", "name"),
+        ("model knowledge apply endpoint (2026-09-23)", "/api/models/notes/apply", "string"),
+    ],
+    "backend.recipe_library": [
+        # 2026-09-23 (user-approved plan): per-model knowledge record helpers.
+        ("model knowledge text fields (2026-09-23)", "MODEL_NOTE_TEXT_FIELDS", "name"),
+        ("update_model_notes helper (2026-09-23)", "update_model_notes", "name"),
+        ("structured knowledge setter (2026-09-23)", "set_model_knowledge_field", "name"),
+        ("knowledge merge helper (2026-09-23)", "enrich_model_knowledge_entry", "name"),
+        ("missing-knowledge listing (2026-09-23)", "models_missing_knowledge", "name"),
+    ],
+    "backend.civitai": [
+        # 2026-09-23 (user-approved plan): model-page description fetch.
+        ("model description fetch (2026-09-23)", "fetch_model_description", "name"),
+        ("description cleaner (2026-09-23)", "_clean_description", "name"),
+    ],
+    "backend.assistant": [
+        # 2026-09-23 (user-approved plan): model knowledge in the snapshot +
+        # the model_info web tool + comparison-verdict instructions.
+        # NOTE: _knowledge_lines is a NESTED function (referenced via LOAD_FAST),
+        # so its name never appears in co_names — the marker is the UNKNOWN
+        # string constant inside it instead (walker lesson 2026-09-22).
+        ("model knowledge snapshot lines (2026-09-23)", "purpose: UNKNOWN", "string"),
+        ("model_info web tool (2026-09-23)", "_model_info_lookup", "name"),
+        ("model_info parser key (2026-09-23)", "model_info", "string"),
+        ("comparison verdicts instruction (2026-09-23)", "COMPARISON VERDICTS ON THE MODEL", "string"),
+        ("model knowledge lookup instruction (2026-09-23)", "MODEL KNOWLEDGE + model_info LOOKUP", "string"),
+    ],
+    "backend.agent_loop": [
+        # 2026-09-23 (user-approved plan): edit_model_notes action.
+        ("edit_model_notes action registered (2026-09-23)", "edit_model_notes", "string"),
+        ("edit_model_notes handler (2026-09-23)", "Model knowledge updated", "string"),
     ],
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),

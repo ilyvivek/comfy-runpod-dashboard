@@ -209,6 +209,30 @@ class AppDriver:
         self.log(f"AppDriver: prompt sent to the AI agent ({len(text)} chars).")
         return True
 
+    async def trigger_experiment(self, focus: str = "", timeout_s: float = 20.0) -> bool:
+        """Trigger an experiment the way a real user does with the REWORKED
+        🧪 button (user mandate 2026-09-23): click the button, which opens the
+        experiment-focus textbox, optionally type a focus, then click
+        "Run experiment". Blank focus = the default behavior (the AI picks
+        from the guidelines' open questions). All clicks are JS-dispatched
+        (the panel is position:fixed — see _js_click)."""
+        await self._js_click("trigger_experiment.button", "#assistant-experiment", timeout_s=10.0)
+        # The focus box must appear (display toggled to block).
+        await self._bounded(
+            "trigger_experiment.box",
+            self.page.wait_for_selector("#assistant-experiment-box", state="attached", timeout=timeout_s * 1000),
+            timeout_s + 5,
+        )
+        if focus:
+            await self._bounded(
+                "trigger_experiment.fill",
+                self.page.fill("#assistant-experiment-focus", focus, timeout=timeout_s * 1000),
+                timeout_s + 5,
+            )
+        await self._js_click("trigger_experiment.run", "#assistant-experiment-run", timeout_s=10.0)
+        self.log(f"AppDriver: experiment triggered via the 🧪 button (focus: {focus or '(blank — default behavior)'}).")
+        return True
+
     async def wait_for_plan_card(self, timeout_s: float = 120.0) -> bool:
         """Wait for the agent-readonly plan card (the AI's proposed plan)."""
         await self._bounded(

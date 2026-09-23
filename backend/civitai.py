@@ -466,6 +466,50 @@ def red_variant_url(url: str) -> str | None:
     return f"https://civitai.red/api/download/models/{parsed['version_id']}"
 
 
+def _clean_description(raw: str, max_chars: int = 600) -> str:
+    """Strip HTML/markdown/links from a Civitai description and trim it.
+
+    Shared by the one-time backfill script and the app-side enrichment — one
+    implementation of "what part of the author's text is actually knowledge".
+    """
+    text = re.sub(r"(?is)<br\s*/?>|<[^>]+>|!?\[[^\]]*\]\([^)]*\)|https?://\S+|"
+                  r"discord\.gg/\S+|buymeacoffee\.com\S*|ko-fi\.com\S*|patreon\.com\S*",
+                  " ", raw or "")
+    text = re.sub(r"#+\s*", "", text)          # markdown headers
+    text = re.sub(r"\*\*?|__?", "", text)      # bold/italic markers
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > max_chars:
+        cut = text[:max_chars]
+        text = cut[: cut.rfind(" ")] + "…" if " " in cut else cut + "…"
+    return text
+
+
+async def fetch_model_description(model_id: int) -> dict[str, Any]:
+    """Fetch the MODEL-PAGE facts for one Civitai model id (knowledge lookup).
+
+    USER-APPROVED PLAN (2026-09-23, plans/model_knowledge_plan.md): the model
+    page JSON carries the author's DESCRIPTION (what the model is for, how
+    strong to set it) which resolve/search never needed — this fetches it.
+    Returns {model_id, name, description, cleaned_summary, tags, creator,
+    type} or {"ok": False, "error": ...}. Raises on API errors like every
+    other call in this module (the callers decide how fatal that is).
+    KNOWLEDGE LOOKUP ONLY: nothing here adds models to the library — the
+    "pick models ONLY from the library" mandate is untouched.
+    """
+    model_item = await _get_json(f"/models/{int(model_id)}")
+    description = str(model_item.get("description") or "")
+    return {
+        "ok": True,
+        "model_id": model_item.get("id") or model_id,
+        "name": model_item.get("name") or "",
+        "type": model_item.get("type") or "",
+        "creator": (model_item.get("creator") or {}).get("username") or "",
+        "description": description,
+        "cleaned_summary": _clean_description(description),
+        "tags": [str(t) for t in (model_item.get("tags") or [])][:20],
+    }
+
+
 def _norm_host(url: str) -> str:
     try:
         return (urlparse(url).hostname or "").lower()

@@ -377,6 +377,16 @@ async def on_startup() -> None:
     except Exception as exc:
         logger.warning("[Server] Baked-image startup check failed: %s", exc)
 
+    # MODEL-KNOWLEDGE CATCH-UP SWEEP (user-approved plan 2026-09-23): any
+    # library model that still has no auto-knowledge (its earlier enrichment
+    # failed transiently) gets a quiet background retry. Throttled and
+    # non-blocking — startup NEVER waits on Civitai.
+    try:
+        from backend.main import _enrich_missing_knowledge_task  # module-level, defined below
+        asyncio.create_task(_enrich_missing_knowledge_task())
+    except Exception as exc:
+        logger.warning("[Server] Model-knowledge sweep could not start: %s", exc)
+
 
 @app.on_event("shutdown")
 async def on_shutdown() -> None:
@@ -3421,6 +3431,16 @@ async def recipes_confirm(req: RecipeConfirmRequest) -> dict[str, Any]:
     result = confirm_import(req.draft)
     if not result.get("ok"):
         raise HTTPException(status_code=422, detail=result.get("error") or "Could not save the recipe.")
+    # MODEL-KNOWLEDGE ENRICHMENT (user decision 2026-09-23: 'definitely when
+    # adding a recipe'): background-enrich the new recipe's Civitai models so
+    # the AI knows what they are for from the first snapshot. Non-blocking;
+    # failures retry via the startup sweep.
+    try:
+        asyncio.create_task(enrich_models_for_filenames(
+            [str(m.get("filename") or "") for m in (req.draft.get("models") or []) if m.get("filename")]
+        ))
+    except Exception as exc:
+        logger.warning("[Server] Post-import knowledge enrichment could not start: %s", exc)
     # TIERED GHCR (2026-08-27): a new recipe may introduce a tier-2 model not
     # yet baked — mark the family image stale so it is rebuilt at end of session.
     try:
@@ -3432,6 +3452,115 @@ async def recipes_confirm(req: RecipeConfirmRequest) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("[Server] Image stale-check after recipe import failed: %s", exc)
     return result
+
+
+# ------------------------------------------------------- model knowledge enrichment
+
+_ENRICH_LOCK = asyncio.Lock()
+
+
+async def _enrich_one_model(filename: str) -> bool:
+    """Auto-enrich ONE library model's knowledge from Civitai (background).
+
+    USER-APPROVED PLAN (2026-09-23, plans/model_knowledge_plan.md): Civitai
+    provides base_model + trigger words + the author's description for free —
+    store them so the AI can see WHAT each library model is for. Never
+    overwrites existing fields (a fetch cannot clobber user lessons or a
+    previous fetch). Returns True when the entry changed.
+    """
+    from backend.civitai import _get_json, _clean_description, parse_civitai_url
+    from backend.recipe_library import (
+        enrich_model_knowledge_entry, get_model_entry, load_library, save_library,
+    )
+
+    entry = get_model_entry(filename)
+    if not entry:
+        return False
+    url = str(entry.get("url") or "")
+    parsed = parse_civitai_url(url)
+    if not parsed:
+        return False
+    try:
+        if parsed.get("kind") == "version":
+            version = await _get_json(f"/model-versions/{parsed['version_id']}")
+            model_id = version.get("modelId") or parsed.get("model_id")
+            base_model = str(version.get("baseModel") or "").strip()
+            trigger_words = [str(w).strip() for w in (version.get("trainedWords") or []) if str(w).strip()]
+        else:
+            model_item = await _get_json(f"/models/{parsed['model_id']}")
+            versions = model_item.get("modelVersions") or []
+            version = versions[0] if versions else {}
+            model_id = model_item.get("id") or parsed.get("model_id")
+            base_model = str(version.get("baseModel") or "").strip()
+            trigger_words = [str(w).strip() for w in (version.get("trainedWords") or []) if str(w).strip()]
+        summary = ""
+        if model_id:
+            try:
+                desc = await _get_json(f"/models/{int(model_id)}")
+                summary = _clean_description(str(desc.get("description") or ""))
+            except Exception as exc:
+                logger.info("[Server] Description fetch failed for model %s (%s): %s", model_id, filename, exc)
+    except Exception as exc:
+        logger.info("[Server] Knowledge enrichment skipped for '%s': %s", filename, exc)
+        return False
+
+    data = load_library()
+    live_entry = (data.get("models") or {}).get(filename)
+    if not isinstance(live_entry, dict):
+        return False
+    changed = enrich_model_knowledge_entry(
+        live_entry, base_model=base_model, trigger_words=trigger_words, civitai_summary=summary,
+    )
+    if changed:
+        save_library(data)
+        logger.info("[Server] Knowledge enriched for '%s': base=%s, %d trigger word(s), summary %d char(s).",
+                    filename, base_model or "?", len(trigger_words), len(summary))
+    return changed
+
+
+async def _enrich_missing_knowledge_task(max_models: int = 20) -> None:
+    """Startup catch-up sweep: enrich library models still missing knowledge.
+
+    Quiet, throttled (1 s between models), capped per launch so a large
+    backlog cannot hammer the Civitai API; resumable — whatever does not fit
+    this launch is retried next launch. NEVER blocks or crashes startup.
+    """
+    async with _ENRICH_LOCK:
+        try:
+            from backend.recipe_library import models_missing_knowledge
+            missing = models_missing_knowledge()
+        except Exception as exc:
+            logger.warning("[Server] Knowledge sweep could not list models: %s", exc)
+            return
+        if not missing:
+            return
+        logger.info("[Server] Knowledge sweep: %d model(s) missing auto-knowledge this launch.", len(missing))
+        done = 0
+        for filename in missing[:max_models]:
+            try:
+                if await _enrich_one_model(filename):
+                    done += 1
+            except Exception as exc:
+                logger.warning("[Server] Knowledge sweep item '%s' failed: %s", filename, exc)
+            await asyncio.sleep(1.0)
+        logger.info("[Server] Knowledge sweep finished: %d/%d model(s) enriched.", done, min(len(missing), max_models))
+
+
+async def enrich_models_for_filenames(filenames: list[str]) -> None:
+    """Fire-and-forget enrichment for models just added to the library.
+
+    Called after confirm_import (user decision 2026-09-23: 'definitely when
+    adding a recipe') and after add_model resolves a Civitai URL. Failures are
+    logged and retried by the next startup sweep.
+    """
+    try:
+        from backend.recipe_library import models_missing_knowledge
+        todo = [f for f in filenames if f in models_missing_knowledge()]
+        for filename in todo:
+            await _enrich_one_model(filename)
+            await asyncio.sleep(1.0)
+    except Exception as exc:
+        logger.warning("[Server] Post-add knowledge enrichment failed (will retry on next launch): %s", exc)
 
 
 @app.get("/api/recipes/import-folder")
@@ -3768,6 +3897,41 @@ async def recipes_notes_apply(req: RecipeNotesApplyRequest) -> dict[str, Any]:
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error") or "Recipe note edit rejected.")
     return {"ok": True, "recipe_id": result.get("recipe_id"), "message": "Recipe notes updated."}
+
+
+class ModelNotesApplyRequest(BaseModel):
+    """One USER-APPROVED edit to a MODEL's knowledge record.
+
+    Either a find/replace on a text field (purpose / use_when / strengths /
+    weaknesses / comparisons) or a wholesale structured field
+    (works_with / conflicts_with / recommended_strength / confidence / source).
+    """
+    filename: str = Field(default="", description="The model filename whose knowledge is edited")
+    field: str = Field(default="", description="Which knowledge field is edited")
+    find: str = Field(default="", description="Text to replace verbatim (empty = append; text fields only)")
+    replace: str = Field(default="", description="The replacement text (user may have edited the AI's proposal)")
+    value: Any = Field(default=None, description="Wholesale value for structured fields (works_with, ...)")
+
+
+@app.post("/api/models/notes/apply")
+async def models_notes_apply(req: ModelNotesApplyRequest) -> dict[str, Any]:
+    """Apply ONE user-approved knowledge edit to a MODEL (user-approved plan 2026-09-23).
+
+    The AI PROPOSES model-knowledge edits (e.g. recording what a LoRA does,
+    which LoRAs conflict) via the edit_model_notes action; the frontend shows
+    the red/green diff and the user approves. This endpoint is called ONLY by
+    that approval flow — it is a user write path, not an AI write path.
+    """
+    from backend.recipe_library import update_model_notes, set_model_knowledge_field
+
+    logger.info("[Server] User-approved model knowledge edit: model=%s field=%s", req.filename, req.field)
+    if req.value is not None:
+        result = set_model_knowledge_field(req.filename, req.field, req.value)
+    else:
+        result = update_model_notes(req.filename, req.field, req.find, req.replace)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error") or "Model knowledge edit rejected.")
+    return {"ok": True, "filename": result.get("filename"), "message": "Model knowledge updated."}
 
 
 class RecipeCombosRequest(BaseModel):

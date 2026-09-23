@@ -543,7 +543,7 @@
         <div class="assistant-header">
             <h2 class="card-title" style="margin:0"><span class="title-accent"></span>AI Assistant</h2>
             <div class="assistant-header-buttons">
-                <button class="btn btn-ghost btn-small" id="assistant-experiment" title="Ask the AI to design a short batch of test generations that explore your preferences (each test costs GPU money while the pod runs)">🧪 Experiment</button>
+                <button class="btn btn-ghost btn-small" id="assistant-experiment" title="Design a short batch of test generations that explore your preferences. You can attach a custom focus (lighting, posing...) or leave it blank. Each test costs GPU money while the pod runs.">🧪 Experiment</button>
                 <button class="btn btn-ghost btn-small" id="assistant-copy" title="Copy the chat transcript to the clipboard">⧉ Copy</button>
                 <button class="btn btn-ghost btn-small" id="assistant-clear" title="Clear the chat and start fresh">🗑 Clear</button>
                 <button class="btn btn-ghost btn-small" id="assistant-settings" title="Choose the AI model">⚙</button>
@@ -553,6 +553,14 @@
         <div class="assistant-model-row" id="assistant-model-row" style="display:none">
             <label class="assistant-model-label" for="assistant-model-select">AI model</label>
             <select class="input" id="assistant-model-select"></select>
+        </div>
+        <div class="assistant-experiment-box" id="assistant-experiment-box" style="display:none">
+            <label class="assistant-experiment-label" for="assistant-experiment-focus">Experiment focus <span class="assistant-experiment-optional">(optional)</span></label>
+            <textarea class="input" id="assistant-experiment-focus" rows="3" placeholder="What should this experiment focus on? e.g. lighting, posing, realism, LoRA combinations... Leave blank to let the AI pick from your open questions."></textarea>
+            <div class="assistant-experiment-actions">
+                <button class="btn btn-primary btn-small" id="assistant-experiment-run">Run experiment</button>
+                <button class="btn btn-ghost btn-small" id="assistant-experiment-cancel">Cancel</button>
+            </div>
         </div>
         <div class="assistant-messages" id="assistant-messages">
             <div class="msg msg-ai">Hi! I can see what the app is doing right now. Ask me anything — GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.</div>

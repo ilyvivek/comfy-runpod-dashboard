@@ -108,6 +108,7 @@ BACKEND_EXECUTABLE = {
     "edit_knowledge",
     "edit_guidelines",
     "edit_recipe_notes",
+    "edit_model_notes",
     "record_feedback",
     "update_preferences",
     "add_listener",
@@ -1190,6 +1191,32 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             if not res.get("ok"):
                 raise RuntimeError(res.get("error") or "Recipe note edit rejected.")
             return f"Recipe notes updated ({res.get('recipe_id')})."
+        if action_type == "edit_model_notes":
+            # USER-APPROVED MODEL-KNOWLEDGE EDIT (user-approved plan 2026-09-23,
+            # plans/model_knowledge_plan.md): the AI proposes recording what a
+            # model/LoRA is FOR (purpose, use_when, strengths/weaknesses,
+            # comparisons) or structured facts (works_with / conflicts_with /
+            # recommended_strength / confidence) ON THE MODEL RECORD, so lessons
+            # follow the model across recipes. The frontend shows the red/green
+            # diff and the user approves before this runs. Text fields use
+            # find/replace; structured fields set "value" wholesale.
+            from backend.recipe_library import update_model_notes, set_model_knowledge_field
+            if action.get("value") is not None:
+                res = set_model_knowledge_field(
+                    str(action.get("filename") or ""),
+                    str(action.get("field") or ""),
+                    action.get("value"),
+                )
+            else:
+                res = update_model_notes(
+                    str(action.get("filename") or ""),
+                    str(action.get("field") or ""),
+                    str(action.get("find") or ""),
+                    str(action.get("replace") or ""),
+                )
+            if not res.get("ok"):
+                raise RuntimeError(res.get("error") or "Model knowledge edit rejected.")
+            return f"Model knowledge updated ({res.get('filename')} field {res.get('field')})."
         payload["episodes"] = [str(e) for e in (action.get("episodes") or [])]
         from backend.main import GuidelinesEditRequest
         req = GuidelinesEditRequest(**payload)
@@ -1581,7 +1608,7 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
     # re-prompts the model to emit it as a card (seen live 2026-09-21 22:45:
     # the AI mixed edit_guidelines into a generation plan and the guidelines
     # were edited with NO user approval).
-    if action_type in ("edit_guidelines", "edit_recipe_notes"):
+    if action_type in ("edit_guidelines", "edit_recipe_notes", "edit_model_notes"):
         raise RuntimeError(
             f"{action_type} cannot run inside an autonomous plan — it requires user approval. "
             f"Emit it as a standalone ```app-actions block (a single {action_type} action) so the "
