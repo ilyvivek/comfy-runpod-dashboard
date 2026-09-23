@@ -2069,9 +2069,21 @@ async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
             return  # dedupe
         results.append({"url": url, "name": name, "source": source})
 
-    # Source 1 (USER MANDATE 2026-09-23): civarchive.com mirrors FIRST — the
-    # community archive almost always lists several working mirrors for the
-    # EXACT same file (every URL on a sha256 page is byte-identical).
+    # Source 0 (USER MANDATE 2026-09-23): civitai.red FIRST — the red-domain
+    # variant of the CURRENT stalled URL serves the byte-identical file (same
+    # version id) over a genuinely different route. VERIFIED LIVE 2026-09-23:
+    # red download URLs answer HTTP 307 to the delivery CDN with the key.
+    try:
+        from backend.civitai import red_variant_url
+        red = red_variant_url(req.current_url or "")
+        if red:
+            _accept(red, req.filename, "civitai-red")
+    except Exception as exc:
+        logger.warning("[Server] Stall search civitai.red variant failed for '%s': %s", req.filename, exc)
+
+    # Source 1: civarchive.com mirrors — the community archive almost always
+    # lists several working mirrors for the EXACT same file (every URL on a
+    # sha256 page is byte-identical).
     try:
         from backend.civarchive import search_mirrors
         for m in await search_mirrors(req.filename):
@@ -2079,9 +2091,11 @@ async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("[Server] Stall search civarchive failed for '%s': %s", req.filename, exc)
 
-    # Source 2: the shared resolver (library → civarchive → HF → Civitai).
+    # Source 2: the shared resolver (red variant -> library -> civitai.red
+    # search -> civarchive -> HF -> civitai.com). The current URL is passed so
+    # its civitai.red variant is tried inside the resolver too (deduped).
     try:
-        resolved = await _resolve_model_url(req.filename, req.type or "checkpoints")
+        resolved = await _resolve_model_url(req.filename, req.type or "checkpoints", req.current_url or "")
         if resolved and resolved.get("url"):
             _accept(resolved["url"], resolved.get("filename") or req.filename, "resolver")
     except Exception as exc:

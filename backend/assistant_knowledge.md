@@ -2207,7 +2207,18 @@ persists even if the pod is later auto-terminated. The user can:
   USER MANDATE (2026-09-23): **civarchive.com mirrors are the FIRST source** —
   the community archive of Civitai files lists several byte-identical mirrors
   for the EXACT file (strict full-filename match, NEVER a similar-named model).
-  Then the shared resolver (library -> civarchive -> HF -> Civitai), then the
+  USER MANDATE (2026-09-23, later the same day): **civitai.red is the FIRST
+  stop, then civarchive, then HuggingFace, then civitai.com.** The red mirror
+  domain serves the BYTE-IDENTICAL file under the same version id — the red
+  variant of a known Civitai download URL (civitai.red/api/download/models/
+  <vid>) answers HTTP 307 to the delivery CDN when the bearer key is sent
+  (VERIFIED LIVE 2026-09-23 on six version ids). The red API answers
+  server-side (the old "Cloudflare-blocked" note applied to HTML pages); its
+  search index is the SAME as civitai.com's (a model missed by blue search is
+  missed by red too — SBBT/TeeKays/PAWGK2.2 return 0 on both), so for those
+  the red variant of the known version id is the working path. The shared
+  resolver order is now: red variant of the old URL -> library -> civitai.red
+  exact-filename search -> civarchive -> HF -> civitai.com search. Then the
   OpenRouter AI web search whenever NOTHING survived the same-URL exclusion
   (FIX 2026-09-23, seen live: the AI fallback used to be SKIPPED whenever the
   resolver returned the same stalled URL, so the search returned 0 without

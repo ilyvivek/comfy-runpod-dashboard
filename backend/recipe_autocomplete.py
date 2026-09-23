@@ -97,7 +97,7 @@ async def autocomplete_draft(draft: dict[str, Any]) -> dict[str, Any]:
     return {"draft": draft, "notes": notes}
 
 
-async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] | None:
+async def _resolve_model_url(filename: str, model_type: str, old_url: str = "") -> dict[str, Any] | None:
     """Find a real download URL for a model ALREADY NAMED in the recipe.
 
     USER MANDATE (2026-08-28): the AI may ONLY get models and settings from the
@@ -105,23 +105,30 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
     search the web to find the MISSING download URL for a model that is ALREADY
     in the recipe (that is completing the recipe, not choosing a new model).
 
-    Resolution order (high-confidence, verified live):
+    Resolution order (USER MANDATE 2026-09-23: civitai.red FIRST, then
+    civarchive, then HuggingFace, then civitai.com — verified live 2026-09-23):
+      0. The civitai.red variant of `old_url` (when given): the SAME file
+         (same version id) served by the RED mirror domain — a genuinely
+         different download route for a stalled link. VERIFIED LIVE: red
+         download URLs answer HTTP 307 to the delivery CDN with the key.
       1. A bare Civitai model/version id (a number) → resolve THAT model
-         directly via the Civitai API.
+         directly via the Civitai API, returned as its civitai.red variant.
       2. The user's OWN recipe library → if the model is already saved there
          with a link, reuse it.
-      3. civarchive.com mirrors (USER MANDATE 2026-09-23: the FIRST stop before
-         HuggingFace and Civitai) → the community archive of Civitai files.
+      3. civitai.red EXACT-filename search (the red mirror domain; its index
+         is the same as civitai.com's but it answers server-side and serves
+         NSFW models when matched).
+      4. civarchive.com mirrors → the community archive of Civitai files.
          EXACT full filename only — never a similar-named model. Every URL on
          a sha256 page is the byte-identical file, so any mirror there is a
          valid replacement (verified live 2026-09-23).
-      4. HuggingFace EXACT-basename match → for models hosted on HF (e.g. the
+      5. HuggingFace EXACT-basename match → for models hosted on HF (e.g. the
          Comfy-Org/Krea-2 text encoder + image VAE), find the file whose
          basename matches the target EXACTLY and return its `resolve/main/<file>`
          URL. This is the most reliable for HF-hosted files (verified live
          2026-08-28: `qwen_image_vae.safetensors` and `qwen3vl_4b_fp8_scaled.
          safetensors` live in `Comfy-Org/Krea-2` subfolders).
-      5. Search Civitai by the model's filename, trying MULTIPLE query forms.
+      6. Search civitai.com by the model's filename, trying MULTIPLE query forms.
          VERIFIED LIVE (2026-08-28): Civitai's search returns 0 results for a
          full camelCase filename (e.g. `museByStableYogi_v35Fp8Extended`), but
          finds the model when the query is word-split (`muse StableYogi` →
@@ -130,14 +137,24 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
          filename is CLOSEST to the target (never a different model).
     Returns {"url", "filename"} or None when nothing can be verified.
     """
-    from backend.civitai import resolve_url, search_models, search_models_exact
+    from backend.civitai import red_variant_url, resolve_url, search_models, search_models_exact, search_red_models_exact
 
-    # 1. A bare integer is a Civitai model id — resolve THAT model directly.
+    # 0. civitai.red FIRST (USER MANDATE 2026-09-23): if we know the old/stalled
+    #    Civitai download URL, its red-domain variant serves the SAME file
+    #    (same version id) over a genuinely different route. VERIFIED LIVE.
+    red_old = red_variant_url(old_url)
+    if red_old:
+        logger.info("[RecipeAuto] civitai.red variant of the old URL for '%s': %s", filename, red_old)
+        return {"url": red_old, "filename": filename}
+
+    # 1. A bare integer is a Civitai model id — resolve THAT model directly,
+    #    returned as its civitai.red variant (red first, user mandate).
     if filename.isdigit():
         try:
             result = await resolve_url(f"https://civitai.com/models/{filename}")
             if result.get("ok") and result.get("download_url"):
-                return {"url": result["download_url"], "filename": result.get("filename") or filename}
+                red = red_variant_url(result["download_url"]) or result["download_url"]
+                return {"url": red, "filename": result.get("filename") or filename}
         except Exception as exc:
             logger.warning("[RecipeAuto] Direct Civitai resolve of id '%s' failed: %s", filename, exc)
         return None
@@ -151,9 +168,27 @@ async def _resolve_model_url(filename: str, model_type: str) -> dict[str, Any] |
     except Exception as exc:
         logger.warning("[RecipeAuto] Library lookup for '%s' failed: %s", filename, exc)
 
-    # 3. civarchive.com mirrors FIRST (USER MANDATE 2026-09-23: before
-    #    HuggingFace and Civitai). EXACT full filename only — never a
-    #    similar-named model. Verified live 2026-09-23.
+    # 3. civitai.red EXACT-filename search (USER MANDATE 2026-09-23: red first,
+    #    before civarchive / HF / civitai.com). The red API answers server-side
+    #    and returns its own-domain download URLs (verified live 2026-09-23).
+    base = filename.rsplit(".", 1)[0] if "." in filename else filename
+    try:
+        from backend.civitai import search_red_models_exact
+        for q in _query_candidates(base):
+            try:
+                red_hit = await search_red_models_exact(query=q, target_filename=filename)
+            except Exception as exc:
+                logger.warning("[RecipeAuto] civitai.red exact search for '%s' failed: %s", q, exc)
+                continue
+            if red_hit and red_hit.get("download_url"):
+                logger.info("[RecipeAuto] civitai.red exact match for '%s': %s", filename, red_hit["download_url"])
+                return {"url": red_hit["download_url"], "filename": red_hit.get("filename") or filename}
+    except Exception as exc:
+        logger.warning("[RecipeAuto] civitai.red lookup for '%s' failed: %s", filename, exc)
+
+    # 4. civarchive.com mirrors (before HuggingFace and civitai.com). EXACT
+    #    full filename only — never a similar-named model. Verified live
+    #    2026-09-23.
     try:
         from backend.civarchive import find_model_url
         archived = await find_model_url(filename)

@@ -1,7 +1,29 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 108 (2026-09-23) — CIVITAI.RED FIRST (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification per Section 3BH):**
+the user asked to make civitai.red the FIRST stop in every URL search, then civarchive, then HF, then
+Civitai, and to test with REAL NSFW models from the recipe database. VERIFIED LIVE (temp probes, deleted
+after): the OLD "civitai.red is Cloudflare-blocked" note is STALE — the red API answers server-side
+(HTTP 200 JSON; key optional for search, key REQUIRED for downloads: without it a download URL 307s to
+/login). The red index is the SAME as civitai.com's — tested with the recipe library's real NSFW models
+(SBBT_B_e46, TeeKaysTittyTime, PAWGK2.2): 0 results on BOTH domains, so the search is not the win; the
+win is the RED VARIANT of a known version id: civitai.red/api/download/models/<vid> serves the
+BYTE-IDENTICAL file (307 to the same R2/b2 delivery as blue WITH the key) over a different host —
+verified 307 on 6 version ids including the day's stalled 3072332 (krea2Turbo_v10) and 3216551
+(PAWGK2.2). BONUS FIND: red's model-versions JSON revealed the "_2951489" suffix in krea2Turbo_v10_2951489
+is a FILE id, and red's exact-filename search DOES index that name. IMPLEMENTED: backend/civitai.py gained
+API_RED_BASE + base= param on _get_json/search_models_exact + red_variant_url() + search_red_models_exact();
+resolver order in recipe_autocomplete._resolve_model_url is now (0) red variant of old_url, (1) bare id
+as red variant, (2) library, (3) civitai.red exact-filename search, (4) civarchive, (5) HF, (6) civitai.com;
+url_repair passes old_url so repair is red-first; the stall-search endpoint gained the red variant as
+source #0 (a different host passes the same-URL exclusion). LIVE SMOKE PASSED: both stalled models
+resolve to their civitai.red variants; a no-old-url archive hit resolves via the red search.
+py_compile + AST pass; 5 new verify markers; knowledge §19 updated (red facts + new order) + dist copy.
+NOTE: verify_download_url HEADs a red URL to 403 (Cloudflare dislikes the bare UA) — reported
+"ambiguous, treated as alive", so red candidates are never wrongly dropped; real pod downloads from red
+URLs were already proven working (2026-08-27 civitai.red fix).
 **START HERE — SESSION 107 (2026-09-23) — CIVARCHIVE.COM MIRROR SEARCH (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification per Section 3BG):**
 the user asked why "Search for new URL with AI" found nothing for the stalled models and asked the AI to
 search civarchive.com (community archive of Civitai files — the user always finds mirrors there manually).
@@ -1836,6 +1858,27 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3BH. VERIFY THE CIVITAI.RED-FIRST URL SEARCH (session 108, 2026-09-23 — pending user verification)
+
+The exe is REBUILT with civitai.red as the FIRST stop in every URL search
+(red variant of the known version id -> library -> civitai.red exact-filename
+search -> civarchive -> HF -> civitai.com). The user verifies in the app:
+
+- Step -> Stall a Civitai model (or reopen the stall popup), click
+  "Search for new URL with AI".
+- Expected -> The FIRST candidate is labeled "Source: civitai-red" with a
+  civitai.red/api/download/models/<id> URL; civarchive/other candidates follow.
+  dashboard.log shows "civitai.red variant of the old URL" / the civarchive
+  lines, then "... returned N verified candidate URL(s)" with N >= 1.
+- What failure looks like -> Only "No working URL found" — check the log for
+  which step spoke (the red variant needs the old URL to be a Civitai download
+  link; non-Civitai stalled URLs skip straight to civarchive).
+- Step -> Use the civitai.red candidate, Replace, and let the pod download.
+- Expected -> The pod downloads from the red URL (the key is attached
+  automatically for any civitai.* domain — proven working since 2026-08-27).
+- What failure looks like -> Download 401/403 — paste the bootstrap download
+  log lines to the next chat.
 
 ### 3BG. VERIFY THE CIVARCHIVE MIRROR SEARCH (session 107, 2026-09-23 — pending user verification)
 

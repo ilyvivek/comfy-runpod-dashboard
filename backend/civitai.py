@@ -45,6 +45,14 @@ from backend.config import CIVITAI_API_KEY
 logger = logging.getLogger("Civitai")
 
 API_BASE = "https://civitai.com/api/v1"
+# The civitai.red mirror domain (USER MANDATE 2026-09-23: civitai.red is the
+# FIRST stop in every URL search). VERIFIED LIVE 2026-09-23: the red API
+# answers server-side (HTTP 200 JSON, key optional for search, key REQUIRED
+# for downloads — without the key a download URL 307s to /login), its index
+# is the same as civitai.com's, and it returns its OWN-domain download URLs
+# (civitai.red/api/download/models/<vid>) which answer HTTP 307 to the same
+# Cloudflare R2 / b2 delivery as the blue domain when the bearer key is sent.
+API_RED_BASE = "https://civitai.red/api/v1"
 
 # Civitai model type -> ComfyUI models subfolder. Anything not listed here
 # cannot be used by ComfyUI's loaders and is refused with a clear message.
@@ -148,12 +156,15 @@ def parse_civitai_url(url: str) -> dict[str, Any] | None:
     return None
 
 
-async def _get_json(path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+async def _get_json(path: str, params: dict[str, Any] | None = None,
+                   base: str = API_BASE) -> dict[str, Any]:
     """One authenticated GET against the Civitai API with 503 retry.
 
     Civitai's search index intermittently answers HTTP 503 'temporarily
     overloaded' (seen live repeatedly on 2026-08-25), so every call retries
-    with backoff before giving up.
+    with backoff before giving up. `base` selects the domain: civitai.com
+    (default) or civitai.red (the mirror domain — first stop per the user
+    mandate 2026-09-23; VERIFIED LIVE its API answers the same shapes).
     """
     headers = {}
     if CIVITAI_API_KEY:
@@ -162,7 +173,7 @@ async def _get_json(path: str, params: dict[str, Any] | None = None) -> dict[str
     async with httpx.AsyncClient(timeout=30.0, follow_redirects=False) as client:
         for attempt in range(1, 5):
             try:
-                resp = await client.get(f"{API_BASE}{path}", params=params, headers=headers)
+                resp = await client.get(f"{base}{path}", params=params, headers=headers)
             except Exception as exc:
                 raise RuntimeError(f"Could not reach Civitai ({exc})") from exc
             if resp.status_code == 200:
@@ -391,6 +402,7 @@ async def search_models_exact(
     types: list[str] | None = None,
     sort: str = "Highest Rated",
     limit: int = 8,
+    base: str = API_BASE,
 ) -> dict[str, Any] | None:
     """Search Civitai and return the result whose FILE matches `target_filename`
     EXACTLY (case-insensitive), scanning ALL versions of each model.
@@ -411,7 +423,7 @@ async def search_models_exact(
     for t in allowed_types:
         params.append(("types", t))
 
-    data = await _get_json("/models", params=params)
+    data = await _get_json("/models", params=params, base=base)
     items = data.get("items") or []
     target = target_filename.lower()
     for item in items:
@@ -432,3 +444,53 @@ async def search_models_exact(
                         return described
     logger.info("[Civitai] No exact filename match for '%s' in search '%s'.", target_filename, query)
     return None
+
+
+def red_variant_url(url: str) -> str | None:
+    """Return the civitai.red variant of a Civitai download URL, or None.
+
+    The red domain serves the BYTE-IDENTICAL file under the same version id:
+    civitai.red/api/download/models/<vid> answers HTTP 307 to the same
+    delivery CDN as the blue domain when the bearer key is sent (VERIFIED LIVE
+    2026-09-23 on versions 3091481, 3072332, 3216551, 3112303, 17543, 408445).
+    A different hostname is a genuinely different download route, which is
+    exactly what a stalled download needs. Works for ANY civitai.* domain
+    input; returns None when the URL is not a Civitai download link or is
+    already on the red domain.
+    """
+    parsed = parse_civitai_url(url or "")
+    if not (parsed and parsed.get("kind") == "version" and parsed.get("version_id")):
+        return None
+    if _norm_host(str(url or "")) == "civitai.red":
+        return None  # already a red download URL — no variant to make
+    return f"https://civitai.red/api/download/models/{parsed['version_id']}"
+
+
+def _norm_host(url: str) -> str:
+    try:
+        return (urlparse(url).hostname or "").lower()
+    except Exception:
+        return ""
+
+
+async def search_red_models_exact(
+    query: str,
+    target_filename: str,
+    types: list[str] | None = None,
+    sort: str = "Highest Rated",
+    limit: int = 8,
+) -> dict[str, Any] | None:
+    """search_models_exact against the civitai.red mirror domain (FIRST stop
+    per the user mandate 2026-09-23).
+
+    The red API returns its OWN-domain download URLs
+    (civitai.red/api/download/models/<vid>), so the result downloads through
+    the red host. VERIFIED LIVE 2026-09-23: the red index is the same as
+    civitai.com's (a model missed by blue search is missed by red too), but
+    red answers fine server-side and serves NSFW models when matched.
+    """
+    logger.info("[Civitai] Searching the civitai.red mirror first: query='%s' target='%s'.", query, target_filename)
+    return await search_models_exact(
+        query=query, target_filename=target_filename, types=types, sort=sort, limit=limit,
+        base=API_RED_BASE,
+    )

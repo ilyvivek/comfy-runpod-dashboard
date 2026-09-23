@@ -107,7 +107,9 @@ async def repair_model_url(filename: str, model_type: str, old_url: str = "") ->
                 logger.warning("[URLRepair] Could not restore the original URL for '%s': %s", filename, exc)
 
     try:
-        resolved = await _resolve_model_url(filename, model_type or "checkpoints")
+        # old_url lets the resolver try the civitai.red variant of the SAME
+        # version first (user mandate 2026-09-23: red is the first stop).
+        resolved = await _resolve_model_url(filename, model_type or "checkpoints", old_url)
     except Exception as exc:
         await _restore_old_url()
         return {"ok": False, "filename": filename, "error": f"replacement search failed: {exc}"}

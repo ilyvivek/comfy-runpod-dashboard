@@ -103,11 +103,20 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("civarchive mirror search (2026-09-23)", "mirror URL(s) for", "string"),
         ("civarchive strict-match guard (2026-09-23)", "strict-match mandate", "string"),
     ],
+    "backend.civitai": [
+        # 2026-09-23 (user mandate): civitai.red is the FIRST stop — the red
+        # variant of a known version id + a red-domain exact-filename search.
+        ("civitai.red API base (2026-09-23)", "https://civitai.red/api/v1", "string"),
+        ("civitai.red variant helper (2026-09-23)", "red_variant_url", "name"),
+        ("civitai.red mirror search (2026-09-23)", "Searching the civitai.red mirror first", "string"),
+    ],
     "backend.main": [
-        ("stall-search civarchive first source (2026-09-23)", "Stall search civarchive failed for", "string"),
+        ("stall-search civitai.red first source (2026-09-23)", "Stall search civitai.red variant failed for", "string"),
+        ("stall-search civarchive source (2026-09-23)", "Stall search civarchive failed for", "string"),
         ("stall-search AI fallback order fix (2026-09-23)", "no candidate survived the same-URL exclusion", "string"),
     ],
     "backend.recipe_autocomplete": [
+        ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),
         ("resolver civarchive step before HF/Civitai (2026-09-23)", "civarchive lookup for", "string"),
     ],
 }
