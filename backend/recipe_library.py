@@ -1786,13 +1786,37 @@ def set_model_knowledge_field(filename: str, field: str, value: Any) -> dict[str
     Used for: works_with / conflicts_with (lists of filenames), a
     recommended_strength (number), confidence (a guidelines-style tag), and
     source. Only the fields in MODEL_KNOWLEDGE_FIELDS are writable.
+
+    USER-APPROVED PLAN (2026-09-23, AI-search policy): field "url" is ALSO
+    writable — the AI may PROPOSE a download URL it found via web research
+    (Civitai JSON API / civarchive / HF) and the user approves the red/green
+    card before it is saved. The value must be a real http(s) link. This is
+    the ONLY AI-reachable write path to the library's url field; generation
+    model SELECTION still comes from the library only (unchanged policy).
     """
     filename = str(filename or "").strip()
     field = str(field or "").strip()
     if not filename:
         return {"ok": False, "error": "No model filename given."}
+    if field == "url":
+        # URL updates go through the same user-approved card, with a sanity
+        # check so a garbage value can never enter the download path.
+        url_value = str(value or "").strip()
+        if not url_value.startswith(("http://", "https://")):
+            return {"ok": False, "error": "A model url must start with http:// or https://."}
+        data = load_library()
+        entry = (data.get("models") or {}).get(filename)
+        if not isinstance(entry, dict):
+            return {"ok": False, "error": f"Model '{filename}' is not in the library."}
+        old_url = str(entry.get("url") or "")
+        entry["url"] = url_value
+        entry["updated_ts"] = time.time()
+        save_library(data)
+        logger.info("[RecipeLib] User-approved URL update on model '%s': old=%.80s new=%.80s.",
+                    filename, old_url, url_value)
+        return {"ok": True, "filename": filename, "field": "url", "value": url_value}
     if field not in MODEL_KNOWLEDGE_FIELDS:
-        return {"ok": False, "error": f"Field '{field}' is not a settable knowledge field (use one of: {', '.join(MODEL_KNOWLEDGE_FIELDS)})."}
+        return {"ok": False, "error": f"Field '{field}' is not a settable knowledge field (use one of: {', '.join(MODEL_KNOWLEDGE_FIELDS)}, url)."}
     data = load_library()
     entry = (data.get("models") or {}).get(filename)
     if not isinstance(entry, dict):

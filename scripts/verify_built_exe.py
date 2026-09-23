@@ -144,11 +144,21 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("model_info parser key (2026-09-23)", "model_info", "string"),
         ("comparison verdicts instruction (2026-09-23)", "COMPARISON VERDICTS ON THE MODEL", "string"),
         ("model knowledge lookup instruction (2026-09-23)", "MODEL KNOWLEDGE + model_info LOOKUP", "string"),
+        # 2026-09-23 (user-approved AI-search policy): generation-only selection
+        # scope + research-is-different wording + edit_model_notes url field.
+        ("AI-search policy reword (2026-09-23)", "RESEARCH IS DIFFERENT", "string"),
+        ("model_info research pointer (2026-09-23)", "knowledge section 13.5", "string"),
     ],
     "backend.agent_loop": [
         # 2026-09-23 (user-approved plan): edit_model_notes action.
         ("edit_model_notes action registered (2026-09-23)", "edit_model_notes", "string"),
         ("edit_model_notes handler (2026-09-23)", "Model knowledge updated", "string"),
+    ],
+    "backend.recipe_library": [
+        # 2026-09-23 (user-approved AI-search policy): edit_model_notes can now
+        # also set a model's download URL (user-approved card, http-s validated).
+        ("edit_model_notes url handler (2026-09-23)", "User-approved URL update on model", "string"),
+        ("edit_model_notes url validation (2026-09-23)", "must start with http:// or https://", "string"),
     ],
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),

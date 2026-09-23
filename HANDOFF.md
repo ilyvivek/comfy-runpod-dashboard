@@ -1,7 +1,30 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 109 (2026-09-23) — AI-SEARCH POLICY: THE AGENT CAN NOW RESEARCH + PROPOSE URL UPDATES (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification per Section 3BI):**
+the user asked whether the most recent AI agent conversation properly executed the AI search (it had NOT —
+the agent told the user "I can't search Civitai for model selection" after its 3 model_info lookups came
+back empty for HF-only models). ROOT CAUSE: the agent was OBEYING the old blanket rule in knowledge §13.4
+("NEVER search for or pick new models from an API or online") + the model_info tool's own reply text
+("model selection stays library-only") — the wording blurred TWO different activities. NEW USER POLICY
+(2026-09-23, explicit): (1) CREATING AN IMAGE → recipe-library models ONLY (unchanged); (2) RESEARCHING +
+UPDATING app data (facts, download URLs, mirrors) → the AI MAY search the web read-only and PROPOSE
+updates via the EXISTING edit_model_notes action, and EVERY permanent change needs EXPLICIT user approval
+through the red/green card. NO new tools/actions were created (user mandate). IMPLEMENTED:
+(a) backend/recipe_library.py set_model_knowledge_field now accepts field "url" (http-s validated, logs
+old+new URL, same user-approved card — the ONLY AI-reachable write to the library url field);
+(b) knowledge §13.4 reworded to the two-activity policy + the GENERAL PRINCIPLE "exhaust your search tools
+before saying I can't"; NEW knowledge §13.5 with the VERIFIED search recipes (Civitai JSON API
+/api/v1/models?query=, /api/v1/model-versions/<vid>, civarchive /api/search + /api/sha256/<hash>, HF
+/api/models?search=&full=true; use JSON APIs NEVER HTML pages — Cloudflare 403; the fetch tool REFUSES
+binaries so verify INDIRECTLY via the version JSON's files[].name+sizeKB; max 3 web-tool calls per turn);
+(c) edit_model_notes doc in knowledge now documents field "url";
+(d) backend/assistant.py: model_info's two failure replies now POINT to research + edit_model_notes
+instead of implying a ban, and the 3 AI-facing "library-only" spots (add_model doc, MODEL SELECTION rule,
+snapshot RECIPE LIBRARY line) now say "GENERATION ONLY … RESEARCH IS DIFFERENT".
+py_compile + AST pass; guard-branch smoke test passed (bad-url + missing-model rejections); dist knowledge
+copy synced; 4 new verify markers; exe REBUILT — ALL MARKERS IN BUNDLE.
 **START HERE — SESSION 108 (2026-09-23) — CIVITAI.RED FIRST (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification per Section 3BH):**
 the user asked to make civitai.red the FIRST stop in every URL search, then civarchive, then HF, then
 Civitai, and to test with REAL NSFW models from the recipe database. VERIFIED LIVE (temp probes, deleted
@@ -1858,6 +1881,17 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3BI. VERIFY THE AI-SEARCH POLICY (session 109, 2026-09-23 — pending user verification)
+
+The user tests in the app: ask the assistant about a library model that has ONLY a HuggingFace link
+(e.g. "why is there confusion about krea2_raw_int8_convrot?" or "find the Civitai URL for
+Krea2-realism-V2"). EXPECTED: the agent uses its fetch web-tool on the Civitai JSON API
+(civitai.com/api/v1/...) or civarchive, reports what it found, and PROPOSES an edit_model_notes card
+(field "url" and/or facts) — the user approves and the URL lands in the library. FAILURE: the agent
+again says "I can't search" or claims model selection forbids research (the reworded knowledge §13.4 +
+model_info replies should prevent this). Also verify a bad URL is rejected: propose field "url" with a
+non-http value → the app must refuse it.
 
 ### 3BH. VERIFY THE CIVITAI.RED-FIRST URL SEARCH (session 108, 2026-09-23 — pending user verification)
 

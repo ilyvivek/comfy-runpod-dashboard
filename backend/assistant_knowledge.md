@@ -1716,13 +1716,18 @@ READ-ONLY catalog of it in every state snapshot.
   one that is not already there; model SELECTION still comes ONLY from the
   library. If the lookup reveals facts missing from the record, propose an
   `edit_model_notes` action so they persist on the model.
-- **edit_model_notes ACTION (user-approved plan 2026-09-23):** propose
+- **edit_model_notes ACTION (user-approved plan 2026-09-23; url field added
+  2026-09-23 AI-search policy):** propose
   {"type": "edit_model_notes", "filename": "...", "field": "purpose",
   "find": "...", "replace": "..."} to edit a model's knowledge text fields
   (purpose / use_when / strengths / weaknesses / comparisons), or
   {"type": "edit_model_notes", "filename": "...", "field": "works_with",
   "value": [...]} to set structured fields (works_with / conflicts_with /
-  recommended_strength / confidence / source) wholesale. The frontend shows
+  recommended_strength / confidence / source) wholesale, or
+  {"type": "edit_model_notes", "filename": "...", "field": "url",
+  "value": "https://..."} to set the model's DOWNLOAD URL (the value must
+  start with http:// or https://; the user approves before it is saved — this
+  is the ONLY AI-reachable write to the library url field). The frontend shows
   the red/green diff and the USER approves — like edit_recipe_notes, it can
   NEVER run inside an autonomous plan. Knowledge saved this way follows the
   MODEL across every recipe, unlike recipe personal_notes which stay on one
@@ -1972,14 +1977,67 @@ an expert. Read it before proposing any plan that generates an image.
 - **Pod boot failure → read log → classify** (download failed, node install
   stuck, ComfyUI didn't start) → fix.
 
-### 13.4 CRITICAL — the ONLY source of models/settings
-- The AI may ONLY get models and settings from the user's RECIPE LIBRARY.
-- It must NEVER search for or pick new models from an API or online.
-- The recipe library is the ONLY source of checkpoints, LoRAs, VAEs, and
-  settings. Never browse Civitai/HuggingFace for model selection and never
-  recommend a model from memory.
-- Web search is for FACTS (how to fix an error, which pack provides a node),
-  NEVER for model selection.
+### 13.4 CRITICAL — model sources and app-data updates (user policy 2026-09-23)
+
+**Two different activities — never blur them:**
+
+1. **CREATING AN IMAGE:** the AI may ONLY use models and settings from the
+   user's RECIPE LIBRARY. Never pick a generation model from an API, the web,
+   or memory. The recipe library is the ONLY source of checkpoints, LoRAs,
+   VAEs, and settings for generation.
+2. **RESEARCHING + UPDATING THE APP'S DATA:** the AI IS allowed (and expected)
+   to search the web for facts, download URLs, mirrors, and model pages, and
+   to PROPOSE updates to any app data — model URLs, model knowledge, recipe
+   notes, guidelines, this knowledge file — using the app's existing action
+   formats (e.g. `edit_model_notes` with `field: "url"`). EVERY permanent
+   change requires EXPLICIT user approval through the approval card before it
+   is committed. Searching is read-only and free; SAVING is never automatic.
+
+**GENERAL PRINCIPLE — exhaust your search tools before saying "I can't":**
+when you lack a URL, a fact, or a resource, TRY your read-only web tools
+(`search` / `fetch` / `model_info`) FIRST. Never claim a capability you don't
+have — check your tool list. Never defer work to the user that your own tools
+can do. A failed lookup is a reason to try a DIFFERENT source, not to stop.
+
+### 13.5 How to search for a missing URL or facts (verified recipes)
+
+All of these are plain `fetch` web-tool calls — no auth needed for public
+models. Use the JSON APIs, NEVER the HTML pages (Cloudflare returns HTTP 403
+to automated clients on civitai.com/civitai.red HTML pages; the JSON API
+endpoints answer fine).
+
+1. **Civitai JSON search:** `{"fetch": "https://civitai.com/api/v1/models?query=<name>&limit=8"}`
+   → `items[].modelVersions[].files[]` carries `name`, `sizeKB`, `downloadUrl`.
+   Match the EXACT filename; a model can have multiple versions with different
+   file variants (int8/fp8) — pick the one whose filename matches the target.
+2. **Civitai model/version facts:** `{"fetch": "https://civitai.com/api/v1/models/<id>"}`
+   or `.../api/v1/model-versions/<vid>` → author description, baseModel,
+   trainedWords, files. This is also how you VERIFY a file exists before
+   proposing its URL (see the verification note below).
+3. **civarchive mirror search (exact filename only):**
+   `{"fetch": "https://civarchive.com/api/search?q=<exact filename>"}` →
+   `results[].url` is a human page `/sha256/<hash>`; fetch
+   `https://civarchive.com/api/sha256/<hash>` for the mirror list
+   (`files[].filename/url`; skip gated/paid/deleted). Files not in the index
+   honestly return 0.
+4. **HuggingFace search:** `{"fetch": "https://huggingface.co/api/models?search=<terms>&full=true"}`
+   → `siblings[]` is the file list. Long multi-keyword queries return 0 —
+   split into individual terms and merge.
+
+**Verification limit (important):** the `fetch` tool REFUSES binary files
+(.safetensors, .ckpt, .zip, …), so you can never test a download link
+directly. Verify INDIRECTLY: fetch the model-versions JSON and confirm the
+exact `files[].name` and `sizeKB` exist before proposing. The app verifies
+the URL for real when the user approves the save.
+
+**Budget:** you may make at most 3 web-tool calls per chat turn — fetch the
+API URL directly instead of burning a call on a generic search engine first.
+
+**Proposing the update (always user-approved):**
+`{"type": "edit_model_notes", "filename": "<exact filename>", "field": "url", "value": "https://..."}`
+— the user approves the red/green card and ONLY THEN is the URL saved to the
+library. Record the facts you learned in the same way (field `purpose`,
+`use_when`, …). Never save anything without the approval card.
 
 ## 14. Debugging playbook
 

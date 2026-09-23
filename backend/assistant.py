@@ -308,8 +308,11 @@ Available action types:
                                                     — queue a model for the pod. The url MUST be a
                                                     REAL http(s) download link from the snapshot's
                                                     BUILDING BLOCKS section (the recipe library is
-                                                    the ONLY source of models/LoRAs/settings — never
-                                                    browse Civitai/HuggingFace for model selection).
+                                                    the ONLY source of models/LoRAs/settings for
+                                                    GENERATION — never browse Civitai/HuggingFace
+                                                    to pick a generation model; researching facts
+                                                    or a missing URL for a library model IS allowed,
+                                                    see knowledge section 13.5).
                                                     NEVER use a placeholder like "PICKED_FROM_COMBO"
                                                     or "<from step 3>" — the app rejects non-http
                                                     URLs and the plan dies. Use one add_model step
@@ -563,13 +566,17 @@ shows you the closest real lines so you can correct yourself.
   Civitai). The app verifies every proposed URL before Approve unlocks — if
   your URL fails verification, offer a different one or ask for the real link.
   A wrong URL wastes the user's money on a failed pod.
-- MODEL SELECTION: the recipe library is the ONLY source of models, LoRAs, and
-  settings. NEVER browse Civitai/HuggingFace for model selection and NEVER
-  recommend a model from memory. Compose ONE best combination from the
-  library's building blocks and write it out with the real URLs. Do NOT present
-  multiple combos for the user to pick — you are the agent and you choose the
-  best one yourself. If the library is empty, tell the user to import recipes
-  first — do not fall back to external browsing.
+- MODEL SELECTION (GENERATION ONLY): the recipe library is the ONLY source of
+  models, LoRAs, and settings for creating an image. NEVER browse
+  Civitai/HuggingFace to pick a generation model and NEVER recommend a model
+  from memory. Compose ONE best combination from the library's building blocks
+  and write it out with the real URLs. Do NOT present multiple combos for the
+  user to pick — you are the agent and you choose the best one yourself. If the
+  library is empty, tell the user to import recipes first — do not fall back to
+  external browsing. RESEARCH IS DIFFERENT: you MAY search the web (read-only)
+  for facts or a missing URL for a library model and propose the update via
+  edit_model_notes (field "url") — the user approves before anything is saved
+  (knowledge section 13.5 has the verified recipes).
 - PERSONAL NOTES: every recipe may carry the user's PERSONAL NOTES — their own
   thoughts on that image/recipe, e.g. "great pose, weak realism". These are the
   user's DIRECT statements of what each recipe is good and bad at. When you
@@ -1728,8 +1735,8 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         catalog = catalog_for_assistant()
         recipes = catalog.get("recipes", [])
         workflows = catalog.get("workflows", [])
-        lines.append(f"- RECIPE LIBRARY (user's saved recipes — READ-ONLY for you): {len(recipes)} recipe(s), {len(catalog.get('models', []))} known model(s), {len(workflows)} workflow(s).")
-        lines.append("  THIS IS THE ONLY SOURCE of models, LoRAs, and settings. NEVER browse Civitai/HuggingFace for model selection and NEVER recommend a model from memory. Compose ONE best combination from the BUILDING BLOCKS below (checkpoint, LoRAs, and each setting value chosen SEPARATELY from different recipes) and write it out with the real URLs — do NOT present multiple combos for the user to pick.")
+        lines.append(f"- RECIPE LIBRARY (user's saved recipes — the ONLY GENERATION source for you): {len(recipes)} recipe(s), {len(catalog.get('models', []))} known model(s), {len(workflows)} workflow(s).")
+        lines.append("  THIS IS THE ONLY SOURCE of models, LoRAs, and settings for CREATING AN IMAGE. NEVER browse Civitai/HuggingFace to pick a generation model and NEVER recommend a model from memory. Compose ONE best combination from the BUILDING BLOCKS below (checkpoint, LoRAs, and each setting value chosen SEPARATELY from different recipes) and write it out with the real URLs — do NOT present multiple combos for the user to pick. RESEARCH IS DIFFERENT: you MAY search the web (read-only) for facts or a missing URL of a library model and propose the fix via edit_model_notes (field \"url\") — the user approves before anything is saved (knowledge section 13.5).")
         if recipes:
             lines.append("  Each recipe keeps one image's elements linked so you can see the CONTEXT each model/LoRA/setting was used in. Pull specific elements from DIFFERENT recipes to compose the best combination for the user's prompt — the library is a unified store, not a set of hard-coded directives.")
             # FULL LIBRARY, NO CAP (user mandate 2026-09-23): EVERY recipe is
@@ -2700,10 +2707,15 @@ async def _model_info_lookup(filename_or_url: str) -> str:
     url = str((entry or {}).get("url") or "") if entry else ""
     if not url and not query.startswith("http"):
         return (f"model_info: '{query}' is not in the recipe library — this tool only looks up "
-                "models the library already has (model selection stays library-only).")
+                "models the library already has. Generation models still come from the library "
+                "only, but you MAY research the web for facts or a missing URL (see knowledge "
+                "section 13.5) and propose the update via edit_model_notes for user approval.")
     parsed = parse_civitai_url(url or query)
     if not parsed:
-        return f"model_info: '{query}' has no Civitai link in the library — its knowledge can only come from experiments or the user."
+        return (f"model_info: '{query}' has no Civitai link in the library — fetch its Civitai "
+                "model-versions JSON (knowledge section 13.5) to verify a file exists, then "
+                "propose the URL via edit_model_notes (field 'url') for user approval; its "
+                "behavior can only come from experiments or the user.")
     try:
         if parsed.get("kind") == "version":
             version = await _get_json(f"/model-versions/{parsed['version_id']}")
