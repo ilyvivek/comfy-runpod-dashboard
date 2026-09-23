@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -105,7 +106,17 @@ def r2_size_warning(size_mb: float) -> str | None:
 # Shared: download the original URL to a TEMP file (streamed, never in RAM)
 # --------------------------------------------------------------------------- #
 
-async def _download_to_temp(original_url: str, filename: str) -> tuple[Path, float]:
+def _emit(progress, data: dict) -> None:
+    """Call the progress callback; progress reporting must NEVER break the upload."""
+    if progress is None:
+        return
+    try:
+        progress(data)
+    except Exception as exc:
+        logger.warning("[ModelHosting] progress callback failed: %s", exc)
+
+
+async def _download_to_temp(original_url: str, filename: str, progress=None) -> tuple[Path, float]:
     """Download the model to a temp file on the local computer. Returns (path, size_mb).
 
     CIVITAI AUTH FIX (2026-09-23, seen live): re-hosting a Civitai model failed
@@ -118,6 +129,11 @@ async def _download_to_temp(original_url: str, filename: str) -> tuple[Path, flo
          domain — presigned R2 URLs REJECT an extra auth header (S3 signature
          validation fails).
       3. HuggingFace URLs get the HF token when one is configured.
+
+    PROGRESS (2026-09-23, user request): `progress` is an optional SYNC callable
+    receiving dicts {phase, filename, downloaded_mb, total_mb, percent,
+    speed_mbs} — emitted at most once per second so a multi-GB download shows
+    live movement instead of silence.
     """
     url = original_url
     headers: dict[str, str] = {}
@@ -150,11 +166,36 @@ async def _download_to_temp(original_url: str, filename: str) -> tuple[Path, flo
             async with client.stream("GET", url, headers=headers) as resp:
                 if resp.status_code != 200:
                     raise RuntimeError(f"Download from the original URL failed (HTTP {resp.status_code}).")
+                # Total size when the server sends Content-Length (for the % display).
+                try:
+                    total_bytes = int(resp.headers.get("content-length") or 0) or None
+                except (TypeError, ValueError):
+                    total_bytes = None
+                downloaded = 0
+                last_t = time.monotonic()
+                last_b = 0
                 with open(tmp_path, "wb") as f:
                     async for chunk in resp.aiter_bytes():
                         f.write(chunk)
+                        downloaded += len(chunk)
+                        now = time.monotonic()
+                        if progress is not None and (now - last_t) >= 1.0:
+                            speed = (downloaded - last_b) / max(now - last_t, 0.001) / (1024 * 1024)
+                            _emit(progress, {
+                                "phase": "download",
+                                "filename": filename,
+                                "downloaded_mb": round(downloaded / (1024 * 1024), 1),
+                                "total_mb": round(total_bytes / (1024 * 1024), 1) if total_bytes else None,
+                                "percent": round(100 * downloaded / total_bytes, 1) if total_bytes else None,
+                                "speed_mbs": round(speed, 1),
+                            })
+                            last_t, last_b = now, downloaded
         size_mb = round(tmp_path.stat().st_size / (1024 * 1024), 1)
         logger.info("[ModelHosting] Downloaded %s (%.1f MB) from the original URL to a temp file.", filename, size_mb)
+        _emit(progress, {
+            "phase": "download_done", "filename": filename,
+            "downloaded_mb": size_mb, "total_mb": size_mb, "percent": 100.0, "speed_mbs": None,
+        })
         return tmp_path, size_mb
     except Exception:
         try:
@@ -203,10 +244,21 @@ def _zenodo_metadata(filename: str) -> dict[str, Any]:
     }
 
 
-async def _upload_zenodo(local_path: Path, filename: str) -> str:
-    """Upload a local file to Zenodo and return the direct download URL."""
+async def _upload_zenodo(local_path: Path, filename: str, progress=None) -> str:
+    """Upload a local file to Zenodo and return the direct download URL.
+
+    STREAMED (2026-09-23 fix, seen live): the previous version read the WHOLE
+    file into RAM (local_path.read_bytes) — the 19 GB qwen re-host crashed with
+    "[BUF] malloc failure (_ssl.c:2554)" because httpx/SSL could not buffer the
+    giant body. The file is now streamed from disk in 8 MB chunks with an
+    explicit Content-Length header — VERIFIED LIVE 2026-09-23
+    (scripts/tmp_probe_zenodo_stream.py): streamed PUT + Content-Length -> 201,
+    size verified via a deposition GET, draft deleted. Progress is reported
+    per chunk (phase="upload").
+    """
     headers = _zenodo_headers()
     timeout = httpx.Timeout(7200.0, connect=30.0)  # large files need a long read/write timeout
+    total_bytes = local_path.stat().st_size
     async with httpx.AsyncClient(timeout=timeout) as client:
         # 1. Create the deposition (metadata included — an empty create 500s).
         resp = await _zenodo_call(
@@ -221,17 +273,43 @@ async def _upload_zenodo(local_path: Path, filename: str) -> str:
         logger.info("[ModelHosting] Zenodo deposition %s created for '%s'.", dep_id, filename)
 
         try:
-            # 2. Upload the file into the deposition bucket. httpx AsyncClient
-            # cannot stream a SYNC file object — read the bytes on a worker
-            # thread first (a 20 GB read is IO-bound and RAM-safe as one buffer
-            # is acceptable here; the temp file already held it on disk).
-            data = await asyncio.to_thread(local_path.read_bytes)
-            up = await client.put(f"{bucket_url}/{filename}", headers=headers, content=data)
+            # 2. Upload the file STREAMED from disk — never held in RAM.
+            last = {"t": time.monotonic()}
+
+            async def _stream():
+                loop = asyncio.get_running_loop()
+                with open(local_path, "rb") as f:
+                    n = 0
+                    while True:
+                        chunk = await loop.run_in_executor(None, f.read, 8 * 1024 * 1024)
+                        if not chunk:
+                            break
+                        n += len(chunk)
+                        now = time.monotonic()
+                        if progress is not None and (now - last["t"]) >= 1.0:
+                            _emit(progress, {
+                                "phase": "upload", "filename": filename, "provider": "zenodo",
+                                "downloaded_mb": round(n / (1024 * 1024), 1),
+                                "total_mb": round(total_bytes / (1024 * 1024), 1),
+                                "percent": round(100 * n / total_bytes, 1) if total_bytes else None,
+                                "speed_mbs": None,
+                            })
+                            last["t"] = now
+                        yield chunk
+
+            up = await client.put(
+                f"{bucket_url}/{filename}",
+                headers={**headers, "Content-Length": str(total_bytes)},
+                content=_stream(),
+            )
             if up.status_code != 201:
                 raise RuntimeError(f"Zenodo file upload failed (HTTP {up.status_code}): {up.text[:200]}")
-            del data
 
             # 3. Verify the uploaded size BEFORE publishing (publish is permanent).
+            _emit(progress, {"phase": "verifying", "filename": filename, "provider": "zenodo",
+                             "downloaded_mb": round(total_bytes / (1024 * 1024), 1),
+                             "total_mb": round(total_bytes / (1024 * 1024), 1), "percent": 100.0,
+                             "speed_mbs": None})
             chk = await client.get(f"{ZENODO_API}/deposit/depositions/{dep_id}", headers=headers)
             files = (chk.json() or {}).get("files") or []
             got = next((f for f in files if f.get("filename") == filename), None)
@@ -244,6 +322,10 @@ async def _upload_zenodo(local_path: Path, filename: str) -> str:
             logger.info("[ModelHosting] Zenodo size check passed (%d bytes) — publishing.", expected)
 
             # 4. Publish (permanent).
+            _emit(progress, {"phase": "publishing", "filename": filename, "provider": "zenodo",
+                             "downloaded_mb": round(total_bytes / (1024 * 1024), 1),
+                             "total_mb": round(total_bytes / (1024 * 1024), 1), "percent": 100.0,
+                             "speed_mbs": None})
             pub = await _zenodo_call(
                 client, "POST", f"{ZENODO_API}/deposit/depositions/{dep_id}/actions/publish", headers=headers,
             )
@@ -278,8 +360,11 @@ def _r2_client():
     )
 
 
-async def _upload_r2(local_path: Path, filename: str) -> str:
-    """Upload a local file to the R2 bucket (multipart for big files) and return the public URL."""
+async def _upload_r2(local_path: Path, filename: str, progress=None) -> str:
+    """Upload a local file to the R2 bucket (multipart for big files) and return the public URL.
+
+    PROGRESS (2026-09-23): boto3's per-chunk Callback feeds phase="upload"
+    events (at most one per second) so the stall popup shows live percent."""
     if not _r2_configured():
         raise RuntimeError(
             "R2 is not configured — add R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, "
@@ -294,8 +379,25 @@ async def _upload_r2(local_path: Path, filename: str) -> str:
             max_concurrency=4,
             use_threads=True,
         )
+        total_bytes = local_path.stat().st_size
+        last = {"t": time.monotonic()}
+
+        def _cb(sent: int) -> None:
+            # Called from boto3 worker threads — _emit is exception-safe and the
+            # app-side callback relays via call_soon_threadsafe (thread-safe).
+            now = time.monotonic()
+            if progress is not None and (now - last["t"]) >= 1.0:
+                _emit(progress, {
+                    "phase": "upload", "filename": filename, "provider": "r2",
+                    "downloaded_mb": round(sent / (1024 * 1024), 1),
+                    "total_mb": round(total_bytes / (1024 * 1024), 1),
+                    "percent": round(100 * sent / total_bytes, 1) if total_bytes else None,
+                    "speed_mbs": None,
+                })
+                last["t"] = now
+
         s3 = _r2_client()
-        s3.upload_file(str(local_path), R2_BUCKET, filename, Config=cfg)
+        s3.upload_file(str(local_path), R2_BUCKET, filename, Config=cfg, Callback=_cb)
         return f"{R2_PUBLIC_BASE.rstrip('/')}/{filename}"
 
     return await asyncio.to_thread(_do)
@@ -305,13 +407,18 @@ async def _upload_r2(local_path: Path, filename: str) -> str:
 # Public API
 # --------------------------------------------------------------------------- #
 
-async def _upload_to_provider(provider: str, local_path: Path, filename: str) -> str:
+async def _upload_to_provider(provider: str, local_path: Path, filename: str, progress=None) -> str:
     """Route a local file to the right provider. Returns the direct URL."""
     if provider == "zenodo":
-        return await _upload_zenodo(local_path, filename)
+        return await _upload_zenodo(local_path, filename, progress=progress)
     if provider == "r2":
-        return await _upload_r2(local_path, filename)
-    # hf
+        return await _upload_r2(local_path, filename, progress=progress)
+    # hf — no per-chunk callback available; a single "upload" phase event.
+    size_mb = round(local_path.stat().st_size / (1024 * 1024), 1)
+    _emit(progress, {
+        "phase": "upload", "filename": filename, "provider": "hf",
+        "downloaded_mb": size_mb, "total_mb": size_mb, "percent": None, "speed_mbs": None,
+    })
     from backend.hf_upload import upload_model_file
     res = await upload_model_file(str(local_path), filename)
     if not res.get("ok"):
@@ -319,10 +426,14 @@ async def _upload_to_provider(provider: str, local_path: Path, filename: str) ->
     return str(res["hf_url"])
 
 
-async def upload_model(provider: str, original_url: str, filename: str) -> dict[str, Any]:
+async def upload_model(provider: str, original_url: str, filename: str, progress=None) -> dict[str, Any]:
     """Download the model from its original URL to a temp file, upload to the
     chosen provider, delete the temp file. Returns
-    {"ok", "url", "provider", "size_mb"} or {"ok": False, "error"}."""
+    {"ok", "url", "provider", "size_mb"} or {"ok": False, "error"}.
+
+    PROGRESS (2026-09-23): `progress` is an optional sync callable receiving
+    {phase, filename, provider, downloaded_mb, total_mb, percent, speed_mbs}
+    dicts — download percent, upload percent, verifying, publishing."""
     provider = str(provider or "").strip().lower()
     filename = str(filename or "").strip() or (original_url or "").rsplit("/", 1)[-1]
     if provider not in PROVIDERS:
@@ -339,8 +450,8 @@ async def upload_model(provider: str, original_url: str, filename: str) -> dict[
     tmp_path: Path | None = None
     try:
         logger.info("[ModelHosting] Upload started: '%s' -> %s (from %.120s)", filename, provider, original_url)
-        tmp_path, size_mb = await _download_to_temp(original_url, filename)
-        url = await _upload_to_provider(provider, tmp_path, filename)
+        tmp_path, size_mb = await _download_to_temp(original_url, filename, progress=progress)
+        url = await _upload_to_provider(provider, tmp_path, filename, progress=progress)
         logger.info("[ModelHosting] Upload DONE: '%s' -> %s (%.1f MB) — direct URL %.140s", filename, provider, size_mb, url)
         return {"ok": True, "url": url, "provider": provider, "size_mb": size_mb}
     except Exception as exc:
@@ -354,7 +465,7 @@ async def upload_model(provider: str, original_url: str, filename: str) -> dict[
                 pass
 
 
-async def upload_local_file(provider: str, local_path: str, filename: str | None = None) -> dict[str, Any]:
+async def upload_local_file(provider: str, local_path: str, filename: str | None = None, progress=None) -> dict[str, Any]:
     """Upload an EXISTING local file to the chosen provider (also the building
     block for the FUTURE move-between-providers endpoint)."""
     path = Path(local_path)
@@ -365,7 +476,7 @@ async def upload_local_file(provider: str, local_path: str, filename: str | None
     if provider not in PROVIDERS:
         return {"ok": False, "error": f"Unknown hosting provider '{provider}' (expected one of {', '.join(PROVIDERS)})."}
     try:
-        url = await _upload_to_provider(provider, path, name)
+        url = await _upload_to_provider(provider, path, name, progress=progress)
         size_mb = round(path.stat().st_size / (1024 * 1024), 1)
         logger.info("[ModelHosting] Local file '%s' uploaded to %s (%.1f MB) — %.140s", name, provider, size_mb, url)
         return {"ok": True, "url": url, "provider": provider, "size_mb": size_mb}

@@ -1,7 +1,30 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-second handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-third handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 104 (2026-09-23) — RE-HOST 19 GB MALLOC CRASH FIXED + LIVE UPLOAD PROGRESS BAR (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
+continuing session 103: the user tested "Upload to Zenodo" on qwen3vl_4b_fp8_scaled.safetensors (19 GB, HF URL).
+CONFIRMED WITH EVIDENCE (`dist/dashboard.log`): the session-103 AUTH FIX WORKED (00:29:29 "auth=hf token", NO 401;
+the 19 GB download ran ~7 min) but the upload then crashed `[BUF] malloc failure (_ssl.c:2554)` at 00:36:31 —
+ROOT CAUSE: `_upload_zenodo` read the WHOLE file into RAM (`local_path.read_bytes()`) and httpx/SSL could not buffer
+the giant body. FIXED (all verified, exe REBUILT, ALL MARKERS IN BUNDLE, commit pending): (1) **STREAMED ZENODO PUT**
+— the file now streams from disk in 8 MB chunks with an explicit Content-Length header; VERIFIED LIVE first with a
+1 MB probe (streamed PUT -> HTTP 201, size on Zenodo matched, draft deleted — Zenodo REJECTS chunked PUTs so the
+header is required; probe deleted after). (2) **LIVE PROGRESS (user request "include a downloading progress bar")**
+— `_download_to_temp` (download %, MB/s, from Content-Length), `_upload_zenodo` (upload %), `_upload_r2`
+(boto3 per-chunk Callback), and verifying/publishing phase events all emit `hosting_progress` websocket events via a
+SYNC progress callback (main.py relays with `loop.call_soon_threadsafe`, safe from boto3 threads); the stall popup
+gained a glassmorphic progress bar (`#stall-progress` + `#stall-progress-fill` in index.html/style.css) that shows
+"Downloading X / Y (N%) at Z MB/s" / "Uploading to Zenodo… N%" / indeterminate sweep when the total is unknown, and
+logs each percent change to the Live Progress box; `frontend/app.js` gained `handleHostingProgress` +
+`resetHostingProgress`, reset in showStallPopup/openStallPopupForModel/onStallUploadProvider. node --check +
+verify_frontend_ids.js PASS (173 JS IDs, none missing). (3) ANSWERED "did the download work?": the POD-side download
+of krea2Turbo COMPLETED (00:16:39, 19,314.6 MB); the RE-HOST download of qwen worked but its Zenodo upload crashed
+(see above) — the empty `hosting_upload_l4fexnfc.bin` temp file in %TEMP% is a harmless leftover. KNOWN REMAINING:
+the HF re-host path (backend/hf_upload.py) still buffers the file in RAM (pre-signed S3 PUT, unchanged) — fine for
+smaller files; flagged in the knowledge file. 2 new verify markers ("Zenodo streamed PUT fix", "Re-host progress
+events" — the marker string must live in the MODULE ITSELF: "hosting_progress" is in main.py, not model_hosting,
+which caused one false STALE-BUNDLE verify failure before the marker was corrected; the build itself was fine).
 **START HERE — SESSION 103 (2026-09-23) — CIVITAI RE-HOST 401 FIXED (exe REBUILT + committed + pushed, pending user verification):**
 the user reported "a stalled model wasn't able to download; I downloaded it manually through the URL and it worked".
 DIAGNOSED WITH EVIDENCE (`dist/dashboard.log` + the user's screenshot of the stall popup): the POD download actually

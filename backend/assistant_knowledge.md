@@ -2247,6 +2247,17 @@ persists even if the pod is later auto-terminated. The user can:
   fix, re-hosting a Civitai model failed "Download from the original URL
   failed (HTTP 401)" while the pod-side download and the user's logged-in
   browser both worked.
+  LATER THE SAME DAY (2026-09-23): (a) the 19 GB qwen Zenodo upload crashed
+  "[BUF] malloc failure (_ssl.c:2554)" because the whole file was read into
+  RAM — the Zenodo PUT now STREAMS from disk in 8 MB chunks with an explicit
+  Content-Length (VERIFIED LIVE: streamed PUT -> 201, size verified, draft
+  deleted; S3 rejects chunked PUTs so the header is required). (b) The whole
+  re-host flow reports LIVE PROGRESS ("hosting_progress" websocket events:
+  download percent/speed, upload percent, verifying, publishing) — the stall
+  popup shows a progress bar; before, a moving 19 GB download was
+  indistinguishable from a stuck one. HF path still buffers in RAM
+  (pre-signed S3 PUT, unchanged) — fine for smaller files, may need the same
+  streaming fix if a huge model is re-hosted to HF.
 
 **The stall popup fires during AGENT and MANUAL generations too (fix
 2026-09-20, seen live 17:15 run):** the AgentLoop's generate path and the

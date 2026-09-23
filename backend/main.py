@@ -2164,7 +2164,23 @@ async def pod_models_upload_to_host(req: UploadToHostRequest) -> dict[str, Any]:
     large models — the frontend shows progress in the stall popup.
     """
     from backend.model_hosting import r2_size_warning, upload_model
-    result = await upload_model(req.provider, req.original_url, req.filename)
+    # PROGRESS RELAY (2026-09-23, user request): the re-host download + upload
+    # can run for many minutes — broadcast a hosting_progress websocket event
+    # so the stall popup shows a live progress bar. The callback is sync
+    # (called from async code AND from boto3 worker threads) and must therefore
+    # hop back to this loop via call_soon_threadsafe.
+    loop = asyncio.get_running_loop()
+
+    def _progress(data: dict) -> None:
+        try:
+            loop.call_soon_threadsafe(
+                asyncio.ensure_future,
+                broadcast({"type": "hosting_progress", "data": data}),
+            )
+        except RuntimeError:
+            pass  # loop shutting down — nothing to relay to
+
+    result = await upload_model(req.provider, req.original_url, req.filename, progress=_progress)
     if not result.get("ok"):
         raise HTTPException(status_code=502, detail=result.get("error", "Upload failed."))
     warning = r2_size_warning(float(result.get("size_mb") or 0)) if req.provider == "r2" else None

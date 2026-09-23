@@ -1469,6 +1469,35 @@ body.resizing .topbar { transition: none; }
     color: #f59e0b;
     border-color: rgba(251, 191, 36, 0.4);
 }
+/* Re-host upload progress bar (2026-09-23): live download/upload percent for
+   the stall popup's "Upload to" action — a multi-GB transfer previously showed
+   NOTHING, so a moving download was indistinguishable from a stuck one.
+   Glassmorphic tokens: hairline border on frosted track, accent fill. */
+.stall-progress {
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border);
+    overflow: hidden;
+    margin: 8px 0 4px;
+}
+.stall-progress[hidden] { display: none; }
+.stall-progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 0.4s ease;
+}
+/* No percent available (unknown total size) — indeterminate sweep. */
+.stall-progress.indeterminate .stall-progress-fill {
+    width: 40%;
+    animation: stallIndeterminate 1.2s ease-in-out infinite alternate;
+}
+@keyframes stallIndeterminate {
+    from { margin-left: -40%; }
+    to { margin-left: 100%; }
+}
 
 /* ---------- Recipe source image (user mandate 2026-08-28) ----------
    Lives in the split-screen image pane; exact pixel size set by JS. */

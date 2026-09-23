@@ -94,6 +94,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("provider routing helper (2026-09-23)", "_upload_to_provider", "name"),
         ("Civitai re-host auth fix (2026-09-23)", "Re-host download for", "string"),
         ("Civitai re-host resolver use (2026-09-23)", "resolve_final_download_url", "name"),
+        ("Zenodo streamed PUT fix (2026-09-23)", "STREAMED (2026-09-23 fix", "string"),
+        ("Re-host progress events (2026-09-23)", "download_done", "string"),
     ],
 }
 

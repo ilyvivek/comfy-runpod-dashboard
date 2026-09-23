@@ -546,6 +546,11 @@ function showStallPopup(model) {
     // Reset the in-modal status line (fix 2026-09-21).
     const status = $("stall-status");
     if (status) { status.hidden = true; status.textContent = ""; }
+    // Reset the re-host upload progress bar (2026-09-23).
+    const prog = $("stall-progress");
+    if (prog) { prog.hidden = true; prog.classList.remove("indeterminate"); }
+    const fill = $("stall-progress-fill");
+    if (fill) fill.style.width = "0%";
     $("stall-overlay").hidden = false;
     // STALL ACTIONS BUTTON (user mandate 2026-09-22): the "⚠ Stall actions"
     // button in the Live Progress panel is hidden by default and is revealed
@@ -581,6 +586,7 @@ function openStallPopupForModel(model) {
     results.innerHTML = "";
     const status = $("stall-status");
     if (status) { status.hidden = true; status.textContent = ""; }
+    resetHostingProgress();  // clear any previous re-host upload bar (2026-09-23)
     $("stall-overlay").hidden = false;
     const reopenBtn = $("btn-stall-reopen");
     if (reopenBtn) reopenBtn.hidden = false;
@@ -731,12 +737,71 @@ function onStallOverride() {
 
 const PROVIDER_LABELS = { zenodo: "Zenodo", r2: "Cloudflare R2", hf: "HuggingFace" };
 
+/* RE-HOST UPLOAD PROGRESS (2026-09-23, user request): the "Upload to" action
+   downloads the model to this PC then uploads it to the provider — a multi-GB
+   transfer that previously showed NOTHING, so a moving download was
+   indistinguishable from a stuck one. The backend broadcasts hosting_progress
+   websocket events; this updates the in-popup bar + status line and logs on
+   percent change so the Live Progress box shows movement too. */
+let lastHostingSig = "";
+function fmtHostMb(mb) {
+    return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
+}
+function handleHostingProgress(d) {
+    const bar = $("stall-progress");
+    const fill = $("stall-progress-fill");
+    if (!bar || !fill) return;
+    bar.hidden = false;
+    const pct = typeof d.percent === "number" ? d.percent : null;
+    if (pct === null) {
+        bar.classList.add("indeterminate");
+        fill.style.width = "40%";
+    } else {
+        bar.classList.remove("indeterminate");
+        fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    }
+    const mb = typeof d.downloaded_mb === "number" ? d.downloaded_mb : null;
+    const total = typeof d.total_mb === "number" ? d.total_mb : null;
+    const speed = typeof d.speed_mbs === "number" ? d.speed_mbs : null;
+    const phase = d.phase || "download";
+    const providerLabel = d.provider === "r2" ? "Cloudflare R2" : d.provider === "hf" ? "HuggingFace" : "Zenodo";
+    let msg = null;
+    if (phase === "download") {
+        msg = `Downloading ${d.filename || "model"}… ` +
+            (total ? `${fmtHostMb(mb || 0)} / ${fmtHostMb(total)} (${Math.round(pct || 0)}%)` : `${fmtHostMb(mb || 0)} downloaded`) +
+            (speed ? ` at ${speed} MB/s` : "");
+    } else if (phase === "download_done") {
+        msg = `Download complete (${fmtHostMb(mb || 0)}) — uploading to ${providerLabel}…`;
+    } else if (phase === "upload") {
+        msg = `Uploading to ${providerLabel}… ` +
+            (total ? `${fmtHostMb(mb || 0)} / ${fmtHostMb(total)}${pct !== null ? ` (${Math.round(pct)}%)` : ""}` : `${fmtHostMb(mb || 0)} sent`);
+    } else if (phase === "verifying") {
+        msg = "Verifying the uploaded size before publishing…";
+    } else if (phase === "publishing") {
+        msg = "Publishing — this makes the record permanent…";
+    }
+    if (msg) showStallStatus(msg, "info");
+    const sig = `${phase}:${pct === null ? "x" : Math.round(pct)}`;
+    if (sig !== lastHostingSig) {
+        lastHostingSig = sig;
+        if (msg) log(msg);
+    }
+}
+function resetHostingProgress() {
+    lastHostingSig = "";
+    const bar = $("stall-progress");
+    if (bar) { bar.hidden = true; bar.classList.remove("indeterminate"); }
+    const fill = $("stall-progress-fill");
+    if (fill) fill.style.width = "0%";
+}
+
 async function onStallUploadProvider() {
     if (!currentStallModel) return;
     const provider = ($("stall-upload-provider")?.value || "zenodo").trim();
     const label = PROVIDER_LABELS[provider] || provider;
     const btn = $("stall-upload-hf");
     btn.disabled = true;
+    resetHostingProgress();
     showStallStatus(`Downloading the model to a temp file, then uploading to ${label}… (large models take a while)`, "info");
     log(`Stall upload started: '${currentStallModel.filename}' -> ${label}`, "info");
     try {
@@ -830,6 +895,10 @@ function handleProgressEvent(event) {
         log(`Boot progress — stage ${data.stage}: ${data.label}`, data.status === "failed" ? "err" : "ok");
     } else if (type === "boot_progress") {
         handleBootProgress(data || {});
+    } else if (type === "hosting_progress") {
+        // RE-HOST UPLOAD PROGRESS (2026-09-23): live download/upload percent
+        // for the stall popup's "Upload to" action — see handleHostingProgress.
+        handleHostingProgress(data || {});
     } else if (type === "live_download") {
         // LIVE-DOWNLOAD PROGRESS (fix 2026-09-01, seen live 08:20 run): a model
         // added to a RUNNING pod downloads in the background. Show its progress
