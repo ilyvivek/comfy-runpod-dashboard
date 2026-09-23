@@ -1,7 +1,8 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (ninety-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (ninety-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**SESSION 99 DIRECTIVE (user, 2026-09-23): verify the session-98 AI-instruction changes WITH THE TEST HARNESS — run the harness until 3 CONSECUTIVE successful generations, and after EACH run present a deep analysis of the AI's thoughts (thinking volume, latency breakdown, confusion/ambiguity, tier/pool adherence, NSFW adherence). PRIORITY: speed of the AI's decision-making and plan creation for fastest throughput, while behaving per the new requirements. See Section 3BC.**
 **START HERE — SESSION 98 (2026-09-23) — 5-RUN THINKING DEEP-DIVE + PREFERENCE TIERS + SNAPSHOT DE-CLUTTER + CONFUSION LEDGER (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification per Section 3BC):**
 the user asked for a deep dive into the AI agent's thought processes: 5 harness runs (prompt "Create image", 5-min cap) with a full thinking analysis after each. RESULTS: run 1 FAIL 9/10 (image saved 5m06s — 6 s past the cap; thinking 15,941 chars), run 2 PASS 10/10 (2m52s; thinking 5,321), run 3 FAIL 7/10 (the AI queued the KNOWN-DEAD URL civitai 1234567 despite the snapshot annotation; self-correct swapped in a 28.4 GB model; boot never finished; TWO orphan pods left running — killed via scripts/kill_pods.py), run 4 PASS 10/10 (4m53s; thinking 12,951), run 5 FAIL 4/5 (plan streamed past the 150 s plan-wait; no pod spawned). ROOT CAUSES: (a) the form-fill contradiction ("ALWAYS include set_steps/set_cfg..." vs templates omitting them) re-litigated in 4/5 runs; (b) the dead-URL coin-flip (recipe praise beats the dead annotation ~50%); (c) unnamed-LoRA guessing (SBBT_B_e46 interpreted 3 different ways across runs); (d) intermittent content-policy deliberation (~5k chars in run 3); (e) the AI saw its own prior thinking + a "blacklist loaded: 1 model(s) hidden" log line via the 50-log-line feed. ALL FIXED this session (user-approved in 3 brainstorm rounds, spec in [`plans/ai_preference_tiers_plan.md`](plans/ai_preference_tiers_plan.md)): (1) **SNAPSHOT DE-CLUTTER** — generation history REMOVED entirely (recent_generations/outputs_count/latest_output, added e05aed1 2026-08-24); log lines attach ONLY when a run FAILED or the message reads like a bug report (`_needs_log_tail` + `_BUG_REPORT_RE` + `_snapshot_user_message` set in both chat entry points); the blacklist log line DELETED (blacklist silence); the recipe section renders the FULL library (no 12-cap, no 160/200-char truncations) and building blocks have NO [:10]/[:5] caps; dead URLs are labeled INLINE in recipe model lines ("⚠ URL DEAD (verified, auto-repair failed)"). (2) **PREFERENCE TIERS** — guidelines restructured into [ESSENTIAL] (body-shape baseline, skin texture, explicit NSFW — every image) and [OCCASIONAL] (a pool: golden-hour light, pussy closeup, nipple closeup, shiny/oily skin, ski-slope chest — draw semi-randomly, several/one/none per image); the session-87 "recipe subjects are never creative ideas" rule REPLACED by pool-and-vary (revisit enjoyed themes with fresh variation; never copy wholesale); the golden-light rule demoted from confirmed-directive to OCCASIONAL; new "CONTENT POLICY IS SETTLED" pre-empt line; FORM-FILL CANONICAL RULE (only set_prompt + set_negative_prompt as steps; all settings ride in build_workflow/enqueue params) replaced the contradictory rule in BOTH assistant.py and assistant_knowledge.md. (3) **CONFUSION LEDGER** — `log_confusion()` in [`backend/assistant.py`](backend/assistant.py) writes `[Assistant] CONFUSION:` lines + appends `dist/ai_confusions.jsonl`; `_scan_reply_for_confusion()` auto-detects stated uncertainty in replies; the frontend shows a "🤔 noted an uncertainty" chip; `.roo/rules/AGENTS.md` now MANDATES scanning the ledger at session start + after every harness run and proposing fixes. (4) **MODEL-PURPOSE LOOP** — new `edit_recipe_notes` approval-required action (recipe_library.update_recipe_notes + POST /api/recipes/notes/apply + agent_loop executor + plan-refusal guard + frontend red/green diff card); the AI asks the user about unknown models AFTER a run and proposes note edits; TeeKays/SBBT/snofs/realism-engine/turbo purposes PRE-WRITTEN into recipe rc_858fcb9f7e013e9a's notes (user-approved). (5) **DEAD-URL RESOLVE BUTTON** — agent_step_failed now carries the failed action; when an add_model fails DEAD the AI panel shows a "🔧 Resolve URL" button opening the existing stall popup (openStallPopupForModel bypasses the once-per-session guard). (6) **HARNESS FIXES** — teardown now TERMINATE-AND-VERIFIES via the RunPod REST API directly (`_rest_kill_all_pods`: list → DELETE all → re-list to verify 0 pods; app-independent, kills orphans); the image check uses a 90 s grace window past the cap and reports "landed within the cap" vs "N s AFTER the cap (grace)"; empty-error teardown messages now print repr. Verified: py_compile + node --check + verify_frontend_ids.js (170 IDs, none missing) ALL PASS; exe REBUILT (dist\ComfyRunPodDashboard.exe) with ALL MARKERS IN BUNDLE; guidelines + knowledge synced to dist/. NOT yet verified by the user (Section 3BC).
 **START HERE — SESSION 97 (2026-09-22) — HARNESS STREAK 1/5 (run 18:25 PASSED 10/10) + 6 FIXES (exe REBUILT + ALL MARKERS IN BUNDLE, NOT yet committed):**
@@ -1669,11 +1670,26 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### 3BC. USER MUST VERIFY THE SESSION-98 CHANGES (exe REBUILT 2026-09-23) + RESUME THE STREAK
+### 3BC. SESSION-99 CAMPAIGN (user directive 2026-09-23): HARNESS UNTIL 3 CONSECUTIVE PASSES + DEEP THINKING ANALYSIS AFTER EACH RUN
 
 The exe was rebuilt with the preference-tiers + snapshot de-clutter + confusion
-ledger changes (see the SESSION 98 entry at the top). The user verifies in the
-app, then the 5-consecutive streak (3BB) continues with the NEW build:
+ledger changes (see the SESSION 98 entry at the top). The user's directive:
+verify the new AI instructions WITH THE TEST HARNESS — run until **3
+CONSECUTIVE** successful generations (any failure resets the streak), and
+after EACH run present a deep analysis of the AI's thoughts. PRIORITY: speed
+of the AI's decision-making and plan creation (fastest throughput) while
+behaving per the new requirements. Per run, analyze from
+`dist/dashboard.log` (the AI THINKING block) + `scripts/test/results/last-run.txt`:
+(1) thinking char count + time-to-plan-card; (2) latency breakdown
+(thinking / plan execution / boot / downloads / generation); (3) did the
+form-fill canonical rule hold (only set_prompt + set_negative_prompt as
+steps)? (4) did the reply name the [OCCASIONAL] pool draw? (5) NSFW
+adherence; (6) any CONFUSION lines or policy deliberation; (7) dead-URL
+coin-flips; (8) full-log review per AGENTS.md (FAILED/WARNING/ERROR +
+self-correct lines) + the confusion-ledger scan. Fix real bugs (rebuild if
+bundled files changed) and restart the streak on failure. The manual
+verification bullets below (from session 98) can be spot-checked from the
+harness runs themselves:
 
 - **The AI never sees generation history or log lines on a normal request:**
   ask the AI to create an image. Expected → the log's "State snapshot built"
