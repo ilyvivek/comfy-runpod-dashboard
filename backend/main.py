@@ -2061,6 +2061,32 @@ def _norm_url_for_compare(url: str) -> str:
     return u.rstrip("/")
 
 
+def _same_download_urls(url: str) -> set[str]:
+    """Every normalized URL spelling that delivers the SAME file as `url`.
+
+    VARIANT-AWARE EXCLUSION (fix 2026-09-23, user mandate): the civitai.red
+    twin of a stalled civitai.com URL serves the BYTE-IDENTICAL file (same
+    version id) and redirects to the SAME delivery CDN — seen live 15:53-15:55:
+    both stalled models (gonzalomo, krea2TurboFP8) were offered ONLY their own
+    red twin as the 1 "new" URL, because the old exclusion compared host+path
+    and the twin's host is different. This returns the URL itself plus its
+    red twin (via civitai.red_variant_url) and — when the URL is already a
+    red link — its civitai.com twin.
+    """
+    u = _norm_url_for_compare(url)
+    urls = {u} if u else set()
+    try:
+        from backend.civitai import red_variant_url
+        red = red_variant_url(url or "")
+        if red:
+            urls.add(_norm_url_for_compare(red))
+    except Exception as exc:
+        logger.warning("[Server] Could not compute the civitai.red twin of %.120s: %s", url, exc)
+    if "civitai.red/" in u:
+        urls.add(u.replace("civitai.red/", "civitai.com/", 1))
+    return urls
+
+
 @app.post("/api/pod/models/search-url")
 async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
     """Search for a working download URL for a stalled model.
@@ -2078,6 +2104,11 @@ async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
     OpenRouter AI web-search runs whenever NOTHING survived the same-URL
     exclusion (previously it was skipped whenever the resolver returned the
     same stalled URL — seen live 2026-09-23).
+
+    VARIANT FIX (2026-09-23, user mandate): every known-bad URL also excludes
+    its civitai.red / civitai.com twin (same version id, byte-identical file,
+    same delivery CDN) — previously the red twin of the stalled URL was the
+    ONLY candidate returned, which also blocked the AI web-search fallback.
     """
     from backend.recipe_autocomplete import _resolve_model_url
     from backend.url_repair import verify_download_url
@@ -2095,13 +2126,20 @@ async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
     except Exception as exc:
         logger.warning("[Server] Stall search could not record the current URL for '%s': %s", req.filename, exc)
     history_urls = get_stalled_urls(req.filename)
-    exclude_history = {_norm_url_for_compare(u) for u in history_urls}
-    if exclude:
-        exclude_history.add(exclude)
+    # VARIANT-AWARE EXCLUSION (fix 2026-09-23, user mandate): every known-bad
+    # URL excludes its civitai.red AND civitai.com spellings too — the red twin
+    # serves the byte-identical file from the same delivery CDN, so suggesting
+    # it after a stall is pointless (seen live 15:53-15:55: both stalled models
+    # were offered ONLY their own red twin as the 1 "new" URL).
+    known_bad_base = list(history_urls) + ([req.current_url] if req.current_url else [])
+    exclude_history: set[str] = set()
+    for _bad in known_bad_base:
+        exclude_history |= _same_download_urls(_bad)
     if exclude_history:
         logger.info(
-            "[Server] Stall search for '%s': %d known-bad URL(s) in the stall history will be EXCLUDED "
-            "(expected: a NEW URL never tried before).", req.filename, len(exclude_history),
+            "[Server] Stall search for '%s': %d known-bad download(s) in the stall history will be EXCLUDED "
+            "(%d URL spellings including each one's civitai.red / civitai.com twin; expected: a NEW URL "
+            "never tried before).", req.filename, len(set(known_bad_base)), len(exclude_history),
         )
     results: list[dict[str, Any]] = []
     skipped_same = 0
@@ -2119,8 +2157,9 @@ async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
         if _norm_url_for_compare(url) in exclude_history:
             skipped_history += 1
             logger.warning(
-                "[Server] Stall search for '%s': candidate is in the STALL HISTORY (already stalled before) — excluded. "
-                "(expected a NEW URL; found %.140s)", req.filename, url,
+                "[Server] Stall search for '%s': candidate is KNOWN-BAD (in the stall history, or the "
+                "civitai.red / civitai.com twin of a stalled URL) — excluded. (expected a NEW URL; found %.140s)",
+                req.filename, url,
             )
             return
         if any(_norm_url_for_compare(r["url"]) == _norm_url_for_compare(url) for r in results):

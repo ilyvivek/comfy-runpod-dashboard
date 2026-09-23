@@ -1,7 +1,29 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-sixteenth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-seventeenth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 117 (2026-09-23) — STALL-SEARCH VARIANT FIX (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
+the user said "mods to make" (§20.1 protocol). DIAGNOSED WITH EVIDENCE (dist/dashboard.log
+15:53-15:55): the stall history DID record both stalled URLs (gonzalomoKrea2_v20_3036443 →
+civitai.com/api/download/models/3155593; krea2TurboFP8_krea2TURBO → 3060999) but the stall
+search returned exactly 1 candidate each — the CIVITAI.RED TWIN of the same stalled URL
+(same version id, byte-identical file, SAME delivery CDN after the 307). The old exclusion
+compared host+path, so the twin's different host passed both the same-URL check and the
+history check; and because 1 "result" survived, the OpenRouter AI web-search fallback never
+ran (it only runs when NOTHING survives). FIXED in backend/main.py: new module-level
+_same_download_urls() returns every spelling that delivers the same file (the URL itself +
+its red twin via civitai.red_variant_url + its blue twin when the URL is already red);
+pod_models_search_url now builds exclude_history by unioning _same_download_urls over every
+history URL + the current URL, so a twin can never be proposed as "new" and the AI fallback
+runs whenever only twins/mirrors were found. Smoke-tested 7/7 (blue→red twin, red→blue twin,
+HF unchanged, live scenario, different version id survives); py_compile + AST pass.
+verify_built_exe.py: the old "in the STALL HISTORY" marker was reworded (log text changed) →
+marker updated to "candidate is KNOWN-BAD (in the stall history" + 2 new markers
+(variant-aware exclusion, variant helper). Knowledge §19 gained the VARIANT FIX fact; dist
+copy synced. exe REBUILT — ALL MARKERS IN BUNDLE. TO-VERIFY VERDICTS: Ask-AI button +
+independent per-image design + log-tail-50 are all code-confirmed but NEVER exercised in the
+logs — need user tests before deletion. CONFUSION LEDGER: unchanged (3 reply-prose
+model-purpose UNKNOWNs; the pending edit_model_notes approval cards cover some).
 **START HERE — SESSION 116 (2026-09-23) — NOW ITEM 1 (INDEPENDENT PER-IMAGE DESIGN) + 3PM-FAILURE FIXES IMPLEMENTED (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
 the user asked to implement the Mods_to_make.md Now section + verify the To-verify items.
 TO-VERIFY VERDICT: (1) Ask-AI button — code confirmed in frontend/index.html + app.js +

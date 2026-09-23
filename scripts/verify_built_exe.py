@@ -99,7 +99,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall-search AI fallback order fix (2026-09-23)", "no candidate survived the same-URL exclusion", "string"),
         # 2026-09-23 (Mods_to_make.md "Now"): stall-history exclusion in the
         # stall search + the ask-AI image attachment plumbing.
-        ("stall-search history exclusion (2026-09-23)", "in the STALL HISTORY (already stalled before) — excluded", "string"),
+        # 2026-09-23 (variant fix): the old "in the STALL HISTORY" log text was
+        # reworded — the marker follows the new text.
+        ("stall-search history exclusion (2026-09-23)", "candidate is KNOWN-BAD (in the stall history", "string"),
+        ("stall-search variant-aware exclusion (2026-09-23)", "civitai.red / civitai.com twin of a stalled URL", "string"),
+        ("stall-search variant helper (2026-09-23)", "VARIANT-AWARE EXCLUSION", "string"),
         ("ask-AI image attachment endpoint (2026-09-23)", "image_data", "name"),
         # 2026-09-23 (user-approved plan): model-knowledge enrichment — startup
         # catch-up sweep + post-import hook + the user-approved apply endpoint.

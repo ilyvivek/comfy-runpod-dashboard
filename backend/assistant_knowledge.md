@@ -2438,6 +2438,12 @@ persists even if the pod is later auto-terminated. The user can:
   suggest any URL they have already tried — if your search returns only
   known-bad links, say so honestly and suggest re-hosting (Upload to
   <provider>) instead.
+  VARIANT FIX (2026-09-23, seen live 15:53-15:55): the civitai.red twin of a
+  stalled civitai.com URL serves the BYTE-IDENTICAL file (same version id)
+  and redirects to the SAME delivery CDN — both stalled models were offered
+  ONLY their own red twin as the 1 "new" URL, which also blocked the AI
+  fallback. Every known-bad URL now excludes its civitai.red AND civitai.com
+  spellings too, so a twin can never be proposed as a "new" link.
 - **Replace URL** — updates the model's URL in the LOCAL RECIPE DATABASE
   (`models[filename].url`) so FUTURE pod sessions use the new link. It does
   NOT touch the active pod.
