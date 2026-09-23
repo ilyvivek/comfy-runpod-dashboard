@@ -1,58 +1,13 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-23 10:53:56 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-23 14:38:30 Central Daylight Time
 ========================================================================
-FAIL  ai_agent_experiment.py -> 4/5 checks passed
+FAIL  ai_agent_queue_midrun.py -> 7/8 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
-   OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash).
-   OK   Experiment triggered via the ? button (timer starts here) - Experiment triggered via the ? button; AI replying with model z-ai/glm-5.3-flash (20 min timer).
-   FAIL  AI proposes an experiment plan and the agent run starts - The AI did not propose an experiment plan within 300s: Page.wait_for_selector: Target page, context or browser has been closed
-Call log:
-  - waiting for locator(".action-card.agent-readonly") to be visible
-
---- Harness progress ---
-10:50:55 Opening the AI Assistant panel...
-10:50:55 Assistant panel open (driver mode: webview2).
-10:50:57 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
-10:50:57 Setting the AI model to the env default: z-ai/glm-5.3-flash
-10:50:57 AI model confirmed: z-ai/glm-5.3-flash
-10:50:59 Triggering the experiment via the ? button - timer starts NOW (20 min, focus: blank).
-10:51:00 AI started replying with model z-ai/glm-5.3-flash.
-10:51:02 Waiting for the AI's experiment plan card (up to 300s)...
---- Last 30 dashboard.log lines ---
-2026-09-23 10:52:09,433 CST [uvicorn.access] INFO: 127.0.0.1:54269 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:52:14,436 CST [uvicorn.access] INFO: 127.0.0.1:54269 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:52:19,576 CST [uvicorn.access] INFO: 127.0.0.1:49677 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:52:20,204 CST [uvicorn.access] INFO: 127.0.0.1:49677 - "GET /api/account HTTP/1.1" 200
-2026-09-23 10:52:24,440 CST [uvicorn.access] INFO: 127.0.0.1:49677 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:52:29,465 CST [uvicorn.access] INFO: 127.0.0.1:50217 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:52:34,428 CST [uvicorn.access] INFO: 127.0.0.1:50217 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:52:39,426 CST [uvicorn.access] INFO: 127.0.0.1:50217 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:52:44,440 CST [uvicorn.access] INFO: 127.0.0.1:59293 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:52:49,437 CST [uvicorn.access] INFO: 127.0.0.1:59293 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:52:49,903 CST [uvicorn.access] INFO: 127.0.0.1:59293 - "GET /api/account HTTP/1.1" 200
-2026-09-23 10:52:54,433 CST [uvicorn.access] INFO: 127.0.0.1:59293 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:52:59,438 CST [uvicorn.access] INFO: 127.0.0.1:49341 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:53:04,467 CST [uvicorn.access] INFO: 127.0.0.1:60982 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:53:09,434 CST [uvicorn.access] INFO: 127.0.0.1:60982 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:53:14,488 CST [uvicorn.access] INFO: 127.0.0.1:59868 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:53:19,436 CST [uvicorn.access] INFO: 127.0.0.1:59868 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:53:20,091 CST [uvicorn.access] INFO: 127.0.0.1:59868 - "GET /api/account HTTP/1.1" 200
-2026-09-23 10:53:20,468 CST [ImageMeta] INFO: [ImageMeta] Summarized 25 recent generation(s); newest is 104620_ComfyRunPod_00002_.png.
-2026-09-23 10:53:20,468 CST [Server] INFO: [Server] Metadata requested for up to 25 recent generation(s); returning 25.
-2026-09-23 10:53:20,469 CST [uvicorn.access] INFO: 127.0.0.1:59868 - "GET /api/outputs/metadata?limit=25 HTTP/1.1" 200
-2026-09-23 10:53:20,473 CST [Server] INFO: [Frontend] [Dashboard] Viewer opened: 104620_ComfyRunPod_00002_.png (1/56).
-2026-09-23 10:53:20,473 CST [uvicorn.access] INFO: 127.0.0.1:63552 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-23 10:53:24,430 CST [uvicorn.access] INFO: 127.0.0.1:63552 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:53:29,436 CST [uvicorn.access] INFO: 127.0.0.1:51325 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:53:32,706 CST [Server] INFO: [Frontend] [Dashboard] Viewer closed.
-2026-09-23 10:53:32,707 CST [uvicorn.access] INFO: 127.0.0.1:51325 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-23 10:53:34,438 CST [uvicorn.access] INFO: 127.0.0.1:51325 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:53:39,432 CST [uvicorn.access] INFO: 127.0.0.1:51325 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-23 10:53:44,515 CST [uvicorn.access] INFO: 127.0.0.1:53629 - "GET /api/pod/status HTTP/1.1" 200
---- Pod status ---
-{'pod_id': None, 'status': 'offline', 'gpu_label': '', 'cost_per_hr': 0.0, 'estimated_cost': 0.0, 'runtime_minutes': 0, 'idle_minutes': 0, 'error': '', 'comfy_url': '', 'comfy_ready': False}
---- Generation queue ---
---- Assistant messages pane ---
-(could not read the assistant messages pane)
+   OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash.
+   OK   Prompt 1 sent (timer starts) - Prompt 1 sent (model z-ai/glm-5.3-flash); 10-min timer running.
+   OK   Pod launched and ComfyUI ready - ComfyUI booted in 122 s.
+   OK   Job 1 started (queue worker picked it up) - Queue worker started job 1 (1 job(s) total).
+   OK   Prompt 2 sent WHILE job 1 is running (same conversation) - Prompt 2 sent WHILE job 1 runs (model z-ai/glm-5.3-flash).
+   FAIL  AI ENQUEUED job 2 (queue holds >= 2 jobs, no second pod) - THE USER CLOSED THE APP WINDOW (detected at 14:38:24, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
 
 Overall: 0/1 passed, 1 failed. Exit code 1.

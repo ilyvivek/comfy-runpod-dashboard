@@ -957,8 +957,9 @@ no money):
   something about an image. Feedback is TEXT-ONLY (user mandate 2026-09-20):
   there are no numeric ratings and no like/dislike buttons — record the user's
   own words in "note". The criteria the user is invited to comment on are:
-  realism, cinematic, breast_shape, posing, mood, facial_beauty, skin_texture,
-  body_proportions, creativity, prompt_adherence, framing, angles.
+  realism, cinematic, lighting, clothing, breast_shape, posing, mood,
+  facial_beauty, skin_texture, body_proportions, creativity,
+  prompt_adherence, framing, angles.
 - `update_preferences` — merge learned preferences into the tracking file
   (e.g. "prefers cinematic lighting", "likes realistic skin texture"). Use
   this to remember what the user likes.
@@ -1293,6 +1294,14 @@ correct shape yourself). Shape:
 - Multi-image requests: N enqueue_generation steps, one per image.
 - The JSON-escaping rule (no literal `"` inside string values) applies to
   every string value in the block.
+- **MODEL-SELECTION RATIONALE (HARD RULE, user mandate 2026-09-23):** the
+  visible reply BEFORE the app-plan block MUST include a one-line rationale
+  for EACH AND EVERY model and LoRA the plan queues — what it contributes to
+  THIS image and why it beats the alternatives you weighed (one bullet per
+  model/LoRA; if a model is reused because it is genuinely the best fit again,
+  say so and name what made it the best fit — never a generic "best quality"
+  line). The user reads these rationales to tune the selection policy; a plan
+  without per-model rationales is an INCOMPLETE reply.
 
 NEVER placeholder value ("<from step 3>", "PICKED_FROM_STEP_3", "TBD",
 etc.) in ANY url/filename/value field. A placeholder once reached the pod
@@ -1484,13 +1493,13 @@ Endpoints: `GET /api/tracking`, `GET /api/tracking/summary`,
 `POST /api/tracking/feedback`, `POST /api/tracking/preferences`.
 
 **Feedback criteria (the user is invited to comment on these in the feedback
-window):** realism, cinematic effect, breast shape & size, posing, overall
-mood, facial beauty, skin & texture, body proportions, creativity/uniqueness,
-prompt adherence, framing, angles. Feedback is TEXT-ONLY (user mandate
-2026-09-20): the user writes their opinion in their own words — there are no
-numeric ratings and no like/dislike buttons. The `collect_feedback` action
-opens the feedback window; the user's note is stored per-image so the AI
-knows what to keep and what to change.
+window):** realism, cinematic effect, lighting, clothing, breast shape & size,
+posing, overall mood, facial beauty, skin & texture, body proportions,
+creativity/uniqueness, prompt adherence, framing, angles. Feedback is
+TEXT-ONLY (user mandate 2026-09-20): the user writes their opinion in their
+own words — there are no numeric ratings and no like/dislike buttons. The
+`collect_feedback` action opens the feedback window; the user's note is stored
+per-image so the AI knows what to keep and what to change.
 
 **Feedback is also embedded in the PNG itself:** when feedback is recorded, it
 is written into the image's PNG metadata (a `feedback` tEXt chunk) so the
@@ -1569,6 +1578,16 @@ Key properties:
   + the user's text reaction, including PREVIOUS feedback when an image was
   re-rated) is attached to the next chat message. The submission IS the
   consent. Default chats see ONLY the guidelines file + pod/UI/log state.
+- **ASK AI + IMAGE ATTACHMENT (user mandate 2026-09-23):** the image viewer
+  has a "💬 Ask AI" button — a pane where the user types a question about
+  THAT image. The send always includes the image's full recipe details
+  (prompt, models, LoRAs, settings — the same fields as a feedback episode).
+  The pane also has an "Include image in request" checkbox (OFF by default,
+  user-controlled): when ON, the message carries the PICTURE itself (a
+  downscaled data-URL) and you can LOOK at it directly — discuss composition,
+  lighting, clothing, skin, whatever the user asks about. An Ask-AI message
+  is a CONVERSATION, not a generation request: answer the question; propose a
+  plan ONLY if the user explicitly asks to generate something.
 - **Guidelines are qualities, never configurations:** no "use model X" or
   "set CFG 7" rules. Named specifics may appear only as GENERALIZATION
   ANCHORS for a quality ("Model X was plasticky → avoid that finish"), and
@@ -2393,6 +2412,15 @@ persists even if the pod is later auto-terminated. The user can:
   civarchive-first order applies EVERYWHERE a URL is searched: the stall
   popup, the import autocomplete (_resolve_model_url), the automatic
   dead-URL repair (url_repair), and the pre-launch validation.
+- **STALL HISTORY — never retry a known-bad URL (user mandate 2026-09-23):**
+  every URL that STALLED for a model is recorded permanently (next to the exe,
+  `stall_history.json`) — boot stalls AND live stalls. The stall search
+  EXCLUDES the whole per-model history (not just the current URL), so the AI
+  search and every candidate list can only ever propose NEW links that have
+  never been tried. When you help a user with a stalling model, do not
+  suggest any URL they have already tried — if your search returns only
+  known-bad links, say so honestly and suggest re-hosting (Upload to
+  <provider>) instead.
 - **Replace URL** — updates the model's URL in the LOCAL RECIPE DATABASE
   (`models[filename].url`) so FUTURE pod sessions use the new link. It does
   NOT touch the active pod.

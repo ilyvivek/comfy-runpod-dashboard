@@ -592,6 +592,11 @@ class RunPodManager:
             # curl is used for the ComfyUI source tarball (fix 2026-09-22) —
             # install it alongside aria2/git so the fast path is always available.
             "apt-get update -qq && apt-get install -y -qq aria2 git curl >/dev/null 2>&1 || true",
+            # TIMING DIAGNOSTIC (2026-09-23): the apt install runs BEFORE the
+            # tarball, but no TIMING line covered it — a slow apt phase was
+            # invisible and got billed to the "tarball" time. Log it separately
+            # so the boot-time split is exact.
+            'echo "[bootstrap] TIMING: download tools (apt) ready at $(( $(date +%s) - BOOT_T0 )) s"',
             # ---- Get ComfyUI ITSELF ----
             # Verified 2026-08: the runpod/pytorch base image does NOT ship
             # ComfyUI. Without this clone, `cd /ComfyUI` fails and the pod
@@ -650,11 +655,20 @@ class RunPodManager:
             'COMFY_TARBALL="https://codeload.github.com/comfyanonymous/ComfyUI/tar.gz/refs/heads/master"; '
             "for attempt in 1 2; do "
             'echo "[bootstrap] ComfyUI tarball attempt $attempt/2 ..."; '
-            'if timeout 120 curl -fsSL --retry 2 -o /tmp/comfyui.tar.gz "$COMFY_TARBALL" '
+            'CURL_LOG=/tmp/comfyui_curl_$attempt.log; '
+            # --retry-all-errors (curl >= 7.71, Ubuntu 24.04 ships 8.x): plain
+            # --retry SKIPS transient TLS/timeout failures, which is exactly
+            # what a stalled codeload connection produces. --connect-timeout 15
+            # fails a dead connection fast into the retry instead of hanging.
+            # The 120 s per-attempt timeout is UNCHANGED (no stall threshold is
+            # touched — AGENTS.md 5a).
+            'if timeout 120 curl -fsSL --retry 2 --retry-all-errors --connect-timeout 15 '
+            '-o /tmp/comfyui.tar.gz "$COMFY_TARBALL" 2>"$CURL_LOG" '
             f"&& mkdir -p {COMFYUI_DIR} "
             f"&& tar -xzf /tmp/comfyui.tar.gz -C {COMFYUI_DIR} --strip-components=1; then "
-            'rm -f /tmp/comfyui.tar.gz; echo "[bootstrap] ComfyUI source extracted from the tarball (attempt $attempt)."; break; fi; '
-            'echo "[bootstrap] WARNING: ComfyUI tarball attempt $attempt failed."; '
+            'rm -f /tmp/comfyui.tar.gz "$CURL_LOG"; echo "[bootstrap] ComfyUI source extracted from the tarball (attempt $attempt)."; break; fi; '
+            'CURL_RC=$?; echo "[bootstrap] WARNING: ComfyUI tarball attempt $attempt failed (chain exit $CURL_RC)."; '
+            'echo "[bootstrap] curl error tail (why it failed):"; tail -n 5 "$CURL_LOG" 2>/dev/null || true; '
             "rm -f /tmp/comfyui.tar.gz; "
             "done; fi",
             f"if [ ! -f {COMFYUI_DIR}/main.py ]; then "

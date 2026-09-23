@@ -43,6 +43,10 @@ const state = {
 // real functions here; top-level code calls through the bridges.
 let assistantPanelBridge = null;        // () => setPanelOpen(true)
 let sendAssistantMessageBridge = null;  // () => sendAssistantMessage()
+// ASK-AI IMAGE ATTACHMENT (user mandate 2026-09-23): a one-shot data-URL the
+// viewer's ask-AI pane sets right before calling the send bridge; the sender
+// merges it into the chat request body and clears it.
+let pendingAssistantImageData = null;
 
 function log(message, level = "info") {
     // TIMEZONE-EXPLICIT TIMESTAMP (user mandate 2026-08-31): the in-app log
@@ -2224,6 +2228,10 @@ function openViewer(index, opts = {}) {
     $("viewer-details").textContent = "Details";
     $("viewer-rate-pane").hidden = true;
     $("viewer-rate").textContent = "★ Rate";
+    // ASK-AI pane resets on every open/navigation (it re-targets the NEW image).
+    viewerAskImageOpen = false;
+    $("viewer-ask-pane").hidden = true;
+    $("viewer-ask-ai").textContent = "💬 Ask AI";
     $("viewer-overlay").hidden = false;
     renderViewerStrip();
     renderViewerDetails();
@@ -2256,10 +2264,13 @@ function viewerOpenRate(existing) {
     // first open of a freshly-generated image.
     ensureViewerMeta().then(() => renderViewerRateIntent());
     renderFeedbackCriteria();
-    // Mutually exclusive with the Details pane.
+    // Mutually exclusive with the Details and Ask-AI panes.
     viewerDetailsOpen = false;
     $("viewer-details-pane").hidden = true;
     $("viewer-details").textContent = "Details";
+    viewerAskImageOpen = false;
+    $("viewer-ask-pane").hidden = true;
+    $("viewer-ask-ai").textContent = "💬 Ask AI";
     $("viewer-rate-pane").hidden = false;
     $("viewer-rate").textContent = "Hide rate";
     viewerZoomFit();
@@ -2276,6 +2287,132 @@ function viewerCloseRate() {
 function viewerToggleRate() {
     if ($("viewer-rate-pane").hidden) viewerOpenRate();
     else viewerCloseRate();
+}
+
+/* ---- Ask AI pane (user mandate 2026-09-23, Mods_to_make.md "Now") ----
+   A right-side pane like the Rate pane: the user types a question about the
+   CURRENT image and can optionally attach the image itself so the AI can
+   look at it directly. Sending closes the viewer, opens the AI panel, and
+   sends the question + the image's full recipe details (the same fields the
+   feedback flow sends) through the existing panel-opener/sender bridges. */
+
+let viewerAskOutput = "";   // which image the ask-AI pane targets
+let viewerAskImageOpen = false;
+
+function viewerOpenAsk() {
+    const item = galleryItems[viewerIndex];
+    viewerAskOutput = item ? item.name : "";
+    const target = $("viewer-ask-target");
+    if (target) target.textContent = item ? item.name : "—";
+    // Videos cannot be visually attached (no <img> to read pixels from) —
+    // disable the checkbox but keep the text details flowing.
+    const chk = $("ask-ai-include-image");
+    if (chk) {
+        chk.disabled = !!viewerIsVideo;
+        chk.checked = false;  // OFF by default (user mandate)
+        if (viewerIsVideo) chk.parentElement.title = "Videos cannot be attached — text details only.";
+        else chk.parentElement.title = "";
+    }
+    // Mutually exclusive with the Details and Rate panes.
+    viewerDetailsOpen = false;
+    $("viewer-details-pane").hidden = true;
+    $("viewer-details").textContent = "Details";
+    $("viewer-rate-pane").hidden = true;
+    $("viewer-rate").textContent = "★ Rate";
+    viewerRateOutput = "";
+    viewerAskImageOpen = true;
+    $("viewer-ask-pane").hidden = false;
+    $("viewer-ask-ai").textContent = "Hide Ask AI";
+    viewerZoomFit();
+    const q = $("ask-ai-question");
+    if (q) q.focus();
+    log(`[Dashboard] Ask-AI pane opened for ${viewerAskOutput}.`);
+}
+
+function viewerCloseAsk() {
+    viewerAskImageOpen = false;
+    $("viewer-ask-pane").hidden = true;
+    $("viewer-ask-ai").textContent = "💬 Ask AI";
+    viewerAskOutput = "";
+    viewerZoomFit();
+}
+
+function viewerToggleAsk() {
+    if ($("viewer-ask-pane").hidden) viewerOpenAsk();
+    else viewerCloseAsk();
+}
+
+/* Downscale an image URL to a JPEG data URL (max side 1024px) via a canvas,
+   so attaching it to the AI stays cheap. Returns "" on any failure. */
+async function downscaleImageToDataUrl(url) {
+    try {
+        const img = await new Promise((resolve, reject) => {
+            const im = new Image();
+            im.onload = () => resolve(im);
+            im.onerror = () => reject(new Error("image failed to load"));
+            im.src = url;
+        });
+        const maxSide = 1024;
+        const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+        const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+        return canvas.toDataURL("image/jpeg", 0.85);
+    } catch (err) {
+        log(`[Dashboard] Could not downscale the image for the AI attachment: ${err?.message || err}`, "warn");
+        return "";
+    }
+}
+
+async function sendAskAi() {
+    const item = galleryItems[viewerIndex] || galleryItems.find((it) => it.name === viewerAskOutput);
+    const question = ($("ask-ai-question").value || "").trim();
+    if (!question) {
+        toast("Type a question first.", "error");
+        return;
+    }
+    const includeImage = !$("ask-ai-include-image").disabled && $("ask-ai-include-image").checked;
+    let imageData = null;
+    if (includeImage && item && item.url && !viewerIsVideo) {
+        imageData = await downscaleImageToDataUrl(item.url);
+    }
+    // Build the same recipe-details parts the feedback flow sends, so the AI
+    // sees exactly what made this image even without the picture attached.
+    let parts = [];
+    try {
+        const ep = await api(`/api/tracking/episode/${encodeURIComponent(viewerAskOutput || (item && item.name) || "")}`);
+        parts = [
+            `image: ${ep.output}`,
+            `prompt: ${ep.prompt || "(unknown)"}`,
+            `negative prompt: ${ep.negative_prompt || "(none)"}`,
+            `model: ${ep.checkpoint || "?"}`,
+            `loras: ${(Array.isArray(ep.loras) && ep.loras.length) ? ep.loras.join(", ") : "none"}`,
+            `workflow: ${ep.workflow || "?"} | gpu: ${ep.gpu || "?"}`,
+            `steps: ${ep.steps ?? "?"} | cfg: ${ep.cfg ?? "?"} | sampler: ${ep.sampler || "?"}/${ep.scheduler || "?"} | seed: ${ep.seed ?? "?"}`,
+        ];
+    } catch (epErr) {
+        log(`[Dashboard] Ask AI: could not load the episode for ${viewerAskOutput}: ${epErr?.message || epErr}`, "warn");
+        parts = [`image: ${viewerAskOutput || "(unknown)"}`, "(recipe details unavailable — answer from the image itself and the live app state)"];
+    }
+    const header = "[ASK AI — the user is asking about THIS generated image from the image viewer. Answer the question directly using the recipe details below"
+        + (imageData ? " and the ATTACHED PICTURE (you can see it)" : "")
+        + ". This is a conversation, NOT a generation request — do not propose a plan unless the user explicitly asks to generate something.]";
+    closeViewer();
+    if (assistantPanelBridge) assistantPanelBridge(true);
+    $("assistant-input").value = `${header}\n\nUser question: ${question}\n\nImage recipe details:\n${parts.join("\n")}`;
+    if (sendAssistantMessageBridge) {
+        // The sender reads ONLY the text box — attach the image through the
+        // module-level pending-variable the fetch body merges in.
+        pendingAssistantImageData = imageData;
+        sendAssistantMessageBridge();
+        pendingAssistantImageData = null;
+        log(`[Dashboard] Ask AI sent for ${viewerAskOutput || (item && item.name)}${imageData ? " (image attached)" : " (text only)"}: "${question.slice(0, 80)}"`, "ok");
+    } else {
+        log("[Dashboard] Ask AI prepared but the assistant sender is not ready yet — the text is in the AI input box.", "warn");
+    }
 }
 
 function closeViewer() {
@@ -2472,11 +2609,16 @@ function viewerToggleDetails() {
     viewerDetailsOpen = !viewerDetailsOpen;
     $("viewer-details-pane").hidden = !viewerDetailsOpen;
     $("viewer-details").textContent = viewerDetailsOpen ? "Hide details" : "Details";
-    // Mutually exclusive with the rate pane.
+    // Mutually exclusive with the rate and Ask-AI panes.
     if (viewerDetailsOpen && !$("viewer-rate-pane").hidden) {
         $("viewer-rate-pane").hidden = true;
         $("viewer-rate").textContent = "★ Rate";
         viewerRateOutput = "";
+    }
+    if (viewerDetailsOpen && viewerAskImageOpen) {
+        $("viewer-ask-pane").hidden = true;
+        $("viewer-ask-ai").textContent = "💬 Ask AI";
+        viewerAskImageOpen = false;
     }
     // Re-fit the image to the new stage size.
     viewerZoomFit();
@@ -3847,6 +3989,16 @@ async function init() {
     $("viewer-strip-toggle").addEventListener("click", viewerToggleStrip);
     $("viewer-fullscreen").addEventListener("click", viewerToggleFullscreen);
     $("viewer-rate").addEventListener("click", viewerToggleRate);
+    // ASK-AI PANE listeners (user mandate 2026-09-23, Mods_to_make.md "Now").
+    $("viewer-ask-ai").addEventListener("click", viewerToggleAsk);
+    $("ask-ai-send").addEventListener("click", sendAskAi);
+    $("ask-ai-question").addEventListener("keydown", (e) => {
+        // Ctrl+Enter sends; plain Enter keeps the newline (multi-line questions).
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            sendAskAi();
+        }
+    });
     $("viewer-copy-prompt").addEventListener("click", viewerCopyPrompt);
     $("viewer-copy-all").addEventListener("click", viewerCopyAll);
     $("viewer-overlay").addEventListener("click", (e) => {
@@ -5512,12 +5664,20 @@ async function init() {
                 lora_trigger: $("trigger-input").value,
             };
 
-            // Consume the SSE stream from the backend.
+            // Consume the SSE stream from the backend. The ask-AI pane sets
+            // pendingAssistantImageData right before calling the send bridge —
+            // when set, the picture rides along (one-shot; cleared right after).
             const resp = await fetch("/api/assistant/chat/stream", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ message: text, history: safeHistory, ui_state: uiState }),
+                body: JSON.stringify({
+                    message: text,
+                    history: safeHistory,
+                    ui_state: uiState,
+                    ...(pendingAssistantImageData ? { image_data: pendingAssistantImageData } : {}),
+                }),
             });
+            pendingAssistantImageData = null;
             if (!resp.ok || !resp.body) {
                 let detail = `HTTP ${resp.status}`;
                 try { const p = await resp.json(); detail = p.detail ?? detail; } catch { /* keep */ }

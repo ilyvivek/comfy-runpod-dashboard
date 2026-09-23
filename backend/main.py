@@ -221,6 +221,14 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
                     "type": match.get("type", ""),
                     "size_mb": match.get("size_mb", 0),
                 }
+                # STALL HISTORY (user mandate 2026-09-23, Mods_to_make.md "Now"):
+                # remember this URL as KNOWN-BAD for the model so no future
+                # search ever proposes it again.
+                try:
+                    from backend.stall_history import record_stalled_url
+                    record_stalled_url(name, match.get("url", ""))
+                except Exception as exc:
+                    logger.warning("[Server] Could not record stall history for '%s': %s", name, exc)
                 logger.warning(
                     "[Server] Stall detected for model '%s' (url=%.120s, type=%s) — relaying to frontend popup.",
                     name, match.get("url", ""), match.get("type", ""),
@@ -614,6 +622,13 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
                         "type": match.get("type", ""),
                         "size_mb": match.get("size_mb", 0),
                     }
+                    # STALL HISTORY (user mandate 2026-09-23): record the live
+                    # stall too — boot and live stalls share the same never-again list.
+                    try:
+                        from backend.stall_history import record_stalled_url
+                        record_stalled_url(name, match.get("url", ""))
+                    except Exception as exc:
+                        logger.warning("[Server] Could not record live stall history for '%s': %s", name, exc)
                     logger.warning(
                         "[Server] LIVE download stalled for model '%s' (url=%.120s, type=%s) — relaying to frontend popup.",
                         name, match.get("url", ""), match.get("type", ""),
@@ -1547,6 +1562,11 @@ class AssistantChatRequest(BaseModel):
     message: str
     history: list[dict[str, str]] = []
     ui_state: dict[str, Any] = {}
+    # ASK-AI IMAGE ATTACHMENT (user mandate 2026-09-23, Mods_to_make.md "Now"):
+    # the image viewer's "Ask AI" pane can attach the image itself (a
+    # downscaled data-URL) so the AI can LOOK at it directly. Optional — every
+    # other caller sends no image and behaves exactly as before.
+    image_data: str | None = None
 
 
 @app.post("/api/assistant/chat")
@@ -1558,7 +1578,7 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Message is empty.")
     try:
         # assistant_reply returns {"reply": str, "actions": [...], "plan": [...]} — pass through as-is.
-        result = await assistant_reply(req.message.strip(), req.history, req.ui_state)
+        result = await assistant_reply(req.message.strip(), req.history, req.ui_state, req.image_data)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     return result
@@ -1578,7 +1598,7 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
         raise HTTPException(status_code=400, detail="Message is empty.")
 
     async def event_source():
-        async for evt in chat_stream(req.message.strip(), req.history, req.ui_state):
+        async for evt in chat_stream(req.message.strip(), req.history, req.ui_state, req.image_data):
             yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
@@ -2061,18 +2081,46 @@ async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
     """
     from backend.recipe_autocomplete import _resolve_model_url
     from backend.url_repair import verify_download_url
+    from backend.stall_history import get_stalled_urls
 
     exclude = _norm_url_for_compare(req.current_url) if req.current_url else ""
+    # STALL HISTORY (user mandate 2026-09-23, Mods_to_make.md "Now"): every URL
+    # already recorded as stalled for this model is EXCLUDED too — the search
+    # must never propose a link we already know stalls. The CURRENT stalled URL
+    # is recorded first so even a search reopening the popup excludes it.
+    try:
+        from backend.stall_history import record_stalled_url
+        if req.current_url:
+            record_stalled_url(req.filename, req.current_url)
+    except Exception as exc:
+        logger.warning("[Server] Stall search could not record the current URL for '%s': %s", req.filename, exc)
+    history_urls = get_stalled_urls(req.filename)
+    exclude_history = {_norm_url_for_compare(u) for u in history_urls}
+    if exclude:
+        exclude_history.add(exclude)
+    if exclude_history:
+        logger.info(
+            "[Server] Stall search for '%s': %d known-bad URL(s) in the stall history will be EXCLUDED "
+            "(expected: a NEW URL never tried before).", req.filename, len(exclude_history),
+        )
     results: list[dict[str, Any]] = []
     skipped_same = 0
+    skipped_history = 0
 
     def _accept(url: str, name: str, source: str) -> None:
-        nonlocal skipped_same
+        nonlocal skipped_same, skipped_history
         if exclude and _norm_url_for_compare(url) == exclude:
             skipped_same += 1
             logger.warning(
                 "[Server] Stall search for '%s': candidate equals the CURRENT stalled URL — excluded. "
                 "(expected a DIFFERENT URL; found %.140s)", req.filename, url,
+            )
+            return
+        if _norm_url_for_compare(url) in exclude_history:
+            skipped_history += 1
+            logger.warning(
+                "[Server] Stall search for '%s': candidate is in the STALL HISTORY (already stalled before) — excluded. "
+                "(expected a NEW URL; found %.140s)", req.filename, url,
             )
             return
         if any(_norm_url_for_compare(r["url"]) == _norm_url_for_compare(url) for r in results):
@@ -2150,11 +2198,16 @@ async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
             "[Server] Stall search for '%s': %d candidate(s) excluded for being the SAME stalled URL.",
             req.filename, skipped_same,
         )
+    if skipped_history:
+        logger.info(
+            "[Server] Stall search for '%s': %d candidate(s) excluded for being in the STALL HISTORY (already stalled before).",
+            req.filename, skipped_history,
+        )
     logger.info(
-        "[Server] Stall search for '%s' returned %d verified candidate URL(s) (%d excluded as same/dead).",
-        req.filename, len(verified), skipped_same + len(results) - len(verified),
+        "[Server] Stall search for '%s' returned %d verified candidate URL(s) (%d excluded as same/stall-history/dead).",
+        req.filename, len(verified), skipped_same + skipped_history + len(results) - len(verified),
     )
-    return {"ok": True, "results": verified}
+    return {"ok": True, "results": verified, "stall_history_count": len(exclude_history)}
 
 
 class UploadToHFRequest(BaseModel):

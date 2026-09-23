@@ -181,12 +181,21 @@ async def standard_setup(harness: dict, label: str) -> None:
     harness["outputs_dir"] = outputs
     harness["outputs_before"] = {str(p) for p in outputs.rglob("*") if p.is_file()} if outputs.is_dir() else set()
     await driver.open_assistant(timeout_s=20.0)
-    # The user runs with the PRE-BUILT image toggled OFF (fast path) — force it
-    # OFF so the test exercises the plain base image + full bootstrap.
+    # BAKED-IMAGE TOGGLE: LEAVE THE APP'S OWN STATE ALONE (user directive
+    # 2026-09-23 — "make sure the harness is running the same way as a normal
+    # attempt outside the harness"). The old code FORCED the toggle OFF, which
+    # made every harness run take the slow tarball+pip bootstrap while the
+    # user's real (fast) runs use the pre-built ComfyUI image. The toggle is
+    # persisted in the app's localStorage, so NOT touching it reproduces the
+    # user's normal flow exactly.
     try:
-        await driver.set_baked_image_toggle(False, timeout_s=10.0)
+        state = await harness["driver"].page.evaluate(
+            "() => ({ ls: localStorage.getItem('useBakedImage'),"
+            " cb: !!(document.querySelector('#use-baked-image') || {}).checked })"
+        )
+        print(f"[harness {label}] Baked-image toggle left at the app's own state: {state}", flush=True)
     except Exception as e:  # noqa: BLE001
-        print(f"[harness {label}] Could not set the baked-image toggle: {e}", flush=True)
+        print(f"[harness {label}] Could not read the baked-image toggle state (non-fatal): {e}", flush=True)
 
 
 async def standard_teardown(harness: dict, label: str) -> None:
@@ -229,14 +238,47 @@ def queue_jobs(harness: dict) -> list[dict]:
 
 # ---------------------------------------------------------------- step functions
 
+def _new_events(harness: dict) -> list[dict]:
+    """Log events recorded AFTER this attempt's prompt send (index >= send_event_idx).
+
+    FIX (2026-09-23, seen live): LogWatcher.wait_for scans ALL collected
+    events, so in multi-attempt cases attempt 2 instantly matched attempt 1's
+    old lines (the stale plan card + the old 'Streaming chat' line). Every
+    multi-attempt wait must filter to events recorded AFTER this attempt's
+    prompt send.
+
+    IMPORTANT: callers MUST await (asyncio.sleep) between polls — a poll loop
+    with only time.sleep BLOCKS the event loop, which starves the app-close
+    abort watcher (seen live 14:12 run: the image-wait check blocked the loop
+    for its whole 10-min deadline after the user closed the window, so the
+    abort fired but the harness sat blocked for 4 more minutes).
+    """
+    start_idx = int(af(harness).get("send_event_idx") or 0)
+    return harness["log_watcher"].events[start_idx:]
+
+
 async def step_send_prompt(harness: dict, prompt: str, label: str, timeout_min: float) -> str:
     """Send a prompt; start THIS attempt's timer. Returns the model used."""
     driver = harness["driver"]
     af(harness)["deadline"] = time.time() + timeout_min * 60.0
     alog(harness, label, f"Sending the prompt — {timeout_min:.0f}:00 timer starts NOW.")
+    # Mark the log index BEFORE sending so every later wait only accepts NEW
+    # events from THIS attempt (stale-match fix, see _new_log_event).
+    af(harness)["send_event_idx"] = len(harness["log_watcher"].events)
     await driver.send_prompt(prompt, timeout_s=20.0)
     try:
-        ev = harness["log_watcher"].wait_for("Streaming chat to OpenRouter", timeout_ms=30000)
+        deadline = time.time() + 30.0
+        ev = None
+        while time.time() < deadline:
+            for e in _new_events(harness):
+                if "Streaming chat to OpenRouter" in e["message"]:
+                    ev = e
+                    break
+            if ev:
+                break
+            await asyncio.sleep(0.5)
+        if ev is None:
+            raise TimeoutError("the AI reply line did not appear within 30 s")
         m = re.search(r"model=([^,)]+)", ev["message"])
         used = m.group(1) if m else "?"
         default = harness.get("default_model", "")
@@ -252,17 +294,25 @@ async def step_send_prompt(harness: dict, prompt: str, label: str, timeout_min: 
 
 
 async def step_wait_plan(harness: dict, label: str, plan_wait_s: float = 150.0) -> str:
-    """Wait for the plan card + capture the agent run id. Returns the run id."""
-    driver = harness["driver"]
+    """Wait for THIS attempt's plan + capture the agent run id. Returns the run id.
+
+    FIX (2026-09-23, seen live attempt 2): the plan CARD from a previous
+    attempt is still in the DOM, so driver.wait_for_plan_card matched it 2 s
+    after the new prompt was sent (same stale run id). The AUTHORITATIVE
+    signal is a NEW '[AgentLoop] Run <id> started' log line recorded after
+    THIS attempt's prompt send — wait for that instead.
+    """
     deadline = af(harness)["deadline"]
     plan_wait = min(plan_wait_s, remaining(deadline))
-    alog(harness, label, f"Waiting for the AI's plan card (up to {plan_wait:.0f}s)...")
-    await driver.wait_for_plan_card(timeout_s=plan_wait)
-    alog(harness, label, "AI plan card appeared.")
-    wait_until = time.time() + min(30.0, remaining(deadline))
+    alog(harness, label, f"Waiting for the AI's plan + agent run to start (up to {plan_wait:.0f}s)...")
     run_id = None
-    while time.time() < wait_until:
-        for e in harness["log_watcher"].events:
+    poll_until = time.time() + plan_wait
+    start_idx = int(af(harness).get("send_event_idx") or 0)
+    # FIX (2026-09-23, seen live attempt 1 of run 2): poll CONTINUOUSLY until
+    # the overall deadline (the first miss must never end the poll), and every
+    # wait MUST await so the app-close abort watcher stays responsive.
+    while time.time() < poll_until:
+        for e in harness["log_watcher"].events[start_idx:]:
             m = RUN_STARTED_RE.search(e["message"])
             if m:
                 run_id = m.group(1)
@@ -270,19 +320,47 @@ async def step_wait_plan(harness: dict, label: str, plan_wait_s: float = 150.0) 
         if run_id:
             break
         await asyncio.sleep(0.5)
+    if not run_id:
+        # Fall back to the plan card as a secondary signal (bounded).
+        try:
+            await harness["driver"].wait_for_plan_card(timeout_s=max(0.0, poll_until - time.time()))
+            alog(harness, label, "AI plan card appeared (run-start line not seen yet).")
+        except Exception as e:  # noqa: BLE001
+            raise TimeoutError(f"No new agent run started within {plan_wait:.0f}s (a stale plan card from a previous attempt does not count): {e}")
+        af(harness)["run_id"] = af(harness).get("run_id") or ""
+        return af(harness).get("run_id") or ""
     af(harness)["run_id"] = run_id
-    alog(harness, label, f"Agent run id: {run_id or '(not yet logged)'}.")
-    return run_id or ""
+    alog(harness, label, f"AI plan card appeared; agent run id: {run_id}.")
+    return run_id
 
 
 async def step_wait_image(harness: dict, label: str, grace_s: float = IMAGE_GRACE_S) -> str:
-    """Wait for the image to be saved. Returns the new output file path."""
+    """Wait for the image to be saved. Returns the new output file path.
+
+    FIX (2026-09-23): only NEW log lines from THIS attempt count — the
+    LogWatcher's wait_for_any scans ALL events, so attempt 2 would instantly
+    match attempt 1's 'Image saved:' line.
+    """
     deadline = af(harness)["deadline"]
     alog(harness, label, "Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...")
     wait_s = max(remaining(deadline), grace_s)
-    matched, event = await asyncio.to_thread(
-        harness["log_watcher"].wait_for_any, [IMAGE_SAVED, GENERATION_FINISHED], int(wait_s * 1000)
-    )
+    event = None
+    poll_until = time.time() + wait_s
+    start_idx = int(af(harness).get("send_event_idx") or 0)
+    # Every poll MUST await (a time.sleep-only loop blocks the event loop and
+    # starves the app-close abort watcher — seen live 14:12 run).
+    while time.time() < poll_until:
+        for e in harness["log_watcher"].events[start_idx:]:
+            if IMAGE_SAVED in e["message"] or GENERATION_FINISHED in e["message"]:
+                event = e
+                break
+        if event:
+            break
+        await asyncio.sleep(1.0)
+    if event is None:
+        raise TimeoutError(
+            f"wait_for_any: none of ['Image saved:', 'Generation finished:'] appeared as a NEW line within {wait_s:.0f} s."
+        )
     # FIX (2026-09-23, seen live run 1): the baseline snapshot lives at the
     # harness TOP level (standard_setup stores harness["outputs_before"]) — the
     # old code read it from the af() state dict, found nothing, and reported
@@ -304,13 +382,21 @@ async def step_wait_image(harness: dict, label: str, grace_s: float = IMAGE_GRAC
 async def step_wait_run_done(harness: dict, label: str, extra_wait_s: float = 120.0) -> str:
     """Wait for the agent run to finish with status 'done'. Returns the status."""
     run_id = af(harness).get("run_id")
+    start_idx = int(af(harness).get("send_event_idx") or 0)
     deadline = max(time.time() + extra_wait_s, af(harness)["deadline"])
     while time.time() < deadline:
-        for e in harness["log_watcher"].events:
-            if run_id and f"Run {run_id} finished" in e["message"] and RUN_FINISHED_RE.search(e["message"]):
-                status = RUN_FINISHED_RE.search(e["message"]).group(2)
-                alog(harness, label, f"Run {run_id} finished with status '{status}'.")
-                return status
+        for e in harness["log_watcher"].events[start_idx:]:
+            m = RUN_FINISHED_RE.search(e["message"])
+            if not m:
+                continue
+            # Prefer THIS attempt's run id; if the plan step could not capture
+            # one (seen live), accept the FIRST new run-finished line so the
+            # check can never sit stuck on "Run None finished".
+            if run_id and m.group(1) != run_id:
+                continue
+            status = m.group(2)
+            alog(harness, label, f"Run {m.group(1)} finished with status '{status}'.")
+            return status
         await asyncio.sleep(0.5)
     ev = await evidence(harness, run_id)
     raise TimeoutError(f"Run {run_id or '?'} never logged a status line.\n{ev}")
@@ -328,22 +414,25 @@ async def step_wait_pod_gone(harness: dict, label: str, timeout_s: float = 120.0
       1. the pod status (offline/terminating = gone — the authoritative signal),
       2. the log events for ANY pod-terminated wording (agent OR queue worker).
     """
-    alog(harness, label, f"Waiting for the pod to auto-terminate (up to {timeout_s:.0f}s)...")
+    alog(harness, label, f"Waiting for the pod to FULLY terminate (up to {timeout_s:.0f}s)...")
     deadline = time.time() + timeout_s
+    # USER DIRECTIVE (2026-09-23): the next attempt must be sent only after the
+    # pod is DONE terminating — 'terminating' means the DELETE was issued but
+    # the pod is still winding down, and the log markers fire at termination
+    # START. The ONLY accepted signal is pod status 'offline' (fully gone).
+    last_status = ""
     while time.time() < deadline:
         pod = harness["http_get"]("/api/pod/status") or {}
         status = str(pod.get("status") or "")
-        if status in ("offline", "terminating"):
-            alog(harness, label, f"Pod status is '{status}' — terminated, billing stopped.")
+        if status != last_status:
+            alog(harness, label, f"Pod status: {status or '(none)'}" + (" — waiting for 'offline' (fully terminated)." if status != "offline" else ""))
+            last_status = status
+        if status == "offline":
+            alog(harness, label, "Pod status is 'offline' — fully terminated, billing stopped.")
             return True
-        for e in harness["log_watcher"].events:
-            for marker in POD_TERMINATED_MARKERS:
-                if marker in e["message"]:
-                    alog(harness, label, f"Log shows the pod terminated: {e['message'][:120]}")
-                    return True
         await asyncio.sleep(1.0)
     ev = await evidence(harness, af(harness).get("run_id"))
-    raise TimeoutError(f"The pod did not terminate within {timeout_s:.0f}s.\n{ev}")
+    raise TimeoutError(f"The pod did not FULLY terminate within {timeout_s:.0f}s (last status: {last_status}).\n{ev}")
 
 
 async def wait_queue_job_count(harness: dict, min_count: int, label: str, timeout_s: float) -> list[dict]:

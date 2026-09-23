@@ -497,8 +497,9 @@ Available action types:
                                                     and no like/dislike buttons — record the
                                                     user's own words in "note". The criteria
                                                     the user is invited to comment on are:
-                                                    realism, cinematic, breast_shape, posing,
-                                                    mood, facial_beauty, skin_texture,
+                                                    realism, cinematic, lighting, clothing,
+                                                    breast_shape, posing, mood,
+                                                    facial_beauty, skin_texture,
                                                     body_proportions, creativity,
                                                     prompt_adherence, framing, angles.
 - {"type": "collect_feedback", "output": "filename.png"}
@@ -973,6 +974,21 @@ blind copy-paste across images), and do NOT force images to differ. Two images
 may end up with the SAME models and settings (genuinely the best fit for both)
 or DIFFERENT ones — both are fine. The rule is that the choice is made per
 image, never that the choices must differ.
+
+MODEL-SELECTION RATIONALE (user mandate 2026-09-23, Mods_to_make.md — HARD
+RULE): for EVERY image plan you MUST state, in the visible reply BEFORE the
+app-plan block, a one-line rationale for EACH AND EVERY model and LoRA you
+queued — what that specific model contributes to THIS image and why it beats
+the alternatives you considered. Format: one bullet per model/LoRA, e.g.
+- checkpoint <name>: X because Y (why it fits this prompt better than <other
+  candidate you weighed>).
+- lora <name>: X because Y.
+This is not optional and not skippable: the user reads these rationales to
+understand WHY the same models keep being picked and tunes the selection
+policy from them. A plan without a per-model rationale in its reply is an
+INCOMPLETE reply (the same failure class as a missing plan block). If you
+genuinely reused a model because it is the best fit again, SAY SO and name
+what made it the best fit — never give a generic 'best quality' answer.
 
 JSON-ESCAPING HARD RULE (2026-09-21, live failure): every string value in the
 app-plan JSON (prompt, negative_prompt, note, context, url, filename, intent)
@@ -2934,7 +2950,32 @@ def _reasoning_effort_payload() -> dict[str, Any]:
     return {"reasoning": {"effort": "low"}}
 
 
-async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
+def _build_user_content(message: str, image_data: str | None) -> Any:
+    """Build the user message content for OpenRouter — text-only, or multimodal
+    (text + one attached image) when `image_data` is a data URL.
+
+    ASK-AI IMAGE ATTACHMENT (user mandate 2026-09-23, Mods_to_make.md "Now"):
+    the image viewer's "Ask AI" pane can attach the image itself so the AI can
+    LOOK at it directly. `image_data` is a data URL like
+    "data:image/jpeg;base64,..." (already downscaled client-side). OpenRouter's
+    vision format is a content LIST: [{"type": "text", ...}, {"type":
+    "image_url", ...}]. Text-only chats are unchanged (a plain string).
+    """
+    text = message or ""
+    if not image_data or not str(image_data).startswith("data:image/"):
+        return text
+    return [
+        {"type": "text", "text": text},
+        {"type": "image_url", "image_url": {"url": str(image_data)}},
+    ]
+
+
+async def chat(
+    message: str,
+    history: list[dict[str, str]],
+    ui_state: dict[str, Any] | None = None,
+    image_data: str | None = None,
+) -> dict[str, Any]:
     """Send one assistant turn to OpenRouter. Returns {reply, actions}."""
     if not OPENROUTER_API_KEY:
         logger.warning("[Assistant] Chat requested but OPENROUTER_API_KEY is not set in .env.")
@@ -2950,12 +2991,15 @@ async def chat(message: str, history: list[dict[str, str]], ui_state: dict[str, 
     messages = [
         {"role": "system", "content": system},
         *history[-12:],  # keep the last 12 turns so costs stay low
-        {"role": "user", "content": (
+        {"role": "user", "content": _build_user_content(
             message
             + "\n\n[Live app state]\n" + await _build_state_snapshot(ui_state)
-            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Prose for the user comes BEFORE the block. The block is ONE JSON object: {\"plan\": [ {\"step\": 1, \"action\": {\"type\": \"...\", ...}, \"note\": \"...\"} ]} — every step carries an action object with a type; NEVER Markdown headings or YAML lists inside the block."
+            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Prose for the user comes BEFORE the block. The block is ONE JSON object: {\"plan\": [ {\"step\": 1, \"action\": {\"type\": \"...\", ...}, \"note\": \"...\"} ]} — every step carries an action object with a type; NEVER Markdown headings or YAML lists inside the block.",
+            image_data,
         )},
     ]
+    if image_data:
+        logger.info("[Assistant] Chat carries an ATTACHED IMAGE (%d chars of data-URL) so the AI can look at it directly.", len(image_data))
     payload = {"model": _active_model, "messages": messages, "temperature": CREATIVE_TEMPERATURE, **_reasoning_effort_payload()}
     logger.info("[Assistant] Sending chat to OpenRouter (model=%s, %d turns of history, user message: %.80s).", _active_model, len(history), message)
 
@@ -3172,6 +3216,7 @@ async def chat_stream(
     message: str,
     history: list[dict[str, str]],
     ui_state: dict[str, Any] | None = None,
+    image_data: str | None = None,
 ) -> Any:
     """Stream one assistant turn to OpenRouter as Server-Sent Events.
 
@@ -3196,12 +3241,15 @@ async def chat_stream(
     messages = [
         {"role": "system", "content": system},
         *history[-12:],
-        {"role": "user", "content": (
+        {"role": "user", "content": _build_user_content(
             message
             + "\n\n[Live app state]\n" + await _build_state_snapshot(ui_state)
-            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Prose for the user comes BEFORE the block. The block is ONE JSON object: {\"plan\": [ {\"step\": 1, \"action\": {\"type\": \"...\", ...}, \"note\": \"...\"} ]} — every step carries an action object with a type; NEVER Markdown headings or YAML lists inside the block."
+            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Prose for the user comes BEFORE the block. The block is ONE JSON object: {\"plan\": [ {\"step\": 1, \"action\": {\"type\": \"...\", ...}, \"note\": \"...\"} ]} — every step carries an action object with a type; NEVER Markdown headings or YAML lists inside the block.",
+            image_data,
         )},
     ]
+    if image_data:
+        logger.info("[Assistant] Streaming chat carries an ATTACHED IMAGE (%d chars of data-URL) so the AI can look at it directly.", len(image_data))
     payload = {
         "model": _active_model,
         "messages": messages,

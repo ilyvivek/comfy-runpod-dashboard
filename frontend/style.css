@@ -950,6 +950,29 @@ body.resizing .topbar { transition: none; }
     gap: 6px 18px;
     margin-bottom: 16px;
 }
+/* ASK-AI PANE (user mandate 2026-09-23, Mods_to_make.md "Now"): the
+   "Include image in request" checkbox — same glass tokens as the criteria
+   chips so the pane reads as part of the viewer family. */
+.checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 400;
+    color: var(--text-1);
+    padding: 8px 10px;
+    margin-bottom: 12px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    cursor: pointer;
+}
+.checkbox-label input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--accent, #7c9cff);
+    cursor: pointer;
+}
 .feedback-criteria-col {
     display: flex;
     flex-direction: column;

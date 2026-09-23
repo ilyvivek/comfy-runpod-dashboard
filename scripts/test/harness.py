@@ -1,4 +1,4 @@
-ot b"""Comfy RunPod Dashboard — automated test harness.
+"""Comfy RunPod Dashboard — automated test harness.
 
 Plain-English auto-runner for the Comfy RunPod Dashboard desktop app. The
 harness spawns the REAL app (the packaged exe, or source mode), tails its
@@ -61,13 +61,17 @@ APP_CLOSED_REASON: str = ""
 
 def _mark_app_closed(reason: str) -> None:
     global APP_CLOSED_AT, APP_CLOSED_REASON
+    # Print ONCE (fix 2026-09-23, seen live: several watcher paths called this
+    # in the same second and the console flooded with 11 identical lines).
+    first = APP_CLOSED_AT is None
     APP_CLOSED_AT = time.time()
     APP_CLOSED_REASON = reason
-    print(
-        f"[harness] APP WINDOW CLOSED at {time.strftime('%H:%M:%S')} "
-        f"(detected via: {reason}) — aborting the current check.",
-        flush=True,
-    )
+    if first:
+        print(
+            f"[harness] APP WINDOW CLOSED at {time.strftime('%H:%M:%S')} "
+            f"(detected via: {reason}) — aborting the current check.",
+            flush=True,
+        )
 
 
 def _app_closed_evidence(context: str) -> str:
@@ -525,6 +529,8 @@ async def run_case(case_mod, harness: dict) -> dict:
                     break
         finally:
             if callable(getattr(case_mod, "teardown", None)):
+                _t0 = time.time()
+                print(f"[harness] Teardown starting at {time.strftime('%H:%M:%S')} (45 s cap)...", flush=True)
                 try:
                     # BOUNDED TEARDOWN (2026-09-22): after an app-close abort the
                     # backend may be dying — an unbounded teardown (HTTP POST +
@@ -532,6 +538,7 @@ async def run_case(case_mod, harness: dict) -> dict:
                     await asyncio.wait_for(case_mod.teardown(harness), timeout=45.0)
                 except Exception as e:
                     results.append({"name": "teardown", "ok": False, "evidence": str(e)})
+                print(f"[harness] Teardown finished at {time.strftime('%H:%M:%S')} (took {time.time() - _t0:.0f} s).", flush=True)
     all_ok = all(r["ok"] for r in results)
     return {"name": case_mod.name, "ok": all_ok, "status": "PASS" if all_ok else "FAIL", "results": results}
 
@@ -628,12 +635,18 @@ def main() -> int:
             all_results.append(r)
     finally:
         # Save the run's log lines for evidence, then shut the app down.
+        # TIMING (fix 2026-09-23, seen live: ~3 min unaccounted between the
+        # app-close abort and the report) — print each shutdown step's cost so
+        # a slow path is visible in the run output.
+        _s0 = time.time()
+        print(f"[harness] Shutdown starting at {time.strftime('%H:%M:%S')}...", flush=True)
         try:
             spawned["log_watcher"].save_to(RESULTS_DIR)
         except Exception:
             pass
         spawned["log_watcher"].stop()
         shutdown_app(spawned["child"])
+        print(f"[harness] Shutdown finished at {time.strftime('%H:%M:%S')} (took {time.time() - _s0:.0f} s).", flush=True)
 
     txt = write_report(all_results)
     sys.stdout.write(txt)

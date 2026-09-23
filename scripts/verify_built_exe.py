@@ -113,10 +113,20 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("civitai.red variant helper (2026-09-23)", "red_variant_url", "name"),
         ("civitai.red mirror search (2026-09-23)", "Searching the civitai.red mirror first", "string"),
     ],
+    "backend.stall_history": [
+        # 2026-09-23 (Mods_to_make.md "Now"): per-model stalled-URL history —
+        # the never-again list that keeps the stall search proposing NEW URLs.
+        ("stall history module (2026-09-23)", "Recorded stalled URL for", "string"),
+        ("stall history never-again list (2026-09-23)", "now in the never-again list", "string"),
+    ],
     "backend.main": [
         ("stall-search civitai.red first source (2026-09-23)", "Stall search civitai.red variant failed for", "string"),
         ("stall-search civarchive source (2026-09-23)", "Stall search civarchive failed for", "string"),
         ("stall-search AI fallback order fix (2026-09-23)", "no candidate survived the same-URL exclusion", "string"),
+        # 2026-09-23 (Mods_to_make.md "Now"): stall-history exclusion in the
+        # stall search + the ask-AI image attachment plumbing.
+        ("stall-search history exclusion (2026-09-23)", "in the STALL HISTORY (already stalled before) — excluded", "string"),
+        ("ask-AI image attachment endpoint (2026-09-23)", "image_data", "name"),
         # 2026-09-23 (user-approved plan): model-knowledge enrichment — startup
         # catch-up sweep + post-import hook + the user-approved apply endpoint.
         ("knowledge sweep startup task (2026-09-23)", "_enrich_missing_knowledge_task", "name"),
@@ -155,6 +165,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the lookup instruction + snapshot UNKNOWN line now route by URL type.
         ("lookup routing by URL type (2026-09-23)", "ROUTED BY THE MODEL'S URL TYPE", "string"),
         ("snapshot UNKNOWN routing line (2026-09-23)", "look it up ROUTED BY URL TYPE", "string"),
+        # 2026-09-23 (Mods_to_make.md "Now"): per-model selection rationale in
+        # every generation reply + the ask-AI image attachment (multimodal).
+        ("model-selection rationale rule (2026-09-23)", "MODEL-SELECTION RATIONALE", "string"),
+        ("rationale completeness rule (2026-09-23)", "rationale for EACH AND EVERY model", "string"),
+        ("ask-AI multimodal content builder (2026-09-23)", "_build_user_content", "name"),
     ],
     "backend.agent_loop": [
         # 2026-09-23 (user-approved plan): edit_model_notes action.

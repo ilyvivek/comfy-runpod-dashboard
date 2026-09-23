@@ -33,7 +33,9 @@ TRACKING_FILENAME = "model_tracking.json"
 # — there are no numeric ratings and no like/dislike buttons.
 FEEDBACK_CRITERIA: list[dict[str, str]] = [
     {"key": "realism", "label": "Realism", "description": "How photorealistic and believable the subject looks."},
-    {"key": "cinematic", "label": "Cinematic effect", "description": "Lighting, depth, composition, and film look."},
+    {"key": "cinematic", "label": "Cinematic effect", "description": "Depth, composition, and film look."},
+    {"key": "lighting", "label": "Lighting", "description": "How the light falls — direction, color, contrast, and mood it creates."},
+    {"key": "clothing", "label": "Clothing", "description": "What the subject wears — style, fit, fabric, and how well it suits the scene."},
     {"key": "breast_shape", "label": "Breast shape & size", "description": "How well the chest matches your preference."},
     {"key": "posing", "label": "Posing", "description": "Naturalness, elegance, and expressiveness of the pose."},
     {"key": "mood", "label": "Overall mood", "description": "The emotional feel and atmosphere of the image."},

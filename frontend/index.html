@@ -249,6 +249,10 @@
                 <div class="viewer-actions">
                     <button class="btn btn-ghost btn-small" id="viewer-details" title="Show the generation recipe">Details</button>
                     <button class="btn btn-ghost btn-small" id="viewer-rate" title="Rate this image">★ Rate</button>
+                    <!-- ASK AI (user mandate 2026-09-23, Mods_to_make.md "Now"):
+                         opens the ask-AI pane — send this image's details (and
+                         optionally the image itself) to the AI with a question. -->
+                    <button class="btn btn-ghost btn-small" id="viewer-ask-ai" title="Ask the AI about this image">💬 Ask AI</button>
                     <button class="btn btn-ghost btn-small" id="viewer-strip-toggle" title="Show/hide the thumbnail strip">Hide strip</button>
                     <button class="btn btn-ghost btn-small" id="viewer-fullscreen" title="Toggle fullscreen">⛶</button>
                     <button class="btn btn-ghost btn-small" id="viewer-close" title="Close">✕</button>
@@ -285,6 +289,25 @@
                     <textarea id="feedback-note" class="input" rows="3" placeholder="e.g. I love the lighting but the pose feels stiff — make it more natural and increase the breast size slightly."></textarea>
                     <div class="viewer-details-actions">
                         <button class="btn btn-primary" id="feedback-submit">Save feedback</button>
+                    </div>
+                </div>
+                <!-- ASK AI PANE (user mandate 2026-09-23, Mods_to_make.md "Now"):
+                     a right-side pane like the Rate pane — the user types a
+                     question about THIS image and can optionally attach the
+                     image itself so the AI can look at it directly. The
+                     checkbox is OFF by default. -->
+                <div class="viewer-rate-pane" id="viewer-ask-pane" hidden>
+                    <div class="viewer-details-head">Ask AI about this image</div>
+                    <div class="viewer-rate-target" id="viewer-ask-target">—</div>
+                    <p class="feedback-guide">Ask anything about this image — model selection, settings, what to change. The AI receives the image's full recipe.</p>
+                    <label class="field-label" for="ask-ai-question">Your question</label>
+                    <textarea id="ask-ai-question" class="input" rows="3" placeholder="e.g. Why did you pick this checkpoint? Which LoRA would make the lighting warmer?"></textarea>
+                    <label class="field-label checkbox-label" for="ask-ai-include-image">
+                        <input type="checkbox" id="ask-ai-include-image" />
+                        Include image in request (the AI looks at the picture itself)
+                    </label>
+                    <div class="viewer-details-actions">
+                        <button class="btn btn-primary" id="ask-ai-send">Send to AI</button>
                     </div>
                 </div>
             </div>

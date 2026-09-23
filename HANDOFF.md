@@ -1,7 +1,39 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-fourteenth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-fifteenth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 115 (2026-09-23) — ALL 4 Mods_to_make.md "Now" ITEMS IMPLEMENTED (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
+the user asked to implement the Now section of Mods_to_make.md (4 items; the file itself is
+USER-ONLY and was NOT edited). (1) ASK AI IN THE VIEWER: new "💬 Ask AI" button in the viewer
+topbar (frontend/index.html) opens a right-side pane (reuses .viewer-rate-pane styles) with a
+question textbox + "Include image in request" checkbox (OFF by default; disabled for videos).
+Send closes the viewer, opens the AI panel via the existing bridges, and sends the question +
+the image's full recipe details (GET /api/tracking/episode/{output} — same fields as the
+feedback flow). When the checkbox is ON, frontend/app.js downscaleImageToDataUrl() downscales
+the picture to max-1024px JPEG (canvas) and sendAssistantMessage merges it into the chat body
+as image_data (one-shot module var pendingAssistantImageData). Backend: AssistantChatRequest
+gained image_data; assistant.py gained _build_user_content() which wraps the user message in
+OpenRouter multimodal content ([text, image_url]) when a data-URL is present — text-only chats
+are byte-identical to before. NOTE: the active model must be vision-capable for the picture to
+be seen; a non-vision model will surface an OpenRouter error. (2) MODEL-SELECTION RATIONALE:
+new HARD RULE in ACTION_INSTRUCTIONS (assistant.py, after PER-IMAGE DECISION — shared by BOTH
+the chat prompt and agent_loop.py which imports SYSTEM_PROMPT) + knowledge PLAN FORMAT section:
+every generation reply MUST carry a one-line rationale for EACH AND EVERY queued model/LoRA
+(what it contributes + why it beats alternatives) BEFORE the app-plan block; a plan without
+rationales is an INCOMPLETE reply. Purpose: expose why the same models keep being picked so
+the user can tune selection policy. (3) STALL HISTORY: NEW backend/stall_history.py —
+stall_history.json next to the exe, per-filename list of URLs that STALLED (max 50, deduped).
+Recorded at BOTH stall relays in main.py (boot + live) AND at the stall-search endpoint (the
+current URL is recorded before searching). /api/pod/models/search-url now EXCLUDES every
+history URL (normalized) for that filename — all candidate sources flow through _accept — and
+logs "in the STALL HISTORY (already stalled before) — excluded" per hit; response gained
+stall_history_count. (4) FEEDBACK CRITERIA: "Clothing" + "Lighting" added to FEEDBACK_CRITERIA
+(model_tracking.py, now 14) and to the AI-facing lists (assistant.py record_feedback doc +
+knowledge ×2); "cinematic" description trimmed to depth/composition/film-look so Lighting is
+not duplicated. Knowledge manual also gained: stall-history fact (§16 popup section) + Ask-AI/
+attachment behavior (§ episode-consent section). Smoke tests passed (stall_history dedupe,
+_build_user_content shapes, criteria count); py_compile + node --check + AST pass; 7 new
+verify markers; exe REBUILT — ALL MARKERS IN BUNDLE.
 **START HERE — SESSION 114 (2026-09-23) — MALFORMED-CARD BUG FIXED + SPEED RULES ADDED (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
 the user pasted the 13:04 agent transcript (5 edit_model_notes cards all flagged "Malformed —
 find/replace text was missing") and asked what happened + how to make the agent faster. LOG-VERIFIED

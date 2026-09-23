@@ -82,8 +82,20 @@ async def _check_set_model(harness: dict) -> dict:
     return {"ok": True, "evidence": f"AI model set to the env default: {default_model}."}
 
 
+def _aborted(harness: dict, n: int) -> bool:
+    """True when an EARLIER attempt already failed to produce an image.
+
+    Continuing would spend pod money on attempts that will fail the same way
+    (the failure is stateful — same conversation, same models). The failing
+    attempt's own evidence is already in the report.
+    """
+    return bool(af.af(harness).get("abort_attempts")) and n > int(af.af(harness).get("abort_at") or 0)
+
+
 def _make_send(n: int):
     async def _fn(harness: dict) -> dict:
+        if _aborted(harness, n):
+            return {"ok": False, "evidence": f"Attempt {n}: SKIPPED — an earlier attempt produced no image (aborting to save pod money)."}
         _log(harness, f"--- ATTEMPT {n} of {ATTEMPTS} (same conversation, chat NOT cleared) ---")
         try:
             used = await af.step_send_prompt(harness, PROMPT, f"{LABEL} attempt{n}", TIMEOUT_MIN)
@@ -95,6 +107,8 @@ def _make_send(n: int):
 
 def _make_plan(n: int):
     async def _fn(harness: dict) -> dict:
+        if _aborted(harness, n):
+            return {"ok": False, "evidence": f"Attempt {n}: SKIPPED — an earlier attempt produced no image (aborting to save pod money)."}
         try:
             run_id = await af.step_wait_plan(harness, f"{LABEL} attempt{n}")
         except Exception as e:  # noqa: BLE001
@@ -106,10 +120,14 @@ def _make_plan(n: int):
 
 def _make_image(n: int):
     async def _fn(harness: dict) -> dict:
+        if _aborted(harness, n):
+            return {"ok": False, "evidence": f"Attempt {n}: SKIPPED — an earlier attempt produced no image (aborting to save pod money)."}
         try:
             f = await af.step_wait_image(harness, f"{LABEL} attempt{n}")
         except Exception as e:  # noqa: BLE001
             ev = await af.evidence(harness, harness["af"].get("run_id"))
+            af.af(harness)["abort_attempts"] = True
+            af.af(harness)["abort_at"] = n
             return {"ok": False, "evidence": f"Attempt {n}: no image was saved.\n{e}\n{ev}"}
         if not f:
             ev = await af.evidence(harness, harness["af"].get("run_id"))
@@ -120,6 +138,8 @@ def _make_image(n: int):
 
 def _make_done(n: int):
     async def _fn(harness: dict) -> dict:
+        if _aborted(harness, n):
+            return {"ok": False, "evidence": f"Attempt {n}: SKIPPED — an earlier attempt produced no image (aborting to save pod money)."}
         try:
             status = await af.step_wait_run_done(harness, f"{LABEL} attempt{n}")
         except Exception as e:  # noqa: BLE001
@@ -133,6 +153,8 @@ def _make_done(n: int):
 
 def _make_pod_gone(n: int):
     async def _fn(harness: dict) -> dict:
+        if _aborted(harness, n):
+            return {"ok": False, "evidence": f"Attempt {n}: SKIPPED — an earlier attempt produced no image (aborting to save pod money)."}
         try:
             await af.step_wait_pod_gone(harness, f"{LABEL} attempt{n}", timeout_s=180.0)
         except Exception as e:  # noqa: BLE001
