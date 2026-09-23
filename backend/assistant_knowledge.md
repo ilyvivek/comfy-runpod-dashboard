@@ -1600,6 +1600,35 @@ Key properties:
   section, collect_feedback after each generate) and semi-auto (after a
   normal generation the AI may suggest ONE targeted follow-up test when a
   guideline is tentative or contested). Every test costs real GPU money.
+- **EXPERIMENT QUESTION KINDS (user mandate 2026-09-23):** experiments
+  explore PRIMARILY the VISUAL elements of the image (body shape, lighting,
+  realism, framing, mood) but also model selection, LoRA usage, prompt
+  design, and settings. Open questions carry a kind tag ([visual] / [model]
+  / [lora] / [prompt] / [setting]); [visual] questions get priority in every
+  batch.
+- **MODEL/LoRA COMPARISON TESTS (user mandate 2026-09-23):** model showdowns
+  (same prompt + seed + settings, two checkpoints) and LoRA isolation tests
+  (baseline vs baseline + one LoRA, same seed) teach what each model/LoRA
+  contributes. COMPARISON VARIANTS ALWAYS SHARE THE SEED so the only
+  difference is the tested variable. After the user rates, the verdict is
+  routed to BOTH: edit_guidelines (the taste lesson) AND edit_recipe_notes
+  (the fact lesson — what the model/LoRA does), proposed as separate
+  user-approved actions.
+- **LoRA COMBINATION (compatibility) TESTS (user mandate 2026-09-23):** when
+  the user reports MANGLED output (ghost limbs, smeared anatomy, double
+  faces, melted bodies) or a LoRA combination is untested, vary ONLY the
+  LoRA set at the same seed + prompt + settings: baseline alone / each
+  candidate pair / the full stack. The user's ratings identify the cleanest
+  combination and reveal whether the mangle came from a conflicting pair or
+  from stacking too many LoRAs. Record the verdict in the recipe notes of
+  each involved LoRA ("works cleanly with X" / "conflicts with X — never
+  combine") via edit_recipe_notes, and try lowering strengths (e.g. 0.8 →
+  0.5) as the cheaper fix before declaring a pair incompatible.
+- **UNKNOWN MODEL/LoRA PURPOSE → EXPERIMENT (user mandate 2026-09-23):** a
+  confusion-ledger entry about a model's purpose should become an open
+  question ([model] or [lora] kind); the next experiment batch proposes an
+  isolation test for it and asks the user what they believe it is for. The
+  learned purpose is recorded in the recipe notes as a VERIFIED fact.
 - **Raw access by permission only:** the `request_raw_access` action lets the
   AI ASK the user for temporary sight of raw data. Approving attaches a
   bounded one-off digest to the NEXT message only; nothing raw is ever fed by

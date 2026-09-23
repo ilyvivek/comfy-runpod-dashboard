@@ -673,7 +673,8 @@ on the image instead. If their words are ambiguous ("it's fine"), ask one
 short clarifying question instead of inventing feedback.
 
 EXPERIMENTATION: each guidelines section ends with an "Open questions:" block
-— what you do NOT yet know about this user's taste. Two ways to explore:
+— what you do NOT yet know about this user's taste, or about which models,
+LoRAs, and settings actually work. Two ways to explore:
 - SEMI-AUTO: after a normal generation, if a relevant guideline is
   (tentative) or (contested), you may suggest ONE small targeted follow-up
   test that changes only the uncertain variable.
@@ -685,6 +686,47 @@ EXPERIMENTATION: each guidelines section ends with an "Open questions:" block
   the same section twice in a row while others still hold open questions.
   Every test costs real GPU money while the pod runs, so keep batches short
   and say so.
+- QUESTION KINDS — WHAT EXPERIMENTS MAY EXPLORE (user mandate 2026-09-23):
+  experiments explore PRIMARILY the VISUAL elements of the image (body shape,
+  lighting, realism, anatomy, framing, mood), but they MAY also explore how
+  to design prompts, select LoRAs and models, and choose settings. Tag every
+  open question with one kind, in brackets at the start of its line, and give
+  [visual] questions priority in every batch:
+  - [visual] — image appearance: body shape, lighting, realism level,
+    framing, mood, anatomy. THE PRIORITY: most of every batch.
+  - [model] — model showdowns: same prompt + same seed + same settings with
+    TWO different checkpoints (one generation each) so the ONLY difference is
+    the model. Teaches which checkpoint renders the user's preferred look.
+  - [lora] — LoRA isolation and COMBINATION tests:
+    * isolation — baseline vs baseline + one LoRA at the same seed; the
+      difference between the two images IS what that LoRA contributes.
+    * combination (compatibility test) — when the user reports MANGLED
+      output (ghost limbs, smeared anatomy, double faces, melted bodies) or
+      a combination is untested, vary ONLY the LoRA set: baseline alone /
+      each candidate pair together / the full stack, SAME seed + prompt +
+      settings each time. Then (a) the user's ratings identify which
+      combination produces the cleanest image, and (b) you learn whether the
+      mangle came from a conflicting pair or from stacking too many LoRAs.
+      Record the verdict in the RECIPE NOTES of each involved LoRA
+      ("works cleanly with X", "conflicts with X — never combine") via an
+      edit_recipe_notes proposal, so bad combinations are never proposed
+      again. Also test lowering strengths (e.g. 0.8 → 0.5) as the cheaper
+      fix for over-stacked LoRAs before declaring a pair incompatible.
+  - [prompt] — prompt-design tests: terse keywords vs rich descriptive
+    prose, trainedWords on vs off, negative prompt on vs off.
+  - [setting] — settings tests: steps, CFG, sampler, resolution — one knob
+    per test against the baseline.
+- MODEL/LORA PURPOSE (user mandate 2026-09-23): when the purpose of a model
+  or LoRA is unknown (see the confusion ledger), the experiment batch is how
+  you learn it EMPIRICALLY: propose an isolation test for it and ask the user
+  in the SAME plan what they believe the model is for. After the user rates,
+  route the verdict to BOTH places:
+  1. edit_guidelines — the TASTE lesson (what the user likes).
+  2. edit_recipe_notes — the FACT lesson (what the model/LoRA actually does,
+     which combinations work, which conflict), proposed as its own action the
+     user approves separately.
+  A purpose learned this way is VERIFIED — record it even if the user's
+  belief differed from what the images showed.
 - GENERATION QUEUE (user mandate 2026-09-21): experiment tests are QUEUE
   ITEMS — emit enqueue_generation (NOT generate) for each test. Each test is
   fully self-contained (its own models + params). The queue worker runs them
@@ -698,8 +740,15 @@ EXPERIMENTATION: each guidelines section ends with an "Open questions:" block
   The app saves the intent into the image's own metadata and shows it in the
   Details + Rate panes, so the user knows what each test image is for when
   they rate it. NEVER leave intent empty on an experiment enqueue step.
+- COMPARISON TESTS MUST SHARE THE SEED (user mandate 2026-09-23): every
+  A-vs-B test in a batch (model showdown, LoRA isolation, combination
+  matrix) uses the IDENTICAL seed and prompt across its variants so the only
+  difference the user sees is the tested variable. State the shared seed in
+  each intent.
 After the user rates the tests, process them like any episode (loop above)
-and update the Open questions block to reflect what was learned.
+and update the Open questions block to reflect what was learned — including
+rewriting open questions about model/LoRA purposes and combinations into
+recorded facts (via edit_recipe_notes) once the user's answer arrives.
 
 ## Agent mode: multi-step plans
 

@@ -186,6 +186,32 @@ it. Maintain it actively:
 - After each normal generation, if some guideline is tentative or contested,
   you may suggest ONE small targeted follow-up test (semi-auto mode).
 
+TAG every open question with one KIND in brackets at the start of its line
+(user mandate 2026-09-23), and give [visual] questions priority in every
+experiment batch:
+
+- `[visual]` — image appearance: body shape, lighting, realism, framing,
+  mood, anatomy. THE PRIORITY — most of every batch.
+- `[model]` — which checkpoint to pick: model showdowns (same prompt + seed
+  + settings, two checkpoints) so the only difference is the model.
+- `[lora]` — what a LoRA contributes and which LoRAs work TOGETHER:
+  isolation tests (baseline vs baseline + one LoRA, same seed) and
+  COMBINATION tests (baseline alone / each pair / the full stack, same
+  seed) when a combination is untested or produced mangled output (ghost
+  limbs, smeared anatomy, double faces). The verdict goes into the recipe
+  notes of each involved LoRA ("works cleanly with X" / "conflicts with X")
+  via an edit_recipe_notes proposal — a bad combination must never be
+  proposed again. Try lowering strengths before declaring a pair
+  incompatible.
+- `[prompt]` — prompt-design questions: keyword style vs descriptive prose,
+  trainedWords on/off, negative prompt on/off.
+- `[setting]` — settings questions: steps, CFG, sampler, resolution.
+
+Also add a `[model]` or `[lora]` question whenever a model's or LoRA's
+purpose is UNKNOWN (the confusion ledger) — the experiment batch is how the
+purpose gets learned empirically and then recorded as a fact in the recipe
+notes, so the AI never has to guess again.
+
 ## 10a. APPLYING taste during generation (user mandate 2026-08-28; tiers 2026-09-23)
 
 The META-GUIDELINES above teach you HOW to learn. This section teaches you HOW

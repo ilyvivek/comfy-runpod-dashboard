@@ -5591,16 +5591,26 @@ async function init() {
     // varying as little as possible, with feedback collection after each.
     // The AI proposes it as an app-plan; nothing runs without approval and
     // every test costs real GPU money while the pod runs.
+    // EXTENDED (user mandate 2026-09-23): experiments explore PRIMARILY the
+    // visual elements (body shape, lighting, realism, framing) but also model
+    // showdowns, LoRA isolation + COMBINATION (compatibility) tests, prompt
+    // design, and settings. Comparison variants share the same seed so the
+    // only difference is the tested variable.
     $("assistant-experiment").addEventListener("click", () => {
         setPanelOpen(true);
         $("assistant-input").value =
             "Run an experiment session: read the Open questions blocks in the preference guidelines, " +
-            "pick the 2-3 most valuable unanswered questions from DIFFERENT sections, and propose an " +
-            "app-plan of test generations that answers them — one variable changed per test against a " +
-            "stable baseline prompt, with a collect_feedback step after each enqueue_generation step. " +
-            "The tests run through the generation queue on ONE pod session (the pod stays up until the " +
-            "batch drains). Keep the batch short (each image costs real GPU money) and explain what each " +
-            "test will teach you.";
+            "pick the 2-3 most valuable unanswered questions from DIFFERENT sections — [visual] " +
+            "questions (body shape, lighting, realism, framing) FIRST, then model/LoRA/prompt/setting " +
+            "questions — and propose an app-plan of test generations that answers them — one variable " +
+            "changed per test against a stable baseline prompt, with a collect_feedback step after each " +
+            "enqueue_generation step. For any model or LoRA whose purpose is unknown or untested, include " +
+            "an isolation test (baseline vs baseline + that model/LoRA at the SAME seed) and ask me what " +
+            "I believe it is for; if a LoRA combination is untested or produced mangled output before, " +
+            "include a combination test (baseline alone / each pair / the full stack, same seed) to find " +
+            "which sets work together. The tests run through the generation queue on ONE pod session (the " +
+            "pod stays up until the batch drains). Keep the batch short (each image costs real GPU money) " +
+            "and explain what each test will teach you.";
         sendAssistantMessage();
         log("[Dashboard] Experiment session requested — the AI will propose a test plan for approval.");
     });

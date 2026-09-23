@@ -2,6 +2,27 @@
 
 Written 2026-09-23 (hundred-and-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 102 (2026-09-23) — EXPERIMENT FEATURE EXTENDED: MODEL/LoRA KNOWLEDGE + COMBINATION TESTS (exe REBUILT + committed + pushed, pending user verification per Section 3BF):**
+the user asked to extend the 🧪 Experiment feature so experiments also teach the AI what specific
+LoRAs and models are FOR and how they compare (the AI's thinking had revealed it did not know how
+to use much of the library), extended to prompt design and settings, with VISUAL elements (body
+shape, lighting, realism, framing) as the PRIMARY exploration target; then added: experiments must
+find the best LoRA COMBINATIONS — the user showed 3 mangled images (ghost limbs, smeared anatomy,
+double faces) suspected to come from conflicting LoRAs or too many LoRAs. IMPLEMENTED (instructions
++ docs only, no engine changes needed — the queue/intent/notes machinery already exists):
+(1) [`backend/assistant.py`](backend/assistant.py) EXPERIMENTATION section: new QUESTION KINDS
+([visual] primary / [model] / [lora] / [prompt] / [setting]) with visual-first priority; model
+showdowns (same prompt+seed+settings, two checkpoints); LoRA isolation tests (baseline vs +one
+LoRA, same seed); LoRA COMBINATION (compatibility) tests (baseline alone / each pair / full stack,
+same seed) for mangled output — verdict recorded in recipe notes via edit_recipe_notes
+("works cleanly with X" / "conflicts with X — never combine"), try lowering strengths before
+declaring a pair incompatible; unknown model/LoRA purpose → isolation test + ask the user, verdict
+routed to BOTH edit_guidelines (taste) AND edit_recipe_notes (verified fact); comparison variants
+MUST share the seed. (2) [`backend/assistant_guidelines.md`](backend/assistant_guidelines.md) §9:
+kind tags on open questions + the same rules. (3) [`backend/assistant_knowledge.md`](backend/assistant_knowledge.md):
+4 new bullets documenting the extended flow. (4) [`frontend/app.js`](frontend/app.js) 🧪 button
+canned text: asks for visual-first questions, isolation tests for unknown models/LoRAs, and
+combination tests for untested/mangled LoRA sets. py_compile + node --check PASS.
 **START HERE — SESSION 101 (2026-09-23) — MODEL HOSTING (ZENODO + R2) BUILT + STALL-SEARCH FIX + exe REBUILT (ALL MARKERS IN BUNDLE, committed; LIVE STALL-POPUP TEST DEFERRED BY THE USER — see Section 3BE):**
 the user asked for FREE alternatives to HuggingFace (token rejected 401 repeatedly) for re-hosting
 stalled models, then decided: build BOTH Zenodo and Cloudflare R2 with a selector in the stall
@@ -1725,6 +1746,28 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3BF. VERIFY THE EXTENDED EXPERIMENT FEATURE (session 102, 2026-09-23 — pending user verification)
+
+- Step → Open the app, click 🧪 Experiment, read the AI's proposed plan.
+- Expected → The plan names [visual] questions FIRST (body shape, lighting,
+  realism, framing); comparison tests share ONE seed; any unknown model/LoRA
+  gets an isolation test (baseline vs +that model/LoRA) and the AI asks what
+  the user believes it is for; if a LoRA combination is untested or produced
+  mangled output, the plan includes a combination test (baseline alone /
+  each pair / full stack, same seed).
+- Failure → The plan ignores kinds, uses different seeds per variant, or
+  never proposes recipe-note updates after ratings.
+- Step → Approve the plan, let the batch run, rate each test image.
+- Expected → After ratings the AI proposes edit_guidelines (taste) AND
+  edit_recipe_notes (model/LoRA facts, combination verdicts) as separate
+  approval cards; approving updates the recipe notes so bad combinations are
+  never proposed again.
+- Failure → Only guideline edits appear, or recipe notes never record the
+  combination verdicts.
+- Note → The mangled-image diagnosis (conflicting pair vs too many LoRAs)
+  is exactly what the combination test answers; the user's 3 example images
+  are the reference case.
 
 ### 3BE. DEFERRED LIVE STALL-POPUP TEST — MODEL HOSTING (Zenodo + R2) (user directive 2026-09-23: "take note of what we did in this conversation and what we need to confirm is working and how. Let's test this later")
 
