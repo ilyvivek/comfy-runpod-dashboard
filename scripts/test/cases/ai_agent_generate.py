@@ -160,15 +160,69 @@ async def _setup(harness: dict) -> None:
         print(f"[harness ai_agent_generate] Could not set the baked-image toggle: {e}", flush=True)
 
 
+def _rest_kill_all_pods() -> str:
+    """Terminate-and-VERIFY via the RunPod REST API directly (user mandate
+    2026-09-23, seen live twice: the app-window exited ~3 s after the teardown
+    terminate request, the request never completed, and ORPHAN PODS kept
+    billing). This path does not depend on the app being alive: it lists ALL
+    account pods and DELETEs every one, then re-lists to verify. Returns a
+    human-readable result line."""
+    import httpx
+
+    from backend import config
+
+    if not config.RUNPOD_API_KEY:
+        return "verify skipped: no RUNPOD_API_KEY in the env"
+    headers = {"Authorization": f"Bearer {config.RUNPOD_API_KEY}"}
+    with httpx.Client(timeout=30.0) as client:
+        # Pass 1: terminate everything still running.
+        resp = client.get("https://rest.runpod.io/v1/pods", headers=headers)
+        if resp.status_code != 200:
+            return f"verify FAILED: GET /v1/pods -> HTTP {resp.status_code}"
+        pods = resp.json() if isinstance(resp.json(), list) else []
+        killed = []
+        for p in pods:
+            pid = p.get("id")
+            if not pid:
+                continue
+            r = client.delete(f"https://rest.runpod.io/v1/pods/{pid}", headers=headers)
+            killed.append(f"{pid}->HTTP {r.status_code}")
+        # Pass 2: verify nothing is left.
+        time.sleep(2.0)
+        resp2 = client.get("https://rest.runpod.io/v1/pods", headers=headers)
+        if resp2.status_code != 200:
+            return f"verify FAILED: re-list -> HTTP {resp2.status_code} (killed: {killed})"
+        body2 = resp2.json()
+        if not isinstance(body2, list):
+            return f"verify FAILED: unexpected re-list shape: {str(body2)[:200]}"
+        remaining = [p.get("id") for p in body2]
+        if remaining:
+            return f"ORPHAN PODS REMAIN after teardown: {remaining} (killed: {killed})"
+        return "verified 0 pod(s) running" + (f" (killed: {killed})" if killed else " (none were running)")
+
+
 async def _teardown(harness: dict) -> None:
     # $0.00 idle guarantee: always terminate the pod, even on failure/timeout.
     # BOUNDED (2026-09-22): after an app-close abort the backend may be dying —
     # an unbounded HTTP POST / Playwright close once added ~26 s to the abort.
+    # TERMINATE-AND-VERIFY (user mandate 2026-09-23): the old teardown only
+    # POSTed /api/pod/terminate through the app and then closed the window ~3 s
+    # later — if the app exited first, the termination never completed and the
+    # pod kept billing (runs 3+4 of the 2026-09-22 campaign each left an orphan
+    # pod). Now the teardown ALSO verifies via the RunPod REST API directly and
+    # kills anything left, independent of the app.
     try:
         await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=12.0)
         print("[harness ai_agent_generate] Pod termination requested (teardown).", flush=True)
     except Exception as e:
-        print(f"[harness ai_agent_generate] Pod termination failed: {e}", flush=True)
+        msg = str(e) or repr(e) or "(empty error)"
+        print(f"[harness ai_agent_generate] Pod termination failed: {msg}", flush=True)
+    # VERIFY: list + kill via the REST API (works even if the app is gone).
+    try:
+        await asyncio.wait_for(asyncio.to_thread(_rest_kill_all_pods), timeout=45.0)
+    except Exception as e:
+        msg = str(e) or repr(e) or "(empty error)"
+        print(f"[harness ai_agent_generate] Pod verify/kill failed: {msg}", flush=True)
     if harness.get("driver"):
         try:
             await asyncio.wait_for(harness["driver"].close(), timeout=15.0)
@@ -364,12 +418,21 @@ async def _check_run_autonomous(harness: dict) -> dict:
     return {"ok": False, "evidence": f"5-minute timeout reached — the run never finished.\n{await _evidence(harness, run_id)}"}
 
 
+IMAGE_GRACE_S = 90.0  # grace window AFTER the 5-min cap for an image that lands seconds late
+
+
 async def _check_image(harness: dict) -> dict:
     deadline = harness["deadline"]
     _log(harness, "Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...")
-    # The image is saved BEFORE the run finishes; watch for the log line.
+    # RUN-FINISH JUDGMENT (user mandate 2026-09-23, seen live run 1 of the
+    # 2026-09-22 campaign): the image saved 6 s AFTER the cap expired and the
+    # run finished 'done' — but the old check waited only until the deadline
+    # (already 0 by then) and reported FAIL for a SUCCESSFUL generation. The
+    # wait now uses the deadline OR a 90 s grace window, whichever is longer,
+    # and reports honestly whether the image landed inside the cap or in grace.
+    wait_s = max(_remaining(deadline), IMAGE_GRACE_S)
     try:
-        matched, event = harness["log_watcher"].wait_for_any([IMAGE_SAVED, GENERATION_FINISHED], timeout_ms=_remaining(deadline) * 1000)
+        matched, event = harness["log_watcher"].wait_for_any([IMAGE_SAVED, GENERATION_FINISHED], timeout_ms=wait_s * 1000)
     except Exception:
         # Maybe the run already failed — report the run's final status.
         run_id = harness.get("run_id")
@@ -381,9 +444,11 @@ async def _check_image(harness: dict) -> dict:
         return {"ok": False, "evidence": f"No 'Image saved' log line within the time budget.\n{await _evidence(harness, harness.get('run_id'))}"}
     new_file = _find_new_output(harness, harness.get("outputs_before") or set())
     _log(harness, f"Image saved: {new_file or event['message'][:80]}")
+    in_cap = time.time() <= deadline
+    timing = "within the 5-min cap" if in_cap else f"{time.time() - deadline:.0f} s AFTER the cap (grace window)"
     return {
         "ok": True,
-        "evidence": f"Log: {event['message'][:160]} | New output file: {new_file or '(not found in outputs/ yet)'}",
+        "evidence": f"Log: {event['message'][:160]} | New output file: {new_file or '(not found in outputs/ yet)'} | Image landed {timing}.",
     }
 
 

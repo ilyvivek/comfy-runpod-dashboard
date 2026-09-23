@@ -8,6 +8,8 @@ This file defines non-negotiable operating rules for any AI coding agent (Roo, C
 
 **FULL-LOG REVIEW AFTER EVERY HARNESS RUN (user mandate 2026-09-22):** after EVERY harness run — PASS or FAIL — the AI MUST read the ENTIRE `dist/dashboard.log` section for that run (from the run-start line to the run-end line), not just the harness report. A PASS score does NOT mean the run was clean: the 18:25 run scored 10/10 while the self-correct loop re-executed the whole remaining plan (duplicate model queues, a failed second launch_pod, 3 duplicate generation jobs). Scan for FAILED/WARNING/ERROR/self-correct lines and fix real bugs before the next run. A harness PASS only means the image was generated — it does NOT mean the run was clean.
 
+**CONFUSION-LEDGER SCAN (user mandate 2026-09-23):** at the start of EVERY session and after EVERY harness run, the AI MUST scan `dist/dashboard.log` for `[Assistant] CONFUSION:` lines and `dist/ai_confusions.jsonl` (the confusion ledger — the built-in assistant logs every uncertainty it hits: unnamed model purposes, ambiguous rules, unknown states). For EVERY confusion found: investigate the cause, then PROPOSE a fix to the user (a model-purpose definition in the recipe notes via `edit_recipe_notes`, a guideline/knowledge clarification, or a snapshot annotation). Never silently ignore a confusion; unresolved confusions are the root cause of the assistant's repeated-deliberation latency.
+
 ---
 
 ## 0. Who this project is for

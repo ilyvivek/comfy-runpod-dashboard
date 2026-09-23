@@ -560,6 +560,32 @@ function hideStallPopup() {
     $("stall-overlay").hidden = true;
 }
 
+function openStallPopupForModel(model) {
+    // DEAD-URL RESOLVE BUTTON (user mandate 2026-09-23): the AI panel's
+    // dead-URL warning gets a button that opens the EXISTING stall popup for
+    // that model (same resolve flow as a download stall: repair / replace URL /
+    // upload to HF / blacklist). Bypasses the once-per-session guard — the
+    // user clicked it deliberately.
+    if (!model || !model.filename) {
+        toast("No model to resolve right now.", "info");
+        return;
+    }
+    currentStallModel = model;
+    $("stall-model-name").textContent = model.filename;
+    $("stall-model-url").textContent = model.url || "—";
+    $("stall-model-type").textContent = model.type || "—";
+    $("stall-replace-url").value = "";
+    const results = $("stall-search-results");
+    results.hidden = true;
+    results.innerHTML = "";
+    const status = $("stall-status");
+    if (status) { status.hidden = true; status.textContent = ""; }
+    $("stall-overlay").hidden = false;
+    const reopenBtn = $("btn-stall-reopen");
+    if (reopenBtn) reopenBtn.hidden = false;
+    log(`Stall popup opened for dead-URL resolve of model '${model.filename}'.`, "warn");
+}
+
 function reopenStallPopup() {
     // USER MANDATE (2026-09-21): once the stall popup has been shown and the
     // user acted (or closed it), they can reopen it from the Live Progress
@@ -880,6 +906,29 @@ function handleProgressEvent(event) {
         }
     } else if (type === "agent_step_failed") {
         appendAgentLine(`  ✕ ${(data && data.error) || "failed"}`, "err");
+        // DEAD-URL RESOLVE BUTTON (user mandate 2026-09-23): when an add_model
+        // step fails because its URL is DEAD, offer a button that opens the
+        // stall popup for that model (repair / replace URL / upload to HF /
+        // blacklist) — the same resolve flow as a download stall.
+        const failedAction = (data && data.action) || {};
+        const errText = String((data && data.error) || "");
+        if (failedAction.type === "add_model" && /DEAD/i.test(errText)) {
+            const btn = document.createElement("button");
+            btn.className = "btn btn-ghost btn-small";
+            btn.style.margin = "4px 0 4px 18px";
+            btn.textContent = "🔧 Resolve URL for this model";
+            btn.addEventListener("click", () => openStallPopupForModel({
+                filename: failedAction.filename || "(unknown model)",
+                url: failedAction.url || "",
+                type: failedAction.model_type || "",
+            }));
+            appendAgentLine(`  → The link for '${failedAction.filename || "?"}' is dead. Click to repair/replace it.`, "warn");
+            const msgBox = $("assistant-messages");
+            if (msgBox) {
+                msgBox.appendChild(btn);
+                msgBox.scrollTop = msgBox.scrollHeight;
+            }
+        }
     } else if (type === "agent_self_correct") {
         // SELF-CORRECT VISIBILITY (user request 2026-09-22): show BOTH the
         // "sent to the AI" moment AND the "AI is still processing" state so the
@@ -3777,6 +3826,7 @@ async function init() {
             case "enqueue_generation": return `queue an image generation (${(action.models || []).length} model(s))`;
             case "edit_knowledge": return `edit reference file: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             case "edit_guidelines": return `edit preference guidelines: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
+            case "edit_recipe_notes": return `edit recipe notes (${action.recipe_id || "?"}): replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             case "request_raw_access": return `request permission to view raw data (${action.scope || "recent tracking history"})`;
             case "record_feedback": return `record feedback on ${action.output}`;
             case "collect_feedback": return `ask for feedback on ${action.output}`;
@@ -4100,12 +4150,12 @@ async function init() {
             info.className = "diff-box";
             info.textContent = "+ Start a generation now";
             card.appendChild(info);
-        } else if (action.type === "edit_knowledge" || action.type === "edit_guidelines") {
+        } else if (action.type === "edit_knowledge" || action.type === "edit_guidelines" || action.type === "edit_recipe_notes") {
             // GUARD (live bug 2026-08-25): a model retry emitted edit actions
             // with MISSING find/replace fields, which rendered as approvable-
             // looking diffs saying replace "undefined" with "undefined".
             // Show a clear skipped-card instead — never an empty diff.
-            if (!String(action.find || "").trim() || !String(action.replace || "").trim()) {
+            if (!String(action.replace || "").trim() || (action.type !== "edit_recipe_notes" && !String(action.find || "").trim())) {
                 const info = document.createElement("div");
                 info.className = "diff-box";
                 info.style.borderColor = "rgba(248, 113, 113, 0.55)";
@@ -4116,11 +4166,16 @@ async function init() {
             }
             // One pair: red = the text being replaced (read-only), green = the
             // replacement (editable). Approving applies the green side alone.
+            // edit_recipe_notes (user mandate 2026-09-23): the AI PROPOSES edits
+            // to a recipe's personal notes (e.g. a model's purpose); the user
+            // approves the diff. Empty find = append to the notes.
             const isGuidelines = action.type === "edit_guidelines";
-            card._summary = `${isGuidelines ? "edit preference guidelines" : "edit reference file"}: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
+            const isNotes = action.type === "edit_recipe_notes";
+            const label = isNotes ? `edit RECIPE NOTES (${action.recipe_id || "?"})` : isGuidelines ? "edit preference guidelines" : "edit reference file";
+            card._summary = `${label}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             addEditableDiff(card, edits, "replace",
-                isGuidelines ? "Guideline text to replace" : "Text to replace", action.find,
-                isGuidelines ? "New guideline text" : "New text", action.replace,
+                isNotes ? "Recipe note text to replace (empty = append)" : isGuidelines ? "Guideline text to replace" : "Text to replace", action.find || "",
+                isNotes ? "New recipe note text" : isGuidelines ? "New guideline text" : "New text", action.replace,
                 (v) => applyAction({ ...action, replace: v }));
         } else if (action.type === "request_raw_access") {
             const info = document.createElement("div");
@@ -4713,6 +4768,19 @@ async function init() {
                 });
                 if (!res.ok) throw new Error(res.error || "Workflow edit rejected");
                 return `Workflow updated (${res.applied || 0} field(s)).`;
+            }
+            case "edit_recipe_notes": {
+                // USER-APPROVED RECIPE-NOTE EDIT (user mandate 2026-09-23).
+                const res = await api("/api/recipes/notes/apply", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        recipe_id: action.recipe_id || "",
+                        find: action.find || "",
+                        replace: action.replace || "",
+                    }),
+                });
+                if (!res.ok) throw new Error(res.error || "Recipe note edit rejected");
+                return res.message || "Recipe notes updated.";
             }
             case "record_feedback": {
                 const res = await api("/api/tracking/feedback", {
@@ -5331,6 +5399,19 @@ async function init() {
             // Include the thinking block in the transcript copy (user request).
             if (reasoningText) {
                 transcriptLines.push(`   [Thinking]\n${reasoningText}`);
+            }
+            // CONFUSION CHIP (user mandate 2026-09-23): when the AI states an
+            // uncertainty in its reply ("I'm unsure...", "I don't know what X
+            // contributes", "unclear"), show a small non-blocking chip so the
+            // user can correct it in chat right there. The backend logs the
+            // same signal to the confusion ledger.
+            const confusionCue = /((?:i'?m (?:not sure|unsure))|i don'?t know|unclear|unknown purpose|no idea what)/i;
+            if (replyText && confusionCue.test(replyText)) {
+                const chip = document.createElement("div");
+                chip.className = "action-status warn";
+                chip.textContent = "🤔 The AI noted an uncertainty — you can correct it in chat.";
+                box.appendChild(chip);
+                transcriptLines.push("   [CONFUSION: the AI noted an uncertainty — see its reply]");
             }
             transcriptLines.push(`Assistant: ${replyText}`);
             // Agent-mode plan: hand it to the SERVER-SIDE AgentLoop. The plan

@@ -3597,6 +3597,32 @@ async def recipes_update(recipe_id: str, req: RecipeUpdateRequest) -> dict[str, 
     return result
 
 
+class RecipeNotesApplyRequest(BaseModel):
+    """One USER-APPROVED find/replace edit to a recipe's personal notes."""
+    recipe_id: str = Field(default="", description="The recipe whose notes are edited")
+    find: str = Field(default="", description="Text to replace verbatim (empty = append)")
+    replace: str = Field(default="", description="The replacement text (user may have edited the AI's proposal)")
+
+
+@app.post("/api/recipes/notes/apply")
+async def recipes_notes_apply(req: RecipeNotesApplyRequest) -> dict[str, Any]:
+    """Apply ONE user-approved note edit to a recipe (user mandate 2026-09-23).
+
+    The AI PROPOSES recipe-note edits (e.g. recording a model's purpose the
+    user stated in chat) via the edit_recipe_notes action; the frontend shows
+    the red/green diff and the user approves. This endpoint is called ONLY by
+    that approval flow — it is a user write path, not an AI write path.
+    """
+    from backend.recipe_library import update_recipe_notes
+
+    logger.info("[Server] User-approved recipe note edit: recipe=%s replace %.60s with %.60s",
+                req.recipe_id, req.find, req.replace)
+    result = update_recipe_notes(req.recipe_id, req.find, req.replace)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error") or "Recipe note edit rejected.")
+    return {"ok": True, "recipe_id": result.get("recipe_id"), "message": "Recipe notes updated."}
+
+
 class RecipeCombosRequest(BaseModel):
     """A prompt/requirements string used to rank library recipes for combos."""
     prompt: str = Field(default="", description="The user's request, used to rank which recipes' context best matches")

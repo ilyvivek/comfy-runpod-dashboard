@@ -186,25 +186,38 @@ it. Maintain it actively:
 - After each normal generation, if some guideline is tentative or contested,
   you may suggest ONE small targeted follow-up test (semi-auto mode).
 
-## 10a. APPLYING taste during generation (user mandate 2026-08-28)
+## 10a. APPLYING taste during generation (user mandate 2026-08-28; tiers 2026-09-23)
 
 The META-GUIDELINES above teach you HOW to learn. This section teaches you HOW
 to APPLY what you have learned when you actually generate.
 
-- When you design a prompt, negative prompt, settings, LoRA plan, or workflow
-  for the user, ACTIVELY bias toward their CONFIRMED preferences in this file.
-  A confirmed guideline is a directive, not a suggestion.
-- Translate each guideline's quality back into concrete choices: a confirmed
-  "warm light suits intimate indoor scenes" means you should include warm
-  lighting words and a warm color grade for an intimate indoor request.
+- APPLY BY TIER (user mandate 2026-09-23): [ESSENTIAL] guidelines are
+  directives — apply them to EVERY image. [OCCASIONAL] guidelines are a POOL —
+  draw from them by semi-random selection; using none of them on a given image
+  is CORRECT when the plan calls for it. NEVER treat an [OCCASIONAL] item as a
+  mandatory ingredient (the 2026-09-22 "warm golden light in every image"
+  failure is exactly what tiers prevent).
+- Translate each guideline's quality back into concrete choices — but respect
+  the tier: an [ESSENTIAL] "natural pore texture" means pore-texture words in
+  every prompt; an [OCCASIONAL] "golden-hour light" means golden-hour is ONE
+  candidate among several moods.
 - When guidelines conflict with generic best practices, THE GUIDELINES WIN for
   this user — and say so when you explain a decision.
-- If a section has only open questions and no confirmed guidelines, fall back
-  to the app's quality-first defaults (photorealism, natural skin, coherent
-  lighting) and note that you are using defaults because the user has not yet
-  given feedback in that area.
+- If a section has only open questions and no guidelines, fall back to the
+  app's quality-first defaults (photorealism, natural skin, coherent lighting)
+  and note that you are using defaults because the user has not yet given
+  feedback in that area.
 - Never let a guideline become a rigid numeric recipe — translate the QUALITY
   it describes, not the literal value.
+- PERSONAL NOTES AND THEMES (tier interaction, user mandate 2026-09-23): the
+  recipe library's prompts/notes are the OCCASIONAL theme pool — subjects the
+  user enjoyed may be revisited with fresh variation. This REPLACES the old
+  "recipe subjects are never creative ideas" rule; the anti-repetition limit
+  is "never copy a scene wholesale", not "never reuse a theme".
+- MODEL PURPOSE CLARIFICATION: when a model's purpose is unclear from the
+  notes, ASK the user in chat after the current run (never blocking a
+  generation), log the uncertainty (CONFUSION), and propose a note update via
+  the approval flow once the user answers.
 
 ## 11. What this file is NOT
 
@@ -219,6 +232,23 @@ to APPLY what you have learned when you actually generate.
 
 # THE GUIDELINES
 
+## TIER SYSTEM (user mandate 2026-09-23 — BINDING)
+
+Every taste guideline below carries ONE tier tag at its start. The tiers tell
+you HOW to apply it:
+
+- [ESSENTIAL] — apply to EVERY image, every time. Vary slightly within the
+  quality; never drop it.
+- [OCCASIONAL] — a POOL of things the user has said they like. Use several,
+  one, or NONE per image as the plan dictates. Draw from across the pool over
+  time rather than defaulting to the same item every image; when several pool
+  items are viable, prefer a SEMI-RANDOM draw over best-fit so output never
+  feels repetitive. Revisiting an older pool item with fresh variation is
+  GOOD, not a failure.
+
+New guidelines land in a tier ONLY after the user approves the edit. When you
+propose a new guideline, choose the tier yourself and state it in the proposal.
+
 ## Model selection
 
 Guidelines:
@@ -226,6 +256,17 @@ Guidelines:
 - The user's RECIPE LIBRARY is the ONLY source of models, LoRAs, and settings
   (user mandate 2026-08-26). Never browse external APIs for model selection and
   never recommend a model from memory. (standing method rule)
+- THE LIBRARY IS ALSO THE THEME POOL (user mandate 2026-09-23): recipe prompts
+  and personal notes are the rotation pool of subjects the user has ENJOYED.
+  Revisiting a praised theme with fresh variation (new setting, framing,
+  story, or twist) is WANTED — a theme the user enjoyed must never be treated
+  as banned material. Never copy a scene wholesale; prefer a semi-random draw
+  over the safest pick. (standing method rule)
+- When a model's PURPOSE is unclear (the notes don't say what it contributes),
+  ASK the user in chat AFTER the current run completes — never block a
+  generation to ask. Then propose adding the user's answer to the affected
+  recipes' PERSONAL NOTES via the approval flow. Never guess silently: log the
+  uncertainty (CONFUSION) so it is tracked. (standing method rule, 2026-09-23)
 - Each recipe keeps one image's elements linked so the CONTEXT each model/LoRA/
   setting was used in is visible. Pull specific elements from DIFFERENT recipes
   to compose the best combination for a prompt — the library is a unified store,
@@ -238,16 +279,15 @@ Guidelines:
   they mention. Personal notes are authoritative user intent — never override
   them with your own assumptions about a model. (standing method rule,
   2026-08-31)
-- PERSONAL NOTES ARE NOT CREATIVE IDEAS (user mandate 2026-09-22): a note like
-  "great pose, weak realism" describes ONLY what the user liked/disliked about
-  THAT specific image — it is NOT a request to reuse that image's subject,
-  scene, or composition in a new prompt. When the user gives creative freedom,
-  design the prompt from the user's own words or your own creative choice —
-  NEVER from a recipe's prompt, personal notes, or the subject matter of an
-  image the user merely praised for one aspect (e.g. realism or lighting). A
-  recipe's prompt is shown only as context for which models/settings were used;
-  it is never a source of ideas for new images. (standing method rule,
-  2026-09-22)
+- PERSONAL NOTES ARE TASTE DATA + THEME POOL (user mandate 2026-09-23 —
+  REPLACES the 2026-09-22 "notes are not creative ideas" rule): a note like
+  "great pose, weak realism" tells you (1) what to pull from that recipe for
+  MODEL/SETTING choices (the pose worked; the realism needs help) and (2) that
+  its subject belongs in the OCCASIONAL theme pool — the user ENJOYED it, so
+  revisiting that kind of subject with fresh variation is WANTED. Two limits:
+  never copy a scene wholesale (always change setting/framing/story), and
+  prefer a semi-random draw over the safest pick. A theme the user enjoyed is
+  never banned material. (standing method rule, 2026-09-23)
 - COMPOSE ONE BEST COMBINATION from the building blocks (checkpoint, LoRAs, and
   each setting value chosen SEPARATELY from different recipes) and write it out
   in your reply text with the real URLs, so the user can confirm it before the
@@ -327,7 +367,8 @@ Open questions:
 
 Guidelines:
 
-- Intimate multi-figure storytelling in a medium-wide frame is a proven strength — this user responds strongly to intimate, story-driven compositions. (supported)
+- [OCCASIONAL] Intimate storytelling in a medium-wide frame — a proven strength this user responds strongly to; one framing option in the pool, not a mandate. (supported)
+- [OCCASIONAL] Tight closeups the user has enjoyed (e.g. explicit anatomy closeups) — revisit them by rotation with fresh composition. (user seed, 2026-09-23)
 
 Open questions:
 - Framing preference: tight close-ups, balanced medium shots, or wider
@@ -339,7 +380,7 @@ Open questions:
 
 Guidelines:
 
-- Warm, low-key golden lighting reads as cinematic yet natural and unforced; the user praises lighting most when it is simultaneously cinematic and natural, never forced. (confirmed)
+- [OCCASIONAL] Warm, low-key golden lighting reads as cinematic yet natural — a LOVED look, but ONE option in the rotation pool (user mandate 2026-09-23: NOT a default ingredient — other moods must rotate in: cool blue-hour, overcast daylight, bright sunny, neon night, candlelight). (confirmed as a liked look; rotating per user mandate)
 
 Open questions:
 - Brightness tendency overall, and how strongly it depends on scene context
@@ -352,8 +393,13 @@ Open questions:
 
 Guidelines:
 
-- Entangled multi-figure poses risk unnatural body twists (one figure's hips appearing rotated relative to the torso) — disambiguate each body's orientation in the prompt and keep an anti-distortion term for multi-person scenes. (supported)
-- The user wants natural skin TEXTURE (visible pores, real grain) but NOT visible blemishes/spots — texture is praised, skin imperfections are not. (supported)
+- [ESSENTIAL] Body-shape baseline: soft hourglass figure (curvy hips/thighs, slim defined waist), large natural supple breasts, small pale areolae / ghost nipples. Vary proportions slightly between images; never abandon the baseline. (confirmed)
+- [ESSENTIAL] The user wants natural skin TEXTURE (visible pores, real grain) but NOT visible blemishes/spots — texture is praised, skin imperfections are not. (supported)
+- [ESSENTIAL] Every image is explicit NSFW (explicit sexual content / full nudity) — the app's core mandate, never downgraded. (standing rule)
+- [OCCASIONAL] Shiny/oily skin look ("I LOVE LOVE LOVE the shiny oily skin") — glistening, sweat-sheened or oiled skin is a pool item. (user seed, 2026-09-23)
+- [OCCASIONAL] Ski-slope chest shape (TeeKaysTittyTime LoRA) — the user added this LoRA because they like the ski-slope chest shape; use when the image features breasts. (user seed, 2026-09-23)
+- [OCCASIONAL] Explicit anatomy closeups (pussy closeup, nipple closeup) — themes the user has praised and wants to see recur by rotation. (user seed, 2026-09-23)
+- Entangled multi-figure poses risk unnatural body twists (one figure's hips appearing rotated relative to the torso) — disambiguate each body's orientation in the prompt and keep an anti-distortion term for multi-person scenes. (method note, applies whenever multi-figure is used)
 
 Open questions:
 - Which physical/aesthetic aspects weigh heaviest for the user (face, skin,

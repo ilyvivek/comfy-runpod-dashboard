@@ -1672,6 +1672,40 @@ def update_model_url(filename: str, new_url: str) -> dict[str, Any]:
     return {"ok": True, "filename": filename, "url": new_url}
 
 
+def update_recipe_notes(recipe_id: str, find: str, replace: str) -> dict[str, Any]:
+    """Apply ONE user-approved find/replace edit to a recipe's PERSONAL NOTES.
+
+    USER MANDATE (2026-09-23): the AI may PROPOSE edits to the user's recipe
+    notes (e.g. recording what a model contributes) but they are applied ONLY
+    after the user approves the red/green diff — same policy as guideline
+    edits. The `find` text must appear VERBATIM in the recipe's current
+    personal_notes (or the notes must be empty and find be empty, which
+    APPENDS the replacement as the first note).
+    """
+    recipe_id = str(recipe_id or "").strip()
+    find_txt = str(find or "")
+    replace_txt = str(replace or "")
+    if not recipe_id:
+        return {"ok": False, "error": "No recipe id given."}
+    data = load_library()
+    rec = (data.get("recipes") or {}).get(recipe_id)
+    if not rec:
+        return {"ok": False, "error": f"Recipe '{recipe_id}' not found in the library."}
+    existing = str(rec.get("personal_notes") or "")
+    if find_txt and find_txt not in existing:
+        return {"ok": False, "error": "The find text was not found in this recipe's personal notes (it must match VERBATIM)."}
+    if not find_txt:
+        # Empty find = append (used when the recipe has no notes yet).
+        new_notes = (existing + ("\n" if existing and replace_txt else "") + replace_txt).strip()
+    else:
+        new_notes = existing.replace(find_txt, replace_txt, 1)
+    rec["personal_notes"] = new_notes
+    save_library(data)
+    logger.info("[RecipeLib] User-approved note edit on recipe %s (%s): replaced %.60s with %.60s.",
+                recipe_id, rec.get("name"), find_txt, replace_txt)
+    return {"ok": True, "recipe_id": recipe_id, "notes": new_notes}
+
+
 def clear_model_url(filename: str) -> dict[str, Any]:
     """Clear a model's download URL in the LOCAL RECIPE DATABASE.
 

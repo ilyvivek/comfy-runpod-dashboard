@@ -107,6 +107,7 @@ BACKEND_EXECUTABLE = {
     "edit_workflow",
     "edit_knowledge",
     "edit_guidelines",
+    "edit_recipe_notes",
     "record_feedback",
     "update_preferences",
     "add_listener",
@@ -1164,7 +1165,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             raise RuntimeError(result.get("error") or "Workflow edit rejected.")
         return f"Workflow updated ({result.get('applied', 0)} field(s))."
 
-    if action_type in ("edit_knowledge", "edit_guidelines"):
+    if action_type in ("edit_knowledge", "edit_guidelines", "edit_recipe_notes"):
         from backend.main import assistant_guidelines_apply, assistant_knowledge_apply
         payload = {
             "find": str(action.get("find") or ""),
@@ -1175,6 +1176,20 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             req = KnowledgeEditRequest(**payload)
             res = await assistant_knowledge_apply(req)
             return str(res.get("message") or "Knowledge updated.")
+        if action_type == "edit_recipe_notes":
+            # USER-APPROVED RECIPE-NOTE EDIT (user mandate 2026-09-23): the AI
+            # proposes recording a model's purpose (or other user-stated facts)
+            # in a recipe's PERSONAL NOTES; the frontend shows the red/green
+            # diff and the user approves before this runs.
+            from backend.recipe_library import update_recipe_notes
+            res = update_recipe_notes(
+                str(action.get("recipe_id") or ""),
+                str(action.get("find") or ""),
+                str(action.get("replace") or ""),
+            )
+            if not res.get("ok"):
+                raise RuntimeError(res.get("error") or "Recipe note edit rejected.")
+            return f"Recipe notes updated ({res.get('recipe_id')})."
         payload["episodes"] = [str(e) for e in (action.get("episodes") or [])]
         from backend.main import GuidelinesEditRequest
         req = GuidelinesEditRequest(**payload)
@@ -1566,10 +1581,10 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
     # re-prompts the model to emit it as a card (seen live 2026-09-21 22:45:
     # the AI mixed edit_guidelines into a generation plan and the guidelines
     # were edited with NO user approval).
-    if action_type == "edit_guidelines":
+    if action_type in ("edit_guidelines", "edit_recipe_notes"):
         raise RuntimeError(
-            "edit_guidelines cannot run inside an autonomous plan — it requires user approval. "
-            "Emit it as a standalone ```app-actions block (a single edit_guidelines action) so the "
+            f"{action_type} cannot run inside an autonomous plan — it requires user approval. "
+            f"Emit it as a standalone ```app-actions block (a single {action_type} action) so the "
             "dashboard shows the red/green diff and the user approves it. Do NOT mix it into a "
             "generation app-plan."
         )
@@ -1732,7 +1747,11 @@ async def _run_agent(session: AgentSession) -> None:
                 session.last_error = err
                 session.results.append({"step_num": step_num, "action": step.get("action", {}), "result": err, "ok": False})
                 logger.warning("[AgentLoop] Run %s STEP %d/%d FAILED: %s", session.run_id, step_num, len(session.plan), err[:400])
-                await _broadcast({"type": "agent_step_failed", "data": {"run_id": session.run_id, "step_index": session.step_index, "error": err}})
+                # DEAD-URL RESOLVE BUTTON (user mandate 2026-09-23): the failed
+                # step's action is included so the frontend can offer a
+                # "Resolve URL" button (opens the stall popup) when the failure
+                # is a dead model link.
+                await _broadcast({"type": "agent_step_failed", "data": {"run_id": session.run_id, "step_index": session.step_index, "error": err, "action": step.get("action", {})}})
 
                 if session.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
                     session.status = "failed"
