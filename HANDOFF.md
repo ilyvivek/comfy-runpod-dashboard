@@ -1,7 +1,24 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 106 (2026-09-23) — BLACKLIST RECIPE-SECTION LEAK FIXED (exe REBUILT + ALL MARKERS IN BUNDLE, committed + pushed `573149d`, pending user verification):**
+the user reported "I just tried blacklisting a stalled model, but the AI was still able to see it" (the
+PAWGK2.2 LoRA). DIAGNOSED WITH EVIDENCE: the blacklist WAS working — `dist/model_blacklist.json` has the
+entry and the session-56 filter correctly hides blacklisted models from the BUILDING BLOCKS — but the AI
+ALSO sees models through the RECIPE LIBRARY section of the snapshot, and that loop had NO blacklist filter.
+Git history confirmed the regression: session 98's "FULL LIBRARY, NO CAP" change (commit `6427718`,
+2026-09-22) started rendering EVERY recipe with EVERY model filename, so a blacklisted model named inside
+a recipe leaked straight back into the AI's view (the recipe's model URL is still in the shared models
+map, so the AI's add_model for it even succeeds). FIXED in [`backend/assistant.py`](backend/assistant.py)
+`_build_state_snapshot`: the recipe-rendering loop now fetches `blacklisted_filenames()` once and SKIPS
+any recipe model whose filename is blacklisted (the recipe itself — prompt/notes/settings/other models —
+stays fully visible; only the blacklisted filename disappears from its `models:` line). VERIFIED with a
+smoke test against the REAL dist/ data files (blacklisted PAWGK2.2 + 2 others absent from the snapshot;
+non-blacklisted models from the SAME recipe still visible) — temp test file deleted after. py_compile +
+AST pass; exe REBUILT (ALL MARKERS IN BUNDLE); committed + pushed. USER TEST: ask the AI "what models
+are in the yoga puppy pose recipe?" — Expected: PAWGK2.2 absent, other models listed; Failure: it names
+PAWGK2.2 again.
 **START HERE — SESSION 105 (2026-09-23) — DOWNLOAD ETA + STALL-POPUP SIZE ROW (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
 follow-ups to session 104's re-host progress work: (1) **ETA** — `_download_to_temp` in
 [`backend/model_hosting.py`](backend/model_hosting.py) now includes `eta_s` in the hosting_progress event
