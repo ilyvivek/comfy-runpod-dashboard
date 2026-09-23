@@ -122,6 +122,37 @@ class GenerationQueue:
             workflow=str(workflow or ""),
             run_id=str(run_id or ""),
         )
+        # DUPLICATE-JOB GUARD (user mandate 2026-09-23, Mods_to_make.md "Now"):
+        # the AI twice enqueued the SAME prompt + SAME model set as a job that
+        # was already pending (seen live 15:24:26 — qj_ffa1cf298d87 duplicated
+        # qj_eda61cadee66). Every image must be a NEW design. For AI-sourced
+        # jobs, an exact duplicate (same normalized prompt + same model
+        # filename set) of a pending/preparing/generating job is REJECTED with
+        # a clear message so the agent's self-correct loop redesigns instead
+        # of spamming copies. User-sourced jobs are never blocked (the user
+        # may deliberately rerun their own generation).
+        if source == "ai":
+            new_prompt = str(job.params.get("prompt") or "").strip()
+            new_model_names = sorted(
+                str(m.get("filename") or "").strip() for m in job.models
+            )
+            async with self._lock:
+                for existing in self._jobs:
+                    if existing.status not in ("pending", "preparing", "generating"):
+                        continue
+                    ex_prompt = str(existing.params.get("prompt") or "").strip()
+                    ex_model_names = sorted(
+                        str(m.get("filename") or "").strip() for m in existing.models
+                    )
+                    if new_prompt and ex_prompt and new_prompt == ex_prompt and new_model_names == ex_model_names:
+                        logger.warning(
+                            "[GenQueue] DUPLICATE JOB REJECTED for AI source: identical prompt + identical %d model(s) as pending job %s (expected a NEW design — user mandate 2026-09-23).",
+                            len(new_model_names), existing.job_id,
+                        )
+                        raise RuntimeError(
+                            f"DUPLICATE GENERATION REJECTED: a pending job ({existing.job_id}) already has this EXACT prompt and the SAME {len(new_model_names)} model(s). "
+                            "Every image must be a NEW design: write a fresh prompt (different composition/lighting/camera/details) and justify a fresh model selection — never re-queue the identical combination."
+                        )
         async with self._lock:
             self._jobs.append(job)
         logger.info(

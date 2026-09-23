@@ -262,6 +262,18 @@ The Playwright UI test harness lives in [`scripts/test/`](../scripts/test/) (mir
 ## 20. Mods_to_make.md — the user's personal modification list (user mandate 2026-09-23)
 
 - [`Mods_to_make.md`](../../Mods_to_make.md) in the project root is **USER-ONLY** — the AI is **READ-ONLY** on this file and must NEVER edit, reformat, or delete anything in it. Only the user writes to it.
-- The file tracks modifications the user wants now and later. Structure: a `Now:` section (implement when asked) and a `Later:` section (brainstorm/plan only — do NOT implement until the user moves an item to Now or explicitly asks).
+- The file tracks modifications the user wants now and later. Structure: a `Now:` section (implement when asked), a `To verify:` section (recently implemented mods awaiting log verification), and a `Later:` section (brainstorm/plan only — do NOT implement until the user moves an item to Now or explicitly asks).
 - When the user says "implement the changes in Mods_to_make.md" (or similar), READ the file and implement the `Now:` items WITHOUT editing the file. Marking items done is the USER's job.
 - Items in `Later:` may be discussed/brainstormed when asked, but never implemented on your own initiative.
+
+### 20.1 Reference-trigger protocol (user mandate 2026-09-23)
+
+ANY simple reference to the file — "Check Mods_to_make.md", "Mods to make", "the mods file", or similar — triggers this EXACT sequence in that same conversation:
+
+0. **BEFORE implementing anything, check each `Now:` mod for ALREADY-IMPLEMENTED status (user mandate 2026-09-23):** the user may have forgotten to move a completed mod out of `Now:`. For each mod: inspect the ACTUAL code (not memory, not HANDOFF claims) to confirm the implementation exists, is sound and complete, AND that the exe was rebuilt and the work committed. If a mod is fully done → do NOT re-implement it; instead inform the user it is already implemented and prompt them to move it to the `To verify:` section. Only implement mods that are genuinely missing or incomplete.
+1. **Implement the `Now:` section** (the remaining genuinely-missing mods) in that conversation (without editing the file).
+2. **When implementation is complete**, notify the user EXACTLY which mods were implemented and PROMPT them to move those items to the `To verify:` section (the user moves them — the AI never edits the file).
+3. **In the same conversation**, also check the `To verify:` section: read the logs (`dist/dashboard.log` + relevant data files) to confirm each mod LANDED and the app is behaving properly.
+   - If a mod is verified working → PROMPT the user to delete it from the file.
+   - If a mod is NOT working → FIX it and LEAVE it in `To verify`.
+   - If there is INSUFFICIENT log evidence for a mod (it was never exercised) → do NOT prompt the user to delete it; say what test would produce the evidence.

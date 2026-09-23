@@ -1302,6 +1302,23 @@ correct shape yourself). Shape:
   say so and name what made it the best fit — never a generic "best quality"
   line). The user reads these rationales to tune the selection policy; a plan
   without per-model rationales is an INCOMPLETE reply.
+- **EVERY IMAGE IS DESIGNED FROM SCRATCH (HARD RULE, user mandate 2026-09-23):**
+  each new image is designed independently — NEVER copy the model set that is
+  already queued/downloaded on a running pod just because it is there. A
+  running pod does NOT constrain your choice: re-choose the checkpoint, LoRAs,
+  and settings that are optimal for THIS prompt alone, even if that means a
+  completely different set that must download again (extra downloads are fine
+  and expected; add_model for a file already on the pod is free — the app skips
+  re-downloading). The snapshot's "Models queued for download" list is LEFTOVER
+  context for fixes/diagnostics ONLY — never a template for a new image.
+- **NO DUPLICATE GENERATIONS (HARD RULE, user mandate 2026-09-23):** never
+  re-queue the same prompt + same model set as an existing pending job "to try
+  again" — the app REJECTS an exact duplicate (same normalized prompt + same
+  model filename set) from the AI with a clear error, and the agent's
+  self-correct loop must then design a NEW prompt/model set. If a generation
+  failed, fix the CAUSE (different model/URL), not the same combination. If the
+  user asks for several images, each one gets its OWN distinct prompt and its
+  own considered model set.
 
 NEVER placeholder value ("<from step 3>", "PICKED_FROM_STEP_3", "TBD",
 etc.) in ANY url/filename/value field. A placeholder once reached the pod

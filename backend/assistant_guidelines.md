@@ -515,6 +515,19 @@ Guidelines:
   scattered across rounds. (standing method rule)
 - SIMPLE QUESTIONS GET SHORT ANSWERS: status, cost, "what is X", "how do I"
   → 1–3 sentences, zero lookups, no headers. (standing method rule)
+- EVERY IMAGE IS DESIGNED FROM SCRATCH (user mandate 2026-09-23, HARD RULE):
+  each new image is designed independently — never copy the model set already
+  queued/downloaded on a running pod just because it is there. Re-choose the
+  checkpoint, LoRAs, and settings optimal for THIS prompt alone, even if that
+  means a different set that must download again (extra downloads are fine;
+  add_model for a file already on the pod is free). The snapshot's queued-models
+  list is leftover context for fixes/diagnostics ONLY — never a template.
+  (added 2026-09-23 after the 15:24 duplicate-design run)
+- NO DUPLICATE GENERATIONS (user mandate 2026-09-23, HARD RULE): never re-queue
+  the same prompt + same model set as an existing pending job — the app rejects
+  an exact duplicate from the AI. Fix the CAUSE of a failure (different
+  model/URL), not the same combination; multiple images get their own distinct
+  prompts and model sets. (added 2026-09-23 after the 15:24 duplicate-design run)
 
 Open questions:
 - (method itself is standing guidance; per-area questions live in each

@@ -1,7 +1,52 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-fifteenth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-23 (hundred-and-sixteenth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 116 (2026-09-23) — NOW ITEM 1 (INDEPENDENT PER-IMAGE DESIGN) + 3PM-FAILURE FIXES IMPLEMENTED (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
+the user asked to implement the Mods_to_make.md Now section + verify the To-verify items.
+TO-VERIFY VERDICT: (1) Ask-AI button — code confirmed in frontend/index.html + app.js +
+backend (_build_user_content, image_data) + bundle markers PASS, but NEVER exercised in the
+logs (no "Ask AI sent" line) — needs a user test before deletion. (2) Model-selection
+rationale rule — confirmed in assistant.py + bundle markers PASS; live behavior not yet
+observed in logs. (3) Stall history — PROVEN LIVE in the 15:24-15:26 stall event (URL
+recorded 15:24:58, excluded from search 15:25:27, 16 fresh candidates, replace applied
+15:26:11) — user may delete this one after seeing this. 3PM RUN DIAGNOSIS (user question):
+15:06 run queued moodyKrea2Mix_v40.safetensors → 15:08:24 generation FAILED "ValueError:
+The safetensors header is too large" — the file at that Civitai URL is NOT a valid
+safetensors file (the AI's own fix note called it a broken GGUF). The AI DID resolve in
+real time (cleared queue, swapped to krea2TurboFP8, enqueued qj_84908bf68631) BUT the
+GenQueue self-correct bookkeeping logged "produced no usable fix (The AI proposed no fix
+actions.)" — the self-correct's own model reply carried no actions/plan and the raw reply
+was never logged (now fixed with diagnostics). The follow-up image never ran because the
+user pressed Terminate at 15:10:51 (replacement model still downloading) and closed the
+app at 15:12:24 — the in-memory queue was lost on app close. ALSO SEEN: the 15:24 second
+"create image" run re-used the same 8 models + same prompt (qj_ffa1cf298d87 duplicated
+qj_eda61cadee66) — exactly the behavior Now item 1 bans. IMPLEMENTED: (a) assistant.py
+PLAN RULES: new HARD RULES "EVERY IMAGE IS DESIGNED FROM SCRATCH" + "NO DUPLICATE WORK"
+(replaces the old "Only skip add_model if models are ALREADY queued" instruction);
+(b) snapshot: the "Models queued for download" list is now labelled LEFTOVER context for
+fixes/diagnostics ONLY; (c) generation_queue.add_job: AI-sourced jobs with the SAME
+normalized prompt + SAME model filename set as a pending/preparing/generating job are
+REJECTED with a clear redesign message (user-sourced jobs never blocked; same prompt +
+different models still allowed for legit fixes) — smoke-tested (duplicate rejected,
+different-models allowed, user duplicate allowed); (d) agent_loop self_correct_
+generation_failure: empty-fix replies are now LOGGED (first 800 chars) so the
+"no usable fix" cause is diagnosable; (e) knowledge §PLAN FORMAT + guidelines Speed
+discipline gained the same two hard rules; dist copies synced. ALSO FIXED: verify_built_
+exe.py had DUPLICATE dict keys (backend.assistant/agent_loop/civitai/recipe_library
+defined twice — later keys silently override earlier ones, so markers added to the first
+entry were NEVER checked; the 20:42 build's verify output proved it) — entries merged,
+each module key now appears exactly once, all markers re-verified PASS against the fresh
+exe. ALSO: .roo/rules/AGENTS.md §20.1 gained the reference-trigger protocol (step 0:
+check each Now mod for already-implemented status before re-implementing; steps 1-3:
+implement → prompt user to move to To verify → check To verify against logs and prompt
+deletion only with sufficient evidence). CONFUSION LEDGER: 3 entries, all "reply-prose"
+model-purpose UNKNOWNs (krea2_raw_int8_convrot, krea2_turbo_fp8_scaled, Krea2-realism-V2,
+lenovo_krea2, David Dubnitskiy Style pair, +2) — the 13:04/13:06 edit_model_notes
+proposals cover some; user should approve/define the rest. WATCH ITEM: the 15:24:58 stall
+popup fired while the download already showed 100% COMPLETE (pod was already launching
+ComfyUI) — a possible false-positive stall report; diagnostics-only investigation
+proposed, NO threshold changes (rule 5a).
 **START HERE — SESSION 115 (2026-09-23) — ALL 4 Mods_to_make.md "Now" ITEMS IMPLEMENTED (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
 the user asked to implement the Now section of Mods_to_make.md (4 items; the file itself is
 USER-ONLY and was NOT edited). (1) ASK AI IN THE VIEWER: new "💬 Ask AI" button in the viewer

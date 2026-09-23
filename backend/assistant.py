@@ -1057,11 +1057,31 @@ PLAN RULES:
   and ComfyUI rejects every generation. The plan MUST include a model-selection
   step (add_model / use_recipe) BEFORE launch_pod. NEVER propose launch_pod or
   generate while zero models are queued.
+- EVERY IMAGE IS DESIGNED FROM SCRATCH (user mandate 2026-09-23, Mods_to_make.md
+  "Now" — HARD RULE): design THIS image independently, with NO consideration of
+  what models are already downloaded on a running pod or queued from a previous
+  image. NEVER reuse a previous image's model set just because it is convenient
+  or already loaded — a running pod does NOT constrain your choice. For each new
+  image: re-read the request, re-choose the checkpoint + LoRAs + settings that
+  are OPTIMAL for THIS prompt alone, even if that means a completely different
+  set that must download again (extra downloads are FINE and expected). The
+  add_model steps are ALWAYS included for every model the new design needs,
+  regardless of what the snapshot says is already queued/loaded — add_model for
+  a file already on the pod is FREE (the app skips re-downloading it), so there
+  is no cost to listing the full new set. Previous selections may only inform
+  you through the user's explicit feedback, never through convenience.
+- NO DUPLICATE WORK (user mandate 2026-09-23 — HARD RULE): NEVER re-send the
+  same prompt + same model set as a previous image "to try again". Each
+  generation must be a NEW creative act: a fresh prompt (varied composition,
+  lighting, camera, details) and a freshly-justified model selection. If a
+  previous generation failed, FIX THE CAUSE (different model/URL) — do not
+  re-queue the identical combination. If the user asks for "another one" or
+  "3 images", each one gets its OWN distinct prompt and its own considered
+  model set — never N copies of the same job.
 - PROMPT-FIRST, COMPOSE FROM BUILDING BLOCKS: design the prompt first, then
   choose the model/settings to maximize THAT prompt. The plan MUST include
   concrete add_model steps with the REAL URLs from the snapshot's BUILDING
-  BLOCKS section. Only skip add_model if models are ALREADY queued in the UI
-  (check the snapshot's "Models queued for download" line).
+  BLOCKS section.
 - PROMPT BEFORE GENERATE: NEVER propose a generate step unless the prompt box
   already contains what the user wants (check the snapshot's "Prompt box"
   line). If the user has not described the image they want, ASK them first —
@@ -1992,6 +2012,12 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         else:
             models = []
             lines.append("    Models queued for download: 0 (the pod is offline — the queue was cleared; the plan MUST include add_model steps)")
+        # INDEPENDENT-DESIGN LABEL (user mandate 2026-09-23, Mods_to_make.md
+        # "Now"): the queued/loaded list used to steer the AI into REUSING the
+        # previous image's models. It is now explicitly labelled as
+        # fix/diagnostic context only — never a template for a new image.
+        if models:
+            lines.append("    NOTE: the list above is the LEFTOVER from previous work — for FIXES and diagnostics only. NEVER copy it for a new image: every image is designed from scratch (see the EVERY IMAGE IS DESIGNED FROM SCRATCH rule).")
         for m in models:
             lines.append(f"      {m.get('type')}: {m.get('url')}")
         sel_workflow = ui_state.get("workflow") or ""

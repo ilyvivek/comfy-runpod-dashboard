@@ -451,6 +451,14 @@ async def self_correct_generation_failure(job: dict[str, Any], error: str) -> di
             if isinstance(s, dict) and isinstance(s.get("action"), dict)
         ]
     if not actions:
+        # DIAGNOSTICS (seen live 2026-09-23 15:09: the 3pm failure's self-correct
+        # reply carried no actions AND no plan, and the raw reply was never
+        # logged — the "no usable fix" warning was undiagnosable). Log the raw
+        # reply (truncated) so the empty-fix cause is visible in the log.
+        logger.warning(
+            "[AgentLoop] self-correct reply had NO actions and NO plan (raw reply, first 800 chars): %.800s",
+            reply or "(empty)",
+        )
         return {"ok": False, "reply": reply, "error": "The AI proposed no fix actions."}
     executed: list[dict[str, Any]] = []
     for a in actions:

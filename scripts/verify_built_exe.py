@@ -17,10 +17,15 @@ EXE = "dist/ComfyRunPodDashboard.exe"
 # module -> list of (label, marker, kind) where kind is "string" (a substring
 # of any string constant) or "name" (a co_names entry anywhere in the module).
 CHECKS: dict[str, list[tuple[str, str, str]]] = {
-    "backend.agent_loop": [
-        ("session-66 httpx _sanitize patch", "payload = _sanitize", "string"),
-        ("autonomous agent: launched_pod field (2026-09-21)", "launched_pod", "name"),
-        ("autonomous agent: pod auto-stop reason (2026-09-21)", "agent plan complete — pod auto-stopped", "string"),
+    # NOTE (fix 2026-09-23): a dict literal with a DUPLICATE module key silently
+    # keeps ONLY the last entry — earlier markers were never checked (seen live:
+    # new agent_loop/assistant markers were added to the FIRST entry and the
+    # build gate never ran them). Each module key now appears EXACTLY ONCE.
+    "backend.generation_queue": [
+        # 2026-09-23 (Mods_to_make.md "Now"): exact-duplicate AI jobs (same
+        # prompt + same model set as a pending job) are REJECTED.
+        ("duplicate AI job guard (2026-09-23)", "DUPLICATE JOB REJECTED for AI source", "string"),
+        ("duplicate job user message (2026-09-23)", "DUPLICATE GENERATION REJECTED", "string"),
     ],
     "backend.comfy_client": [
         ("submit_workflow returns prompt_id (2026-09-13)", "Workflow submitted. prompt_id=%s", "string"),
@@ -61,6 +66,57 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("baked-image extracted-size estimate (2026-09-22)", "base_image_size_gb", "name"),
         ("base image size backfill (2026-09-22)", "Backfilled the base image size", "string"),
     ],
+    "backend.model_hosting": [
+        # SESSION 100b (2026-09-23): Zenodo + Cloudflare R2 hosting providers —
+        # the stall popup can upload a stalled model to the user's own free
+        # hosting so future pods download from a stable direct link.
+        ("Zenodo re-hosted metadata string (2026-09-23)", "re-hosted by the Comfy RunPod Dashboard", "string"),
+        ("Zenodo size check before publish (2026-09-23)", "Zenodo size check FAILED before publish", "string"),
+        ("Zenodo direct link format (2026-09-23)", "/files/", "string"),
+        ("R2 multipart upload (2026-09-23)", "multipart_chunksize", "string"),
+        ("R2 size warning (2026-09-23)", "free tier holds", "string"),
+        ("provider routing helper (2026-09-23)", "_upload_to_provider", "name"),
+        ("Civitai re-host auth fix (2026-09-23)", "Re-host download for", "string"),
+        ("Civitai re-host resolver use (2026-09-23)", "resolve_final_download_url", "name"),
+        ("Zenodo streamed PUT fix (2026-09-23)", "STREAMED (2026-09-23 fix", "string"),
+        ("Re-host progress events (2026-09-23)", "download_done", "string"),
+    ],
+    "backend.civarchive": [
+        # 2026-09-23 (user mandate): civarchive.com mirrors are the FIRST stop
+        # in every model-URL search — strict EXACT-filename match only.
+        ("civarchive mirror search (2026-09-23)", "mirror URL(s) for", "string"),
+        ("civarchive strict-match guard (2026-09-23)", "strict-match mandate", "string"),
+    ],
+    "backend.stall_history": [
+        # 2026-09-23 (Mods_to_make.md "Now"): per-model stalled-URL history —
+        # the never-again list that keeps the stall search proposing NEW URLs.
+        ("stall history module (2026-09-23)", "Recorded stalled URL for", "string"),
+        ("stall history never-again list (2026-09-23)", "now in the never-again list", "string"),
+    ],
+    "backend.main": [
+        ("stall-search civitai.red first source (2026-09-23)", "Stall search civitai.red variant failed for", "string"),
+        ("stall-search civarchive source (2026-09-23)", "Stall search civarchive failed for", "string"),
+        ("stall-search AI fallback order fix (2026-09-23)", "no candidate survived the same-URL exclusion", "string"),
+        # 2026-09-23 (Mods_to_make.md "Now"): stall-history exclusion in the
+        # stall search + the ask-AI image attachment plumbing.
+        ("stall-search history exclusion (2026-09-23)", "in the STALL HISTORY (already stalled before) — excluded", "string"),
+        ("ask-AI image attachment endpoint (2026-09-23)", "image_data", "name"),
+        # 2026-09-23 (user-approved plan): model-knowledge enrichment — startup
+        # catch-up sweep + post-import hook + the user-approved apply endpoint.
+        ("knowledge sweep startup task (2026-09-23)", "_enrich_missing_knowledge_task", "name"),
+        ("post-import knowledge enrichment (2026-09-23)", "enrich_models_for_filenames", "name"),
+        ("model knowledge apply endpoint (2026-09-23)", "/api/models/notes/apply", "string"),
+    ],
+    "backend.civitai": [
+        # 2026-09-23 (user mandate): civitai.red is the FIRST stop — the red
+        # variant of a known version id + a red-domain exact-filename search.
+        ("civitai.red API base (2026-09-23)", "https://civitai.red/api/v1", "string"),
+        ("civitai.red variant helper (2026-09-23)", "red_variant_url", "name"),
+        ("civitai.red mirror search (2026-09-23)", "Searching the civitai.red mirror first", "string"),
+        # 2026-09-23 (user-approved plan): model-page description fetch.
+        ("model description fetch (2026-09-23)", "fetch_model_description", "name"),
+        ("description cleaner (2026-09-23)", "_clean_description", "name"),
+    ],
     "backend.assistant": [
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
         ("no-double-quotes retry instruction (2026-09-21)", "contains NO double-quote characters at all", "string"),
@@ -84,69 +140,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # time directly delays the user's image.
         ("reasoning effort low for ALL models (2026-09-23)", "EXTENDED 2026-09-23 to ALL models", "string"),
         ("speed-fact prompt line (2026-09-23)", "SPEED FACT (user mandate 2026-09-23)", "string"),
-    ],
-    "backend.model_hosting": [
-        # SESSION 100b (2026-09-23): Zenodo + Cloudflare R2 hosting providers —
-        # the stall popup can upload a stalled model to the user's own free
-        # hosting so future pods download from a stable direct link.
-        ("Zenodo re-hosted metadata string (2026-09-23)", "re-hosted by the Comfy RunPod Dashboard", "string"),
-        ("Zenodo size check before publish (2026-09-23)", "Zenodo size check FAILED before publish", "string"),
-        ("Zenodo direct link format (2026-09-23)", "/files/", "string"),
-        ("R2 multipart upload (2026-09-23)", "multipart_chunksize", "string"),
-        ("R2 size warning (2026-09-23)", "free tier holds", "string"),
-        ("provider routing helper (2026-09-23)", "_upload_to_provider", "name"),
-        ("Civitai re-host auth fix (2026-09-23)", "Re-host download for", "string"),
-        ("Civitai re-host resolver use (2026-09-23)", "resolve_final_download_url", "name"),
-        ("Zenodo streamed PUT fix (2026-09-23)", "STREAMED (2026-09-23 fix", "string"),
-        ("Re-host progress events (2026-09-23)", "download_done", "string"),
-    ],
-    "backend.civarchive": [
-        # 2026-09-23 (user mandate): civarchive.com mirrors are the FIRST stop
-        # in every model-URL search — strict EXACT-filename match only.
-        ("civarchive mirror search (2026-09-23)", "mirror URL(s) for", "string"),
-        ("civarchive strict-match guard (2026-09-23)", "strict-match mandate", "string"),
-    ],
-    "backend.civitai": [
-        # 2026-09-23 (user mandate): civitai.red is the FIRST stop — the red
-        # variant of a known version id + a red-domain exact-filename search.
-        ("civitai.red API base (2026-09-23)", "https://civitai.red/api/v1", "string"),
-        ("civitai.red variant helper (2026-09-23)", "red_variant_url", "name"),
-        ("civitai.red mirror search (2026-09-23)", "Searching the civitai.red mirror first", "string"),
-    ],
-    "backend.stall_history": [
-        # 2026-09-23 (Mods_to_make.md "Now"): per-model stalled-URL history —
-        # the never-again list that keeps the stall search proposing NEW URLs.
-        ("stall history module (2026-09-23)", "Recorded stalled URL for", "string"),
-        ("stall history never-again list (2026-09-23)", "now in the never-again list", "string"),
-    ],
-    "backend.main": [
-        ("stall-search civitai.red first source (2026-09-23)", "Stall search civitai.red variant failed for", "string"),
-        ("stall-search civarchive source (2026-09-23)", "Stall search civarchive failed for", "string"),
-        ("stall-search AI fallback order fix (2026-09-23)", "no candidate survived the same-URL exclusion", "string"),
-        # 2026-09-23 (Mods_to_make.md "Now"): stall-history exclusion in the
-        # stall search + the ask-AI image attachment plumbing.
-        ("stall-search history exclusion (2026-09-23)", "in the STALL HISTORY (already stalled before) — excluded", "string"),
-        ("ask-AI image attachment endpoint (2026-09-23)", "image_data", "name"),
-        # 2026-09-23 (user-approved plan): model-knowledge enrichment — startup
-        # catch-up sweep + post-import hook + the user-approved apply endpoint.
-        ("knowledge sweep startup task (2026-09-23)", "_enrich_missing_knowledge_task", "name"),
-        ("post-import knowledge enrichment (2026-09-23)", "enrich_models_for_filenames", "name"),
-        ("model knowledge apply endpoint (2026-09-23)", "/api/models/notes/apply", "string"),
-    ],
-    "backend.recipe_library": [
-        # 2026-09-23 (user-approved plan): per-model knowledge record helpers.
-        ("model knowledge text fields (2026-09-23)", "MODEL_NOTE_TEXT_FIELDS", "name"),
-        ("update_model_notes helper (2026-09-23)", "update_model_notes", "name"),
-        ("structured knowledge setter (2026-09-23)", "set_model_knowledge_field", "name"),
-        ("knowledge merge helper (2026-09-23)", "enrich_model_knowledge_entry", "name"),
-        ("missing-knowledge listing (2026-09-23)", "models_missing_knowledge", "name"),
-    ],
-    "backend.civitai": [
-        # 2026-09-23 (user-approved plan): model-page description fetch.
-        ("model description fetch (2026-09-23)", "fetch_model_description", "name"),
-        ("description cleaner (2026-09-23)", "_clean_description", "name"),
-    ],
-    "backend.assistant": [
+        # 2026-09-23 (Mods_to_make.md "Now"): per-image independent design —
+        # the AI must NOT reuse the pod's loaded/queued models for a new image.
+        ("independent per-image design rule (2026-09-23)", "EVERY IMAGE IS DESIGNED FROM SCRATCH", "string"),
+        ("no-duplicate-work rule (2026-09-23)", "NO DUPLICATE WORK (user mandate 2026-09-23", "string"),
+        ("snapshot leftover-queue label (2026-09-23)", "LEFTOVER from previous work", "string"),
         # 2026-09-23 (user-approved plan): model knowledge in the snapshot +
         # the model_info web tool + comparison-verdict instructions.
         # NOTE: _knowledge_lines is a NESTED function (referenced via LOAD_FAST),
@@ -172,11 +170,23 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("ask-AI multimodal content builder (2026-09-23)", "_build_user_content", "name"),
     ],
     "backend.agent_loop": [
+        ("session-66 httpx _sanitize patch", "payload = _sanitize", "string"),
+        ("autonomous agent: launched_pod field (2026-09-21)", "launched_pod", "name"),
+        ("autonomous agent: pod auto-stop reason (2026-09-21)", "agent plan complete — pod auto-stopped", "string"),
+        # 2026-09-23 (Mods_to_make.md "Now"): the GenQueue self-correct's
+        # empty-fix reply is now logged (was undiagnosable in the 3pm run).
+        ("self-correct empty-reply diagnostics (2026-09-23)", "self-correct reply had NO actions and NO plan", "string"),
         # 2026-09-23 (user-approved plan): edit_model_notes action.
         ("edit_model_notes action registered (2026-09-23)", "edit_model_notes", "string"),
         ("edit_model_notes handler (2026-09-23)", "Model knowledge updated", "string"),
     ],
     "backend.recipe_library": [
+        # 2026-09-23 (user-approved plan): per-model knowledge record helpers.
+        ("model knowledge text fields (2026-09-23)", "MODEL_NOTE_TEXT_FIELDS", "name"),
+        ("update_model_notes helper (2026-09-23)", "update_model_notes", "name"),
+        ("structured knowledge setter (2026-09-23)", "set_model_knowledge_field", "name"),
+        ("knowledge merge helper (2026-09-23)", "enrich_model_knowledge_entry", "name"),
+        ("missing-knowledge listing (2026-09-23)", "models_missing_knowledge", "name"),
         # 2026-09-23 (user-approved AI-search policy): edit_model_notes can now
         # also set a model's download URL (user-approved card, http-s validated).
         ("edit_model_notes url handler (2026-09-23)", "User-approved URL update on model", "string"),
