@@ -11,7 +11,8 @@ Contract:
             CRD_TEST_PROMPT      — the prompt sent to the AI agent
             CRD_TEST_DRIVER      — webview2 | browser | auto (default auto)
             CRD_TEST_HEADLESS    — 1 to run the fallback browser headless
-            CRD_TEST_TIMEOUT_MIN — minutes from prompt send (default 5)
+            CRD_TEST_TIMEOUT_MIN — minutes from prompt send (default 10,
+                                   user directive 2026-09-23)
   OUTPUT: scripts/test/results/last-run.txt (plain English)
           scripts/test/results/last-run.json (machine-readable)
   EXIT:   0 if all pass, 1 if any fail

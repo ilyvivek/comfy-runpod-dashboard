@@ -714,17 +714,24 @@ async def pod_terminate() -> dict[str, Any]:
         logger.info("[Server] Cancelled the pod-readiness waiter (pod terminated).")
         _readiness_task = None
     state = await runpod_manager.terminate_pod(reason="dashboard request")
-    # QUEUE CANCEL ON MANUAL TERMINATION (2026-09-21, user mandate): the user's
-    # intent to stop billing implies they want the queued work stopped too.
-    # Without this, the queue worker kept waiting up to 900 s for a new pod
-    # after a manual termination (seen live 2026-09-21 11:51 run).
+    # QUEUE PERSISTS ACROSS TERMINATION (user mandate 2026-09-23, SUPERSEDES the
+    # 2026-09-21 "cancel on manual termination" mandate): terminating the pod
+    # must NOT cancel the queued jobs — the queue persists and picks up where
+    # it left off the moment a new pod is running. The queue worker now waits
+    # for a pod indefinitely (see generation_queue._process_job). The $0-idle
+    # guarantee is unaffected: no pod = no cost while the queue waits, and the
+    # app-shutdown path still terminates the pod and logs any jobs lost with it
+    # (the queue is in-memory and dies with the app).
     try:
         from backend.generation_queue import generation_queue
-        cancelled = await generation_queue.cancel_all_pending(reason="manual pod termination")
-        if cancelled:
-            logger.info("[Server] Cancelled %d queued generation job(s) because the pod was terminated.", cancelled)
+        pending = generation_queue.pending_count()
+        if pending:
+            logger.info(
+                "[Server] Pod terminated but the generation queue KEEPS %d pending job(s) — they will run when a new pod is launched (user mandate 2026-09-23: the queue persists across terminations).",
+                pending,
+            )
     except Exception as exc:
-        logger.warning("[Server] Queue cancel on termination failed (non-fatal): %s", exc)
+        logger.warning("[Server] Queue persistence log failed (non-fatal): %s", exc)
     # AUTO-REBUILD REMOVED (user mandate 2026-09-21): the base image is NEVER
     # rebuilt automatically — the user builds it manually via the Baked Image
     # card's Rebuild button (POST /api/image/rebuild) or scripts/build_image.bat.

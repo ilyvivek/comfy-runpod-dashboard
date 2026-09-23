@@ -365,15 +365,26 @@ class GenerationQueue:
         logger.info("[GenQueue] Job %s starting (source=%s, prompt=%.60s).", job.job_id, job.source, str(job.params.get("prompt") or ""))
 
         # 1) ENSURE A POD IS RUNNING (the AI/user launches it; the worker waits).
+        # QUEUE PERSISTS ACROSS TERMINATION (user mandate 2026-09-23): the old
+        # 900 s wait FAILED the job when no pod appeared — but the user's new
+        # mandate is that a pod termination must NOT kill the queue; the jobs
+        # pick up where they left off the moment a new pod is running. The
+        # worker now waits INDEFINITELY (no pod = $0.00 idle cost, so waiting
+        # is free). A heartbeat every 5 min keeps the wait diagnosable.
         if runpod_manager.state.status not in ("running", "creating", "starting"):
-            logger.info("[GenQueue] Job %s waiting for a pod to be launched (status=%s).", job.job_id, runpod_manager.state.status)
-            deadline = time.time() + 900
-            while time.time() < deadline:
-                if runpod_manager.state.status in ("running", "creating", "starting"):
-                    break
+            logger.info(
+                "[GenQueue] Job %s waiting for a pod to be launched (status=%s) — the queue persists across terminations and will resume the moment a pod is up.",
+                job.job_id, runpod_manager.state.status,
+            )
+            waited = 0.0
+            while runpod_manager.state.status not in ("running", "creating", "starting"):
                 await asyncio.sleep(5)
-            else:
-                raise RuntimeError("No pod is running — launch a pod first (the queue waits for one).")
+                waited += 5.0
+                if waited % 300.0 == 0.0:
+                    logger.info(
+                        "[GenQueue] Job %s still waiting for a pod (%.0f min so far, status=%s) — $0.00 idle cost while waiting.",
+                        job.job_id, waited / 60.0, runpod_manager.state.status,
+                    )
 
         # 2) WAIT FOR COMFYUI READY (with the boot-progress relay so the stall
         #    popup + Live Progress panel work exactly like the pod-start path).

@@ -40,7 +40,9 @@ DEFAULT_PROMPT = (
     "It must have explicit sexual content and have full body nudity."
 )
 PROMPT = os.getenv("CRD_TEST_PROMPT", DEFAULT_PROMPT)
-TIMEOUT_MIN = float(os.getenv("CRD_TEST_TIMEOUT_MIN", "5"))
+# TIMEOUT DEFAULT 10 MIN (user directive 2026-09-23: "increase the time out to
+# 10 minutes for the entire harness"). CRD_TEST_TIMEOUT_MIN still overrides.
+TIMEOUT_MIN = float(os.getenv("CRD_TEST_TIMEOUT_MIN", "10"))
 HEADLESS = os.getenv("CRD_TEST_HEADLESS", "1") in ("1", "true", "yes")
 
 # Log milestones (the app's real log lines — see backend/agent_loop.py).

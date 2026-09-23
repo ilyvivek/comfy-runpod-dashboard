@@ -2,6 +2,20 @@
 
 Written 2026-09-23 (hundredth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 100 (2026-09-23) — QUEUE-SCENARIO TEST CAMPAIGN BUILT THEN DEFERRED BY THE USER (exe REBUILT + committed, tests NOT yet run to completion):**
+the user asked for two queue tests via the harness (prompt exactly "Create image", 3 images each,
+10-min cap): (1) same app session + same conversation but DIFFERENT pod sessions (the reported
+"second generation doesn't work" bug), (2) adding to the queue WHILE a pod is already generating,
+plus a Clear-Chat-mid-run test, plus a NEW MANDATE: terminating a pod must NOT clear the queue —
+it persists and picks up where it left off. BUILT: 3 new harness cases
+(`ai_agent_repeat_generations`, `ai_agent_queue_midrun`, `ai_agent_clear_chat_midrun`) + shared
+helper `scripts/test/helpers/agent_flow.py` + the queue-persistence change in
+`backend/main.py`/`backend/generation_queue.py` (exe REBUILT). 2 harness runs: attempt 1 of run 1
+PASSED end-to-end (13-step plan, image in ~6 min, pod auto-stopped by the QUEUE worker); both runs
+then aborted by USER window-closes (harness detection bugs fixed — see the plan doc). The actual
+second-generation bug was NEVER observed (attempt 2 never ran). THE USER THEN DEFERRED the whole
+campaign ("not too urgent"). FULL resume instructions + prime suspects: **Section 3BD** +
+[`plans/queue_scenarios_test_plan.md`](plans/queue_scenarios_test_plan.md).
 **START HERE — SESSION 99 (2026-09-23) — 3BC CAMPAIGN COMPLETE: 3 CONSECUTIVE AI-AGENT SUCCESSES + SPEED MODS SHIPPED (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification per Section 3BC):**
 the user directed a harness campaign (prompt "Create image", 5-min cap) until 3 CONSECUTIVE
 successful generations with a deep thinking analysis after each run, prioritizing AI decision
@@ -1688,6 +1702,50 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3BD. DEFERRED QUEUE-SCENARIO TEST CAMPAIGN (user directive 2026-09-23: "let's put these tests off for now. They are not too urgent. I want you to note down everything we wanted to test")
+
+RESUME FROM: plans/queue_scenarios_test_plan.md — it contains EVERYTHING (the
+user's exact scenarios, what was built, what was fixed, run evidence, the exact
+run commands, and the prime suspects for the unobserved second-generation bug).
+Short version:
+
+- Three new harness cases exist and are ready to run (prompt exactly
+  "Create image", 3 images each, 10-min cap per prompt — the user raised the
+  harness default from 5 to 10 min): ai_agent_repeat_generations (same
+  conversation, fresh pod session per attempt — the reported "second
+  generation doesn't work" bug), ai_agent_queue_midrun (prompts 2+3 sent
+  WHILE job 1 generates; 3 images from ONE pod), ai_agent_clear_chat_midrun
+  (Clear clicked mid-run, then a fresh Create image must still generate).
+- NEW QUEUE MANDATE (user, 2026-09-23): terminating a pod must NOT clear the
+  queue — it persists and picks up where it left off. ALREADY IMPLEMENTED
+  (supersedes the 2026-09-21 cancel-on-terminate mandate): pod_terminate in
+  backend/main.py no longer cancels pending jobs, and the queue worker in
+  backend/generation_queue.py waits INDEFINITELY for a pod (5-min heartbeat
+  logs). IN the rebuilt exe but NOT yet verified live.
+- Run 1 evidence (2026-09-22 21:59): attempt 1 PASSED end-to-end (13-step
+  plan, image in about 6 min, pod auto-stopped by the QUEUE worker with the
+  log line "reason: generation queue drained — pod auto-stopped"). Both runs
+  aborted by USER window-closes; the harness detection bugs that caused the
+  stuck waits are FIXED (wrong log-line wording + blocking wait +
+  outputs-baseline bug + the teardown backend import path). The
+  second-generation bug was NEVER observed — attempt 2 never ran.
+- Prime suspects for the second-generation bug (check FIRST, diagnosis before
+  fixes — AGENTS.md rule 7): (1) _server_workflow_id / _server_selected_recipe
+  in backend/agent_loop.py are never reset on pod termination while
+  prune_ai_workflows() DELETES the AI workflow after every successful
+  generation — the second run may target a deleted workflow; (2) the chat
+  history still shows the first plan, so the model may skip add_model /
+  build_workflow although the server queue was cleared; (3) the snapshot has
+  NO generation-queue section — for the midrun scenario the AI cannot see a
+  job is running and may emit a bare generate or a failing launch_pod ("never
+  launch two pods"). Likely fix: add a GENERATION QUEUE section to the
+  snapshot in backend/assistant.py.
+- Deferred extra scenarios (do NOT test unless the user asks): second prompt
+  while the pod is still booting; manual pod termination mid-queue; cancelling
+  a queued job while another generates; app window close mid-queue.
+- After every run: full-log review + confusion-ledger scan (AGENTS.md
+  mandates) + scripts/kill_pods.py must report 0 pods.
 
 ### 3BC. SESSION-99 CAMPAIGN (user directive 2026-09-23): HARNESS UNTIL 3 CONSECUTIVE PASSES + DEEP THINKING ANALYSIS AFTER EACH RUN
 

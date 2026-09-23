@@ -1,9 +1,9 @@
 {
   "cases": [
     {
-      "name": "ai_agent_generate",
-      "ok": true,
-      "status": "PASS",
+      "name": "ai_agent_repeat_generations",
+      "ok": false,
+      "status": "FAIL",
       "results": [
         {
           "name": "App boots and the frontend loads",
@@ -18,45 +18,25 @@
         {
           "name": "AI model set to the env-file default (OPENROUTER_MODEL)",
           "ok": true,
-          "evidence": "AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash)."
+          "evidence": "AI model set to the env default: z-ai/glm-5.3-flash."
         },
         {
-          "name": "Prompt sent to the AI agent (5-minute timer starts here)",
+          "name": "Attempt 1: prompt sent in the SAME conversation (timer starts)",
           "ok": true,
-          "evidence": "Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min)."
+          "evidence": "Prompt sent (model z-ai/glm-5.3-flash); 10-min timer running."
         },
         {
-          "name": "AI proposes a plan and the agent run starts",
+          "name": "Attempt 1: AI proposes a plan and the agent run starts",
           "ok": true,
-          "evidence": "Plan card appeared; agent run id: ag_d77573cb4379."
+          "evidence": "Attempt 1: plan card appeared; agent run id: ag_0360351e1322."
         },
         {
-          "name": "Pod launched with the plain base image (pre-built image OFF)",
-          "ok": true,
-          "evidence": "Log shows 'Baked image DISABLED by the user toggle' \u2014 the plain base image was used (fast path)."
-        },
-        {
-          "name": "Pod booted quickly (ComfyUI ready)",
-          "ok": true,
-          "evidence": "ComfyUI booted in 60 s (target: under 240 s)."
-        },
-        {
-          "name": "Agent runs the plan autonomously (no approval cards)",
-          "ok": true,
-          "evidence": "Run ag_d77573cb4379 finished autonomously: [AgentLoop] Run ag_d77573cb4379 finished but the generation queue still has 1 job(s) \u2014 pod stays up until the queue drains."
-        },
-        {
-          "name": "Image generated and saved to outputs/",
-          "ok": true,
-          "evidence": "Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\dist\\outputs\\2026-09-22\\213130_ComfyRunPod_00001_.png | Image landed within the 5-min cap."
-        },
-        {
-          "name": "Agent run finished with status 'done'",
-          "ok": true,
-          "evidence": "Run ag_d77573cb4379 finished with status 'done'."
+          "name": "Attempt 1: image generated and saved to outputs/",
+          "ok": false,
+          "evidence": "THE USER CLOSED THE APP WINDOW (detected at 22:14:17, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) \u2014 aborting (assume something went wrong; investigate the logs before continuing)."
         }
       ]
     }
   ],
-  "generated": "2026-09-22 21:31:55 Central Daylight Time"
+  "generated": "2026-09-22 22:14:18 Central Daylight Time"
 }
