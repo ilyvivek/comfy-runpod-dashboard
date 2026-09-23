@@ -475,6 +475,36 @@ Guidelines:
   session; the pod stays up until the batch drains, then an AI-started pod
   auto-terminates. (standing method rule)
 
+## Speed discipline (user mandate 2026-09-23: fast answers, no minute-long deliberation, accuracy never sacrificed)
+
+Guidelines:
+
+- REPLY SHAPE — VERDICT + EXCEPTIONS ONLY: the user can already see the
+  library, recipes, and settings in the app. NEVER re-enumerate models,
+  recipes, or settings in a reply. Answer with a one-line verdict plus ONLY
+  the exceptions, contradictions, and unknowns. Target under ~300 words.
+  Produce a full item-by-item list ONLY when the user explicitly asks for one.
+  (standing method rule)
+- THINK ONLY ABOUT THE DELTA: do not re-inventory the snapshot in your
+  thinking. Decide three things and go: (1) what the user actually needs,
+  (2) whether the snapshot ALREADY answers it, (3) which lookups (if any) add
+  facts the snapshot lacks. If the snapshot answers the question, reply
+  immediately with ZERO lookups. (standing method rule)
+- LOOKUP DISCIPLINE: plan all of your ≤3 web-tool calls BEFORE emitting
+  anything; pick the highest-value unknowns; NEVER spend a call on a model
+  whose purpose is already evidenced in the library (a sibling record's
+  description, an author note). Emit ALL web-tool blocks in your FIRST reply
+  so they run in ONE round-trip — never drip them across rounds. If a lookup
+  fails or misses, do NOT retry it in the same turn — note the gap and move
+  on. (standing method rule)
+- DO NOT RECITE RULES or policy in your thinking or replies — apply them
+  silently and spend the words on the answer. (standing method rule)
+- BUNDLE PERSISTENCE: propose ALL edit_model_notes / edit_recipe_notes edits
+  for the turn in ONE app-actions block at the END of your final reply — not
+  scattered across rounds. (standing method rule)
+- SIMPLE QUESTIONS GET SHORT ANSWERS: status, cost, "what is X", "how do I"
+  → 1–3 sentences, zero lookups, no headers. (standing method rule)
+
 Open questions:
 - (method itself is standing guidance; per-area questions live in each
   section above)

@@ -2,6 +2,22 @@
 
 Written 2026-09-23 (hundred-and-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 112 (2026-09-23) — SPEED DISCIPLINE ADDED TO THE BINDING GUIDELINES (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
+the user's goal: the agent must act as fast as possible without losing accuracy/adherence — no more
+minutes-long thinking that then fails the request. Analyzed the full captured transcript (the copy
+button made this possible): the agent re-inventoried all 55+ models TWICE (once in thinking, once in the
+reply), spent 2 of 3 lookups on a model whose purpose was already evidenced by its sibling record
+(Dubnitskiy — one lookup even 404'd on a dead version id), and dripped lookups across multiple
+round-trips. FIXED with a new BINDING "Speed discipline" section in backend/assistant_guidelines.md
+(+ dist copy synced): (1) reply shape = verdict + exceptions ONLY, never re-enumerate the library,
+~300-word target, full lists only on explicit request; (2) think only about the delta — if the snapshot
+answers it, reply immediately with ZERO lookups; (3) lookup discipline — plan all ≤3 calls up front,
+highest-value unknowns only, never a call on an already-evidenced model, emit ALL blocks in the FIRST
+reply (one round-trip), never retry a failed lookup in the same turn; (4) never recite rules/policy in
+thinking or replies; (5) bundle ALL edit_model_notes/edit_recipe_notes proposals in ONE app-actions
+block at the END of the final reply; (6) simple questions get 1-3 sentences with zero lookups. NOTE:
+thinking length is also model-inherent (z-ai/glm-5.3-flash streams long reasoning) — the ⚙ model
+dropdown is the user's lever for a faster/less-reasoning model. exe REBUILT — ALL MARKERS IN BUNDLE.
 **START HERE — SESSION 111 (2026-09-23) — THINKING-BLOCK ANALYSIS: LOOKUP ROUTING + MECHANICS CLARIFIED (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
 the user captured the agent's thinking with the NEW per-block copy button (it works) and asked me to find
 the confusion. ANALYSIS: the agent reasoned WELL about the root cause (HF URLs → no Civitai metadata
