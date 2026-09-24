@@ -2308,6 +2308,32 @@ checkpoint + its text encoder (`qwen3vl_4b_fp8_scaled.safetensors`) + vae
 (`qwen_image_vae.safetensors`) and build a fresh workflow — never rely on a
 stored workflow that loads a Krea-2 file via CheckpointLoaderSimple.
 
+### 14.6b The realismByStableYogi family is ALSO raw Krea-2 UNETs (fix 2026-09-24)
+
+Seen live 2026-09-24 (10+ failed pods in one day): after the v25 file's URL
+died, the replacement `realismByStableYogi_v30INT8FP8Extended_3215326.safetensors`
+was queued as a "checkpoint" (its filename says neither "krea2" nor a known
+name), downloaded to `models/checkpoints/`, and every workflow built on it
+failed INSTANTLY on the pod — ComfyUI logged "This is not a checkpoint file",
+"No VAE weights detected", `clip input is invalid: None`, "Prompt executed in
+0.13 s" — while the dashboard mislabeled it a 120 s "Progress stalled ...
+VRAM [0.0]". FIXED: the classifier now recognizes the WHOLE
+realismByStableYogi FAMILY (any filename starting with it) as raw Krea-2
+UNETs, the same way as `krea2*` files. Treat every realismByStableYogi file
+exactly like a Krea-2 diffusion model: ALWAYS queue its text encoder
+(`qwen3vl_4b_fp8_scaled.safetensors`) + vae (`qwen_image_vae.safetensors`)
+alongside it, and build a fresh UNETLoader workflow.
+
+ALSO FIXED 2026-09-24 (error surfacing): an instant pod-side failure used to
+reach you as a vague "Progress stalled" because ComfyUI's execution_error
+event landed before the dashboard's progress stream connected. The app now
+checks ComfyUI's /history BEFORE listening and the moment the stream goes
+quiet — if the prompt already FAILED, you get the REAL exception (e.g.
+"ComfyUI execution error (from /history): RuntimeError: ERROR: clip input is
+invalid: None") immediately. When you see that error, the cause is the
+workflow/model set, NOT the pod: fix the model set (complete companions) or
+pick a different model and rebuild the workflow.
+
 **IMPORTANT (2026-09-08):** if the generation error is literally
 `name '_time' is not defined`, that is a CODE BUG in the app's progress
 watchdog — NOT a model/workflow problem. It was fixed 2026-09-08 in

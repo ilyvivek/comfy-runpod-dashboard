@@ -1,5 +1,37 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 139 (2026-09-24) — GENERATION-FAILURE ROOT CAUSE FIXED: realismByStableYogi FAMILY = RAW KREA-2 UNETS + INSTANT REAL-ERROR SURFACING (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user reported "the past few generation attempts fail to generate the image after ComfyUI is
+ready — pod setup is efficient and consistent, but generation is failing and brittle". DIAGNOSED
+WITH EVIDENCE (dist/dashboard.log + dist/pod_logs/<pod>/<ts>/comfyui.log, 10+ pods 12:32-18:02):
+EVERY failure was the SAME — the AI replaced the dead v25 URL with
+`realismByStableYogi_v30INT8FP8Extended_3215326.safetensors` (~11:37, civarchive 3329215); that
+file is a raw Krea-2 UNET but its filename says neither "krea2" nor a known name, so it was
+queued as a "checkpoint", downloaded to models/checkpoints/, and every workflow built on it used
+CheckpointLoaderSimple → ComfyUI failed INSTANTLY ("This is not a checkpoint file", "No VAE
+weights detected", `clip input is invalid: None`, "Prompt executed in 0.13 s") → the
+execution_error event raced past the dashboard's stream connect → zero events → the 120 s stall
+watchdog mislabeled each instant failure "Progress STALLED ... VRAM [0.0]" → the AI self-correct
+got the vague message and retried the same model, burning a pod per attempt. FIXED (user-approved
+plan): (1) `_is_krea2_diffusion` in backend/recipe_library.py now matches the WHOLE
+realismbystableyogi FAMILY prefix + consults `_KNOWN_KREA2_DIFFUSION` (v30 filename added);
+(2) the two INLINE "krea2"-substring checks in backend/runpod_manager.py (bootstrap download
+destination + boot probe) now use the shared classifier (local imports, no circular import);
+(3) dist/recipe_library.json v30 record type fixed checkpoints→diffusion_models in BOTH places
+(models map + recipe rc_url_00178c04a59a06f6); (4) backend/comfy_client.py: NEW
+`_prompt_history_status()` (reads /history status_str=="error" + extracts the REAL exception
+from status.messages), a PRE-CONNECT HISTORY CHECK in listen_progress (already-failed → raise
+the real error immediately; already-completed → return so outputs download), and a REAL-ERROR
+GUARD in the long-window stall watchdog (failed-in-/history → raise the real error instead of
+the generic stall message) — NO thresholds touched (AGENTS.md 5a); (5) knowledge §14.6b added
+(family rule + new error-surfacing behavior) + dist copy synced; (6) verify_built_exe.py +5
+markers (3 comfy_client + 2 recipe_library) + 1 data-file marker — ALL PASS. SMOKE TEST 14/14
+(temp script deleted): classifier v30/v25/krea2*→True, ordinary checkpoints→False, JSON valid +
+both type fixes present, ast.parse clean, no inline "krea2" substring checks left in
+runpod_manager. exe REBUILT — ALL MARKERS IN BUNDLE. PENDING: user verification (test steps in
+chat). WATCH: the stored workflows at recipe_library.json ~L5468/L5610 still reference the v30
+file via ckpt_name — harmless (set_workflow/use_recipe are forbidden; the AI always builds
+fresh), left untouched.
 **START HERE — SESSION 138 (2026-09-24) — "MODS TO MAKE": DUPLICATE-GENERATION GUARD REMOVED + AI/MANUAL UI PATHS MERGED (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user said "mods to make" (§20.1 protocol). Mods_to_make.md `Now:` had TWO items; both
 implemented in one pass, ONE rebuild. (1) **LINE 5 — DUPLICATE-GENERATION GUARD REMOVED:**

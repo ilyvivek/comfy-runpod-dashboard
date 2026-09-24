@@ -1274,8 +1274,24 @@ def _is_krea2_diffusion(filename: str) -> bool:
     23:11 and 23:28 runs: accepted at 23:31:11, zero events for 3+ minutes).
     They MUST be loaded via UNETLoader + CLIPLoader + VAELoader, exactly like
     a diffusion_models entry.
+
+    FAMILY RULE (fix 2026-09-24, seen live: 10+ failed pods in one day): the
+    realismByStableYogi releases (v25 FP8 Turbo, v30 INT8 FP8 Extended, ...)
+    are ALSO raw Krea-2 UNETs with no CLIP/VAE inside. The Civitai version id
+    in the filename changes with EVERY release, so matching one exact filename
+    is whack-a-mole — the v30 file (realismByStableYogi_v30INT8FP8Extended_
+    3215326.safetensors) slipped through, was queued as a "checkpoint",
+    downloaded to models/checkpoints/, and every workflow built on it failed
+    INSTANTLY on the pod ("clip input is invalid: None", "Prompt executed in
+    0.13 s") while the dashboard mislabeled it a 120 s stall. Match the FAMILY
+    prefix instead, plus the explicit known-names set.
     """
-    return "krea2" in (filename or "").lower()
+    fn = (filename or "").lower()
+    if "krea2" in fn:
+        return True
+    if fn.startswith("realismbystableyogi"):
+        return True
+    return fn in _KNOWN_KREA2_DIFFUSION
 
 
 def _clip_loader_type(text_encoder_filename: str) -> str:
@@ -1302,6 +1318,11 @@ def _clip_loader_type(text_encoder_filename: str) -> str:
 # model here if its name does not say "krea".
 _KNOWN_KREA2_DIFFUSION = {
     "realismbystableyogi_v25fp8turbo.safetensors",  # lowercase — compared against the lowercased filename
+    # v30 (fix 2026-09-24, seen live: 10+ failed pods): the replacement file
+    # the AI queued after the v25 URL died — also a raw Krea-2 UNET. The
+    # family-prefix rule in _is_krea2_diffusion covers every future release;
+    # this entry keeps model_max_resolution correct for this exact file.
+    "realismbystableyogi_v30int8fp8extended_3215326.safetensors",
 }
 
 

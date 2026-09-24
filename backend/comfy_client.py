@@ -373,6 +373,42 @@ class ComfyClient:
         except Exception:
             return False
 
+    async def _prompt_history_status(self, prompt_id: str) -> tuple[Optional[str], str]:
+        """Return ("completed" | "failed" | None, real_error_message) from /history.
+
+        ERROR-SURFACING FIX (2026-09-24, seen live: 10+ pods in one day): ComfyUI
+        records a FAILED prompt in /history with status.status_str == "error" and
+        the full exception in status.messages — but the dashboard only ever
+        checked /history for COMPLETION, so an instant workflow failure (e.g.
+        "clip input is invalid: None", "Prompt executed in 0.13 s") surfaced as a
+        vague 120 s "Progress stalled ... VRAM [0.0]" instead of the real error,
+        and the AI's self-correct loop fixed the wrong thing every retry. This
+        reads the REAL status so the caller can fail fast with the actual cause.
+        Never raises: any error returns (None, "").
+        """
+        try:
+            resp = await self._http.get(f"{self.base_url}/history/{prompt_id}")
+            if resp.status_code != 200:
+                return None, ""
+            history = resp.json().get(prompt_id, {})
+            outputs = history.get("outputs") or {}
+            status = history.get("status") or {}
+            if outputs:
+                return "completed", ""
+            if status.get("status_str") == "error":
+                err = ""
+                for m in status.get("messages") or []:
+                    if isinstance(m, (list, tuple)) and m and m[0] == "execution_error":
+                        payload = m[1] if len(m) > 1 else {}
+                        err = f"{payload.get('exception_type')}: {payload.get('exception_message')}"
+                        break
+                return "failed", err or "unknown ComfyUI execution error"
+            if status.get("completed") is True or status.get("status_str") == "success":
+                return "completed", ""
+            return None, ""
+        except Exception:
+            return None, ""
+
     # ComfyUI loader node class + its input field that lists the model files for
     # each models/ folder type. The loader-schema endpoint is the CANONICAL source
     # of what ComfyUI can actually load; on some ComfyUI builds /object_info/{type}
@@ -753,6 +789,29 @@ class ComfyClient:
             )
         ws_url = f"{self.base_url.replace('https://', 'wss://').replace('http://', 'ws://')}/ws?clientId={self.client_id}"
         events: list[dict[str, Any]] = []
+        # PRE-CONNECT HISTORY CHECK (fix 2026-09-24, seen live: 10+ pods): a
+        # workflow that fails INSTANTLY on the pod (e.g. a raw Krea-2 UNET loaded
+        # via CheckpointLoaderSimple — "clip input is invalid: None", "Prompt
+        # executed in 0.13 s") sends its execution_error event BEFORE this stream
+        # connects, so the dashboard saw zero events and the 120 s stall watchdog
+        # mislabeled the instant failure as a "stall". Ask /history FIRST: if the
+        # prompt already finished or already failed, handle it NOW with the REAL
+        # error instead of waiting out any watchdog. Thresholds untouched (5a).
+        pre_status, pre_err = await self._prompt_history_status(prompt_id)
+        if pre_status == "failed":
+            logger.error(
+                "[ComfyClient] Prompt %s ALREADY FAILED on the pod before the progress stream connected. Real error: %s",
+                prompt_id, pre_err,
+            )
+            raise RuntimeError(
+                f"ComfyUI failed this workflow immediately (the error landed before the progress stream connected): {pre_err}"
+            )
+        if pre_status == "completed":
+            logger.info(
+                "[ComfyClient] Prompt %s already COMPLETED on the pod before the stream connected — skipping the wait, the caller can download the outputs.",
+                prompt_id,
+            )
+            return events
         logger.info("[ComfyClient] Connecting to progress stream at %s ...", ws_url)
 
         try:
@@ -818,6 +877,20 @@ class ComfyClient:
                                     prompt_id,
                                 )
                                 break
+                            # REAL-ERROR GUARD (fix 2026-09-24, seen live: 10+ pods):
+                            # /history may show the prompt FAILED with the actual
+                            # exception (e.g. "clip input is invalid: None"). Raise
+                            # THAT instead of the generic stall message so the AI's
+                            # self-correct loop fixes the real cause.
+                            fail_status, fail_err = await self._prompt_history_status(prompt_id)
+                            if fail_status == "failed":
+                                logger.error(
+                                    "[ComfyClient] Progress stream went quiet for prompt %s and /history shows the prompt FAILED on the pod. Real error: %s",
+                                    prompt_id, fail_err,
+                                )
+                                raise RuntimeError(
+                                    f"ComfyUI execution error (from /history): {fail_err}"
+                                )
                             diag = await self._diag_pod_progress_state()
                             logger.error(
                                 "[ComfyClient] Progress STALLED for prompt %s (no event for %.0f s, threshold %.0f s). Diag: %s. Generation cancelled.",

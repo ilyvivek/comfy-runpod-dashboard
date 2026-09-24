@@ -36,6 +36,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("false-stall /history guard (2026-09-13)", "treating as success, not a stall", "string"),
         ("_prompt_completed helper (2026-09-13)", "_prompt_completed", "name"),
         ("honest stall message (2026-09-13)", "The pod did not report completion for this prompt", "string"),
+        # 2026-09-24 (seen live: 10+ pods failed instantly — "clip input is
+        # invalid: None" — but the error event raced past the stream connect,
+        # so the dashboard mislabeled each instant failure a 120 s "stall").
+        ("pre-connect /history failure check (2026-09-24)", "ALREADY FAILED on the pod before the progress stream connected", "string"),
+        ("real-error guard in stall watchdog (2026-09-24)", "ComfyUI execution error (from /history)", "string"),
+        ("_prompt_history_status helper (2026-09-24)", "_prompt_history_status", "name"),
     ],
     "backend.runpod_manager": [
         # 2026-09-24 (Mods_to_make.md line 19): stray-pod scanner — READ-ONLY
@@ -337,6 +343,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # also set a model's download URL (user-approved card, http-s validated).
         ("edit_model_notes url handler (2026-09-23)", "User-approved URL update on model", "string"),
         ("edit_model_notes url validation (2026-09-23)", "must start with http:// or https://", "string"),
+        # 2026-09-24 (seen live: 10+ failed pods): the realismByStableYogi
+        # family (v25/v30/...) are raw Krea-2 UNETs — the v30 file slipped the
+        # "krea2"-substring check, was queued as a checkpoint, and every
+        # workflow on it failed instantly. The FAMILY RULE docstring + the v30
+        # known-name entry are the freshness proof.
+        ("realismByStableYogi family rule (2026-09-24)", "FAMILY RULE (fix 2026-09-24", "string"),
+        ("known krea2 v30 filename (2026-09-24)", "realismbystableyogi_v30int8fp8extended_3215326.safetensors", "string"),
     ],
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),
@@ -442,6 +455,7 @@ def main() -> int:
     # verified by reading the dist copy directly instead.
     data_file_markers = [
         ("dist/assistant_knowledge.md", "NO EXAMPLES IN THE INSTRUCTIONS"),
+        ("dist/assistant_knowledge.md", "14.6b The realismByStableYogi family"),
         ("dist/assistant_knowledge.md", "READ EVERY MODEL BEFORE CHOOSING"),
         ("dist/assistant_knowledge.md", "COMPARISON TAGS (user request 2026-09-24)"),
     ]

@@ -1,12 +1,12 @@
 Now: 
 
-Let's add the Generation Queue with all the queued images and jobs to the snapshot that is sent to the AI so that it can also see what was enqueued. 
-
-
+For every experiment that is designed, it must first think through everything that needs to be tested, every angle, every scenario, even every model/loras, etc. Then, if the AI agent decides to only test a few of them in that set of tests, it should note what else it needs to test in its output and present the guidelines edits so that future experiment ideas are tracked. For example, if I ask to experiment with posing, the AI agent needs to think of every pose possible in various scenarios, models, etc. It is very difficult to test everything in the same experiment, but it would be a waste to lose those ideas when the conversation is cleared, so in its output it should present the future experiment ideas as guidelines edits (red/green edits) so those ideas are saved for future experiments. The reason for this is because I asked to experiment with the breasts and there are a lot of models and loras that target the look of the breasts, but only so many can be tested at a time. So, the AI agent needs to consider every one of the models/loras and other things too that concern the breasts, design the current experiment, and create the guideline edits to track any experiments and considerations that are not tested in the current session. Is this a good idea? Any blind spots or enhancements? How would the output work with having to output both the plan for the experiment and the guideline edits? Is that possible? Does the app handle this already?
 
 To verify: 
 
 Perform a look through of all the GPU reliability and tracking functionality to make sure everything is working as intended. Each time you check this, bring it to my attention, but do not delete it, even if I ask to automatically delete items in this section. Only the user can delete this manually. This is to ensure we keep an eye on the GPU tracking functionality for a while to ensure it works properly long term. 
+
+Let's add the Generation Queue with all the queued images and jobs to the snapshot that is sent to the AI so that it can also see what was enqueued. 
 
 I noticed that there is a difference in the UI between when I start a generation with the AI agent and manually with the "Launch Pod" button, like the four lights above the logs. In fact, there are some things, logs, etc. that exist when the AI agent starts the generation but missing when "Launch Pod" button, and vice versa. I want you to merge the two so that both show all the features, logs, UI elements, etc. 
 
@@ -15,8 +15,6 @@ Is there a guard in the app that prevents duplicate image generations with the s
 Now when I have multiple images in queue and the first one generates and the feedback window appears and I am typing out the feedback while the second image is being generated, it resets my feedback and displays the second image in the viewer once the second image generates, which is really annoying. Instead, if there is another image viewer open, any other image generations should not be displayed immediately. It should just silently be added to the gallery for the user to open after they are done with the first image. 
 
 Let's fix the "Native clipboard copy returned false" error so that any text that is copied from the app copies to the native clipboard like any other text in any other app. 
-
-I am not able to see the feedback I gave for an image when I reopen its feedback window. This is important because if I decide I want to add something to the feedback or change it, we need the app to provide the AI agent with both versions of the feedback so it can compare the two and understand how it needs to adjust the guidelines. For example, if I decide I want to change something about the posing in the image, I can adjust it and the AI will recognize that I changed the posing feedback, remove the parts of the guidelines that were affected by the previous feedback, and apply the new feedback appropriately so that the guidelines only reflect the updated feedback. 
 
 I want you to add to the AI instructions for the Occasional tier guidelines that they are simply a pool of concepts and features that the user has reported that they like or dislike and their opinions on previous generations. The AI agent must be very selective with how it selects these features to include in the image generations and it must select ONLY if it really fits the concept of the image and will actually enhancement the image and add meaningfully to the narrative or aesthetic. It must be very critical of the features and concepts it selects from the Occasional tier and if there is even a slight hint of doubt that it doesn't fit the designed image, it should reject that concept to avoid including repetitive concepts or nonsense that doesn't fit into the image. 
 
@@ -27,8 +25,6 @@ Take a look through the recent AI agent outputs and the concept trails. I found 
 Now, I realize we have the app look for the model info from Civitai, but currently, this only works for Civitai links. Is there a way to also just perform a search for non-Civitai links using the model name to get the info from Civitai? This should be a fallback for models that the app cannot get the info for using the link. Let's explore this more. 
 
 Now, there is so much latency when I am scrolling and it is not smooth. This appeared after the comparison panel mods and fixes. What happened?
-
-I have been having issues with the tarball attempt for downloading ComfyUI. What is happening? But, when it does not do the tarball attempt, it works beautifully and downloads ComfyUI quickly. How can we get the pod set up, ComfyUI, model downloads to set up quicky and consistently?
 
 Also, when I asked for another image while one was being generated, it created a very similar prompt, reused the same models and loras, and queued the image. It needs to generate images that are unique without repetition. But, it was able to run through the queue continuously and generate all the image that were queued. We just need to get it to create new images that are unique and developed independently. 
 

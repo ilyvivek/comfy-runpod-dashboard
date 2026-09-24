@@ -577,6 +577,13 @@ class RunPodManager:
         # Resolve Civitai download URLs to their final R2 URLs before embedding
         resolved_models = []
         seen_filenames: set[str] = set()
+        # SHARED CLASSIFIER (fix 2026-09-24, seen live: 10+ failed pods): the
+        # inline "krea2" substring check missed the realismByStableYogi family
+        # (raw Krea-2 UNETs whose filename says neither "krea2" nor a known
+        # name) — the v30 file downloaded to models/checkpoints/ and every
+        # workflow built on it failed instantly ("clip input is invalid: None").
+        # Use the same family-aware classifier as build_workflow_from_models.
+        from backend.recipe_library import _is_krea2_diffusion
         for m in models:
             mtype = m.get("type", "checkpoints")
             url = m.get("url", "")
@@ -587,7 +594,7 @@ class RunPodManager:
             # that folder) — downloading it to models/checkpoints/ while the
             # workflow uses UNETLoader would make ComfyUI reject it with
             # "unet_name not in []". Mirrors build_workflow_from_models.
-            if mtype == "checkpoints" and "krea2" in (filename or "").lower():
+            if mtype == "checkpoints" and _is_krea2_diffusion(filename):
                 logger.info(
                     "[PodManager] Reclassified Krea-2 checkpoint '%s' as diffusion_models for the download destination (raw UNET).",
                     filename,
@@ -1957,10 +1964,15 @@ class RunPodManager:
         # and is loaded via UNETLoader. Probe it as diffusion_models so the
         # boot stage-4 check confirms the file is visible where the graph
         # will look for it.
+        # SHARED CLASSIFIER (fix 2026-09-24): family-aware Krea-2 detection —
+        # the inline "krea2" substring missed realismByStableYogi releases, so
+        # the boot probe looked for the file in models/checkpoints/ while the
+        # (fixed) workflow looks in models/diffusion_models/.
+        from backend.recipe_library import _is_krea2_diffusion
         queued = [
             {**m, "type": "diffusion_models"}
             if str(m.get("type") or "").lower() == "checkpoints"
-            and "krea2" in str(m.get("filename") or "").lower()
+            and _is_krea2_diffusion(str(m.get("filename") or ""))
             else m
             for m in queued
         ]
