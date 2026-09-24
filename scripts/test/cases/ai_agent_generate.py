@@ -51,6 +51,16 @@ HEADLESS = os.getenv("CRD_TEST_HEADLESS", "1") in ("1", "true", "yes")
 # harness sets the #gpu-select dropdown like a user would — the frontend sends
 # the selected id with every agent run as user_gpu_id.
 GPU_PIN = os.getenv("CRD_TEST_GPU", "")
+# GPU PREFERENCES (user request 2026-09-24: "have the harness add the working
+# GPU to favorites and the failed GPU to blacklist"): the harness sets the
+# USER-OWNED GPU preferences through the same API the UI buttons use, BEFORE
+# the run, so the auto-pick exercises the favorites/blacklist ladder.
+#   CRD_TEST_FAVORITE_GPU      label substring to FAVORITE (e.g. "RTX A5000")
+#   CRD_TEST_BLACKLIST_GPU     label substring to BLACKLIST (e.g. "RTX 3090")
+#   CRD_TEST_BLACKLIST_CLOUDS  comma list of clouds (default "COMMUNITY,SECURE")
+FAVORITE_GPU = os.getenv("CRD_TEST_FAVORITE_GPU", "")
+BLACKLIST_GPU = os.getenv("CRD_TEST_BLACKLIST_GPU", "")
+BLACKLIST_CLOUDS = [c.strip().upper() for c in os.getenv("CRD_TEST_BLACKLIST_CLOUDS", "COMMUNITY,SECURE").split(",") if c.strip()]
 
 # Log milestones (the app's real log lines — see backend/agent_loop.py).
 RUN_STARTED_RE = re.compile(r"\[AgentLoop\] Run (\S+) started")
@@ -138,6 +148,49 @@ def _find_new_output(harness: dict, before: set[str]) -> str | None:
     return sorted(new)[0] if new else None
 
 
+def _find_gpu_by_label(harness: dict, label_sub: str) -> tuple[str, str] | None:
+    """Find a GPU in the catalog by label substring. Returns (id, label).
+
+    SHORTEST-LABEL RULE (fix 2026-09-24, seen live): the catalog labels are
+    e.g. "RTX 3090 · 24 GB VRAM" AND "RTX 3090 Ti · 24 GB VRAM" — a plain
+    "RTX 3090" substring matches BOTH, and first-match order once picked the
+    wrong one (the blacklist silently missed). When several GPUs match, the
+    SHORTEST label wins (the exact type, not a longer variant of it).
+    """
+    gpus = harness["http_get"]("/api/gpus") or []
+    items = gpus if isinstance(gpus, list) else (gpus.get("gpus") or [])
+    hits = [(str(g.get("id") or ""), str(g.get("label") or "")) for g in items
+            if label_sub.lower() in str(g.get("label") or "").lower()]
+    if not hits:
+        return None
+    return sorted(hits, key=lambda h: len(h[1]))[0]
+
+
+def _apply_gpu_preferences(harness: dict) -> None:
+    """Set the USER-OWNED GPU favorites / blacklist through the same API the
+    UI buttons use (POST /api/gpu/preferences), so the auto-pick ladder
+    exercises the favorites-first / blacklist-filtered order (user request
+    2026-09-24). Loud log lines so the setup is visible in the run output."""
+    if FAVORITE_GPU:
+        hit = _find_gpu_by_label(harness, FAVORITE_GPU)
+        if hit:
+            res = harness["http_post"]("/api/gpu/preferences", {"action": "favorite", "gpu_id": hit[0], "label": hit[1]})
+            _log(harness, f"FAVORITE set: {hit[1]} -> {res}")
+        else:
+            _log(harness, f"WARNING: no GPU matching '{FAVORITE_GPU}' in the catalog — favorite NOT set.")
+    if BLACKLIST_GPU:
+        hit = _find_gpu_by_label(harness, BLACKLIST_GPU)
+        if hit:
+            for cloud in BLACKLIST_CLOUDS:
+                res = harness["http_post"]("/api/gpu/preferences", {
+                    "action": "blacklist", "gpu_id": hit[0], "cloud": cloud,
+                    "label": hit[1], "reason": "harness: slow/failed node (2026-09-24 campaign)",
+                })
+                _log(harness, f"BLACKLIST set: {hit[1]} @{cloud} -> {res}")
+        else:
+            _log(harness, f"WARNING: no GPU matching '{BLACKLIST_GPU}' in the catalog — blacklist NOT set.")
+
+
 async def _setup(harness: dict) -> None:
     driver = AppDriver(
         cdp_port=harness["cdp_port"],
@@ -175,6 +228,9 @@ async def _setup(harness: dict) -> None:
             await driver.set_gpu(GPU_PIN, timeout_s=10.0)
         except Exception as e:  # noqa: BLE001
             print(f"[harness ai_agent_generate] GPU pin to '{GPU_PIN}' failed (app will auto-pick): {e}", flush=True)
+    # GPU PREFERENCES (user request 2026-09-24): set favorites / blacklist
+    # BEFORE the run so the auto-pick ladder exercises them.
+    _apply_gpu_preferences(harness)
 
 
 def _rest_kill_all_pods() -> str:

@@ -1,7 +1,40 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-thirty-second handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-thirty-third handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 133 (2026-09-24) — GPU-FEATURES HARNESS CAMPAIGN: LAUNCH-BLOCKER FIXED + ALL GPU FEATURES PROVEN LIVE + 10 RUNS (streak best 2/3; user STOPPED testing — no more harness runs):**
+the user asked for harness runs until 3 CONSECUTIVE sub-5-min generations, then (after run 3 failed on
+a slow RTX 3090) redirected: explain the GPU features, have the harness SET them (favorite the working
+GPU, blacklist the failed one), and experiment with manual GPU pins. (1) **LAUNCH-BLOCKER FIXED
+(session-132 regression, seen live run 0):** `create_pod` imported `pair_key` but called `_pair_key`
+→ NameError on EVERY launch; the crash ALSO escaped before any reset, leaving `_creating=True` wedged
+(every later launch refused "a pod is already active or being created"; the self-correct retry was
+refused too). FIX in backend/runpod_manager.py: import `pair_key as _pair_key` + a WEDGE GUARD
+(try/except around the whole prefs/ladder-prep block: resets `_creating` + status=error + re-raise,
+loud "[PodManager] GPU preferences/ladder-prep FAILED — pod-state guard reset" log). exe REBUILT —
+ALL MARKERS IN BUNDLE (new marker "ladder-prep wedge guard"; a marker on the import statement itself
+is IMPOSSIBLE — "pair_key as _pair_key" is source text, the bound name is a co_varnames local the
+walker never collects; documented in scripts/verify_built_exe.py). (2) **HARNESS GPU-PREFS SUPPORT
+(test-only, NOT bundled):** scripts/test/cases/ai_agent_generate.py gained CRD_TEST_FAVORITE_GPU /
+CRD_TEST_BLACKLIST_GPU / CRD_TEST_BLACKLIST_CLOUDS (POSTs /api/gpu/preferences like the UI buttons)
++ a SHORTEST-LABEL matcher (a plain "RTX 3090" substring matches "RTX 3090 Ti" too — first-match
+once silently missed; shortest label wins). (3) **10 RUNS (prompt "Create image", 5-min cap):**
+run 1-2 PASS (A5000 SECURE, 2:53 / 4:27, boots 54/57 s); run 3 FAIL (3090 COMMUNITY, boot 160 s);
+run 4 FAIL (favorite A5000 tried FIRST — PROVEN — sold out both clouds; A4500 COMMUNITY 2.9 MB/s,
+15 stalls); run 5 FAIL (BLACKLIST PROVEN — "[AgentLoop] Blacklist removed 1 GPU type(s)"; 3090 never
+attempted; L4 SECURE slow); run 6 FAIL (4090 SECURE slow node 2-6 MB/s); run 7 PASS (4090 SECURE
+fast node, 3:56, boot 53 s); run 8 FAIL (3090 Ti pinned → sold out → "GPU favorites first (after
+your manual pick)" fallback PROVEN, A5000 landed; AI plan latency 150 s+ ate the cap); run 9 FAIL
+(4090, boot 185 s, 7-model ~25 GB set); run 10 FAIL (4090, boot never finished). STREAK best 2/3 —
+the dominant failure cause is NODE DOWNLOAD-SPEED VARIANCE (2-23 MB/s on 12-25 GB model sets) plus
+AI planning latency, NOT the GPU features. (4) **USER STATE:** dist/gpu_preferences.json has
+favorite=[NVIDIA RTX A5000], blacklist={RTX 3090|COMMUNITY, RTX 3090|SECURE} (set BY THE HARNESS at
+the user's request — the user may change them in the UI). dist/gpu_stats.json now holds the decision
+data: A5000 SECURE 3 launches boots [53.8/56.8/71.4] 0 stalls 2 ok/1 bad; 4090 SECURE 4 launches
+boots [53.4/184.7] 28 stalls 1 ok/1 bad; 3090 COMMUNITY boot 159.7 0 ok/1 bad; A4500 COMMUNITY 15
+stalls 0 boots; L4 SECURE 14 stalls 0 boots. (5) 0 orphan pods after EVERY run (kill_pods verified).
+PENDING: user decides favorites/blacklists from the gpu_stats data; the 3-consecutive streak goal is
+OPEN (resume anytime with the same harness command).
 **START HERE — SESSION 132 (2026-09-24) — GPU FAVORITES + BLACKLIST (PER GPU+CLOUD PAIR) + STRICT GPU MODE + RELIABILITY STATS (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user reported unstable GPU nodes (slow pod setup / ComfyUI / model downloads) and asked (1) whether
 a specific GPU can be pinned and (2) for favorites + blacklist with auto-selection order. LIVE-CONFIRMED
@@ -2543,6 +2576,19 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3BN. GPU-FEATURES CAMPAIGN WRAP (session 133, 2026-09-24 — user STOPPED testing; decisions pending)
+
+The 10-run campaign is DONE (details in the SESSION 133 START HERE block at the top). The user's
+open decisions, with the gpu_stats.json evidence: (a) whether to KEEP the harness-set favorite
+(RTX A5000) and blacklist (RTX 3090 both clouds) or edit them in the UI; (b) whether to also
+blacklist the two terrible pairs the campaign exposed — RTX A4500 COMMUNITY (15 stalls, 2.9 MB/s)
+and L4 SECURE (14 stalls, ~12 MB/s) — ONLY the user may blacklist (same mandate as models);
+(c) whether to resume the 3-consecutive sub-5-min streak (best 2/3; the dominant failure cause is
+node download-speed variance 2-23 MB/s on 12-25 GB model sets + AI planning latency, NOT the GPU
+features — the features all behaved exactly as designed). The harness GPU-prefs env vars
+(CRD_TEST_FAVORITE_GPU / CRD_TEST_BLACKLIST_GPU / CRD_TEST_BLACKLIST_CLOUDS) are permanent
+test-only additions to scripts/test/cases/ai_agent_generate.py.
 
 ### 3BM. GENERATION DEBUGGING IS THE USER'S STATED NEXT FOCUS (session 131, 2026-09-24)
 

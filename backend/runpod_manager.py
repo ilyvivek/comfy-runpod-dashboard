@@ -1294,68 +1294,78 @@ class RunPodManager:
         # first), then the general pool (cheapest first). The VRAM floor and
         # the REST-enum filter above are UNCHANGED and still apply.
         try:
-            from backend.gpu_preferences import blacklisted_pairs, favorite_ids, pair_key
+            from backend.gpu_preferences import blacklisted_pairs, favorite_ids, pair_key as _pair_key
             _fav_ids = set(favorite_ids())
             _black_keys = blacklisted_pairs()
         except Exception as _gp_exc:  # never let prefs break a launch
             logger.warning("[PodManager] GPU preferences unavailable (%s) — launching with the plain price ladder.", _gp_exc)
             _fav_ids, _black_keys = set(), set()
-        if _black_keys:
-            # MANUAL PICK ON A BLACKLISTED TYPE: refuse honestly (never
-            # silently substitute another GPU — user mandate 2026-09-24).
-            if _pair_key(gpu_id, "COMMUNITY") in _black_keys and _pair_key(gpu_id, "SECURE") in _black_keys:
-                self._creating = False
-                self.state.status = "error"
-                raise RuntimeError(
-                    f"The GPU you picked ('{gpu_label}') is blacklisted on BOTH clouds. "
-                    "Remove it from the blacklist (GPU panel) or pick a different GPU."
+        try:
+            # WEDGE GUARD (fix 2026-09-24, seen live 13:18 run): an unexpected
+            # error in this prefs/ladder-prep code used to escape WITHOUT
+            # resetting the in-flight guard, leaving creating=True forever —
+            # every later launch was then refused with "a pod is already
+            # active or being created". Reset the guard and re-raise.
+            if _black_keys:
+                # MANUAL PICK ON A BLACKLISTED TYPE: refuse honestly (never
+                # silently substitute another GPU — user mandate 2026-09-24).
+                if _pair_key(gpu_id, "COMMUNITY") in _black_keys and _pair_key(gpu_id, "SECURE") in _black_keys:
+                    raise RuntimeError(
+                        f"The GPU you picked ('{gpu_label}') is blacklisted on BOTH clouds. "
+                        "Remove it from the blacklist (GPU panel) or pick a different GPU."
+                    )
+                # A GPU blacklisted on BOTH clouds is dropped from the general
+                # ladder entirely; a partially-blacklisted GPU keeps its allowed
+                # cloud (the pair filter below drops just the blocked one).
+                _fully = {a["id"] for a in attempts if a.get("id") != gpu_id
+                          and _pair_key(a["id"], "COMMUNITY") in _black_keys
+                          and _pair_key(a["id"], "SECURE") in _black_keys}
+                if _fully:
+                    attempts = [a for a in attempts if a.get("id") not in _fully]
+                    logger.warning(
+                        "[PodManager] Blacklist: dropped %d GPU type(s) blacklisted on BOTH clouds (never attempted): %s",
+                        len(_fully), sorted(_fully),
+                    )
+            user_gpu = attempts[0]
+            rest = attempts[1:]
+            user_options = sorted(((user_gpu, c) for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
+            rest_options = sorted(((g, c) for g in rest for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
+            _fav_opts = [(g, c) for (g, c) in rest_options if g.get("id") in _fav_ids]
+            _rest_opts = [(g, c) for (g, c) in rest_options if g.get("id") not in _fav_ids]
+            options = user_options + _fav_opts + _rest_opts
+            if _fav_opts:
+                logger.info(
+                    "[PodManager] GPU favorites first (after your manual pick): %s — then the general pool.",
+                    [f"{g['label']} @{c}" for g, c in _fav_opts[:6]] + (["..."] if len(_fav_opts) > 6 else []),
                 )
-            # A GPU blacklisted on BOTH clouds is dropped from the general
-            # ladder entirely; a partially-blacklisted GPU keeps its allowed
-            # cloud (the pair filter below drops just the blocked one).
-            _fully = {a["id"] for a in attempts if a.get("id") != gpu_id
-                      and _pair_key(a["id"], "COMMUNITY") in _black_keys
-                      and _pair_key(a["id"], "SECURE") in _black_keys}
-            if _fully:
-                attempts = [a for a in attempts if a.get("id") not in _fully]
+            # BLACKLISTED PAIR FILTER: each blacklisted (GPU, cloud) attempt is
+            # dropped with a loud, countable log line.
+            _kept: list[tuple[dict[str, Any], str]] = []
+            _skipped_pairs: list[str] = []
+            for _g, _c in options:
+                if _pair_key(_g.get("id", ""), _c) in _black_keys:
+                    _skipped_pairs.append(f"{_g['label']} @{_c}")
+                else:
+                    _kept.append((_g, _c))
+            if _skipped_pairs:
                 logger.warning(
-                    "[PodManager] Blacklist: dropped %d GPU type(s) blacklisted on BOTH clouds (never attempted): %s",
-                    len(_fully), sorted(_fully),
+                    "[PodManager] Blacklist: %d ladder option(s) skipped (user-blacklisted GPU+cloud pairs, never attempted): %s",
+                    len(_skipped_pairs), ", ".join(_skipped_pairs),
                 )
-        user_gpu = attempts[0]
-        rest = attempts[1:]
-        user_options = sorted(((user_gpu, c) for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
-        rest_options = sorted(((g, c) for g in rest for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
-        _fav_opts = [(g, c) for (g, c) in rest_options if g.get("id") in _fav_ids]
-        _rest_opts = [(g, c) for (g, c) in rest_options if g.get("id") not in _fav_ids]
-        options = user_options + _fav_opts + _rest_opts
-        if _fav_opts:
-            logger.info(
-                "[PodManager] GPU favorites first (after your manual pick): %s — then the general pool.",
-                [f"{g['label']} @{c}" for g, c in _fav_opts[:6]] + (["..."] if len(_fav_opts) > 6 else []),
+            options = _kept
+            if not options:
+                raise RuntimeError(
+                    "Every GPU/cloud option is blacklisted right now. "
+                    "Remove some GPUs from the blacklist (GPU panel) and try again."
+                )
+        except Exception as _ladder_exc:
+            logger.error(
+                "[PodManager] GPU preferences/ladder-prep FAILED — pod-state guard reset so the app can never wedge: %s",
+                _redact(str(_ladder_exc)),
             )
-        # BLACKLISTED PAIR FILTER: each blacklisted (GPU, cloud) attempt is
-        # dropped with a loud, countable log line.
-        _kept: list[tuple[dict[str, Any], str]] = []
-        _skipped_pairs: list[str] = []
-        for _g, _c in options:
-            if _pair_key(_g.get("id", ""), _c) in _black_keys:
-                _skipped_pairs.append(f"{_g['label']} @{_c}")
-            else:
-                _kept.append((_g, _c))
-        if _skipped_pairs:
-            logger.warning(
-                "[PodManager] Blacklist: %d ladder option(s) skipped (user-blacklisted GPU+cloud pairs, never attempted): %s",
-                len(_skipped_pairs), ", ".join(_skipped_pairs),
-            )
-        options = _kept
-        if not options:
             self._creating = False
             self.state.status = "error"
-            raise RuntimeError(
-                "Every GPU/cloud option is blacklisted right now. "
-                "Remove some GPUs from the blacklist (GPU panel) and try again."
-            )
+            raise
 
         # VRAM FLOOR (fix 2026-08-26, seen live): the ladder used to walk
         # cheapest-first across ALL GPUs with NO VRAM check. When the user's

@@ -66,6 +66,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-24 (user request): GPU favorites + blacklist + stats hooks.
         ("deploy ladder blacklist filter (2026-09-24)", "user-blacklisted GPU+cloud pairs, never attempted", "string"),
         ("deploy ladder favorites first (2026-09-24)", "GPU favorites first (after your manual pick)", "string"),
+        # The wedge-guard string sits in the SAME edited block as the
+        # pair_key-as-_pair_key import fix, so its presence proves the fresh
+        # module (whole-file compile) is bundled. The import statement itself
+        # has NO string constant ("pair_key as _pair_key" is source text; the
+        # bound name is a co_varnames local the walker never collects) — a
+        # marker for it can NEVER pass (marker lesson 2026-09-24).
+        ("ladder-prep wedge guard (2026-09-24)", "pod-state guard reset so the app can never wedge", "string"),
         ("gpu stats launch hook (2026-09-24)", "GPU stats launch record failed", "string"),
         ("gpu stats boot hook (2026-09-24)", "GPU stats boot record failed", "string"),
         # 2026-09-23 (Mods_to_make.md "Now"): second-precision runtime so the
