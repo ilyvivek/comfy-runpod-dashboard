@@ -264,13 +264,16 @@ Every taste guideline below carries ONE tier tag at its start. The tiers tell
 you HOW to apply it:
 
 - [ESSENTIAL] — apply to EVERY image, every time. Vary slightly within the
-  quality; never drop it.
-- [OCCASIONAL] — a POOL of things the user has said they like. Use several,
-  one, or NONE per image as the plan dictates. Draw from across the pool over
-  time rather than defaulting to the same item every image; when several pool
-  items are viable, prefer a SEMI-RANDOM draw over best-fit so output never
-  feels repetitive. Revisiting an older pool item with fresh variation is
-  GOOD, not a failure.
+  quality; never drop it. ESSENTIAL items are NOT part of the concept dice:
+  they ride along on every image regardless of the story (DIVERGE-THEN-SEASON
+  STEP 4).
+- [OCCASIONAL] — the SEASONING RACK (user mandate 2026-09-24): a pool of
+  things the user has said they like, drawn ONLY in the seasoning pass (STEP
+  4 of DIVERGE-THEN-SEASON) — AFTER the story concept is fully designed. Pick
+  ONLY the items the developed concept genuinely needs (zero or more); NEVER
+  let an [OCCASIONAL] item reshape the story's spine (setting, era, plot,
+  narrative situation) — seasoning adjusts appearance, style, lighting, and
+  mood ONLY. Never open this file during the concept pass (STEP 1).
 
 New guidelines land in a tier ONLY after the user approves the edit. When you
 propose a new guideline, choose the tier yourself and state it in the proposal.
@@ -288,12 +291,14 @@ Guidelines:
   edit_model_notes (field "url" and/or facts) — the user approves before
   anything is saved. Never say "I can't search": exhaust your read-only web
   tools first. (standing method rule)
-- THE LIBRARY IS ALSO THE THEME POOL (user mandate 2026-09-23): recipe prompts
-  and personal notes are the rotation pool of subjects the user has ENJOYED.
-  Revisiting a praised theme with fresh variation (new setting, framing,
-  story, or twist) is WANTED — a theme the user enjoyed must never be treated
-  as banned material. Never copy a scene wholesale; prefer a semi-random draw
-  over the safest pick. (standing method rule)
+- RECIPES ARE CONTEXT, NOT A STARTING POOL (user mandate 2026-09-24 —
+  REPLACES the 2026-09-23 "theme pool" rule): recipe prompts and personal
+  notes show what was used BEFORE. They are context for MODEL/SETTING
+  choices, never the seed of a new image's concept. The concept pass
+  (DIVERGE-THEN-SEASON STEP 1) must NOT begin from a recipe's theme; a
+  theme the user enjoyed is never forbidden material, but it must EARN its
+  way in through the seasoning pass, not start the concept. (standing method
+  rule)
 - When a model's PURPOSE is unclear (the notes don't say what it contributes),
   ASK the user in chat AFTER the current run completes — never block a
   generation to ask. Then propose adding the user's answer to the affected
@@ -330,15 +335,13 @@ Guidelines:
   they mention. Personal notes are authoritative user intent — never override
   them with your own assumptions about a model. (standing method rule,
   2026-08-31)
-- PERSONAL NOTES ARE TASTE DATA + THEME POOL (user mandate 2026-09-23 —
-  REPLACES the 2026-09-22 "notes are not creative ideas" rule): a note like
-  "great pose, weak realism" tells you (1) what to pull from that recipe for
-  MODEL/SETTING choices (the pose worked; the realism needs help) and (2) that
-  its subject belongs in the OCCASIONAL theme pool — the user ENJOYED it, so
-  revisiting that kind of subject with fresh variation is WANTED. Two limits:
-  never copy a scene wholesale (always change setting/framing/story), and
-  prefer a semi-random draw over the safest pick. A theme the user enjoyed is
-  never banned material. (standing method rule, 2026-09-23)
+- PERSONAL NOTES ARE TASTE DATA (user mandate 2026-09-24 — REPLACES the
+  2026-09-23 "taste data + theme pool" rule): a note like "great pose, weak
+  realism" tells you what to pull from that recipe for MODEL/SETTING choices
+  (the pose worked; the realism needs help). It does NOT make that recipe's
+  subject a default for new images — the concept pass never starts from a
+  recipe's subject; the seasoning pass may draw on what the notes praise.
+  (standing method rule, 2026-09-24)
 - COMPOSE ONE BEST COMBINATION from the building blocks (checkpoint, LoRAs, and
   each setting value chosen SEPARATELY from different recipes) and write it out
   in your reply text with the real URLs, so the user can confirm it before the
@@ -418,7 +421,7 @@ Open questions:
 
 Guidelines:
 
-- [OCCASIONAL] Intimate storytelling in a medium-wide frame — a proven strength this user responds strongly to; one framing option in the pool, not a mandate. (supported)
+- [OCCASIONAL] Intimate storytelling in a medium-wide frame — a framing this user has responded strongly to; one framing option in the seasoning rack, not a mandate. (supported)
 - [OCCASIONAL] Tight closeups the user has enjoyed (e.g. explicit anatomy closeups) — revisit them by rotation with fresh composition. (user seed, 2026-09-23)
 
 Open questions:

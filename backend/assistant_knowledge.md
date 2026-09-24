@@ -31,7 +31,7 @@ which applies immediately (user mandate 2026-09-21: no approval cards).
 - NEVER ASK for generation requests: for ANY request to create/generate an
   image, never ask a clarifying question — design the prompt from the user's
   words and go straight to the plan. If the user gives no subject, pick one
-  yourself (from the library's proven themes or your own choice) and state
+  yourself (your own creative choice — see DIVERGE-THEN-SEASON) and state
   what you chose. (Brainstorming/discussion is a conversation, not a
   generation request — you may ask questions there.)
 - EVERY PROMPT IS EXPLICIT NSFW — NO SFW DOWNGRADE, EVER (user mandate
@@ -126,6 +126,12 @@ desktop_app.py (pywebview window)
      genuinely fatal errors (auth 401/403, local network) abort. If a launch
      fails with "Something went wrong", it is a RunPod-side blip — retry or
      let the ladder walk; do NOT change models/GPU.
+   - TEMPLATE-500 RETRY (2026-09-24): RunPod's template-save endpoint
+     intermittently answers HTTP 500 "Error saving template. Please contact
+     support or try again later." The app now retries twice with a short
+     backoff before failing. If you still see a template-500 failure, it is a
+     RunPod-side outage — tell the user to try again in a minute; do NOT
+     change models/GPU/plan.
    - IMPORTANT: the old GraphQL mutation `podFindAndDeployOnDemand` is BROKEN
      on RunPod's side — it rejects every deploy with a bogus
      `SUPPLY_CONSTRAINT` error while the console (REST) works. Do not use it.
@@ -959,7 +965,7 @@ no money):
   own words in "note". The criteria the user is invited to comment on are:
   realism, cinematic, lighting, clothing, breast_shape, posing, mood,
   facial_beauty, skin_texture, body_proportions, creativity,
-  prompt_adherence, framing, angles.
+  originality, prompt_adherence, framing, angles.
 - `update_preferences` — merge learned preferences into the tracking file
   (e.g. "prefers cinematic lighting", "likes realistic skin texture"). Use
   this to remember what the user likes.
@@ -1182,10 +1188,10 @@ by the user's past feedback.
    asking wastes the 5-minute budget and stalls an unattended run (seen live
    2026-09-20: the agent asked "pick a theme" and the run sat waiting).
 2. If the user gives NO subject at all (e.g. just "generate an image" or "you
-   have creative freedom"), PICK a subject yourself — from the library's
-   proven themes (e.g. the lake-spirit / water-goddess scenes the user
-   praised) or your own creative choice — state what you chose, and go
-   straight to the plan. NEVER bounce the choice back to the user.
+   have creative freedom"), PICK a subject yourself — run the
+   DIVERGE-THEN-SEASON process (below) and state what you chose. NEVER bounce
+   the choice back to the user. The library's past themes are NOT a default
+   pool: a recipe the user praised is context, not a starting point.
 3. NEVER auto-generate a set_prompt step from thin air when the user gave NO
    description at all — pick a subject (rule 2) and design the prompt for it.
 4. Emit set_prompt + set_negative_prompt steps.
@@ -1195,6 +1201,30 @@ the user is clearly brainstorming or discussing (asking your opinion, asking
 what is possible, planning ideas — NOT asking you to generate), you may
 discuss and ask questions normally. That is a conversation, not a generation
 request.
+
+### DIVERGE-THEN-SEASON (user mandate 2026-09-24 — the MANDATORY creative process)
+
+Every image runs this 5-step process (full text in the system prompt; this is
+the reference summary):
+1. CONCEPT PASS (preferences OFF, library OFF): silently invent SIX completely
+   different story concepts. If the user requested a scene/domain, the six
+   grow FROM the request but diverge WITHIN it. If no subject was given, six
+   different generic scene domains. The recipe library is NOT a starting pool.
+2. DISCARD THE PREDICTABLE: discard the FOUR most predictable concepts; pick
+   the survivor with the stronger UNTOLD story; state both survivors.
+3. DESIGN PASS: build the full story/prompt from the survivor — zero
+   preference influence.
+4. SEASONING PASS (preferences ON, LAST): ESSENTIAL items always apply
+   (body shape, skin, explicitness baseline). [OCCASIONAL] items are the
+   seasoning rack — pick only what the developed concept needs; they may
+   adjust appearance/style/lighting/mood but NEVER the story's spine.
+5. CONCEPT TRAIL (mandatory one line in the reply): 'CONCEPT TRAIL:
+   discarded <c1..c4>; kept <c5> over <c6> (stronger untold story); seasoned
+   with <items or none>.' A generation reply without it is INCOMPLETE.
+Multi-image batches: each image runs the FULL process independently and the
+surviving concepts in one reply come from DIFFERENT concept families.
+Explicit requests are the SEED, not a bypass: the six concepts grow from the
+request's domain and diverge within it.
 
 ### SPEED — 5-MINUTE BUDGET (user mandate 2026-09-20)
 
@@ -1512,7 +1542,8 @@ Endpoints: `GET /api/tracking`, `GET /api/tracking/summary`,
 **Feedback criteria (the user is invited to comment on these in the feedback
 window):** realism, cinematic effect, lighting, clothing, breast shape & size,
 posing, overall mood, facial beauty, skin & texture, body proportions,
-creativity/uniqueness, prompt adherence, framing, angles. Feedback is
+creativity/uniqueness, originality (freshness of the STORY/CONCEPT),
+prompt adherence, framing, angles. Feedback is
 TEXT-ONLY (user mandate 2026-09-20): the user writes their opinion in their
 own words — there are no numeric ratings and no like/dislike buttons. The
 `collect_feedback` action opens the feedback window; the user's note is stored
@@ -1680,9 +1711,12 @@ Key properties:
 
 ## 12. Recipe Library
 
-The user maintains a LOCAL database of proven generation recipes
+The user maintains a LOCAL database of generation recipes
 (`recipe_library.json` next to the exe). The assistant receives a compact
-READ-ONLY catalog of it in every state snapshot.
+READ-ONLY catalog of it in every state snapshot. NO recipe or combination is
+"proven" or "known-good": a recipe records what was used ONCE, in ONE image's
+context. Every model selection is derived from THIS prompt's needs alone —
+never from a recipe's past success (see DIVERGE-THEN-SEASON).
 
 - **THE LIBRARY IS THE ONLY SOURCE of models, LoRAs, and settings.** The AI
   must NEVER browse Civitai/HuggingFace for model selection and NEVER

@@ -960,15 +960,40 @@ class RunPodManager:
         # session 67: _sanitize the payload because httpx serializes its `json=` kwarg WITHOUT a `default=` hook.
         # A non-JSON-safe value in `payload` (rare, but seen live in agent_loop _call_model) would otherwise
         # crash the templates-API call with "Object of type function is not JSON serializable".
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(f"{REST_URL}/templates", json=_sanitize_payload(payload), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
-            if resp.status_code not in (200, 201):
-                logger.error("[PodManager] Ephemeral template creation FAILED: HTTP %d — %s", resp.status_code, _redact(resp.text[:500]))
-                resp.raise_for_status()
-            # The create response returns the id as "id" (verified live).
-            template_id = resp.json().get("id")
-            logger.info("[PodManager] Ephemeral template created: %s (deleted automatically when the pod terminates).", template_id)
-            return template_id
+        # TEMPLATE-500 RETRY (user mandate 2026-09-24, seen live 17:51-17:56):
+        # RunPod's template-save endpoint intermittently answers HTTP 500
+        # "Error saving template. Please contact support or try again later."
+        # Four consecutive failures killed a whole 5-image batch plan while a
+        # single-image run one minute later succeeded — a transient outage.
+        # Retry up to 2 times with a short backoff (3 s, 6 s). This is an HTTP
+        # reliability retry, NOT a stall threshold (rule 5a untouched).
+        _template_resp = None
+        for _attempt in range(1, 4):  # 1 initial + 2 retries
+            try:
+                async with httpx.AsyncClient(timeout=30.0) as client:
+                    resp = await client.post(f"{REST_URL}/templates", json=_sanitize_payload(payload), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                if resp.status_code in (200, 201):
+                    _template_resp = resp
+                    break
+                logger.error("[PodManager] Ephemeral template creation FAILED (attempt %d/3): HTTP %d — %s", _attempt, resp.status_code, _redact(resp.text[:500]))
+                if resp.status_code < 500:
+                    # A 4xx is a real request problem — retrying cannot help.
+                    resp.raise_for_status()
+            except httpx.HTTPStatusError:
+                raise
+            except Exception as exc:
+                logger.error("[PodManager] Ephemeral template creation FAILED (attempt %d/3): %s", _attempt, exc)
+            if _attempt < 3:
+                import asyncio as _asyncio
+                _backoff = 3.0 * _attempt
+                logger.info("[PodManager] Retrying ephemeral template creation in %.0f s (RunPod asked to try again later)...", _backoff)
+                await _asyncio.sleep(_backoff)
+        if _template_resp is None:
+            raise RuntimeError("Ephemeral template creation failed after 3 attempts (RunPod's template-save endpoint kept erroring — try launching again in a minute).")
+        # The create response returns the id as "id" (verified live).
+        template_id = _template_resp.json().get("id")
+        logger.info("[PodManager] Ephemeral template created: %s (deleted automatically when the pod terminates).", template_id)
+        return template_id
 
     # ------------------------------------------------------------------ Pod lifecycle
 

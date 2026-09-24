@@ -60,6 +60,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-23 (Mods_to_make.md "Now"): second-precision runtime so the
         # dashboard's "Active time" line can show mm:ss.
         ("second-precision runtime for mm:ss (2026-09-23)", "runtime_seconds", "string"),
+        # 2026-09-24 (Mods_to_make.md "Now"): the ephemeral-template HTTP-500
+        # (RunPod "Error saving template") is retried twice with backoff —
+        # seen live killing a whole 5-image batch plan.
+        ("template-500 retry with backoff (2026-09-24)", "Retrying ephemeral template creation", "string"),
+        ("template-500 retry exhausted message (2026-09-24)", "failed after 3 attempts", "string"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),
@@ -148,7 +153,19 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the AI must NOT reuse the pod's loaded/queued models for a new image.
         ("independent per-image design rule (2026-09-23)", "EVERY IMAGE IS DESIGNED FROM SCRATCH", "string"),
         ("no-duplicate-work rule (2026-09-23)", "NO DUPLICATE WORK (user mandate 2026-09-23", "string"),
-        ("snapshot leftover-queue label (2026-09-23)", "LEFTOVER from previous work", "string"),
+        # 2026-09-24 (Mods_to_make.md "Now"): the queued-model list is BLINDED
+        # (count only, no filenames/URLs) + the prompt box is labelled as the
+        # PREVIOUS design.
+        ("snapshot queued-list blinding (2026-09-24)", "deliberately NOT shown", "string"),
+        ("prompt-box previous-design label (2026-09-24)", "PREVIOUS design — context only, NEVER copy", "string"),
+        # 2026-09-24 (user-approved): DIVERGE-THEN-SEASON creative process +
+        # the no-combination-is-proven rule + the checklist contradiction fixes.
+        ("diverge-then-season process (2026-09-24)", "DIVERGE-THEN-SEASON", "string"),
+        ("concept trail requirement (2026-09-24)", "CONCEPT TRAIL", "string"),
+        ("no-combination-is-proven rule (2026-09-24)", "NO COMBINATION IS PROVEN", "string"),
+        ("always add_model rule (2026-09-24)", "add_model for an already-present file is FREE", "string"),
+        ("recipes-are-context snapshot line (2026-09-24)", "RECIPES ARE CONTEXT, NOT A STARTING POOL", "string"),
+        ("originality feedback criterion (2026-09-24)", "originality", "string"),
         # 2026-09-23 (user-approved plan): model knowledge in the snapshot +
         # the model_info web tool + comparison-verdict instructions.
         # NOTE: _knowledge_lines is a NESTED function (referenced via LOAD_FAST),

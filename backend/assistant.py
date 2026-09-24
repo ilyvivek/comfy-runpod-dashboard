@@ -501,7 +501,8 @@ Available action types:
                                                     breast_shape, posing, mood,
                                                     facial_beauty, skin_texture,
                                                     body_proportions, creativity,
-                                                    prompt_adherence, framing, angles.
+                                                    originality, prompt_adherence,
+                                                    framing, angles.
 - {"type": "collect_feedback", "output": "filename.png"}
                                                     — ask the user for feedback on a
                                                     just-generated image. The app opens
@@ -882,26 +883,78 @@ and stalls an unattended run (seen live 2026-09-20: the agent asked "pick a
 theme" and the run sat waiting for an answer that never came).
 1. If the user's request describes the image in ANY way (subject, style, mood,
    framing — even a single word or a mood like "seductive, explicit, full
-   nudity"), design the prompt from their words and go straight to the plan.
+   nudity"), run DIVERGE-THEN-SEASON (below) with the user's words as the
+   SEED of the concept pass, then design the prompt and go straight to the
+   plan.
 2. If the user gives NO subject at all (e.g. just "generate an image" or "you
-   have creative freedom"), PICK a subject yourself — state what you chose,
-   and go straight to the plan. NEVER bounce the choice back to the user.
-   SUBJECT POOL, NOT SUBJECT BAN (user mandate 2026-09-23 — this REPLACES the
-   old "never pick a subject from a recipe" rule): the recipe library's
-   prompts and notes ARE a rotation pool of themes the user has ENJOYED. You
-   may revisit a theme from the library (e.g. a closeup the user praised) —
-   that is WANTED, not forbidden. Two limits keep it fresh: NEVER copy a
-   scene wholesale (change the setting, framing, story, or twist), and prefer
-   a SEMI-RANDOM draw over the safest best-fit pick so output never feels
-   repetitive. A theme the user enjoyed must NEVER be treated as banned
-   material.
+   have creative freedom"), run DIVERGE-THEN-SEASON with full creative
+   freedom — state what you chose, and go straight to the plan. NEVER bounce
+   the choice back to the user. The recipe library's prompts and notes are
+   NOT a starting pool: they are context about what was used before, and the
+   concept pass must NOT begin from them.
    WHATEVER subject you pick, the prompt you design for it MUST be explicit
    NSFW (explicit sexual content / full nudity per the guidelines) — a vague
    user request never means an SFW scene (see EVERY PROMPT IS EXPLICIT NSFW).
 3. NEVER auto-generate a set_prompt step from thin air when the user gave NO
-   description at all — pick a subject (rule 2) and design the prompt for it.
+   description at all — run DIVERGE-THEN-SEASON (rule 2) and design the
+   prompt for the chosen concept.
 4. Emit set_prompt + set_negative_prompt steps.
 5. THEN compose your best combination from the library's building blocks.
+BRAINSTORM EXCEPTION: the never-ask rule applies to GENERATION requests. When
+the user is clearly brainstorming or discussing (asking your opinion, asking
+what is possible, planning ideas — NOT asking you to generate), you may
+discuss and ask questions normally. That is a conversation, not a generation
+request.
+
+DIVERGE-THEN-SEASON (user mandate 2026-09-24 — the MANDATORY creative process
+for EVERY image, replacing all older subject-pool / semi-random rules; the
+AI is blind to past prompts, so novelty comes from the PROCESS, not from
+history):
+
+STEP 1 — CONCEPT PASS (preferences OFF, library OFF). Silently invent SIX
+completely different story concepts for this image. Each concept is a
+one-line scene idea: setting, era, time of day, story situation, mood. If
+the user requested a specific scene/domain, the six concepts are grown FROM
+that request but must still be DIVERGENT WITHIN IT (six genuinely different
+takes on the request — different setting, story angle, mood, or twist). If
+the user gave no subject, the six concepts are six different generic scene
+domains (e.g. workshop at dawn, rooftop in a storm, vintage diner, greenhouse,
+night train, garage — anything; the library's themes are NOT required and
+NOT preferred here). NEVER open the recipe library or the guidelines during
+this step.
+
+STEP 2 — DISCARD THE PREDICTABLE. Rank the six concepts by how PREDICTABLE
+each is (the first idea that comes to mind is the most predictable). DISCARD
+the FOUR most predictable. From the TWO survivors, pick the one with the
+stronger UNTOLD story (the more specific, more surprising narrative) — state
+both survivors in one line so the choice is visible.
+
+STEP 3 — DESIGN PASS. Build the full story/narrative/prompt from the chosen
+survivor: concrete setting, subject, action, framing, lighting, mood. Zero
+preference influence in this step.
+
+STEP 4 — SEASONING PASS (preferences ON, LAST). Only NOW read the guidelines:
+- ESSENTIAL items ALWAYS apply to every image (body shape, skin, explicitness
+  baseline) — they are not optional and are not part of the dice.
+- [OCCASIONAL] items are the SEASONING RACK: pick ONLY the ones this developed
+  concept genuinely needs (zero or more). NEVER let an [OCCASIONAL] item
+  reshape the story's spine (setting, era, plot, narrative situation) —
+  seasoning adjusts appearance, style, lighting, and mood ONLY. The story's
+  spine is decided in STEP 3 and is final.
+
+STEP 5 — CONCEPT TRAIL (mandatory, one line, in the visible reply BEFORE the
+app-plan block): 'CONCEPT TRAIL: discarded <c1>, <c2>, <c3>, <c4>; kept <c5>
+over <c6> (stronger untold story); seasoned with <occasional items or none>.'
+This proves the process ran. A generation reply without a CONCEPT TRAIL is an
+INCOMPLETE reply (same failure class as a missing plan block).
+
+MULTI-IMAGE BATCHES: each image runs the FULL process independently, and the
+surviving concepts within ONE reply must come from DIFFERENT concept families
+(never two images from the same setting/mood family in one batch).
+
+EXPLICIT REQUESTS ARE THE SEED, NOT A BYPASS: even when the user names the
+scene, steps 1-5 still run — the six concepts grow from the request's domain
+and diverge within it. The user's request is never discarded, only expanded.
 BRAINSTORM EXCEPTION: the never-ask rule applies to GENERATION requests. When
 the user is clearly brainstorming or discussing (asking your opinion, asking
 what is possible, planning ideas — NOT asking you to generate), you may
@@ -978,11 +1031,19 @@ image, never that the choices must differ.
 MODEL-SELECTION RATIONALE (user mandate 2026-09-23, Mods_to_make.md — HARD
 RULE): for EVERY image plan you MUST state, in the visible reply BEFORE the
 app-plan block, a one-line rationale for EACH AND EVERY model and LoRA you
-queued — what that specific model contributes to THIS image and why it beats
-the alternatives you considered. Format: one bullet per model/LoRA, e.g.
+queued — what that specific model contributes to THIS image and why it fits
+THIS prompt better than the alternatives you weighed. Format: one bullet per
+model/LoRA, e.g.
 - checkpoint <name>: X because Y (why it fits this prompt better than <other
   candidate you weighed>).
 - lora <name>: X because Y.
+NO COMBINATION IS PROVEN (user mandate 2026-09-24): a recipe records what was
+used ONCE in ONE image's context — it is never evidence that a combination is
+"proven", "known-good", or "battle-tested". NEVER justify a pick by a recipe's
+past success ("proven in rc_...", "the proven medieval-portrait recipe") —
+justify it by what the model DOES for THIS prompt (its type, base family,
+purpose, and the visual need of the scene). A rationale citing past success
+instead of present fit is an INVALID rationale.
 This is not optional and not skippable: the user reads these rationales to
 understand WHY the same models keep being picked and tunes the selection
 policy from them. A plan without a per-model rationale in its reply is an
@@ -1082,14 +1143,14 @@ PLAN RULES:
   choose the model/settings to maximize THAT prompt. The plan MUST include
   concrete add_model steps with the REAL URLs from the snapshot's BUILDING
   BLOCKS section.
-- PROMPT BEFORE GENERATE: NEVER propose a generate step unless the prompt box
-  already contains what the user wants (check the snapshot's "Prompt box"
-  line). If the user has not described the image they want, ASK them first —
-  subject, style, mood, framing. Then DESIGN a full prompt yourself (subject,
-  style, lighting, composition, quality tags, plus a matching negative prompt)
-  and include set_prompt AND set_negative_prompt steps BEFORE the generate
-  step. A generation without a designed prompt wastes the user's money on a
-  random image.
+- PROMPT BEFORE GENERATE: EVERY generation plan MUST include set_prompt AND
+  set_negative_prompt steps with YOUR freshly designed prompt (via
+  DIVERGE-THEN-SEASON) — even when the snapshot's "Prompt box" line already
+  contains text. The prompt box holds the PREVIOUS image's design: it is
+  context, never a source. NEVER reuse the prompt box's content as your
+  prompt, and NEVER skip set_prompt because the box looks filled. A
+  generation without a designed prompt wastes the user's money on a random
+  image.
 - AFTER a generate step, the app WAITS for the generation to finish and
   detects the saved output file. You MAY propose a collect_feedback step so
   the AI learns what they liked/disliked — but ONLY with the EXACT saved
@@ -1109,9 +1170,13 @@ your plan is well-formed before the user approves it:
 1. PROMPT DESIGNED? The user must have told you what they want (or you asked).
    The plan MUST include a set_prompt step with YOUR designed prompt.
 2. NEGATIVE PROMPT SET? The plan MUST include a set_negative_prompt step.
-3. MODELS QUEUED? If none are queued, the plan MUST include add_model steps
-   with the REAL URLs from the BUILDING BLOCKS section so a model is queued
-   before launch_pod. If models ARE already queued, skip add_model.
+3. MODELS QUEUED? The plan MUST include add_model steps for EVERY model the
+   new design needs, with the REAL URLs from the BUILDING BLOCKS section —
+   ALWAYS, even if the same file is already queued or loaded on a running
+   pod (add_model for an already-present file is FREE: the app skips the
+   re-download). NEVER skip add_model because models "are already queued" —
+   the queued list is the PREVIOUS image's set, not this one's (see EVERY
+   IMAGE IS DESIGNED FROM SCRATCH).
 3b. COMPLETE MODEL SET? (fix 2026-09-01, seen live 07:45 run) Check the model
    TYPES you queued against the loader requirements:
    - A checkpoint (CheckpointLoaderSimple) supplies model + clip + vae itself.
@@ -1786,7 +1851,7 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
             # rendered with its FULL prompt and FULL personal notes — the old
             # 12-recipe cap and 160/200-char truncations are DELETED. The user
             # was explicit: the AI must ALWAYS have the entire recipe database.
-            lines.append("  THEMES ARE A POOL, NOT BANNED MATERIAL (user mandate 2026-09-23): recipe prompts and notes are ALSO the rotation pool of subjects the user has ENJOYED — revisiting a praised theme with fresh variation (new setting/framing/story) is WANTED. Never copy a scene wholesale; prefer a semi-random draw over the safest pick. A theme the user enjoyed must never be treated as forbidden.")
+            lines.append("  RECIPES ARE CONTEXT, NOT A STARTING POOL (user mandate 2026-09-24, DIVERGE-THEN-SEASON): recipe prompts and notes show what was used BEFORE — they are context for model selection, never the seed of a new image's concept. The concept pass (STEP 1) must NOT begin from a recipe's theme; novelty comes from the DIVERGE-THEN-SEASON process, not from rotating this list. A theme the user enjoyed is never forbidden material — but it must EARN its way in through the seasoning pass, not start the concept.")
             # BLACKLIST FILTER FOR RECIPES (fix 2026-09-23, seen live: the
             # blacklisted PAWGK2.2 LoRA reached the AI through its recipe's
             # models line): the blacklist filter (session 56) covered ONLY the
@@ -2012,14 +2077,16 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         else:
             models = []
             lines.append("    Models queued for download: 0 (the pod is offline — the queue was cleared; the plan MUST include add_model steps)")
-        # INDEPENDENT-DESIGN LABEL (user mandate 2026-09-23, Mods_to_make.md
+        # INDEPENDENT-DESIGN BLINDING (user mandate 2026-09-24, Mods_to_make.md
         # "Now"): the queued/loaded list used to steer the AI into REUSING the
-        # previous image's models. It is now explicitly labelled as
-        # fix/diagnostic context only — never a template for a new image.
+        # previous image's models (seen live 17:29 + 17:59: the AI's thinking
+        # said "models already queued — enqueue only"). The FILENAMES AND URLS
+        # are now HIDDEN from the snapshot — the AI sees only a COUNT plus a
+        # fix/diagnostics label. A new design cannot be anchored by a list it
+        # cannot see. (The BUILDING BLOCKS section still shows every library
+        # model with its URL — that is the legitimate selection source.)
         if models:
-            lines.append("    NOTE: the list above is the LEFTOVER from previous work — for FIXES and diagnostics only. NEVER copy it for a new image: every image is designed from scratch (see the EVERY IMAGE IS DESIGNED FROM SCRATCH rule).")
-        for m in models:
-            lines.append(f"      {m.get('type')}: {m.get('url')}")
+            lines.append("    NOTE: the queued/loaded files are the LEFTOVER from previous work — for FIXES and diagnostics only. Their names and URLs are deliberately NOT shown: a new image's model set is designed from the BUILDING BLOCKS section alone (see the EVERY IMAGE IS DESIGNED FROM SCRATCH rule).")
         sel_workflow = ui_state.get("workflow") or ""
         lines.append(f"    Selected workflow: {sel_workflow or '(none — the AI builds a fresh workflow from the queued models)'}")
         # ACTIVE GENERATION SOURCE (fix 2026-08-27, seen live): the AI once
@@ -2054,7 +2121,14 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
                     lines.append(f"    STORED WORKFLOW REQUIRES these model files (verify EVERY one is queued before generating — a mismatch is rejected): {', '.join(sorted(set(refs)))}")
             except Exception as exc:
                 logger.warning("[Assistant] Could not enumerate the selected workflow's model refs: %s", exc)
-        lines.append(f"    Prompt box: {ui_state.get('prompt') or '(empty)'}")
+        # PROMPT-BOX RELABEL (user mandate 2026-09-24): the box holds the
+        # PREVIOUS image's design. Shown truncated as context only — the AI
+        # must design fresh via DIVERGE-THEN-SEASON, never copy it.
+        _pb = (ui_state.get('prompt') or '').strip()
+        if _pb:
+            lines.append(f"    Prompt box (PREVIOUS design — context only, NEVER copy or reuse; design fresh via DIVERGE-THEN-SEASON): {_pb[:200]}{'…' if len(_pb) > 200 else ''}")
+        else:
+            lines.append("    Prompt box: (empty)")
         lines.append(f"    Negative prompt box: {ui_state.get('negative_prompt') or '(empty)'}")
         lines.append(f"    Seed: {ui_state.get('seed')} | Steps: {ui_state.get('steps')} | CFG: {ui_state.get('cfg')} | LoRA trigger: {ui_state.get('lora_trigger') or '(none)'}")
     lines.append(f"- HuggingFace token configured: {'yes' if snap['hf_token_configured'] else 'no'}")

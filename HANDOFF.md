@@ -1,7 +1,62 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-23 (hundred-and-eighteenth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-twentieth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 120 (2026-09-24) — MODS_TO_MAKE "NOW" IMPLEMENTED: DIVERGE-THEN-SEASON + INDEPENDENCE + TEMPLATE-500 RETRY (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
+the user said "mods to make" (§20.1 protocol). IMPLEMENTED (all in one pass, ONE rebuild):
+(A) DE-BIAS "PROVEN": knowledge §12 + the two "proven themes" spots reworded; NEW hard rule in
+assistant.py MODEL-SELECTION RATIONALE: "NO COMBINATION IS PROVEN" — never justify a pick by a
+recipe's past success, only by what the model DOES for THIS prompt. (B) TRUE INDEPENDENCE: the
+checklist's "If models ARE already queued, skip add_model" REPLACED with "add_model for every
+model the new design needs, ALWAYS (already-present = FREE)"; the "prompt box already contains"
+rule REPLACED with "the prompt box holds the PREVIOUS design — never copy, always set_prompt";
+snapshot BLINDING: queued-model filenames/URLs hidden (count + fix/diagnostics label only);
+prompt box line relabelled "PREVIOUS design — context only, NEVER copy" (truncated 200 chars).
+(C) DIVERGE-THEN-SEASON (replaces subject-pool/semi-random/never-repeat rules): 6 concepts
+(grown FROM an explicit request, divergent within it; generic domains if no subject) → discard
+the 4 most predictable → pick survivor by stronger untold story → design pass (zero preference)
+→ seasoning pass (ESSENTIAL always; [OCCASIONAL] = seasoning rack only, never reshapes the
+story spine) → mandatory one-line CONCEPT TRAIL in every generation reply. Guidelines tiers
+reworded (ESSENTIAL not part of dice; OCCASIONAL = seasoning rack); "THE LIBRARY IS ALSO THE
+THEME POOL" + "PERSONAL NOTES ARE TASTE DATA + THEME POOL" replaced with "RECIPES ARE CONTEXT,
+NOT A STARTING POOL" / "PERSONAL NOTES ARE TASTE DATA". (C2) FEEDBACK_CRITERIA gained
+"originality" (freshness of STORY/CONCEPT; now 15 criteria) + AI-facing lists ×2. (D)
+runpod_manager _create_ephemeral_template: HTTP-500 "Error saving template" now retried twice
+(3 s/6 s backoff; 4xx never retried) — seen live killing a 5-image batch 4× at 17:51-17:56.
+Knowledge gained the DTS section + the template-500 fact; dist copies synced; 9 new verify
+markers ALL PASS. HARNESS RUNS (user-authorized): 19:19 run — window closed by user at 19:19:53
+during boot; 19:20 run — window closed 19:23:05 (job failed "ComfyUI did not become ready" as a
+result); 19:25 run — 8/9, window closed 19:29:08 while waiting for the image; the USER's own
+19:36 run GENERATED an image successfully (19:41:26 saved). LIVE EVIDENCE the process works:
+4 of 5 post-fix generation replies carry the full CONCEPT TRAIL (greenhouse thunderstorm,
+laundromat-at-midnight, lighthouse-storm, laundromat-2am) with 6 concepts + 4 discards each.
+WATCH ITEMS: (1) the laundromat concept was picked 3× across runs — the process reduces but
+does not eliminate concept collisions (the AI is blind to history by design); if it bothers the
+user, the app-side Creative Dice (rolled axes, app-side no-repeat) is the next lever.
+(2) The 19:36 run skipped the CONCEPT TRAIL line — compliance is ~4/5, not perfect.
+(3) "well-proven" still appears in THINKING occasionally (not in visible rationales).
+CONFUSION LEDGER: unchanged (model-purpose UNKNOWNs; pending edit_model_notes cards).
+PENDING: user verification of the mods; the generation-failure investigation the user deferred.
+**START HERE — SESSION 119 (2026-09-23) — MODS_TO_MAKE "TO VERIFY" AUDIT (NO code changes, NO rebuild needed — commit/push of this handoff only):**
+the user said "mods to make" (§20.1 protocol). `Now:` is EMPTY — nothing to implement. To-verify
+verdicts: (1) [Mods_to_make.md line 7] stall-search thoroughness + source labels — code confirmed
+(variant exclusion `_same_download_urls` in backend/main.py + "Source:" label on candidate cards,
+frontend/app.js ~678); the SOURCE-LABEL part is LIVE-proven in the 15:25-15:38 searches (16/9/3
+candidates returned and rendered); the VARIANT-TWIN EXCLUSION fix itself has NEVER fired in
+production — the current dist/dashboard.log (16:38-17:58) contains ZERO stall events → KEEP in
+To verify; evidence test = trigger any stall popup and confirm the candidates show "Source:"
+lines and none is a civitai.red twin of a stalled URL. (2) [line 9] Ask-AI button — code confirmed
+(viewer-ask-pane, sendAskAi, backend image_data/_build_user_content, bundle markers passed in
+session 117) but NEVER exercised (no "Ask AI sent" log line in any log) → KEEP; evidence test =
+open an image in the viewer, click "💬 Ask AI", send a question. (3) [line 11] independent
+per-image design — PROVEN LIVE 17:30:26 (GenQueue "DUPLICATE JOB REJECTED for AI source: identical
+prompt + identical 9 model(s) as pending job qj_84ccb9cabe9d"; the agent self-corrected, wrote a
+FRESH design and enqueued qj_f96ef8e6cce1; the 17:57:02 reply opens "Fresh explicit scene designed
+from scratch") → user may DELETE this item from the file. CONFUSION LEDGER: 4 entries, all
+reply-prose model-purpose UNKNOWNs (krea2_raw_int8_convrot, krea2_turbo_fp8_scaled,
+Krea2-realism-V2, lenovo_krea2, David Dubnitskiy pair, cutifier); newest 17:14 again flags
+Krea2-realism-V2 as untested/unknown purpose → propose the user define it via the pending
+edit_model_notes approval cards (or a chat instruction).
 **START HERE — SESSION 118 (2026-09-23) — SPEED CAMPAIGN: 3 CONSECUTIVE GENERATIONS + FULL PHASE-TIMING ANALYSIS (NO code changes, NO exe rebuild needed):**
 the user asked to run the harness (prompt "Create image", 5-min cap, ONE attempt per run) until
 3 consecutive successful generations, with a deep pod-performance analysis after each run to find
