@@ -1,7 +1,34 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-twenty-sixth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-twenty-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 127 (2026-09-24) — COMPARISON SPLIT VIEW + DUAL FEEDBACK + INCLUDE-IMAGE CHECKBOXES (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user refined the experiment comparison feature: (1) the compare pane needed a LARGE view of
+both images (the pane only showed small thumbnails); (2) THE APP must decide the split layout —
+landscape pairs STACK VERTICALLY (each image gets full width), portrait pairs SIDE BY SIDE (each
+gets full height), mixed pairs side by side (a portrait image stacked would be tiny); (3) TWO
+labeled feedback textboxes (one per image, each labeled with a thumbnail + the image's short ID +
+role) and a combined "Send feedback to AI" button that saves BOTH notes via /api/tracking/feedback,
+fetches BOTH episodes, and sends ONE message carrying both images' details + respective feedback
+(analyzing both together); (4) "include image" checkboxes added to BOTH the compare pane (attaches
+both pictures) AND the normal rate pane (attaches the one picture). IMPLEMENTED (frontend mostly +
+small backend): index.html gained #viewer-splitstage (split container inside .viewer-main) +
+#viewer-split-toggle + #compare-feedback-slots + #compare-include-images + #feedback-include-image;
+style.css gained .viewer-splitstage/.viewer-split-half/.viewer-split-label/.compare-feedback-slot
+styles (glassmorphic tokens; flex-direction set by JS via .landscape-pair/.portrait-pair classes);
+app.js gained viewerCloseSplit/_measureImage/viewerOpenSplit (measures BOTH real aspect ratios in
+parallel then decides), renderCompareFeedbackSlots, sendCompareFeedback (saves notes → episodes →
+one combined "[COMPARISON FEEDBACK — ...]" message with IMAGE 1 of 2 / IMAGE 2 of 2 sections via the
+existing bridges + pendingAssistantImageData now carries a LIST), split close on openViewer/
+viewerCloseCompare, checkbox resets, listeners. BACKEND: assistant.py _build_user_content now
+accepts a str OR list of data-URLs (junk filtered; single-string Ask-AI path unchanged; both log
+lines updated to count attachments); main.py AssistantChatRequest.image_data now
+`str | list[str] | None` (a list would have 422'd on the old str-only type); knowledge §COMPARISON
+TAGS gained "COMPARISON FEEDBACK MESSAGES" (analyze both images TOGETHER; dist copy synced).
+VERIFIED: node --check + py_compile + verify_frontend_ids (201 IDs, none missing) + smoke test of
+_build_user_content single/list/mixed/text-only (temp file deleted) + build_exe.bat → ALL MARKERS
+IN BUNDLE. PENDING (next chat): user verification of the split view + dual feedback in the app;
+the session-126 items (comparison feature verification, independence fixes awaiting approval).
 **START HERE — SESSION 126 (2026-09-24) — EXPERIMENT COMPARISON FEATURE: SIDE-BY-SIDE PAIRS + IMAGE IDS + AI-CONTROLLED BLINDING + HISTORY (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user said "mods to make" (§20.1 protocol). NOW ITEM (Mods_to_make.md line 3) IMPLEMENTED:
 comparison experiments are machine-readable and the app displays the pair SIDE BY SIDE. USER

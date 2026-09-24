@@ -2000,14 +2000,27 @@ async function submitFeedback() {
             // init()-scoped, so they are reached through the bridges (a direct
             // call threw "sendAssistantMessage is not defined" — seen live
             // 2026-09-21 05:17 + 19:50).
+            // INCLUDE-IMAGE (user request 2026-09-24): the rate pane's checkbox
+            // lets the user attach the PICTURE itself (downscaled data-URL, the
+            // same mechanism as the Ask-AI pane) so the AI can see the image
+            // while reading the feedback. OFF by default; disabled for videos.
+            const chk = $("feedback-include-image");
+            const includeImage = !!(chk && !chk.disabled && chk.checked) && item && !/\.(mp4|webm)$/i.test(item.name);
+            let imageData = null;
+            if (includeImage) {
+                imageData = await downscaleImageToDataUrl(item.url);
+                if (imageData) parts.push("the PICTURE itself is ATTACHED below — look at it while reading this feedback");
+            }
             closeViewer();
             if (assistantPanelBridge) assistantPanelBridge(true);
             $("assistant-input").value =
                 "[FEEDBACK EPISODE — attached because you just submitted feedback on this image; that submission is the user's consent to share THIS ONE episode. Process it per the META-GUIDELINES and propose edit_guidelines action(s) in your reply, naming this file in the episodes field.]\n\n" +
                 parts.join("\n");
             if (sendAssistantMessageBridge) {
+                pendingAssistantImageData = imageData;
                 sendAssistantMessageBridge();
-                log(`[Dashboard] Feedback episode for ${output} sent to the assistant (user-triggered).`, "ok");
+                pendingAssistantImageData = null;
+                log(`[Dashboard] Feedback episode for ${output} sent to the assistant (user-triggered${imageData ? ", image attached" : ""}).`, "ok");
             } else {
                 log(`[Dashboard] Feedback episode for ${output} prepared but the assistant sender is not ready yet (init not finished) — the text is in the AI input box.`, "warn");
             }
@@ -2184,6 +2197,8 @@ let viewerIsVideo = false;
 let viewerDetailsOpen = false;
 let viewerCompareOpen = false;   // COMPARE pane state (experiment pairs, 2026-09-24)
 let viewerCompareGroup = null;   // the experiment group currently shown in the Compare pane
+let viewerSplitOpen = false;     // SPLIT VIEW state (user request 2026-09-24): both images LARGE
+let viewerSplitPair = [];        // the two experiment images currently shown in the split view
 let viewerStripHidden = false;   // persisted in localStorage
 let viewerMetaCache = null;      // /api/outputs/metadata (recipe summaries)
 let viewerMetaRefreshedFor = ""; // image name we last force-refreshed metadata for (loop guard)
@@ -2240,6 +2255,9 @@ function openViewer(index, opts = {}) {
     viewerCompareOpen = false;
     $("viewer-compare-pane").hidden = true;
     $("viewer-compare").hidden = true;
+    // SPLIT VIEW (user request 2026-09-24) closes on every open/navigation so
+    // the normal single-image stage is always restored first.
+    viewerCloseSplit();
     $("viewer-overlay").hidden = false;
     renderViewerStrip();
     renderViewerDetails();
@@ -2266,6 +2284,15 @@ function viewerOpenRate(existing) {
     const prev = (existing && typeof existing === "object") ? existing
         : (item && item.feedback && typeof item.feedback === "object") ? item.feedback : null;
     $("feedback-note").value = (prev && prev.note) ? String(prev.note) : "";
+    // INCLUDE-IMAGE CHECKBOX (user request 2026-09-24): reset to OFF on every
+    // pane open; disabled for videos (no <img> pixels to downscale).
+    const incChk = $("feedback-include-image");
+    if (incChk) {
+        incChk.checked = false;
+        incChk.disabled = viewerIsVideo;
+        if (viewerIsVideo) incChk.parentElement.title = "Videos cannot be attached — text details only.";
+        else incChk.parentElement.title = "";
+    }
     renderViewerRateIntent();
     // METADATA REFRESH (fix 2026-09-21): the metadata cache may be stale or
     // empty (it is invalidated on every gallery refresh). Re-fetch it and
@@ -2379,6 +2406,9 @@ function updateCompareButton() {
 function viewerCloseCompare() {
     viewerCompareOpen = false;
     $("viewer-compare-pane").hidden = true;
+    // Closing the compare pane also closes the SPLIT VIEW (user request
+    // 2026-09-24) so the normal single-image stage is restored.
+    viewerCloseSplit();
 }
 
 async function viewerToggleCompare() {
@@ -2394,6 +2424,10 @@ async function viewerToggleCompare() {
         $("viewer-ask-ai").textContent = "💬 Ask AI";
         $("viewer-compare-pane").hidden = false;
         viewerCompareOpen = true;
+        // INCLUDE-BOTH-PICTURES CHECKBOX (user request 2026-09-24): reset to
+        // OFF each time the pane opens.
+        const cmpChk = $("compare-include-images");
+        if (cmpChk) cmpChk.checked = false;
         await renderComparePane();
     } else {
         viewerCloseCompare();
@@ -2482,6 +2516,16 @@ async function renderComparePane() {
     if (verdict && verdict.note) {
         noteEl.value = String(verdict.note);
     }
+    // COMPARISON FEEDBACK SLOTS (user request 2026-09-24): the two labeled
+    // textboxes are rebuilt on every pane render (they preserve typed text
+    // via renderCompareFeedbackSlots) and re-render after a verdict is saved.
+    renderCompareFeedbackSlots();
+    // The split view re-renders against the FRESH group (roles/blinding may
+    // have changed after a verdict).
+    if (viewerSplitOpen) {
+        viewerCloseSplit();
+        viewerOpenSplit().catch((err) => log(`[Dashboard] Could not refresh the split view: ${err?.message || err}`, "warn"));
+    }
 }
 
 async function saveCompareVerdict() {
@@ -2498,6 +2542,274 @@ async function saveCompareVerdict() {
         refreshExperiments();
     } catch (err) {
         log(`[Dashboard] Could not save the experiment verdict: ${err?.message || err}`, "err");
+    }
+}
+
+/* ---- SPLIT VIEW (user request 2026-09-24): both experiment images shown
+   LARGE in the main viewer area. THE APP DECIDES THE LAYOUT from the pair's
+   REAL aspect ratios (measured after the images load):
+   • both images horizontal (landscape) → STACKED VERTICALLY (each gets the
+     full stage width — the largest possible size for wide pictures);
+   • both (or either) vertical (portrait) → SIDE BY SIDE (each gets the full
+     stage height — the largest possible size for tall pictures).
+   Every half carries a LABEL with the image's short ID (and the role once
+   the blind is lifted) so the user always knows which picture is which.
+   Clicking a half opens that image alone in the normal viewer. */
+
+function viewerCloseSplit() {
+    viewerSplitOpen = false;
+    viewerSplitPair = [];
+    const stage = $("viewer-splitstage");
+    if (stage) { stage.hidden = true; stage.innerHTML = ""; }
+    const btn = $("viewer-split-toggle");
+    if (btn) btn.textContent = "⛶ Split view";
+}
+
+/* Measure an image's real aspect ratio (loaded via Image()). Resolves to
+   width/height in pixels, or null on failure. */
+function _measureImage(url) {
+    return new Promise((resolve) => {
+        const probe = new Image();
+        probe.onload = () => resolve({ w: probe.naturalWidth || 1, h: probe.naturalHeight || 1 });
+        probe.onerror = () => resolve(null);
+        probe.src = url;
+    });
+}
+
+async function viewerOpenSplit() {
+    const group = viewerCompareGroup;
+    const images = (group && Array.isArray(group.images)) ? group.images : [];
+    if (!images.length) { toast("This experiment has no images yet.", "error"); return; }
+    // Which two images to show: the one the viewer is on (if it belongs to
+    // the group) + the first OTHER image. For groups with more than 2 images
+    // the user can swap either half via the small picker chips.
+    const current = galleryItems[viewerIndex];
+    const pickDefault = () => {
+        const first = images.find((im) => im.filename === (current && current.name)) || images[0];
+        const second = images.find((im) => im !== first) || images[0];
+        return [first, second];
+    };
+    if (!viewerSplitOpen || viewerSplitPair.length !== 2) {
+        viewerSplitPair = pickDefault();
+    } else {
+        // Keep the user's picks, but re-point them at the FRESH group records
+        // (renderComparePane re-fetches and replaces the group object).
+        const byId = (id) => images.find((im) => String(im.image_id) === String(id));
+        const kept = viewerSplitPair.map((p) => byId(p.image_id) || null);
+        if (kept[0] && kept[1]) viewerSplitPair = kept; else viewerSplitPair = pickDefault();
+    }
+    viewerSplitOpen = true;
+    $("viewer-stage").hidden = true;
+    const stage = $("viewer-splitstage");
+    stage.hidden = false;
+    stage.innerHTML = "";
+    $("viewer-split-toggle").textContent = "↔ Single view";
+    log(`[Dashboard] Split view opened for experiment '${group.group_id}' — measuring aspect ratios to pick the layout.`);
+    // Build one half per image; measure BOTH ratios in parallel, THEN decide
+    // the layout (the app decides — user request 2026-09-24).
+    const halves = [];
+    for (const exp of viewerSplitPair) {
+        const gItem = galleryItems.find((g) => g.name === exp.filename);
+        const half = document.createElement("div");
+        half.className = "viewer-split-half glass";
+        half.dataset.imageId = String(exp.image_id || "");
+        const label = document.createElement("div");
+        label.className = "viewer-split-label";
+        const verdict = (group.verdict && typeof group.verdict === "object") ? group.verdict : null;
+        const blinded = !!(group.blinded) && !verdict;
+        const roleShown = (!blinded && exp.role) ? ` <span class="split-role">· ${exp.role}</span>` : "";
+        label.innerHTML = `ID ${exp.image_id || "?"}${roleShown}`;
+        half.appendChild(label);
+        if (gItem) {
+            const pic = document.createElement("img");
+            pic.src = `${gItem.url}?v=${gItem.mtime || 0}`;
+            pic.alt = exp.filename || "";
+            pic.addEventListener("click", () => {
+                const idx = galleryItems.findIndex((g) => g.name === exp.filename);
+                if (idx >= 0) openViewer(idx);
+            });
+            half.appendChild(pic);
+        } else {
+            const missing = document.createElement("div");
+            missing.className = "hint";
+            missing.textContent = "Image not found in the gallery (it may still be generating).";
+            half.appendChild(missing);
+        }
+        stage.appendChild(half);
+        halves.push({ exp, gItem, el: half });
+    }
+    // >2 images in the group: small swap chips under each half so the user
+    // can choose which image sits in that slot.
+    if (images.length > 2) {
+        const chips = document.createElement("div");
+        chips.className = "viewer-compare-variable";
+        chips.style.marginBottom = "0";
+        chips.style.flex = "0 0 auto";
+        chips.textContent = "Swap halves: " + images.map((im) => `ID ${im.image_id || "?"}`).join(" · ");
+        chips.title = "Both experiment images are shown — this experiment has more than two. The two most relevant are shown; use the thumbnail strip to open any other one.";
+        stage.appendChild(chips);
+    }
+    const measurements = await Promise.all(halves.map((h) => (h.gItem ? _measureImage(`${h.gItem.url}?v=${h.gItem.mtime || 0}`) : Promise.resolve(null))));
+    let landscapeCount = 0;
+    measurements.forEach((m, i) => {
+        if (m) {
+            halves[i].ratio = m.w / m.h;
+            if (m.w >= m.h) landscapeCount += 1;
+        } else {
+            halves[i].ratio = 1;
+            log(`[Dashboard] Split view: could not measure the aspect ratio of ${halves[i].exp.filename || "?"} (expected a loadable image; found a failed load) — treating it as square.`);
+        }
+    });
+    // THE DECISION (user request 2026-09-24): any PORTRAIT (or square) image
+    // in the pair → side by side; only when BOTH are landscape → stacked
+    // vertically. Mixed pairs go side by side so the portrait one keeps its
+    // full height (a portrait image stacked vertically would be tiny).
+    const bothLandscape = landscapeCount === halves.length;
+    stage.classList.toggle("landscape-pair", bothLandscape);
+    stage.classList.toggle("portrait-pair", !bothLandscape);
+    log(`[Dashboard] Split view layout: ${bothLandscape ? "STACKED VERTICALLY (both images are landscape — each gets the full width)" : "SIDE BY SIDE (portrait/mixed pair — each gets the full height)"} (${halves.map((h) => `${h.exp.image_id || "?"}=${(h.ratio || 1).toFixed(2)}`).join(", ")}).`);
+}
+
+/* ---- COMPARISON FEEDBACK (user request 2026-09-24): TWO labeled feedback
+   boxes — one per image — plus a combined send. Each label carries a tiny
+   thumbnail + the image's short ID so the user can never mix up which box
+   belongs to which picture. "Send feedback to AI" saves BOTH notes through
+   the normal feedback endpoint, fetches BOTH episodes, and builds ONE chat
+   message with both images' details + their respective feedback (framed as
+   a comparison) so the AI analyzes both images together in a single turn.
+   An optional checkbox attaches BOTH pictures themselves (downscaled). */
+
+function renderCompareFeedbackSlots() {
+    const box = $("compare-feedback-slots");
+    if (!box) return;
+    box.innerHTML = "";
+    const group = viewerCompareGroup;
+    const images = (group && Array.isArray(group.images)) ? group.images : [];
+    const verdict = (group && group.verdict && typeof group.verdict === "object") ? group.verdict : null;
+    const blinded = !!(group && group.blinded) && !verdict;
+    for (const exp of images.slice(0, 2)) {
+        const gItem = galleryItems.find((g) => g.name === exp.filename);
+        const slot = document.createElement("div");
+        slot.className = "compare-feedback-slot";
+        // THE LABEL (user request 2026-09-24): thumbnail + ID (+ role when
+        // unblinded) so the user knows exactly which picture this box is for.
+        const label = document.createElement("div");
+        label.className = "compare-feedback-label";
+        if (gItem) {
+            const thumb = document.createElement("img");
+            thumb.className = "fb-thumb";
+            thumb.src = `${gItem.url}?v=${gItem.mtime || 0}`;
+            thumb.alt = "";
+            label.appendChild(thumb);
+        }
+        const idSpan = document.createElement("span");
+        idSpan.textContent = `Feedback for ID ${exp.image_id || "?"}`;
+        label.appendChild(idSpan);
+        if (!blinded && exp.role) {
+            const role = document.createElement("span");
+            role.className = "fb-role";
+            role.textContent = `· ${exp.role}`;
+            label.appendChild(role);
+        }
+        slot.appendChild(label);
+        const ta = document.createElement("textarea");
+        ta.className = "input";
+        ta.rows = 2;
+        ta.id = `compare-feedback-note-${exp.image_id || "x"}`;
+        ta.dataset.imageId = String(exp.image_id || "");
+        ta.placeholder = `What do you like or want changed about ID ${exp.image_id || "?"}?`;
+        // Preserve the user's typed notes across pane re-renders.
+        const prev = box.querySelector(`textarea[data-image-id="${exp.image_id}"]`);
+        if (prev) ta.value = prev.value;
+        slot.appendChild(ta);
+        box.appendChild(slot);
+    }
+    if (!images.length) {
+        const hint = document.createElement("p");
+        hint.className = "hint";
+        hint.textContent = "Feedback boxes appear here once the experiment images are generated.";
+        box.appendChild(hint);
+    }
+}
+
+async function sendCompareFeedback() {
+    const group = viewerCompareGroup;
+    if (!group) { toast("No experiment group is loaded.", "error"); return; }
+    const images = (Array.isArray(group.images) ? group.images : []).slice(0, 2);
+    if (!images.length) { toast("This experiment has no images yet.", "error"); return; }
+    const includeImages = !$("compare-include-images").disabled && $("compare-include-images").checked;
+    // Collect the notes + the per-image gallery items first.
+    const entries = [];
+    for (const exp of images) {
+        const gItem = galleryItems.find((g) => g.name === exp.filename);
+        const ta = document.querySelector(`#compare-feedback-slots textarea[data-image-id="${exp.image_id}"]`);
+        entries.push({ exp, gItem, note: ta ? (ta.value || "").trim() : "", dataUrl: "" });
+    }
+    if (includeImages) {
+        const withPics = entries.filter((e) => e.gItem && !/\.(mp4|webm)$/i.test(e.gItem.name));
+        const down = await Promise.all(withPics.map((e) => downscaleImageToDataUrl(e.gItem.url)));
+        down.forEach((d, i) => { if (d) withPics[i].dataUrl = d; });
+    }
+    // 1) Save BOTH notes through the normal feedback endpoint (so the
+    //    AI's "previous feedback" memory keeps working per image).
+    let savedCount = 0;
+    for (const e of entries) {
+        if (!e.note || !e.gItem) continue;
+        try {
+            await api("/api/tracking/feedback", {
+                method: "POST",
+                body: JSON.stringify({ output: e.gItem.name, note: e.note }),
+            });
+            e.gItem.feedback = { note: e.note, ts: Math.floor(Date.now() / 1000) };
+            savedCount += 1;
+        } catch (err) {
+            log(`[Dashboard] Could not save the feedback for ${e.gItem.name}: ${err?.message || err}`, "err");
+        }
+    }
+    // 2) Fetch BOTH episodes (the recipes behind the images).
+    const parts = [
+        "[COMPARISON FEEDBACK — the user just reviewed a comparison experiment and is giving feedback on BOTH images at once. This is a conversation about the comparison, NOT a generation request — analyze BOTH images together, weigh their differences against the tested variable, and answer/propose guideline edits accordingly.]",
+    ];
+    parts.push(`experiment group: ${group.group_id}${group.variable ? ` | variable tested: ${group.variable}` : ""}`);
+    if (entries[0].dataUrl || entries[1].dataUrl) parts.push("both pictures are ATTACHED below, in the same order as listed here");
+    let idx = 1;
+    for (const e of entries) {
+        parts.push(`--- IMAGE ${idx} of ${entries.length} (ID ${e.exp.image_id || "?"}${!((group.blinded) && !(group.verdict && typeof group.verdict === "object")) && e.exp.role ? `, role: ${e.exp.role}` : ""}) ---`);
+        parts.push(`user feedback on this image: "${e.note || "(none given)"}"`);
+        try {
+            const ep = await api(`/api/tracking/episode/${encodeURIComponent(e.gItem ? e.gItem.name : e.exp.filename)}`);
+            parts.push(`image file: ${ep.output || (e.gItem && e.gItem.name) || e.exp.filename}`);
+            parts.push(`prompt: ${ep.prompt || "(unknown)"}`);
+            parts.push(`negative prompt: ${ep.negative_prompt || "(none)"}`);
+            parts.push(`model: ${ep.checkpoint || "?"}`);
+            parts.push(`loras: ${(Array.isArray(ep.loras) && ep.loras.length) ? ep.loras.join(", ") : "none"}`);
+            parts.push(`workflow: ${ep.workflow || "?"} | gpu: ${ep.gpu || "?"}`);
+            parts.push(`steps: ${ep.steps ?? "?"} | cfg: ${ep.cfg ?? "?"} | sampler: ${ep.sampler || "?"}/${ep.scheduler || "?"} | seed: ${ep.seed ?? "?"}`);
+            if (ep.previous_feedback) {
+                const p = ep.previous_feedback;
+                parts.push(`PREVIOUS feedback (the user CHANGED their mind — weigh the direction of the change): ${p.note ? `"${p.note}"` : "(no previous note)"}`);
+            }
+        } catch (epErr) {
+            log(`[Dashboard] Could not load the episode for ${e.exp.filename}: ${epErr?.message || epErr}`, "warn");
+            parts.push(`image file: ${e.gItem ? e.gItem.name : e.exp.filename} (recipe details unavailable)`);
+        }
+        if (e.exp.intent) parts.push(`experiment intent for this image: ${e.exp.intent}`);
+        idx += 1;
+    }
+    // 3) Close the viewer, open the AI panel, and send ONE combined message
+    //    through the existing bridges (the same path the single-image
+    //    feedback flow uses).
+    closeViewer();
+    if (assistantPanelBridge) assistantPanelBridge(true);
+    $("assistant-input").value = parts.join("\n");
+    if (sendAssistantMessageBridge) {
+        pendingAssistantImageData = entries.map((e) => e.dataUrl).filter(Boolean);
+        if (!pendingAssistantImageData.length) pendingAssistantImageData = null;
+        sendAssistantMessageBridge();
+        pendingAssistantImageData = null;
+        log(`[Dashboard] Comparison feedback sent for group '${group.group_id}' (${savedCount} note(s) saved; both images' details${entries.some((e) => e.dataUrl) ? " + pictures" : ""} delivered to the AI).`, "ok");
+    } else {
+        log("[Dashboard] Comparison feedback prepared but the assistant sender is not ready yet — the text is in the AI input box.", "warn");
     }
 }
 
@@ -4245,6 +4557,14 @@ async function init() {
     // Mods_to_make.md "Now").
     $("viewer-compare").addEventListener("click", viewerToggleCompare);
     $("compare-verdict-save").addEventListener("click", saveCompareVerdict);
+    // SPLIT VIEW + COMPARISON FEEDBACK (user request 2026-09-24).
+    $("viewer-split-toggle").addEventListener("click", () => {
+        if (viewerSplitOpen) viewerCloseSplit();
+        else viewerOpenSplit().catch((err) => log(`[Dashboard] Could not open the split view: ${err?.message || err}`, "err"));
+    });
+    $("compare-feedback-send").addEventListener("click", () => {
+        sendCompareFeedback().catch((err) => log(`[Dashboard] Comparison feedback send failed: ${err?.message || err}`, "err"));
+    });
     $("experiments-refresh").addEventListener("click", refreshExperiments);
     $("ask-ai-question").addEventListener("keydown", (e) => {
         // Ctrl+Enter sends; plain Enter keeps the newline (multi-line questions).

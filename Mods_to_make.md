@@ -6,6 +6,10 @@ I have reason to believe that the search with AI tool in the stall popup (and po
 
 Now when I have multiple images in queue and the first one generates and the feedback window appears and I am typing out the feedback while the second image is being generated, it resets my feedback and displays the second image in the viewer once the second image generates, which is really annoying. Instead, if there is another image viewer open, any other image generations should not be displayed immediately. It should just silently be added to the gallery for the user to open after they are done with the first image. 
 
+Let's fix the "Native clipboard copy returned false" error so that any text that is copied from the app copies to the native clipboard like any other text in any other app. 
+
+Let's fix the app's OpenRouter API key so that it uses the correct one. First of all, where does it read the API key from? Is it not the env file in the dist folder? I have tried updating that API key, but it does not show any usage in OpenRouter account. 
+
 To verify: 
 
 I have been having issues with the tarball attempt for downloading ComfyUI. What is happening? But, when it does not do the tarball attempt, it works beautifully and downloads ComfyUI quickly. How can we get the pod set up, ComfyUI, model downloads to set up quicky and consistently?

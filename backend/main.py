@@ -1666,7 +1666,10 @@ class AssistantChatRequest(BaseModel):
     # the image viewer's "Ask AI" pane can attach the image itself (a
     # downscaled data-URL) so the AI can LOOK at it directly. Optional — every
     # other caller sends no image and behaves exactly as before.
-    image_data: str | None = None
+    # COMPARISON FEEDBACK (user request 2026-09-24): this may also be a LIST of
+    # data URLs (the compare pane attaches BOTH experiment pictures). Both
+    # shapes pass through unchanged to the assistant.
+    image_data: str | list[str] | None = None
 
 
 @app.post("/api/assistant/chat")

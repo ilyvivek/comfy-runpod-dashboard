@@ -1815,6 +1815,87 @@ body.resizing .topbar { transition: none; }
     font-style: italic;
     margin-bottom: 8px;
 }
+#viewer-split-toggle { width: 100%; margin-bottom: 10px; }
+
+/* ---------- SPLIT-VIEW STAGE (user request 2026-09-24): both experiment
+   images shown LARGE in the main viewer area. The JS sets flex-direction
+   from the pair's real aspect ratios: column = landscape pair STACKED
+   VERTICALLY (each image gets the full width), row = portrait pair SIDE
+   BY SIDE (each image gets the full height). Glassmorphic tokens. ---------- */
+.viewer-splitstage {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    gap: 8px;
+    padding: 10px;
+    border-radius: var(--radius);
+    overflow: hidden;
+    position: relative;
+}
+.viewer-splitstage[hidden] { display: none; }
+.viewer-splitstage.landscape-pair { flex-direction: column; }   /* stacked vertically */
+.viewer-splitstage.portrait-pair  { flex-direction: row; }      /* side by side */
+.viewer-split-half {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: rgba(0, 0, 0, 0.25);
+    padding: 8px;
+    cursor: zoom-in;
+    transition: border-color 0.15s ease;
+}
+.viewer-split-half:hover { border-color: var(--border-bright); }
+.viewer-split-half img {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    object-fit: contain;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.3);
+}
+.viewer-split-label {
+    flex: 0 0 auto;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 0.4px;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.viewer-split-label .split-role { color: var(--text-2); font-weight: 600; }
+
+/* COMPARISON FEEDBACK SLOTS (user request 2026-09-24): two LABELED textboxes
+   in the compare pane — the label names the image ID (with a tiny thumbnail)
+   so the user always knows which box belongs to which picture. */
+.compare-feedback-slot { margin-bottom: 10px; }
+.compare-feedback-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 0.4px;
+    margin-bottom: 5px;
+}
+.compare-feedback-label .fb-thumb {
+    width: 34px;
+    height: 34px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: rgba(0, 0, 0, 0.3);
+}
+.compare-feedback-label .fb-role { color: var(--text-2); font-weight: 600; }
+.compare-feedback-slot textarea { width: 100%; resize: vertical; }
 
 /* Experiment history card on the homepage */
 .experiment-group {

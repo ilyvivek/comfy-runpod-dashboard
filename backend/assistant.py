@@ -2997,24 +2997,28 @@ def _reasoning_effort_payload() -> dict[str, Any]:
     return {"reasoning": {"effort": "low"}}
 
 
-def _build_user_content(message: str, image_data: str | None) -> Any:
+def _build_user_content(message: str, image_data: str | list | None) -> Any:
     """Build the user message content for OpenRouter — text-only, or multimodal
-    (text + one attached image) when `image_data` is a data URL.
+    (text + one or more attached images) when `image_data` carries data URL(s).
 
     ASK-AI IMAGE ATTACHMENT (user mandate 2026-09-23, Mods_to_make.md "Now"):
     the image viewer's "Ask AI" pane can attach the image itself so the AI can
     LOOK at it directly. `image_data` is a data URL like
-    "data:image/jpeg;base64,..." (already downscaled client-side). OpenRouter's
+    "data:image/jpeg;base64,..." (already downscaled client-side) — or, since
+    the COMPARISON FEEDBACK feature (user request 2026-09-24), a LIST of data
+    URLs so BOTH experiment images can ride along in one message. OpenRouter's
     vision format is a content LIST: [{"type": "text", ...}, {"type":
     "image_url", ...}]. Text-only chats are unchanged (a plain string).
     """
     text = message or ""
-    if not image_data or not str(image_data).startswith("data:image/"):
+    urls = image_data if isinstance(image_data, list) else ([image_data] if image_data else [])
+    urls = [str(u) for u in urls if u and str(u).startswith("data:image/")]
+    if not urls:
         return text
-    return [
-        {"type": "text", "text": text},
-        {"type": "image_url", "image_url": {"url": str(image_data)}},
-    ]
+    content: list[dict[str, Any]] = [{"type": "text", "text": text}]
+    for u in urls:
+        content.append({"type": "image_url", "image_url": {"url": u}})
+    return content
 
 
 async def chat(
@@ -3046,7 +3050,9 @@ async def chat(
         )},
     ]
     if image_data:
-        logger.info("[Assistant] Chat carries an ATTACHED IMAGE (%d chars of data-URL) so the AI can look at it directly.", len(image_data))
+        _attach_count = len(image_data) if isinstance(image_data, list) else 1
+        _attach_chars = sum(len(u) for u in image_data) if isinstance(image_data, list) else len(image_data)
+        logger.info("[Assistant] Chat carries %d ATTACHED IMAGE(S) (%d chars of data-URL) so the AI can look at them directly.", _attach_count, _attach_chars)
     payload = {"model": _active_model, "messages": messages, "temperature": CREATIVE_TEMPERATURE, **_reasoning_effort_payload()}
     logger.info("[Assistant] Sending chat to OpenRouter (model=%s, %d turns of history, user message: %.80s).", _active_model, len(history), message)
 
@@ -3236,7 +3242,9 @@ async def chat_stream(
         )},
     ]
     if image_data:
-        logger.info("[Assistant] Streaming chat carries an ATTACHED IMAGE (%d chars of data-URL) so the AI can look at it directly.", len(image_data))
+        _attach_count = len(image_data) if isinstance(image_data, list) else 1
+        _attach_chars = sum(len(u) for u in image_data) if isinstance(image_data, list) else len(image_data)
+        logger.info("[Assistant] Streaming chat carries %d ATTACHED IMAGE(S) (%d chars of data-URL) so the AI can look at them directly.", _attach_count, _attach_chars)
     payload = {
         "model": _active_model,
         "messages": messages,

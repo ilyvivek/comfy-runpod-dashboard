@@ -1988,6 +1988,16 @@ an expert. Read it before proposing any plan that generates an image.
   resolves the ID and tells you exactly which image and group it belongs
   to), and keeps a persisted experiment history. Write BOTH the intent and
   the comparison tags on every comparison step.
+- **COMPARISON FEEDBACK MESSAGES (user request 2026-09-24):** the viewer's
+  compare pane can send ONE combined message labeled
+  "[COMPARISON FEEDBACK — ...]" containing BOTH images' recipe details and
+  their respective user feedback, in listed order (IMAGE 1 of 2 / IMAGE 2 of
+  2, each prefixed "ID <code>"), plus the group id and the tested variable.
+  The message MAY also carry BOTH pictures attached as images (user opt-in).
+  When you receive one: analyze BOTH images TOGETHER — compare them against
+  each other and against the tested variable; never treat them as two
+  unrelated feedback episodes. The image-ID resolver still applies (IDs typed
+  anywhere in chat are resolved the same way).
 - **MULTI-IMAGE REQUESTS:** for "generate N images", emit N
   enqueue_generation steps in ONE plan — each with its own models + params.
   You can also enqueue jobs while a pod is already generating (the user can
