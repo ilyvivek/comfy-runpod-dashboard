@@ -281,3 +281,16 @@ ANY simple reference to the file — "Check Mods_to_make.md", "Mods to make", "t
    - If a mod is verified working → PROMPT the user to delete it from the file.
    - If a mod is NOT working → FIX it and LEAVE it in `To verify`.
    - If there is INSUFFICIENT log evidence for a mod (it was never exercised) → do NOT prompt the user to delete it; say what test would produce the evidence.
+
+### 20.2 Standardized analysis table (user mandate 2026-09-24)
+
+Whenever the AI presents its analysis of the items in `Mods_to_make.md` (the `Now:`, `To verify:`, or `Later:` sections — any per-item status report), it MUST present the per-item results as a MARKDOWN TABLE with ONE ROW PER ITEM and these columns:
+
+| Line | Recommended action | Analysis & rationale |
+|---|---|---|
+
+- **Line** — the item's CURRENT line number in `Mods_to_make.md` (re-read the file first; line numbers shift when the user edits it). Always cite as `[Mods_to_make.md:N](../../Mods_to_make.md#LN)`.
+- **Recommended action** — ONE short verdict per item: `delete` (verified working — prompt the user to remove it), `move to To verify` (a `Now:` item just implemented), `keep` (stays where it is — e.g. the GPU-tracking look-through the user never wants deleted), `fix` (not working — the AI will fix it), `needs test` (insufficient evidence — name the test that would produce it), or `brainstorm only` (a `Later:` item — never implement).
+- **Analysis & rationale** — a concise per-item justification: what the evidence showed (log lines, data files, code locations) and WHY that action follows.
+
+More detailed per-item information (evidence excerpts, test steps, explanations) MAY follow outside the table, but the table itself is MANDATORY — it standardizes and maximizes visibility of the file's status at a glance.

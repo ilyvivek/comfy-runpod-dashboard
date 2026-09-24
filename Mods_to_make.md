@@ -1,5 +1,7 @@
 Now: 
 
+Let's add the Generation Queue with all the queued images and jobs to the snapshot that is sent to the AI so that it can also see what was enqueued. 
+
 I noticed that there is a difference in the UI between when I start a generation with the AI agent and manually with the "Launch Pod" button, like the four lights above the logs. In fact, there are some things, logs, etc. that exist when the AI agent starts the generation but missing when "Launch Pod" button, and vice versa. I want you to merge the two so that both show all the features, logs, UI elements, etc. 
 
 Is there a guard in the app that prevents duplicate image generations with the same prompt, models, etc.? Remove this. This is detrimental to experiments and if there is a duplicate when there shouldn't be, it is considered a failure of the AI agent and AI instructions, not the app, so the remedy should be to fix the AI agent, not create an app guard. 
