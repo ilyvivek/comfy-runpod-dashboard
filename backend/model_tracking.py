@@ -47,6 +47,7 @@ FEEDBACK_CRITERIA: list[dict[str, str]] = [
     {"key": "prompt_adherence", "label": "Prompt adherence", "description": "How well the image matched what you asked for."},
     {"key": "framing", "label": "Framing", "description": "How the subject is framed and composed within the shot."},
     {"key": "angles", "label": "Angles", "description": "The camera angles and perspectives used."},
+    {"key": "color_grading", "label": "Color grading", "description": "The color palette and grading — warmth/coolness, contrast curve, tint, and how the colors serve the mood (user request 2026-09-24)."},
 ]
 
 

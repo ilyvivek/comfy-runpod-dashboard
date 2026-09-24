@@ -502,7 +502,7 @@ Available action types:
                                                     facial_beauty, skin_texture,
                                                     body_proportions, creativity,
                                                     originality, prompt_adherence,
-                                                    framing, angles.
+                                                    framing, angles, color_grading.
 - {"type": "collect_feedback", "output": "filename.png"}
                                                     — ask the user for feedback on a
                                                     just-generated image. The app opens
@@ -2156,30 +2156,14 @@ _PLAN_RE = re.compile(r"```app-plan\s*(\{.*\})[^}]*$", re.DOTALL)
 # app-plan block"), which the model's own thinking quoted in confusion. This
 # matcher catches ANY app-plan fence so the block is honestly flagged.
 _PLAN_FENCE_RE = re.compile(r"```app-plan\s*(.*?)```", re.DOTALL)
-# PLAN-OR-ACTIONS GUARD (live-confirmed BUG-#1, e2e 2026-09-02): when the user
-# is asking to create/generate an image and the model emits ONLY app-actions
-# (no app-plan), the dashboard's frontend POSTs plan=[] to /api/agent/start
-# and gets HTTP 422 — the user types once and nothing happens. The
-# heuristics below decide whether a message is a generation request.
-_GEN_REQUEST_RE = re.compile(
-    r"\b(create|generate|make|draw|paint|render|design|imagine|show me|give me|i want|need|please)\b"
-    r".{0,80}\b(image|picture|photo|photograph|portrait|painting|art|scene|drawing|illustration|render|generate|of)\b",
-    re.IGNORECASE | re.DOTALL,
-)
-
-
-def _looks_like_generation_request(msg: str) -> bool:
-    """True if the user's message looks like a request to generate an image.
-
-    Live-confirmed BUG-#1 (e2e 2026-09-02): the model often wraps a perfect
-    generation plan in an ```app-actions``` block instead of an ```app-plan```
-    block. The fix re-prompts the model so the dashboard's frontend can hand
-    the plan to /api/agent/start. We only re-prompt when the user is clearly
-    asking for a generation, so unrelated Q&A turns are unaffected.
-    """
-    if not msg:
-        return False
-    return bool(_GEN_REQUEST_RE.search(msg))
+# GUARDS REMOVED (user mandate 2026-09-24): the plan-or-actions guard and the
+# prose-without-plan guard (and their _looks_like_generation_request trigger)
+# were DELETED at the user's explicit request. They kept misfiring on
+# feedback episodes, brainstorms, and questions — seen live 2026-09-23 19:47:
+# the guard swallowed 6 edit_guidelines approval cards and converted the turn
+# into a generation plan, so the user could never approve the guideline edits.
+# The AI's own system-prompt plan-format rules are the only enforcement now;
+# a botched reply is shown to the user exactly as the AI wrote it.
 # Read-only web-tool block (2026-08-27): {"search": "..."} or {"fetch": "..."}.
 # The model emits this to do a READ-ONLY lookup; the app executes it with NO
 # approval (read-only) and feeds the result back to the model. State-changing
@@ -3110,8 +3094,6 @@ async def chat(
     last_error = "unknown error"
     retried_invalid_json = False  # one polite "your JSON was broken" retry per chat turn
     retried_empty = False         # one polite "your reply was EMPTY" retry per chat turn
-    _retried_plan_form = False    # one polite "emit an app-plan, not app-actions" retry per chat turn (BUG-#1, 2026-09-02)
-    _retried_prose = False        # one polite "you wrote prose but no plan" retry per chat turn (fix 2026-09-21)
     _web_tool_calls = 0           # read-only web-tool calls this turn (capped at 3)
     async with httpx.AsyncClient(timeout=90.0) as client:
         for attempt in range(1, 4):
@@ -3214,72 +3196,14 @@ async def chat(
                 continue
             if invalid_block:
                 logger.error("[Assistant] Actions block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
-            # PLAN-OR-ACTIONS GUARD (live-confirmed BUG-#1, e2e 2026-09-02): the
-            # model often wraps a perfect generation plan in an app-actions
-            # block instead of an app-plan block — the dashboard's frontend
-            # then POSTs plan=[] to /api/agent/start and gets HTTP 422, so
-            # the user types once and nothing happens. When the user is
-            # clearly asking for a generation, re-prompt the model to emit
-            # the SAME proposals as an app-plan block. Capped at 1 retry.
-            if (not plan) and actions and not _retried_plan_form and _looks_like_generation_request(message):
-                _retried_plan_form = True
-                logger.warning(
-                    "[Assistant] Plan-or-actions guard: model emitted %d app-action(s) but no app-plan for a generation request — re-prompting.",
-                    len(actions),
-                )
-                messages.append({"role": "assistant", "content": reply})
-                messages.append({"role": "user", "content": (
-                    "Your previous reply proposed the right actions for a generation, but you wrapped them in an "
-                    "```app-actions block instead of an ```app-plan block. The dashboard needs an ```app-plan block "
-                    "so the agent engine can run the whole flow. Re-emit your reply with the SAME proposals (same "
-                    "prompt, same models, same build_workflow params), but wrap them as a single ```app-plan block.\n\n"
-                    "CRITICAL: every ```add_model``` step MUST use the EXACT http(s) URL the model's snapshot's "
-                    "BUILDING BLOCKS section gave for that model. Do NOT use a placeholder like "
-                    "\"<FILL_URL_FROM_BUILDING_BLOCKS>\" or any other non-resolving string. The agent engine "
-                    "rejects any URL that is not in the library and the plan dies.\n\n"
-                    "Shape (use REAL URLs from your snapshot):\n\n"
-                    "```app-plan\n"
-                    "{\n"
-                    "  \"plan\": [\n"
-                    "    {\"step\": 1, \"action\": {\"type\": \"set_prompt\", \"value\": \"<your full prompt>\"}, \"note\": \"prompt\"},\n"
-                    "    {\"step\": 2, \"action\": {\"type\": \"set_negative_prompt\", \"value\": \"<negative prompt>\"}, \"note\": \"negative prompt\"},\n"
-                    "    {\"step\": 3, \"action\": {\"type\": \"add_model\", \"model_type\": \"checkpoints\", \"url\": \"<REAL huggingface.co or civitai.com URL>\", \"filename\": \"<exact filename>\"}, \"note\": \"checkpoint\"},\n"
-                    "    {\"step\": 4, \"action\": {\"type\": \"add_model\", \"model_type\": \"loras\", \"url\": \"<REAL URL>\", \"filename\": \"<exact filename>\"}, \"note\": \"lora\"},\n"
-                    "    {\"step\": 5, \"action\": {\"type\": \"build_workflow\", \"name\": \"fresh-from-queued\", \"params\": {\"prompt\": \"<your full prompt>\", \"negative_prompt\": \"<negative>\", \"steps\": <int>, \"cfg\": <float>, \"sampler\": \"<name>\", \"scheduler\": \"<name>\", \"width\": <int>, \"height\": <int>, \"seed\": 0, \"denoise\": 1.0}}, \"note\": \"build a fresh workflow from the queued models\"},\n"
-                    "    {\"step\": 6, \"action\": {\"type\": \"launch_pod\"}, \"note\": \"Launch the pod (the app picks the GPU)\"},\n"
-                    "    {\"step\": 7, \"action\": {\"type\": \"generate\"}, \"note\": \"Generate the image\"}\n"
-                    "  ]\n"
-                    "}\n"
-                    "```\n\n"
-                    "Do NOT also emit an app-actions block — just the one app-plan block at the end."
-                )})
-                continue
-            if (not plan) and actions and _retried_plan_form:
-                logger.error("[Assistant] Plan-or-actions guard: model STILL emitted app-actions only after the re-prompt — returning the actions so the dashboard can at least show them as cards.")
-            # PROSE-WITHOUT-PLAN GUARD (fix 2026-09-21, seen live 11:58 + 12:53
-            # runs): the model wrote 8-10k chars of prose but NO app-plan block
-            # and NO actions, so the user got a wall of text and nothing ran.
-            # The plan-or-actions guard above only fires when ACTIONS exist;
-            # this catches the neither case for generation requests.
-            if (not plan) and (not actions) and not _retried_prose and _looks_like_generation_request(message):
-                _retried_prose = True
-                logger.warning("[Assistant] Generation request got prose with NO plan/actions — re-prompting for the app-plan block.")
-                messages.append({"role": "assistant", "content": reply})
-                messages.append({"role": "user", "content": (
-                    "Your previous reply did not produce a RUNNABLE plan. "
-                    + ("You DID emit an ```app-plan block, but it did not follow the required format. " if _raw_plan else "It contained NO ```app-plan block and NO ```app-actions block. ")
-                    + "For a generation request you MUST end your reply with exactly one ```app-plan block: ONE JSON object "
-                      'whose ONLY top-level key is "plan" and whose value is a LIST of step objects — '
-                      '{"plan": [{"step": 1, "action": {"type": "<action type>", ...}, "note": "..."}]}. '
-                      "NEVER Markdown headings (#) or YAML lists inside the block — JSON only. "
-                      "NEVER Markdown headings (#) or YAML lists inside the block — JSON only. "
-                      "NEVER use invented top-level keys (app_plan, launch_pod, model_queue_downloads, "
-                      "comfyui_workflow_build, generate, save_locally, job_instructions_for_ui) — every model queue, "
-                      "workflow build, pod launch, and generation must be a STEP with an action.type. The plan is the "
-                      "LAST thing you output; prose for the user comes BEFORE it. Re-emit your reply with the SAME "
-                      "content plus a CORRECT app-plan block."
-                )})
-                continue
+            # GUARDS REMOVED (user mandate 2026-09-24): the plan-or-actions guard
+            # and the prose-without-plan guard were DELETED at the user's
+            # explicit request. They misfired on feedback episodes, brainstorms,
+            # and questions — seen live 2026-09-23 19:47: the guard swallowed 6
+            # edit_guidelines approval cards and converted the turn into a
+            # generation plan, so the user could never approve the edits. The
+            # AI's own plan-format rules are the only enforcement now; a botched
+            # reply is shown to the user exactly as the AI wrote it.
             # EMPTY-REPLY GUARD (seen live 2026-08-25): some models return
             # reasoning but zero visible content. One polite retry asking for
             # the actual answer.
@@ -3362,8 +3286,6 @@ async def chat_stream(
     last_error = "unknown error"
     retried_invalid_json = False
     retried_empty = False
-    _retried_plan_form = False    # one polite "emit an app-plan, not app-actions" retry per chat turn (BUG-#1, 2026-09-02)
-    _retried_prose = False        # one polite "you wrote prose but no plan" retry per chat turn (fix 2026-09-21)
     _web_tool_calls = 0           # read-only web-tool calls this turn (capped at 3)
     async with httpx.AsyncClient(timeout=120.0) as client:
         for attempt in range(1, 4):
@@ -3483,71 +3405,12 @@ async def chat_stream(
                         continue
                     if invalid_block:
                         logger.error("[Assistant] Actions/plan block STILL invalid after 1 retry (%s) — returning the reply WITHOUT actions.", json_error)
-                    # PLAN-OR-ACTIONS GUARD (live-confirmed BUG-#1, e2e 2026-09-02):
-                    # the model often wraps a perfect generation plan in an
-                    # app-actions block instead of an app-plan block — the
-                    # dashboard's frontend then POSTs plan=[] to
-                    # /api/agent/start and gets HTTP 422, so the user types
-                    # once and nothing happens. When the user is clearly
-                    # asking for a generation, re-prompt the model to emit
-                    # the SAME proposals as an app-plan block. Capped at 1
-                    # retry (one HTTP round-trip per SSE turn).
-                    if (not plan) and actions and not _retried_plan_form and _looks_like_generation_request(message):
-                        _retried_plan_form = True
-                        logger.warning(
-                            "[Assistant] Plan-or-actions guard (stream): model emitted %d app-action(s) but no app-plan for a generation request — re-prompting.",
-                            len(actions),
-                        )
-                        messages.append({"role": "assistant", "content": reply})
-                        messages.append({"role": "user", "content": (
-                            "Your previous reply proposed the right actions for a generation, but you wrapped them in an "
-                            "```app-actions block instead of an ```app-plan block. The dashboard needs an ```app-plan block "
-                            "so the agent engine can run the whole flow. Re-emit your reply with the SAME proposals (same "
-                            "prompt, same models, same build_workflow params), but wrap them as a single ```app-plan block.\n\n"
-                            "CRITICAL: every ```add_model``` step MUST use the EXACT http(s) URL the model's snapshot's "
-                            "BUILDING BLOCKS section gave for that model. Do NOT use a placeholder like "
-                            "\"<FILL_URL_FROM_BUILDING_BLOCKS>\" or any other non-resolving string. The agent engine "
-                            "rejects any URL that is not in the library and the plan dies.\n\n"
-                            "Shape (use REAL URLs from your snapshot):\n\n"
-                            "```app-plan\n"
-                            "{\n"
-                            "  \"plan\": [\n"
-                            "    {\"step\": 1, \"action\": {\"type\": \"set_prompt\", \"value\": \"<your full prompt>\"}, \"note\": \"prompt\"},\n"
-                            "    {\"step\": 2, \"action\": {\"type\": \"set_negative_prompt\", \"value\": \"<negative prompt>\"}, \"note\": \"negative prompt\"},\n"
-                            "    {\"step\": 3, \"action\": {\"type\": \"add_model\", \"model_type\": \"checkpoints\", \"url\": \"<REAL huggingface.co or civitai.com URL>\", \"filename\": \"<exact filename>\"}, \"note\": \"checkpoint\"},\n"
-                            "    {\"step\": 4, \"action\": {\"type\": \"add_model\", \"model_type\": \"loras\", \"url\": \"<REAL URL>\", \"filename\": \"<exact filename>\"}, \"note\": \"lora\"},\n"
-                            "    {\"step\": 5, \"action\": {\"type\": \"build_workflow\", \"name\": \"fresh-from-queued\", \"params\": {\"prompt\": \"<your full prompt>\", \"negative_prompt\": \"<negative>\", \"steps\": <int>, \"cfg\": <float>, \"sampler\": \"<name>\", \"scheduler\": \"<name>\", \"width\": <int>, \"height\": <int>, \"seed\": 0, \"denoise\": 1.0}}, \"note\": \"build a fresh workflow from the queued models\"},\n"
-                            "    {\"step\": 6, \"action\": {\"type\": \"launch_pod\"}, \"note\": \"Launch the pod (the app picks the GPU)\"},\n"
-                            "    {\"step\": 7, \"action\": {\"type\": \"generate\"}, \"note\": \"Generate the image\"}\n"
-                            "  ]\n"
-                            "}\n"
-                            "```\n\n"
-                            "Do NOT also emit an app-actions block — just the one app-plan block at the end."
-                        )})
-                        continue
-                    if (not plan) and actions and _retried_plan_form:
-                        logger.error("[Assistant] Plan-or-actions guard (stream): model STILL emitted app-actions only after the re-prompt — returning the actions so the dashboard can at least show them as cards.")
-                    # PROSE-WITHOUT-PLAN GUARD (fix 2026-09-21): same as chat() —
-                    # a generation request that returns prose with NEITHER a
-                    # plan NOR actions gets one polite re-prompt.
-                    if (not plan) and (not actions) and not _retried_prose and _looks_like_generation_request(message):
-                        _retried_prose = True
-                        logger.warning("[Assistant] Generation request got prose with NO plan/actions (stream) — re-prompting for the app-plan block.")
-                        messages.append({"role": "assistant", "content": reply})
-                        messages.append({"role": "user", "content": (
-                            "Your previous reply did not produce a RUNNABLE plan. "
-                            + ("You DID emit an ```app-plan block, but it did not follow the required format. " if _raw_plan else "It contained NO ```app-plan block and NO ```app-actions block. ")
-                            + "For a generation request you MUST end your reply with exactly one ```app-plan block: ONE JSON object "
-                              'whose ONLY top-level key is "plan" and whose value is a LIST of step objects — '
-                              '{"plan": [{"step": 1, "action": {"type": "<action type>", ...}, "note": "..."}]}. '
-                              "NEVER Markdown headings (#) or YAML lists inside the block — JSON only. "
-                              "NEVER use invented top-level keys (app_plan, launch_pod, model_queue_downloads, "
-                              "comfyui_workflow_build, generate, save_locally, job_instructions_for_ui) — every model queue, "
-                              "workflow build, pod launch, and generation must be a STEP with an action.type. The plan is the "
-                              "LAST thing you output; prose for the user comes BEFORE it. Re-emit your reply with the SAME "
-                              "content plus a CORRECT app-plan block."
-                        )})
-                        continue
+                    # GUARDS REMOVED (user mandate 2026-09-24): the plan-or-actions
+                    # guard and the prose-without-plan guard were DELETED at the
+                    # user's explicit request (same removal as in chat() above) —
+                    # they misfired on feedback episodes, brainstorms, and
+                    # questions and could swallow approval cards. A botched reply
+                    # is shown to the user exactly as the AI wrote it.
                     # EMPTY-REPLY GUARD (seen live 2026-08-25): reasoning-only,
                     # zero-content replies get ONE polite retry.
                     if not clean_reply.strip() and not actions and not plan and not retried_empty:

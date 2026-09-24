@@ -65,6 +65,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # seen live killing a whole 5-image batch plan.
         ("template-500 retry with backoff (2026-09-24)", "Retrying ephemeral template creation", "string"),
         ("template-500 retry exhausted message (2026-09-24)", "failed after 3 attempts", "string"),
+        # 2026-09-24 (Mods_to_make.md "Now"): tarball outcome diagnostics — the
+        # bootstrap pushes success/failure/fallback status details so the
+        # ComfyUI-source phase is visible in dashboard.log (was lost to rotation).
+        ("tarball success detail (2026-09-24)", "ComfyUI source fetched via tarball", "string"),
+        ("tarball failure diagnostic (2026-09-24)", "ComfyUI tarball attempt $attempt FAILED", "string"),
+        ("git-clone fallback diagnostic (2026-09-24)", "using the git clone fallback", "string"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),
@@ -189,6 +195,16 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("model-selection rationale rule (2026-09-23)", "MODEL-SELECTION RATIONALE", "string"),
         ("rationale completeness rule (2026-09-23)", "rationale for EACH AND EVERY model", "string"),
         ("ask-AI multimodal content builder (2026-09-23)", "_build_user_content", "name"),
+        # 2026-09-24 (user mandate): BOTH reply-form guards (plan-or-actions +
+        # prose-without-plan) DELETED — they swallowed approval cards. The
+        # marker is the AI-facing criteria list line (comments never reach the
+        # compiled bundle — lesson 2026-09-24).
+        ("guards removed + color_grading prompt line (2026-09-24)", "framing, angles, color_grading.", "string"),
+    ],
+    "backend.model_tracking": [
+        # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.
+        ("color grading criterion (2026-09-24)", "color_grading", "string"),
+        ("color grading label (2026-09-24)", "Color grading", "string"),
     ],
     "backend.agent_loop": [
         ("session-66 httpx _sanitize patch", "payload = _sanitize", "string"),

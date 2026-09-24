@@ -1091,6 +1091,14 @@ body.resizing .topbar { transition: none; }
     padding: 14px 18px;
 }
 .viewer-details-pane[hidden], .viewer-rate-pane[hidden] { display: none; }
+/* FEEDBACK TEXTBOX FILLS THE PANE (user request 2026-09-24, Mods_to_make.md
+   "Now"): the Rate pane becomes a flex column and the note box stretches to
+   take the vertical empty space instead of staying 3 rows tall. The explicit
+   [hidden] rule is repeated because the ID selector below outranks the
+   class+attribute rule above. */
+#viewer-rate-pane { display: flex; flex-direction: column; }
+#viewer-rate-pane[hidden] { display: none; }
+#feedback-note { flex: 1 1 auto; min-height: 140px; }
 .viewer-details-head {
     font-size: 12.5px;
     font-weight: 700;

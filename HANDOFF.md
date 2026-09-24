@@ -1,7 +1,35 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-twentieth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-twenty-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 121 (2026-09-24) — BOTH REPLY-FORM GUARDS DELETED + COLOR GRADING + TALLER FEEDBACK BOX + TARBALL DIAGNOSTICS (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
+the user said "mods to make" (§20.1 protocol) and reported: "I gave feedback, but the AI did not
+allow me to approve any guideline edits because it didn't make any." ROOT CAUSE (log evidence
+dist/dashboard.log lines 9229-9240): the plan-or-actions guard misread the FEEDBACK EPISODE
+message as a generation request, re-prompted, and the model converted its 6 edit_guidelines
+approval cards into a 13-step generation plan — the cards were destroyed, the user never saw
+them (same failure shape at 18:55). USER DECISION: DELETE BOTH GUARDS COMPLETELY — the
+plan-or-actions guard AND the prose-without-plan guard (chat + stream paths, the _retried
+flags, and the _looks_like_generation_request/_GEN_REQUEST_RE trigger) are GONE from
+backend/assistant.py. The AI's own plan-format rules are the only enforcement; a botched reply
+is shown to the user as-is (cards/prose). ALSO IMPLEMENTED: (2) "Color grading" feedback
+criterion (Mods_to_make.md line 15) — model_tracking.py FEEDBACK_CRITERIA (now 16) + the
+AI-facing criteria list in assistant.py record_feedback docs; (3) the feedback textbox fills
+the rate pane's vertical space (#viewer-rate-pane flex column + #feedback-note flex-grow,
+style.css; Mods line 17); (4) bootstrap tarball DIAGNOSTICS ONLY (success/failure/
+git-clone-fallback pod_status detail lines so the ComfyUI-source phase lands in dashboard.log —
+the pod bootstrap log start was lost to rotation; NO thresholds touched, rule 5a; Mods line 13).
+NOW-SECTION AUDIT: lines 3/5/7/9 already implemented (sessions 116/117/120) — user prompted to
+move them to To verify; line 11 brainstorm offered (app-side Creative Dice + OCCASIONAL
+rotation recommended, NOT implemented). TO-VERIFY VERDICTS: line 21 stall-search labels KEEP
+(code confirmed, never exercised by the user); line 23 Ask-AI KEEP (never exercised); line 25
+independent per-image design PROVEN LIVE 17:30 — user may delete. CONFUSION LEDGER: 4 entries,
+all model-purpose UNKNOWNs (krea2_raw_int8_convrot, krea2_turbo_fp8_scaled, Krea2-realism-V2,
+lenovo_krea2, David Dubnitskiy pair, cutifier) — propose the user define them via the pending
+edit_model_notes approval cards. verify_built_exe.py: +6 markers (tarball diagnostics ×3,
+color grading ×2, guards-removed prompt line); LESSON: a # comment is NOT a string constant —
+markers must sit on real string constants (first verify run FAILED on a comment marker).
+exe REBUILT — ALL MARKERS IN BUNDLE.
 **START HERE — SESSION 120 (2026-09-24) — MODS_TO_MAKE "NOW" IMPLEMENTED: DIVERGE-THEN-SEASON + INDEPENDENCE + TEMPLATE-500 RETRY (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
 the user said "mods to make" (§20.1 protocol). IMPLEMENTED (all in one pass, ONE rebuild):
 (A) DE-BIAS "PROVEN": knowledge §12 + the two "proven themes" spots reworded; NEW hard rule in

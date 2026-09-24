@@ -12,6 +12,10 @@ Let's think of other ideas and brainstorm ways to get the AI to create unique im
 
 I have been having issues with the tarball attempt for downloading ComfyUI. What is happening? But, when it does not do the tarball attempt, it works beautifully and downloads ComfyUI quickly. How can we get the pod set up, ComfyUI, model downloads to set up quicky and consistently?
 
+Add "Color grading" to criteria. 
+
+Make the feedback textbox taller so it takes up the vertical empty space. 
+
 To verify: 
 
 Also, in these AI searches, it is executing all the searches, meaning Civitai red, civarchive, huggingface, etc.? For the last run, it only returned 1 URL for the two models that stalled and both times that URL was the one that stalled. This makes me think that it did not search everywhere for all existing URLs for that model. Also, when the URLs are presented, it should indicate the source so that the user can see which phase of the search produced that result. 

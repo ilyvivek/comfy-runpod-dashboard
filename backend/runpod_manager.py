@@ -666,13 +666,22 @@ class RunPodManager:
             '-o /tmp/comfyui.tar.gz "$COMFY_TARBALL" 2>"$CURL_LOG" '
             f"&& mkdir -p {COMFYUI_DIR} "
             f"&& tar -xzf /tmp/comfyui.tar.gz -C {COMFYUI_DIR} --strip-components=1; then "
-            'rm -f /tmp/comfyui.tar.gz "$CURL_LOG"; echo "[bootstrap] ComfyUI source extracted from the tarball (attempt $attempt)."; break; fi; '
+            'rm -f /tmp/comfyui.tar.gz "$CURL_LOG"; echo "[bootstrap] ComfyUI source extracted from the tarball (attempt $attempt)."; '
+            # TARBALL DIAGNOSTICS (user request 2026-09-24, Mods_to_make.md):
+            # surface the tarball outcome (success/failure + which path won) as a
+            # status detail so it lands in dashboard.log — the pod bootstrap log
+            # start was previously lost to rotation and the failure was invisible.
+            # Diagnostics ONLY — no timeout, retry count, or stall threshold is
+            # touched (AGENTS.md 5a).
+            'python3 /tmp/pod_status.py detail "ComfyUI source fetched via tarball (attempt $attempt)" 2>/dev/null || true; break; fi; '
             'CURL_RC=$?; echo "[bootstrap] WARNING: ComfyUI tarball attempt $attempt failed (chain exit $CURL_RC)."; '
             'echo "[bootstrap] curl error tail (why it failed):"; tail -n 5 "$CURL_LOG" 2>/dev/null || true; '
+            'python3 /tmp/pod_status.py detail "ComfyUI tarball attempt $attempt FAILED (exit $CURL_RC)" 2>/dev/null || true; '
             "rm -f /tmp/comfyui.tar.gz; "
             "done; fi",
             f"if [ ! -f {COMFYUI_DIR}/main.py ]; then "
             'echo "[bootstrap] Falling back to git clone of ComfyUI (up to 5 min)..."; '
+            'python3 /tmp/pod_status.py detail "ComfyUI tarball failed — using the git clone fallback" 2>/dev/null || true; '
             'echo "$(date +%s)|Cloning ComfyUI (git clone fallback)" > "$COMFY_PHASE_FILE"; '
             f"rm -rf {COMFYUI_DIR}; "
             f"timeout 300 git clone --depth 1 https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR} "
