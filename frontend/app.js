@@ -2507,8 +2507,13 @@ async function renderComparePane() {
             else viewerSplitSelection.delete(id);
             log(`[Dashboard] Compare selection: ${viewerSplitSelection.size} image(s) ticked (added: ${id} = ${chk.checked}).`);
             renderCompareFeedbackSlots();
-            if (viewerSplitOpen) {
-                viewerOpenSplit().catch((err) => log(`[Dashboard] Could not refresh the split view: ${err?.message || err}`, "warn"));
+            // AUTO SPLIT VIEW (user request 2026-09-24): entering split view is
+            // no longer a button — ticking a SECOND image opens it
+            // automatically; unticking below 2 closes it back to single view.
+            if (viewerSplitSelection.size >= 2) {
+                viewerOpenSplit().catch((err) => log(`[Dashboard] Could not open the split view: ${err?.message || err}`, "warn"));
+            } else if (viewerSplitOpen) {
+                viewerCloseSplit();
             }
         });
         pick.appendChild(chk);
@@ -2552,7 +2557,9 @@ async function renderComparePane() {
     // have changed after feedback lifted the blind).
     if (viewerSplitOpen) {
         viewerCloseSplit();
-        viewerOpenSplit().catch((err) => log(`[Dashboard] Could not refresh the split view: ${err?.message || err}`, "warn"));
+        if (viewerSplitSelection.size >= 2) {
+            viewerOpenSplit().catch((err) => log(`[Dashboard] Could not refresh the split view: ${err?.message || err}`, "warn"));
+        }
     }
 }
 
@@ -2573,8 +2580,14 @@ function viewerCloseSplit() {
     viewerSplitImages = [];
     const stage = $("viewer-splitstage");
     if (stage) { stage.hidden = true; stage.innerHTML = ""; }
-    const btn = $("viewer-split-toggle");
-    if (btn) btn.textContent = "⛶ Split view";
+    // RESTORE THE SINGLE STAGE (fix 2026-09-24, user-reported "images
+    // disappeared from the viewer"): viewerOpenSplit hides the normal stage,
+    // so closing the split view MUST un-hide it. Before the .viewer-stage[hidden]
+    // CSS fix this gap was invisible (display:flex overrode hidden), but once
+    // the fix landed, any viewer that had EVER shown a split view kept the
+    // stage hidden — every later image (experiment or not) showed nothing.
+    const single = $("viewer-stage");
+    if (single) single.hidden = false;
 }
 
 /* Measure an image's real aspect ratio (loaded via Image()). Resolves to
@@ -2592,17 +2605,17 @@ async function viewerOpenSplit() {
     const group = viewerCompareGroup;
     const images = (group && Array.isArray(group.images)) ? group.images : [];
     // SHOW THE TICKED IMAGES (2026-09-24 rework): the checkbox selection in
-    // the compare pane is the single source of truth. Nothing is auto-picked.
+    // the compare pane is the single source of truth. Split view needs 2+
+    // images — a single image stays in the normal stage (nothing to compare).
     const ticked = images.filter((im) => viewerSplitSelection.has(String(im.image_id || "")));
-    if (!ticked.length) { toast("Tick at least one image in the compare pane first.", "error"); return; }
+    if (ticked.length < 2) { return; }
     viewerSplitImages = ticked;
     viewerSplitOpen = true;
     $("viewer-stage").hidden = true;
     const stage = $("viewer-splitstage");
     stage.hidden = false;
     stage.innerHTML = "";
-    $("viewer-split-toggle").textContent = "↔ Single view";
-    log(`[Dashboard] Split view opened for experiment '${group.group_id}' with ${viewerSplitImages.length} ticked image(s) — measuring aspect ratios to pick the layout.`);
+    log(`[Dashboard] Split view opened automatically (${viewerSplitImages.length} images ticked) for experiment '${group.group_id}' — measuring aspect ratios to pick the layout.`);
     // Build one half per image; measure ALL ratios in parallel, THEN decide
     // the layout (the app decides — user request 2026-09-24).
     const halves = [];
@@ -2702,7 +2715,7 @@ function renderCompareFeedbackSlots() {
         slot.appendChild(label);
         const ta = document.createElement("textarea");
         ta.className = "input";
-        ta.rows = 20;
+        ta.rows = 10;   // COMPARE-ONLY height (user request 2026-09-24): 10 lines; rate + Ask-AI stay 20
         ta.id = `compare-feedback-note-${exp.image_id || "x"}`;
         ta.dataset.imageId = String(exp.image_id || "");
         ta.placeholder = `What do you like or want changed about ID ${exp.image_id || "?"}?`;
@@ -4593,11 +4606,9 @@ async function init() {
     $("viewer-compare").addEventListener("click", viewerToggleCompare);
     // VERDICT REMOVED (user decision 2026-09-24): there is no verdict-save
     // listener anymore — sending feedback lifts the blinding instead.
-    // SPLIT VIEW + COMPARISON FEEDBACK (user request 2026-09-24).
-    $("viewer-split-toggle").addEventListener("click", () => {
-        if (viewerSplitOpen) viewerCloseSplit();
-        else viewerOpenSplit().catch((err) => log(`[Dashboard] Could not open the split view: ${err?.message || err}`, "err"));
-    });
+    // SPLIT VIEW (2026-09-24 rework): NO BUTTON ANYMORE — ticking a second
+    // image opens the split view automatically; unticking below 2 closes it.
+    // COMPARISON FEEDBACK (user request 2026-09-24).
     $("compare-feedback-send").addEventListener("click", () => {
         sendCompareFeedback().catch((err) => log(`[Dashboard] Comparison feedback send failed: ${err?.message || err}`, "err"));
     });

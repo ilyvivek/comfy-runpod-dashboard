@@ -1,7 +1,21 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-twenty-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-twenty-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 129 (2026-09-24) — SPLIT VIEW AUTO-OPEN + STAGE-RESTORE FIX (IMAGES DISAPPEARING BUG) + 10-LINE COMPARE TEXTBOXES (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+user follow-ups to the session-128 comparison rework, all fixed. (1) IMAGES DISAPPEARING BUG
+(user-reported: after using split view, closing the viewer and opening ANY other image — experiment
+or not — showed nothing): ROOT CAUSE = session-128's `.viewer-stage[hidden]{display:none}` CSS fix
+unmasked a pre-existing gap — viewerOpenSplit() hides the single stage but viewerCloseSplit() never
+restored it (previously invisible because display:flex overrode the hidden attribute). FIX:
+viewerCloseSplit() now sets $("viewer-stage").hidden = false. (2) SPLIT VIEW AUTO-OPEN (user
+request): the ⛶ Split view BUTTON IS REMOVED (index.html element + listener deleted; #viewer-
+split-toggle references zeroed); ticking a SECOND image opens split view automatically, unticking
+below 2 closes it back to single view (viewerOpenSplit returns silently when <2 ticked; the
+renderComparePane refresh path re-opens only when >=2 ticked). (3) COMPARE TEXTBOXES 10 LINES
+(user request, compare-ONLY): .compare-feedback-slot textarea height 460px → 230px (10 rows);
+#feedback-note + #ask-ai-question stay 20 lines (460px). VERIFIED: node --check + 198 frontend
+IDs all present + build_exe.bat → ALL MARKERS IN BUNDLE.
 **START HERE — SESSION 128 (2026-09-24) — COMPARISON REWORK: RUN-BATCHING (WRONG-IMAGE BUG) + VERDICT FEATURE REMOVED + CHECKBOX MULTI-IMAGE COMPARE + SPLIT-VIEW PANEL FIX (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user reported 5 issues with the 3-day-old comparison feature and all were fixed/reworked.
 (1) WRONG-IMAGE BUG (root cause PROVEN from dist/experiment_history.json + dashboard.log:36613):

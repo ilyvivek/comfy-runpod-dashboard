@@ -18,6 +18,8 @@ Take a look through the recent AI agent outputs and the concept trails. I found 
 
 I want you to verify that whenever the app is closed, it terminates the pod if it is still running. Also, I want to implement a feature that will scan the user's RunPod account and see if there are any other running pods and display it in the homescreen somewhere with the option to terminate each of those pods. This is so that I can make sure without having to manually check my runpod account that no pods are running when the app isn't actually using it to avoid unnecessary billing. 
 
+Now, I realize we have the app look for the model info from Civitai, but currently, this only works for Civitai links. Is there a way to also just perform a search for non-Civitai links using the model name to get the info? This should be a fallback for models that the app cannot get the info for using the link. 
+
 To verify: 
 
 I want to refine the Experiment feature. How can we make it better and more effective? One thing I am thinking is to make some sort of comparison tests so that the AI can change one variable to understand how it affects the image and what the user things about that variable change. With this comparison test, it should develop a baseline and experiment image and then the app should know somehow to display both of those images side by side as a part of that experiment. The AI needs to communicate with the app to do this. What do you think? How can we make this even better? Enhancements? Blind spots? Quality of life upgrades? 

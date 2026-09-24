@@ -1833,7 +1833,8 @@ body.resizing .topbar { transition: none; }
     font-style: italic;
     margin-bottom: 8px;
 }
-#viewer-split-toggle { width: 100%; margin-bottom: 10px; }
+/* The "Split view" BUTTON was removed (user request 2026-09-24): ticking a
+   second image opens the split view automatically. */
 
 /* ---------- SPLIT-VIEW STAGE (2026-09-24 rework): every TICKED experiment
    image shown LARGE in the main viewer area (2+ images). The JS sets
@@ -1897,9 +1898,10 @@ body.resizing .topbar { transition: none; }
 /* COMPARISON FEEDBACK SLOTS (2026-09-24 rework): ONE LABELED textbox per
    TICKED image in the compare pane — the label names the image ID (with a
    tiny thumbnail) so the user always knows which box belongs to which
-   picture. Textboxes are 20 lines (user decision — same height everywhere). */
+   picture. COMPARE-ONLY height: 10 lines (~230px) per the user's follow-up
+   (the rate-pane + Ask-AI boxes stay at 20 lines). */
 .compare-feedback-slot { margin-bottom: 10px; }
-.compare-feedback-slot textarea { height: 460px; }
+.compare-feedback-slot textarea { height: 230px; }
 .compare-feedback-label {
     display: flex;
     align-items: center;
