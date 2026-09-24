@@ -63,6 +63,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the 5-minute budget).
         ("pip install overlapped with downloads (2026-09-22)", "ComfyUI deps install STARTED in the background", "string"),
         ("pip install awaited before ComfyUI (2026-09-22)", "pip install of ComfyUI requirements failed", "string"),
+        # 2026-09-24 (user request): GPU favorites + blacklist + stats hooks.
+        ("deploy ladder blacklist filter (2026-09-24)", "user-blacklisted GPU+cloud pairs, never attempted", "string"),
+        ("deploy ladder favorites first (2026-09-24)", "GPU favorites first (after your manual pick)", "string"),
+        ("gpu stats launch hook (2026-09-24)", "GPU stats launch record failed", "string"),
+        ("gpu stats boot hook (2026-09-24)", "GPU stats boot record failed", "string"),
         # 2026-09-23 (Mods_to_make.md "Now"): second-precision runtime so the
         # dashboard's "Active time" line can show mm:ss.
         ("second-precision runtime for mm:ss (2026-09-23)", "runtime_seconds", "string"),
@@ -121,11 +126,36 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # INFO by searching Civitai with the name derived from the filename.
         ("non-Civitai name fallback (2026-09-24)", "matched_via", "string"),
         ("non-Civitai name error message (2026-09-24)", "no Civitai model matched the name", "string"),
+        # 2026-09-23 (user mandate): civitai.red is the FIRST stop — the red
+        # variant of a known version id + a red-domain exact-filename search.
+        ("civitai.red API base (2026-09-23)", "https://civitai.red/api/v1", "string"),
+        ("civitai.red variant helper (2026-09-23)", "red_variant_url", "name"),
+        ("civitai.red mirror search (2026-09-23)", "Searching the civitai.red mirror first", "string"),
+        # 2026-09-23 (user-approved plan): model-page description fetch.
+        ("model description fetch (2026-09-23)", "fetch_model_description", "name"),
+        ("description cleaner (2026-09-23)", "_clean_description", "name"),
     ],
     "backend.agent_loop": [
         # 2026-09-24 (Mods_to_make.md line 25): civarchive.com URLs are a
         # legitimate add_model source (the stall search itself proposes them).
-        ("add_model civarchive host allowed (2026-09-24)", '"civarchive.com",', "string"),
+        # MARKER FIX (2026-09-24): the old marker string carried source-text
+        # quotes/comma ('"civarchive.com",') which is NEVER a compiled constant
+        # — it only "passed" before because the duplicate-key bug meant this
+        # entry was overridden and never checked. The real constant is plain.
+        ("add_model civarchive host allowed (2026-09-24)", "civarchive.com", "string"),
+        # 2026-09-24 (user request): GPU favorites/blacklist in the launch path.
+        ("launch blacklist filter (2026-09-24)", "blacklisted on both clouds) from the launch candidates", "string"),
+        ("launch favorites-first auto-pick (2026-09-24)", "prefers the user's GPU favorites", "string"),
+        ("strict GPU mode (2026-09-24)", "STRICT GPU MODE: only", "string"),
+        # Merged from the former duplicate entry (session-116 lesson: each
+        # module key must appear EXACTLY ONCE).
+        ("session-66 httpx _sanitize patch", "payload = _sanitize", "string"),
+        ("enqueue comparison tags (2026-09-24)", "experiment comparison job", "string"),
+        ("autonomous agent: launched_pod field (2026-09-21)", "launched_pod", "name"),
+        ("autonomous agent: pod auto-stop reason (2026-09-21)", "agent plan complete — pod auto-stopped", "string"),
+        ("self-correct empty-reply diagnostics (2026-09-23)", "self-correct reply had NO actions and NO plan", "string"),
+        ("edit_model_notes action registered (2026-09-23)", "edit_model_notes", "string"),
+        ("edit_model_notes handler (2026-09-23)", "Model knowledge updated", "string"),
     ],
     "backend.stall_history": [
         # 2026-09-23 (Mods_to_make.md "Now"): per-model stalled-URL history —
@@ -158,16 +188,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("knowledge sweep startup task (2026-09-23)", "_enrich_missing_knowledge_task", "name"),
         ("post-import knowledge enrichment (2026-09-23)", "enrich_models_for_filenames", "name"),
         ("model knowledge apply endpoint (2026-09-23)", "/api/models/notes/apply", "string"),
-    ],
-    "backend.civitai": [
-        # 2026-09-23 (user mandate): civitai.red is the FIRST stop — the red
-        # variant of a known version id + a red-domain exact-filename search.
-        ("civitai.red API base (2026-09-23)", "https://civitai.red/api/v1", "string"),
-        ("civitai.red variant helper (2026-09-23)", "red_variant_url", "name"),
-        ("civitai.red mirror search (2026-09-23)", "Searching the civitai.red mirror first", "string"),
-        # 2026-09-23 (user-approved plan): model-page description fetch.
-        ("model description fetch (2026-09-23)", "fetch_model_description", "name"),
-        ("description cleaner (2026-09-23)", "_clean_description", "name"),
+        # 2026-09-24 (user request): GPU preferences + stats endpoints.
+        ("gpu preferences endpoint (2026-09-24)", "/api/gpu/preferences", "string"),
+        ("gpu stats endpoint (2026-09-24)", "/api/gpu/stats", "string"),
+        ("gpu catalog annotation (2026-09-24)", "blacklisted_clouds", "string"),
     ],
     "backend.assistant": [
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
@@ -254,6 +278,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # verified as a DATA-FILE marker at the bottom of main() —
         # assistant_knowledge.md is bundled data, not compiled code, so it can
         # never appear in co_consts (false-alarm lesson 2026-09-24).
+        # 2026-09-24 (user request): GPU preferences informational line.
+        ("gpu prefs snapshot line (2026-09-24)", "GPU preferences (USER-OWNED, context only)", "string"),
     ],
     "backend.model_tracking": [
         # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.
@@ -277,20 +303,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("experiment PNG chunk writer (2026-09-24)", "write_experiment_metadata", "name"),
         ("experiment PNG chunk reader (2026-09-24)", "read_experiment_metadata", "name"),
     ],
-    "backend.agent_loop": [
-        ("session-66 httpx _sanitize patch", "payload = _sanitize", "string"),
-        # 2026-09-24 (Mods_to_make.md "Now"): enqueue_generation + generate
-        # carry the comparison tags (group/role/variable/blinded) in params.
-        ("enqueue comparison tags (2026-09-24)", "experiment comparison job", "string"),
-        ("autonomous agent: launched_pod field (2026-09-21)", "launched_pod", "name"),
-        ("autonomous agent: pod auto-stop reason (2026-09-21)", "agent plan complete — pod auto-stopped", "string"),
-        # 2026-09-23 (Mods_to_make.md "Now"): the GenQueue self-correct's
-        # empty-fix reply is now logged (was undiagnosable in the 3pm run).
-        ("self-correct empty-reply diagnostics (2026-09-23)", "self-correct reply had NO actions and NO plan", "string"),
-        # 2026-09-23 (user-approved plan): edit_model_notes action.
-        ("edit_model_notes action registered (2026-09-23)", "edit_model_notes", "string"),
-        ("edit_model_notes handler (2026-09-23)", "Model knowledge updated", "string"),
-    ],
     "backend.recipe_library": [
         # 2026-09-23 (user-approved plan): per-model knowledge record helpers.
         ("model knowledge text fields (2026-09-23)", "MODEL_NOTE_TEXT_FIELDS", "name"),
@@ -306,6 +318,18 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),
         ("resolver civarchive step before HF/Civitai (2026-09-23)", "civarchive lookup for", "string"),
+    ],
+    # 2026-09-24 (user request): GPU favorites + blacklist + reliability stats.
+    "backend.gpu_preferences": [
+        ("gpu prefs store filename", "gpu_preferences.json", "string"),
+        ("gpu prefs blacklist add", "The deploy ladder will never attempt it.", "string"),
+        ("gpu prefs fully-blacklisted helper", "is now blacklisted on BOTH clouds", "string"),
+        ("gpu prefs prune", "stale pref(s) for GPU ids no longer in the catalog", "string"),
+    ],
+    "backend.gpu_stats": [
+        ("gpu stats store filename", "gpu_stats.json", "string"),
+        ("gpu stats boot record", "Boot time recorded", "string"),
+        ("gpu stats stall record", "Stall event recorded", "string"),
     ],
 }
 

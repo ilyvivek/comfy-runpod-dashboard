@@ -176,6 +176,82 @@ body.panel-open .topbar { margin-right: calc(var(--ai-width, 430px) - 10px); }
 }
 .field-label:first-of-type { margin-top: 0; }
 
+/* ---------- GPU favorites / blacklist (user request 2026-09-24) ---------- */
+.gpu-pref-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+.gpu-pref-row .btn { white-space: nowrap; }
+.gpu-pref-row .input-inline {
+    width: auto;
+    min-width: 0;
+    flex: 0 1 auto;
+    padding: 7px 10px;
+    font-size: 12px;
+}
+.gpu-pref-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+.gpu-pref-chips:empty { display: none; }
+.gpu-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.045);
+    color: var(--text-1);
+    max-width: 100%;
+}
+.gpu-chip.chip-fav { border-color: rgba(255, 205, 86, 0.45); color: #ffd656; }
+.gpu-chip.chip-blacklist { border-color: rgba(255, 99, 99, 0.45); color: #ff8a8a; }
+.gpu-chip .chip-x {
+    cursor: pointer;
+    border: none;
+    background: none;
+    color: var(--text-2);
+    font-size: 13px;
+    line-height: 1;
+    padding: 0;
+}
+.gpu-chip .chip-x:hover { color: var(--text-1); }
+
+/* ---------- GPU reliability card (diagnostics only, 2026-09-24) ---------- */
+.gpu-stat-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 11px;
+    margin-top: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: rgba(255, 255, 255, 0.045);
+    flex-wrap: wrap;
+}
+.gpu-stat-name { font-size: 12.5px; font-weight: 600; color: var(--text-1); }
+.gpu-stat-cloud {
+    font-size: 10.5px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    margin-left: 6px;
+}
+.gpu-stat-nums { font-size: 11.5px; color: var(--text-2); display: flex; gap: 10px; flex-wrap: wrap; }
+.gpu-stat-nums .ok { color: #7ddc9a; }
+.gpu-stat-nums .bad { color: #ff8a8a; }
+.gpu-stat-actions { display: flex; gap: 6px; }
+.gpu-stat-actions .btn { padding: 4px 9px; font-size: 11px; }
+.gpu-stats-empty { color: var(--text-2); font-size: 12px; margin-top: 8px; }
+
 /* ---------- Toggle row (e.g. "Use pre-built ComfyUI image") ---------- */
 .toggle-row {
     display: flex;

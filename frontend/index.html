@@ -46,6 +46,24 @@
                 <label class="field-label" for="gpu-select">GPU tier</label>
                 <select id="gpu-select" class="input"></select>
 
+                <!-- GPU FAVORITES / BLACKLIST (user request 2026-09-24): act on
+                     the currently selected GPU. Favorite = auto-select prefers
+                     it. Blacklist picks a cloud pair the ladder never attempts. -->
+                <div class="gpu-pref-row">
+                    <button class="btn btn-ghost btn-small" id="btn-gpu-favorite" title="Auto-select will prefer this GPU type (any cloud)">★ Favorite</button>
+                    <select id="gpu-blacklist-cloud" class="input input-inline" title="Which cloud to block">
+                        <option value="COMMUNITY">Community</option>
+                        <option value="SECURE">Secure</option>
+                    </select>
+                    <button class="btn btn-ghost btn-small" id="btn-gpu-blacklist" title="The deploy ladder will never attempt this GPU on the chosen cloud">🚫 Blacklist</button>
+                </div>
+                <div id="gpu-pref-chips" class="gpu-pref-chips"></div>
+
+                <label class="toggle-row" for="strict-gpu" title="When ON and a GPU is picked, ONLY that GPU is tried. If it is sold out, the launch fails instead of silently picking another GPU.">
+                    <input type="checkbox" id="strict-gpu">
+                    <span class="toggle-label">Use ONLY my picked GPU (never substitute)</span>
+                </label>
+
                 <label class="field-label" for="disk-input">Disk size (GB)</label>
                 <input id="disk-input" class="input" type="number" value="30" min="10" max="200">
 
@@ -82,6 +100,16 @@
             </div>
             <div class="glass card" id="stray-pods-clear-card" hidden>
                 <p class="hint" id="stray-pods-clear-hint">✓ No stray pods — everything on your account is either offline or this session's own pod.</p>
+            </div>
+
+            <!-- GPU RELIABILITY (user request 2026-09-24): per GPU+cloud numbers
+                 (launches, avg boot time, stalls, pass/fail) so the USER can
+                 decide which GPUs to favorite or blacklist. DIAGNOSTICS ONLY —
+                 the app never reads these numbers to make decisions. -->
+            <div class="glass card" id="gpu-stats-card" hidden>
+                <h2 class="card-title"><span class="title-accent"></span>GPU reliability</h2>
+                <p class="hint">How each GPU + cloud combo has behaved for you. Use this to decide favorites (★) and blacklist (🚫) picks.</p>
+                <div id="gpu-stats-rows"></div>
             </div>
 
             <!-- Generation -->

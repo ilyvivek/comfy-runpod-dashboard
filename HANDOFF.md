@@ -1,7 +1,44 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-thirty-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-thirty-second handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 132 (2026-09-24) — GPU FAVORITES + BLACKLIST (PER GPU+CLOUD PAIR) + STRICT GPU MODE + RELIABILITY STATS (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user reported unstable GPU nodes (slow pod setup / ComfyUI / model downloads) and asked (1) whether
+a specific GPU can be pinned and (2) for favorites + blacklist with auto-selection order. LIVE-CONFIRMED
+ROOT CAUSE of "I selected a GPU and it still switched": the AGENT flow hardcoded fallback_strategy=
+"cheapest_fit" (agent_loop launch_pod) so a sold-out pick silently walked the ladder; the manual Launch
+button already asked instead. IMPLEMENTED (user decisions: blacklist per GPU+CLOUD pair; favorites per
+GPU type; reliability stats + card approved; no other QoL): (1) NEW backend/gpu_preferences.py —
+gpu_preferences.json next to the exe; favorites list (per GPU type) + blacklist dict keyed
+"<gpu id>|<CLOUD>"; mutually exclusive (favoriting removes blacklist pairs; both-clouds blacklist
+removes favorite); prune_unknown drops ids no longer in the catalog. (2) NEW backend/gpu_stats.py —
+gpu_stats.json; per pair: launches, boot_seconds (rolling 20), stalls, generations ok/bad, last_used;
+DIAGNOSTICS ONLY (nothing decides from it; AGENTS.md 5a untouched). Hooks: create_pod success
+(record_launch + PodState.gpu_id/cloud_type), COMFYUI FULLY BOOTED (record_boot), stall relays in
+main.py (record_stall), _run_generation finally (record_generation). (3) LADDER (runpod_manager
+create_pod): blacklisted pairs REMOVED with loud logs; manual pick blacklisted on BOTH clouds REFUSED
+with a clear error; favorites reorder the rest (user pick first, then favorites cheapest-first, then
+general pool); VRAM floor + REST-enum filter unchanged. (4) AGENT LOOP: candidates filtered of
+both-clouds-blacklisted types; auto-pick prefers favorites; NEW _server_strict_gpu — when the user's
+"Use ONLY my picked GPU" toggle is ON and a GPU is picked, fallback_strategy=None (sold-out pick FAILS
+honestly instead of substituting). (5) API: GET/POST /api/gpu/preferences (USER-ONLY — the AI can
+never reach it), GET /api/gpu/stats, GET /api/gpus annotated with favorite + blacklisted_clouds (+
+prune on fetch). (6) FRONTEND: dropdown grouped "★ Favorites" / "All GPUs" (both-clouds-blacklisted
+hidden), ★ Favorite + 🚫 Blacklist buttons + cloud picker + removable chips, "Use ONLY my picked GPU"
+toggle (localStorage strictGpu, sent as strict_gpu with every agent run + used by startPod), GPU
+Reliability card (per-pair rows with ★/🚫 actions), auto-pick prefers favorites. (7) AI: ONE
+informational snapshot line (favorites + blacklisted pairs, "USER-OWNED, no control") + knowledge §
+"GPU preferences (USER-OWNED)" — the AI can NEVER see stats or change the lists (2026-08-31 mandate
+intact; set_gpu still forbidden). (8) VERIFY-GATE FIX: the marker dict had FIVE duplicate module keys
+(runpod_manager/civitai/agent_loop/main/assistant — later keys silently voided earlier markers, the
+session-116 bug had regressed); ALL merged to single entries; the civarchive marker string
+'"civarchive.com",' (source-text quotes) was NEVER a real constant and only "passed" while voided —
+corrected to "civarchive.com". build_exe.bat +2 hidden imports (gpu_preferences, gpu_stats);
+.gitignore +gpu_preferences.json +gpu_stats.json. VERIFY: py_compile + AST + node --check +
+verify_frontend_ids (209 IDs, none missing) + smoke test (prefs round-trip + stats round-trip, temp
+files deleted) + build → ALL MARKERS IN BUNDLE. PENDING: user verification in the app (test steps
+delivered in chat). WATCH: the strict toggle only affects agent launches when a GPU IS picked; with
+the dropdown on auto the app still walks favorites→pool (by design).
 **START HERE — SESSION 131 (2026-09-24) — OPENROUTER KEY FIXED + TO-VERIFY CAMPAIGN (NO GENERATION): LINES 29/39/41 VERIFIED, 31/35 DEFERRED, 37 DROPPED (test-only files; NO exe rebuild needed):**
 the user reported "unable to send a message to the AI agent" and asked for a harness campaign on the
 Mods_to_make.md To-verify items. (1) ROOT CAUSE + FIX: OpenRouter answered HTTP 401 "User not found"

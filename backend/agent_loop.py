@@ -798,9 +798,50 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # The GPU is decided by the USER (dashboard dropdown) or the APP (the
         # VRAM-aware auto-pick below when the user left it on auto). Any gpu_id
         # the model put in the action is DELIBERATELY IGNORED.
+        #
+        # SILENT GPU SWITCH FIXED (user report 2026-09-24 "I selected a
+        # specific GPU ... and it still switched the GPU"): the old hardcoded
+        # fallback_strategy="cheapest_fit" below walked the deploy ladder to
+        # ANY cheaper GPU whenever the user's pick was sold out — a manual pick
+        # was NOT respected in the agent flow (the manual Launch button asked,
+        # the agent never did). Two new behaviors:
+        #   STRICT MODE (user toggle "Use ONLY my picked GPU"): only the user's
+        #   own pick is tried; a sold-out pick fails honestly instead of
+        #   substituting another GPU.
+        #   Normal mode: the ladder walks the user's pick, then the user's
+        #   FAVORITES (cheapest first), then the general pool. Blacklisted
+        #   GPU+cloud pairs are never attempted.
         gpu_id = str(_server_user_gpu_id or "").strip()
         chosen = None
         candidates = await _build_launch_candidates()
+        # BLACKLIST FILTER (user mandate 2026-09-24): blacklisted GPU+cloud
+        # pairs never reach the launch. A GPU type blacklisted on BOTH clouds
+        # is removed from the candidate list; a partially blacklisted type
+        # stays (create_pod drops just the blocked cloud pair).
+        try:
+            from backend.gpu_preferences import blacklisted_pairs, favorite_ids, pair_key
+            _black_keys = blacklisted_pairs()
+            _fav_ids = set(favorite_ids())
+            if _black_keys:
+                _before = len(candidates)
+                candidates = [
+                    g for g in candidates
+                    if not (pair_key(g.get("id", ""), "COMMUNITY") in _black_keys
+                            and pair_key(g.get("id", ""), "SECURE") in _black_keys)
+                ]
+                if len(candidates) < _before:
+                    logger.warning(
+                        "[AgentLoop] Blacklist removed %d GPU type(s) (blacklisted on both clouds) from the launch candidates.",
+                        _before - len(candidates),
+                    )
+                if gpu_id and all(g.get("id") != gpu_id for g in candidates):
+                    logger.warning(
+                        "[AgentLoop] The USER-SELECTED GPU '%s' is blacklisted on BOTH clouds — create_pod will refuse this launch. Un-blacklist it or pick another GPU.",
+                        gpu_id,
+                    )
+        except Exception as _gp_exc:
+            logger.warning("[AgentLoop] GPU preferences unavailable (%s) — launching without blacklist filtering.", _gp_exc)
+            _black_keys, _fav_ids = set(), set()
         if gpu_id:
             chosen = next((g for g in candidates if g.get("id") == gpu_id), None)
             if chosen:
@@ -812,8 +853,17 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             # APP AUTO-PICK (the app decides, not the AI): VRAM-aware cheapest
             # GPU that can run the queued models (fix 2026-08-29 — never the
             # bare cheapest; a Krea-2/Flux set must not land on a 6 GB card).
+            # FAVORITES FIRST (user request 2026-09-24): among the eligible
+            # GPUs, the user's favorites are ordered before the general pool.
             min_vram = _min_vram_for_job_sets(per_job_sets) if per_job_sets else _min_vram_for_models(models)
-            eligible = [g for g in candidates if (g.get("vram_gb") or 0) >= min_vram] if min_vram > 0 else candidates
+            eligible = [g for g in candidates if (g.get("vram_gb") or 0) >= min_vram] if min_vram > 0 else list(candidates)
+            _fav_eligible = [g for g in eligible if g.get("id") in _fav_ids]
+            if _fav_eligible:
+                logger.info(
+                    "[AgentLoop] App auto-pick prefers the user's GPU favorites: %s.",
+                    [g.get("label") for g in _fav_eligible[:4]],
+                )
+                eligible = _fav_eligible + [g for g in eligible if g.get("id") not in _fav_ids]
             chosen = eligible[0] if eligible else None
             if not chosen and min_vram > 0:
                 # No catalog GPU meets the floor — log clearly and fall back to
@@ -837,6 +887,18 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             "[AgentLoop] launch_pod: pre-built ComfyUI image %s (user's persisted toggle; the AI cannot change it).",
             "ON" if _server_use_baked_image else "OFF",
         )
+        # STRICT GPU MODE (user report 2026-09-24): when the user turned ON
+        # "Use ONLY my picked GPU", the ladder is restricted to the user's own
+        # pick — a sold-out pick surfaces PodSoldOutError honestly instead of
+        # silently deploying another GPU (the manual flow already behaved this
+        # way; the agent flow now matches it).
+        _fallback_strategy = "cheapest_fit"
+        if _server_strict_gpu and gpu_id:
+            _fallback_strategy = None
+            logger.info(
+                "[AgentLoop] STRICT GPU MODE: only '%s' will be tried (the user's explicit pick; a sold-out pick fails instead of substituting another GPU).",
+                chosen.get("label") or gpu_id,
+            )
         state = await runpod_manager.create_pod(
             gpu_id=chosen["id"],
             gpu_label=chosen.get("label") or chosen["id"],
@@ -849,7 +911,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             container_disk_gb=int(_server_disk_gb_value),
             gpu_candidates=candidates,
             on_boot=None,
-            fallback_strategy="cheapest_fit",
+            fallback_strategy=_fallback_strategy,
             use_baked_image=_server_use_baked_image,
             per_job_sets=per_job_sets,
         )
@@ -1450,6 +1512,13 @@ _server_user_gpu_id: str = ""
 # classic full-bootstrap flow).
 _server_use_baked_image: bool = False
 
+# STRICT GPU MODE (user report 2026-09-24 "it still switched the GPU"): the
+# user's "Use ONLY my picked GPU" choice, persisted in the frontend and sent
+# with every agent run. When ON and the user picked a GPU, the deploy ladder is
+# restricted to that pick — a sold-out pick FAILS honestly instead of silently
+# deploying another GPU. The AI can NEVER change it.
+_server_strict_gpu: bool = False
+
 
 def reset_agent_context() -> None:
     """Reset the server-side agent launch state (fix 2026-09-22, user mandate).
@@ -1809,6 +1878,7 @@ async def start_agent_run(
     messages: list[dict[str, str]],
     user_gpu_id: str = "",
     use_baked_image: bool = False,
+    strict_gpu: bool = False,
 ) -> dict[str, Any]:
     """Create and start an AgentLoop run. Returns {ok, run_id}.
 
@@ -1820,10 +1890,16 @@ async def start_agent_run(
     use_baked_image (2026-09-22, user request): the user's "Use pre-built
     ComfyUI image" toggle, persisted in the frontend and sent with every agent
     run. The AI has NO control over it — launch_pod uses ONLY this value.
+
+    strict_gpu (2026-09-24, user request): the user's "Use ONLY my picked GPU"
+    toggle. When ON and user_gpu_id is set, the deploy ladder is restricted to
+    that pick — a sold-out pick fails honestly instead of silently deploying
+    another GPU. The AI has NO control over it.
     """
-    global _server_user_gpu_id, _server_use_baked_image
+    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu
     _server_user_gpu_id = str(user_gpu_id or "").strip()
     _server_use_baked_image = bool(use_baked_image)
+    _server_strict_gpu = bool(strict_gpu)
     run_id = f"ag_{uuid.uuid4().hex[:12]}"
     session = AgentSession(
         run_id=run_id,

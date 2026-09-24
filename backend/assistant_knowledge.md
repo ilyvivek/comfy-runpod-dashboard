@@ -535,6 +535,23 @@ specific width/height when the user asked for a specific size. The GPU ladder
 is RESOLUTION-AWARE: a 2K Krea-2 set fits a 24 GB card (RTX 3090/4090, ~$0.22–
 0.69/hr) — the 4K-era 48 GB+ requirement (A6000/A40/L40) no longer applies.
 
+### GPU preferences (USER-OWNED — you have NO control, 2026-09-24)
+
+The user keeps two GPU lists in the dashboard, and BOTH are USER-ONLY:
+
+- **Favorites (per GPU type):** the app's auto-pick prefers these first when
+  the user leaves the dropdown on auto.
+- **Blacklist (per GPU type + CLOUD pair, e.g. "RTX 3090 on COMMUNITY"):** the
+  deploy ladder NEVER attempts a blacklisted pair. A GPU blacklisted on both
+  clouds cannot be launched at all.
+
+The snapshot carries ONE informational line naming them. You can never add,
+remove, suggest edits to, or route around these lists — no action can change
+them, and you never see the per-GPU reliability statistics (diagnostics for
+the user only). In conversation you may ACKNOWLEDGE what the user says about
+their own GPU experiences, but every actual GPU decision stays with the user
+or the app's standing rules (mandate 2026-08-31).
+
 ### GPU selection rule (cheapest viable, AFTER the model is chosen)
 
 Once the model is selected (always a best-quality option above), pick the

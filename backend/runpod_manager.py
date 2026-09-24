@@ -174,6 +174,13 @@ class PodState:
     # when the queue drains ($0-idle guarantee). User-started pods stay up
     # (the idle watchdog still guards them).
     ai_started: bool = False
+    # GPU STATS ATTRIBUTION (2026-09-24): the winning deploy's GPU type id +
+    # cloud (e.g. "NVIDIA GeForce RTX 4090" + "COMMUNITY") so boot completion,
+    # stall relays, and generation results can be attributed to the right
+    # GPU+cloud pair in the reliability stats (backend/gpu_stats.py —
+    # diagnostics only; nothing reads these numbers to make decisions).
+    gpu_id: str = ""
+    cloud_type: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         now = time.time()
@@ -1279,11 +1286,76 @@ class RunPodManager:
                 return gpu.get("community_price") or gpu.get("cost_per_hr") or 0.0
             return gpu.get("secure_price") or gpu.get("cost_per_hr") or 0.0
 
+        # GPU PREFERENCES (user request 2026-09-24): the user's favorites and
+        # blacklist re-shape the ladder. Blacklisted (GPU type, cloud) pairs
+        # are REMOVED entirely (never attempted — the user marked them
+        # repeatedly problematic). Favorites reorder the rest: the user's
+        # manual pick still goes first, then favorite GPU types (cheapest
+        # first), then the general pool (cheapest first). The VRAM floor and
+        # the REST-enum filter above are UNCHANGED and still apply.
+        try:
+            from backend.gpu_preferences import blacklisted_pairs, favorite_ids, pair_key
+            _fav_ids = set(favorite_ids())
+            _black_keys = blacklisted_pairs()
+        except Exception as _gp_exc:  # never let prefs break a launch
+            logger.warning("[PodManager] GPU preferences unavailable (%s) — launching with the plain price ladder.", _gp_exc)
+            _fav_ids, _black_keys = set(), set()
+        if _black_keys:
+            # MANUAL PICK ON A BLACKLISTED TYPE: refuse honestly (never
+            # silently substitute another GPU — user mandate 2026-09-24).
+            if _pair_key(gpu_id, "COMMUNITY") in _black_keys and _pair_key(gpu_id, "SECURE") in _black_keys:
+                self._creating = False
+                self.state.status = "error"
+                raise RuntimeError(
+                    f"The GPU you picked ('{gpu_label}') is blacklisted on BOTH clouds. "
+                    "Remove it from the blacklist (GPU panel) or pick a different GPU."
+                )
+            # A GPU blacklisted on BOTH clouds is dropped from the general
+            # ladder entirely; a partially-blacklisted GPU keeps its allowed
+            # cloud (the pair filter below drops just the blocked one).
+            _fully = {a["id"] for a in attempts if a.get("id") != gpu_id
+                      and _pair_key(a["id"], "COMMUNITY") in _black_keys
+                      and _pair_key(a["id"], "SECURE") in _black_keys}
+            if _fully:
+                attempts = [a for a in attempts if a.get("id") not in _fully]
+                logger.warning(
+                    "[PodManager] Blacklist: dropped %d GPU type(s) blacklisted on BOTH clouds (never attempted): %s",
+                    len(_fully), sorted(_fully),
+                )
         user_gpu = attempts[0]
         rest = attempts[1:]
         user_options = sorted(((user_gpu, c) for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
         rest_options = sorted(((g, c) for g in rest for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
-        options = user_options + rest_options
+        _fav_opts = [(g, c) for (g, c) in rest_options if g.get("id") in _fav_ids]
+        _rest_opts = [(g, c) for (g, c) in rest_options if g.get("id") not in _fav_ids]
+        options = user_options + _fav_opts + _rest_opts
+        if _fav_opts:
+            logger.info(
+                "[PodManager] GPU favorites first (after your manual pick): %s — then the general pool.",
+                [f"{g['label']} @{c}" for g, c in _fav_opts[:6]] + (["..."] if len(_fav_opts) > 6 else []),
+            )
+        # BLACKLISTED PAIR FILTER: each blacklisted (GPU, cloud) attempt is
+        # dropped with a loud, countable log line.
+        _kept: list[tuple[dict[str, Any], str]] = []
+        _skipped_pairs: list[str] = []
+        for _g, _c in options:
+            if _pair_key(_g.get("id", ""), _c) in _black_keys:
+                _skipped_pairs.append(f"{_g['label']} @{_c}")
+            else:
+                _kept.append((_g, _c))
+        if _skipped_pairs:
+            logger.warning(
+                "[PodManager] Blacklist: %d ladder option(s) skipped (user-blacklisted GPU+cloud pairs, never attempted): %s",
+                len(_skipped_pairs), ", ".join(_skipped_pairs),
+            )
+        options = _kept
+        if not options:
+            self._creating = False
+            self.state.status = "error"
+            raise RuntimeError(
+                "Every GPU/cloud option is blacklisted right now. "
+                "Remove some GPUs from the blacklist (GPU panel) and try again."
+            )
 
         # VRAM FLOOR (fix 2026-08-26, seen live): the ladder used to walk
         # cheapest-first across ALL GPUs with NO VRAM check. When the user's
@@ -1507,6 +1579,16 @@ class RunPodManager:
                 self.state.cost_per_hr = pod.get("costPerHr") or gpu.get("cost_per_hr", 0)
                 self.state.proxy_base_url = f"https://{pod['id']}-{COMFYUI_PORT}.proxy.runpod.net"
                 self.state.status = "starting"
+                # GPU STATS ATTRIBUTION (2026-09-24): remember WHICH GPU type +
+                # cloud actually won so later events (boot, stalls, generation
+                # results) attribute to the right reliability row.
+                self.state.gpu_id = gpu.get("id", "")
+                self.state.cloud_type = cloud_type
+                try:
+                    from backend.gpu_stats import record_launch
+                    record_launch(gpu.get("id", ""), cloud_type, gpu.get("label", ""))
+                except Exception as _gs_exc:
+                    logger.info("[PodManager] GPU stats launch record failed (%s) — stats only, launch continues.", _gs_exc)
                 logger.info("[PodManager] Pod created on attempt %d: cloud=%s, gpu=%s, id=%s, actual cost $%.4f/hr, ComfyUI will be at %s (session pods so far: %d).",
                             attempt_idx, cloud_type, gpu["label"], pod["id"], self.state.cost_per_hr, self.state.proxy_base_url, len(self._all_pod_ids))
                 # POD-SIDE LOG ARCHIVE (2026-09-01, user mandate): once a pod is
@@ -2255,6 +2337,14 @@ class RunPodManager:
                         "[PodManager] *** COMFYUI FULLY BOOTED *** at %s after %.0f s (health check HTTP 200). Ready to generate.",
                         self.state.proxy_base_url, timeout - (deadline - time.time()),
                     )
+                    # GPU STATS BOOT RECORD (2026-09-24): attribute the boot
+                    # time to the winning GPU+cloud pair (diagnostics only).
+                    try:
+                        from backend.gpu_stats import record_boot
+                        record_boot(self.state.gpu_id, self.state.cloud_type,
+                                    timeout - (deadline - time.time()))
+                    except Exception as _gs_exc:
+                        logger.info("[PodManager] GPU stats boot record failed (%s) — stats only.", _gs_exc)
                     # LOG COMFYUI LORALOADER SCHEMA STATUS (fix 2026-09-01): the
                     # fail was a ComfyUI that serves /object_info/loras as {} while
                     # the LoraLoader node schema lists the files — a version-skew

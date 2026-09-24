@@ -6,6 +6,8 @@ ComfyRunPod_tokens.txt
 # Runtime-generated data (never committed)
 image_manifest.json
 stall_history.json
+gpu_preferences.json
+gpu_stats.json
 
 # Python
 venv/

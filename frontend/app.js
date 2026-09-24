@@ -1559,21 +1559,24 @@ async function startPod(fallbackStrategy = null) {
     let gpuId = gpuSel.value || "";
     let chosen = state.gpus.find((g) => g.id === gpuId) || {};
     // AUTO-SELECT (user mandate 2026-08-27): when no GPU is chosen, pick the
-    // cheapest GPU that can run the queued models. The backend's own ladder
-    // applies the VRAM floor and skips any GPU too small, so we just pick the
-    // cheapest candidate and let the backend enforce the floor. This makes the
-    // AI plan fully autonomous — no set_gpu step and no manual GPU pick needed.
+    // cheapest GPU that can run the queued models. FAVORITES FIRST (user
+    // request 2026-09-24): among usable GPUs, the user's favorites win over
+    // the general pool; blacklisted pairs are excluded. The backend's own
+    // ladder applies the VRAM floor and skips anything too small.
+    const priceOf = (g) => Math.min(g.community_price || g.cost_per_hr, g.secure_price || g.cost_per_hr);
+    const usableGpus = () => state.gpus
+        .filter((g) => g.cost_per_hr > 0 && !gpuFullyBlacklisted(g))
+        .sort((a, b) => priceOf(a) - priceOf(b));
     const autoSelected = !gpuId || !chosen.id;
     if (autoSelected) {
-        const cheapest = [...state.gpus]
-            .filter((g) => g.cost_per_hr > 0)
-            .sort((a, b) => Math.min(a.community_price || a.cost_per_hr, a.secure_price || a.cost_per_hr) -
-                             Math.min(b.community_price || b.cost_per_hr, b.secure_price || b.cost_per_hr))[0];
-        if (cheapest) {
-            gpuId = cheapest.id;
-            chosen = cheapest;
-            gpuSel.value = cheapest.id;
-            log(`Auto-selected GPU: ${cheapest.label} (cheapest available; the backend enforces the VRAM floor).`, "ok");
+        const pool = usableGpus();
+        const favPool = pool.filter((g) => g.favorite);
+        const pick = favPool[0] || pool[0];
+        if (pick) {
+            gpuId = pick.id;
+            chosen = pick;
+            gpuSel.value = pick.id;
+            log(`Auto-selected GPU: ${pick.label}${pick.favorite ? " (your ★ favorite)" : " (cheapest available)"}; the backend enforces the VRAM floor and skips blacklisted clouds.`, "ok");
         }
     }
     if (!gpuId || !chosen.id) {
@@ -1581,21 +1584,25 @@ async function startPod(fallbackStrategy = null) {
         toast("Select a GPU before launching the pod.", "error");
         return;
     }
+    // STRICT MODE (user report 2026-09-24): when the toggle is ON and the user
+    // picked a GPU, a sold-out pick FAILS (no substitution). This matches the
+    // existing fallback_strategy=null behavior; the toggle is what makes the
+    // choice explicit and persisted.
+    const strictGpu = $("strict-gpu") ? $("strict-gpu").checked : false;
+    if (strictGpu && !autoSelected) fallbackStrategy = null;
     // AUTO-FALLBACK (user mandate 2026-08-27): ONLY in the autonomous flow
     // (no GPU was manually picked) should the app walk the ladder to the
     // cheapest available GPU that fits, never stopping to ask. When the user
     // explicitly picked a GPU, keep fallback_strategy = null so a sold-out
     // pick still shows the confirmation popup (never silently downgrade).
     if (autoSelected && fallbackStrategy === null) fallbackStrategy = "cheapest_fit";
-    // Fallback candidates: EVERY GPU, cheapest first. No hardcoded VRAM floor —
-    // the backend's own ladder tries the cheapest option that can actually run
-    // the selected models (user mandate 2026-08-25). Per-cloud prices are passed
-    // through so the backend ranks every GPU+cloud pair on ONE global
-    // cheapest-first ladder.
-    const candidates = state.gpus
-        .filter((g) => g.cost_per_hr > 0)
-        .sort((a, b) => Math.min(a.community_price || a.cost_per_hr, a.secure_price || a.cost_per_hr) -
-                         Math.min(b.community_price || b.cost_per_hr, b.secure_price || b.cost_per_hr))
+    // Fallback candidates: every USABLE GPU (both-clouds-blacklisted removed),
+    // favorites first, cheapest first. Per-cloud prices are passed through so
+    // the backend ranks every GPU+cloud pair on ONE global cheapest-first
+    // ladder; the backend drops individual blacklisted pairs with loud logs.
+    const pool = usableGpus();
+    const favPool = pool.filter((g) => g.favorite);
+    const candidates = [...favPool, ...pool.filter((g) => !g.favorite)]
         .map((g) => ({
             id: g.id,
             label: g.label,
@@ -1621,6 +1628,9 @@ async function startPod(fallbackStrategy = null) {
         // Use the pre-built ComfyUI image toggle (2026-08-28). When OFF, the
         // pod uses the default base image and downloads everything at boot.
         use_baked_image: $("use-baked-image") ? $("use-baked-image").checked : false,
+        // STRICT GPU MODE (2026-09-24): never substitute another GPU when the
+        // user's pick is sold out (backend restricts the ladder to the pick).
+        strict_gpu: strictGpu,
     };
     log(`Launching pod: gpu=${payload.gpu_label}, disk=${payload.container_disk_gb} GB, ${payload.models.length} model(s), ${payload.custom_nodes.length} custom node(s).`);
     $("btn-start").disabled = true;
@@ -4561,6 +4571,181 @@ function wireRecipeImport() {
 }
 
 
+// ---------- GPU favorites / blacklist / reliability (user request 2026-09-24) ----------
+// The USER owns these lists. The AI can never see or change them; the app's
+// auto-pick merely PREFERS favorites and NEVER attempts blacklisted pairs.
+
+function gpuFullyBlacklisted(g) {
+    const clouds = Array.isArray(g.blacklisted_clouds) ? g.blacklisted_clouds : [];
+    return clouds.includes("COMMUNITY") && clouds.includes("SECURE");
+}
+
+function gpuCloudBlocked(g, cloud) {
+    const clouds = Array.isArray(g.blacklisted_clouds) ? g.blacklisted_clouds : [];
+    return clouds.includes(cloud);
+}
+
+function gpuAllowedClouds(g) {
+    return ["COMMUNITY", "SECURE"].filter((c) => !gpuCloudBlocked(g, c));
+}
+
+function renderGpuSelect() {
+    const sel = $("gpu-select");
+    sel.replaceChildren();
+    // Placeholder so nothing is auto-selected at startup (user mandate 2026-08-25).
+    const ph = document.createElement("option");
+    ph.value = "";
+    ph.textContent = "— Select a GPU —";
+    ph.disabled = true;
+    ph.selected = true;
+    sel.appendChild(ph);
+    const priceOf = (g) => Math.min(g.community_price || g.cost_per_hr, g.secure_price || g.cost_per_hr);
+    // GPU types blacklisted on BOTH clouds are hidden from the dropdown
+    // entirely; partially-blacklisted types stay (the ladder skips the blocked
+    // cloud only).
+    const usable = state.gpus.filter((g) => g.cost_per_hr > 0 && !gpuFullyBlacklisted(g));
+    const priceSorted = [...usable].sort((a, b) => priceOf(a) - priceOf(b));
+    const favs = priceSorted.filter((g) => g.favorite);
+    const rest = priceSorted.filter((g) => !g.favorite);
+    const addOpt = (gpu, group) => {
+        const opt = document.createElement("option");
+        opt.value = gpu.id;
+        const blocked = gpuAllowedClouds(gpu).length === 1 ? ` (only ${gpuAllowedClouds(gpu)[0].toLowerCase()} allowed)` : "";
+        opt.textContent = `${gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr` : gpu.label}${blocked}`;
+        if (group) opt.setAttribute("data-group", group);
+        sel.appendChild(opt);
+    };
+    if (favs.length) {
+        const og = document.createElement("optgroup");
+        og.label = "★ Favorites";
+        sel.appendChild(og);
+        for (const gpu of favs) addOpt(gpu, "fav");
+        const ogRest = document.createElement("optgroup");
+        ogRest.label = "All GPUs";
+        sel.appendChild(ogRest);
+        for (const gpu of rest) addOpt(gpu, "rest");
+    } else {
+        for (const gpu of rest) addOpt(gpu, null);
+    }
+    renderGpuPrefChips();
+}
+
+async function gpuPrefAction(action, gpuId, cloud, label) {
+    if (!gpuId) {
+        toast("Select a GPU first, then use ★ Favorite or 🚫 Blacklist.", "error");
+        return;
+    }
+    try {
+        const res = await api("/api/gpu/preferences", {
+            method: "POST",
+            body: JSON.stringify({ action, gpu_id: gpuId, cloud: cloud || "", label: label || "" }),
+        });
+        if (!res || res.ok === false) {
+            toast(`GPU preference failed: ${res?.error || "unknown error"}`, "error");
+            return;
+        }
+        // Re-fetch the annotated catalog so favorite/blacklist flags update.
+        state.gpus = await api("/api/gpus");
+        renderGpuSelect();
+        log(`GPU preference saved: ${action} ${label || gpuId}${cloud ? " on " + cloud : ""}.`, "ok");
+        toast(`GPU preference saved: ${action}.`, "success");
+        refreshGpuStats();
+    } catch (err) {
+        toast(`GPU preference failed: ${err?.message || String(err)}`, "error");
+        log(`GPU preference FAILED: ${err?.message || String(err)}`, "err");
+    }
+}
+
+function renderGpuPrefChips() {
+    const box = $("gpu-pref-chips");
+    if (!box) return;
+    box.replaceChildren();
+    for (const g of state.gpus) {
+        if (g.favorite) {
+            const chip = document.createElement("span");
+            chip.className = "gpu-chip chip-fav";
+            chip.textContent = `★ ${g.label}`;
+            const x = document.createElement("button");
+            x.className = "chip-x";
+            x.textContent = "✕";
+            x.title = "Remove from favorites";
+            x.addEventListener("click", () => gpuPrefAction("unfavorite", g.id, "", g.label));
+            chip.appendChild(x);
+            box.appendChild(chip);
+        }
+        for (const cloud of (g.blacklisted_clouds || [])) {
+            const chip = document.createElement("span");
+            chip.className = "gpu-chip chip-blacklist";
+            chip.textContent = `🚫 ${g.label} @ ${cloud}`;
+            const x = document.createElement("button");
+            x.className = "chip-x";
+            x.textContent = "✕";
+            x.title = "Remove this blacklist entry";
+            x.addEventListener("click", () => gpuPrefAction("unblacklist", g.id, cloud, g.label));
+            chip.appendChild(x);
+            box.appendChild(chip);
+        }
+    }
+}
+
+async function refreshGpuStats() {
+    const card = $("gpu-stats-card");
+    const rowsBox = $("gpu-stats-rows");
+    if (!card || !rowsBox) return;
+    const res = await api("/api/gpu/stats");
+    const pairs = Array.isArray(res?.pairs) ? res.pairs : [];
+    rowsBox.replaceChildren();
+    if (!pairs.length) {
+        card.hidden = true;
+        return;
+    }
+    card.hidden = false;
+    for (const p of pairs) {
+        const row = document.createElement("div");
+        row.className = "gpu-stat-row";
+        const name = document.createElement("div");
+        const nm = document.createElement("span");
+        nm.className = "gpu-stat-name";
+        nm.textContent = p.label || p.gpu_id;
+        const cl = document.createElement("span");
+        cl.className = "gpu-stat-cloud";
+        cl.textContent = (p.cloud || "").toLowerCase();
+        name.append(nm, cl);
+        const nums = document.createElement("div");
+        nums.className = "gpu-stat-nums";
+        const boot = p.avg_boot_s != null ? `${p.avg_boot_s}s avg boot` : "no boot time yet";
+        nums.innerHTML =
+            `<span>${p.launches} launch(es)</span>` +
+            `<span>${boot}</span>` +
+            `<span>${p.stalls} stall(s)</span>` +
+            `<span class="ok">${p.generations_ok} ok</span>` +
+            (p.generations_bad ? `<span class="bad">${p.generations_bad} failed</span>` : "");
+        const actions = document.createElement("div");
+        actions.className = "gpu-stat-actions";
+        const favBtn = document.createElement("button");
+        favBtn.className = "btn btn-ghost";
+        favBtn.textContent = "★";
+        favBtn.title = "Favorite this GPU type";
+        favBtn.addEventListener("click", () => gpuPrefAction("favorite", p.gpu_id, "", p.label));
+        const banSel = document.createElement("select");
+        banSel.className = "input input-inline";
+        banSel.title = "Which cloud to blacklist";
+        for (const c of ["COMMUNITY", "SECURE"]) {
+            const o = document.createElement("option");
+            o.value = c; o.textContent = c === "COMMUNITY" ? "Community" : "Secure";
+            banSel.appendChild(o);
+        }
+        const banBtn = document.createElement("button");
+        banBtn.className = "btn btn-ghost";
+        banBtn.textContent = "🚫";
+        banBtn.title = "Blacklist this GPU on the chosen cloud";
+        banBtn.addEventListener("click", () => gpuPrefAction("blacklist", p.gpu_id, banSel.value, p.label));
+        actions.append(favBtn, banSel, banBtn);
+        row.append(name, nums, actions);
+        rowsBox.appendChild(row);
+    }
+}
+
 async function init() {
     log("Dashboard starting — loading GPU catalog, workflows, and gallery...");
     installKeyboardShortcuts();
@@ -4568,34 +4753,15 @@ async function init() {
 
     try {
         state.gpus = await api("/api/gpus");
-        const sel = $("gpu-select");
-        sel.replaceChildren();
-        // Placeholder so nothing (implicitly the first/expensive option) is
-        // auto-selected — the user / AI must consciously pick (user mandate
-        // 2026-08-25: startup loaded MI300X $2.39/hr as the selected GPU).
-        const ph = document.createElement("option");
-        ph.value = "";
-        ph.textContent = "— Select a GPU —";
-        ph.disabled = true;
-        ph.selected = true;
-        sel.appendChild(ph);
-        // Sort CHEAPEST FIRST (user mandate 2026-08-25) so the dropdown order
-        // reflects sensible choices instead of RunPod's arbitrary API order.
-        const sorted = [...state.gpus]
-            .filter((g) => g.cost_per_hr > 0)
-            .sort((a, b) => Math.min(a.community_price || a.cost_per_hr, a.secure_price || a.cost_per_hr) -
-                             Math.min(b.community_price || b.cost_per_hr, b.secure_price || b.cost_per_hr));
-        for (const gpu of sorted) {
-            const opt = document.createElement("option");
-            opt.value = gpu.id;
-            opt.textContent = gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr` : gpu.label;
-            sel.appendChild(opt);
-        }
-        // Keep state.gpus in the same order for index-based lookups.
-        state.gpus = sorted;
-        log(`Loaded ${state.gpus.length} GPU option(s) — CHEAPEST FIRST, none pre-selected (the AI picks the GPU in its plan).`);
+        renderGpuSelect();
+        log(`Loaded ${state.gpus.length} GPU option(s) — cheapest first, favorites grouped on top, none pre-selected.`);
     } catch (err) {
         log(`Could not load GPU catalog: ${err.message}`, "err");
+    }
+    try {
+        await refreshGpuStats();
+    } catch (err) {
+        log(`Could not load GPU reliability stats: ${err.message}`, "err");
     }
 
     try {
@@ -4796,6 +4962,41 @@ async function init() {
         bakedToggle.addEventListener("change", () => {
             try { localStorage.setItem("useBakedImage", bakedToggle.checked ? "1" : "0"); } catch (e2) { /* ignore */ }
             log(`[Dashboard] Pre-built ComfyUI image toggle: ${bakedToggle.checked ? "ON" : "OFF"} (saved for future sessions).`);
+        });
+    }
+
+    // STRICT GPU MODE (user report 2026-09-24): persist the "Use ONLY my picked
+    // GPU" toggle across app restarts, like the baked-image toggle.
+    const strictToggle = $("strict-gpu");
+    if (strictToggle) {
+        try {
+            const saved = localStorage.getItem("strictGpu");
+            if (saved !== null) strictToggle.checked = (saved === "1");
+        } catch (e) { /* ignore */ }
+        strictToggle.addEventListener("change", () => {
+            try { localStorage.setItem("strictGpu", strictToggle.checked ? "1" : "0"); } catch (e2) { /* ignore */ }
+            log(`[Dashboard] Strict GPU mode: ${strictToggle.checked ? "ON — a sold-out pick FAILS instead of substituting another GPU" : "OFF — sold-out picks may walk the ladder"} (saved for future sessions).`);
+        });
+    }
+
+    // GPU FAVORITES / BLACKLIST buttons (user request 2026-09-24): act on the
+    // currently selected GPU in the dropdown. USER-ONLY — the AI can never
+    // reach these.
+    const favBtn = $("btn-gpu-favorite");
+    if (favBtn) {
+        favBtn.addEventListener("click", () => {
+            const id = $("gpu-select").value;
+            const g = state.gpus.find((x) => x.id === id);
+            gpuPrefAction("favorite", id, "", g?.label || id);
+        });
+    }
+    const banBtn = $("btn-gpu-blacklist");
+    if (banBtn) {
+        banBtn.addEventListener("click", () => {
+            const id = $("gpu-select").value;
+            const cloud = $("gpu-blacklist-cloud")?.value || "COMMUNITY";
+            const g = state.gpus.find((x) => x.id === id);
+            gpuPrefAction("blacklist", id, cloud, g?.label || id);
         });
     }
 
@@ -6601,6 +6802,10 @@ async function init() {
                     // launch_pod uses the SAME image the user picked in the UI
                     // (the AI can never change this — user preference only).
                     const useBakedImage = $("use-baked-image") ? $("use-baked-image").checked : false;
+                    // STRICT GPU MODE (2026-09-24, user request): the user's
+                    // "Use ONLY my picked GPU" choice rides with every agent run
+                    // so a sold-out pick FAILS instead of being substituted.
+                    const strictGpu = $("strict-gpu") ? $("strict-gpu").checked : false;
                     const res = await api("/api/agent/start", {
                         method: "POST",
                         body: JSON.stringify({
@@ -6609,6 +6814,7 @@ async function init() {
                             messages: assistantHistory.slice(-12),
                             user_gpu_id: userGpuId,
                             use_baked_image: useBakedImage,
+                            strict_gpu: strictGpu,
                         }),
                     });
                     if (res && res.run_id) {

@@ -229,6 +229,13 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
                     record_stalled_url(name, match.get("url", ""))
                 except Exception as exc:
                     logger.warning("[Server] Could not record stall history for '%s': %s", name, exc)
+                # GPU STATS (2026-09-24): count the stall against the GPU+cloud
+                # pair this pod runs on (diagnostics only — nothing decides from it).
+                try:
+                    from backend.gpu_stats import record_stall
+                    record_stall(runpod_manager.state.gpu_id, runpod_manager.state.cloud_type)
+                except Exception as exc:
+                    logger.info("[Server] GPU stats stall record failed (%s) — stats only.", exc)
                 logger.warning(
                     "[Server] Stall detected for model '%s' (url=%.120s, type=%s) — relaying to frontend popup.",
                     name, match.get("url", ""), match.get("type", ""),
@@ -463,7 +470,74 @@ except Exception as exc:
 @app.get("/api/gpus")
 async def get_gpus() -> list[dict[str, Any]]:
     logger.info("[Server] Dashboard requested the GPU catalog.")
-    return await runpod_manager.list_gpu_types()
+    gpus = await runpod_manager.list_gpu_types()
+    # GPU PREFERENCES ANNOTATION (user request 2026-09-24): mark each GPU with
+    # the user's favorite flag and WHICH clouds are blacklisted, so the
+    # frontend can group the dropdown and render the chips without extra calls.
+    try:
+        from backend.gpu_preferences import favorite_ids, blacklisted_pairs, prune_unknown
+        prune_unknown([g.get("id", "") for g in gpus])
+        favs = set(favorite_ids())
+        blacks = blacklisted_pairs()
+        for g in gpus:
+            gid = g.get("id", "")
+            g["favorite"] = gid in favs
+            g["blacklisted_clouds"] = sorted({k.split("|", 1)[1] for k in blacks if k.split("|", 1)[0] == gid})
+    except Exception as exc:
+        logger.warning("[Server] Could not annotate the GPU catalog with preferences (%s) — serving the plain catalog.", exc)
+    return gpus
+
+
+class GpuPreferenceRequest(BaseModel):
+    action: str  # favorite | unfavorite | blacklist | unblacklist
+    gpu_id: str
+    cloud: str = ""  # required for blacklist / unblacklist (COMMUNITY | SECURE)
+    label: str = ""
+    reason: str = ""
+
+
+@app.get("/api/gpu/preferences")
+async def get_gpu_preferences() -> dict[str, Any]:
+    """The user's GPU favorites + blacklist (USER-ONLY — the AI never edits these)."""
+    from backend.gpu_preferences import load as load_prefs
+    data = load_prefs()
+    logger.info("[Server] GPU preferences requested: %d favorite(s), %d blacklisted pair(s).",
+                len(data.get("favorites", [])), len(data.get("blacklist", {})))
+    return {"favorites": data.get("favorites", []), "blacklist": data.get("blacklist", {})}
+
+
+@app.post("/api/gpu/preferences")
+async def set_gpu_preference(req: GpuPreferenceRequest) -> dict[str, Any]:
+    """Update the user's GPU favorites / blacklist. USER-ONLY — the AI can never
+    call this (it has no GPU control, user mandate 2026-08-31)."""
+    from backend import gpu_preferences as gp
+    action = str(req.action or "").strip().lower()
+    if action == "favorite":
+        result = gp.add_favorite(req.gpu_id, label=req.label)
+    elif action == "unfavorite":
+        result = gp.remove_favorite(req.gpu_id)
+    elif action == "blacklist":
+        result = gp.add_blacklist(req.gpu_id, req.cloud, label=req.label, reason=req.reason)
+    elif action == "unblacklist":
+        result = gp.remove_blacklist(req.gpu_id, req.cloud)
+    else:
+        result = {"ok": False, "error": f"Unknown action '{req.action}' (use favorite/unfavorite/blacklist/unblacklist)."}
+    if result.get("ok"):
+        logger.info("[Server] GPU preference updated: %s %s %s", action, req.gpu_id, req.cloud or "")
+    else:
+        logger.warning("[Server] GPU preference update FAILED: %s (%s %s): %s",
+                       action, req.gpu_id, req.cloud or "", result.get("error"))
+    return result
+
+
+@app.get("/api/gpu/stats")
+async def get_gpu_stats() -> dict[str, Any]:
+    """Per GPU+cloud reliability numbers (DIAGNOSTICS ONLY — the app never
+    reads these to make decisions; they help the USER pick favorites/blacklists)."""
+    from backend.gpu_stats import summary
+    rows = summary()
+    logger.info("[Server] GPU reliability stats requested: %d pair(s) tracked.", len(rows))
+    return {"pairs": rows}
 
 
 @app.get("/api/pod/status")
@@ -1527,6 +1601,14 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             logger.error("[Server] Generation failed for prompt %s: %s", prompt_id, exc)
             await broadcast({"type": "generation_error", "data": {"prompt_id": prompt_id, "error": str(exc)}})
         finally:
+            # GPU STATS (2026-09-24): count pass/fail against the GPU+cloud pair
+            # this pod runs on (diagnostics only — nothing decides from it).
+            try:
+                from backend.gpu_stats import record_generation
+                record_generation(runpod_manager.state.gpu_id, runpod_manager.state.cloud_type,
+                                  bool(_outcome.get("ok")))
+            except Exception as exc:
+                logger.info("[Server] GPU stats generation record failed (%s) — stats only.", exc)
             await _active_client.close()
             _active_client = None
             # PER-PROMPT COMPLETION (generation queue, 2026-09-21): record the
@@ -1857,6 +1939,11 @@ class AgentRunStartRequest(BaseModel):
     # ComfyUI image" choice, persisted in the frontend and sent with every
     # agent run. The AI has NO control over it.
     use_baked_image: bool = False
+    # STRICT GPU MODE (user report 2026-09-24): the user's "Use ONLY my picked
+    # GPU" toggle, persisted in the frontend and sent with every agent run.
+    # When ON, a sold-out pick FAILS instead of silently deploying another GPU.
+    # The AI has NO control over it.
+    strict_gpu: bool = False
 
 
 class AgentApprovalRequest(BaseModel):
@@ -1894,12 +1981,14 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
         req.goal, req.plan, req.messages,
         user_gpu_id=req.user_gpu_id,
         use_baked_image=req.use_baked_image,
+        strict_gpu=req.strict_gpu,
     )
-    logger.info("[Server] Agent run started: %s (plan=%d step(s) — %s, goal=%.60s, user GPU: %s, pre-built image: %s).",
+    logger.info("[Server] Agent run started: %s (plan=%d step(s) — %s, goal=%.60s, user GPU: %s, pre-built image: %s, strict GPU: %s).",
                 result.get("run_id"), len(req.plan),
                 "assembled from goal (plan was empty)" if not req.plan else "supplied by dashboard",
                 req.goal, req.user_gpu_id or "(auto)",
-                "ON" if req.use_baked_image else "OFF")
+                "ON" if req.use_baked_image else "OFF",
+                "ON" if req.strict_gpu else "OFF")
     return result
 
 
