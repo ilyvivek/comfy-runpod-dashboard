@@ -1,8 +1,10 @@
 Now: 
 
-
+I noticed that there is a difference in the UI between when I start a generation with the AI agent and manually with the "Launch Pod" button. In fact, there are some things, logs, etc. that exist when the AI agent starts the generation but missing when "Launch Pod" button, and vice versa. I want you to merge the two so that both show all the features, logs, UI elements, etc. 
 
 To verify: 
+
+Perform a look through of all the GPU reliability and tracking functionality to make sure everything is working as intended. Each time you check this, bring it to my attention, but do not delete it, even if I ask to automatically delete items in this section. Only the user can delete this manually. This is to ensure we keep an eye on the GPU tracking functionality for a while to ensure it works properly long term. 
 
 Now when I have multiple images in queue and the first one generates and the feedback window appears and I am typing out the feedback while the second image is being generated, it resets my feedback and displays the second image in the viewer once the second image generates, which is really annoying. Instead, if there is another image viewer open, any other image generations should not be displayed immediately. It should just silently be added to the gallery for the user to open after they are done with the first image. 
 
@@ -35,3 +37,7 @@ Let's figure out how to automatically upload generated images to Civitai Red. I 
 Let's add a feature to explore the recipe database where it will just show me the list of models, loras, etc. that are stored and all the information that exists about them in the recipe database. 
 
 Let's investigate a recent error that has come up a few times where the VRAM is 0. When I was looking at the pod on my RunPod account, I saw that the GPU utilization was 100%, VRAM was near 0, but the storage was actually filled at >24gb, which means the models were downloaded. Why did this error happen? How can we improve logging to diagnose this issue? Any ideas for fixes to both prevent it from happening in the future and fixing it in real time with the AI agent if it does happen?
+
+Add to the pod startup failure message the option to restart the same generation with a new pod. 
+
+Add metrics to measure GPU performance after ComfyUI is ready, including time for generation, time to workflow accepted, failure threshold?

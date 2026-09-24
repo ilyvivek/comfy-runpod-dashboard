@@ -157,6 +157,12 @@ class PodState:
     running_since: float = 0.0       # unix seconds when the pod first reported RUNNING
     last_activity: float = 0.0       # unix seconds of last generation activity (idle watchdog)
     error: str = ""
+    # TERMINATE-REQUESTED FLAG (2026-09-24): True once terminate_pod() was
+    # called for the current session (user Terminate button, exit failsafe,
+    # idle watchdog, auto-terminate). Lets the boot-abort path distinguish a
+    # DELIBERATE terminate (neutral — no success/failure recorded) from a pod
+    # CRASHING on its own (recorded as an ERROR on the GPU pair).
+    terminate_requested: bool = False
     proxy_base_url: str = ""         # https://{pod_id}-8188.proxy.runpod.net
     comfy_ready: bool = False        # True once ComfyUI answered a health check
     # Models queued for download at launch (type/url/filename each). Kept so
@@ -1866,6 +1872,7 @@ class RunPodManager:
             return self.state
 
         logger.info("[PodManager] Terminating %d pod(s) (reason: %s) to stop billing: %s", len(pod_ids), reason, pod_ids)
+        self.state.terminate_requested = True
         self.state.status = "terminating"
         # POD-SIDE LOG ARCHIVE FLUSH (2026-09-01, user mandate): the pod is
         # about to disappear. One final snapshot now, then stop the poller,
@@ -2393,27 +2400,31 @@ class RunPodManager:
             if self.state.status not in ("starting", "running", "creating"):
                 logger.warning("[PodManager] Aborting health check — pod status is now %s.", self.state.status)
                 await _emit(3, f"Health check aborted — pod entered state '{self.state.status}'", "failed")
-                # BOOT OUTCOME -> FAILURE (user request 2026-09-24, seen live
-                # 15:32 run): if the pod goes away BEFORE the threshold, it
-                # never got a fair chance to start — that is a failure too
-                # (the threshold-crossing watchdog can never fire for a dead
-                # pod). The failure was ALREADY counted by the watchdog when
-                # the threshold passed first; only record here when it did not
-                # (_failure_recorded False). NEVER records anything for a boot
-                # that already succeeded.
+                # BOOT OUTCOME (user decision 2026-09-24, REVISED twice): a
+                # session that ends BEFORE the threshold is tracked by WHO
+                # ended it. A DELIBERATE terminate (user button, exit failsafe,
+                # idle/auto-terminate — terminate_requested True) is NEITHER
+                # success NOR failure: the user chose to end it, and their own
+                # action must never pollute the GPU data. A pod CRASHING on its
+                # own (RunPod reports error/offline with NO terminate request)
+                # is recorded as an ERROR on the pair. A failure already
+                # counted by the threshold-crossing watchdog stays counted.
                 if not self.state.comfy_ready and not _failure_recorded:
-                    try:
-                        from backend.gpu_cooldowns import record_outcome
-                        from backend.gpu_stats import record_boot_failure
-                        _why = {
-                            "terminating": "the pod was terminated before ComfyUI could start",
-                            "offline": "the pod went offline before ComfyUI could start",
-                            "failed": "the pod failed before ComfyUI could start",
-                        }.get(self.state.status, f"the pod entered state '{self.state.status}' before ComfyUI could start")
-                        record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False, reason=_why)
-                        record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
-                    except Exception as _cd_exc:
-                        logger.info("[PodManager] GPU cooldown abort record failed (%s) — cooldowns only.", _cd_exc)
+                    if self.state.terminate_requested or self.state.status == "terminating":
+                        logger.info(
+                            "[PodManager] Boot ended before the %.0f s threshold (pod is now '%s', terminate was requested) — tracked as NEITHER success NOR failure.",
+                            _fail_threshold_s, self.state.status,
+                        )
+                    else:
+                        logger.warning(
+                            "[PodManager] Pod CRASHED before the %.0f s threshold (pod is now '%s', no terminate was requested) — recording an ERROR on this GPU+cloud pair.",
+                            _fail_threshold_s, self.state.status,
+                        )
+                        try:
+                            from backend.gpu_stats import record_generation
+                            record_generation(self.state.gpu_id, self.state.cloud_type, ok=False)
+                        except Exception as _gs_exc:
+                            logger.info("[PodManager] GPU stats crash-error record failed (%s) — stats only.", _gs_exc)
                 return False
             if not stage2_done and self.state.status == "running":
                 # Boot stage 2 of 4: RunPod reports the pod as RUNNING.

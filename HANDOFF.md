@@ -1,5 +1,42 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 137 (2026-09-24) — POST-RESET LOG REVIEW PASS + ABORT-BEFORE-THRESHOLD NEUTRAL (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+(1) POST-RESET LOG REVIEW (user request): all 5 post-reset sessions behaved
+EXACTLY per spec — L4 SECURE 173.1 s success (under 180 s), A40 SECURE 73.6 s
++ 59.3 s successes (avg 66.4), RTX 3090 COMMUNITY FAILURE fired at the 182 s
+mark WHILE STILL RUNNING (watchdog), counted once, toast + log fired, pod
+never became ready, failure STAYED counted (the exact user scenario),
+RTX 3090 SECURE 99.1 s success + 1 generation error tracked separately;
+cooldowns file streaks match; NO double-counting anywhere.
+(2) USER-DECIDED REFINEMENT: a session that ends BEFORE the threshold (user
+terminate / crash / offline) is now tracked as NEITHER success NOR failure
+("no fair chance to start"; the user's own terminate must never pollute GPU
+data) — the abort path in wait_until_comfy_ready now only logs
+"Boot ended before the threshold ... NEITHER" and records nothing; a failure
+already counted by the threshold-crossing watchdog stays counted. Caveat
+accepted by the user implicitly: a pod crashing before 3 min also goes
+uncounted (rare; the watchdog still catches anything slow). exe REBUILT, ALL
+MARKERS IN BUNDLE. PENDING: user verification.
+**START HERE — SESSION 137 (2026-09-24) — POST-RESET LOG REVIEW PASS + ABORT OUTCOME CLASSIFICATION (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+(1) POST-RESET LOG REVIEW (user request, 5 sessions): ALL GPU functionality
+worked exactly per spec — L4 SECURE 173.1 s success (under the 180 s
+threshold, 7 stalls); A40 SECURE 73.6 s + 59.3 s successes (avg 66.4 s);
+RTX 3090 COMMUNITY FAILURE fired at the 182 s mark WHILE STILL RUNNING
+(watchdog), counted ONCE, toast + log + yellow banner fired, pod never became
+ready, the failure STAYED counted after termination (the exact user
+scenario); RTX 3090 SECURE 99.1 s success + 1 generation ERROR tracked
+separately; cooldown file streaks match the log; NO double-counting.
+(2) ABORT-BEFORE-THRESHOLD CLASSIFICATION (user decisions 2026-09-24): a
+DELIBERATE terminate before the threshold (user button / exit failsafe /
+idle or auto-terminate) is NEITHER success NOR failure — the user's own
+action must never pollute GPU data. A pod CRASHING on its own before the
+threshold (RunPod reports error/offline with NO terminate request) is
+recorded as an ERROR on the GPU pair (NOT a failure — it says nothing about
+startup speed). Implementation: NEW PodState.terminate_requested flag (set in
+terminate_pod, fresh PodState per launch resets it); the health-check abort
+path in wait_until_comfy_ready now branches on it. A threshold-crossing
+failure already counted by the watchdog always stays counted. exe REBUILT,
+ALL MARKERS IN BUNDLE. PENDING: user verification.
 **START HERE — SESSION 136 (2026-09-24) — FAILURE REDEFINED (THRESHOLD-CROSSING) + LIVE YELLOW SLOW-BOOT BANNER + SORT CONTROLS + STATS RESET (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user's L4/SECURE run (15:26-15:32) exposed a REAL BUG: downloads crawled to
 100% at 0 MB/s, the USER terminated the pod at 15:32:17, the health check
