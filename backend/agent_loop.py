@@ -923,6 +923,15 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 "[AgentLoop] STRICT GPU MODE: only '%s' will be tried (the user's explicit pick; a sold-out pick fails instead of substituting another GPU).",
                 chosen.get("label") or gpu_id,
             )
+        # UI MERGE (user mandate 2026-09-24, Mods_to_make.md "Now" line 3): the
+        # agent's launch previously passed on_boot=None and no on_live_download,
+        # so the four boot lights, the "Pod is ready" toast, and live-download
+        # progress existed ONLY on the manual Launch Pod path. The agent launch
+        # now announces itself and shares the SAME module-level relays, so both
+        # paths drive the identical dashboard UI.
+        from backend.main import _relay_boot_stage, _relay_live_download, _relay_pod_launch_started
+        await _relay_pod_launch_started("ai-agent")
+        logger.info("[AgentLoop] launch_pod: shared UI relays wired (boot lights + live downloads now track agent launches too).")
         state = await runpod_manager.create_pod(
             gpu_id=chosen["id"],
             gpu_label=chosen.get("label") or chosen["id"],
@@ -934,7 +943,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             # set_disk action updated, or the module default.
             container_disk_gb=int(_server_disk_gb_value),
             gpu_candidates=candidates,
-            on_boot=None,
+            on_boot=_relay_boot_stage,
+            on_live_download=_relay_live_download,
             fallback_strategy=_fallback_strategy,
             use_baked_image=_server_use_baked_image,
             per_job_sets=per_job_sets,
@@ -1579,7 +1589,13 @@ async def _execute_generate(action: dict[str, Any]) -> str:
     error), mirroring the frontend's waitForGenerationDone behavior."""
     from backend.runpod_manager import runpod_manager
     from backend.assistant import get_last_generation_error
-    from backend.main import GenerateRequest, generate as generate_endpoint, _relay_boot_progress
+    from backend.main import (
+        GenerateRequest,
+        generate as generate_endpoint,
+        _relay_boot_progress,
+        _relay_boot_stage,
+        _relay_pod_ready,
+    )
 
     # WAIT-FOR-READY GUARANTEE (user report 2026-08-29): the agent must fire
     # generate once ComfyUI is up, not error out if the pod is still booting.
@@ -1594,9 +1610,13 @@ async def _execute_generate(action: dict[str, Any]) -> str:
             # watched a 1-2 MB/s download crawl for 10+ minutes with no window).
             # Pass the shared relay so the Live Progress panel + stall popup
             # work here exactly like the pod-start path.
-            ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0, on_progress=_relay_boot_progress)
+            # UI MERGE (2026-09-24): on_boot drives the four boot lights and the
+            # guarded pod-ready broadcast fires the same "Pod is ready" toast
+            # the manual Launch Pod path shows.
+            ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0, on_boot=_relay_boot_stage, on_progress=_relay_boot_progress)
             if not ready:
                 raise RuntimeError("ComfyUI did not become ready in time — generation cancelled.")
+            await _relay_pod_ready(True)
             logger.info("[AgentLoop] ComfyUI is ready — proceeding with generation.")
     elif runpod_manager.state.status != "running":
         # AUTO-LAUNCH RECOVERY (fix 2026-09-22, seen live 16:18 run): the AI's
@@ -1614,9 +1634,10 @@ async def _execute_generate(action: dict[str, Any]) -> str:
             _launch_action = {"type": "launch_pod"}
             await _execute_backend_action(_launch_action)
             logger.info("[AgentLoop] generate: pod launch started — waiting for ComfyUI readiness before submitting.")
-            ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0, on_progress=_relay_boot_progress)
+            ready = await runpod_manager.wait_until_comfy_ready(timeout=900.0, on_boot=_relay_boot_stage, on_progress=_relay_boot_progress)
             if not ready:
                 raise RuntimeError("ComfyUI did not become ready in time — generation cancelled.")
+            await _relay_pod_ready(True)
             logger.info("[AgentLoop] generate: ComfyUI is ready — proceeding with generation.")
         else:
             raise RuntimeError(

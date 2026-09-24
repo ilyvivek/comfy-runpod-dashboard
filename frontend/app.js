@@ -1036,6 +1036,14 @@ function handleProgressEvent(event) {
     } else if (type === "boot_stage") {
         setBootStage(data.stage || 0, data.status || "done", data.label);
         log(`Boot progress — stage ${data.stage}: ${data.label}`, data.status === "failed" ? "err" : "ok");
+    } else if (type === "pod_launch_started") {
+        // UI MERGE (user mandate 2026-09-24, Mods_to_make.md "Now" line 3): an
+        // AI-agent pod launch has no button press, so the backend tells us to
+        // run the SAME reset the Launch Pod button does — the four boot lights
+        // above the logs now track agent launches identically.
+        resetBootStages();
+        const src = (data && data.source) || "app";
+        log(`Pod launch started (${src === "ai-agent" ? "AI agent" : src}) — the boot checklist above now tracks it (template → pod running → ComfyUI online → models ready).`, "ok");
     } else if (type === "boot_progress") {
         handleBootProgress(data || {});
     } else if (type === "hosting_progress") {

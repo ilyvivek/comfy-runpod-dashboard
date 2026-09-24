@@ -22,10 +22,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     # new agent_loop/assistant markers were added to the FIRST entry and the
     # build gate never ran them). Each module key now appears EXACTLY ONCE.
     "backend.generation_queue": [
-        # 2026-09-23 (Mods_to_make.md "Now"): exact-duplicate AI jobs (same
-        # prompt + same model set as a pending job) are REJECTED.
-        ("duplicate AI job guard (2026-09-23)", "DUPLICATE JOB REJECTED for AI source", "string"),
-        ("duplicate job user message (2026-09-23)", "DUPLICATE GENERATION REJECTED", "string"),
+        # 2026-09-24 (Mods_to_make.md "Now" line 5, user mandate): the
+        # duplicate-generation guard was REMOVED — a duplicate when there
+        # should not be one is a failure of the AI agent and its instructions,
+        # never something the app blocks. NEGATIVE CHECK: the OLD guard strings
+        # must be ABSENT from the bundled module. A stale .pyc would still
+        # carry them, so this absence IS the freshness proof for this module.
+        ("duplicate guard REMOVED (2026-09-24)", "DUPLICATE GENERATION REJECTED", "absent"),
     ],
     "backend.comfy_client": [
         ("submit_workflow returns prompt_id (2026-09-13)", "Workflow submitted. prompt_id=%s", "string"),
@@ -143,6 +146,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("description cleaner (2026-09-23)", "_clean_description", "name"),
     ],
     "backend.agent_loop": [
+        # 2026-09-24 (Mods_to_make.md "Now" line 3, UI merge): the agent's
+        # launch_pod shares the manual path's boot-stage / live-download /
+        # pod-ready relays, so the four boot lights + ready toast track agent
+        # launches too.
+        ("UI merge shared relays in launch_pod (2026-09-24)", "shared UI relays wired", "string"),
         # 2026-09-24 (Mods_to_make.md line 25): civarchive.com URLs are a
         # legitimate add_model source (the stall search itself proposes them).
         # MARKER FIX (2026-09-24): the old marker string carried source-text
@@ -171,6 +179,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall history never-again list (2026-09-23)", "now in the never-again list", "string"),
     ],
     "backend.main": [
+        # 2026-09-24 (Mods_to_make.md "Now" line 3, UI merge): the guarded
+        # module-level pod-ready relay shared by the manual, agent, and
+        # queue-worker launch paths.
+        ("shared pod-ready relay (2026-09-24)", "Pod-ready already announced for this launch", "string"),
         ("stall-search civitai.red first source (2026-09-23)", "Stall search civitai.red variant failed for", "string"),
         # 2026-09-24 (Mods_to_make.md "Now"): experiment endpoints + image-ID
         # resolution in chat + the comparison record on save.
@@ -407,6 +419,12 @@ def main() -> int:
         for label, marker, kind in checks:
             if kind == "name":
                 present = marker in names
+            elif kind == "absent":
+                # NEGATIVE CHECK (2026-09-24): the marker must NOT appear —
+                # used when a fix REMOVES code (e.g. the duplicate-generation
+                # guard); a stale .pyc would still carry the old strings, so
+                # absence proves the fresh module is bundled.
+                present = not any(marker in s for s in strings)
             else:
                 present = any(marker in s for s in strings)
             print(f"  {'PASS' if present else 'FAIL'}: {label}", flush=True)

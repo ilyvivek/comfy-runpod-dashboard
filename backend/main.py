@@ -244,6 +244,140 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
     await broadcast({"type": "boot_progress", "data": data})
 
 
+# UI MERGE (user mandate 2026-09-24, Mods_to_make.md "Now" line 3): the manual
+# "Launch Pod" path and the AI-agent path previously wired the dashboard
+# differently — the agent's launch_pod passed on_boot=None and no
+# on_live_download, so the four boot lights, the "Pod is ready" toast, and
+# live-download progress existed ONLY on the manual path. These module-level
+# relays are shared by BOTH paths (the pod-start endpoint, the AgentLoop's
+# launch_pod, and the generation-queue worker) so every launch shows the
+# identical dashboard UI: four boot lights, Live Progress, stall popup,
+# live-download progress, and the ready toast.
+
+_pod_ready_announced: bool = False
+
+
+async def _relay_boot_stage(stage: int, label: str, status: str) -> None:
+    """Relay staged boot progress (template → running → ComfyUI → models)."""
+    global _pod_ready_announced
+    if stage <= 1:
+        # A new launch is starting — re-arm the one-shot ready announcement.
+        _pod_ready_announced = False
+    await broadcast({"type": "boot_stage", "data": {"stage": stage, "total": 4, "label": label, "status": status}})
+
+
+async def _relay_pod_launch_started(source: str) -> None:
+    """Tell the frontend a launch has begun from a NON-button path (AI agent).
+
+    The manual Launch Pod button resets the four boot lights client-side
+    (resetBootStages in app.js); an agent launch has no button press, so this
+    event makes the frontend run the same reset — the lights now track agent
+    launches too.
+    """
+    global _pod_ready_announced
+    _pod_ready_announced = False
+    await broadcast({"type": "pod_launch_started", "data": {"source": source}})
+
+
+async def _relay_pod_ready(ready: bool) -> None:
+    """Broadcast the pod-ready moment ONCE per launch (guarded).
+
+    Previously ONLY the manual pod-start endpoint broadcast pod_ready, so an
+    AI-agent launch never showed the "Pod is ready" toast and the boot lights
+    never completed. The guard stops a double toast when two waiters (e.g.
+    the pod-start waiter and an agent generate waiter) observe the same
+    readiness moment.
+    """
+    global _pod_ready_announced
+    if ready:
+        if _pod_ready_announced:
+            logger.info("[Server] Pod-ready already announced for this launch — skipping duplicate broadcast.")
+            return
+        _pod_ready_announced = True
+    await broadcast({"type": "pod_ready", "data": {"ready": ready, "comfy_url": runpod_manager.state.proxy_base_url}})
+
+
+async def _relay_live_download(data: dict[str, Any]) -> None:
+    """Relay LIVE-DOWNLOAD progress (a model added to a RUNNING pod).
+
+    LIVE-DOWNLOAD VISIBILITY (fix 2026-09-01, seen live 08:20 run): a model
+    added to a running pod downloads in the background, but the dashboard
+    had NO way to see its progress or a stall — the generate hung silently
+    for 5+ minutes. The pod-side watcher now writes progress + stall flags
+    into /downloads; this handler broadcasts them so the frontend can show
+    live progress and the stall popup can fire for a live download too.
+    """
+    active = data.get("active") or []
+    done = data.get("done") or []
+    failed = data.get("failed") or []
+    stalled = data.get("stalled") or []
+    if active:
+        for a in active:
+            logger.info(
+                "[Server] Live download: %s %s/%s MB at %s MB/s ETA %ss stalled=%s",
+                a.get("name"), a.get("downloaded_mb"), a.get("total_mb"),
+                a.get("speed_mbs"), a.get("eta_seconds"), a.get("stalled"),
+            )
+    if done:
+        logger.info("[Server] Live download COMPLETE: %s (%s MB).", ", ".join(d.get("name") for d in done), ", ".join(str(d.get("downloaded_mb")) for d in done))
+    if failed:
+        logger.error("[Server] Live download FAILED: %s — these files will be MISSING on the pod.", ", ".join(f.get("name") for f in failed))
+        # AUTO-URL-REPAIR (2026-09-21, user mandate): same as boot failures —
+        # search for a working replacement URL, save it to the recipe library,
+        # and re-download it onto the running pod.
+        try:
+            from backend.url_repair import auto_repair_failed_models
+            queued = runpod_manager.state.queued_models or []
+            failed_names = [f.get("name") for f in failed if f.get("name")]
+
+            async def _repair_live() -> None:
+                repairs = await auto_repair_failed_models(failed_names, queued)
+                ok = [r for r in repairs if r.get("ok")]
+                bad = [r for r in repairs if not r.get("ok")]
+                if ok:
+                    await broadcast({
+                        "type": "model_url_repaired",
+                        "data": {
+                            "repaired": [{"filename": r["filename"], "new_url": r.get("new_url", "")} for r in ok],
+                            "failed": [{"filename": r["filename"], "error": r.get("error", "")} for r in bad],
+                        },
+                    })
+                if bad:
+                    logger.warning("[Server] Live auto-repair could not fix %d model(s): %s",
+                                   len(bad), ", ".join(f"{r.get('filename')} ({r.get('error')})" for r in bad))
+
+            asyncio.create_task(_repair_live())
+        except Exception as exc:
+            logger.warning("[Server] Live auto-repair kickoff failed (non-fatal): %s", exc)
+    # STALL RELAY (same enrichment as boot progress): the pod only knows
+    # filenames — attach the queued model's url/type/size so the popup can
+    # show WHICH model stalled and where it was downloading from.
+    if stalled:
+        queued = runpod_manager.state.queued_models or []
+        for name in stalled:
+            match = next((m for m in queued if (m.get("filename") or "") == name), None)
+            if match:
+                data["stalled_model"] = {
+                    "filename": name,
+                    "url": match.get("url", ""),
+                    "type": match.get("type", ""),
+                    "size_mb": match.get("size_mb", 0),
+                }
+                # STALL HISTORY (user mandate 2026-09-23): record the live
+                # stall too — boot and live stalls share the same never-again list.
+                try:
+                    from backend.stall_history import record_stalled_url
+                    record_stalled_url(name, match.get("url", ""))
+                except Exception as exc:
+                    logger.warning("[Server] Could not record live stall history for '%s': %s", name, exc)
+                logger.warning(
+                    "[Server] LIVE download stalled for model '%s' (url=%.120s, type=%s) — relaying to frontend popup.",
+                    name, match.get("url", ""), match.get("type", ""),
+                )
+                break  # one popup per event
+    await broadcast({"type": "live_download", "data": data})
+
+
 def _fire_listeners_for_event(event: dict[str, Any]) -> None:
     """Fire any approved listeners whose condition matches a broadcast event.
 
@@ -712,93 +846,15 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
         logger.warning("[Server] Pre-launch URL validation failed (non-fatal, continuing): %s", exc)
         launch_models = [m.model_dump() for m in req.models]
 
-    async def _on_boot(stage: int, label: str, status: str) -> None:
-        """Relay staged boot progress (template → running → ComfyUI → models)."""
-        await broadcast({"type": "boot_stage", "data": {"stage": stage, "total": 4, "label": label, "status": status}})
-
-    async def _on_boot_progress(data: dict[str, Any]) -> None:
-        """Relay LIVE setup progress (download percent/speed/ETA/stall) from the pod."""
-        await _relay_boot_progress(data)
-
-    async def _on_live_download(data: dict[str, Any]) -> None:
-        """Relay LIVE-DOWNLOAD progress (a model added to a RUNNING pod).
-
-        LIVE-DOWNLOAD VISIBILITY (fix 2026-09-01, seen live 08:20 run): a model
-        added to a running pod downloads in the background, but the dashboard
-        had NO way to see its progress or a stall — the generate hung silently
-        for 5+ minutes. The pod-side watcher now writes progress + stall flags
-        into /downloads; this handler broadcasts them so the frontend can show
-        live progress and the stall popup can fire for a live download too.
-        """
-        active = data.get("active") or []
-        done = data.get("done") or []
-        failed = data.get("failed") or []
-        stalled = data.get("stalled") or []
-        if active:
-            for a in active:
-                logger.info(
-                    "[Server] Live download: %s %s/%s MB at %s MB/s ETA %ss stalled=%s",
-                    a.get("name"), a.get("downloaded_mb"), a.get("total_mb"),
-                    a.get("speed_mbs"), a.get("eta_seconds"), a.get("stalled"),
-                )
-        if done:
-            logger.info("[Server] Live download COMPLETE: %s (%s MB).", ", ".join(d.get("name") for d in done), ", ".join(str(d.get("downloaded_mb")) for d in done))
-        if failed:
-            logger.error("[Server] Live download FAILED: %s — these files will be MISSING on the pod.", ", ".join(f.get("name") for f in failed))
-            # AUTO-URL-REPAIR (2026-09-21, user mandate): same as boot failures —
-            # search for a working replacement URL, save it to the recipe library,
-            # and re-download it onto the running pod.
-            try:
-                from backend.url_repair import auto_repair_failed_models
-                queued = runpod_manager.state.queued_models or []
-                failed_names = [f.get("name") for f in failed if f.get("name")]
-
-                async def _repair_live() -> None:
-                    repairs = await auto_repair_failed_models(failed_names, queued)
-                    ok = [r for r in repairs if r.get("ok")]
-                    bad = [r for r in repairs if not r.get("ok")]
-                    if ok:
-                        await broadcast({
-                            "type": "model_url_repaired",
-                            "data": {
-                                "repaired": [{"filename": r["filename"], "new_url": r.get("new_url", "")} for r in ok],
-                                "failed": [{"filename": r["filename"], "error": r.get("error", "")} for r in bad],
-                            },
-                        })
-                    if bad:
-                        logger.warning("[Server] Live auto-repair could not fix %d model(s): %s",
-                                       len(bad), ", ".join(f"{r.get('filename')} ({r.get('error')})" for r in bad))
-
-                asyncio.create_task(_repair_live())
-            except Exception as exc:
-                logger.warning("[Server] Live auto-repair kickoff failed (non-fatal): %s", exc)
-        # STALL RELAY (same enrichment as boot progress): the pod only knows
-        # filenames — attach the queued model's url/type/size so the popup can
-        # show WHICH model stalled and where it was downloading from.
-        if stalled:
-            queued = runpod_manager.state.queued_models or []
-            for name in stalled:
-                match = next((m for m in queued if (m.get("filename") or "") == name), None)
-                if match:
-                    data["stalled_model"] = {
-                        "filename": name,
-                        "url": match.get("url", ""),
-                        "type": match.get("type", ""),
-                        "size_mb": match.get("size_mb", 0),
-                    }
-                    # STALL HISTORY (user mandate 2026-09-23): record the live
-                    # stall too — boot and live stalls share the same never-again list.
-                    try:
-                        from backend.stall_history import record_stalled_url
-                        record_stalled_url(name, match.get("url", ""))
-                    except Exception as exc:
-                        logger.warning("[Server] Could not record live stall history for '%s': %s", name, exc)
-                    logger.warning(
-                        "[Server] LIVE download stalled for model '%s' (url=%.120s, type=%s) — relaying to frontend popup.",
-                        name, match.get("url", ""), match.get("type", ""),
-                    )
-                    break  # one popup per event
-        await broadcast({"type": "live_download", "data": data})
+    # UI MERGE (user mandate 2026-09-24, Mods_to_make.md "Now" line 3): the
+    # manual pod-start path now uses the SAME module-level relays as the
+    # AI-agent path and the queue worker — one shared boot-stage relay, one
+    # shared live-setup-progress relay, one shared live-download relay, and
+    # one guarded pod-ready broadcast. Both launch paths show the identical
+    # dashboard UI (four boot lights, Live Progress, stall popup, ready toast).
+    _on_boot = _relay_boot_stage
+    _on_boot_progress = _relay_boot_progress
+    _on_live_download = _relay_live_download
 
     # PER-JOB VRAM FLOOR (user mandate 2026-09-21): when the generation queue
     # has pending jobs, size the GPU for the LARGEST SINGLE JOB's model set
@@ -873,7 +929,10 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
 
     async def _wait_ready() -> None:
         ready = await runpod_manager.wait_until_comfy_ready(timeout=float(est_seconds), on_boot=_on_boot, on_progress=_on_boot_progress)
-        await broadcast({"type": "pod_ready", "data": {"ready": ready, "comfy_url": runpod_manager.state.proxy_base_url}})
+        # UI MERGE (2026-09-24): the guarded shared broadcast — the agent and
+        # queue-worker paths announce readiness through the same relay, and the
+        # guard stops a double "Pod is ready" toast when two waiters overlap.
+        await _relay_pod_ready(ready)
 
     # STALE READINESS LOOP (fix 2026-08-29, seen live 2026-08-28 19:25 run):
     # the old loop was fire-and-forget — terminating a pod and starting a new

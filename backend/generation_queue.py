@@ -122,37 +122,14 @@ class GenerationQueue:
             workflow=str(workflow or ""),
             run_id=str(run_id or ""),
         )
-        # DUPLICATE-JOB GUARD (user mandate 2026-09-23, Mods_to_make.md "Now"):
-        # the AI twice enqueued the SAME prompt + SAME model set as a job that
-        # was already pending (seen live 15:24:26 — qj_ffa1cf298d87 duplicated
-        # qj_eda61cadee66). Every image must be a NEW design. For AI-sourced
-        # jobs, an exact duplicate (same normalized prompt + same model
-        # filename set) of a pending/preparing/generating job is REJECTED with
-        # a clear message so the agent's self-correct loop redesigns instead
-        # of spamming copies. User-sourced jobs are never blocked (the user
-        # may deliberately rerun their own generation).
-        if source == "ai":
-            new_prompt = str(job.params.get("prompt") or "").strip()
-            new_model_names = sorted(
-                str(m.get("filename") or "").strip() for m in job.models
-            )
-            async with self._lock:
-                for existing in self._jobs:
-                    if existing.status not in ("pending", "preparing", "generating"):
-                        continue
-                    ex_prompt = str(existing.params.get("prompt") or "").strip()
-                    ex_model_names = sorted(
-                        str(m.get("filename") or "").strip() for m in existing.models
-                    )
-                    if new_prompt and ex_prompt and new_prompt == ex_prompt and new_model_names == ex_model_names:
-                        logger.warning(
-                            "[GenQueue] DUPLICATE JOB REJECTED for AI source: identical prompt + identical %d model(s) as pending job %s (expected a NEW design — user mandate 2026-09-23).",
-                            len(new_model_names), existing.job_id,
-                        )
-                        raise RuntimeError(
-                            f"DUPLICATE GENERATION REJECTED: a pending job ({existing.job_id}) already has this EXACT prompt and the SAME {len(new_model_names)} model(s). "
-                            "Every image must be a NEW design: write a fresh prompt (different composition/lighting/camera/details) and justify a fresh model selection — never re-queue the identical combination."
-                        )
+        # DUPLICATE-JOB GUARD REMOVED (user mandate 2026-09-24, Mods_to_make.md
+        # "Now"): the app must NEVER block a generation for reusing a prompt +
+        # model set. A duplicate when there should not be one is a failure of
+        # the AI agent and its instructions — the remedy is fixing the AI, not
+        # an app guard. Every job is enqueued exactly as submitted. (The AI's
+        # own "NO DUPLICATE WORK" instruction rules stay; the resource dedupe
+        # that avoids downloading the same FILE twice also stays — neither is
+        # this guard.)
         async with self._lock:
             self._jobs.append(job)
         logger.info(
@@ -388,7 +365,14 @@ class GenerationQueue:
     async def _process_job(self, job: GenerationJob) -> None:
         """Run ONE job end-to-end. Raises on failure (the worker isolates it)."""
         from backend.runpod_manager import runpod_manager
-        from backend.main import GenerateRequest, generate as generate_endpoint, wait_for_generation, _relay_boot_progress
+        from backend.main import (
+            GenerateRequest,
+            generate as generate_endpoint,
+            wait_for_generation,
+            _relay_boot_progress,
+            _relay_boot_stage,
+            _relay_pod_ready,
+        )
 
         job.status = "preparing"
         job.started_at = time.time()
@@ -425,9 +409,14 @@ class GenerationQueue:
             # wait_until_comfy_ready computes its own dynamic budget from the
             # queued download size; pass a generous cap so the dynamic budget
             # (not a fixed 15 min) decides when to give up.
-            ready = await runpod_manager.wait_until_comfy_ready(timeout=1800.0, on_progress=_relay_boot_progress)
+            # UI MERGE (user mandate 2026-09-24, Mods_to_make.md "Now" line 3):
+            # on_boot drives the four boot lights while the job waits for a
+            # booting pod, and the guarded pod-ready broadcast fires the same
+            # "Pod is ready" toast the manual Launch Pod path shows.
+            ready = await runpod_manager.wait_until_comfy_ready(timeout=1800.0, on_boot=_relay_boot_stage, on_progress=_relay_boot_progress)
             if not ready:
                 raise RuntimeError("ComfyUI did not become ready in time — job cancelled.")
+            await _relay_pod_ready(True)
 
         # 3) PREFETCH ALL pending jobs' models while THIS job generates (user
         #    mandate 2026-09-21: every queued image's models download as early

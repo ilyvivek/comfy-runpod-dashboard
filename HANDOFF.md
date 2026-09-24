@@ -1,5 +1,43 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 138 (2026-09-24) — "MODS TO MAKE": DUPLICATE-GENERATION GUARD REMOVED + AI/MANUAL UI PATHS MERGED (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user said "mods to make" (§20.1 protocol). Mods_to_make.md `Now:` had TWO items; both
+implemented in one pass, ONE rebuild. (1) **LINE 5 — DUPLICATE-GENERATION GUARD REMOVED:**
+backend/generation_queue.py add_job's AI-source exact-duplicate rejection (same normalized
+prompt + same model-filename set as a pending job → RuntimeError) is GONE (user mandate: a
+duplicate when there should not be one is an AI-agent failure, never an app block; the remedy
+is fixing the AI, not a guard). The AI's own "NO DUPLICATE WORK" instruction rules and the
+resource dedupe (same FILE not downloaded twice) stay — neither is this guard. VERIFY-GATE:
+the two old guard markers in scripts/verify_built_exe.py were replaced by a NEGATIVE check
+(new "absent" kind: the old "DUPLICATE GENERATION REJECTED" constant must NOT be in the
+bundled module — a stale .pyc would still carry it, so absence IS the freshness proof).
+(2) **LINE 3 — UI MERGE (AI-agent vs manual Launch Pod):** root cause = the agent's
+launch_pod passed create_pod(on_boot=None) and NO on_live_download, and the queue worker's
+wait_until_comfy_ready had no on_boot either — so the four boot lights, the "Pod is ready"
+toast, and live-download progress existed ONLY on the manual path. FIX: new module-level
+shared relays in backend/main.py (_relay_boot_stage, _relay_pod_launch_started,
+_relay_pod_ready with a one-shot-per-launch guard reset on stage<=1, _relay_live_download —
+moved verbatim from the pod-start endpoint, which now aliases them); agent_loop launch_pod
+broadcasts pod_launch_started("ai-agent") + passes on_boot/on_live_download; agent_loop
+_execute_generate's TWO wait_until_comfy_ready calls pass on_boot + fire _relay_pod_ready(True);
+generation_queue _process_job's wait does the same. FRONTEND: handleProgressEvent gained a
+"pod_launch_started" branch → resetBootStages() so the four lights track agent launches.
+Agent-only step lines/self-correct/dead-URL button stay in the assistant panel (agent-inherent).
+(3) **TO-VERIFY REVIEW (Mods lines 9-31, log + data files):** L9 GPU tracking VERIFIED (boot
+failures counted at 180 s on 3090|COMMUNITY x2 → cooldown level 1 started+expired; 4000 Ada
+streak 1; A40 3 boots 57.9-73.6 s; files match the log); L15 feedback prefill VERIFIED
+(episode fetches 200 with real filenames); L13 clipboard error GONE (0 hits since the fix;
+positive confirm only in the exe); L17/L19/L21/L29/L31 instructions all present in
+assistant.py (STRICT SELECTIVITY L1734, COMPREHENSIVE COVERAGE L676, CONCEPT DIVERSITY L929);
+L21 laundromat still appeared 4x in concept trails (1 discard, 1 of-six) — improved, watch
+more runs; L11 viewer-focus guard + L23 name-fallback NOT exercised this window (0 hits —
+need the right test); L25 scroll CSS fix present (style.css L530); L27 tarball-first +
+git-clone fallback + diagnostics all in code (details surface in Live Progress, not
+dashboard.log). (4) CONFUSION LEDGER: current dashboard.log CLEAN (0 CONFUSION lines);
+archived 4 model-purpose UNKNOWNs (krea2_raw_int8_convrot, krea2_turbo_fp8_scaled,
+Krea2-realism-V2, lenovo_krea2) still need USER-supplied purposes via recipe notes.
+VERIFY: py_compile + AST + node --check + build → ALL MARKERS IN BUNDLE. PENDING: user
+verification (test steps in chat).
 **START HERE — SESSION 137 (2026-09-24) — POST-RESET LOG REVIEW PASS + ABORT-BEFORE-THRESHOLD NEUTRAL (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 (1) POST-RESET LOG REVIEW (user request): all 5 post-reset sessions behaved
 EXACTLY per spec — L4 SECURE 173.1 s success (under 180 s), A40 SECURE 73.6 s
