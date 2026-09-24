@@ -1,7 +1,44 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-twenty-seventh handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-twenty-eighth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 128 (2026-09-24) — COMPARISON REWORK: RUN-BATCHING (WRONG-IMAGE BUG) + VERDICT FEATURE REMOVED + CHECKBOX MULTI-IMAGE COMPARE + SPLIT-VIEW PANEL FIX (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user reported 5 issues with the 3-day-old comparison feature and all were fixed/reworked.
+(1) WRONG-IMAGE BUG (root cause PROVEN from dist/experiment_history.json + dashboard.log:36613):
+the AI REUSED the group id "exp-physique-1" across two separate agent runs (03:07 run added
+baseline YPT5=031449_...png into the 02:34 run's group), so compare showed a stranger image.
+FIX = RUN BATCHING in the app (never trusting the AI): every experiment image entry records the
+generating agent run (run_id rides in params as experiment_run_id, injected by BOTH agent_loop
+paths — enqueue_generation + generate); NEW backend helpers batch_key()/images_in_same_batch()
+(legacy entries without run_id share the "legacy" batch); NEW GET /api/experiments/batch/{group}/{filename};
+the compare pane shows ONLY the viewed image's run batch; the history card renders ONE thumb row
+per run batch (legacy batch sorted last); dist/experiment_history.json was hand-corrected with the
+log-proven run ids (ag_f7f0355dd783 for SJ7K/ZKM6/Q8PG/6DGU, ag_5d7be2f4b337 for YPT5).
+(2) VERDICT FEATURE REMOVED COMPLETELY (user decision "should not be tracked anywhere"):
+set_verdict() + POST /api/experiments/verdict + ExperimentVerdictRequest deleted; verdict UI
+(label/textarea/Save button/winner-pick card clicks/.winner CSS/.experiment-verdict CSS) deleted;
+verdict fields stripped from dist/experiment_history.json AND auto-stripped by load_history() so
+old data can never resurface them. BLINDING TRIGGER MOVED: new lift_blind() + POST
+/api/experiments/unblind; sendCompareFeedback calls it after a successful send — identical effect
+to the old verdict save. AI-facing texts updated (assistant.py COMPARISON TAGS + knowledge §COMPARISON
+TAGS: blinded stays true "until the user SENDS comparison feedback"; dist knowledge copy synced).
+(3) CHECKBOX MULTI-IMAGE COMPARE (user design): each compare-pane card has a "Compare" checkbox
+(viewerSplitSelection Set); ticking adds the image to the split view + creates its 20-LINE feedback
+textbox; unticking removes both; ON PANE OPEN ONLY THE VIEWED IMAGE IS PRE-TICKED (user decision —
+no other image is auto-picked); slice(0,2) caps removed everywhere (2+ images supported); split
+layout generalized (ALL landscape → stacked, ANY portrait → side-by-side with wrap, min-width 240
+per half, stage scrolls); state preserved across re-renders.
+(4) SPLIT-VIEW EXTRA PANEL FIXED: viewerOpenSplit set viewer-stage hidden=true but
+`.viewer-stage { display:flex }` OVERRIDES the hidden attribute (the documented 2026-09-20 bug
+class) — added `.viewer-stage[hidden] { display:none }` (style.css).
+(5) YELLOW "Swap halves" BAR REMOVED — it was a non-interactive leftover text-only hint.
+(6) TEXTBOXES: #feedback-note (rate), #ask-ai-question, and every compare feedback box = 20 lines
+(height 460px hardcoded, user decision "set the height of all the textboxes to 20 lines").
+VERIFY: node --check + py_compile + 199 frontend IDs all present + smoke test against REAL dist
+data (6DGU's batch excludes YPT5 and is [6DGU,SJ7K,ZKM6,Q8PG]; YPT5's batch = [YPT5]; verdicts
+stripped; lift_blind works; temp file deleted) + build_exe.bat → ALL MARKERS IN BUNDLE (2 stale
+verify markers updated: verdict recorder → blinding lift + run-batch helper; /api/experiments/verdict
+→ /api/experiments/unblind + /api/experiments/batch/).
 **START HERE — SESSION 127 (2026-09-24) — COMPARISON SPLIT VIEW + DUAL FEEDBACK + INCLUDE-IMAGE CHECKBOXES (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user refined the experiment comparison feature: (1) the compare pane needed a LARGE view of
 both images (the pane only showed small thumbnails); (2) THE APP must decide the split layout —

@@ -779,18 +779,20 @@ LoRAs, and settings actually work. Two ways to explore:
 - COMPARISON TAGS ARE MANDATORY ON EVERY A-VS-B TEST (user request
   2026-09-24): every enqueue_generation step of a comparison carries ALL of:
   "experiment_group" — ONE short shared id for the whole comparison (the app
-  uses it to link the images); "experiment_role" — "baseline" on the
-  reference image and "variant" on each changed one; "experiment_variable" —
-  one plain-English line naming the ONLY thing that differs; and
-  "experiment_blinded" — YOUR choice per experiment: true (default) hides
-  which image is the baseline until the user records a verdict, so the label
-  cannot bias their rating; set it false only when knowing which is which
-  genuinely helps the user judge (e.g. they must check a specific technical
-  behavior of a named model). The app shows the pair SIDE BY SIDE in the
-  viewer, gives each image a short IMAGE ID the user can type in feedback
-  ("K7F2 was better" — the app resolves it for you), and keeps the experiment
-  history. The per-image "intent" field is STILL REQUIRED on every test and
-  is NOT replaced by these tags — write both.
+  uses it to link the images; reusing an id is fine — the app keeps each
+  agent run's images in their own batch); "experiment_role" — "baseline" on
+  the reference image and "variant" on each changed one;
+  "experiment_variable" — one plain-English line naming the ONLY thing that
+  differs; and "experiment_blinded" — YOUR choice per experiment: true
+  (default) hides which image is the baseline until the user SENDS
+  comparison feedback, so the label cannot bias their rating; set it false
+  only when knowing which is which genuinely helps the user judge (e.g.
+  they must check a specific technical behavior of a named model). The app
+  shows the images SIDE BY SIDE in the viewer, gives each image a short
+  IMAGE ID the user can type in feedback ("K7F2 was better" — the app
+  resolves it for you), and keeps the experiment history. The per-image
+  "intent" field is STILL REQUIRED on every test and is NOT replaced by
+  these tags — write both.
 After the user rates the tests, process them like any episode (loop above)
 and update the Open questions block to reflect what was learned — including
 rewriting open questions about model/LoRA purposes and combinations into

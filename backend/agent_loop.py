@@ -1116,9 +1116,14 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             params["experiment_role"] = _exp_role
             params["experiment_variable"] = _exp_var
             params["experiment_blinded"] = _exp_blinded
+            # RUN BATCHING (fix 2026-09-24, wrong-image bug): the agent run id
+            # rides in params so the generate endpoint can record WHICH run
+            # generated each experiment image. A reused group id across two
+            # runs then can never mix the images in the compare view.
+            params["experiment_run_id"] = _active_run_id
             logger.info(
-                "[AgentLoop] enqueue_generation: experiment comparison job — group='%s' role=%s blinded=%s variable=%.80s",
-                _exp_group, _exp_role, _exp_blinded, _exp_var,
+                "[AgentLoop] enqueue_generation: experiment comparison job — group='%s' role=%s blinded=%s variable=%.80s run='%s'",
+                _exp_group, _exp_role, _exp_blinded, _exp_var, _active_run_id,
             )
         elif _exp_group or _exp_role or _exp_var:
             logger.warning(
@@ -1629,9 +1634,12 @@ async def _execute_generate(action: dict[str, Any]) -> str:
         _params["experiment_role"] = _exp_role
         _params["experiment_variable"] = _exp_var
         _params["experiment_blinded"] = _exp_blinded
+        # RUN BATCHING (fix 2026-09-24, wrong-image bug): same as the
+        # enqueue path — the run id identifies the experiment batch.
+        _params["experiment_run_id"] = _active_run_id
         logger.info(
-            "[AgentLoop] generate: experiment comparison job — group='%s' role=%s blinded=%s variable=%.80s",
-            _exp_group, _exp_role, _exp_blinded, _exp_var,
+            "[AgentLoop] generate: experiment comparison job — group='%s' role=%s blinded=%s variable=%.80s run='%s'",
+            _exp_group, _exp_role, _exp_blinded, _exp_var, _active_run_id,
         )
     _res = str(_params.get("resolution") or "").strip().lower()
     if _res and "x" in _res and "width" not in _params and "height" not in _params:

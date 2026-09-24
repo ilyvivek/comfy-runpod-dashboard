@@ -108,7 +108,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall-search civitai.red first source (2026-09-23)", "Stall search civitai.red variant failed for", "string"),
         # 2026-09-24 (Mods_to_make.md "Now"): experiment endpoints + image-ID
         # resolution in chat + the comparison record on save.
-        ("experiments list endpoint (2026-09-24)", "/api/experiments/verdict", "string"),
+        # VERDICT REMOVED (user decision 2026-09-24): the marker now points at
+        # the unblind endpoint that replaced the verdict endpoint.
+        ("experiments unblind endpoint (2026-09-24)", "/api/experiments/unblind", "string"),
+        ("experiment run-batch endpoint (2026-09-24)", "/api/experiments/batch/", "string"),
         ("experiment comparison recorded log (2026-09-24)", "Experiment comparison recorded", "string"),
         ("chat image-ID resolution helper (2026-09-24)", "_with_experiment_refs", "name"),
         ("stall-search civarchive source (2026-09-23)", "Stall search civarchive failed for", "string"),
@@ -232,7 +235,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-24 (Mods_to_make.md "Now"): comparison-experiment history +
         # short user-typable image IDs + AI-controlled blinding.
         ("experiment history module (2026-09-24)", "New comparison group", "string"),
-        ("experiment verdict recorder (2026-09-24)", "Verdict recorded for group", "string"),
+        # VERDICT REMOVED (user decision 2026-09-24): lift_blind replaced
+        # set_verdict — the marker tracks the new log text.
+        ("experiment blinding lift (2026-09-24)", "Blinding LIFTED for group", "string"),
+        ("experiment run-batch helper (2026-09-24)", "images_in_same_batch", "name"),
         ("image-ID assignment (2026-09-24)", "assign_image_id", "name"),
         ("chat image-ID resolver (2026-09-24)", "find_image_ids_in_text", "name"),
     ],

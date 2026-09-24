@@ -134,8 +134,8 @@
 
             <!-- EXPERIMENT HISTORY (user request 2026-09-24, Mods_to_make.md
                  "Now"): every comparison experiment the AI ran — the tested
-                 variable, the pair of images with their short IDs, and the
-                 verdict. Click an image to open it in the viewer. -->
+                 variable, and the images (grouped per agent run) with their
+                 short IDs. Click an image to open it in the viewer. -->
             <div class="glass card" id="experiments-card">
                 <div class="card-title-row">
                     <h2 class="card-title"><span class="title-accent"></span>Experiment history</h2>
@@ -313,7 +313,7 @@
                     <p class="feedback-guide">Your feedback teaches the AI what you like. Here are some ideas to guide your feedback:</p>
                     <div class="feedback-criteria" id="feedback-criteria"></div>
                     <label class="field-label" for="feedback-note">What did you like or want changed?</label>
-                    <textarea id="feedback-note" class="input" rows="3" placeholder="e.g. I love the lighting but the pose feels stiff — make it more natural and increase the breast size slightly."></textarea>
+                    <textarea id="feedback-note" class="input" rows="20" placeholder="e.g. I love the lighting but the pose feels stiff — make it more natural and increase the breast size slightly."></textarea>
                     <!-- INCLUDE-IMAGE CHECKBOX (user request 2026-09-24): the
                          feedback sent to the AI can carry the PICTURE itself
                          (downscaled data-URL, same as the Ask-AI pane) so the
@@ -337,7 +337,7 @@
                     <div class="viewer-rate-target" id="viewer-ask-target">—</div>
                     <p class="feedback-guide">Ask anything about this image — model selection, settings, what to change. The AI receives the image's full recipe.</p>
                     <label class="field-label" for="ask-ai-question">Your question</label>
-                    <textarea id="ask-ai-question" class="input" rows="3" placeholder="e.g. Why did you pick this checkpoint? Which LoRA would make the lighting warmer?"></textarea>
+                    <textarea id="ask-ai-question" class="input" rows="20" placeholder="e.g. Why did you pick this checkpoint? Which LoRA would make the lighting warmer?"></textarea>
                     <label class="field-label checkbox-label" for="ask-ai-include-image">
                         <input type="checkbox" id="ask-ai-include-image" />
                         Include image in request (the AI looks at the picture itself)
@@ -347,41 +347,38 @@
                     </div>
                 </div>
                 <!-- COMPARE PANE (user request 2026-09-24, Mods_to_make.md
-                     "Now"): a right-side pane like the Rate pane that shows
-                     the experiment pair SIDE BY SIDE. When the AI blinded the
-                     comparison, the baseline/variant labels stay hidden until
-                     a verdict is saved. Each image carries its short IMAGE ID
-                     so the user can reference it in feedback.
-                     REFINED 2026-09-24 (user request): a "Split view" button
-                     shows BOTH images LARGE in the main viewer area (the app
-                     picks the layout: landscape pairs stack vertically,
-                     portrait pairs sit side by side) and the pane gains TWO
-                     per-image feedback textboxes (each LABELED with that
-                     image's ID so the user always knows which box belongs to
-                     which picture) + a combined "Send feedback to AI" button
-                     that sends both images' details + their respective
-                     feedback to the AI agent in ONE message. -->
+                     "Now"; REWORKED 2026-09-24): a right-side pane like the
+                     Rate pane that lists the comparison's images, each with a
+                     "Compare" checkbox — ticking adds the image to the large
+                     split view + creates its feedback textbox (only the
+                     viewed image starts ticked; the user adds the rest).
+                     When the AI blinded the comparison, the baseline/variant
+                     labels stay hidden until the user SENDS feedback (the
+                     removed "verdict" feature's role). Each image carries its
+                     short IMAGE ID so the user can reference it in feedback.
+                     The "Split view" button shows every TICKED image LARGE in
+                     the main viewer area (the app picks the layout: all-
+                     landscape sets stack vertically, anything with a portrait
+                     image sits side by side) + a combined "Send feedback to
+                     AI" button sends all ticked images' details + their
+                     respective feedback to the AI agent in ONE message. -->
                 <div class="viewer-rate-pane" id="viewer-compare-pane" hidden>
                     <div class="viewer-details-head">Experiment comparison</div>
                     <div class="viewer-rate-target" id="viewer-compare-target">—</div>
                     <div class="viewer-compare-variable" id="viewer-compare-variable" hidden></div>
-                    <button class="btn btn-primary" id="viewer-split-toggle" title="Show both images LARGE in the viewer (the app picks the best layout)">⛶ Split view</button>
+                    <div class="viewer-compare-blindnote" id="viewer-compare-blindnote" hidden>Blinded comparison — the baseline/variant labels appear after you send feedback.</div>
+                    <div class="field-label" style="margin-top:10px">Images in this comparison — tick the ones to view large and give feedback on:</div>
                     <div class="viewer-compare-grid" id="viewer-compare-grid"></div>
-                    <div class="viewer-compare-blindnote" id="viewer-compare-blindnote" hidden>Blinded comparison — the baseline/variant labels appear after you save a verdict.</div>
-                    <label class="field-label" for="compare-verdict-note">Verdict — which image is better, and why?</label>
-                    <textarea id="compare-verdict-note" class="input" rows="2" placeholder="e.g. The right one has better skin texture and lighting."></textarea>
-                    <div class="viewer-details-actions">
-                        <button class="btn btn-primary" id="compare-verdict-save">Save verdict</button>
-                    </div>
-                    <!-- COMPARISON FEEDBACK (user request 2026-09-24): two
-                         LABELED textboxes — one per image — plus a combined
-                         send. The labels carry the image's short ID so the
-                         user can never mix up which box is for which picture. -->
-                    <div class="viewer-details-head" style="margin-top:14px">Feedback on both images</div>
+                    <button class="btn btn-primary" id="viewer-split-toggle" title="Show every ticked image LARGE in the viewer (the app picks the best layout)">⛶ Split view</button>
+                    <!-- COMPARISON FEEDBACK (reworked 2026-09-24, user decision):
+                         one LABELED textbox per TICKED image plus a combined
+                         send. Sending also lifts the blinding (the removed
+                         "verdict" feature's role). -->
+                    <div class="viewer-details-head" style="margin-top:14px">Feedback on the ticked images</div>
                     <div id="compare-feedback-slots"></div>
                     <label class="field-label checkbox-label" for="compare-include-images">
                         <input type="checkbox" id="compare-include-images" />
-                        Include both pictures in the request (the AI looks at the images itself)
+                        Include the ticked pictures in the request (the AI looks at the images itself)
                     </label>
                     <div class="viewer-details-actions">
                         <button class="btn btn-primary" id="compare-feedback-send">Send feedback to AI</button>

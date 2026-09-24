@@ -4,17 +4,26 @@ USER REQUEST (2026-09-24, Mods_to_make.md "Now" — the Experiment feature
 refinement): when the AI runs a COMPARISON experiment (baseline vs variant,
 same seed, one variable changed), the app must:
 
-1. Link the two images together as a comparison PAIR (a group) so the viewer
-   can display them SIDE BY SIDE as part of that experiment.
+1. Link the images together as a comparison GROUP so the viewer can display
+   them SIDE BY SIDE as part of that experiment.
 2. Give every experiment image a SHORT, user-typable IMAGE ID (a few
    characters, e.g. "K7F2") so the user can clearly say which image they
    mean in feedback or chat ("K7F2 was better").
 3. Support BLINDING, controlled BY THE AI per experiment: when blinded, the
-   user does NOT see which image is the baseline and which is the variant
-   until a verdict is recorded — so the label cannot bias the rating. The AI
-   sets experiment_blinded true or false for each group.
+   user does NOT see which image is the baseline and which is a variant
+   until they send comparison feedback — so the label cannot bias the
+   rating. The AI sets experiment_blinded true or false for each group;
+   SENDING FEEDBACK lifts the blind (user decision 2026-09-24 — the old
+   "verdict" feature was REMOVED completely and is no longer tracked).
 4. Keep a persisted EXPERIMENT HISTORY list (every past group: the variable
-   tested, the images with their IDs, the verdict).
+   tested and the images with their IDs).
+
+RUN BATCHING (fix 2026-09-24, seen live: the AI reused the group id
+"exp-physique-1" across two separate agent runs, so the second run's
+baseline image appeared inside the first run's compare view): every image
+entry records the agent RUN that generated it (run_id), and the compare
+pane / history card only show images from the SAME run batch as the image
+being viewed. The AI may reuse group ids freely — the app de-duplicates.
 
 The file lives NEXT TO THE EXE (like stall_history.json / recipe_library.json)
 so it survives restarts and is not wiped by PyInstaller's temp folder.
@@ -64,6 +73,10 @@ def load_history() -> dict[str, Any]:
     Shape: {"groups": [ {group fields...}, ... ]} — a list keyed under
     "groups" so future fields can be added without a migration.
     Returns {"groups": []} if missing/corrupt.
+
+    VERDICT REMOVAL (user decision 2026-09-24): any "verdict" fields left in
+    an older data file are STRIPPED here — the verdict feature is gone and
+    must not be tracked or displayed anywhere.
     """
     path = _history_path()
     if not path.exists():
@@ -72,6 +85,9 @@ def load_history() -> dict[str, Any]:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not isinstance(data.get("groups"), list):
             return {"groups": []}
+        for group in data["groups"]:
+            if isinstance(group, dict):
+                group.pop("verdict", None)
         return data
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("[Experiments] Could not read %s (%s) — starting empty.", path, exc)
@@ -129,6 +145,7 @@ def record_experiment_image(
     filename: str,
     date: str,
     intent: str = "",
+    run_id: str = "",
 ) -> dict[str, Any] | None:
     """Record one saved experiment image in its comparison group.
 
@@ -136,6 +153,11 @@ def record_experiment_image(
     flag), then appends the image. The intent is stored per image TOO (it is
     shown in the compare view) — the top-level intent field on the image's
     own PNG metadata is unchanged and remains the primary source.
+
+    run_id is the agent run that generated this image (RUN BATCHING, see the
+    module docstring): the compare pane only shows images from the same run
+    batch, so a reused group id can never mix two experiments' images.
+
     Returns the group dict, or None when the required fields are missing.
     """
     gid = _normalize_group_id(group_id)
@@ -156,7 +178,6 @@ def record_experiment_image(
             "blinded": bool(blinded),
             "created_at": time.time(),
             "images": [],
-            "verdict": {},
         }
         groups.append(group)
         logger.info(
@@ -175,6 +196,7 @@ def record_experiment_image(
         "date": str(date or ""),
         "role": rid,
         "intent": str(intent or "").strip(),
+        "run_id": str(run_id or "").strip(),
         "recorded_at": time.time(),
     }
     # Same image recorded twice (retry) — update in place instead of duplicating.
@@ -185,10 +207,43 @@ def record_experiment_image(
         images.append(entry)
     save_history(data)
     logger.info(
-        "[Experiments] Recorded image %s as '%s' in group '%s' (%d image(s) in group).",
-        entry["image_id"], rid, gid, len(images),
+        "[Experiments] Recorded image %s as '%s' in group '%s' run '%s' (%d image(s) in group).",
+        entry["image_id"], rid, gid, entry["run_id"] or "(none)", len(images),
     )
     return group
+
+
+def batch_key(image: dict[str, Any]) -> str:
+    """The RUN BATCH an experiment image belongs to.
+
+    Images recorded before run batching existed (no run_id field) share the
+    fallback batch "legacy" — they were captured in one recorded session, so
+    they display together as one batch row in the history card.
+    """
+    text = str((image or {}).get("run_id") or "").strip()
+    return text or "legacy"
+
+
+def images_in_same_batch(group: dict[str, Any] | None, filename: str) -> list[dict[str, Any]]:
+    """The images of ONE run batch: all images of the group that were
+    generated by the SAME agent run as the given image filename.
+
+    This is what the compare pane and the history card display — a reused
+    group id across two agent runs no longer mixes the experiments
+    (the wrong-image bug, fixed 2026-09-24). The viewed image itself is
+    always included even if it is somehow missing a run_id.
+    """
+    if not group:
+        return []
+    images = [i for i in (group.get("images") or []) if isinstance(i, dict)]
+    target = next((i for i in images if str(i.get("filename") or "") == str(filename or "")), None)
+    if target is None:
+        return []
+    wanted = batch_key(target)
+    same = [i for i in images if batch_key(i) == wanted]
+    # Defensive: the viewed image is first so the compare pane can pre-select it.
+    same.sort(key=lambda i: 0 if i is target else float(i.get("recorded_at") or 0.0))
+    return same
 
 
 def get_group(group_id: str) -> dict[str, Any] | None:
@@ -207,12 +262,14 @@ def list_groups() -> list[dict[str, Any]]:
     return groups
 
 
-def set_verdict(group_id: str, winner_image_id: str, note: str) -> dict[str, Any]:
-    """Record the user's verdict for a comparison group.
+def lift_blind(group_id: str) -> dict[str, Any]:
+    """Lift the blinding of a comparison group (user decision 2026-09-24).
 
-    The winner is an IMAGE ID from the group. Recording the verdict also
-    ENDS the blinding (the roles become visible in the UI — the user has
-    already judged). Returns the updated group.
+    SENDING COMPARISON FEEDBACK is the trigger (it replaced the removed
+    verdict feature): once the user has reviewed the images closely enough
+    to send feedback, the baseline/variant labels can no longer bias their
+    judgement, so the roles become visible in the UI. Returns the updated
+    group; raises when the group does not exist.
     """
     gid = _normalize_group_id(group_id)
     data = load_history()
@@ -220,23 +277,12 @@ def set_verdict(group_id: str, winner_image_id: str, note: str) -> dict[str, Any
     group = next((g for g in groups if str(g.get("group_id")) == gid), None)
     if group is None:
         raise ValueError(f"No experiment group '{gid}' exists.")
-    winner = str(winner_image_id or "").strip().upper()
-    known = {str(i.get("image_id") or "").upper() for i in group.get("images") or []}
-    if winner and winner not in known:
-        raise ValueError(
-            f"Image ID '{winner}' is not part of group '{gid}' (expected one of: {', '.join(sorted(known)) or 'none'})."
-        )
-    group["verdict"] = {
-        "winner_image_id": winner,
-        "note": str(note or "").strip(),
-        "recorded_at": time.time(),
-    }
-    group["blinded"] = False  # verdict recorded — the blind is lifted
-    save_history(data)
-    logger.info(
-        "[Experiments] Verdict recorded for group '%s': winner=%s note=%.80s (blinding lifted).",
-        gid, winner or "(tie/none)", str(note or ""),
-    )
+    if group.get("blinded"):
+        group["blinded"] = False
+        save_history(data)
+        logger.info("[Experiments] Blinding LIFTED for group '%s' (comparison feedback was sent).", gid)
+    else:
+        logger.info("[Experiments] Group '%s' was not blinded — nothing to lift.", gid)
     return group
 
 

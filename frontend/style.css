@@ -243,6 +243,10 @@ body.panel-open .topbar { margin-right: calc(var(--ai-width, 430px) - 10px); }
 .input::placeholder { color: var(--text-2); }
 select.input option { background: var(--bg-1); color: var(--text-0); }
 textarea.input { resize: vertical; min-height: 38px; }
+/* 20-LINE TEXTBOXES (user decision 2026-09-24): the rate-pane feedback box,
+   the Ask-AI question box, and every comparison feedback box are ALL the
+   same height — 20 lines (~460px with the 13.5px font + 10px padding). */
+#feedback-note, #ask-ai-question { height: 460px; }
 
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 
@@ -1062,6 +1066,12 @@ body.resizing .topbar { transition: none; }
     background: rgba(0, 0, 0, 0.35);
     cursor: grab;
 }
+/* SPLIT-VIEW FIX (user-reported 2026-09-24): the split stage REPLACES the
+   normal stage, but the display:flex above overrode the hidden attribute —
+   the old single image stayed on screen as an extra panel next to the split
+   view. The hidden attribute MUST win (same bug class as the img[hidden]
+   rule below, found live 2026-09-20). */
+.viewer-stage[hidden] { display: none; }
 .viewer-stage:active { cursor: grabbing; }
 .viewer-stage img, .viewer-stage video {
     display: block;
@@ -1781,14 +1791,22 @@ body.resizing .topbar { transition: none; }
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     background: rgba(255, 255, 255, 0.03);
-    cursor: pointer;
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    transition: border-color 0.15s ease;
 }
 .viewer-compare-card:hover { border-color: var(--border-bright); }
-.viewer-compare-card.winner {
-    border-color: rgba(52, 211, 153, 0.55);
-    box-shadow: 0 0 0 1px var(--accent-dim), 0 0 14px rgba(52, 211, 153, 0.18);
+/* CHECKBOX PICK (2026-09-24 rework): each card's "Compare" checkbox decides
+   whether the image joins the split view + gets a feedback textbox. */
+.viewer-compare-pick {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-1);
+    cursor: pointer;
+    user-select: none;
 }
+.viewer-compare-pick input { accent-color: var(--accent); cursor: pointer; width: 15px; height: 15px; }
 .viewer-compare-img {
     width: 100%;
     aspect-ratio: 1 / 1;
@@ -1817,11 +1835,12 @@ body.resizing .topbar { transition: none; }
 }
 #viewer-split-toggle { width: 100%; margin-bottom: 10px; }
 
-/* ---------- SPLIT-VIEW STAGE (user request 2026-09-24): both experiment
-   images shown LARGE in the main viewer area. The JS sets flex-direction
-   from the pair's real aspect ratios: column = landscape pair STACKED
-   VERTICALLY (each image gets the full width), row = portrait pair SIDE
-   BY SIDE (each image gets the full height). Glassmorphic tokens. ---------- */
+/* ---------- SPLIT-VIEW STAGE (2026-09-24 rework): every TICKED experiment
+   image shown LARGE in the main viewer area (2+ images). The JS sets
+   flex-direction from the real aspect ratios: column = all-landscape sets
+   STACKED VERTICALLY (each image gets the full width), row = sets with any
+   portrait image SIDE BY SIDE (each image gets the full height).
+   Glassmorphic tokens. ---------- */
 .viewer-splitstage {
     flex: 1;
     min-width: 0;
@@ -1830,12 +1849,12 @@ body.resizing .topbar { transition: none; }
     gap: 8px;
     padding: 10px;
     border-radius: var(--radius);
-    overflow: hidden;
+    overflow: auto;
     position: relative;
 }
 .viewer-splitstage[hidden] { display: none; }
 .viewer-splitstage.landscape-pair { flex-direction: column; }   /* stacked vertically */
-.viewer-splitstage.portrait-pair  { flex-direction: row; }      /* side by side */
+.viewer-splitstage.portrait-pair  { flex-direction: row; flex-wrap: wrap; } /* side by side; wraps for 3+ */
 .viewer-split-half {
     flex: 1 1 0;
     min-width: 0;
@@ -1850,6 +1869,9 @@ body.resizing .topbar { transition: none; }
     cursor: zoom-in;
     transition: border-color 0.15s ease;
 }
+/* 3+ images side by side: each half keeps a readable minimum width and the
+   stage scrolls (overflow: auto above). */
+.viewer-splitstage.portrait-pair .viewer-split-half { min-width: 240px; }
 .viewer-split-half:hover { border-color: var(--border-bright); }
 .viewer-split-half img {
     flex: 1 1 auto;
@@ -1872,10 +1894,12 @@ body.resizing .topbar { transition: none; }
 }
 .viewer-split-label .split-role { color: var(--text-2); font-weight: 600; }
 
-/* COMPARISON FEEDBACK SLOTS (user request 2026-09-24): two LABELED textboxes
-   in the compare pane — the label names the image ID (with a tiny thumbnail)
-   so the user always knows which box belongs to which picture. */
+/* COMPARISON FEEDBACK SLOTS (2026-09-24 rework): ONE LABELED textbox per
+   TICKED image in the compare pane — the label names the image ID (with a
+   tiny thumbnail) so the user always knows which box belongs to which
+   picture. Textboxes are 20 lines (user decision — same height everywhere). */
 .compare-feedback-slot { margin-bottom: 10px; }
+.compare-feedback-slot textarea { height: 460px; }
 .compare-feedback-label {
     display: flex;
     align-items: center;
@@ -1957,16 +1981,8 @@ body.resizing .topbar { transition: none; }
     padding: 1px 7px;
     letter-spacing: 1px;
 }
-.experiment-verdict {
-    margin-top: 8px;
-    font-size: 12px;
-    color: var(--text-1);
-    background: rgba(52, 211, 153, 0.05);
-    border: 1px solid rgba(52, 211, 153, 0.25);
-    border-radius: var(--radius-sm);
-    padding: 8px 10px;
-    line-height: 1.45;
-}
+/* The "verdict" display style was REMOVED with the verdict feature
+   (user decision 2026-09-24). */
 
 /* ---------- Responsive ---------- */
 @media (max-width: 1080px) {

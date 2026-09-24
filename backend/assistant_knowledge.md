@@ -1977,13 +1977,14 @@ an expert. Read it before proposing any plan that generates an image.
   intent field at all.
 - **COMPARISON TAGS (user request 2026-09-24):** every A-vs-B comparison test
   ALSO carries, IN ADDITION to the per-image intent (which is unchanged):
-  `experiment_group` (one short shared id linking the whole comparison),
-  `experiment_role` ("baseline" on the reference image, "variant" on each
-  changed one), `experiment_variable` (one line: the ONLY thing that
+  `experiment_group` (one short shared id linking the whole comparison;
+  reusing an id is fine — the app keeps each agent run's images in their own
+  batch), `experiment_role` ("baseline" on the reference image, "variant" on
+  each changed one), `experiment_variable` (one line: the ONLY thing that
   differs), and `experiment_blinded` (true/false — YOUR choice per
-  experiment; true hides which image is the baseline until the user records
-  a verdict, so the label cannot bias their rating). The app links the pair,
-  shows the two images SIDE BY SIDE in the viewer, assigns each image a
+  experiment; true hides which image is the baseline until the user SENDS
+  comparison feedback, so the label cannot bias their rating). The app links
+  the images, shows them SIDE BY SIDE in the viewer, assigns each image a
   short IMAGE ID the user can type in feedback ("K7F2 was better" — the app
   resolves the ID and tells you exactly which image and group it belongs
   to), and keeps a persisted experiment history. Write BOTH the intent and
