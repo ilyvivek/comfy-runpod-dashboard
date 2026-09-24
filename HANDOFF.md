@@ -1,7 +1,37 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-twenty-second handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-twenty-third handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 123 (2026-09-24) — MODEL-SELECTION DE-BIAS: RECIPES FULLY REMOVED FROM THE AI'S VIEW (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user asked why the AI always picks the same models/LoRAs and proposed sending a plain
+de-grouped model list instead of recipes. DIAGNOSED WITH LOG EVIDENCE (dist/dashboard.log
+2026-09-23, ~20 generations): 8-9 of ~64 models did ~95% of the work; bias sources = per-recipe
+model bundles in the snapshot, "proven stack" language, UNKNOWN-purpose models losing by
+default, and model-naming guidelines. USER DECISIONS (2026-09-24): (1) recipes are NEVER shown
+to the AI — no mention AT ALL (the AI must not even know recipes exist); (2) the AI NEVER
+reproduces a stored design — use_recipe is FORBIDDEN (the user uses the dashboard's Use button
+themselves); (3) model selection is driven ONLY by each model's OWN knowledge record (purpose/
+base/triggers/strengths/weaknesses/works_with/conflicts_with from online lookups) + the user's
+request; (4) model knowledge records are UNTOUCHED; (5) guidelines that NAME a model file are
+removed (prompt-taste items stay, reworded as prompt descriptors). IMPLEMENTED: catalog_for_
+assistant returns recipe id/name only (no models/settings/prompt/notes); _build_building_blocks
+no longer attaches "contexts" (recipe history) to any model or setting; the snapshot's recipe
+section is replaced with a "MODEL LIBRARY" section; the "Workflows available" line is REMOVED
+(it leaked recipe names via workflow titles); "ACTIVE generation source" no longer prints
+RECIPE <id>; assistant.py/agent_loop.py/guidelines/knowledge texts scrubbed of AI-facing recipe
+mentions (backend comments/logs may still say recipe — they are developer-facing only);
+edit_recipe_notes experiment-verdict routing switched to edit_model_notes; guidelines ski-slope
+item reworded as a PROMPT descriptor (no model name). SMOKE TEST against the real dist data:
+catalog carries 0 recipe fields, snapshot has ZERO occurrences of "recipe" and ZERO recipe-name
+leaks, building blocks intact. verify_built_exe.py markers updated (2 removed for deleted text,
++3 new: model-library snapshot line, unknown-purpose rule, use_recipe-forbidden, how-to line);
+one false STALE alarm was the \n-in-marker lesson (markers must match a literal co_const).
+exe REBUILT — ALL MARKERS PASS.
+**PENDING (next chat):** user verification — ask the AI "what recipes do you see?" (expect:
+no recipes mentioned at all), request a LoRA rationale (expect: knowledge-field reasons, never
+"proven"), and generate 2-3 images to see whether picks diversify. WATCH: the AI may still
+pattern-match on model knowledge "works with" fields — acceptable if justified by knowledge.
+The 4 UNKNOWN-purpose models still need edit_model_notes cards approved.
 **START HERE — SESSION 122 (2026-09-24) — SPEED/CONSISTENCY CAMPAIGN: HARD 5-MIN CAP RESTORED + GPU COMPARISON + STEPS/CFG OVERRIDE BUG FIXED (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user asked for harness runs until 3 CONSECUTIVE successful generations (prompt "Create image",
 5-min timeout) after reporting slow/broken generations. DONE: (1) HARD CAP RESTORED in

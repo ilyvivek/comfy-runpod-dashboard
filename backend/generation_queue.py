@@ -514,6 +514,23 @@ class GenerationQueue:
                 return
             total_f = float(total) if isinstance(total, (int, float)) and total else 0.0
             dl_f = float(downloaded) if isinstance(downloaded, (int, float)) else 0.0
+            # STALE-ENTRY GUARD (fix 2026-09-24, seen live 21:31 run pod
+            # ryolkpjapdnkk5 / job qj_e9a85d3e9668): the pod-side boot watcher
+            # can leave a file entry in status "active" FOREVER after the
+            # download actually finished (its reporter kept listing
+            # wetness_krea2_loraholic at 100% / 0 MB/s, and a second stale copy
+            # showed 0% 0/0 MB at 0 MB/s). The settle-wait then blocked the
+            # whole job for its full 300 s timeout while the image sat ready
+            # to render. An entry counts as ACTIVELY downloading only when it
+            # shows real progress data (bytes, total, or speed) AND is not
+            # already complete. Complete (100%) or all-zero stale entries are
+            # IGNORED — this never kills anything; it only stops the queue's
+            # own wait-guard from blocking on phantom downloads.
+            speed_f = float(speed) if isinstance(speed, (int, float)) else 0.0
+            if total_f > 0 and dl_f >= total_f:
+                return  # 100% complete — not in flight
+            if dl_f <= 0 and total_f <= 0 and speed_f <= 0:
+                return  # all-zero stale entry — no evidence of a real download
             pct = int(round(100 * dl_f / total_f)) if total_f else 0
             active.append({
                 "name": base,

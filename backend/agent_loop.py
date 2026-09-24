@@ -1876,10 +1876,7 @@ async def _run_agent(session: AgentSession) -> None:
                     "emit launch_pod BEFORE generate (models queued + no pod = launch). "
                     "REMEMBER (user mandate "
                     "2026-08-31): you ALWAYS build a fresh workflow — never select a "
-                    "stored workflow (set_workflow is FORBIDDEN). Stored workflows are "
-                    "read-only reference material; use_recipe is the only way a stored "
-                    "graph runs, and only when the user asks to reproduce a saved "
-                    "recipe.\n\n"
+                    "stored workflow (set_workflow is FORBIDDEN).\n\n"
                     "[Live app state]\n" + await _live_snapshot_text() +
                     "\n\n[Pod log tail]\n" + (await _pod_log_text())[:1500]
                 )

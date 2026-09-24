@@ -886,14 +886,16 @@ def _build_building_blocks(data: dict[str, Any]) -> dict[str, Any]:
         # and knows it needs a text encoder + vae.
         if mtype == "checkpoints" and _is_krea2_diffusion(filename):
             mtype = "diffusion_models"
-        used_in = [r.get("name") or r.get("id") for r in recipes
-                   for ref in (r.get("models") or []) if ref.get("filename") == filename]
+        # CONTEXTS REMOVED (user decision 2026-09-24, model-selection de-bias):
+        # the old "contexts" field attached the recipe names each model was
+        # used in — that is recipe history leaking through the back door and
+        # re-bundles models by proximity. The AI sees ONLY the flat model list
+        # + knowledge records. (The user's local UI keeps full grouping.)
         _add_entry({
             "filename": filename,
             "type": mtype,
             "url": m.get("url") or "",
             "strength": None,
-            "contexts": used_in,
         })
 
     # Pass 2: recipe refs that carry a type/strength the library model lacks.
@@ -910,24 +912,23 @@ def _build_building_blocks(data: dict[str, Any]) -> dict[str, Any]:
                 "type": mtype,
                 "url": lib_model.get("url") or "",
                 "strength": ref.get("strength"),
-                "contexts": _contexts([rid]),
             }
             _add_entry(entry)
 
+    # SETTINGS CONTEXTS REMOVED (user decision 2026-09-24): recipe ids/names
+    # are recipe history — hidden from the AI (see the models block above).
+    # Only the DISTINCT VALUES are listed, deduped, no provenance.
     settings_blocks: dict[str, list[dict[str, Any]]] = {}
     for recipe in recipes:
         s = recipe.get("settings") or {}
-        rid = recipe.get("id")
         for key in ("steps", "cfg", "sampler", "scheduler", "resolution", "width", "height"):
             val = s.get(key)
             if val is None or val == "":
                 continue
             settings_blocks.setdefault(key, [])
             existing = next((b for b in settings_blocks[key] if b["value"] == val), None)
-            if existing:
-                existing["contexts"].append(recipe.get("name") or rid)
-            else:
-                settings_blocks[key].append({"value": val, "contexts": [recipe.get("name") or rid]})
+            if not existing:
+                settings_blocks[key].append({"value": val})
 
     return {
         "checkpoints": checkpoints,
@@ -1053,22 +1054,18 @@ def catalog_for_assistant() -> dict[str, Any]:
     independent per-setting elements to compose fresh combinations from.
     """
     data = load_library()
-    recipes = []
-    for recipe in data.get("recipes", {}).values():
-        recipes.append({
-            "id": recipe.get("id"),
-            "name": recipe.get("name"),
-            "prompt": (recipe.get("prompt") or "")[:300],
-            "negative_prompt": (recipe.get("negative_prompt") or "")[:150],
-            # PERSONAL NOTES (user mandate 2026-08-31): the user's own thoughts
-            # on this recipe — what they like/dislike about it. The AI reads
-            # these to understand each recipe's strengths/weaknesses.
-            "personal_notes": (recipe.get("personal_notes") or "")[:400],
-            "models": recipe.get("models", []),
-            "settings": recipe.get("settings", {}),
-            "custom_nodes": recipe.get("custom_nodes", []),
-            "missing_links": recipe.get("missing_links", []),
-        })
+    # RECIPES HIDDEN FROM THE AI (user decision 2026-09-24, model-selection
+    # de-bias plan): the AI must NEVER see recipes grouped together — per-recipe
+    # model bundles were the #1 proximity-bias source (the same 8-model stack
+    # repeated in recipe after recipe got reused together). The catalog returns
+    # only recipe COUNTS/ids for bookkeeping; all MODEL SELECTION happens from
+    # the flat BUILDING BLOCKS list below. The local app UI keeps recipes fully
+    # grouped for the user's own tracking, and get_recipe_full() (the use_recipe
+    # action path) still loads the real mapping server-side.
+    recipes = [
+        {"id": recipe.get("id"), "name": recipe.get("name")}
+        for recipe in data.get("recipes", {}).values()
+    ]
     workflows = []
     for workflow in data.get("workflows", {}).values():
         workflows.append({

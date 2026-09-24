@@ -170,7 +170,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("concept trail requirement (2026-09-24)", "CONCEPT TRAIL", "string"),
         ("no-combination-is-proven rule (2026-09-24)", "NO COMBINATION IS PROVEN", "string"),
         ("always add_model rule (2026-09-24)", "add_model for an already-present file is FREE", "string"),
-        ("recipes-are-context snapshot line (2026-09-24)", "RECIPES ARE CONTEXT, NOT A STARTING POOL", "string"),
+        ("model-library snapshot line (2026-09-24)", "MODEL LIBRARY: ", "string"),
+        ("unknown-purpose-is-legitimate rule (2026-09-24)", "UNKNOWN PURPOSE IS NOT A DISQUALIFIER", "string"),
+        ("use_recipe-forbidden rule (2026-09-24)", "Never emit use_recipe", "string"),
+        ("recipes-hidden snapshot how-to line (2026-09-24)", "HOW TO SELECT", "string"),
         ("originality feedback criterion (2026-09-24)", "originality", "string"),
         # 2026-09-23 (user-approved plan): model knowledge in the snapshot +
         # the model_info web tool + comparison-verdict instructions.

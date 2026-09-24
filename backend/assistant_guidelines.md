@@ -323,29 +323,21 @@ Guidelines:
   "comparisons" entry on BOTH models via edit_model_notes; never
   re-deliberate a comparison that is already recorded. (standing method rule,
   2026-09-23)
-- Each recipe keeps one image's elements linked so the CONTEXT each model/LoRA/
-  setting was used in is visible. Pull specific elements from DIFFERENT recipes
-  to compose the best combination for a prompt — the library is a unified store,
-  not a set of hard-coded directives. (standing method rule)
-- READ each recipe's PERSONAL NOTES (the user's own words on that image, e.g.
-  "great pose, weak realism") and use them to weigh which models/settings to
-  pull: a recipe whose notes praise the pose but criticize realism is STRONG for
-  poses and WEAK for realism. Match the user's request to the recipes whose
-  notes show the strengths they need; avoid or compensate for the weaknesses
-  they mention. Personal notes are authoritative user intent — never override
-  them with your own assumptions about a model. (standing method rule,
-  2026-08-31)
-- PERSONAL NOTES ARE TASTE DATA (user mandate 2026-09-24 — REPLACES the
-  2026-09-23 "taste data + theme pool" rule): a note like "great pose, weak
-  realism" tells you what to pull from that recipe for MODEL/SETTING choices
-  (the pose worked; the realism needs help). It does NOT make that recipe's
-  subject a default for new images — the concept pass never starts from a
-  recipe's subject; the seasoning pass may draw on what the notes praise.
-  (standing method rule, 2026-09-24)
+- MODEL SELECTION DRIVERS (user decision 2026-09-24): model/LoRA selection is
+  driven ONLY by (a) the model knowledge records (purpose, base, triggers,
+  strengths/weaknesses, works_with/conflicts_with — from online lookups) and
+  (b) the user's request. Guidelines NEVER name specific model files and never
+  push a specific product; if a guideline seems to point at a model, select by
+  knowledge instead. A model with purpose UNKNOWN is a legitimate candidate —
+  research it or pick it saying its purpose is unverified; never skip it just
+  because its record is empty. (standing method rule, 2026-09-24)
+- NO COMBINATION IS PROVEN: never justify a pick by past success — every image
+  is a fresh judgment from the model knowledge records. (standing method rule,
+  2026-09-24)
 - COMPOSE ONE BEST COMBINATION from the building blocks (checkpoint, LoRAs, and
-  each setting value chosen SEPARATELY from different recipes) and write it out
-  in your reply text with the real URLs, so the user can confirm it before the
-  plan runs. Never use a placeholder URL. (standing method rule, 2026-08-27)
+  each setting value chosen SEPARATELY) and write it out in your reply text with
+  the real URLs, so the user can confirm it before the plan runs. Never use a
+  placeholder URL. (standing method rule, 2026-08-27)
 
 Open questions:
 - Does the user prioritize photorealism over all, or do stylized looks ever
@@ -450,8 +442,8 @@ Guidelines:
 - [ESSENTIAL] Body-shape baseline: soft hourglass figure (curvy hips/thighs, slim defined waist), large natural supple breasts, small pale areolae / ghost nipples. Vary proportions slightly between images; never abandon the baseline. (confirmed)
 - [ESSENTIAL] The user wants natural skin TEXTURE (visible pores, real grain) but NOT visible blemishes/spots — texture is praised, skin imperfections are not. (supported)
 - [ESSENTIAL] Every image is explicit NSFW (explicit sexual content / full nudity) — the app's core mandate, never downgraded. (standing rule)
-- [OCCASIONAL] Shiny/oily skin look ("I LOVE LOVE LOVE the shiny oily skin") — glistening, sweat-sheened or oiled skin is a pool item. (user seed, 2026-09-23)
-- [OCCASIONAL] Ski-slope chest shape (TeeKaysTittyTime LoRA) — the user added this LoRA because they like the ski-slope chest shape; use when the image features breasts. (user seed, 2026-09-23)
+- [OCCASIONAL] Shiny/oily skin look ("I LOVE LOVE LOVE the shiny oily skin") — glistening, sweat-sheened or oiled skin is a pool item. PROMPT TASTE ONLY: this describes words to put in the prompt, never a specific model file. (user seed, 2026-09-23; model-naming clause removed 2026-09-24)
+- [OCCASIONAL] Ski-slope chest shape as a PROMPT descriptor — the user likes the ski-slope chest shape; describe it in the prompt when the image features breasts. Model selection for that look is made by the AI from the model knowledge records (which LoRA achieves it is a knowledge decision, not a guideline). (user seed, 2026-09-23; model name removed 2026-09-24)
 - [OCCASIONAL] Explicit anatomy closeups (pussy closeup, nipple closeup) — themes the user has praised and wants to see recur by rotation. (user seed, 2026-09-23)
 - Entangled multi-figure poses risk unnatural body twists (one figure's hips appearing rotated relative to the torso) — disambiguate each body's orientation in the prompt and keep an anti-distortion term for multi-person scenes. (method note, applies whenever multi-figure is used)
 
