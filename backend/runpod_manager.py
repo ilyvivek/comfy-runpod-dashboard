@@ -162,6 +162,13 @@ class PodState:
     # Models queued for download at launch (type/url/filename each). Kept so
     # generation can wire LoRA loaders for exactly what was requested.
     queued_models: list[dict[str, str]] = field(default_factory=list)
+    # BOOT MODEL SET (fix 2026-09-24, seen live 23:41 run): the EXACT model set
+    # the bootstrap script downloads at boot. The boot probe verifies against
+    # THIS set — models queued AFTER the launch started (a racing add_model or
+    # a queue job's models) are NOT in the bootstrap; they live-download after
+    # ComfyUI is ready, so expecting them at boot caused false
+    # "0 checkpoints visible" aborts that killed healthy boots.
+    boot_models: list[dict[str, str]] = field(default_factory=list)
     # AI-STARTED FLAG (generation queue, 2026-09-21): True when the AI agent
     # launched this pod. The queue worker uses it to auto-terminate the pod
     # when the queue drains ($0-idle guarantee). User-started pods stay up
@@ -189,6 +196,28 @@ class PodState:
             "comfy_url": self.proxy_base_url,
             "comfy_ready": self.comfy_ready,
         }
+
+
+def _merge_model_sets(primary: list[dict[str, Any]], extra: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Union of two model lists by filename (primary order first, then any
+    extra models not already present). Used by create_pod so models queued
+    WHILE a launch/deploy is in flight are never silently wiped from the
+    queue (seen live 2026-09-24 00:41 run ag_150a231d292c: the queue
+    fluctuated 2->3->2->2->3 as each deploy attempt replaced the state, and
+    4 of 7 models never reached the pod)."""
+    def _key(m: dict[str, Any]) -> str:
+        return (
+            str(m.get("filename") or "").strip().lower()
+            or str(m.get("url") or "").rsplit("/", 1)[-1].lower()
+        )
+    merged: list[dict[str, Any]] = [dict(m) for m in (primary or [])]
+    seen = {_key(m) for m in merged if _key(m)}
+    for m in (extra or []):
+        k = _key(m)
+        if k and k not in seen:
+            merged.append(dict(m))
+            seen.add(k)
+    return merged
 
 
 def _vram_floor_for_set(model_set: list[dict[str, Any]]) -> tuple[float, float, float]:
@@ -1042,13 +1071,27 @@ class RunPodManager:
                            self.state.pod_id, self.state.status, self._creating)
             raise RuntimeError("A pod is already running or launching. Terminate it first — never launch two pods at once (double cost).")
         self._creating = True
+        # CONCURRENT-ADD MERGE (fix 2026-09-24, seen live 23:41 run): models can
+        # be queued WHILE this launch is starting (an agent plan's add_model
+        # steps, a queue job's models). Merge anything already queued into the
+        # captured set instead of wiping it; the BOOTSTRAP still downloads only
+        # the captured set (boot_models) — merged extras live-download after
+        # ComfyUI is ready.
+        entry_merged = _merge_model_sets(models, self.state.queued_models)
+        if len(entry_merged) > len(models):
+            logger.info(
+                "[PodManager] %d model(s) were queued WHILE this launch was starting — merged into the pod's queue (they live-download after boot): %s",
+                len(entry_merged) - len(models),
+                [m.get("filename") for m in entry_merged[len(models):]],
+            )
         self.state = PodState(
             status="creating",
             gpu_label=gpu_label,
             cost_per_hr=cost_per_hr,
             created_at=time.time(),
             last_activity=time.time(),
-            queued_models=list(models),
+            queued_models=entry_merged,
+            boot_models=list(models),
         )
         # TIERED GHCR IMAGE SELECTION (2026-08-27, user-approved design): when
         # GHCR is enabled and a per-family baked image covers the queued models,
@@ -1358,6 +1401,18 @@ class RunPodManager:
             logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s ($%.2f/hr for this cloud), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
                         attempt_idx, total_attempts, cloud_type, gpu["label"], _pair_price(gpu, cloud_type), disk_gb, len(models), len(custom_nodes), len(env_map))
             logger.info("[PodManager] Calling RunPod API (machine-to-machine): deploying pod via REST at %s/pods — this is an app-to-API call, not a web page.", REST_URL)
+            # CONCURRENT-ADD MERGE (fix 2026-09-24, seen live 23:41 run): each
+            # deploy attempt used to REPLACE the whole state, wiping every model
+            # queued during the deploy ladder (the log showed the queue
+            # fluctuating 2->3->2->2->3 exactly at each attempt). Merge instead;
+            # boot_models stays the captured bootstrap set.
+            attempt_merged = _merge_model_sets(models, self.state.queued_models)
+            if len(attempt_merged) > len(models):
+                logger.info(
+                    "[PodManager] %d model(s) were queued WHILE the pod was deploying — merged into the pod's queue (they live-download after boot): %s",
+                    len(attempt_merged) - len(models),
+                    [m.get("filename") for m in attempt_merged[len(models):]],
+                )
             self.state = PodState(
                 status="creating",
                 gpu_label=gpu["label"],
@@ -1365,7 +1420,8 @@ class RunPodManager:
                 created_at=time.time(),
                 last_activity=time.time(),
                 template_id=template_id,
-                queued_models=list(models),
+                queued_models=attempt_merged,
+                boot_models=list(models),
             )
             try:
                 # session 67: same defensive _sanitize as the templates-API above (httpx json= has no default hook).
@@ -1693,7 +1749,13 @@ class RunPodManager:
             "ControlNetLoader": "control_net_name",
         }
 
-        queued = self.state.queued_models or []
+        # BOOT-SET SCOPING (fix 2026-09-24, seen live 23:41 run): the probe must
+        # verify the models the BOOTSTRAP downloads (boot_models) — NOT the live
+        # queue, which can gain models AFTER the launch started (a racing
+        # add_model or a queue job's models). Those live-download after ComfyUI
+        # is ready, so expecting them here caused false "0 checkpoints visible"
+        # aborts that killed healthy boots.
+        queued = self.state.boot_models or self.state.queued_models or []
         # KREA-2 RECLASSIFICATION (fix 2026-09-01, seen live 2026-08-31
         # 23:11/23:28): a Krea-2 "checkpoint" downloads to diffusion_models/
         # and is loaded via UNETLoader. Probe it as diffusion_models so the
@@ -2155,7 +2217,11 @@ class RunPodManager:
                     # Boot stage 3 of 4: ComfyUI answers HTTP.
                     await _emit(3, "ComfyUI is online", "done")
                     reachable, count = await self._probe_models_ready()
-                    models_expected = bool(self.state.queued_models)
+                    # BOOT-SET SCOPING (fix 2026-09-24): only the bootstrap's own
+                    # model set must be visible at boot; models queued after the
+                    # launch live-download later and must NOT trigger the abort.
+                    boot_expected = self.state.boot_models or self.state.queued_models or []
+                    models_expected = bool(boot_expected)
                     if reachable and count:
                         logger.info("[PodManager] Boot stage 4/4: ComfyUI lists %d checkpoint model(s).", count)
                         await _emit(4, f"Models ready — {count} checkpoint(s) visible to ComfyUI", "done")
@@ -2186,9 +2252,9 @@ class RunPodManager:
                             await _emit(4, f"Models ready — {confirmed} checkpoint(s) visible to ComfyUI", "done")
                             return True
                         logger.error(
-                            "[PodManager] ABORTING SESSION: ComfyUI is up but lists 0 checkpoints while %d model(s) were queued "
+                            "[PodManager] ABORTING SESSION: ComfyUI is up but lists 0 checkpoints while %d boot model(s) are missing "
                             "(expected filenames: %s). Generation would fail, so the pod is being terminated NOW to stop billing.",
-                            len(self.state.queued_models), [m.get("filename") for m in self.state.queued_models],
+                            len(boot_expected), [m.get("filename") for m in boot_expected],
                         )
                         try:
                             progress = await self._poll_boot_progress()

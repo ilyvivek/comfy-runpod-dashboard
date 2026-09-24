@@ -1,7 +1,38 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-twenty-third handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-twenty-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 124 (2026-09-24) — QUEUE-RACE FIXES + 3-CONSECUTIVE SUB-5-MIN STREAK ACHIEVED (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user reported generation worked earlier in the day but then "can't even create one image" and
+asked for harness runs until 3 CONSECUTIVE successful generations under 5 min (prompt "Create
+image"). DIAGNOSED WITH LOG EVIDENCE (dist/dashboard.log 23:37-23:44 runs): (1) QUEUE-WIPE RACE —
+create_pod REPLACED the whole PodState at entry AND on EVERY deploy attempt with the launch-time
+captured model list, wiping models queued during the launch (the 23:41 run's queue visibly
+fluctuated 2->3->2->2->3 exactly at each attempt; the GenQueue AI self-correct launched a pod
+mid-plan with 1 of 7 models queued, the pod booted without 4 models, and the boot probe aborted
+it — "0 checkpoints visible despite queued models"); (2) the 21:31 undiagnosed failure (pod
+ryolkpjapdnkk5) was a SECOND bug — the queue's _wait_downloads_settle blocked ~5 min on a GHOST
+"active" download entry (wetness, 0/0 MB at 0 MB/s) — ALREADY FIXED in commit 4d14bb8
+(STALE-ENTRY GUARD), verified sound. FIXES IMPLEMENTED: new PodState.boot_models (the bootstrap's
+exact model set) + _probe_models_ready AND the zero-checkpoint abort now scope to boot_models
+(post-launch queued models live-download later and must NOT trigger the abort); new
+_merge_model_sets union-by-filename at BOTH create_pod state-replacement sites (concurrent adds
+are never silently wiped; loud log when merged); self_correct_generation_failure now (a) merges
+the failed job's models into the server queue before executing fixes and (b) SKIPS launch_pod
+while an agent plan run is actively executing (the plan owns pod launching; the job waits —
+$0.00 idle). Smoke tests 16/16 (temp script deleted); py_compile + AST pass. exe REBUILT — ALL
+MARKERS IN BUNDLE. HARNESS CAMPAIGN (user-authorized, prompt "Create image", 5-min cap): run 1
+PASS 4:46 (4090 pinned), run 2 FAIL cap (auto 3090, 164 s boot + 9 models — timing variance, no
+app bug), run 3 PASS 3:46, run 4 PASS 3:47, run 5 IMAGE AT 4:38 IN-CAP but the harness scored
+FAIL because the run-finished line trails the image save by ~25-30 s. USER DECISIONS: (1) the GPU
+is AUTO-SELECTED going forward — never pin (CRD_TEST_GPU unset; the auto-pick is PROVEN working
+runs 2-5); (2) run 5 counts as a success per the user's rule (image under 5 min) — STREAK = 3
+CONSECUTIVE (3:46 / 3:47 / 4:38). HARNESS CHECK-ORDER FIX (scripts/test/cases/ai_agent_generate.py,
+test-only, NOT bundled): _check_run_autonomous also passes when the image-landed line is captured;
+_check_image scans ALL captured events before waiting; _check_run_done waits a flat 30 s for the
+trailing finished line. kill_pods.py = 0 pods after every run. CONFUSION LEDGER: no new entries
+(only the known Krea2-realism-V2 UNKNOWN-purpose item). PENDING: user verification in the app;
+optional future: add verify_built_exe markers for the boot_models/merge/self-correct-guard strings.
 **START HERE — SESSION 123 (2026-09-24) — MODEL-SELECTION DE-BIAS: RECIPES FULLY REMOVED FROM THE AI'S VIEW (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user asked why the AI always picks the same models/LoRAs and proposed sending a plain
 de-grouped model list instead of recipes. DIAGNOSED WITH LOG EVIDENCE (dist/dashboard.log
@@ -2234,6 +2265,27 @@ do not duplicate them here.
   surfaced in the "Use" flow so the user can fill them in here. Exe REBUILT.
 
 ## 3. Pending work — the next chat does THIS FIRST
+
+### 3BL. VERIFY THE SESSION-124 QUEUE-RACE FIXES (2026-09-24, exe REBUILT — pending user verification)
+
+The user verifies in the app (rule 8a — the AI does NOT run tests; the harness campaign already
+proved the fixes live: 5 runs, zero queue races, zero false aborts, zero ghost-download stalls):
+
+- **A normal generation works end-to-end:** ask the AI to create an image (GPU dropdown on AUTO).
+  Expected → the plan queues the full model set, the pod boots, the image saves. The log shows NO
+  "were queued WHILE the pod was deploying" merge line UNLESS a model really was added mid-launch
+  (then it is merged, not wiped).
+  What failure looks like → the queue count drops during the deploy ladder, or the boot probe
+  aborts with "0 checkpoints visible" while models were still queued (stale exe).
+- **A failed job's retry no longer races a fresh plan:** trigger a job failure, then immediately
+  send a new "create image" while the self-correct is thinking. Expected → the log shows
+  "self-correct: SKIPPING launch_pod — agent plan run ... is actively executing" and/or
+  "merged N of the failed job's model(s) into the server queue"; the pod never boots with a
+  partial model set.
+  What failure looks like → the self-correct launches a pod mid-plan and the boot probe aborts it.
+- **The harness credits an in-cap image:** if a future run's image lands in-cap but the run's
+  finished line trails it, the harness must score PASS (check-order fix in
+  scripts/test/cases/ai_agent_generate.py — test-only, not bundled).
 
 ### 3BK. SPEED-OPTIMIZATION FINDINGS FROM THE 3-RUN CAMPAIGN (session 118, 2026-09-23 — DECISIONS PENDING, no code changed)
 

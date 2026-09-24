@@ -460,10 +460,57 @@ async def self_correct_generation_failure(job: dict[str, Any], error: str) -> di
             reply or "(empty)",
         )
         return {"ok": False, "reply": reply, "error": "The AI proposed no fix actions."}
+    # RACE GUARD (fix 2026-09-24, seen live 23:41 run ag_150a231d292c): the
+    # self-correct ran WHILE a fresh agent plan was executing its add_model
+    # steps. Its launch_pod fix deployed a pod from the PARTIAL server queue
+    # (1 of 7 models) — the pod booted without 4 models and the boot probe
+    # aborted it. Two guards:
+    # (1) merge the JOB's own models into the server queue first, so any
+    #     launch this fix performs bootstraps the job's FULL model set;
+    # (2) never launch a pod while an agent plan run is actively executing —
+    #     the plan owns pod launching; the job waits for its pod (the queue
+    #     persists while waiting, $0.00 idle cost).
+    _plan_run_active = False
+    try:
+        _plan_session = get_session(_active_run_id) if _active_run_id else None
+        if (
+            _plan_session
+            and _plan_session.status == "running"
+            and not str(_plan_session.run_id or "").startswith("sc_")
+        ):
+            _plan_run_active = True
+    except Exception:
+        _plan_run_active = False
+    try:
+        _existing = runpod_manager.state.queued_models or []
+        _existing_keys = {str(m.get("filename") or "").strip().lower() for m in _existing} - {""}
+        _added_job_models = 0
+        for _m in (job_models or []):
+            _fn = str(_m.get("filename") or "").strip()
+            if not _fn or _fn.lower() in _existing_keys:
+                continue
+            _existing.append(dict(_m))
+            _existing_keys.add(_fn.lower())
+            _added_job_models += 1
+        if _added_job_models:
+            runpod_manager.state.queued_models = _existing
+            logger.info(
+                "[AgentLoop] self-correct: merged %d of the failed job's model(s) into the server queue so a launch covers the FULL job set (queue now %d model(s)).",
+                _added_job_models, len(_existing),
+            )
+    except Exception as exc:
+        logger.warning("[AgentLoop] self-correct: could not merge the job's models into the queue: %s", exc)
     executed: list[dict[str, Any]] = []
     for a in actions:
         a = _sanitize(a)
         atype = str(a.get("type") or "")
+        if atype == "launch_pod" and _plan_run_active:
+            logger.warning(
+                "[AgentLoop] self-correct: SKIPPING launch_pod — agent plan run %s is actively executing and owns pod launching; the job will use its pod (the queue persists while waiting, $0.00 idle).",
+                _active_run_id,
+            )
+            executed.append({"action": a, "result": "Skipped: an agent plan run is active and owns pod launching.", "ok": True})
+            continue
         if atype not in BACKEND_EXECUTABLE:
             # Form-fill actions need the frontend bridge; skip them here (the
             # job's params already carry the prompt/settings).

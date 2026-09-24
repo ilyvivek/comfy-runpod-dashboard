@@ -432,6 +432,20 @@ async def _check_run_autonomous(harness: dict) -> dict:
                 harness["run_finished_event"] = e
                 _log(harness, "Agent run finished autonomously (no approvals needed).")
                 return {"ok": True, "evidence": f"Run {run_id} finished autonomously: {e['message'][:160]}"}
+        # IMAGE-LANDED SHORT-CIRCUIT (user decision 2026-09-24: "count run 5 as
+        # a success per my rule (image under 5 min)"): the run's completion
+        # bookkeeping (step-result recording, queue broadcast, workflow
+        # cleanup) trails the IMAGE SAVE by ~25-30 s — seen live run 5
+        # ag_6c913504e3ac: image saved 4:38 AFTER the prompt (INSIDE the 5-min
+        # cap) but the finished line landed ~25 s later, the cap expired while
+        # this check waited for it, and a perfectly good in-cap image was
+        # scored FAIL. The user's success criterion is the IMAGE, so when the
+        # image-saved / generation-finished line is already captured, this
+        # check passes (the finished line is confirmed by _check_run_done).
+        for e in harness["log_watcher"].events:
+            if IMAGE_SAVED in e["message"] or GENERATION_FINISHED in e["message"]:
+                _log(harness, "Image landed while the run was finishing — counting the plan as autonomously executed (the finished line trails the image save).")
+                return {"ok": True, "evidence": f"Image landed while the run was finishing autonomously (no approval cards): {e['message'][:160]}"}
         # NO-PROGRESS WATCHDOG: if no new log lines for 60s and the run is not
         # done, the run is stuck — fail fast with evidence.
         if len(harness["log_watcher"].events) != last_event_count:
@@ -458,17 +472,30 @@ async def _check_image(harness: dict) -> dict:
     wait_s = max(0.0, _remaining(deadline))
     if wait_s <= 0.0:
         return {"ok": False, "evidence": f"5-minute cap already expired before the image was saved.\n{await _evidence(harness, harness.get('run_id'))}"}
-    try:
-        matched, event = harness["log_watcher"].wait_for_any([IMAGE_SAVED, GENERATION_FINISHED], timeout_ms=wait_s * 1000)
-    except Exception:
-        # Over the cap with no image = automatic FAIL (the mandate).
-        run_id = harness.get("run_id")
-        if run_id:
-            st = harness["http_get"](f"/api/agent/status/{run_id}")
-            if st and st.get("run"):
-                r = st["run"]
-                return {"ok": False, "evidence": f"5-MINUTE CAP EXCEEDED — no image was saved in time. Run status: {r.get('status')}, last_error: {r.get('last_error')}\n{await _evidence(harness, run_id)}"}
-        return {"ok": False, "evidence": f"5-MINUTE CAP EXCEEDED — no 'Image saved' log line arrived within 5:00 of the prompt.\n{await _evidence(harness, harness.get('run_id'))}"}
+    # ALREADY-LANDED SCAN (user decision 2026-09-24, seen live run 5
+    # ag_6c913504e3ac): the image can land while a PREVIOUS check is still
+    # waiting (the run-completion bookkeeping trails the image save by
+    # ~25-30 s), so scan ALL captured events FIRST — only wait for NEW events
+    # when nothing has landed yet. Otherwise an in-cap image that landed
+    # during the previous check is never credited.
+    event = None
+    for e in harness["log_watcher"].events:
+        if IMAGE_SAVED in e["message"] or GENERATION_FINISHED in e["message"]:
+            event = e
+            _log(harness, "Image already captured in the log from a previous check's window — crediting it (in-cap check follows).")
+            break
+    if event is None:
+        try:
+            _matched, event = harness["log_watcher"].wait_for_any([IMAGE_SAVED, GENERATION_FINISHED], timeout_ms=wait_s * 1000)
+        except Exception:
+            # Over the cap with no image = automatic FAIL (the mandate).
+            run_id = harness.get("run_id")
+            if run_id:
+                st = harness["http_get"](f"/api/agent/status/{run_id}")
+                if st and st.get("run"):
+                    r = st["run"]
+                    return {"ok": False, "evidence": f"5-MINUTE CAP EXCEEDED — no image was saved in time. Run status: {r.get('status')}, last_error: {r.get('last_error')}\n{await _evidence(harness, run_id)}"}
+            return {"ok": False, "evidence": f"5-MINUTE CAP EXCEEDED — no 'Image saved' log line arrived within 5:00 of the prompt.\n{await _evidence(harness, harness.get('run_id'))}"}
     new_file = _find_new_output(harness, harness.get("outputs_before") or set())
     _log(harness, f"Image saved: {new_file or event['message'][:80]}")
     in_cap = time.time() <= deadline
@@ -502,7 +529,12 @@ async def _check_run_done(harness: dict) -> dict:
                 break
         if not ev:
             # Not captured yet — wait briefly for the status line to be logged.
-            wait_until = time.time() + min(30.0, max(1.0, _remaining(harness["deadline"])))
+            # FLAT 30 s (user decision 2026-09-24, seen live run 5): the run's
+            # finished line trails the IMAGE SAVE by ~25-30 s (bookkeeping), so
+            # when the image already landed in-cap this confirmation deserves
+            # the full window — the old budget-gated wait collapsed to 1 s
+            # after the cap and missed a line that was seconds away.
+            wait_until = time.time() + 30.0
             while time.time() < wait_until:
                 for e in harness["log_watcher"].events:
                     if f"Run {run_id} finished" in e["message"] and RUN_FINISHED_RE.search(e["message"]):
