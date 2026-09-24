@@ -299,6 +299,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # never appear in co_consts (false-alarm lesson 2026-09-24).
         # 2026-09-24 (user request): GPU preferences informational line.
         ("gpu prefs snapshot line (2026-09-24)", "GPU preferences (USER-OWNED, context only)", "string"),
+        # 2026-09-24 (Mods_to_make.md "Now" line 3): the generation queue's
+        # jobs (status + prompt excerpt + model count) are listed in the
+        # snapshot so the AI can see what is already enqueued.
+        ("generation queue in snapshot (2026-09-24)", "GENERATION QUEUE:", "string"),
     ],
     "backend.model_tracking": [
         # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.

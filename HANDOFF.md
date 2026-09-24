@@ -38,6 +38,16 @@ archived 4 model-purpose UNKNOWNs (krea2_raw_int8_convrot, krea2_turbo_fp8_scale
 Krea2-realism-V2, lenovo_krea2) still need USER-supplied purposes via recipe notes.
 VERIFY: py_compile + AST + node --check + build → ALL MARKERS IN BUNDLE. PENDING: user
 verification (test steps in chat).
+**SESSION 138 ADDENDUM (same day):** (5) the user moved lines 3+5 to `To verify` (now lines
+11+13) and added a NEW `Now:` item — the GENERATION QUEUE is now in the AI snapshot
+(backend/assistant.py _build_state_snapshot, before the token lines): total + waiting counts,
+then up to the last 8 jobs as "job <id> [status] source=<src> models=<n> prompt=<120-char
+excerpt>"; model FILENAMES stay hidden (independent-design blinding holds). Verify-gate
+marker "generation queue in snapshot (2026-09-24)" PASS. exe REBUILT again, ALL MARKERS IN
+BUNDLE. (6) NEW STANDING RULE §20.2 in .roo/rules/AGENTS.md (user mandate): every
+Mods_to_make.md analysis is a markdown table — Line (PLAIN NUMBER only, never a filename
+link), Recommended action (delete / move to To verify / keep / fix / needs test / brainstorm
+only), Analysis & rationale; details may follow outside the table.
 **START HERE — SESSION 137 (2026-09-24) — POST-RESET LOG REVIEW PASS + ABORT-BEFORE-THRESHOLD NEUTRAL (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 (1) POST-RESET LOG REVIEW (user request): all 5 post-reset sessions behaved
 EXACTLY per spec — L4 SECURE 173.1 s success (under 180 s), A40 SECURE 73.6 s

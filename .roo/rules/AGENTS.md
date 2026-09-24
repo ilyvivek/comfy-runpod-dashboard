@@ -289,7 +289,7 @@ Whenever the AI presents its analysis of the items in `Mods_to_make.md` (the `No
 | Line | Recommended action | Analysis & rationale |
 |---|---|---|
 
-- **Line** — the item's CURRENT line number in `Mods_to_make.md` (re-read the file first; line numbers shift when the user edits it). Always cite as `[Mods_to_make.md:N](../../Mods_to_make.md#LN)`.
+- **Line** — the item's CURRENT line number in `Mods_to_make.md` as a PLAIN NUMBER only (e.g. `9`) — NEVER a filename link or `Mods_to_make.md:N` spelling (user mandate 2026-09-24: the file name is always the same, so the bare number is clearer). Re-read the file first; line numbers shift when the user edits it.
 - **Recommended action** — ONE short verdict per item: `delete` (verified working — prompt the user to remove it), `move to To verify` (a `Now:` item just implemented), `keep` (stays where it is — e.g. the GPU-tracking look-through the user never wants deleted), `fix` (not working — the AI will fix it), `needs test` (insufficient evidence — name the test that would produce it), or `brainstorm only` (a `Later:` item — never implement).
 - **Analysis & rationale** — a concise per-item justification: what the evidence showed (log lines, data files, code locations) and WHY that action follows.
 

@@ -2,13 +2,15 @@ Now:
 
 Let's add the Generation Queue with all the queued images and jobs to the snapshot that is sent to the AI so that it can also see what was enqueued. 
 
-I noticed that there is a difference in the UI between when I start a generation with the AI agent and manually with the "Launch Pod" button, like the four lights above the logs. In fact, there are some things, logs, etc. that exist when the AI agent starts the generation but missing when "Launch Pod" button, and vice versa. I want you to merge the two so that both show all the features, logs, UI elements, etc. 
 
-Is there a guard in the app that prevents duplicate image generations with the same prompt, models, etc.? Remove this. This is detrimental to experiments and if there is a duplicate when there shouldn't be, it is considered a failure of the AI agent and AI instructions, not the app, so the remedy should be to fix the AI agent, not create an app guard. 
 
 To verify: 
 
 Perform a look through of all the GPU reliability and tracking functionality to make sure everything is working as intended. Each time you check this, bring it to my attention, but do not delete it, even if I ask to automatically delete items in this section. Only the user can delete this manually. This is to ensure we keep an eye on the GPU tracking functionality for a while to ensure it works properly long term. 
+
+I noticed that there is a difference in the UI between when I start a generation with the AI agent and manually with the "Launch Pod" button, like the four lights above the logs. In fact, there are some things, logs, etc. that exist when the AI agent starts the generation but missing when "Launch Pod" button, and vice versa. I want you to merge the two so that both show all the features, logs, UI elements, etc. 
+
+Is there a guard in the app that prevents duplicate image generations with the same prompt, models, etc.? Remove this. This is detrimental to experiments and if there is a duplicate when there shouldn't be, it is considered a failure of the AI agent and AI instructions, not the app, so the remedy should be to fix the AI agent, not create an app guard. 
 
 Now when I have multiple images in queue and the first one generates and the feedback window appears and I am typing out the feedback while the second image is being generated, it resets my feedback and displays the second image in the viewer once the second image generates, which is really annoying. Instead, if there is another image viewer open, any other image generations should not be displayed immediately. It should just silently be added to the gallery for the user to open after they are done with the first image. 
 

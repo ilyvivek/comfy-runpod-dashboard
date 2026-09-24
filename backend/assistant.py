@@ -2144,6 +2144,30 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
             lines.append("    Prompt box: (empty)")
         lines.append(f"    Negative prompt box: {ui_state.get('negative_prompt') or '(empty)'}")
         lines.append(f"    Seed: {ui_state.get('seed')} | Steps: {ui_state.get('steps')} | CFG: {ui_state.get('cfg')} | LoRA trigger: {ui_state.get('lora_trigger') or '(none)'}")
+    # GENERATION QUEUE IN THE SNAPSHOT (user mandate 2026-09-24, Mods_to_make.md
+    # "Now" line 3): the AI could not see what was already enqueued, so it could
+    # not reason about images that were waiting or already done. The queue's
+    # jobs are now listed here: one line per job with status, source, prompt
+    # excerpt, and model count. Model FILENAMES stay hidden (same
+    # independent-design blinding as the queued files above — each new image's
+    # model set is still designed from the BUILDING BLOCKS section alone).
+    try:
+        from backend.generation_queue import generation_queue
+        _jobs = generation_queue.list_jobs()
+        _waiting = [j for j in _jobs if j.get("status") in ("pending", "preparing", "generating")]
+        lines.append(
+            f"- GENERATION QUEUE: {len(_jobs)} job(s) total, {len(_waiting)} waiting/running. "
+            "This is what is already enqueued — read it before planning so you know which designs exist; "
+            "every NEW image still gets its OWN fresh prompt and model selection (NO DUPLICATE WORK rule)."
+        )
+        for _j in _jobs[-8:]:
+            _jp = str((_j.get("params") or {}).get("prompt") or "").strip().replace("\n", " ")
+            lines.append(
+                f"    job {_j.get('job_id')} [{_j.get('status')}] source={_j.get('source')} "
+                f"models={len(_j.get('models') or [])} prompt={_jp[:120]}{'…' if len(_jp) > 120 else ''}"
+            )
+    except Exception as _gq_exc:
+        logger.info("[Assistant] Generation-queue snapshot line skipped (%s).", _gq_exc)
     lines.append(f"- HuggingFace token configured: {'yes' if snap['hf_token_configured'] else 'no'}")
     lines.append(f"- Civitai token configured: {'yes' if snap['civitai_token_configured'] else 'no'}")
     lines.append("- (API keys themselves are never shared with the assistant)")
