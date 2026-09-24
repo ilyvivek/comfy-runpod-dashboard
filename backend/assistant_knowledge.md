@@ -544,6 +544,15 @@ The user keeps two GPU lists in the dashboard, and BOTH are USER-ONLY:
 - **Blacklist (per GPU type + CLOUD pair, e.g. "RTX 3090 on COMMUNITY"):** the
   deploy ladder NEVER attempts a blacklisted pair. A GPU blacklisted on both
   clouds cannot be launched at all.
+- **Automatic cooldowns (temporary, USER-OWNED — 2026-09-24):** when a
+  GPU+cloud pair starts pods slower than the user's failure threshold twice in
+  a row, the app puts that pair on a TEMPORARY automatic cooldown (30 min,
+  doubling per repeat, capped at 24 h) and auto-selection skips it while
+  cooling. You can NEVER see or change cooldowns; they exist so auto-selection
+  rotates through more GPUs and gathers real reliability data. Your auto-pick
+  simply respects them (create_pod and the agent candidates filter cooling
+  pairs automatically) — never mention or reason about cooldown state unless
+  the user brings it up.
 
 The snapshot carries ONE informational line naming them. You can never add,
 remove, suggest edits to, or route around these lists — no action can change

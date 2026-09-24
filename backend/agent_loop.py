@@ -842,6 +842,30 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         except Exception as _gp_exc:
             logger.warning("[AgentLoop] GPU preferences unavailable (%s) — launching without blacklist filtering.", _gp_exc)
             _black_keys, _fav_ids = set(), set()
+        # COOLDOWN FILTER (user request 2026-09-24): pairs on an AUTOMATIC
+        # boot-failure cooldown are removed from the AUTO-PICK candidates so
+        # the next GPU in line gets tried (more data about more GPUs). A GPU
+        # type cooling on BOTH clouds is dropped from the candidate list; a
+        # partially-cooling type stays (create_pod drops just the cooling pair
+        # from the ladder). The USER-SELECTED GPU always bypasses the cooldown
+        # (explicit intent wins) — only the auto-pick path below is filtered.
+        try:
+            from backend.gpu_cooldowns import active as _cd_active
+            _cd = _cd_active()
+            if _cd:
+                _before = len(candidates)
+                candidates = [
+                    g for g in candidates
+                    if not (f"{g.get('id', '')}|COMMUNITY" in _cd
+                            and f"{g.get('id', '')}|SECURE" in _cd)
+                ]
+                if len(candidates) < _before:
+                    logger.warning(
+                        "[AgentLoop] Cooldown removed %d GPU type(s) (on an automatic boot-failure cooldown on both clouds) from the launch candidates.",
+                        _before - len(candidates),
+                    )
+        except Exception as _cd_exc:
+            logger.warning("[AgentLoop] GPU cooldowns unavailable (%s) — launching without cooldown filtering.", _cd_exc)
         if gpu_id:
             chosen = next((g for g in candidates if g.get("id") == gpu_id), None)
             if chosen:

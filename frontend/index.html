@@ -59,6 +59,18 @@
                 </div>
                 <div id="gpu-pref-chips" class="gpu-pref-chips"></div>
 
+                <!-- BOOT-FAILURE THRESHOLD (user request 2026-09-24): what counts
+                     as a "failure" for the automatic cooldown. A pod session is a
+                     failure when its WHOLE startup (launch -> ComfyUI ready) takes
+                     longer than this. Two consecutive failures put the pair on a
+                     temporary automatic cooldown (30 min, doubling per repeat, cap
+                     24 h); any success resets it. Manual picks always bypass. -->
+                <label class="field-label" for="gpu-failure-threshold">Failure = startup longer than (minutes)</label>
+                <div class="gpu-pref-row">
+                    <input id="gpu-failure-threshold" class="input input-inline" type="number" value="3" min="1" max="120" step="1">
+                    <button class="btn btn-ghost btn-small" id="btn-gpu-threshold-save" title="Save this threshold. It only feeds the cooldown stats — it never kills a pod.">Save</button>
+                </div>
+
                 <label class="toggle-row" for="strict-gpu" title="When ON and a GPU is picked, ONLY that GPU is tried. If it is sold out, the launch fails instead of silently picking another GPU.">
                     <input type="checkbox" id="strict-gpu">
                     <span class="toggle-label">Use ONLY my picked GPU (never substitute)</span>

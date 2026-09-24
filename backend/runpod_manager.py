@@ -1353,6 +1353,36 @@ class RunPodManager:
                     len(_skipped_pairs), ", ".join(_skipped_pairs),
                 )
             options = _kept
+            # COOLDOWN FILTER (user request 2026-09-24): pairs on an AUTOMATIC
+            # boot-failure cooldown are skipped by the LADDER so the next GPU
+            # in line gets tried and more data is gathered. The user's MANUAL
+            # PICK (attempts[0]) ALWAYS BYPASSES the cooldown — explicit intent
+            # wins; a loud warning is logged instead of blocking. Cooldowns are
+            # temporary and never kill anything (backend/gpu_cooldowns.py).
+            try:
+                from backend.gpu_cooldowns import remaining_s as _cd_remaining
+                _cd_options = [(g, c) for (g, c) in options if _cd_remaining(g.get("id", ""), c) > 0]
+                if _cd_options:
+                    options = [(g, c) for (g, c) in options if _cd_remaining(g.get("id", ""), c) <= 0]
+                    logger.warning(
+                        "[PodManager] Cooldown: %d ladder option(s) skipped (automatic boot-failure cooldown active): %s",
+                        len(_cd_options), ", ".join(f"{g['label']} @{c} ({_cd_remaining(g.get('id', ''), c) / 60.0:.0f} min left)" for g, c in _cd_options),
+                    )
+                _user_cd = [c for c in CLOUD_ORDER if _cd_remaining(gpu_id, c) > 0]
+                if _user_cd:
+                    logger.warning(
+                        "[PodManager] Your manual pick '%s' is on cooldown for %s — launching it ANYWAY (manual picks bypass cooldowns).",
+                        gpu_label, ", ".join(_user_cd),
+                    )
+                if not options:
+                    raise RuntimeError(
+                        "Every GPU/cloud option is on an automatic boot-failure cooldown right now. "
+                        "Wait for one to expire (⏳ chip in the GPU Reliability panel) or clear it manually."
+                    )
+            except RuntimeError:
+                raise
+            except Exception as _cd_ladder_exc:  # never let cooldowns break a launch
+                logger.warning("[PodManager] Cooldown filter unavailable (%s) — launching with the unfiltered ladder.", _cd_ladder_exc)
             if not options:
                 raise RuntimeError(
                     "Every GPU/cloud option is blacklisted right now. "
@@ -2355,6 +2385,36 @@ class RunPodManager:
                                     timeout - (deadline - time.time()))
                     except Exception as _gs_exc:
                         logger.info("[PodManager] GPU stats boot record failed (%s) — stats only.", _gs_exc)
+                    # BOOT OUTCOME -> COOLDOWN (user request 2026-09-24): a pod
+                    # session is a BOOT FAILURE when its ENTIRE startup (deploy
+                    # -> this HTTP-200 moment) took longer than the user's
+                    # threshold (default 180 s), otherwise a SUCCESS. Two
+                    # consecutive failures start an automatic cooldown for the
+                    # pair (backend/gpu_cooldowns.py). This NEVER kills or
+                    # terminates anything — the pod keeps booting and generating
+                    # either way; it only feeds the auto-select ordering.
+                    try:
+                        from backend.gpu_preferences import boot_failure_threshold_s
+                        from backend.gpu_cooldowns import record_outcome
+                        _boot_s = timeout - (deadline - time.time())
+                        _thr = boot_failure_threshold_s()
+                        if _boot_s > _thr:
+                            logger.warning(
+                                "[PodManager] BOOT FAILURE (slow boot): startup took %.0f s — over the user's %.0f s threshold (the pod still boots and generates; only the cooldown stats are fed).",
+                                _boot_s, _thr,
+                            )
+                            record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
+                                           reason=f"startup took {_boot_s:.0f} s (threshold {_thr:.0f} s)")
+                            try:
+                                from backend.gpu_stats import record_boot_failure
+                                record_boot_failure(self.state.gpu_id, self.state.cloud_type, _boot_s)
+                            except Exception as _bf_exc:
+                                logger.info("[PodManager] GPU stats boot-failure record failed (%s) — stats only.", _bf_exc)
+                        else:
+                            record_outcome(self.state.gpu_id, self.state.cloud_type, ok=True,
+                                           reason=f"startup took {_boot_s:.0f} s (threshold {_thr:.0f} s)")
+                    except Exception as _cd_exc:
+                        logger.info("[PodManager] GPU cooldown outcome record failed (%s) — cooldowns only.", _cd_exc)
                     # LOG COMFYUI LORALOADER SCHEMA STATUS (fix 2026-09-01): the
                     # fail was a ComfyUI that serves /object_info/loras as {} while
                     # the LoraLoader node schema lists the files — a version-skew
@@ -2576,6 +2636,19 @@ class RunPodManager:
             await asyncio.sleep(interval)
         logger.error("[PodManager] ComfyUI did NOT become ready within %.0f seconds at %s.", timeout, self.state.proxy_base_url)
         await _emit(3, "ComfyUI did not come online in time", "failed")
+        # BOOT OUTCOME -> COOLDOWN (user request 2026-09-24): a pod that NEVER
+        # became ready is the STRONGEST boot failure — record it so two such
+        # pods in a row start the pair's automatic cooldown. This terminate is
+        # the PRE-EXISTING $0-idle safety (never generates = never idles);
+        # the cooldown itself never kills anything.
+        try:
+            from backend.gpu_cooldowns import record_outcome
+            from backend.gpu_stats import record_boot_failure
+            record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
+                           reason=f"ComfyUI never became ready within {timeout:.0f} s")
+            record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
+        except Exception as _cd_exc:
+            logger.info("[PodManager] GPU cooldown boot-failure record failed (%s) — cooldowns only.", _cd_exc)
         # DIAGNOSTIC DUMP (user request 2026-08-27): the app used to go blind
         # here — it logged "did not become ready" and returned nothing, so the
         # reason ComfyUI failed to start was never captured. The pod's own logs

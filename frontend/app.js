@@ -4611,7 +4611,10 @@ function renderGpuSelect() {
         const opt = document.createElement("option");
         opt.value = gpu.id;
         const blocked = gpuAllowedClouds(gpu).length === 1 ? ` (only ${gpuAllowedClouds(gpu)[0].toLowerCase()} allowed)` : "";
-        opt.textContent = `${gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr` : gpu.label}${blocked}`;
+        // COOLING TAG (user request 2026-09-24): informational only — a manual
+        // pick still bypasses the automatic boot-failure cooldown.
+        const cooling = (gpu.cooldowns && Object.keys(gpu.cooldowns).length) ? " (cooling)" : "";
+        opt.textContent = `${gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr` : gpu.label}${blocked}${cooling}`;
         if (group) opt.setAttribute("data-group", group);
         sel.appendChild(opt);
     };
@@ -4737,14 +4740,48 @@ async function refreshGpuStats() {
         const nums = document.createElement("div");
         nums.className = "gpu-stat-nums";
         const boot = p.avg_boot_s != null ? `${p.avg_boot_s}s avg boot` : "no boot time yet";
+        // ERROR vs FAILURE (user request 2026-09-24): "error(s)" = generations
+        // that threw and saved no image (workflow/models problem). "failure(s)"
+        // = pods whose ENTIRE startup was slower than the user's threshold (or
+        // never ready) — the GPU-pair quality signal that feeds the cooldown.
         nums.innerHTML =
             `<span>${p.launches} launch(es)</span>` +
             `<span>${boot}</span>` +
             `<span>${p.stalls} stall(s)</span>` +
             `<span class="ok">${p.generations_ok} ok</span>` +
-            (p.generations_bad ? `<span class="bad">${p.generations_bad} failed</span>` : "");
+            (p.errors ? `<span class="bad">${p.errors} error(s)</span>` : "") +
+            (p.boot_failures ? `<span class="bad">${p.boot_failures} failure(s)</span>` : "");
         const actions = document.createElement("div");
         actions.className = "gpu-stat-actions";
+        // COOLDOWN CHIP (user request 2026-09-24): show the remaining
+        // automatic cooldown and let the user clear it early.
+        const cdLeft = Number(p.cooldown_remaining_s || 0);
+        if (cdLeft > 0) {
+            const cdChip = document.createElement("span");
+            cdChip.className = "gpu-chip chip-cooldown";
+            const mins = cdLeft >= 3600 ? `${(cdLeft / 3600).toFixed(1)} h` : `${Math.ceil(cdLeft / 60)} min`;
+            cdChip.textContent = `⏳ ~${mins}`;
+            cdChip.title = "Automatic boot-failure cooldown — auto-select skips this pair until it expires (manual picks bypass it).";
+            const cdX = document.createElement("button");
+            cdX.className = "chip-x";
+            cdX.textContent = "✕";
+            cdX.title = "Clear this cooldown now";
+            cdX.addEventListener("click", async () => {
+                try {
+                    await api("/api/gpu/cooldowns/clear", {
+                        method: "POST",
+                        body: JSON.stringify({ gpu_id: p.gpu_id, cloud: p.cloud || "" }),
+                    });
+                    log(`GPU cooldown cleared: ${p.label || p.gpu_id} on ${p.cloud}.`, "ok");
+                    toast("GPU cooldown cleared.", "success");
+                    refreshGpuStats();
+                } catch (err) {
+                    toast(`Could not clear the cooldown: ${err?.message || String(err)}`, "error");
+                }
+            });
+            cdChip.appendChild(cdX);
+            actions.appendChild(cdChip);
+        }
         const favBtn = document.createElement("button");
         favBtn.className = "btn btn-ghost";
         favBtn.textContent = "★";
@@ -5020,6 +5057,44 @@ async function init() {
             const cloud = $("gpu-blacklist-cloud")?.value || "COMMUNITY";
             const g = state.gpus.find((x) => x.id === id);
             gpuPrefAction("blacklist", id, cloud, g?.label || id);
+        });
+    }
+
+    // BOOT-FAILURE THRESHOLD (user request 2026-09-24): load the saved value
+    // into the box and save on click. Minutes in the UI, seconds on the wire.
+    const thrInput = $("gpu-failure-threshold");
+    const thrSave = $("btn-gpu-threshold-save");
+    if (thrInput) {
+        try {
+            const prefs = await api("/api/gpu/preferences");
+            const mins = (Number(prefs?.boot_failure_threshold_s) || 180) / 60;
+            thrInput.value = Math.round(mins * 10) / 10;
+            log(`Boot-failure threshold loaded: ${thrInput.value} min per pod startup.`);
+        } catch (err) {
+            log(`Could not load the boot-failure threshold (default 3 min kept): ${err?.message || String(err)}`, "err");
+        }
+    }
+    if (thrInput && thrSave) {
+        thrSave.addEventListener("click", async () => {
+            const mins = Number(thrInput.value);
+            if (!(mins > 0)) {
+                toast("Enter a threshold in minutes (e.g. 3).", "error");
+                return;
+            }
+            try {
+                const res = await api("/api/gpu/preferences", {
+                    method: "POST",
+                    body: JSON.stringify({ action: "set_threshold", value: mins * 60 }),
+                });
+                if (!res || res.ok === false) {
+                    toast(`Threshold not saved: ${res?.error || "unknown error"}`, "error");
+                    return;
+                }
+                log(`Boot-failure threshold saved: ${res.boot_failure_threshold_s / 60} min per pod startup (feeds the automatic cooldown).`, "ok");
+                toast("Failure threshold saved.", "success");
+            } catch (err) {
+                toast(`Threshold not saved: ${err?.message || String(err)}`, "error");
+            }
         });
     }
 

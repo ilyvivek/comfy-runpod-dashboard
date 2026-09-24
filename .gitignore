@@ -8,6 +8,7 @@ image_manifest.json
 stall_history.json
 gpu_preferences.json
 gpu_stats.json
+gpu_cooldowns.json
 
 # Python
 venv/

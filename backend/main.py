@@ -485,25 +485,47 @@ async def get_gpus() -> list[dict[str, Any]]:
             g["blacklisted_clouds"] = sorted({k.split("|", 1)[1] for k in blacks if k.split("|", 1)[0] == gid})
     except Exception as exc:
         logger.warning("[Server] Could not annotate the GPU catalog with preferences (%s) — serving the plain catalog.", exc)
+    # COOLDOWN ANNOTATION (user request 2026-09-24): attach each pair's
+    # remaining automatic-cooldown seconds so the UI can show "(cooling)" and
+    # the ⏳ chips. Informational — a manual pick still bypasses cooldowns.
+    try:
+        from backend.gpu_cooldowns import active as _cd_active
+        _cd = _cd_active()
+        for g in gpus:
+            gid = g.get("id", "")
+            g["cooldowns"] = {
+                k.split("|", 1)[1]: round(v)
+                for k, v in _cd.items()
+                if k.split("|", 1)[0] == gid and "|" in k
+            }
+    except Exception as exc:
+        logger.warning("[Server] Could not annotate the GPU catalog with cooldowns (%s) — serving without cooldown info.", exc)
     return gpus
 
 
 class GpuPreferenceRequest(BaseModel):
-    action: str  # favorite | unfavorite | blacklist | unblacklist
-    gpu_id: str
+    action: str  # favorite | unfavorite | blacklist | unblacklist | set_threshold
+    gpu_id: str = ""
     cloud: str = ""  # required for blacklist / unblacklist (COMMUNITY | SECURE)
     label: str = ""
     reason: str = ""
+    value: float = 0.0  # used by set_threshold: the boot-failure threshold in SECONDS
 
 
 @app.get("/api/gpu/preferences")
 async def get_gpu_preferences() -> dict[str, Any]:
     """The user's GPU favorites + blacklist (USER-ONLY — the AI never edits these)."""
-    from backend.gpu_preferences import load as load_prefs
+    from backend.gpu_preferences import load as load_prefs, boot_failure_threshold_s
     data = load_prefs()
     logger.info("[Server] GPU preferences requested: %d favorite(s), %d blacklisted pair(s).",
                 len(data.get("favorites", [])), len(data.get("blacklist", {})))
-    return {"favorites": data.get("favorites", []), "blacklist": data.get("blacklist", {})}
+    return {
+        "favorites": data.get("favorites", []),
+        "blacklist": data.get("blacklist", {}),
+        # BOOT-FAILURE THRESHOLD (user request 2026-09-24): shown in the UI so
+        # the user can tune what counts as a too-slow startup.
+        "boot_failure_threshold_s": boot_failure_threshold_s(),
+    }
 
 
 @app.post("/api/gpu/preferences")
@@ -520,8 +542,12 @@ async def set_gpu_preference(req: GpuPreferenceRequest) -> dict[str, Any]:
         result = gp.add_blacklist(req.gpu_id, req.cloud, label=req.label, reason=req.reason)
     elif action == "unblacklist":
         result = gp.remove_blacklist(req.gpu_id, req.cloud)
+    elif action == "set_threshold":
+        # BOOT-FAILURE THRESHOLD (user request 2026-09-24): carried in the
+        # request's value field (seconds).
+        result = gp.set_boot_failure_threshold_s(req.value or 180.0)
     else:
-        result = {"ok": False, "error": f"Unknown action '{req.action}' (use favorite/unfavorite/blacklist/unblacklist)."}
+        result = {"ok": False, "error": f"Unknown action '{req.action}' (use favorite/unfavorite/blacklist/unblacklist/set_threshold)."}
     if result.get("ok"):
         logger.info("[Server] GPU preference updated: %s %s %s", action, req.gpu_id, req.cloud or "")
     else:
@@ -536,8 +562,36 @@ async def get_gpu_stats() -> dict[str, Any]:
     reads these to make decisions; they help the USER pick favorites/blacklists)."""
     from backend.gpu_stats import summary
     rows = summary()
+    # COOLDOWN MERGE (user request 2026-09-24): attach the remaining automatic
+    # cooldown seconds per pair so the reliability rows can show the ⏳ chip.
+    try:
+        from backend.gpu_cooldowns import active as _cd_active
+        _cd = _cd_active()
+        for r in rows:
+            r["cooldown_remaining_s"] = round(_cd.get(f"{r.get('gpu_id', '')}|{r.get('cloud', '')}", 0.0))
+    except Exception as exc:
+        logger.warning("[Server] Could not merge cooldowns into GPU stats (%s) — stats without cooldown info.", exc)
     logger.info("[Server] GPU reliability stats requested: %d pair(s) tracked.", len(rows))
     return {"pairs": rows}
+
+
+class GpuCooldownClearRequest(BaseModel):
+    gpu_id: str
+    cloud: str  # COMMUNITY | SECURE
+
+
+@app.post("/api/gpu/cooldowns/clear")
+async def clear_gpu_cooldown(req: GpuCooldownClearRequest) -> dict[str, Any]:
+    """Clear one pair's automatic boot-failure cooldown (USER-ONLY — the AI can
+    never call this; it has no GPU control, user mandate 2026-08-31)."""
+    from backend.gpu_cooldowns import clear
+    result = clear(req.gpu_id, req.cloud)
+    if result.get("ok"):
+        logger.info("[Server] GPU cooldown cleared: %s on %s (user action).", req.gpu_id, req.cloud)
+    else:
+        logger.warning("[Server] GPU cooldown clear FAILED: %s (%s on %s).",
+                       result.get("error"), req.gpu_id, req.cloud)
+    return result
 
 
 @app.get("/api/pod/status")

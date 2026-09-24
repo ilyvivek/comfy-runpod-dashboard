@@ -1,5 +1,37 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 135 (2026-09-24) — ERROR vs FAILURE SPLIT + AUTOMATIC BOOT-FAILURE COOLDOWNS (exe REBUILT + ALL MARKERS PASS + smoke tests 7/7; committed with this handoff):**
+the user redefined the GPU stats: the old "failed" counter is now an ERROR (a
+generation that threw and saved no image — workflow/models signal); a FAILURE
+is new and means a pod session whose ENTIRE startup (deploy -> the
+COMFYUI FULLY BOOTED HTTP-200 moment) took longer than the user's threshold
+(DEFAULT 180 s = 3 min, USER-OWNED, editable in the UI via
+POST /api/gpu/preferences action=set_threshold value=<seconds>; clamped
+60-7200 s; stored as boot_failure_threshold_s in gpu_preferences.json) or that
+never became ready (readiness give-up = strongest failure). STALL THRESHOLDS +
+BOOT BUDGET + 5-MIN ZERO-BYTE KILL UNTOUCHED (AGENTS.md 5a) — the failure feeds
+stats/ordering only, never kills. NEW backend/gpu_cooldowns.py +
+gpu_cooldowns.json: 2 consecutive failures -> cooldown base 30 min, DOUBLING
+per repeat cycle (60, 120 ... capped 24 h), ANY success resets streak AND
+escalation level; expiry keeps the level; user clear wipes the entry. Hooked:
+runpod_manager boot-complete + give-up paths (record_outcome), create_pod
+ladder (cooling pairs skipped EXCEPT the user's manual pick at attempts[0] —
+loud bypass warning; RuntimeError when EVERYTHING is cooling), agent_loop
+auto-pick candidates (both-clouds-cooling types removed; user-selected GPU
+bypasses). main.py: /api/gpus +cooldowns map, /api/gpu/stats +errors +
+boot_failures +cooldown_remaining_s, POST /api/gpu/cooldowns/clear (USER-ONLY),
+prefs GET returns boot_failure_threshold_s. FRONTEND: "N error(s)" +
+"N failure(s)" counters, ⏳ ~23 min cooldown chip with ✕ clear on the
+reliability row, "Failure = startup longer than [3] min" box + Save in Pod
+Control (loads saved value at init), dropdown "(cooling)" tag (informational).
+Knowledge: cooldown sentence added to assistant_knowledge.md §GPU preferences
+(dist copy synced) — the AI can never see/change cooldowns. verify_built_exe
++4 markers (gpu_stats boot-failure + 3 cooldowns), build_exe.bat
++--hidden-import backend.gpu_cooldowns, .gitignore +gpu_cooldowns.json.
+DESIGN: plans/gpu_failure_cooldown_plan.md. PENDING: user verification (test
+steps in chat); the failure threshold is measured per-PAIR on real boots.
+WATCH: 3-min default is STRICT for 7-model ~25 GB sets (they can take 3-6 min
+on good nodes) — the user may raise it in the UI after seeing real numbers.
 **START HERE — SESSION 134 (2026-09-24) — GPU RELIABILITY PANEL NOW SHOWS PRICE + VRAM (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user asked (1) how the GPU fail detection works and (2) to add the price to each GPU card in the
 GPU Reliability panel alongside name + VRAM. EXPLANATION DELIVERED IN CHAT: a "failure" is ONLY a

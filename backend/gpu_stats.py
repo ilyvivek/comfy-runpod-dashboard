@@ -84,11 +84,34 @@ def _pair(data: dict[str, Any], key: str) -> dict[str, Any]:
             "stalls": 0,
             "generations_ok": 0,
             "generations_bad": 0,
+            "boot_failures": 0,
             "last_used_ts": 0.0,
         }
     p = pairs[key]
     p.setdefault("boot_seconds", [])
+    p.setdefault("boot_failures", 0)
     return p
+
+
+def record_boot_failure(gpu_id: str, cloud: str, boot_seconds: float | None) -> None:
+    """BOOT FAILURE (2026-09-24, user-approved definition): the pod's ENTIRE
+    startup (deploy -> ComfyUI ready) took longer than the user's threshold,
+    or it never became ready (boot_seconds=None). Counted against the pair so
+    the USER can see which GPUs are bad at fast startups; backend/gpu_cooldowns.py
+    consumes the same outcome to run the automatic cooldown. Stats module stays
+    diagnostics-only — the DECISION lives in the cooldown module."""
+    key = _key(gpu_id, cloud)
+    data = load()
+    p = _pair(data, key)
+    p["boot_failures"] += 1
+    p["last_used_ts"] = time.time()
+    save(data)
+    if boot_seconds is None:
+        logger.info("[GpuStats] BOOT FAILURE recorded: %s (%s) — ComfyUI never became ready. %d failure(s) on this pair.",
+                    p.get("label") or key, cloud, p["boot_failures"])
+    else:
+        logger.info("[GpuStats] BOOT FAILURE recorded: %s (%s) — startup took %.0f s (over the user's threshold). %d failure(s) on this pair.",
+                    p.get("label") or key, cloud, boot_seconds, p["boot_failures"])
 
 
 def record_launch(gpu_id: str, cloud: str, label: str = "") -> None:
@@ -165,6 +188,12 @@ def summary() -> list[dict[str, Any]]:
             "stalls": p.get("stalls", 0),
             "generations_ok": p.get("generations_ok", 0),
             "generations_bad": p.get("generations_bad", 0),
+            # ERROR vs FAILURE (user request 2026-09-24): "errors" is the
+            # renamed generation-failure count (an error threw and saved no
+            # image); "boot_failures" counts pods whose ENTIRE startup was
+            # slower than the user's threshold (or never ready).
+            "errors": p.get("generations_bad", 0),
+            "boot_failures": p.get("boot_failures", 0),
             "last_used_ts": p.get("last_used_ts", 0.0),
         })
     rows.sort(key=lambda r: r["last_used_ts"], reverse=True)

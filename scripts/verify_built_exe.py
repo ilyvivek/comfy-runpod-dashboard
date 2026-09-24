@@ -337,6 +337,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("gpu stats store filename", "gpu_stats.json", "string"),
         ("gpu stats boot record", "Boot time recorded", "string"),
         ("gpu stats stall record", "Stall event recorded", "string"),
+        # 2026-09-24 (user request): boot-failure counter (a FAILURE = the pod's
+        # whole startup over the user's threshold, or never ready).
+        ("gpu stats boot-failure record", "BOOT FAILURE recorded", "string"),
+    ],
+    # 2026-09-24 (user request): automatic boot-failure cooldowns.
+    "backend.gpu_cooldowns": [
+        ("gpu cooldowns store filename", "gpu_cooldowns.json", "string"),
+        ("gpu cooldowns started", "COOLDOWN STARTED", "string"),
+        ("gpu cooldowns success reset", "streak reset to 0, escalation level reset to base", "string"),
     ],
 }
 

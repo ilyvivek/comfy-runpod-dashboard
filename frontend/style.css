@@ -256,6 +256,22 @@ body.panel-open .topbar { margin-right: calc(var(--ai-width, 430px) - 10px); }
 .gpu-stat-nums .bad { color: #ff8a8a; }
 .gpu-stat-actions { display: flex; gap: 6px; }
 .gpu-stat-actions .btn { padding: 4px 9px; font-size: 11px; }
+/* COOLDOWN CHIP (user request 2026-09-24): shows the remaining automatic
+   boot-failure cooldown on a reliability row; the ✕ clears it early. */
+.chip-cooldown {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(52, 211, 153, 0.12);
+    color: var(--accent);
+    font-weight: 600;
+    white-space: nowrap;
+}
+.chip-cooldown .chip-x { margin-left: 2px; }
 .gpu-stats-empty { color: var(--text-2); font-size: 12px; margin-top: 8px; }
 
 /* ---------- Toggle row (e.g. "Use pre-built ComfyUI image") ---------- */

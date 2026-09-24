@@ -40,7 +40,11 @@ def _prefs_path() -> Path:
 def _empty_store() -> dict[str, Any]:
     # favorites: list of GPU ids (types). blacklist: dict keyed
     # "<gpu id>|<CLOUD>" -> entry. added_ts kept for the UI tooltip.
-    return {"favorites": [], "blacklist": {}}
+    # boot_failure_threshold_s (user request 2026-09-24): a pod session is a
+    # BOOT FAILURE when its whole startup (deploy -> ComfyUI ready) took
+    # longer than this. USER-OWNED, editable in the UI. Two consecutive boot
+    # failures put a pair on an automatic cooldown (backend/gpu_cooldowns.py).
+    return {"favorites": [], "blacklist": {}, "boot_failure_threshold_s": 180.0}
 
 
 def load() -> dict[str, Any]:
@@ -91,6 +95,34 @@ def pair_key(gpu_id: str, cloud: str) -> str:
     """Public form of the '<gpu id>|<CLOUD>' pair key (used by the deploy
     ladder to check/emit blacklisted pairs)."""
     return _pair_key(gpu_id, cloud)
+
+
+def boot_failure_threshold_s() -> float:
+    """The user's boot-failure threshold in seconds (default 180 s = 3 min).
+    A pod session is a FAILURE when its whole startup took longer than this,
+    or when it never became ready. USER-OWNED (editable in the UI)."""
+    data = load()
+    try:
+        val = float(data.get("boot_failure_threshold_s") or 180.0)
+    except (TypeError, ValueError):
+        val = 180.0
+    # Sane bounds: at least 60 s, at most 2 h. Values outside are clamped.
+    return min(max(val, 60.0), 7200.0)
+
+
+def set_boot_failure_threshold_s(seconds: float) -> dict[str, Any]:
+    """Store the user's boot-failure threshold (seconds)."""
+    try:
+        seconds = float(seconds)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "Threshold must be a number of seconds."}
+    if seconds < 60.0 or seconds > 7200.0:
+        return {"ok": False, "error": "Threshold must be between 60 s (1 min) and 7200 s (2 h)."}
+    data = load()
+    data["boot_failure_threshold_s"] = seconds
+    save(data)
+    logger.info("[GpuPrefs] Boot-failure threshold set to %.0f s (%.1f min).", seconds, seconds / 60.0)
+    return {"ok": True, "boot_failure_threshold_s": seconds}
 
 
 def favorite_ids() -> list[str]:

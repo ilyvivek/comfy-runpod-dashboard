@@ -55,6 +55,7 @@ echo [INFO] Building standalone executable with PyInstaller ...
     --hidden-import backend.experiments ^
     --hidden-import backend.gpu_preferences ^
     --hidden-import backend.gpu_stats ^
+    --hidden-import backend.gpu_cooldowns ^
     --hidden-import json_repair ^
     --hidden-import boto3 ^
     --hidden-import botocore ^
