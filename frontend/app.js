@@ -4704,13 +4704,36 @@ async function refreshGpuStats() {
         const row = document.createElement("div");
         row.className = "gpu-stat-row";
         const name = document.createElement("div");
-        const nm = document.createElement("span");
-        nm.className = "gpu-stat-name";
-        nm.textContent = p.label || p.gpu_id;
         const cl = document.createElement("span");
         cl.className = "gpu-stat-cloud";
         cl.textContent = (p.cloud || "").toLowerCase();
-        name.append(nm, cl);
+        // PRICE + VRAM (user request 2026-09-24): look the GPU up in the
+        // catalog the dropdown already loaded, so every reliability row shows
+        // its VRAM and the hourly price FOR THAT ROW'S CLOUD (community rows
+        // show the community price, secure rows the secure price). Falls back
+        // gracefully when the catalog is not loaded yet (name only).
+        const catalogGpu = (Array.isArray(state.gpus) ? state.gpus : []).find((g) => g.id === p.gpu_id);
+        const vram = catalogGpu?.vram_gb || 0;
+        const cloudUpper = (p.cloud || "").toUpperCase();
+        const price = cloudUpper === "SECURE"
+            ? (catalogGpu?.secure_price || catalogGpu?.cost_per_hr || 0)
+            : (catalogGpu?.community_price || catalogGpu?.cost_per_hr || 0);
+        const nm = document.createElement("span");
+        nm.className = "gpu-stat-name";
+        let displayName = p.label || p.gpu_id;
+        if (vram > 0 && !displayName.includes("GB")) {
+            displayName = `${displayName} · ${vram} GB VRAM`;
+        }
+        nm.textContent = displayName;
+        if (price > 0) {
+            const pr = document.createElement("span");
+            pr.className = "gpu-stat-price";
+            pr.textContent = `$${price.toFixed(2)}/hr`;
+            pr.title = `${cloudUpper === "SECURE" ? "Secure" : "Community"} cloud price`;
+            name.append(nm, pr, cl);
+        } else {
+            name.append(nm, cl);
+        }
         const nums = document.createElement("div");
         nums.className = "gpu-stat-nums";
         const boot = p.avg_boot_s != null ? `${p.avg_boot_s}s avg boot` : "no boot time yet";

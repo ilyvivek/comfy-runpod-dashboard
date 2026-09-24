@@ -1,5 +1,20 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 134 (2026-09-24) — GPU RELIABILITY PANEL NOW SHOWS PRICE + VRAM (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user asked (1) how the GPU fail detection works and (2) to add the price to each GPU card in the
+GPU Reliability panel alongside name + VRAM. EXPLANATION DELIVERED IN CHAT: a "failure" is ONLY a
+generation that threw and saved no image (main.py record_generation ok=False); stalls are counted
+separately (pod_status_helper thresholds: <100 MB/s for 60 s / no file growth for 30 s / 60 s hard
+timeout — POPUP-ONLY, never kills); boot time recorded only on the COMFYUI FULLY BOOTED HTTP-200
+line; stats are DIAGNOSTICS ONLY (AGENTS.md 5a untouched). CHANGE: frontend/app.js refreshGpuStats()
+now looks each pair's gpu_id up in the already-loaded state.gpus catalog, appends "· N GB VRAM" to
+the name when the stats label lacks it, and adds a `$X.XX/hr` price span priced FOR THAT ROW'S CLOUD
+(secure rows use secure_price, community rows community_price, fallback cost_per_hr; hidden when the
+catalog has no price); new .gpu-stat-price CSS in style.css (accent color, design tokens). VERIFY:
+node --check + verify_frontend_ids (209 IDs, none missing) + build → ALL MARKERS IN BUNDLE. PENDING:
+user verification (open the app, check the GPU Reliability card rows show name · VRAM, price, cloud,
+counters).
+**START HERE — SESSION 133 (2026-09-24) — GPU-FEATURES HARNESS CAMPAIGN: LAUNCH-BLOCKER FIXED + ALL GPU FEATURES PROVEN LIVE + 10 RUNS (streak best 2/3; user STOPPED testing — no more harness runs):**
 Written 2026-09-24 (hundred-and-thirty-third handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
 **START HERE — SESSION 133 (2026-09-24) — GPU-FEATURES HARNESS CAMPAIGN: LAUNCH-BLOCKER FIXED + ALL GPU FEATURES PROVEN LIVE + 10 RUNS (streak best 2/3; user STOPPED testing — no more harness runs):**
