@@ -89,6 +89,58 @@ IDLE_TERMINATE_MINUTES: int = int(os.getenv("IDLE_TERMINATE_MINUTES", "15"))
 OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "").strip()
 OPENROUTER_MODEL: str = os.getenv("OPENROUTER_MODEL", "deepseek/deepseek-v4-flash-0731").strip()
 
+_ENV_OVERRIDE_CACHE: dict[str, str] = {}
+
+
+def fresh_env_key(name: str) -> str:
+    """Read a secret key FRESH from the .env file next to the exe (or source
+    root), falling back to the process environment.
+
+    FIX (2026-09-24, user mandate — Mods_to_make.md line 9): OPENROUTER_API_KEY
+    used to be captured ONCE at startup, so editing dist\\.env while the app
+    ran (or having a stale value in the WINDOWS environment variables, which
+    load_dotenv does NOT override by default) left the app silently using an
+    old key — the user updated dist\\.env and saw no usage on the OpenRouter
+    account. This re-reads the .env file on every call so edits land without a
+    restart; the .env file wins over the OS environment (that is the file the
+    user actually edits). Never returns or logs the key itself (rule 15).
+    """
+    import threading
+
+    env_path = BASE_DIR / ".env"
+    try:
+        mtime = env_path.stat().st_mtime
+    except OSError:
+        mtime = None
+    cache = _ENV_OVERRIDE_CACHE
+    # Re-parse only when the file changed (cheap stat on every call).
+    if cache.get("__mtime__") != mtime:
+        try:
+            with open(env_path, "r", encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, _, v = line.partition("=")
+                    k = k.strip()
+                    v = v.strip().strip('"').strip("'")
+                    if k:
+                        cache[k] = v
+        except OSError:
+            pass
+        cache["__mtime__"] = mtime
+    return (cache.get(name) or os.getenv(name, "")).strip()
+
+
+def openrouter_api_key() -> str:
+    """The CURRENT OpenRouter key from dist\\.env (fresh read, never logged)."""
+    return fresh_env_key("OPENROUTER_API_KEY")
+
+
+def openrouter_model_default() -> str:
+    """The CURRENT default model from dist\\.env (fresh read)."""
+    return fresh_env_key("OPENROUTER_MODEL") or "deepseek/deepseek-v4-flash-0731"
+
 # Ensure output directory exists at import time.
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 

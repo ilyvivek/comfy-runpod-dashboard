@@ -35,6 +35,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("honest stall message (2026-09-13)", "The pod did not report completion for this prompt", "string"),
     ],
     "backend.runpod_manager": [
+        # 2026-09-24 (Mods_to_make.md line 19): stray-pod scanner — READ-ONLY
+        # account pod list + one-pod termination for pods the session does not
+        # own (seen live need: the user had to open the RunPod console to
+        # check for stray billing).
+        ("stray-pod scanner list (2026-09-24)", "Pod scan: %d pod(s) on the account", "string"),
+        ("stray-pod terminate guard (2026-09-24)", "That is this session's own pod", "string"),
         ("deploy ladder walks past transient RunPod errors (2026-09-13)", "hit a TRANSIENT RunPod error", "string"),
         ("per-job VRAM floor (2026-09-21)", "Per-job VRAM floor", "string"),
         ("baked-image disk budget (2026-09-22)", "occupies ~%.1f GB of the container disk", "string"),
@@ -97,6 +103,29 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # in every model-URL search — strict EXACT-filename match only.
         ("civarchive mirror search (2026-09-23)", "mirror URL(s) for", "string"),
         ("civarchive strict-match guard (2026-09-23)", "strict-match mandate", "string"),
+        # 2026-09-24 (Mods_to_make.md line 3): NAME-based fallback — the exact
+        # filename misses models archived under their human name (seen live:
+        # realismByStableYogi found manually by name, 0 by filename).
+        ("civarchive name-based fallback (2026-09-24)", "Name fallback for", "string"),
+        ("civarchive name query derivation (2026-09-24)", "no usable name tokens", "string"),
+    ],
+    "backend.config": [
+        # 2026-09-24 (Mods_to_make.md line 9): the OpenRouter key is re-read
+        # FRESH from dist\.env on every request (edits land without restart;
+        # a stale Windows-env value can no longer shadow the file).
+        ("fresh env key re-read (2026-09-24)", "The CURRENT OpenRouter key from dist", "string"),
+        ("stale-env shadowing fix (2026-09-24)", "load_dotenv does NOT override", "string"),
+    ],
+    "backend.civitai": [
+        # 2026-09-24 (Mods_to_make.md line 21): non-Civitai URLs resolve model
+        # INFO by searching Civitai with the name derived from the filename.
+        ("non-Civitai name fallback (2026-09-24)", "matched_via", "string"),
+        ("non-Civitai name error message (2026-09-24)", "no Civitai model matched the name", "string"),
+    ],
+    "backend.agent_loop": [
+        # 2026-09-24 (Mods_to_make.md line 25): civarchive.com URLs are a
+        # legitimate add_model source (the stall search itself proposes them).
+        ("add_model civarchive host allowed (2026-09-24)", '"civarchive.com",', "string"),
     ],
     "backend.stall_history": [
         # 2026-09-23 (Mods_to_make.md "Now"): per-model stalled-URL history —

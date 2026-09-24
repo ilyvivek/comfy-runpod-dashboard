@@ -18,7 +18,11 @@ Take a look through the recent AI agent outputs and the concept trails. I found 
 
 I want you to verify that whenever the app is closed, it terminates the pod if it is still running. Also, I want to implement a feature that will scan the user's RunPod account and see if there are any other running pods and display it in the homescreen somewhere with the option to terminate each of those pods. This is so that I can make sure without having to manually check my runpod account that no pods are running when the app isn't actually using it to avoid unnecessary billing. 
 
-Now, I realize we have the app look for the model info from Civitai, but currently, this only works for Civitai links. Is there a way to also just perform a search for non-Civitai links using the model name to get the info? This should be a fallback for models that the app cannot get the info for using the link. 
+Now, I realize we have the app look for the model info from Civitai, but currently, this only works for Civitai links. Is there a way to also just perform a search for non-Civitai links using the model name to get the info from Civitai? This should be a fallback for models that the app cannot get the info for using the link. Let's explore this more. 
+
+Now, there is so much latency when I am scrolling and it is not smooth. This appeared after the comparison panel mods and fixes. What happened?
+
+I have been getting this error: "✕ add_model url host 'civarchive.com' is not a known model host. The model must pull from huggingface.co / civitai.com / civitai.red / github.com." Is this an app side error where it cannot use model URLs directly from civarchive? Let's fix it.
 
 To verify: 
 

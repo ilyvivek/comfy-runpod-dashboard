@@ -308,9 +308,13 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
         load_knowledge,
         SYSTEM_PROMPT,
     )
-    from backend.config import OPENROUTER_API_KEY
+    # FRESH KEY READ (fix 2026-09-24, Mods_to_make.md line 9): the key comes
+    # from dist\.env re-read per request, so an edited key lands without a
+    # restart and a stale Windows-env value can never shadow the file.
+    from backend.config import openrouter_api_key as _openrouter_api_key
+    _api_key = _openrouter_api_key()
 
-    if not OPENROUTER_API_KEY:
+    if not _api_key:
         return {"error": "OPENROUTER_API_KEY is not set."}
 
     # session 67: module-load self-check so a missing patch is visible at app start.
@@ -361,7 +365,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                 resp = await client.post(
                     OPENROUTER_URL,
                     json=payload,
-                    headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
+                    headers={"Authorization": f"Bearer {_api_key}"},
                 )
                 if resp.status_code != 200:
                     return {"error": f"OpenRouter HTTP {resp.status_code}."}
@@ -883,6 +887,12 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             "huggingface.co", "civitai.com", "civitai.red", "github.com",
             "raw.githubusercontent.com", "objects.githubusercontent.com",
             "cdn-lfs.huggingface.co", "download.runpod.ai",
+            # USER MANDATE 2026-09-24 (Mods_to_make.md line 25): civarchive.com
+            # mirrors are a legitimate source — the stall search itself PRESENTS
+            # civarchive URLs, so rejecting them here was self-defeating (seen
+            # live: "add_model url host 'civarchive.com' is not a known model
+            # host"). The bootstrap's aria2c downloads whatever the URL serves.
+            "civarchive.com",
         )
         if not any(_host == h or _host.endswith("." + h) for h in _good_hosts):
             raise RuntimeError(

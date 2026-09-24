@@ -422,9 +422,17 @@ textarea.input { resize: vertical; min-height: 38px; }
     border-radius: var(--radius-sm);
     border: 1px solid var(--border);
     cursor: pointer;
-    transition: transform 0.2s ease, border-color 0.2s ease;
+    transition: border-color 0.2s ease;
     background: rgba(0, 0, 0, 0.3);
+    /* SCROLL LATENCY FIX (user mandate 2026-09-24, Mods_to_make.md line 23):
+       the gallery grid can hold dozens of full images; the browser was
+       rasterizing every visible tile on each scroll frame. content-visibility
+       lets the browser SKIP off-screen tiles entirely (contain-intrinsic-size
+       reserves the layout space so no scrollbar jump). */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 170px;
 }
+.gallery img:hover, .gallery video:hover { border-color: var(--border-bright); }
 .gallery img:hover, .gallery video:hover { transform: scale(1.03); border-color: var(--border-bright); }
 #gallery-empty { display: none; }
 #gallery-empty.visible { display: block; }
@@ -1902,6 +1910,29 @@ body.resizing .topbar { transition: none; }
    (the rate-pane + Ask-AI boxes stay at 20 lines). */
 .compare-feedback-slot { margin-bottom: 10px; }
 .compare-feedback-slot textarea { height: 230px; }
+
+/* ---------- Stray-pod scanner (user mandate 2026-09-24, Mods_to_make.md
+   line 19): glassmorphic rows matching the queue panel's look. ---------- */
+.stray-pod-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: rgba(255, 255, 255, 0.03);
+}
+.stray-pod-info { display: flex; flex-direction: column; min-width: 0; }
+.stray-pod-name { font-weight: 600; color: var(--text-1); font-size: 13px; }
+.stray-pod-meta {
+    color: var(--text-2);
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
 .compare-feedback-label {
     display: flex;
     align-items: center;

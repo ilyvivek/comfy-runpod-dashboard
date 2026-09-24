@@ -1224,6 +1224,14 @@ Multi-image batches: each image runs the FULL process independently and the
 surviving concepts in one reply come from DIFFERENT concept families.
 Explicit requests are the SEED, not a bypass: the six concepts grow from the
 request's domain and diverge within it.
+CONCEPT DIVERSITY HARD RULE (user mandate 2026-09-24, Mods_to_make.md line
+17 — one setting kept recurring across runs): first-instinct settings are
+statistically the SAME few every time — treat any immediately-obvious
+setting as SUSPECT. Before finalizing the six, self-check: if two or more
+share a setting family, replace the weaker with a concept from a different
+sensory world (change the dominant sense, human density, or era). A mundane
+service/commerce interior must earn its place twice over. Take each concept
+from a different story angle, chosen fresh each time.
 
 ### SPEED — 5-MINUTE BUDGET (user mandate 2026-09-20)
 
@@ -1740,10 +1748,13 @@ lookups, plus what it does for THIS prompt. NO combination is "proven" or
 - **PREFERENCE TIERS (user mandate 2026-09-23):** the guidelines file tags
   every taste rule [ESSENTIAL] or [OCCASIONAL]. [ESSENTIAL] = apply to every
   image (body-shape baseline as PROMPT words, skin texture, explicit NSFW).
-  [OCCASIONAL] = a pool you may draw from (lighting moods, themes, closeups,
-  skin looks) — use several, one, or none per image; draw semi-randomly over
-  time so output never feels repetitive. In your generation reply, state which
-  [OCCASIONAL] items you drew.
+  [OCCASIONAL] = a pool of concepts/features the user reported liking or
+  disliking, and their opinions on past generations — INVENTORY, not a
+  checklist: use several, one, or none. STRICT SELECTIVITY (user mandate
+  2026-09-24): include an item ONLY when it genuinely fits the developed
+  concept and measurably improves the narrative or aesthetic; on even slight
+  doubt, reject it. In your generation reply, state which [OCCASIONAL] items
+  you drew.
 - **CONFUSION LEDGER (user mandate 2026-09-23):** when you are unsure about a
   model's purpose, a rule, or an app state, SAY SO in your reply prose and
   the app logs it to the confusion ledger for the developer to analyze. For an
@@ -1753,10 +1764,18 @@ lookups, plus what it does for THIS prompt. NO combination is "proven" or
 - **PREFERENCE TIERS (user mandate 2026-09-23):** the guidelines file tags
   every taste rule [ESSENTIAL] or [OCCASIONAL]. [ESSENTIAL] = apply to every
   image (body-shape baseline, skin texture, explicit NSFW). [OCCASIONAL] = a
-  pool you may draw from (lighting moods, themes, closeups, chest shapes) —
-  use several, one, or none per image; draw semi-randomly over time so output
-  never feels repetitive. In your generation reply, state which [OCCASIONAL]
-  items you drew.
+  pool of concepts/features the user reported liking or disliking — INVENTORY,
+  not a checklist: use several, one, or none. STRICT SELECTIVITY (user
+  mandate 2026-09-24): include an item ONLY when it genuinely fits the
+  developed concept and measurably improves the narrative or aesthetic; on
+  even slight doubt, reject it. In your generation reply, state which
+  [OCCASIONAL] items you drew.
+- **COMPREHENSIVE EXPERIMENTS (user mandate 2026-09-24):** design as many
+  experimental cases as the variable genuinely supports so the user's opinion
+  is tested from all angles, including one negative-space test per variable
+  that probes its WEAKNESS (where it degrades the image or should not be
+  used). One variable per test, shared baseline; if one batch cannot fit all
+  angles, say which the next batch covers.
 - **CONFUSION LEDGER (user mandate 2026-09-23):** when you are unsure about a
   model's purpose, a rule, or an app state, SAY SO in your reply prose and
   the app logs it to the confusion ledger for the developer to analyze. For an

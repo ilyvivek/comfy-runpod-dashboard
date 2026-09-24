@@ -1,7 +1,55 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-twenty-ninth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-thirtieth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 130 (2026-09-24) — MODS_TO_MAKE "NOW" (9 ITEMS): STALL-SEARCH NAME FALLBACK + CIVARCHIVE HOST + VIEWER FOCUS GUARD + CLIPBOARD FIX + FRESH OPENROUTER KEY + FEEDBACK PREFILL + AI INSTRUCTIONS + STRAY-POD SCANNER + NON-CIVITAI FALLBACK + SCROLL FIX (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user said "mods to make" (§20.1 protocol; user added the civarchive-URL mod mid-session at
+Mods_to_make.md line 25). ALL Now items implemented in one pass, ONE rebuild. (1) STALL SEARCH
+LINE 3: root cause from logs = civarchive's EXACT-filename search missed realismByStableYogi
+("not in the civarchive index") though mirrors exist under the human name + the AI web-search
+fallback returned 0. FIX: new backend/civarchive.py search_mirrors_by_name() (_name_query strips
+extension/version tokens/camelCase-splits — 'realism By Stable Yogi'; _name_matches requires
+EVERY word; _collect_mirrors shared) wired into main.py pod_models_search_url as source
+"civarchive-name" (labeled, nothing auto-applies). (2) LINE 25: civarchive.com added to
+agent_loop.py _good_hosts (the stall search PRESENTS civarchive URLs but add_model rejected
+them — self-defeating). (3) LINE 5 VIEWER FOCUS GUARD: frontend/app.js generation_done — when
+#viewer-overlay is open, the new image is NOT displayed and the feedback box is NOT reset; it
+lands silently in the gallery with a toast (auto-open feedback only when viewer closed).
+(4) LINE 7 CLIPBOARD: two REAL bugs — paste called GetClipboardData on KERNEL32 (lives in
+user32; the log's "function 'GetClipboardData' not found") and ctypes window functions return
+32-bit ints by default so the 64-bit GlobalAlloc/GlobalLock handles were TRUNCATED (the repeated
+"Native clipboard copy returned false"). desktop_app.py ClipboardApi now declares c_void_p
+restype/argtypes for all handle functions + calls user32.GetClipboardData + only GlobalFree on
+SetClipboardData failure. (5) LINE 9 OPENROUTER KEY: backend/config.py fresh_env_key() re-reads
+dist\.env on EVERY request (mtime-cached parse; .env wins over stale Windows-env which
+load_dotenv does NOT override — that was why the user's key edit "did nothing"); wired into
+assistant.py (chat, stream, autocomplete), agent_loop.py _call_model, main.py /api/assistant/
+models. Verified live: fresh read returns the dist\.env key (len 73). (6) LINE 11 FEEDBACK
+PREFILL: viewerOpenRate prefetches GET /api/tracking/episode/{name} when the gallery has no
+stored note and pre-fills an EMPTY box only; the backend already preserves previous_feedback on
+re-rate and the episode message already carries it (AI sees BOTH versions). (7) LINES 13/15/17
+AI INSTRUCTIONS: assistant.py OCCASIONAL tier rewritten (STRICT SELECTIVITY — reject on any
+doubt); EXPERIMENTATION gained COMPREHENSIVE COVERAGE (as many cases as the variable supports +
+one negative-space weakness test per variable); DIVERGE-THEN-SEASON STEP 1 gained CONCEPT
+DIVERSITY HARD RULE (user chose INSTRUCTION-ONLY — no app-side concept memory: setting-family
+self-check, suspect obvious settings, bias against indoor-commercial archetypes, six different
+story angles). Knowledge §DIVERGE + both PREFERENCE TIERS blocks updated + COMPREHENSIVE
+EXPERIMENTS added; dist copy synced. (8) LINE 19 POD SCANNER: close-termination VERIFIED (the
+desktop_app.py:436 exit failsafe + idle watchdog + queue-drain auto-stop; log evidence pod
+i3a1jh7nvt1cnd terminated on close); NEW runpod_manager.list_all_pods() (READ-ONLY GET
+https://rest.runpod.io/v1/pods) + terminate_foreign_pod() (refuses the session pod) + endpoints
+GET /api/runpod/pods + POST /api/runpod/pods/terminate + homepage "Other running pods" card
+(strays only, per-pod Terminate, glassmorphic) + refreshStrayPods() on the 30 s balance cadence.
+(9) LINE 21 NON-CIVITAI FALLBACK: civitai.py resolve_url — on a non-Civitai URL, _name_from_url
+derives the model name from the filename and search_models_exact/search_models run; result
+carries matched_via="name-fallback"; honest error when nothing matches. (10) LINE 23 SCROLL
+LATENCY: .gallery img/video gained content-visibility:auto + contain-intrinsic-size (browser
+skips off-screen tiles) and the transform-scale hover transition was dropped (transform on
+dozens of tiles forced per-frame rasterization during scroll). VERIFY: node --check + 8-file
+AST + frontend IDs NONE missing + fresh-env-key live check + verify_built_exe.py +9 markers
+ALL PASS. PENDING: user verification of all 10 fixes in the app (test steps delivered in chat).
+WATCH: the clipboard fix can only be confirmed in the PACKAGED exe (pywebview exists only
+there); the concept-diversity rule needs several "Create image" runs to show effect.
 **START HERE — SESSION 129 (2026-09-24) — SPLIT VIEW AUTO-OPEN + STAGE-RESTORE FIX (IMAGES DISAPPEARING BUG) + 10-LINE COMPARE TEXTBOXES (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 user follow-ups to the session-128 comparison rework, all fixed. (1) IMAGES DISAPPEARING BUG
 (user-reported: after using split view, closing the viewer and opening ANY other image — experiment

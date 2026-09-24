@@ -416,6 +416,88 @@ async function refreshBalance() {
     }
 }
 
+/* ---------------- Stray-pod scanner (user mandate 2026-09-24, Mods_to_make.md line 19)
+   Lists RUNNING pods on the RunPod account that this session does NOT own and
+   gives each one a Terminate button, so stray billing can be stopped without
+   opening the RunPod console. READ-ONLY scan; termination is explicit. ------- */
+
+async function refreshStrayPods() {
+    const card = $("stray-pods-card");
+    const clearCard = $("stray-pods-clear-card");
+    const rows = $("stray-pod-rows");
+    if (!card || !rows || !clearCard) return;
+    let pods = [];
+    try {
+        const res = await api("/api/runpod/pods");
+        if (!res.ok) {
+            // Scan unavailable (no key, network error) — hide both cards quietly.
+            card.hidden = true;
+            clearCard.hidden = true;
+            log(`[Dashboard] Pod scan unavailable: ${res.error || "unknown error"}`, "warn");
+            return;
+        }
+        pods = Array.isArray(res.pods) ? res.pods : [];
+    } catch (err) {
+        card.hidden = true;
+        clearCard.hidden = true;
+        log(`[Dashboard] Pod scan failed: ${err?.message || err}`, "warn");
+        return;
+    }
+    const strays = pods.filter((p) => p.desired_status === "RUNNING" && !p.is_mine);
+    const runningCount = pods.filter((p) => p.desired_status === "RUNNING").length;
+    log(`[Dashboard] Pod scan: ${pods.length} pod(s) on the account, ${runningCount} running, ${strays.length} stray (not started by this session).`);
+    rows.replaceChildren();
+    if (!strays.length) {
+        card.hidden = true;
+        clearCard.hidden = false;
+        $("stray-pods-clear-hint").textContent =
+            runningCount > 0
+                ? "✓ The only running pod is this session's own pod. No stray pods on your account."
+                : "✓ No pods are running on your account — no billing anywhere.";
+        return;
+    }
+    card.hidden = false;
+    clearCard.hidden = true;
+    for (const p of strays) {
+        const row = document.createElement("div");
+        row.className = "stray-pod-row";
+        const info = document.createElement("div");
+        info.className = "stray-pod-info";
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "stray-pod-name";
+        nameSpan.textContent = p.name || p.id;
+        const metaSpan = document.createElement("span");
+        metaSpan.className = "stray-pod-meta";
+        const rate = (p.cost_per_hr !== null && p.cost_per_hr !== undefined) ? ` · $${Number(p.cost_per_hr).toFixed(2)}/hr` : "";
+        metaSpan.textContent = `${p.id} · ${p.gpu}${rate}`;
+        info.appendChild(nameSpan);
+        info.appendChild(metaSpan);
+        const btn = document.createElement("button");
+        btn.className = "btn btn-danger btn-small";
+        btn.textContent = "Terminate";
+        btn.title = `Stop pod ${p.id} — ends its billing`;
+        btn.addEventListener("click", async () => {
+            btn.disabled = true;
+            btn.textContent = "Stopping...";
+            try {
+                await api("/api/runpod/pods/terminate", { method: "POST", body: JSON.stringify({ pod_id: p.id }) });
+                log(`[Dashboard] Stray pod ${p.id} terminated — billing stopped.`, "ok");
+                toast(`Pod ${p.name || p.id} terminated.`, "success");
+                refreshStrayPods();
+            } catch (err) {
+                log(`[Dashboard] Could not terminate stray pod ${p.id}: ${err?.message || err}`, "err");
+                toast(`Could not terminate ${p.id}: ${err?.message || err}`, "error");
+                btn.disabled = false;
+                btn.textContent = "Terminate";
+            }
+        });
+        row.appendChild(info);
+        row.appendChild(btn);
+        rows.appendChild(row);
+    }
+    log(`[Dashboard] ${strays.length} STRAY running pod(s) found on the account: ${strays.map((p) => p.id).join(", ")}.`, "warn");
+}
+
 /* ---------------- WebSocket progress ---------------- */
 
 function connectProgressWs() {
@@ -977,16 +1059,27 @@ function handleProgressEvent(event) {
         $("progress-fill").style.width = "100%";
         $("progress-label").textContent = `Done — ${data.files.length} file(s) saved locally`;
         log(`Generation finished: ${data.files.length} file(s) downloaded.`, "ok");
-        toast(`Done — ${data.files.length} file(s) saved to your outputs folder.`, "success");
         refreshGallery();
         pollStatus();
-        // Auto-open the structured feedback form so the user can rate the new
-        // image right away (user request 2026-08-25).
-        if (Array.isArray(data.files) && data.files.length) {
-            const first = String(data.files[0]);
-            const name = first.split(/[\\/]/).pop() || "";
-            const url = outputUrlFromPath(first);
-            if (name && url) openFeedbackModal(name, url);
+        // VIEWER FOCUS GUARD (user mandate 2026-09-24, Mods_to_make.md line 5):
+        // when an image generates while the viewer is ALREADY open (e.g. the
+        // user is typing feedback for the previous image), the new image must
+        // NOT steal the view or reset the in-progress feedback — it lands
+        // silently in the gallery for the user to open when ready.
+        const viewerBusy = !$("viewer-overlay").hidden;
+        if (viewerBusy) {
+            log("Another image finished generating while the viewer is open — added to the gallery quietly (viewer not disturbed).", "ok");
+            toast("Another image finished — it is in the gallery. The viewer was left untouched.", "success");
+        } else {
+            toast(`Done — ${data.files.length} file(s) saved to your outputs folder.`, "success");
+            // Auto-open the structured feedback form so the user can rate the new
+            // image right away (user request 2026-08-25).
+            if (Array.isArray(data.files) && data.files.length) {
+                const first = String(data.files[0]);
+                const name = first.split(/[\\/]/).pop() || "";
+                const url = outputUrlFromPath(first);
+                if (name && url) openFeedbackModal(name, url);
+            }
         }
     } else if (type === "generation_error") {
         state.generating = false;
@@ -2286,6 +2379,25 @@ function viewerOpenRate(existing) {
     const prev = (existing && typeof existing === "object") ? existing
         : (item && item.feedback && typeof item.feedback === "object") ? item.feedback : null;
     $("feedback-note").value = (prev && prev.note) ? String(prev.note) : "";
+    // SAVED-FEEDBACK PREFETCH (user mandate 2026-09-24, Mods_to_make.md line 11):
+    // the user must SEE their previous feedback when they reopen the window so
+    // they can edit it, and a re-rate must hand the AI BOTH versions. If the
+    // gallery had no stored note, ask the tracking store for this image's saved
+    // feedback and pre-fill it (only fills an EMPTY box — never overwrites
+    // something the user already typed).
+    if (!prev && item && item.name) {
+        const imgName = item.name;
+        api(`/api/tracking/episode/${encodeURIComponent(imgName)}`)
+            .then((ep) => {
+                const savedNote = ep && ep.note ? String(ep.note) : "";
+                const stillSameImage = viewerRateOutput === imgName;
+                if (savedNote && !$("feedback-note").value.trim() && stillSameImage) {
+                    $("feedback-note").value = savedNote;
+                    log(`[Dashboard] Pre-filled the rate pane with the saved feedback for ${imgName} so you can edit it (re-rating sends BOTH versions to the AI).`);
+                }
+            })
+            .catch(() => { /* no saved episode for this image — nothing to pre-fill */ });
+    }
     // INCLUDE-IMAGE CHECKBOX (user request 2026-09-24): reset to OFF on every
     // pane open; disabled for videos (no <img> pixels to downscale).
     const incChk = $("feedback-include-image");
@@ -6906,6 +7018,11 @@ async function addCustomNode() {
     setInterval(pollStatus, 5000);
     await refreshBalance();
     setInterval(refreshBalance, 30000);
+    // STRAY-POD SCANNER (user mandate 2026-09-24, Mods_to_make.md line 19):
+    // poll the account pod list on the same cadence as the balance so a stray
+    // pod appears on the homepage within ~30 s of starting.
+    await refreshStrayPods();
+    setInterval(refreshStrayPods, 30000);
     await refreshGallery();
     wireRecipeImport();
     await refreshRecipes();

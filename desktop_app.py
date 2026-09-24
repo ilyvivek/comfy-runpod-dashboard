@@ -151,7 +151,46 @@ class ClipboardApi:
     `navigator.clipboard` API for embedded pages, so Ctrl+C/V and the copy
     button silently do nothing. This class talks to the Windows clipboard
     directly via ctypes (no extra dependencies) so copy/paste always works.
+
+    FIX (2026-09-24, user mandate — Mods_to_make.md line 7): two real bugs
+    made copy and paste silently fail on 64-bit Windows:
+      1. PASTE: GetClipboardData was called on kernel32 — it lives in user32
+         (seen live: "function 'GetClipboardData' not found" in dashboard.log).
+      2. COPY: ctypes window functions return plain 32-bit ints by default,
+         so the 64-bit GlobalAlloc/GlobalLock handles were TRUNCATED —
+         SetClipboardData got a garbage handle and copy returned false
+         (seen live: repeated "Native clipboard copy returned false").
+         Every handle-bearing function now declares proper c_void_p
+         signatures up front.
     """
+
+    def _win32(self):
+        """Return (user32, kernel32) with 64-bit-safe signatures declared."""
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        # ---- 64-bit-safe signatures (declared once per call; ctypes caches
+        # them on the function objects, so re-declaring is free and idempotent).
+        user32.OpenClipboard.restype = ctypes.c_bool
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.CloseClipboard.restype = ctypes.c_bool
+        user32.CloseClipboard.argtypes = []
+        user32.EmptyClipboard.restype = ctypes.c_bool
+        user32.EmptyClipboard.argtypes = []
+        user32.SetClipboardData.restype = ctypes.c_void_p
+        user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        user32.GetClipboardData.restype = ctypes.c_void_p   # lives in USER32, not kernel32
+        user32.GetClipboardData.argtypes = [ctypes.c_uint]
+        kernel32.GlobalAlloc.restype = ctypes.c_void_p
+        kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.restype = ctypes.c_bool
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalFree.restype = ctypes.c_void_p
+        kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+        return user32, kernel32
 
     def copy(self, text: str) -> bool:
         """Put `text` on the Windows clipboard. Returns True on success."""
@@ -160,31 +199,39 @@ class ClipboardApi:
         try:
             import ctypes
 
+            user32, kernel32 = self._win32()
             # Open the clipboard exclusively.
-            if not ctypes.windll.user32.OpenClipboard(0):
-                logger.warning("[Clipboard] OpenClipboard failed — copy aborted.")
+            if not user32.OpenClipboard(None):
+                logger.warning("[Clipboard] OpenClipboard failed (err=%d) — copy aborted.", kernel32.GetLastError())
                 return False
             try:
-                ctypes.windll.user32.EmptyClipboard()
+                user32.EmptyClipboard()
                 # Allocate a global memory block and copy the UTF-16 text into it.
                 data = text.encode("utf-16-le") + b"\x00\x00"
-                h = ctypes.windll.kernel32.GlobalAlloc(0x0042, len(data))  # GMEM_MOVEABLE | GMEM_ZEROINIT
+                h = kernel32.GlobalAlloc(0x0042, len(data))  # GMEM_MOVEABLE | GMEM_ZEROINIT
                 if not h:
                     logger.warning("[Clipboard] GlobalAlloc failed — copy aborted.")
                     return False
                 try:
-                    ptr = ctypes.windll.kernel32.GlobalLock(h)
+                    ptr = kernel32.GlobalLock(h)
                     if not ptr:
+                        logger.warning("[Clipboard] GlobalLock failed — copy aborted.")
                         return False
                     try:
                         ctypes.memmove(ptr, data, len(data))
                     finally:
-                        ctypes.windll.kernel32.GlobalUnlock(h)
-                    ctypes.windll.user32.SetClipboardData(13, h)  # CF_UNICODETEXT
-                finally:
-                    ctypes.windll.kernel32.GlobalFree(h)
+                        kernel32.GlobalUnlock(h)
+                    # Ownership of `h` transfers to the clipboard on success;
+                    # only free it if SetClipboardData FAILED.
+                    if not user32.SetClipboardData(13, h):  # CF_UNICODETEXT
+                        logger.warning("[Clipboard] SetClipboardData failed (err=%d) — copy aborted.", kernel32.GetLastError())
+                        kernel32.GlobalFree(h)
+                        return False
+                except Exception:
+                    kernel32.GlobalFree(h)
+                    raise
             finally:
-                ctypes.windll.user32.CloseClipboard()
+                user32.CloseClipboard()
             logger.info("[Clipboard] Copied %d character(s) to the Windows clipboard.", len(text))
             return True
         except Exception as exc:
@@ -270,13 +317,14 @@ class ClipboardApi:
         try:
             import ctypes
 
-            if not ctypes.windll.user32.OpenClipboard(0):
+            user32, kernel32 = self._win32()
+            if not user32.OpenClipboard(None):
                 return ""
             try:
-                h = ctypes.windll.kernel32.GetClipboardData(13)  # CF_UNICODETEXT
+                h = user32.GetClipboardData(13)  # CF_UNICODETEXT — lives in USER32 (fix 2026-09-24)
                 if not h:
                     return ""
-                ptr = ctypes.windll.kernel32.GlobalLock(h)
+                ptr = kernel32.GlobalLock(h)
                 if not ptr:
                     return ""
                 try:
@@ -291,9 +339,9 @@ class ClipboardApi:
                         i += 1
                     return "".join(chars)
                 finally:
-                    ctypes.windll.kernel32.GlobalUnlock(h)
+                    kernel32.GlobalUnlock(h)
             finally:
-                ctypes.windll.user32.CloseClipboard()
+                user32.CloseClipboard()
         except Exception as exc:
             logger.warning("[Clipboard] Paste failed: %s", exc)
             return ""

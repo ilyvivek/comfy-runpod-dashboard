@@ -499,6 +499,42 @@ async def get_account() -> dict[str, Any]:
         return {"balance": None, "error": str(exc)}
 
 
+@app.get("/api/runpod/pods")
+async def runpod_pods() -> dict[str, Any]:
+    """List EVERY pod on the user's RunPod account (READ-ONLY scan).
+
+    USER MANDATE 2026-09-24 (Mods_to_make.md line 19): the homepage shows any
+    stray pod still running on the account (e.g. left behind by an app crash)
+    so the user can stop its billing without opening the RunPod console.
+    Money is read-only: this lists pods; the explicit Terminate button uses
+    the app's existing DELETE route below.
+    """
+    try:
+        return await runpod_manager.list_all_pods()
+    except Exception as exc:
+        logger.warning("[Server] Pod scan failed: %s", exc)
+        return {"ok": False, "pods": [], "error": str(exc)}
+
+
+class ForeignPodTerminateRequest(BaseModel):
+    pod_id: str = Field(description="The RunPod pod id to terminate")
+
+
+@app.post("/api/runpod/pods/terminate")
+async def runpod_pod_terminate(req: ForeignPodTerminateRequest) -> dict[str, Any]:
+    """Terminate ONE pod by id (homepage stray-pod scanner's Terminate button).
+
+    USER MANDATE 2026-09-24 (Mods_to_make.md line 19): stops billing on a pod
+    the app no longer owns. Refuses the CURRENT session pod (that has its own
+    path with state cleanup) and never touches billing/funds (money read-only).
+    """
+    logger.info("[Server] Foreign-pod termination requested for %s (stray-pod scanner).", req.pod_id)
+    result = await runpod_manager.terminate_foreign_pod(req.pod_id)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Termination failed."))
+    return result
+
+
 @app.post("/api/pod/start")
 async def pod_start(req: PodStartRequest) -> dict[str, Any]:
     missing = missing_secrets()
@@ -1747,18 +1783,21 @@ async def assistant_models() -> dict[str, Any]:
     returned to the frontend.
     """
     import httpx
-    from backend.config import OPENROUTER_API_KEY
+    # FRESH KEY READ (fix 2026-09-24, Mods_to_make.md line 9): re-reads
+    # dist\.env per request so an edited key lands without a restart.
+    from backend.config import openrouter_api_key as _openrouter_api_key
     from backend.assistant import get_active_model
 
     active = get_active_model()
-    if not OPENROUTER_API_KEY:
+    _api_key = _openrouter_api_key()
+    if not _api_key:
         return {"ok": True, "active": active, "models": [], "note": "OPENROUTER_API_KEY not set."}
 
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.get(
                 "https://openrouter.ai/api/v1/models",
-                headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
+                headers={"Authorization": f"Bearer {_api_key}"},
             )
             if resp.status_code != 200:
                 logger.warning("[Server] OpenRouter models list returned HTTP %d", resp.status_code)
@@ -2317,6 +2356,20 @@ async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
             _accept(m["url"], m.get("name") or req.filename, "civarchive")
     except Exception as exc:
         logger.warning("[Server] Stall search civarchive failed for '%s': %s", req.filename, exc)
+
+    # NAME-BASED FALLBACK (user mandate 2026-09-24, Mods_to_make.md line 3):
+    # the exact-filename search misses models whose archive listing uses a
+    # different name (seen live: realismByStableYogi_v30INT8FP8Extended_3215326
+    # -> "not in the civarchive index", yet the user found mirrors manually by
+    # the model NAME). Search by the human name too and present EVERY mirror
+    # with a "civarchive-name" source label — a name match may be a different
+    # version of the same model family, so the user picks (nothing auto-applies).
+    try:
+        from backend.civarchive import search_mirrors_by_name
+        for m in await search_mirrors_by_name(req.filename):
+            _accept(m["url"], m.get("name") or req.filename, "civarchive-name")
+    except Exception as exc:
+        logger.warning("[Server] Stall search civarchive name-fallback failed for '%s': %s", req.filename, exc)
 
     # Source 2: the shared resolver (red variant -> library -> civitai.red
     # search -> civarchive -> HF -> civitai.com). The current URL is passed so

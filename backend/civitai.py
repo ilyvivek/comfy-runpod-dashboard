@@ -259,19 +259,85 @@ def _describe(model_name: str, model_type: str, version: dict[str, Any],
     }
 
 
+def _name_from_url(url: str) -> str:
+    """Derive a human search query from ANY model URL's last path segment.
+
+    NAME FALLBACK (user mandate 2026-09-24, Mods_to_make.md line 21): a
+    non-Civitai link (HuggingFace, ModelScope, ...) cannot be resolved through
+    Civitai's link forms, but its filename usually IS the model's name. Strip
+    the extension and version/quant markers, split camelCase, and join —
+    the same derivation the civarchive name search uses.
+    """
+    import re as _re
+    tail = str(url or "").rstrip("/").rsplit("/", 1)[-1]
+    tail = _re.sub(r"\.(safetensors|ckpt|pt|gguf|sft|bin|pth)$", "", tail, flags=_re.IGNORECASE)
+    tail = _re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", tail)
+    tokens = _re.split(r"[\s_\-]+", tail)
+    keep: list[str] = []
+    for tok in tokens:
+        if not tok:
+            continue
+        if any(ch.isdigit() for ch in tok):
+            continue
+        if tok.lower() in {"fp8", "fp16", "int8", "turbo", "extended", "convrot",
+                           "scaled", "bf16", "pruned", "final", "fix", "epoch",
+                           "resolve", "main", "models", "blob"}:
+            continue
+        keep.append(tok)
+    return " ".join(keep).strip()
+
+
 async def resolve_url(url: str) -> dict[str, Any]:
-    """Resolve ANY pasted Civitai link into a concrete download recipe.
+    """Resolve ANY pasted link into a concrete download recipe.
+
+    CIVITAI LINKS: resolved through Civitai's own JSON (unchanged).
+    NON-CIVITAI LINKS (user mandate 2026-09-24, Mods_to_make.md line 21):
+    when the URL is NOT a Civitai link, fall back to SEARCHING Civitai by the
+    model name derived from the URL's filename and return the best matching
+    model's info. NEVER invents data — everything comes from Civitai's own
+    JSON; when nothing matches, the plain-English error says so.
 
     Returns the _describe() shape, or {"ok": False, "error": "..."} with a
-    plain-English reason. NEVER invents data — everything below comes from
-    Civitai's own JSON.
+    plain-English reason.
     """
     parsed = parse_civitai_url(url)
     if not parsed:
+        # NAME-BASED FALLBACK: search Civitai by the model name instead of
+        # rejecting non-Civitai links outright.
+        query = _name_from_url(url)
+        if not query:
+            return {
+                "ok": False,
+                "error": "That is not a Civitai link and no model name could be read from it "
+                         "(expected something like civitai.com/models/123456, or a link whose "
+                         "filename names the model).",
+            }
+        logger.info("[Civitai] Non-Civitai link — name fallback: query='%s' from %.140s", query, url)
+        exact = await search_models_exact(query, query + ".safetensors", limit=8)
+        if exact:
+            exact["source_url"] = url.strip()
+            exact["matched_via"] = "name-fallback"
+            logger.info(
+                "[Civitai] Name fallback for %.140s: matched '%s' (%s, base=%s) -> %s",
+                url, exact.get("name"), exact.get("civitai_type"),
+                exact.get("base_model"), exact.get("download_url"),
+            )
+            return exact
+        tried = await search_models(query, types=["Checkpoint", "LORA"], limit=5)
+        if tried:
+            best = tried[0]
+            best["source_url"] = url.strip()
+            best["matched_via"] = "name-fallback"
+            best["name_candidates"] = [t.get("name") for t in tried[:5]]
+            logger.info(
+                "[Civitai] Name fallback for %.140s: no exact file match; best of %d search result(s): '%s' -> %s",
+                url, len(tried), best.get("name"), best.get("download_url"),
+            )
+            return best
         return {
             "ok": False,
-            "error": "That does not look like a Civitai link. Expected something like "
-                     "civitai.com/models/123456 or civitai.com/api/download/models/789.",
+            "error": f"That link is not a Civitai link, and no Civitai model matched the name "
+                     f"'{query}'. Search Civitai manually for the model, then paste ITS link.",
         }
 
     logger.info("[Civitai] Resolving link: %.160s (kind=%s)", url.strip(), parsed["kind"])

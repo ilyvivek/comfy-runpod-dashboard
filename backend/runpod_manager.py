@@ -455,6 +455,73 @@ class RunPodManager:
             logger.info("[PodManager] Account link verified: %s. Note: RunPod's API does not expose the credit balance — the dashboard links to the billing page instead.", email)
         return {"balance": None, "email": email, "error": None}
 
+    async def list_all_pods(self) -> dict[str, Any]:
+        """List EVERY pod on the user's RunPod account (READ-ONLY).
+
+        USER MANDATE 2026-09-24 (Mods_to_make.md line 19): the user must be
+        able to see — without opening the RunPod console — whether any pod is
+        still running on the account (e.g. left by an app crash) so stray
+        billing can be stopped. This lists pods via the REST API
+        (GET https://rest.runpod.io/v1/pods — the same route family the
+        deploy ladder uses; verified in this repo's history) and returns a
+        plain dict per pod. MONEY IS READ-ONLY: this only LISTS pods;
+        termination goes through the existing DELETE route the app already
+        uses, fired explicitly by the user's Terminate button.
+        """
+        if not RUNPOD_API_KEY:
+            return {"ok": False, "pods": [], "error": "RUNPOD_API_KEY is not set in .env"}
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.get(f"{REST_URL}/pods", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
+                if resp.status_code != 200:
+                    logger.warning("[PodManager] Pod list returned HTTP %d (expected 200).", resp.status_code)
+                    return {"ok": False, "pods": [], "error": f"RunPod returned HTTP {resp.status_code}."}
+                raw = resp.json()
+        except Exception as exc:
+            logger.warning("[PodManager] Pod list network error: %s", exc)
+            return {"ok": False, "pods": [], "error": str(exc)}
+        pods: list[dict[str, Any]] = []
+        if not isinstance(raw, list):
+            # The REST route returns a JSON list; a dict means an unexpected
+            # shape — log it loudly and return nothing rather than crash.
+            logger.warning("[PodManager] Pod list returned an unexpected shape (%s) — expected a list.", type(raw).__name__)
+            return {"ok": True, "pods": [], "error": None}
+        for p in raw:
+            if not isinstance(p, dict):
+                continue
+            desired = str(p.get("desiredStatus", ""))
+            pods.append({
+                "id": str(p.get("id", "")),
+                "name": str(p.get("name") or p.get("podName") or "unnamed pod"),
+                "desired_status": desired,
+                "gpu": str(p.get("gpuTypeDisplayName") or p.get("gpuType") or "?"),
+                "cost_per_hr": p.get("costPerHr"),
+                "is_mine": bool(self.state.pod_id and str(p.get("id")) == self.state.pod_id),
+            })
+        running = [p for p in pods if p["desired_status"] == "RUNNING"]
+        logger.info(
+            "[PodManager] Pod scan: %d pod(s) on the account, %d RUNNING (mine: %s).",
+            len(pods), len(running),
+            self.state.pod_id or "none",
+        )
+        return {"ok": True, "pods": pods, "error": None}
+
+    async def terminate_foreign_pod(self, pod_id: str) -> dict[str, Any]:
+        """Terminate ONE pod by id — used by the homepage stray-pod scanner.
+
+        USER MANDATE 2026-09-24 (Mods_to_make.md line 19): the user clicks
+        Terminate next to a stray RUNNING pod on the dashboard so a pod the
+        app no longer knows about stops billing. Reuses the existing
+        _delete_one_pod (DELETE /v1/pods/{id}, HTTP 204). Refuses to run on
+        the CURRENT session pod — that has its own path with state cleanup.
+        """
+        if self.state.pod_id and str(pod_id) == str(self.state.pod_id):
+            return {"ok": False, "error": "That is this session's own pod — use the main Terminate button."}
+        ok = await self._delete_one_pod(pod_id)
+        if ok:
+            return {"ok": True}
+        return {"ok": False, "error": f"Both termination attempts failed for pod {pod_id} — check the RunPod console."}
+
     # ------------------------------------------------------------------ Bootstrap script
 
     async def generate_bootstrap_script(

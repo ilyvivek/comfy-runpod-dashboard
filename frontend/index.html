@@ -71,6 +71,19 @@
                 <p class="hint" id="pod-hint">Pods are 100% ephemeral — nothing persists, $0.00 when terminated.</p>
             </div>
 
+            <!-- Stray-pod scanner (user mandate 2026-09-24, Mods_to_make.md line 19):
+                 lists RUNNING pods on the RunPod account that this session does
+                 NOT own, each with a Terminate button, so stray billing can be
+                 stopped without opening the RunPod console. READ-ONLY scan. -->
+            <div class="glass card" id="stray-pods-card" hidden>
+                <h2 class="card-title"><span class="title-accent"></span>Other running pods</h2>
+                <p class="hint">Pods on your RunPod account this session did not start. Terminate any you don't recognize to stop billing.</p>
+                <div id="stray-pod-rows"></div>
+            </div>
+            <div class="glass card" id="stray-pods-clear-card" hidden>
+                <p class="hint" id="stray-pods-clear-hint">✓ No stray pods — everything on your account is either offline or this session's own pod.</p>
+            </div>
+
             <!-- Generation -->
             <div class="glass card">
                 <h2 class="card-title"><span class="title-accent"></span>Generation</h2>

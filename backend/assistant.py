@@ -35,7 +35,8 @@ try:
 except Exception:  # pragma: no cover - app still works without the optional dep
     _repair_json = None
 
-from backend.config import CIVITAI_API_KEY, HF_TOKEN, OPENROUTER_API_KEY, OPENROUTER_MODEL
+from backend.config import CIVITAI_API_KEY, HF_TOKEN, OPENROUTER_MODEL
+from backend.config import openrouter_api_key as _openrouter_api_key  # FRESH re-read of dist\.env (fix 2026-09-24)
 from backend.runpod_manager import runpod_manager
 
 logger = logging.getLogger("Assistant")
@@ -672,6 +673,17 @@ LoRAs, and settings actually work. Two ways to explore:
   the same section twice in a row while others still hold open questions.
   Every test costs real GPU money while the pod runs, so keep batches short
   and say so.
+- COMPREHENSIVE COVERAGE (user mandate 2026-09-24, Mods_to_make.md line 15):
+  when you design experiments, develop AS MANY experimental cases as the
+  variable genuinely supports so the user's opinion on that variable is
+  tested from ALL ANGLES, not just the first angle that comes to mind. For
+  each changed variable, also design at least one NEGATIVE-SPACE test — a
+  case that probes the variable's WEAKNESS (where it degrades the image, or
+  where it should NOT be used) — so you learn both when the variable helps
+  and when it hurts. Cover every relevant angle you can think of; if one
+  batch cannot fit them all, say which angles the NEXT batch will cover.
+  Comprehensive does NOT mean wasteful: still one variable per test, still
+  a shared baseline.
 - USER-PROVIDED EXPERIMENT FOCUS (user mandate 2026-09-23): the experiment
   button lets the user attach CUSTOM FOCUS INSTRUCTIONS to the request. When
   a focus is present it GUIDES THE WHOLE BATCH: pick or
@@ -914,6 +926,24 @@ contain NO example scenes, example concepts, or example themes anywhere.
 Concrete examples ANCHOR the model and destroy variety — the same few
 examples would come back as the same few concepts forever. Invent from
 scratch every time.
+CONCEPT DIVERSITY HARD RULE (user mandate 2026-09-24, Mods_to_make.md line 17
+— seen live: one setting kept recurring across many runs): your first-instinct
+settings (the ones that surface without effort) are statistically the SAME
+few every time — treat ANY setting that feels immediately obvious as
+SUSPECT. Force variety with these mechanics:
+- Before finalizing the six, run a silent self-check: if two or more of your
+  six concepts share the same SETTING FAMILY (same kind of location, same
+  time-of-day mood, same genre cliché), replace the weaker one with a
+  concept from a DIFFERENT sensory world — change the dominant sense
+  (sound, temperature, smell, texture), the human density (crowded vs
+  utterly alone), or the era/technology level.
+- Bias AGAINST indoor-commercial archetypes: any concept set in a mundane
+  service/commerce interior must earn its place twice over — it survives
+  ONLY if its story idea could not possibly exist outdoors, in transit, in
+  nature, in industry, in ruins, or in motion.
+- The six concepts must be enumerable from SIX DIFFERENT story angles
+  (e.g. conflict, mystery, ritual, labor, play, solitude — choose your own
+  six angles fresh each time). One concept per angle.
 
 STEP 2 — DISCARD THE PREDICTABLE. Rank the six concepts by how PREDICTABLE
 each is (the first idea that comes to mind is the most predictable). DISCARD
@@ -1579,7 +1609,7 @@ def build_debug_state(ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
         "workflows": workflows,
         "recent_logs": recent_logs,
         "openrouter_model": _active_model,
-        "openrouter_configured": bool(OPENROUTER_API_KEY),
+        "openrouter_configured": bool(_openrouter_api_key()),
         "hf_token_configured": bool(HF_TOKEN),
         "civitai_token_configured": bool(CIVITAI_API_KEY),
         "ui_state": ui_state or {},
@@ -1699,10 +1729,14 @@ what was asked, fully and promptly.
 
 The user's guidelines file (injected below) tags every preference with a tier. Respect the tiers EXACTLY:
 - [ESSENTIAL] — applied to EVERY image, every time. Vary slightly within the quality, never drop it.
-- [OCCASIONAL] — a POOL of things the user has said they like. You may use several, one, or NONE per
-  image, as the plan dictates. Draw from across the pool over time rather than defaulting to the same
-  item every image; when several pool items are viable, prefer a SEMI-RANDOM draw over best-fit so the
-  output never feels repetitive. Revisiting an older pool item with fresh variation is GOOD.
+- [OCCASIONAL] — a POOL of concepts and features the user has reported liking or disliking, and their
+  opinions on previous generations. It is INVENTORY, not a checklist: you may use several, one, or
+  NONE per image. STRICT SELECTIVITY (user mandate 2026-09-24, Mods_to_make.md line 13): be VERY
+  critical with every [OCCASIONAL] draw. Include an item ONLY when it genuinely fits THIS image's
+  developed concept AND measurably improves the narrative or aesthetic. If there is even a SLIGHT
+  doubt that it does not fit — reject it. A forced [OCCASIONAL] draw is worse than a missing one:
+  it produces repetitive concepts or nonsense that clashes with the image. An [OCCASIONAL] item
+  NEVER reshapes the story spine; it is seasoning on a story that already works.
 - The OCCASIONAL pool includes THEMES the user has enjoyed — these are candidates to revisit, NOT
   banned material.
 - In your generation reply, name which OCCASIONAL items you drew this time (one short line) so the user
@@ -2873,7 +2907,8 @@ async def autocomplete_recipe(draft: dict[str, Any]) -> dict[str, Any]:
     Returns {"draft": <filled-in draft>, "notes": [human-readable notes]}.
     Never raises — on any failure it returns the draft unchanged with a note.
     """
-    if not OPENROUTER_API_KEY:
+    _auto_key = _openrouter_api_key()
+    if not _auto_key:
         logger.warning("[Assistant] Recipe autocomplete requested but OPENROUTER_API_KEY is not set.")
         return {"draft": draft, "notes": [{"note": "AI autocomplete skipped — OPENROUTER_API_KEY is not set."}]}
 
@@ -2912,7 +2947,7 @@ async def autocomplete_recipe(draft: dict[str, Any]) -> dict[str, Any]:
                 resp = await client.post(
                     OPENROUTER_URL,
                     json=payload,
-                    headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
+                    headers={"Authorization": f"Bearer {_auto_key}"},
                 )
                 if resp.status_code != 200:
                     notes.append({"note": f"AI autocomplete returned HTTP {resp.status_code}."})
@@ -3030,7 +3065,11 @@ async def chat(
     image_data: str | None = None,
 ) -> dict[str, Any]:
     """Send one assistant turn to OpenRouter. Returns {reply, actions}."""
-    if not OPENROUTER_API_KEY:
+    # FRESH KEY READ (fix 2026-09-24, Mods_to_make.md line 9): the key comes
+    # from dist\.env re-read per request, so an edited key lands without a
+    # restart and a stale Windows-env value can never shadow the file.
+    _api_key = _openrouter_api_key()
+    if not _api_key:
         logger.warning("[Assistant] Chat requested but OPENROUTER_API_KEY is not set in .env.")
         raise RuntimeError("OPENROUTER_API_KEY is not set. Add it to .env (get a key at openrouter.ai/keys).")
 
@@ -3072,7 +3111,7 @@ async def chat(
                 resp = await client.post(
                     OPENROUTER_URL,
                     json=payload,
-                    headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
+                    headers={"Authorization": f"Bearer {_api_key}"},
                 )
             except httpx.TimeoutException as exc:
                 last_error = f"the AI service timed out (attempt {attempt}/3)"
@@ -3222,7 +3261,8 @@ async def chat_stream(
       - {"type": "done", "reply": str, "actions": [...], "plan": [...], "reasoning": str}
       - {"type": "error", "message": str}     — a fatal error (no retry)
     """
-    if not OPENROUTER_API_KEY:
+    _api_key = _openrouter_api_key()
+    if not _api_key:
         logger.warning("[Assistant] Chat requested but OPENROUTER_API_KEY is not set in .env.")
         yield {"type": "error", "message": "OPENROUTER_API_KEY is not set. Add it to .env (get a key at openrouter.ai/keys)."}
         return
@@ -3266,7 +3306,7 @@ async def chat_stream(
             try:
                 async with client.stream(
                     "POST", OPENROUTER_URL, json=payload,
-                    headers={"Authorization": f"Bearer {OPENROUTER_API_KEY}"},
+                    headers={"Authorization": f"Bearer {_api_key}"},
                 ) as resp:
                     if resp.status_code != 200:
                         body = (await resp.aread()).decode("utf-8", "replace")

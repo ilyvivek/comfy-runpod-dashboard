@@ -104,17 +104,81 @@ async def search_mirrors(filename: str) -> list[dict[str, Any]]:
     # 2. Fetch each unique sha256 page — every file listed there is the
     #    byte-identical model, so every non-gated, non-paid, non-deleted URL
     #    is a valid mirror.
+    mirrors = await _collect_mirrors(exact, filename)
+    logger.info(
+        "[CivArchive] Found %d mirror URL(s) for '%s' across %d archive page(s).",
+        len(mirrors), filename, len({m.get("page") for m in mirrors} or set()),
+    )
+    return mirrors
+
+
+def _name_query(filename: str) -> str:
+    """Derive a human model-name search query from a model filename.
+
+    NAME-BASED FALLBACK (user mandate 2026-09-24, Mods_to_make.md line 3):
+    the strict exact-filename search misses models whose archive listing uses
+    a different name (seen live: 'realismByStableYogi_v30INT8FP8Extended_3215326'
+    is not in the index, but the model IS there under its human name). This
+    strips the extension, version markers (v25, FP8, INT8, Turbo, ...), and
+    trailing numeric ids, splits camelCase into words, and joins the rest.
+    """
+    import re
+    base = str(filename or "").strip()
+    # Drop the extension.
+    base = re.sub(r"\.(safetensors|ckpt|pt|gguf|sft)$", "", base, flags=re.IGNORECASE)
+    # Split camelCase boundaries: realismByStableYogi -> realism By Stable Yogi.
+    base = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", base)
+    # Split on separators.
+    tokens = re.split(r"[\s_\-]+", base)
+    keep: list[str] = []
+    for tok in tokens:
+        low = tok.lower()
+        if not tok:
+            continue
+        # Version/quant markers and anything containing a digit are dropped.
+        if any(ch.isdigit() for ch in tok):
+            continue
+        if low in {"fp8", "fp16", "int8", "turbo", "extended", "convrot", "scaled",
+                   "bf16", "pruned", "safetensors", "v", "final", "fix", "epoch"}:
+            continue
+        keep.append(tok)
+    return " ".join(keep).strip()
+
+
+def _name_matches(result_name: str, query: str) -> bool:
+    """True when the archive result's name contains EVERY query word (order-free).
+
+    This is deliberately tighter than a plain substring check but looser than
+    the exact-filename mandate — it catches 'Realism By Stable Yogi Krea2'
+    for the query 'realism by stable yogi' while still rejecting unrelated
+    models that merely share one word.
+    """
+    import re
+    name = re.sub(r"[\s_\-]+", " ", str(result_name or "")).lower()
+    words = [w.lower() for w in query.split() if w]
+    if not words:
+        return False
+    return all(w in name for w in words)
+
+
+async def _collect_mirrors(hits: list[dict[str, Any]], filename: str) -> list[dict[str, Any]]:
+    """Fetch every unique sha256 page from `hits` and return its mirror URLs.
+
+    Every file listed on one sha256 page is the byte-identical model, so every
+    non-gated, non-paid, non-deleted URL is a valid mirror. Shared by the
+    exact-filename search and the name-based fallback search.
+    """
     mirrors: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     seen_pages: set[str] = set()
     async with httpx.AsyncClient(headers=_HEADERS, timeout=25.0, follow_redirects=True) as client:
-        for hit in exact:
+        for hit in hits:
             # The search result's "url" is the HUMAN page ("/sha256/<hash>").
             # The JSON mirror list lives at "/api/sha256/<hash>" (VERIFIED LIVE
             # 2026-09-23: /sha256/... answers HTML, /api/sha256/... answers
             # {"files": [...]}).
-            page_path = str(hit["url"])
-            if page_path in seen_pages:
+            page_path = str(hit.get("url") or "")
+            if not page_path or page_path in seen_pages:
                 continue
             seen_pages.add(page_path)
             api_path = "/api" + page_path if page_path.startswith("/sha256/") else page_path
@@ -145,10 +209,54 @@ async def search_mirrors(filename: str) -> list[dict[str, Any]]:
                     "name": str(f.get("filename") or filename),
                     "source": "civarchive",
                     "mirror_source": str(f.get("source") or "unknown"),
+                    "page": page_path,
                 })
+    return mirrors
+
+
+async def search_mirrors_by_name(filename: str) -> list[dict[str, Any]]:
+    """NAME-BASED mirror search (user mandate 2026-09-24, Mods_to_make.md line 3).
+
+    When the EXACT-filename search finds nothing, search the archive by the
+    model's HUMAN name (derived from the filename) and return every mirror on
+    every matching sha256 page. Each result carries "match": "name" so the
+    caller can label it — a name match may be a DIFFERENT version of the same
+    model family, so the user decides (the stall popup shows every candidate
+    with its source; nothing is auto-applied).
+    """
+    filename = str(filename or "").strip()
+    if not filename:
+        return []
+    query = _name_query(filename)
+    if not query:
+        logger.info("[CivArchive] Name fallback for '%s': no usable name tokens — skipped.", filename)
+        return []
+    try:
+        async with httpx.AsyncClient(headers=_HEADERS, timeout=20.0, follow_redirects=True) as client:
+            resp = await client.get(f"{BASE}/api/search", params={"q": query})
+            if resp.status_code != 200:
+                logger.warning(
+                    "[CivArchive] Name search for '%s' (query '%s') returned HTTP %d (expected 200) — skipped.",
+                    filename, query, resp.status_code,
+                )
+                return []
+            results = resp.json().get("results") or []
+    except Exception as exc:
+        logger.warning("[CivArchive] Name search for '%s' failed: %s — skipping.", filename, exc)
+        return []
+    matched = [r for r in results if r.get("url") and _name_matches(str(r.get("name", "")), query)]
+    if not matched:
+        logger.info(
+            "[CivArchive] Name fallback for '%s' (query '%s'): %d result(s), none matched the name words.",
+            filename, query, len(results),
+        )
+        return []
+    mirrors = await _collect_mirrors(matched, filename)
+    for m in mirrors:
+        m["match"] = "name"
     logger.info(
-        "[CivArchive] Found %d mirror URL(s) for '%s' across %d archive page(s).",
-        len(mirrors), filename, len(seen_pages),
+        "[CivArchive] Name fallback for '%s' (query '%s'): %d matching page(s) -> %d mirror URL(s).",
+        filename, query, len(matched), len(mirrors),
     )
     return mirrors
 
