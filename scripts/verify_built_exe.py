@@ -203,6 +203,16 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # marker is the AI-facing criteria list line (comments never reach the
         # compiled bundle — lesson 2026-09-24).
         ("guards removed + color_grading prompt line (2026-09-24)", "framing, angles, color_grading.", "string"),
+        # 2026-09-24 (user mandate — anti-repetition): per-run SHUFFLE of the
+        # building-blocks lists + the NO-EXAMPLES rule (the fixed scene list
+        # in DIVERGE-THEN-SEASON anchored the AI to laundromat/greenhouse).
+        ("per-run building-blocks shuffle (2026-09-24)", "LIST ORDER IS RANDOM", "string"),
+        ("read-every-model rule (2026-09-24)", "READ EVERY ENTRY", "string"),
+        ("no-examples rule in prompt (2026-09-24)", "NO EXAMPLES RULE", "string"),
+        # NOTE: the knowledge-file rule ("NO EXAMPLES IN THE INSTRUCTIONS") is
+        # verified as a DATA-FILE marker at the bottom of main() —
+        # assistant_knowledge.md is bundled data, not compiled code, so it can
+        # never appear in co_consts (false-alarm lesson 2026-09-24).
     ],
     "backend.model_tracking": [
         # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.
@@ -301,6 +311,25 @@ def main() -> int:
             print(f"  {'PASS' if present else 'FAIL'}: {label}", flush=True)
             if not present:
                 failures += 1
+
+    # DATA-FILE MARKERS (2026-09-24): assistant_knowledge.md is bundled as a
+    # DATA file (read at runtime), NOT compiled Python — its text can never
+    # appear in a module's co_consts, so a module-marker for it ALWAYS fails
+    # (the 2026-09-24 build hit exactly this false alarm). Data files are
+    # verified by reading the dist copy directly instead.
+    data_file_markers = [
+        ("dist/assistant_knowledge.md", "NO EXAMPLES IN THE INSTRUCTIONS"),
+        ("dist/assistant_knowledge.md", "READ EVERY MODEL BEFORE CHOOSING"),
+    ]
+    for path, marker in data_file_markers:
+        try:
+            text = open(path, encoding="utf-8").read()
+        except OSError:
+            text = ""
+        present = marker in text
+        print(f"  {'PASS' if present else 'FAIL'}: data-file marker '{marker}' in {path}", flush=True)
+        if not present:
+            failures += 1
 
     print("\nRESULT:", "ALL MARKERS IN BUNDLE" if failures == 0 else f"{failures} MARKER(S) MISSING — STALE BUNDLE")
     return 1 if failures else 0

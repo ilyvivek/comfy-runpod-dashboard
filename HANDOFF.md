@@ -1,7 +1,48 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-twenty-fourth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-twenty-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 125 (2026-09-24) — ANTI-REPETITION: PER-RUN MODEL SHUFFLE + NO-EXAMPLES RULE (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user reported BOTH prior fixes had failed in practice: (1) the AI still picked the same few
+models out of the ~64-model library, and (2) the AI kept generating the same scenes/concepts
+("laundromat" ~12x, "greenhouse" ~7x, same seasoning) across ~40 generations 16:38→00:34. DIAGNOSED
+FROM LOG EVIDENCE: after the session-123 recipe removal the bias survived through (a) the
+building-blocks lists rendering in the SAME library order every run (language models favor the top
+of a list), and (b) the DIVERGE-THEN-SEASON rule itself carrying a FIXED example list
+("workshop at dawn, rooftop in a storm, vintage diner, greenhouse, night train, garage") that
+ANCHORED the model to the same few concepts every run. USER DECISIONS (2026-09-24): (1) shuffle
+the model list order fresh on every snapshot build; (2) the AI stays BLIND to generation history
+(unchanged); (3) REMOVE ALL EXAMPLES from AI-facing instructions — never include examples again,
+a new standing rule; (4) NO creative dice/rotation draws (user rejected those; shuffle + no-
+examples only); (5) NEW mandate mid-implementation: the AI must be FORCED to READ through every
+model + description before selecting (the shuffled order means the best fit can be anywhere).
+IMPLEMENTED: (A) backend/assistant.py _build_state_snapshot now SHUFFLES bb_ckpts/bb_diffusion/
+bb_text/bb_loras/bb_vaes + every settings list fresh per snapshot (import random inside the try
+block, AFTER the bb_* lists are read — an initial placement before the definitions would have
+crashed every snapshot, caught before shipping) + "LIST ORDER IS RANDOM" line + "MANDATORY
+READING RULE"/"READ EVERY ENTRY" lines forcing a full read-through before selection; (B) the
+DIVERGE-THEN-SEASON STEP-1 example list replaced with "six different generic scene domains of
+your OWN invention — do NOT reuse scene ideas from earlier designs, from these instructions, or
+from anywhere in this conversation" + a NO EXAMPLES RULE block; (C) ALL creative examples
+scrubbed from assistant.py (web-tool examples, add_custom_node JWFloatDiv, update_preferences,
+experiment focus, comparison verdicts, OCCASIONAL themes, steps/cfg family values, intent example,
+checklist line, rationale worked examples, invented-action-type example, missing-node example,
+refusal examples, agent examples) + assistant_knowledge.md (same anchors: JWFloatDiv, SBBT
+confusion prose ×2, experiment focus, strengths 0.8→0.5, Krea/Flux steps/cfg, checklist, intent,
+web-tool, agent, action-type, PromptFinder, no-subject examples) — MECHANICAL FORMAT examples
+(JSON plan shape, JSON-escaping shapes, URL shapes, error-string shapes) KEPT per the mandate's
+exception; (D) guidelines file checked — its concrete seeds are USER DATA and stay (per rule);
+(E) NO EXAMPLES IN THE INSTRUCTIONS rule added to knowledge §0 + new standing rules in
+.roo/rules/AGENTS.md (no-examples + per-run-shuffle); (F) SMOKE TEST against REAL dist data:
+84 model lines, order differs across 2 snapshots, sets identical, no example scenes, no recipe
+leaks (temp script deleted); py_compile + AST pass. NEW VERIFY LESSON: a marker pointing into
+assistant_knowledge.md can NEVER pass a module-marker check (the .md is bundled DATA, not
+compiled Python — it has no co_consts); the verify gate now has a data_file_markers list that
+reads the dist copy directly. 4 new markers ALL PASS (3 module + 2 data-file). USER TESTS
+(pending): 2-3 "Create image" runs → model picks + concepts should visibly differ; ask the AI
+"what recipes/examples do you see?" → none. CONFUSION LEDGER: unchanged (4 model-purpose
+UNKNOWNs; pending edit_model_notes cards).
+PENDING (next chat): user verification of the shuffle + no-examples behavior in the app.
 **START HERE — SESSION 124 (2026-09-24) — QUEUE-RACE FIXES + 3-CONSECUTIVE SUB-5-MIN STREAK ACHIEVED (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user reported generation worked earlier in the day but then "can't even create one image" and
 asked for harness runs until 3 CONSECUTIVE successful generations under 5 min (prompt "Create

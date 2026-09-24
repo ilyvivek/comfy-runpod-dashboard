@@ -1,5 +1,7 @@
 Now: 
 
+I want to refine the Experiment feature. How can we make it better and more effective? One thing I am thinking is to make some sort of comparison tests so that the AI can change one variable to understand how it affects the image and what the user things about that variable change. With this comparison test, it should develop a baseline and experiment image and then the app should know somehow to display both of those images side by side as a part of that experiment. The AI needs to communicate with the app to do this. What do you think? How can we make this even better? Enhancements? Blind spots? Quality of life upgrades? 
+
 To verify: 
 
 I have been having issues with the tarball attempt for downloading ComfyUI. What is happening? But, when it does not do the tarball attempt, it works beautifully and downloads ComfyUI quickly. How can we get the pod set up, ComfyUI, model downloads to set up quicky and consistently?
@@ -24,4 +26,3 @@ Later:
 
 The homepage is very cluttered with info that I don't actually need. Let's brainstorm how to clean it up without removing access to those elements. 
 
-I want to refine the Experiment feature. How can we make it better and more effective? One thing I am thinking is to make comparison tests. 
