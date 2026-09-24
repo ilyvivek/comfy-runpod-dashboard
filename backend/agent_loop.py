@@ -1094,6 +1094,37 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         intent = str(action.get("intent") or "").strip()
         if intent:
             params["intent"] = intent
+        # EXPERIMENT COMPARISON FIELDS (user request 2026-09-24, Mods_to_make.md
+        # "Now"): a comparison test tags its jobs with a shared group id, a
+        # baseline/variant role, the one-line tested variable, and whether the
+        # group is BLINDED (the AI's choice per experiment). These ride in the
+        # params like intent so the generate endpoint writes them into the
+        # image's metadata + the experiment history. Accept BOTH flat fields
+        # and a nested "experiment" dict (defensive — the model may emit either
+        # shape). The per-image intent field is UNCHANGED and still mandatory.
+        _exp = dict(action.get("experiment") or {})
+        _exp_group = str(_exp.get("group") or action.get("experiment_group") or "").strip()
+        _exp_role = str(_exp.get("role") or action.get("experiment_role") or "").strip().lower()
+        _exp_var = str(_exp.get("variable") or action.get("experiment_variable") or "").strip()
+        if "blinded" in _exp:
+            _exp_blinded = bool(_exp.get("blinded"))
+        else:
+            _exp_blinded = action.get("experiment_blinded")
+            _exp_blinded = True if _exp_blinded is None else bool(_exp_blinded)
+        if _exp_group and _exp_role in ("baseline", "variant"):
+            params["experiment_group"] = _exp_group
+            params["experiment_role"] = _exp_role
+            params["experiment_variable"] = _exp_var
+            params["experiment_blinded"] = _exp_blinded
+            logger.info(
+                "[AgentLoop] enqueue_generation: experiment comparison job — group='%s' role=%s blinded=%s variable=%.80s",
+                _exp_group, _exp_role, _exp_blinded, _exp_var,
+            )
+        elif _exp_group or _exp_role or _exp_var:
+            logger.warning(
+                "[AgentLoop] enqueue_generation: incomplete experiment fields (group=%r role=%r) — comparison metadata SKIPPED; the image generates without a pair link.",
+                _exp_group, _exp_role,
+            )
         if not models and not action.get("recipe_id"):
             raise RuntimeError("enqueue_generation needs a models list (or a recipe_id) — a job with no models cannot generate.")
         job = await generation_queue.add_job(
@@ -1580,6 +1611,28 @@ async def _execute_generate(action: dict[str, Any]) -> str:
     # panes can show it when the user rates the test image.
     if action.get("intent"):
         _params["intent"] = str(action.get("intent"))
+    # EXPERIMENT COMPARISON FIELDS (user request 2026-09-24): the legacy
+    # generate path carries the same comparison tags as enqueue_generation
+    # (group / role / variable / blinded) so a comparison run through either
+    # path lands in the experiment history + side-by-side view.
+    _exp = dict(action.get("experiment") or {})
+    _exp_group = str(_exp.get("group") or action.get("experiment_group") or "").strip()
+    _exp_role = str(_exp.get("role") or action.get("experiment_role") or "").strip().lower()
+    _exp_var = str(_exp.get("variable") or action.get("experiment_variable") or "").strip()
+    if "blinded" in _exp:
+        _exp_blinded = bool(_exp.get("blinded"))
+    else:
+        _exp_blinded = action.get("experiment_blinded")
+        _exp_blinded = True if _exp_blinded is None else bool(_exp_blinded)
+    if _exp_group and _exp_role in ("baseline", "variant"):
+        _params["experiment_group"] = _exp_group
+        _params["experiment_role"] = _exp_role
+        _params["experiment_variable"] = _exp_var
+        _params["experiment_blinded"] = _exp_blinded
+        logger.info(
+            "[AgentLoop] generate: experiment comparison job — group='%s' role=%s blinded=%s variable=%.80s",
+            _exp_group, _exp_role, _exp_blinded, _exp_var,
+        )
     _res = str(_params.get("resolution") or "").strip().lower()
     if _res and "x" in _res and "width" not in _params and "height" not in _params:
         _w, _, _h = _res.partition("x")

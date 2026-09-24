@@ -1,0 +1,281 @@
+"""Experiment comparison history — the memory of A/B comparison tests.
+
+USER REQUEST (2026-09-24, Mods_to_make.md "Now" — the Experiment feature
+refinement): when the AI runs a COMPARISON experiment (baseline vs variant,
+same seed, one variable changed), the app must:
+
+1. Link the two images together as a comparison PAIR (a group) so the viewer
+   can display them SIDE BY SIDE as part of that experiment.
+2. Give every experiment image a SHORT, user-typable IMAGE ID (a few
+   characters, e.g. "K7F2") so the user can clearly say which image they
+   mean in feedback or chat ("K7F2 was better").
+3. Support BLINDING, controlled BY THE AI per experiment: when blinded, the
+   user does NOT see which image is the baseline and which is the variant
+   until a verdict is recorded — so the label cannot bias the rating. The AI
+   sets experiment_blinded true or false for each group.
+4. Keep a persisted EXPERIMENT HISTORY list (every past group: the variable
+   tested, the images with their IDs, the verdict).
+
+The file lives NEXT TO THE EXE (like stall_history.json / recipe_library.json)
+so it survives restarts and is not wiped by PyInstaller's temp folder.
+
+The per-image "intent" field is UNCHANGED (user mandate 2026-09-24): the AI
+still writes an intent on EVERY experiment image individually; the experiment
+fields here are IN ADDITION to it.
+
+All log messages are prefixed [Experiments] and written in plain English.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import secrets
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger("Experiments")
+
+EXPERIMENTS_FILENAME = "experiment_history.json"
+
+# IMAGE IDs are 4 characters from an unambiguous alphabet (no 0/O/1/I) so the
+# user can read them aloud and type them without mistakes.
+_IMAGE_ID_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+_IMAGE_ID_LEN = 4
+
+# Group ids come from the AI; normalize them to a short safe slug.
+_GROUP_ID_MAX = 24
+_GROUP_ID_RE = re.compile(r"[^A-Za-z0-9_-]+")
+_VALID_ROLE = ("baseline", "variant")
+
+
+def _history_path() -> Path:
+    """Locate the history file next to the exe (frozen) or in the project root."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent / EXPERIMENTS_FILENAME
+    return Path(__file__).resolve().parent.parent / EXPERIMENTS_FILENAME
+
+
+def load_history() -> dict[str, Any]:
+    """Read the experiment history file.
+
+    Shape: {"groups": [ {group fields...}, ... ]} — a list keyed under
+    "groups" so future fields can be added without a migration.
+    Returns {"groups": []} if missing/corrupt.
+    """
+    path = _history_path()
+    if not path.exists():
+        return {"groups": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("groups"), list):
+            return {"groups": []}
+        return data
+    except (json.JSONDecodeError, OSError) as exc:
+        logger.warning("[Experiments] Could not read %s (%s) — starting empty.", path, exc)
+        return {"groups": []}
+
+
+def save_history(data: dict[str, Any]) -> None:
+    """Write the experiment history to disk (atomic-ish: temp then rename)."""
+    path = _history_path()
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        logger.error("[Experiments] Could not write %s: %s", path, exc)
+
+
+def _normalize_group_id(raw: Any) -> str:
+    """Turn the AI's group id into a short safe slug (max 24 chars)."""
+    text = str(raw or "").strip()
+    if not text:
+        text = "exp"
+    slug = _GROUP_ID_RE.sub("-", text)[:_GROUP_ID_MAX].strip("-") or "exp"
+    return slug
+
+
+def normalize_role(raw: Any) -> str:
+    """Accept only 'baseline' or 'variant' (anything else → '')."""
+    text = str(raw or "").strip().lower()
+    return text if text in _VALID_ROLE else ""
+
+
+def assign_image_id() -> str:
+    """Generate a fresh 4-character IMAGE ID that is not used by any image
+    already in the experiment history (all groups, all images)."""
+    used: set[str] = set()
+    for group in load_history().get("groups") or []:
+        for img in group.get("images") or []:
+            used.add(str(img.get("image_id") or "").upper())
+    for _ in range(200):
+        candidate = "".join(secrets.choice(_IMAGE_ID_ALPHABET) for _ in range(_IMAGE_ID_LEN))
+        if candidate not in used:
+            return candidate
+    # Practically unreachable (26k+ combinations) — extend to 5 chars as a fallback.
+    return "".join(secrets.choice(_IMAGE_ID_ALPHABET) for _ in range(_IMAGE_ID_LEN + 1))
+
+
+def record_experiment_image(
+    *,
+    group_id: str,
+    role: str,
+    variable: str,
+    blinded: bool,
+    image_id: str,
+    filename: str,
+    date: str,
+    intent: str = "",
+) -> dict[str, Any] | None:
+    """Record one saved experiment image in its comparison group.
+
+    Creates the group on first sight (with the tested variable + blinding
+    flag), then appends the image. The intent is stored per image TOO (it is
+    shown in the compare view) — the top-level intent field on the image's
+    own PNG metadata is unchanged and remains the primary source.
+    Returns the group dict, or None when the required fields are missing.
+    """
+    gid = _normalize_group_id(group_id)
+    rid = normalize_role(role)
+    if not rid:
+        logger.warning(
+            "[Experiments] Image %s has no valid experiment role (%r) — not recorded as a comparison.",
+            filename, role,
+        )
+        return None
+    data = load_history()
+    groups: list[dict[str, Any]] = data.setdefault("groups", [])
+    group = next((g for g in groups if str(g.get("group_id")) == gid), None)
+    if group is None:
+        group = {
+            "group_id": gid,
+            "variable": str(variable or "").strip(),
+            "blinded": bool(blinded),
+            "created_at": time.time(),
+            "images": [],
+            "verdict": {},
+        }
+        groups.append(group)
+        logger.info(
+            "[Experiments] New comparison group '%s' (blinded=%s, variable=%.80s).",
+            gid, bool(blinded), str(variable or ""),
+        )
+    # Keep the group's variable/blinded fresh (the AI may refine wording on a
+    # later job of the same group; blinded stays as FIRST set to avoid a
+    # mid-test flip that would unblind an image the user already saw).
+    if not group.get("variable") and variable:
+        group["variable"] = str(variable).strip()
+    images = group.setdefault("images", [])
+    entry = {
+        "image_id": str(image_id or "").upper(),
+        "filename": str(filename or ""),
+        "date": str(date or ""),
+        "role": rid,
+        "intent": str(intent or "").strip(),
+        "recorded_at": time.time(),
+    }
+    # Same image recorded twice (retry) — update in place instead of duplicating.
+    existing = next((i for i in images if i.get("filename") == entry["filename"]), None)
+    if existing:
+        existing.update(entry)
+    else:
+        images.append(entry)
+    save_history(data)
+    logger.info(
+        "[Experiments] Recorded image %s as '%s' in group '%s' (%d image(s) in group).",
+        entry["image_id"], rid, gid, len(images),
+    )
+    return group
+
+
+def get_group(group_id: str) -> dict[str, Any] | None:
+    """Return one comparison group (or None)."""
+    gid = _normalize_group_id(group_id)
+    for group in load_history().get("groups") or []:
+        if str(group.get("group_id")) == gid:
+            return group
+    return None
+
+
+def list_groups() -> list[dict[str, Any]]:
+    """All groups, newest first."""
+    groups = list(load_history().get("groups") or [])
+    groups.sort(key=lambda g: float(g.get("created_at") or 0.0), reverse=True)
+    return groups
+
+
+def set_verdict(group_id: str, winner_image_id: str, note: str) -> dict[str, Any]:
+    """Record the user's verdict for a comparison group.
+
+    The winner is an IMAGE ID from the group. Recording the verdict also
+    ENDS the blinding (the roles become visible in the UI — the user has
+    already judged). Returns the updated group.
+    """
+    gid = _normalize_group_id(group_id)
+    data = load_history()
+    groups: list[dict[str, Any]] = data.setdefault("groups", [])
+    group = next((g for g in groups if str(g.get("group_id")) == gid), None)
+    if group is None:
+        raise ValueError(f"No experiment group '{gid}' exists.")
+    winner = str(winner_image_id or "").strip().upper()
+    known = {str(i.get("image_id") or "").upper() for i in group.get("images") or []}
+    if winner and winner not in known:
+        raise ValueError(
+            f"Image ID '{winner}' is not part of group '{gid}' (expected one of: {', '.join(sorted(known)) or 'none'})."
+        )
+    group["verdict"] = {
+        "winner_image_id": winner,
+        "note": str(note or "").strip(),
+        "recorded_at": time.time(),
+    }
+    group["blinded"] = False  # verdict recorded — the blind is lifted
+    save_history(data)
+    logger.info(
+        "[Experiments] Verdict recorded for group '%s': winner=%s note=%.80s (blinding lifted).",
+        gid, winner or "(tie/none)", str(note or ""),
+    )
+    return group
+
+
+def find_image(image_id: str) -> dict[str, Any] | None:
+    """Look up ONE image across all groups by its short IMAGE ID.
+
+    Returns {"group": {...}, "image": {...}} or None. Used to resolve the
+    user's image-ID references in chat feedback ("K7F2 was better").
+    """
+    wanted = str(image_id or "").strip().upper()
+    if not wanted:
+        return None
+    for group in load_history().get("groups") or []:
+        for img in group.get("images") or []:
+            if str(img.get("image_id") or "").upper() == wanted:
+                return {"group": group, "image": img}
+    return None
+
+
+def find_image_ids_in_text(text: str) -> list[dict[str, Any]]:
+    """Find every IMAGE ID mentioned in a free-text message.
+
+    Scans for 4-character tokens from the ID alphabet on word boundaries and
+    returns the resolved {"group", "image"} records (deduped, in order of
+    appearance). Used by the chat endpoint so the AI sees WHICH images the
+    user is talking about when they reference IDs in feedback.
+    """
+    text = str(text or "")
+    if not text:
+        return []
+    pattern = re.compile(r"(?<![A-Za-z0-9])([2-9A-HJ-NP-Z]{%d})(?![A-Za-z0-9])" % _IMAGE_ID_LEN)
+    resolved: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for match in pattern.finditer(text.upper()):
+        token = match.group(1)
+        if token in seen:
+            continue
+        hit = find_image(token)
+        if hit:
+            seen.add(token)
+            resolved.append(hit)
+    return resolved

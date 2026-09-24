@@ -1,7 +1,50 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-twenty-fifth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-twenty-sixth handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 126 (2026-09-24) — EXPERIMENT COMPARISON FEATURE: SIDE-BY-SIDE PAIRS + IMAGE IDS + AI-CONTROLLED BLINDING + HISTORY (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user said "mods to make" (§20.1 protocol). NOW ITEM (Mods_to_make.md line 3) IMPLEMENTED:
+comparison experiments are machine-readable and the app displays the pair SIDE BY SIDE. USER
+DECISIONS: the new fields are IN ADDITION to the per-image intent (intent UNCHANGED, still
+mandatory on every experiment image); blinding is the AI's choice per experiment; every
+experiment image gets a SHORT user-typable IMAGE ID (4 chars, unambiguous alphabet) so the user
+can reference images in feedback; experiment history list YES; different-seeds warning NO.
+IMPLEMENTED: (A) NEW backend/experiments.py — experiment_history.json next to the exe; groups
+{group_id, variable, blinded, images[{image_id, filename, role, intent}], verdict};
+assign_image_id(); set_verdict() (lifts the blind); find_image_ids_in_text() for chat resolution.
+(B) agent_loop enqueue_generation + the legacy generate path accept experiment_group /
+experiment_role / experiment_variable / experiment_blinded (flat fields or a nested
+"experiment" dict) and ride them in params exactly like intent. (C) main.py generate endpoint
+assigns the image ID, writes an 'experiment' PNG chunk (image_metadata.py
+write/read_experiment_metadata; recent_generations exposes summary.experiment), records the
+history, logs "[Server] Experiment comparison recorded"; NEW GET /api/experiments +
+POST /api/experiments/verdict; _with_experiment_refs resolves image IDs the user types in chat
+("K7F2 was better") and appends the image's details for the AI. (D) AI instructions:
+assistant.py action doc + EXPERIMENTATION "COMPARISON TAGS ARE MANDATORY" rule + knowledge
+COMPARISON TAGS section (dist copy synced). (E) Frontend: ⚖ Compare button in the viewer (only
+when the image has an experiment link), side-by-side compare pane (blinded = roles hidden until
+a verdict; click a card to pick the winner; Save verdict unblinds), Details rows (Image ID /
+Experiment / Variable tested / Role), rate-pane intent prefixed with [ID XXXX], homepage
+"Experiment history" card (thumbnails + IDs + verdicts; click opens the viewer); style.css
+glassmorphic styles. Smoke 12/12 (temp deleted); node --check + verify_frontend_ids (195 IDs,
+none missing); py_compile + AST pass; build_exe.bat gained --hidden-import backend.experiments;
+verify_built_exe.py +9 markers ALL PASS. TO-VERIFY VERDICTS (log evidence): line 7 tarball —
+the tarball SUCCEEDS but is SLOW on some nodes (~120 s for 12 MiB; pod 5q6g9um3hgvpw5 "source
+ready at 148 s"); node variance vs the codeload CDN; fix options (shorter per-attempt budget /
+mirror / baked image) await a user decision. Lines 9/19 independence — the duplicate guard
+fired live 17:30; TWO leaks remain: chat history carries the prior design (01:20 run reused
+trigger+models) and realismByStableYogi was picked 4 consecutive runs (23:35→01:16) while its
+URL keeps stalling; fixes proposed, NOT implemented (user chose the comparison feature this
+session). Line 11 — the 17:50 "create 5 images" batch failed on RunPod template HTTP 500 ×4
+(infrastructure; a template finally landed 17:57); whether the plan enqueued 5 jobs still to
+verify. Line 13 — the duplicate guard only blocks EXACT prompt+models; near-duplicates pass.
+Line 15 — stall search PROVEN thorough (red→civarchive→HF→AI fallback with loud exclusions);
+realismByStableYogi + realism_engine have ZERO alternative URLs (not "1 stalled URL");
+krea2TurboInt8 got 15/14 candidates; Source: labels exist; the real fix is re-hosting or
+avoiding repeat-stalling models. Line 17 — Ask-AI implemented but NEVER exercised (0 log hits).
+CONFUSION LEDGER: unchanged (4 model-purpose UNKNOWNs). PENDING (next chat): user verification
+of the comparison feature; the independence fixes (chat-history blinding + stall-count warning
+on model lines) proposed but not yet approved.
 **START HERE — SESSION 125 (2026-09-24) — ANTI-REPETITION: PER-RUN MODEL SHUFFLE + NO-EXAMPLES RULE (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user reported BOTH prior fixes had failed in practice: (1) the AI still picked the same few
 models out of the ~64-model library, and (2) the AI kept generating the same scenes/concepts

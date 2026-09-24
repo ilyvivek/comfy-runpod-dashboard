@@ -132,6 +132,20 @@
                 <p class="hint" id="queue-empty" hidden>Queue is empty — add images with the form above, the batch box, or the AI agent.</p>
             </div>
 
+            <!-- EXPERIMENT HISTORY (user request 2026-09-24, Mods_to_make.md
+                 "Now"): every comparison experiment the AI ran — the tested
+                 variable, the pair of images with their short IDs, and the
+                 verdict. Click an image to open it in the viewer. -->
+            <div class="glass card" id="experiments-card">
+                <div class="card-title-row">
+                    <h2 class="card-title"><span class="title-accent"></span>Experiment history</h2>
+                    <button class="btn btn-ghost btn-small" id="experiments-refresh" title="Refresh the experiment list">Refresh</button>
+                </div>
+                <p class="hint">Comparison experiments the AI ran — each group shows the tested variable and its images. Click an image to open it in the viewer.</p>
+                <div id="experiments-list"></div>
+                <p class="hint" id="experiments-empty" hidden>No experiments yet — run one with the 🧪 Experiment button in the AI panel.</p>
+            </div>
+
             <!-- Recipe Library -->
             <div class="glass card">
                 <div class="card-title-row">
@@ -249,6 +263,10 @@
                 <div class="viewer-actions">
                     <button class="btn btn-ghost btn-small" id="viewer-details" title="Show the generation recipe">Details</button>
                     <button class="btn btn-ghost btn-small" id="viewer-rate" title="Rate this image">★ Rate</button>
+                    <!-- COMPARE (user request 2026-09-24, Mods_to_make.md "Now"):
+                         shown only when the current image belongs to a
+                         comparison experiment — opens the side-by-side pane. -->
+                    <button class="btn btn-ghost btn-small" id="viewer-compare" title="Compare this image with its experiment pair" hidden>⚖ Compare</button>
                     <!-- ASK AI (user mandate 2026-09-23, Mods_to_make.md "Now"):
                          opens the ask-AI pane — send this image's details (and
                          optionally the image itself) to the AI with a question. -->
@@ -308,6 +326,24 @@
                     </label>
                     <div class="viewer-details-actions">
                         <button class="btn btn-primary" id="ask-ai-send">Send to AI</button>
+                    </div>
+                </div>
+                <!-- COMPARE PANE (user request 2026-09-24, Mods_to_make.md
+                     "Now"): a right-side pane like the Rate pane that shows
+                     the experiment pair SIDE BY SIDE. When the AI blinded the
+                     comparison, the baseline/variant labels stay hidden until
+                     a verdict is saved. Each image carries its short IMAGE ID
+                     so the user can reference it in feedback. -->
+                <div class="viewer-rate-pane" id="viewer-compare-pane" hidden>
+                    <div class="viewer-details-head">Experiment comparison</div>
+                    <div class="viewer-rate-target" id="viewer-compare-target">—</div>
+                    <div class="viewer-compare-variable" id="viewer-compare-variable" hidden></div>
+                    <div class="viewer-compare-grid" id="viewer-compare-grid"></div>
+                    <div class="viewer-compare-blindnote" id="viewer-compare-blindnote" hidden>Blinded comparison — the baseline/variant labels appear after you save a verdict.</div>
+                    <label class="field-label" for="compare-verdict-note">Verdict — which image is better, and why?</label>
+                    <textarea id="compare-verdict-note" class="input" rows="2" placeholder="e.g. The right one has better skin texture and lighting."></textarea>
+                    <div class="viewer-details-actions">
+                        <button class="btn btn-primary" id="compare-verdict-save">Save verdict</button>
                     </div>
                 </div>
             </div>

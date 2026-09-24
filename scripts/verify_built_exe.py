@@ -106,6 +106,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     ],
     "backend.main": [
         ("stall-search civitai.red first source (2026-09-23)", "Stall search civitai.red variant failed for", "string"),
+        # 2026-09-24 (Mods_to_make.md "Now"): experiment endpoints + image-ID
+        # resolution in chat + the comparison record on save.
+        ("experiments list endpoint (2026-09-24)", "/api/experiments/verdict", "string"),
+        ("experiment comparison recorded log (2026-09-24)", "Experiment comparison recorded", "string"),
+        ("chat image-ID resolution helper (2026-09-24)", "_with_experiment_refs", "name"),
         ("stall-search civarchive source (2026-09-23)", "Stall search civarchive failed for", "string"),
         ("stall-search AI fallback order fix (2026-09-23)", "no candidate survived the same-URL exclusion", "string"),
         # 2026-09-23 (Mods_to_make.md "Now"): stall-history exclusion in the
@@ -134,6 +139,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     ],
     "backend.assistant": [
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
+        # 2026-09-24 (Mods_to_make.md "Now"): comparison-tag instructions —
+        # intent stays mandatory and unchanged; the tags are IN ADDITION.
+        ("comparison tags instruction (2026-09-24)", "COMPARISON TAGS ARE MANDATORY", "string"),
+        ("comparison tags action doc (2026-09-24)", "COMPARISON EXPERIMENTS (user request 2026-09-24)", "string"),
         ("no-double-quotes retry instruction (2026-09-21)", "contains NO double-quote characters at all", "string"),
         # SESSION 94 (2026-09-22): the model sometimes wraps a GOOD plan in an
         # INVENTED dict schema (app_plan / launch_pod / model_queue_downloads /
@@ -219,8 +228,25 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("color grading criterion (2026-09-24)", "color_grading", "string"),
         ("color grading label (2026-09-24)", "Color grading", "string"),
     ],
+    "backend.experiments": [
+        # 2026-09-24 (Mods_to_make.md "Now"): comparison-experiment history +
+        # short user-typable image IDs + AI-controlled blinding.
+        ("experiment history module (2026-09-24)", "New comparison group", "string"),
+        ("experiment verdict recorder (2026-09-24)", "Verdict recorded for group", "string"),
+        ("image-ID assignment (2026-09-24)", "assign_image_id", "name"),
+        ("chat image-ID resolver (2026-09-24)", "find_image_ids_in_text", "name"),
+    ],
+    "backend.image_metadata": [
+        # 2026-09-24 (Mods_to_make.md "Now"): the 'experiment' PNG chunk
+        # (group / role / variable / blinded / image_id) alongside 'intent'.
+        ("experiment PNG chunk writer (2026-09-24)", "write_experiment_metadata", "name"),
+        ("experiment PNG chunk reader (2026-09-24)", "read_experiment_metadata", "name"),
+    ],
     "backend.agent_loop": [
         ("session-66 httpx _sanitize patch", "payload = _sanitize", "string"),
+        # 2026-09-24 (Mods_to_make.md "Now"): enqueue_generation + generate
+        # carry the comparison tags (group/role/variable/blinded) in params.
+        ("enqueue comparison tags (2026-09-24)", "experiment comparison job", "string"),
         ("autonomous agent: launched_pod field (2026-09-21)", "launched_pod", "name"),
         ("autonomous agent: pod auto-stop reason (2026-09-21)", "agent plan complete — pod auto-stopped", "string"),
         # 2026-09-23 (Mods_to_make.md "Now"): the GenQueue self-correct's
@@ -320,6 +346,7 @@ def main() -> int:
     data_file_markers = [
         ("dist/assistant_knowledge.md", "NO EXAMPLES IN THE INSTRUCTIONS"),
         ("dist/assistant_knowledge.md", "READ EVERY MODEL BEFORE CHOOSING"),
+        ("dist/assistant_knowledge.md", "COMPARISON TAGS (user request 2026-09-24)"),
     ]
     for path, marker in data_file_markers:
         try:

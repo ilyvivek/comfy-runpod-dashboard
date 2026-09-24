@@ -52,6 +52,7 @@ echo [INFO] Building standalone executable with PyInstaller ...
     --hidden-import backend.url_repair ^
     --hidden-import backend.civarchive ^
     --hidden-import backend.generation_queue ^
+    --hidden-import backend.experiments ^
     --hidden-import json_repair ^
     --hidden-import boto3 ^
     --hidden-import botocore ^

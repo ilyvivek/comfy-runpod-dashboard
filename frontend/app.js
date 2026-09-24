@@ -2182,6 +2182,8 @@ let viewerZoom = 1.0;            // 1 = fit-to-window
 let viewerPanX = 0, viewerPanY = 0;
 let viewerIsVideo = false;
 let viewerDetailsOpen = false;
+let viewerCompareOpen = false;   // COMPARE pane state (experiment pairs, 2026-09-24)
+let viewerCompareGroup = null;   // the experiment group currently shown in the Compare pane
 let viewerStripHidden = false;   // persisted in localStorage
 let viewerMetaCache = null;      // /api/outputs/metadata (recipe summaries)
 let viewerMetaRefreshedFor = ""; // image name we last force-refreshed metadata for (loop guard)
@@ -2232,10 +2234,17 @@ function openViewer(index, opts = {}) {
     viewerAskImageOpen = false;
     $("viewer-ask-pane").hidden = true;
     $("viewer-ask-ai").textContent = "💬 Ask AI";
+    // COMPARE pane resets too (it re-targets the NEW image; user request
+    // 2026-09-24) — the ⚖ Compare button only appears when the new image
+    // belongs to a comparison experiment (checked once metadata arrives).
+    viewerCompareOpen = false;
+    $("viewer-compare-pane").hidden = true;
+    $("viewer-compare").hidden = true;
     $("viewer-overlay").hidden = false;
     renderViewerStrip();
     renderViewerDetails();
     applyViewerTransform();
+    ensureViewerMeta().then(() => updateCompareButton());
     log(`[Dashboard] Viewer opened: ${item.name} (${viewerIndex + 1}/${galleryItems.length}).`);
     // Re-open the rate pane for the NEW image when navigating with it open,
     // or when the caller asked for it (openFeedbackModal).
@@ -2264,13 +2273,14 @@ function viewerOpenRate(existing) {
     // first open of a freshly-generated image.
     ensureViewerMeta().then(() => renderViewerRateIntent());
     renderFeedbackCriteria();
-    // Mutually exclusive with the Details and Ask-AI panes.
+    // Mutually exclusive with the Details, Ask-AI and Compare panes.
     viewerDetailsOpen = false;
     $("viewer-details-pane").hidden = true;
     $("viewer-details").textContent = "Details";
     viewerAskImageOpen = false;
     $("viewer-ask-pane").hidden = true;
     $("viewer-ask-ai").textContent = "💬 Ask AI";
+    viewerCloseCompare();
     $("viewer-rate-pane").hidden = false;
     $("viewer-rate").textContent = "Hide rate";
     viewerZoomFit();
@@ -2321,6 +2331,7 @@ function viewerOpenAsk() {
     $("viewer-rate").textContent = "★ Rate";
     viewerRateOutput = "";
     viewerAskImageOpen = true;
+    viewerCloseCompare();
     $("viewer-ask-pane").hidden = false;
     $("viewer-ask-ai").textContent = "Hide Ask AI";
     viewerZoomFit();
@@ -2340,6 +2351,226 @@ function viewerCloseAsk() {
 function viewerToggleAsk() {
     if ($("viewer-ask-pane").hidden) viewerOpenAsk();
     else viewerCloseAsk();
+}
+
+/* ---- COMPARE PANE (user request 2026-09-24, Mods_to_make.md "Now") ----
+   Shows the experiment pair SIDE BY SIDE: the baseline and the variant of the
+   comparison group the current image belongs to. When the AI blinded the
+   comparison, the baseline/variant labels stay hidden until the user saves a
+   verdict. Each image carries its short IMAGE ID so the user can reference
+   it in feedback ("K7F2 was better"). */
+
+function currentViewerExperiment() {
+    // The current image's experiment link (from its PNG metadata), or null.
+    const item = galleryItems[viewerIndex];
+    if (!item) return null;
+    const meta = (viewerMetaCache || []).find((m) => m.name === item.name);
+    const exp = meta && meta.summary && meta.summary.experiment;
+    return (exp && typeof exp === "object" && exp.group) ? exp : null;
+}
+
+function updateCompareButton() {
+    // Show ⚖ Compare only when the CURRENT image belongs to a comparison.
+    const btn = $("viewer-compare");
+    if (!btn) return;
+    btn.hidden = !currentViewerExperiment();
+}
+
+function viewerCloseCompare() {
+    viewerCompareOpen = false;
+    $("viewer-compare-pane").hidden = true;
+}
+
+async function viewerToggleCompare() {
+    if ($("viewer-compare-pane").hidden) {
+        // Mutually exclusive with the Details, Rate and Ask-AI panes.
+        viewerDetailsOpen = false;
+        $("viewer-details-pane").hidden = true;
+        $("viewer-details").textContent = "Details";
+        $("viewer-rate-pane").hidden = true;
+        $("viewer-rate").textContent = "★ Rate";
+        viewerAskImageOpen = false;
+        $("viewer-ask-pane").hidden = true;
+        $("viewer-ask-ai").textContent = "💬 Ask AI";
+        $("viewer-compare-pane").hidden = false;
+        viewerCompareOpen = true;
+        await renderComparePane();
+    } else {
+        viewerCloseCompare();
+    }
+}
+
+async function renderComparePane() {
+    const exp = currentViewerExperiment();
+    const target = $("viewer-compare-target");
+    const varEl = $("viewer-compare-variable");
+    const grid = $("viewer-compare-grid");
+    const blindEl = $("viewer-compare-blindnote");
+    const noteEl = $("compare-verdict-note");
+    if (!exp || !grid) { viewerCloseCompare(); return; }
+    const item = galleryItems[viewerIndex];
+    target.textContent = item ? item.name : "—";
+    grid.innerHTML = "";
+    delete grid.dataset.winnerId;
+    varEl.hidden = true;
+    blindEl.hidden = true;
+    noteEl.value = "";
+    // Fetch the experiment history and find this image's group.
+    let group = null;
+    try {
+        const res = await api("/api/experiments");
+        const groups = Array.isArray(res.groups) ? res.groups : [];
+        group = groups.find((g) => String(g.group_id) === String(exp.group)) || null;
+    } catch (err) {
+        log(`[Dashboard] Could not load the experiment history: ${err?.message || err}`, "warn");
+    }
+    viewerCompareGroup = group;
+    if (group && group.variable) {
+        varEl.textContent = `Variable tested: ${group.variable}`;
+        varEl.hidden = false;
+    }
+    const images = (group && Array.isArray(group.images)) ? group.images : [];
+    const verdict = (group && group.verdict && typeof group.verdict === "object") ? group.verdict : null;
+    const blinded = !!(group && group.blinded) && !verdict;
+    blindEl.hidden = !blinded;
+    // Build one card per image in the group (usually exactly two). Clicking a
+    // card marks it as the WINNER for the verdict (click again to unmark).
+    for (const img of images) {
+        const gItem = galleryItems.find((g) => g.name === img.filename);
+        const card = document.createElement("div");
+        card.className = "viewer-compare-card glass";
+        const pic = document.createElement("img");
+        pic.className = "viewer-compare-img";
+        pic.alt = img.filename || "";
+        if (gItem) pic.src = `${gItem.url}?v=${gItem.mtime || 0}`;
+        pic.addEventListener("click", () => {
+            const idx = galleryItems.findIndex((g) => g.name === img.filename);
+            if (idx >= 0) openViewer(idx);
+        });
+        const label = document.createElement("div");
+        label.className = "viewer-compare-label";
+        const roleShown = !blinded && img.role ? ` · ${img.role}` : "";
+        label.textContent = `ID ${img.image_id || "?"}${roleShown}`;
+        if (verdict && verdict.winner_image_id && verdict.winner_image_id === img.image_id) {
+            card.classList.add("winner");
+            grid.dataset.winnerId = String(img.image_id);
+        }
+        card.appendChild(pic);
+        card.appendChild(label);
+        if (img.intent) {
+            const intent = document.createElement("div");
+            intent.className = "viewer-compare-intent";
+            intent.textContent = img.intent;
+            card.appendChild(intent);
+        }
+        card.addEventListener("click", (ev) => {
+            // Pick the winner (unless the click was on the picture = open it).
+            if (ev.target === pic) return;
+            const already = grid.dataset.winnerId === String(img.image_id);
+            grid.dataset.winnerId = already ? "" : String(img.image_id);
+            grid.querySelectorAll(".viewer-compare-card").forEach((c) => c.classList.remove("winner"));
+            if (!already) card.classList.add("winner");
+        });
+        grid.appendChild(card);
+    }
+    if (!images.length) {
+        const empty = document.createElement("p");
+        empty.className = "hint";
+        empty.textContent = "The pair has not been generated yet — the images appear here as the queue completes them.";
+        grid.appendChild(empty);
+    }
+    if (verdict && verdict.note) {
+        noteEl.value = String(verdict.note);
+    }
+}
+
+async function saveCompareVerdict() {
+    if (!viewerCompareGroup) return;
+    const note = ($("compare-verdict-note").value || "").trim();
+    const winner = $("viewer-compare-grid").dataset.winnerId || "";
+    try {
+        await api("/api/experiments/verdict", {
+            method: "POST",
+            body: JSON.stringify({ group_id: viewerCompareGroup.group_id, winner_image_id: winner, note }),
+        });
+        log(`[Dashboard] Experiment verdict saved for group '${viewerCompareGroup.group_id}' (winner: ${winner || "none"}).`, "ok");
+        await renderComparePane();
+        refreshExperiments();
+    } catch (err) {
+        log(`[Dashboard] Could not save the experiment verdict: ${err?.message || err}`, "err");
+    }
+}
+
+/* ---- EXPERIMENT HISTORY (user request 2026-09-24, Mods_to_make.md "Now") ----
+   The homepage card listing every comparison experiment: the tested variable,
+   the pair of images with their short IDs, and the verdict. */
+
+async function refreshExperiments() {
+    const list = $("experiments-list");
+    const empty = $("experiments-empty");
+    if (!list) return;
+    try {
+        const res = await api("/api/experiments");
+        const groups = Array.isArray(res.groups) ? res.groups : [];
+        list.innerHTML = "";
+        if (empty) empty.hidden = groups.length > 0;
+        for (const group of groups) {
+            const card = document.createElement("div");
+            card.className = "experiment-group glass";
+            const head = document.createElement("div");
+            head.className = "experiment-group-head";
+            const verdict = (group.verdict && typeof group.verdict === "object") ? group.verdict : null;
+            const blinded = !!(group.blinded) && !verdict;
+            const headId = document.createElement("span");
+            headId.className = "experiment-group-id";
+            headId.textContent = `🧪 ${String(group.group_id || "")}`;
+            const headMeta = document.createElement("span");
+            headMeta.className = "experiment-group-meta";
+            headMeta.textContent = blinded ? "blinded" : (verdict ? "verdict saved" : "awaiting verdict");
+            head.appendChild(headId);
+            head.appendChild(headMeta);
+            card.appendChild(head);
+            if (group.variable) {
+                const v = document.createElement("div");
+                v.className = "experiment-group-variable";
+                v.textContent = group.variable;
+                card.appendChild(v);
+            }
+            const row = document.createElement("div");
+            row.className = "experiment-group-images";
+            for (const img of (group.images || [])) {
+                const gItem = galleryItems.find((g) => g.name === img.filename);
+                const thumb = document.createElement("div");
+                thumb.className = "experiment-thumb";
+                if (gItem) {
+                    const im = document.createElement("img");
+                    im.src = `${gItem.url}?v=${gItem.mtime || 0}`;
+                    im.alt = img.filename || "";
+                    im.title = `${img.image_id || ""} — ${img.filename || ""}`;
+                    im.addEventListener("click", () => {
+                        const idx = galleryItems.findIndex((g) => g.name === img.filename);
+                        if (idx >= 0) openViewer(idx);
+                    });
+                    thumb.appendChild(im);
+                }
+                const id = document.createElement("span");
+                id.className = "experiment-thumb-id";
+                id.textContent = img.image_id || "?";
+                thumb.appendChild(id);
+                row.appendChild(thumb);
+            }
+            card.appendChild(row);
+            if (verdict && (verdict.note || verdict.winner_image_id)) {
+                const vd = document.createElement("div");
+                vd.className = "experiment-verdict";
+                vd.textContent = `Verdict: ${verdict.winner_image_id || "tie"} — ${verdict.note || ""}`;
+                card.appendChild(vd);
+            }
+            list.appendChild(card);
+        }
+    } catch (err) {
+        log(`[Dashboard] Could not load the experiment history: ${err?.message || err}`, "warn");
+    }
 }
 
 /* Downscale an image URL to a JPEG data URL (max side 1024px) via a canvas,
@@ -2535,7 +2766,11 @@ function renderViewerRateIntent() {
     const meta = (viewerMetaCache || []).find((m) => m.name === viewerRateOutput);
     const intent = (meta && meta.summary && meta.summary.intent) ? String(meta.summary.intent) : "";
     if (intent) {
-        intentEl.textContent = `🧪 ${intent}`;
+        // IMAGE ID (user request 2026-09-24): prefix the intent with the
+        // image's short ID so the user can reference it in feedback.
+        const exp = (meta && meta.summary && meta.summary.experiment) || null;
+        const idPrefix = (exp && exp.image_id) ? `[ID ${exp.image_id}] ` : "";
+        intentEl.textContent = `🧪 ${idPrefix}${intent}`;
         intentEl.hidden = false;
     } else {
         intentEl.hidden = true;
@@ -2564,6 +2799,16 @@ function renderViewerDetails() {
     // plan puts a 1-2 sentence "intent" on each test image (what THIS test
     // changes and what to look for). Show it FIRST so it is never missed.
     if (s.intent) rows.push(["🧪 Test intent", s.intent]);
+    // EXPERIMENT COMPARISON LINK (user request 2026-09-24): the image's short
+    // ID + its comparison group. The role stays hidden while the group is
+    // blinded and no verdict has been recorded yet.
+    const exp = (s.experiment && typeof s.experiment === "object") ? s.experiment : null;
+    if (exp && exp.group) {
+        rows.push(["Image ID", String(exp.image_id || "?")]);
+        rows.push(["Experiment", String(exp.group)]);
+        if (exp.variable) rows.push(["Variable tested", String(exp.variable)]);
+        if (exp.role && !exp.blinded) rows.push(["Role", exp.role === "baseline" ? "baseline" : "variant"]);
+    }
     if (fb && fb.note) rows.push(["Your feedback", `"${fb.note}"`]);
     // GENERATION DATE/TIME (fix 2026-09-20, user request): show when the image
     // was generated, not just the date folder.
@@ -2609,7 +2854,7 @@ function viewerToggleDetails() {
     viewerDetailsOpen = !viewerDetailsOpen;
     $("viewer-details-pane").hidden = !viewerDetailsOpen;
     $("viewer-details").textContent = viewerDetailsOpen ? "Hide details" : "Details";
-    // Mutually exclusive with the rate and Ask-AI panes.
+    // Mutually exclusive with the rate, Ask-AI and Compare panes.
     if (viewerDetailsOpen && !$("viewer-rate-pane").hidden) {
         $("viewer-rate-pane").hidden = true;
         $("viewer-rate").textContent = "★ Rate";
@@ -2620,6 +2865,7 @@ function viewerToggleDetails() {
         $("viewer-ask-ai").textContent = "💬 Ask AI";
         viewerAskImageOpen = false;
     }
+    if (viewerDetailsOpen) viewerCloseCompare();
     // Re-fit the image to the new stage size.
     viewerZoomFit();
     if (viewerDetailsOpen) ensureViewerMeta().then(() => renderViewerDetails());
@@ -3946,6 +4192,9 @@ async function init() {
         if (btn) queueJobAction(btn.dataset.act, btn.dataset.id);
     });
     refreshQueue();
+    // EXPERIMENT HISTORY (user request 2026-09-24, Mods_to_make.md "Now"):
+    // load the comparison-experiment list for the homepage card.
+    refreshExperiments();
     // STALL POPUP listeners (2026-09-01).
     $("stall-close").addEventListener("click", hideStallPopup);
     $("stall-terminate").addEventListener("click", onStallTerminate);
@@ -3992,6 +4241,11 @@ async function init() {
     // ASK-AI PANE listeners (user mandate 2026-09-23, Mods_to_make.md "Now").
     $("viewer-ask-ai").addEventListener("click", viewerToggleAsk);
     $("ask-ai-send").addEventListener("click", sendAskAi);
+    // COMPARE PANE + EXPERIMENT HISTORY listeners (user request 2026-09-24,
+    // Mods_to_make.md "Now").
+    $("viewer-compare").addEventListener("click", viewerToggleCompare);
+    $("compare-verdict-save").addEventListener("click", saveCompareVerdict);
+    $("experiments-refresh").addEventListener("click", refreshExperiments);
     $("ask-ai-question").addEventListener("keydown", (e) => {
         // Ctrl+Enter sends; plain Enter keeps the newline (multi-line questions).
         if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {

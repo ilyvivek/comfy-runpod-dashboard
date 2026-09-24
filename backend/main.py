@@ -1397,8 +1397,52 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                         write_intent_metadata(Path(_p), _intent)
                 except Exception as exc:
                     logger.warning("[Server] Could not write experiment intent into the image metadata: %s", exc)
-            _outcome = {"ok": True, "files": [str(p) for p in saved]}
-            await broadcast({"type": "generation_done", "data": {"prompt_id": prompt_id, "files": [str(p) for p in saved]}})
+            # EXPERIMENT COMPARISON (user request 2026-09-24, Mods_to_make.md
+            # "Now"): when this generation carries the AI's comparison tags
+            # (group / role / variable / blinded), assign the short
+            # user-typable IMAGE ID, embed the link into the PNG, and record it
+            # in the experiment history so the viewer can show the pair SIDE
+            # BY SIDE. The per-image intent field above is UNCHANGED.
+            _exp_image_ids: list[str] = []
+            _exp_group_raw = str(params.get("experiment_group") or "").strip()
+            _exp_role = str(params.get("experiment_role") or "").strip().lower()
+            if _exp_group_raw and _exp_role in ("baseline", "variant"):
+                try:
+                    from backend import experiments as _experiments
+                    from backend.image_metadata import write_experiment_metadata
+                    _exp_variable = str(params.get("experiment_variable") or "").strip()
+                    _exp_blinded = bool(params.get("experiment_blinded", True))
+                    for _p in saved:
+                        _group = _experiments.record_experiment_image(
+                            group_id=_exp_group_raw,
+                            role=_exp_role,
+                            variable=_exp_variable,
+                            blinded=_exp_blinded,
+                            image_id=_experiments.assign_image_id(),
+                            filename=Path(_p).name,
+                            date=Path(_p).parent.name,
+                            intent=_intent,
+                        )
+                        if _group is None:
+                            break
+                        _iid = str(_group["images"][-1]["image_id"])
+                        write_experiment_metadata(Path(_p), {
+                            "group": _group["group_id"],
+                            "role": _exp_role,
+                            "variable": _exp_variable,
+                            "blinded": _exp_blinded,
+                            "image_id": _iid,
+                        })
+                        _exp_image_ids.append(_iid)
+                    if _exp_image_ids:
+                        logger.info(
+                            "[Server] Experiment comparison recorded: group='%s' role=%s image_id(s)=%s blinded=%s",
+                            _exp_group_raw, _exp_role, ",".join(_exp_image_ids), _exp_blinded,
+                        )
+                except Exception as exc:
+                    logger.warning("[Server] Could not record the experiment comparison: %s", exc)
+            _outcome = {"ok": True, "files": [str(p) for p in saved], "experiment_image_ids": _exp_image_ids}
+            await broadcast({"type": "generation_done", "data": {"prompt_id": prompt_id, "files": [str(p) for p in saved], "experiment_image_ids": _exp_image_ids}})
             runpod_manager.touch_activity()
             # AI WORKFLOW CLEANUP (user mandate 2026-09-22): AI-composed
             # workflows are ONE-SHOT — once the image is generated the workflow
@@ -1429,6 +1473,9 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     "gpu": runpod_manager.state.gpu_label or "",
                     "output": str(saved[0]) if saved else "",
                     "intent": params.get("intent") or "",
+                    "experiment_group": params.get("experiment_group") or "",
+                    "experiment_role": params.get("experiment_role") or "",
+                    "experiment_image_id": (_exp_image_ids[0] if _exp_image_ids else ""),
                 })
             except Exception as exc:
                 logger.warning("[Server] Could not record generation to tracking: %s", exc)
@@ -1556,6 +1603,59 @@ async def queue_reclaim(req: QueueReclaimRequest) -> dict[str, Any]:
     return {"ok": True, "enabled": generation_queue.reclaim_enabled}
 
 
+# ------------------------------------------------------------------ Experiment comparisons
+# (user request 2026-09-24, Mods_to_make.md "Now"): the AI tags comparison
+# generations with a group / role / variable / blinded flag; the viewer shows
+# the pair SIDE BY SIDE; the history lists every past experiment.
+
+@app.get("/api/experiments")
+async def experiments_list() -> dict[str, Any]:
+    """All comparison-experiment groups, newest first (experiment history UI)."""
+    from backend.experiments import list_groups
+    return {"ok": True, "groups": list_groups()}
+
+
+class ExperimentVerdictRequest(BaseModel):
+    group_id: str
+    winner_image_id: str = ""
+    note: str = ""
+
+
+@app.post("/api/experiments/verdict")
+async def experiments_verdict(req: ExperimentVerdictRequest) -> dict[str, Any]:
+    """Record the user's verdict for a comparison group (ends the blind)."""
+    from backend.experiments import set_verdict
+    try:
+        group = set_verdict(req.group_id, req.winner_image_id, req.note)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return {"ok": True, "group": group}
+
+
+def _with_experiment_refs(message: str) -> str:
+    """EXPERIMENT IMAGE-ID RESOLUTION (user request 2026-09-24): the user can
+    reference an experiment image by its short ID (e.g. "K7F2 was better") in
+    chat. Resolve every ID found against the experiment history and attach a
+    compact description of each image so the AI knows EXACTLY which image the
+    user means. The original message text is kept verbatim at the top."""
+    try:
+        from backend.experiments import find_image_ids_in_text
+        hits = find_image_ids_in_text(message)
+    except Exception:
+        return message
+    if not hits:
+        return message
+    lines: list[str] = ["", "[App] Experiment image references resolved from your message:"]
+    for hit in hits:
+        g, img = hit.get("group") or {}, hit.get("image") or {}
+        lines.append(
+            f"- IMAGE ID {img.get('image_id')} — group '{g.get('group_id')}' "
+            f"(variable: {g.get('variable') or 'not stated'}), role: {img.get('role')}, "
+            f"file: {img.get('filename')}, intent: {img.get('intent') or '(none)'}"
+        )
+    return message + "\n" + "\n".join(lines)
+
+
 # ------------------------------------------------------------------ Progress WebSocket
 
 class AssistantChatRequest(BaseModel):
@@ -1578,7 +1678,9 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Message is empty.")
     try:
         # assistant_reply returns {"reply": str, "actions": [...], "plan": [...]} — pass through as-is.
-        result = await assistant_reply(req.message.strip(), req.history, req.ui_state, req.image_data)
+        # _with_experiment_refs resolves any experiment IMAGE IDs the user typed
+        # (e.g. "K7F2 was better") into full image descriptions for the AI.
+        result = await assistant_reply(_with_experiment_refs(req.message.strip()), req.history, req.ui_state, req.image_data)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     return result
@@ -1598,7 +1700,9 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
         raise HTTPException(status_code=400, detail="Message is empty.")
 
     async def event_source():
-        async for evt in chat_stream(req.message.strip(), req.history, req.ui_state, req.image_data):
+        # _with_experiment_refs resolves any experiment IMAGE IDs the user typed
+        # (e.g. "K7F2 was better") into full image descriptions for the AI.
+        async for evt in chat_stream(_with_experiment_refs(req.message.strip()), req.history, req.ui_state, req.image_data):
             yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(

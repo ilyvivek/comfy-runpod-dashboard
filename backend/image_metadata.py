@@ -196,6 +196,40 @@ def read_intent_metadata(path: Path) -> str | None:
     return str(raw).strip() if raw and str(raw).strip() else None
 
 
+def write_experiment_metadata(path: Path, data: dict[str, Any]) -> bool:
+    """Embed the COMPARISON-EXPERIMENT link (user request 2026-09-24) into the
+    PNG itself as a JSON 'experiment' tEXt chunk.
+
+    Fields: group (the comparison group id), role ("baseline"|"variant"),
+    variable (the one-line tested variable), blinded (bool — the AI's choice),
+    image_id (the short user-typable ID, e.g. "K7F2"). This is IN ADDITION to
+    the per-image 'intent' chunk (unchanged, user mandate 2026-09-24). The
+    viewer uses this chunk to offer the side-by-side Compare view and to show
+    the image ID. Returns True on success.
+    """
+    if not isinstance(data, dict) or not data:
+        return False
+    try:
+        value = json.dumps(data, ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError) as exc:
+        logger.warning("[ImageMeta] Could not serialize experiment metadata for %s: %s.", path, exc)
+        return False
+    return _write_png_text_chunk(path, "experiment", value)
+
+
+def read_experiment_metadata(path: Path) -> dict[str, Any] | None:
+    """Read the 'experiment' JSON chunk embedded in a PNG (if any)."""
+    chunks = _read_png_text_chunks(path)
+    raw = chunks.get("experiment")
+    if not raw or not str(raw).strip():
+        return None
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def extract_generation_info(path: Path) -> dict[str, Any] | None:
     """Parse the embedded ComfyUI 'prompt' graph out of one PNG.
 
@@ -334,6 +368,13 @@ def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict
         intent = read_intent_metadata(f)
         if intent:
             summary["intent"] = intent
+        # EXPERIMENT COMPARISON LINK (user request 2026-09-24): read the
+        # 'experiment' chunk (group / role / variable / blinded / image_id) so
+        # the viewer can offer the side-by-side Compare view and show the
+        # image's short ID.
+        experiment = read_experiment_metadata(f)
+        if experiment:
+            summary["experiment"] = experiment
         entry: dict[str, Any] = {
             "name": f.name,
             "date": f.parent.name,

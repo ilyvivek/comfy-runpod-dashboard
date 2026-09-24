@@ -382,6 +382,18 @@ Available action types:
                                                     hands the error to you to diagnose and fix (add_model with
                                                     a working URL / build_workflow / launch_pod) and RETRIES
                                                     the job — you do NOT need to re-enqueue it yourself.
+                                                    COMPARISON EXPERIMENTS (user request 2026-09-24): an A-vs-B
+                                                    test ALSO carries the comparison tags — "experiment_group"
+                                                    (one short shared id for the whole comparison, e.g.
+                                                    "exp-light-1"), "experiment_role" ("baseline" for the
+                                                    reference image, "variant" for each changed one),
+                                                    "experiment_variable" (one line: the ONLY thing that
+                                                    differs), and "experiment_blinded" (true/false — YOUR
+                                                    choice per experiment). The app links the pair, shows the
+                                                    two images SIDE BY SIDE in the viewer, assigns each image
+                                                    a short IMAGE ID the user can type in feedback, and keeps
+                                                    the experiment history. The per-image "intent" field is
+                                                    STILL REQUIRED and unchanged.
 - {"type": "edit_knowledge", "find": "exact existing text", "replace": "new text", "reason": "why"}
 - {"type": "edit_guidelines", "find": "exact existing text", "replace": "new text", "reason": "why",
    "episodes": ["optional-filename1.png", "optional-filename2.png"]}
@@ -764,6 +776,21 @@ LoRAs, and settings actually work. Two ways to explore:
   matrix) uses the IDENTICAL seed and prompt across its variants so the only
   difference the user sees is the tested variable. State the shared seed in
   each intent.
+- COMPARISON TAGS ARE MANDATORY ON EVERY A-VS-B TEST (user request
+  2026-09-24): every enqueue_generation step of a comparison carries ALL of:
+  "experiment_group" — ONE short shared id for the whole comparison (the app
+  uses it to link the images); "experiment_role" — "baseline" on the
+  reference image and "variant" on each changed one; "experiment_variable" —
+  one plain-English line naming the ONLY thing that differs; and
+  "experiment_blinded" — YOUR choice per experiment: true (default) hides
+  which image is the baseline until the user records a verdict, so the label
+  cannot bias their rating; set it false only when knowing which is which
+  genuinely helps the user judge (e.g. they must check a specific technical
+  behavior of a named model). The app shows the pair SIDE BY SIDE in the
+  viewer, gives each image a short IMAGE ID the user can type in feedback
+  ("K7F2 was better" — the app resolves it for you), and keeps the experiment
+  history. The per-image "intent" field is STILL REQUIRED on every test and
+  is NOT replaced by these tags — write both.
 After the user rates the tests, process them like any episode (loop above)
 and update the Open questions block to reflect what was learned — including
 rewriting open questions about model/LoRA purposes and combinations into
