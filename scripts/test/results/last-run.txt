@@ -1,14 +1,144 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-23 19:29:16 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-23 21:35:24 Central Daylight Time
 ========================================================================
 FAIL  ai_agent_generate.py -> 8/9 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
    OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash).
-   OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 10 min).
-   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_9028fa4ad36e.
+   OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min).
+   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_fa59126c18f5.
    OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
-   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 84 s (target: under 240 s).
-   OK   Agent runs the plan autonomously (no approval cards) - Run ag_9028fa4ad36e finished autonomously: [AgentLoop] Run ag_9028fa4ad36e finished but the generation queue still has 1 job(s) - pod stays up until the queue drains.
-   FAIL  Image generated and saved to outputs/ - THE USER CLOSED THE APP WINDOW (detected at 19:29:09, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
+   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 55 s (target: under 240 s).
+   OK   Agent runs the plan autonomously (no approval cards) - Run ag_fa59126c18f5 finished autonomously: [AgentLoop] Run ag_fa59126c18f5 finished but the generation queue still has 1 job(s) - pod stays up until the queue drains.
+   FAIL  Image generated and saved to outputs/ - 5-MINUTE CAP EXCEEDED - no 'Image saved' log line arrived within 5:00 of the prompt.
+--- Harness progress ---
+21:30:05 Opening the AI Assistant panel...
+21:30:05 Assistant panel open (driver mode: webview2).
+21:30:07 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
+21:30:07 Setting the AI model to the env default: z-ai/glm-5.3-flash
+21:30:07 AI model confirmed: z-ai/glm-5.3-flash
+21:30:09 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+21:30:10 AI started replying with model z-ai/glm-5.3-flash.
+21:30:12 Waiting for the AI's plan card (up to 150s)...
+21:30:50 AI plan card appeared.
+21:30:50 Agent run id: ag_fa59126c18f5.
+21:30:52 Waiting for the pod to launch with the plain base image...
+21:30:54 Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used.
+21:30:56 Waiting for the pod to finish booting (ComfyUI ready)...
+21:32:05 ComfyUI booted in 55 s.
+21:32:07 Agent run finished autonomously (no approvals needed).
+21:32:09 Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...
+--- Last 30 dashboard.log lines ---
+2026-09-23 21:34:04,691 CST [uvicorn.access] INFO: 127.0.0.1:54864 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:34:05,625 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod ryolkpjapdnkk5 was truncated (or rotated) - rewrote the local copy (was 1069 bytes, now 1135).
+2026-09-23 21:34:09,692 CST [uvicorn.access] INFO: 127.0.0.1:54864 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:34:10,180 CST [uvicorn.access] INFO: 127.0.0.1:54864 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-23 21:34:14,715 CST [uvicorn.access] INFO: 127.0.0.1:54864 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:34:16,062 CST [uvicorn.access] INFO: 127.0.0.1:54864 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-23 21:34:18,725 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod ryolkpjapdnkk5 was truncated (or rotated) - rewrote the local copy (was 1135 bytes, now 1234).
+2026-09-23 21:34:19,692 CST [uvicorn.access] INFO: 127.0.0.1:54864 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:34:24,694 CST [uvicorn.access] INFO: 127.0.0.1:54864 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:34:25,196 CST [uvicorn.access] INFO: 127.0.0.1:54864 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-23 21:34:29,700 CST [uvicorn.access] INFO: 127.0.0.1:54864 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:34:31,248 CST [uvicorn.access] INFO: 127.0.0.1:52270 - "GET /api/account HTTP/1.1" 200
+2026-09-23 21:34:31,254 CST [uvicorn.access] INFO: 127.0.0.1:54864 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-23 21:34:32,616 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod ryolkpjapdnkk5 was truncated (or rotated) - rewrote the local copy (was 1234 bytes, now 1333).
+2026-09-23 21:34:34,693 CST [uvicorn.access] INFO: 127.0.0.1:54864 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:34:39,718 CST [uvicorn.access] INFO: 127.0.0.1:62176 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:34:43,543 CST [uvicorn.access] INFO: 127.0.0.1:62176 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-23 21:34:44,845 CST [uvicorn.access] INFO: 127.0.0.1:62176 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:34:45,541 CST [uvicorn.access] INFO: 127.0.0.1:62176 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-23 21:34:46,964 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod ryolkpjapdnkk5 was truncated (or rotated) - rewrote the local copy (was 1333 bytes, now 1399).
+2026-09-23 21:34:49,698 CST [uvicorn.access] INFO: 127.0.0.1:62176 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:34:54,700 CST [uvicorn.access] INFO: 127.0.0.1:62176 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:34:55,762 CST [uvicorn.access] INFO: 127.0.0.1:62176 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-23 21:34:59,403 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod ryolkpjapdnkk5 was truncated (or rotated) - rewrote the local copy (was 1399 bytes, now 1498).
+2026-09-23 21:34:59,698 CST [uvicorn.access] INFO: 127.0.0.1:62176 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:35:00,339 CST [uvicorn.access] INFO: 127.0.0.1:62176 - "GET /api/account HTTP/1.1" 200
+2026-09-23 21:35:04,700 CST [uvicorn.access] INFO: 127.0.0.1:62176 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:35:05,123 CST [uvicorn.access] INFO: 127.0.0.1:62176 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-23 21:35:09,688 CST [uvicorn.access] INFO: 127.0.0.1:62176 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-23 21:35:09,872 CST [uvicorn.access] INFO: 127.0.0.1:60833 - "GET /api/agent/status/ag_fa59126c18f5 HTTP/1.1" 404
+--- Pod status ---
+{'pod_id': 'ryolkpjapdnkk5', 'status': 'running', 'gpu_label': 'RTX 4090 - 24 GB VRAM', 'cost_per_hr': 0.74, 'estimated_cost': 0.0497, 'runtime_minutes': 4, 'runtime_seconds': 241, 'idle_minutes': 4, 'error': '', 'comfy_url': 'https://ryolkpjapdnkk5-8188.proxy.runpod.net', 'comfy_ready': True}
+--- Assistant messages pane ---
+Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
+Create image
+Thinking
+?
+
+Fresh image designed from scratch - greenhouse scene after rain, explicit full nudity.
+
+CONCEPT TRAIL: discarded neon-street puddle at night, thunderstorm rooftop, midnight laundromat, lighthouse keeper's bed, vintage diner booth; kept the steamy greenhouse after rain over the night-train compartment (stronger untold story); seasoned with [OCCASIONAL] shiny skin sheen (wetness look), TeeKays ski-slope chest, and a full-body pose.
+
+Checklist: prompt OK negative OK models OK complete-set OK combo OK pod OK order OK
+
+Model rationale:
+
+gonzaLomoKrea2_v20_bf16 - Krea-2 diffusion model whose recipe the user praised for excellent realism, gorgeous natural breasts, cute face and sensual lighting; the soft sensual look fits a post-rain greenhouse scene better than the raw or cyberpunk alternatives.
+qwen3vl_4b_fp8_scaled + qwen_image_vae - required companions for any Krea-2 UNET set (CLIPLoader + VAELoader).
+RealisticGoodGirlKrea2 (rggl trigger) - realistic hot-girl rendering the user rated excellent for realism and great breasts.
+TeeKaysTittyTime - user-added for the ski-slope chest shape they love; applies since breasts feature.
+wetness_krea2_loraholic - rain-damp glistening skin, matching the OCCASIONAL shiny-oily-skin look.
+snofs_krea_v1_nostrip - explicit uncensored genital detail per its stated purpose.
+
+Settings: 8 steps, CFG 1, euler/simple (Krea-2 turbo range); resolution follows the model (2048?1152).
+
+Proposed plan (13 steps)
+designed prompt
+-> set_prompt: "rggl, photorealistic candid photo of a stunning adult woman in her twenties inside a Victorian glass greenhouse just after rain, warm diffused light through steamed panes, water droplets clinging to her completely nude body and glistening on her skin. Soft hourglass figure with curvy hips and slim waist, large natural supple breasts with a ski-slope chest and small pale areolae, full nudity, shaved, visible pore texture and a rain-slick sheen. She leans back against a mossy stone bench, one hand sliding up her own thigh, wet dark hair clinging to her shoulders, flushed sensual expression, eye-level medium-wide framing with lush green foliage bokeh."
+negative
+-> set_negative_prompt: "bad anatomy, bad hands, extra fingers, deformed, mutated, lowres, jpeg artifacts, watermark, blurry, plastic skin, airbrushed, clothed, censored"
+checkpoint
+-> add diffusion_models: gonzaLomoKrea2_v20_bf16.safetensors - https://civitai.com/api/download/models/3245099
+text encoder
+-> add text_encoders: qwen3vl_4b_fp8_scaled.safetensors - https://huggingface.co/jaybbk/models-moved/resolve/main/qwen3vl/Qwen-3-VL-4B-Scaled-FP8.safetensors
+vae
+-> add vae: qwen_image_vae.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
+realism lora
+-> add loras: RealisticGoodGirlKrea2_krea2_3276695_epoch_10.safetensors - https://civitai.com/api/download/models/3277262
+chest shape lora
+-> add loras: TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2.safetensors - https://civitai.red/api/download/models/3112303?fileId=2992417
+wet skin lora
+-> add loras: wetness_krea2_loraholic.safetensors - https://civitai.com/api/download/models/3079282
+explicit detail lora
+-> add loras: snofs_krea_v1_nostrip.safetensors - https://civitai.com/api/download/models/3089248
+trigger words
+-> set_lora_trigger: "rggl"
+build workflow
+-> build_workflow
+launch pod (auto GPU)
+-> launch_pod
+queue generation
+-> enqueue_generation
+[wait] Sending this plan to the agent engine...
+OK Agent run ag_fa59126c18f5 started - running autonomously (no approvals needed).
+OK Agent run finished.
+? Step 1: designed prompt
+OK Prompt updated.
+? Step 2: negative
+OK Negative prompt updated.
+? Step 3: checkpoint
+OK Model queued: gonzaLomoKrea2_v20_bf16.safetensors (diffusion_models).
+? Step 4: text encoder
+OK Model queued: qwen3vl_4b_fp8_scaled.safetensors (text_encoders).
+? Step 5: vae
+OK Model queued: qwen_image_vae.safetensors (vae).
+? Step 6: realism lora
+OK Model queued: RealisticGoodGirlKrea2_krea2_3276695_epoch_10.safetensors (loras).
+? Step 7: chest shape lora
+OK Model queued: TeeKaysTittyTime_SkiSlopeTiddies_SteepSlopeTiddies_XXL_Kr2.safetensors (loras).
+? Step 8: wet skin lora
+OK Model queued: wetness_krea2_loraholic.safetensors (loras).
+? Step 9: explicit detail lora
+OK Model queued: snofs_krea_v1_nostrip.safetensors (loras).
+? Step 10: trigger words
+OK LoRA trigger updated.
+? Step 11: build workflow
+OK Workflow built from the queued models and saved (wf_239bb1affc6fc641) - it is now the active generation source.
+? Step 12: launch pod (auto GPU)
+OK Pod launch started (RTX 4090 - 24 GB VRAM) - waiting for it to boot.
+? Step 13: queue generation
+OK Enqueued generation job qj_e9a85d3e9668 (position 1) - the pod will generate it when its turn comes.
+[Agent] Run ag_fa59126c18f5 finished: done. (13 step(s) succeeded)
 
 Overall: 0/1 passed, 1 failed. Exit code 1.

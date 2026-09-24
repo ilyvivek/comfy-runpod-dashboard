@@ -40,10 +40,17 @@ DEFAULT_PROMPT = (
     "It must have explicit sexual content and have full body nudity."
 )
 PROMPT = os.getenv("CRD_TEST_PROMPT", DEFAULT_PROMPT)
-# TIMEOUT DEFAULT 10 MIN (user directive 2026-09-23: "increase the time out to
-# 10 minutes for the entire harness"). CRD_TEST_TIMEOUT_MIN still overrides.
-TIMEOUT_MIN = float(os.getenv("CRD_TEST_TIMEOUT_MIN", "10"))
+# TIMEOUT DEFAULT 5 MIN (user mandate 2026-09-24: "the goal is to always get
+# the app running generations end to end in under 5 min, anything over it is a
+# fail, so it should automatically end the test as a failure" — supersedes the
+# 2026-09-23 10-minute directive). CRD_TEST_TIMEOUT_MIN still overrides.
+TIMEOUT_MIN = float(os.getenv("CRD_TEST_TIMEOUT_MIN", "5"))
 HEADLESS = os.getenv("CRD_TEST_HEADLESS", "1") in ("1", "true", "yes")
+# GPU PIN (user request 2026-09-24: "test specific GPUs"): CRD_TEST_GPU picks a
+# GPU by label substring (e.g. "RTX A5000"); empty = the app auto-picks. The
+# harness sets the #gpu-select dropdown like a user would — the frontend sends
+# the selected id with every agent run as user_gpu_id.
+GPU_PIN = os.getenv("CRD_TEST_GPU", "")
 
 # Log milestones (the app's real log lines — see backend/agent_loop.py).
 RUN_STARTED_RE = re.compile(r"\[AgentLoop\] Run (\S+) started")
@@ -160,6 +167,14 @@ async def _setup(harness: dict) -> None:
         await driver.set_baked_image_toggle(False, timeout_s=10.0)
     except Exception as e:  # noqa: BLE001
         print(f"[harness ai_agent_generate] Could not set the baked-image toggle: {e}", flush=True)
+    # GPU PIN (user request 2026-09-24): pin the GPU dropdown when
+    # CRD_TEST_GPU is set (best-effort — a missing option must not abort the
+    # run; the app then auto-picks as before).
+    if GPU_PIN:
+        try:
+            await driver.set_gpu(GPU_PIN, timeout_s=10.0)
+        except Exception as e:  # noqa: BLE001
+            print(f"[harness ai_agent_generate] GPU pin to '{GPU_PIN}' failed (app will auto-pick): {e}", flush=True)
 
 
 def _rest_kill_all_pods() -> str:
@@ -428,37 +443,41 @@ async def _check_run_autonomous(harness: dict) -> dict:
     return {"ok": False, "evidence": f"5-minute timeout reached — the run never finished.\n{await _evidence(harness, run_id)}"}
 
 
-IMAGE_GRACE_S = 90.0  # grace window AFTER the 5-min cap for an image that lands seconds late
+# HARD 5-MINUTE CAP (user mandate 2026-09-24): NO grace window. Anything past
+# the deadline is an automatic FAIL. The old 90 s grace (IMAGE_GRACE_S) is
+# REMOVED — an image landing at 5:07 must NOT count as a success.
+IMAGE_GRACE_S = 0.0
 
 
 async def _check_image(harness: dict) -> dict:
     deadline = harness["deadline"]
     _log(harness, "Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...")
-    # RUN-FINISH JUDGMENT (user mandate 2026-09-23, seen live run 1 of the
-    # 2026-09-22 campaign): the image saved 6 s AFTER the cap expired and the
-    # run finished 'done' — but the old check waited only until the deadline
-    # (already 0 by then) and reported FAIL for a SUCCESSFUL generation. The
-    # wait now uses the deadline OR a 90 s grace window, whichever is longer,
-    # and reports honestly whether the image landed inside the cap or in grace.
-    wait_s = max(_remaining(deadline), IMAGE_GRACE_S)
+    # HARD CAP (user mandate 2026-09-24): wait only until the deadline. An
+    # image landing AFTER the cap is an automatic FAIL — the wait must never
+    # extend past the deadline (no grace window).
+    wait_s = max(0.0, _remaining(deadline))
+    if wait_s <= 0.0:
+        return {"ok": False, "evidence": f"5-minute cap already expired before the image was saved.\n{await _evidence(harness, harness.get('run_id'))}"}
     try:
         matched, event = harness["log_watcher"].wait_for_any([IMAGE_SAVED, GENERATION_FINISHED], timeout_ms=wait_s * 1000)
     except Exception:
-        # Maybe the run already failed — report the run's final status.
+        # Over the cap with no image = automatic FAIL (the mandate).
         run_id = harness.get("run_id")
         if run_id:
             st = harness["http_get"](f"/api/agent/status/{run_id}")
             if st and st.get("run"):
                 r = st["run"]
-                return {"ok": False, "evidence": f"No image was saved. Run status: {r.get('status')}, last_error: {r.get('last_error')}\n{await _evidence(harness, run_id)}"}
-        return {"ok": False, "evidence": f"No 'Image saved' log line within the time budget.\n{await _evidence(harness, harness.get('run_id'))}"}
+                return {"ok": False, "evidence": f"5-MINUTE CAP EXCEEDED — no image was saved in time. Run status: {r.get('status')}, last_error: {r.get('last_error')}\n{await _evidence(harness, run_id)}"}
+        return {"ok": False, "evidence": f"5-MINUTE CAP EXCEEDED — no 'Image saved' log line arrived within 5:00 of the prompt.\n{await _evidence(harness, harness.get('run_id'))}"}
     new_file = _find_new_output(harness, harness.get("outputs_before") or set())
     _log(harness, f"Image saved: {new_file or event['message'][:80]}")
     in_cap = time.time() <= deadline
-    timing = "within the 5-min cap" if in_cap else f"{time.time() - deadline:.0f} s AFTER the cap (grace window)"
+    if not in_cap:
+        # HARD CAP: an image that lands even 1 s late fails (no grace window).
+        return {"ok": False, "evidence": f"Image saved {time.time() - deadline:.1f} s AFTER the 5-minute cap — FAIL per the hard cap (user mandate 2026-09-24). File: {new_file or '(not found)'}"}
     return {
         "ok": True,
-        "evidence": f"Log: {event['message'][:160]} | New output file: {new_file or '(not found in outputs/ yet)'} | Image landed {timing}.",
+        "evidence": f"Log: {event['message'][:160]} | New output file: {new_file or '(not found in outputs/ yet)'} | Image landed within the 5-min cap.",
     }
 
 

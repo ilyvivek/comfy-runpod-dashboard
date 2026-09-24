@@ -200,6 +200,33 @@ class AppDriver:
         self.log(f"AppDriver: 'Use pre-built ComfyUI image' toggle set to {'ON' if on else 'OFF'}.")
         return True
 
+    async def set_gpu(self, label_contains: str, timeout_s: float = 10.0) -> str:
+        """Pick a GPU in the #gpu-select dropdown by matching its LABEL text.
+
+        The frontend sends the selected option's VALUE (the RunPod gpu id) with
+        every agent run as `user_gpu_id`, so a harness-set selection pins the
+        pod's GPU exactly like a user picking from the dropdown. Matches on a
+        SUBSTRING of the label (e.g. "RTX A5000") and dispatches a change event
+        so the app's own handler runs. Returns the matched option's full label.
+        """
+        script = (
+            "() => {"
+            f"  const want = {label_contains!r}.toLowerCase();"
+            "  const sel = document.querySelector('#gpu-select');"
+            "  if (!sel) return null;"
+            "  const opt = [...sel.options].find(o => (o.textContent || '').toLowerCase().includes(want));"
+            "  if (!opt) return null;"
+            "  sel.value = opt.value;"
+            "  sel.dispatchEvent(new Event('change', { bubbles: true }));"
+            "  return opt.textContent;"
+            "}"
+        )
+        label = await self._bounded("set_gpu", self.page.evaluate(script), timeout_s)
+        if label is None:
+            raise TimeoutError(f"AppDriver: set_gpu: no #gpu-select option matching '{label_contains}'.")
+        self.log(f"AppDriver: GPU pinned to '{label}' (was auto).")
+        return label
+
     async def send_prompt(self, text: str, timeout_s: float = 20.0) -> bool:
         """Type the prompt into the chat box and click Send (Enter also works)."""
         await self._bounded("send_prompt.fill", self.page.fill("#assistant-input", text, timeout=timeout_s * 1000), timeout_s + 5)

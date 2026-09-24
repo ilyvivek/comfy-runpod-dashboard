@@ -527,6 +527,13 @@ async def run_case(case_mod, harness: dict) -> dict:
                 # "closed" evidence.
                 if r and "closed" in ((r.get("evidence") or "").lower()):
                     break
+                # USER MANDATE (2026-09-24): the 5-minute cap is a HARD
+                # pass/fail bar — once the cap is exceeded the test must END
+                # immediately as a failure (no further checks, straight to
+                # teardown).
+                if r and (not r.get("ok")) and "5-MINUTE CAP" in ((r.get("evidence") or "").upper()):
+                    print(f"[harness] 5-MINUTE CAP EXCEEDED — ending the test as a failure (user mandate 2026-09-24).", flush=True)
+                    break
         finally:
             if callable(getattr(case_mod, "teardown", None)):
                 _t0 = time.time()

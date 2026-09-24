@@ -1142,21 +1142,40 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         if not models:
             raise RuntimeError("No models are queued — build_workflow needs the queued model set to build a matching graph.")
         params = dict(action.get("params") or {})
+        # STEPS/CFG/SEED FALLBACK TO THE FORM STATE (fix 2026-09-24, seen live
+        # 21:18 run ag_1d163fc7f19e): the AI's build_workflow action often says
+        # "Settings: 12 steps, CFG 1" in its REPLY prose but does not repeat
+        # steps/cfg inside the action params. Meanwhile the generate step's
+        # params come from the UI form (steps=25/cfg=7 — Flux-era HTML
+        # defaults), and ComfyClient's parameter injection APPLIES those to the
+        # finished workflow — overriding the 12/cfg-1 the workflow was built
+        # with. Result: a 25-step cfg-7 render on a turbo model (~3 min of
+        # sampling alone) blew the 5-minute cap. Fix: when the build action
+        # itself does not carry steps/cfg/sampler/scheduler, fall back to the
+        # CURRENT FORM STATE first, and only then to turbo-appropriate
+        # defaults (12 steps, cfg 1, euler/normal) — never the Flux-era 28/7.
+        _form = _server_form_state or {}
+        steps = int(params.get("steps") or _form.get("steps") or 12)
+        cfg = float(params.get("cfg") or _form.get("cfg") or 1.0)
+        sampler = str(params.get("sampler") or _form.get("sampler") or "euler")
+        scheduler = str(params.get("scheduler") or _form.get("scheduler") or "normal")
+        seed = int(params.get("seed") or _form.get("seed") or 0)
+        denoise = float(params.get("denoise") or 1.0)
         graph = build_workflow_from_models(
             models=models,
             prompt=str(params.get("prompt") or ""),
             negative_prompt=str(params.get("negative_prompt") or ""),
-            steps=int(params.get("steps") or 28),
-            cfg=float(params.get("cfg") or 7.0),
-            sampler=str(params.get("sampler") or "dpmpp_2m"),
-            scheduler=str(params.get("scheduler") or "karras"),
+            steps=steps,
+            cfg=cfg,
+            sampler=sampler,
+            scheduler=scheduler,
             # RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20):
             # 0 = let build_workflow_from_models use the SELECTED model's max
             # at 16:9 (Krea-2 -> 2K 2048x1152 since 2026-09-20).
             width=int(params.get("width") or 0),
             height=int(params.get("height") or 0),
-            seed=int(params.get("seed") or 0),
-            denoise=float(params.get("denoise") or 1.0),
+            seed=seed,
+            denoise=denoise,
         )
         wid = save_ai_workflow(
             name=str(action.get("name") or "AI-composed from queued models"),
@@ -1165,6 +1184,18 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             custom_nodes=action.get("custom_nodes") or [],
         )
         _server_workflow_id = wid
+        # KEEP FORM STATE IN SYNC (same fix): the generate step merges the form
+        # state over its own params, so the form must carry the SAME values the
+        # workflow was just built with — otherwise the UI's 25/7 defaults leak
+        # back into the submitted graph via ComfyClient's parameter injection.
+        for _k, _v in (("steps", steps), ("cfg", cfg), ("sampler", sampler), ("scheduler", scheduler), ("seed", seed)):
+            _server_form_state[_k] = _v
+        logger.info(
+            "[AgentLoop] build_workflow applied settings: steps=%s cfg=%s sampler=%s/%s (from action=%s form=%s defaults=only-if-missing).",
+            steps, cfg, sampler, scheduler,
+            {k: action.get("params", {}).get(k) for k in ("steps", "cfg", "sampler", "scheduler", "seed")},
+            {k: (_server_form_state or {}).get(k) for k in ("steps", "cfg")},
+        )
         return f"Workflow built from the queued models and saved ({wid}) — it is now the active generation source."
 
     if action_type == "edit_workflow":

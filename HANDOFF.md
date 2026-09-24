@@ -1,7 +1,39 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-twenty-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-twenty-second handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 122 (2026-09-24) — SPEED/CONSISTENCY CAMPAIGN: HARD 5-MIN CAP RESTORED + GPU COMPARISON + STEPS/CFG OVERRIDE BUG FIXED (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user asked for harness runs until 3 CONSECUTIVE successful generations (prompt "Create image",
+5-min timeout) after reporting slow/broken generations. DONE: (1) HARD CAP RESTORED in
+scripts/test/cases/ai_agent_generate.py — TIMEOUT_MIN default back to 5 (supersedes the 2026-09-23
+10-min directive), IMAGE_GRACE_S removed (was 90 s), _check_image now FAILS the instant the image
+lands after the deadline, and harness.py run_case ENDS THE TEST on any "5-MINUTE CAP" evidence.
+(2) GPU PIN added (test-only, NOT bundled): AppDriver.set_gpu(label_contains) +
+CRD_TEST_GPU env var (e.g. "RTX 4090"); the driver sets the gpu-select dropdown like a user, the
+app sends user_gpu_id with every agent run. (3) STEPS/CFG OVERRIDE BUG FIXED (backend/agent_loop.py
+build_workflow, seen live 21:18 run ag_1d163fc7f19e): the AI's build_workflow action often omits
+steps/cfg from its params, the old code fell back to Flux-era defaults (28/7.0), and the UI form's
+25/7 HTML defaults were then injected over the finished workflow by ComfyClient — a 25-step cfg-7
+render on a turbo model (~3 min sampling alone) blew the cap. FIX: fallback order is now
+action params then _server_form_state then turbo-appropriate defaults (12 steps, cfg 1.0,
+euler/normal) AND the form state is SYNCED to the built values so generate cannot re-apply 25/7.
+Verified live 21:30 run ag_fa59126c18f5: "build_workflow applied settings: steps=8 cfg=1.0
+sampler=euler/simple". exe REBUILT — ALL MARKERS IN BUNDLE.
+GPU COMPARISON (prompt "Create image", hard 5-min cap): RTX 4090 SECURE $0.74/hr actual —
+PASS 3:32 (boot 121 s, 8-step render ~35 s) AND PASS 2:41 (boot 56 s) = STREAK 2; RTX 3090
+COMMUNITY $0.22/hr — boots 55-269 s, ~6.2 s/step; RTX A5000 ($0.27) and RTX 3090 Ti ($0.46)
+were both SOLD OUT on Community AND Secure clouds at test time (HTTP 500 "no instances currently
+available") — the ladder correctly fell to 3090; the A5000-attempt image landed 5:06 (6 s over
+cap). VERIFIED FACTS: availability is per-minute; "stall" popups at 100% during boot are a
+REPORTING ARTIFACT (aria2c finalize/verify shows no growth; real speeds were 52-110 MiB/s avg);
+recipe library has NO stored size_mb (7 HEADs per launch, ~1 s each). UNDIAGNOSED (next session,
+FIRST): the LAST run ag_fa59126c18f5 (4090, boot 55 s OK, steps=8/1 applied) still produced NO
+image and NO ComfyClient progress lines between 21:32:05 and 21:35:09 — the GenQueue worker
+started 21:31:09 with job qj_e9a85d3e9668 (gonzaLomo+6 models) but generation progress never
+appeared; read the tail of dist/dashboard.log + dist/pod_logs/ryolkpjapdnkk5/20260923_213108/
+to find why (queue worker stuck on live-download? ComfyClient connect? job never started?). THEN
+resume the streak goal (2 passes so far; need 3 consecutive) with CRD_TEST_GPU=RTX 4090.
+CONFUSION LEDGER: unchanged (4 model-purpose UNKNOWNs; pending edit_model_notes cards).
 **START HERE — SESSION 121 (2026-09-24) — BOTH REPLY-FORM GUARDS DELETED + COLOR GRADING + TALLER FEEDBACK BOX + TARBALL DIAGNOSTICS (exe REBUILT + ALL MARKERS IN BUNDLE, pending user verification):**
 the user said "mods to make" (§20.1 protocol) and reported: "I gave feedback, but the AI did not
 allow me to approve any guideline edits because it didn't make any." ROOT CAUSE (log evidence
