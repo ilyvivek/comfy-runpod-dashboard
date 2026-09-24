@@ -1,7 +1,38 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-Written 2026-09-24 (hundred-and-thirtieth handoff). Next chat: read `AGENTS.md` (auto-loaded,
+Written 2026-09-24 (hundred-and-thirty-first handoff). Next chat: read `AGENTS.md` (auto-loaded,
 now at `.roo/rules/AGENTS.md`) plus this file, then continue with the pending work in Section 3.
+**START HERE — SESSION 131 (2026-09-24) — OPENROUTER KEY FIXED + TO-VERIFY CAMPAIGN (NO GENERATION): LINES 29/39/41 VERIFIED, 31/35 DEFERRED, 37 DROPPED (test-only files; NO exe rebuild needed):**
+the user reported "unable to send a message to the AI agent" and asked for a harness campaign on the
+Mods_to_make.md To-verify items. (1) ROOT CAUSE + FIX: OpenRouter answered HTTP 401 "User not found"
+(archived log dashboard.log.2026-09-24-openrouter-401-archived, former lines 44662/44683) — the key
+in dist\.env was DEAD, NOT an app bug (fresh_env_key reads dist\.env per request and worked as
+designed; probe via the FREE GET openrouter.ai/api/v1/key verified old key 401, new key 200
+usage=0). The user supplied a fresh key from the vivek.ily26@gmail.com account; it is now in
+dist\.env line 14. The RunPod account (epicviv987) is unrelated and was never broken. (2) USER
+DIRECTION: NO image generation this session ("forget about image generation, we need to fix it" —
+generation debugging is the NEXT focus); line 37 (repeat-uniqueness) and its
+ai_agent_repeat_generations case DROPPED entirely; line 35 deferred. (3) LINE 39 STALL SEARCH
+VERIFIED LIVE against the real pipeline (no pod): lustify (stalled in run 1) -> 31 HEAD-verified
+civarchive candidates; realismByStableYogi (the ORIGINAL complaint) -> 3 civarchive-NAME candidates
+(the session-130 name fallback works); NO candidate ever equaled a stalled URL or its red/com twin;
+every candidate carries its Source label. (4) LINE 41 ASK-AI VERIFIED: NEW test-only harness case
+scripts/test/cases/ask_ai_viewer.py PASS 8/8 — viewer opens on an existing image, Ask-AI pane opens,
+"Include image" checkbox OFF by default, "Ask AI sent" logged, AI replied citing the image's recipe
+details (loras/steps/cfg) plus its lighting/mood; NO pod. (5) LINE 29 COMPARISON VERIFIED: NEW
+test-only case scripts/test/cases/compare_experiments_ui.py PASS 4/4 — /api/experiments/batch
+returns ONE run batch with the viewed image first (session-128 run-batching holds); the compare pane
+opens with grid + pre-ticked feedback slot + include-images checkbox + send button; split-stage
+ready; NO pod. (6) RUN 1 (ai_agent_generate) independence evidence: fresh concept + full CONCEPT
+TRAIL (4 discards) + fresh 3-model queue, zero reuse; stall detection + StallHistory fired live; the
+5-min cap was missed ONLY by a slow 7 GB download at 1-2 MB/s on COMMUNITY A4500 (NOT debugged per
+user direction). (7) HYGIENE: dashboard.log rotated to
+dist/dashboard.log.2026-09-24-openrouter-401-archived; stray root stall_history.json (source-mode
+test artifact) deleted; stall_history.json added to .gitignore. WATCH: Ask-AI fetches
+/api/tracking/episode/ with an EMPTY filename when no image is open (harmless 404, 11:53:16) — a
+frontend guard candidate; the stall popup re-relays the same stall ~10x during one download (noisy);
+terminate-404s after teardown are benign (RunPod already killed the pod; kill_pods confirmed 0).
+CONFUSION LEDGER: unchanged (4 model-purpose UNKNOWNs from 2026-09-23).
 **START HERE — SESSION 130 (2026-09-24) — MODS_TO_MAKE "NOW" (9 ITEMS): STALL-SEARCH NAME FALLBACK + CIVARCHIVE HOST + VIEWER FOCUS GUARD + CLIPBOARD FIX + FRESH OPENROUTER KEY + FEEDBACK PREFILL + AI INSTRUCTIONS + STRAY-POD SCANNER + NON-CIVITAI FALLBACK + SCROLL FIX (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user said "mods to make" (§20.1 protocol; user added the civarchive-URL mod mid-session at
 Mods_to_make.md line 25). ALL Now items implemented in one pass, ONE rebuild. (1) STALL SEARCH
@@ -2476,6 +2507,21 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3BM. GENERATION DEBUGGING IS THE USER'S STATED NEXT FOCUS (session 131, 2026-09-24)
+
+The user paused ALL generation testing mid-campaign: "forget about image generation, because we
+need to fix it." The one hard fact to start from (run 1, ag_a5cade1de195, pod di16jiwz2gulbc,
+COMMUNITY RTX A4500): the 6.83 GB lustify checkpoint downloaded at 1-2 MB/s (ETA 2-5 min at the
+tail) and the 5-min cap was missed while the download was still at ~98-100%. Prior sessions proved
+the SAME file class downloads at 52-110 MiB/s average on healthy nodes — so this is node/CDN speed
+variance, not an app bug, but the user wants the generation path fixed/hardened. Also open from the
+campaign log: (a) the stall popup re-relays the SAME stall ~10x during one download (noisy — a
+dedupe/once-per-download guard candidate); (b) Ask-AI fetches /api/tracking/episode/ with an EMPTY
+filename when no image is open (harmless 404 — frontend guard candidate); (c) knowledge enrichment
+still 404s on two dead Civitai version ids (David Dubnitskiy /model-versions/2196819, PAWGK2.2
+/model-versions/3099666) every launch. To-verify verdicts delivered to the user (lines 29/39/41
+VERIFIED — user may delete; 31/35 deferred until generation testing resumes; 37 dropped by user).
+
 ### 3BL. VERIFY THE SESSION-124 QUEUE-RACE FIXES (2026-09-24, exe REBUILT — pending user verification)
 
 The user verifies in the app (rule 8a — the AI does NOT run tests; the harness campaign already
@@ -4549,6 +4595,14 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
   Krea-2 error, and the model declined to help with the explicit prompt. The
   code fix is what matters; the refusal is model behavior, not a bug.
 ## 4. Verified facts to keep (do not re-diagnose)
+
+- **OpenRouter key health check (session 131, 2026-09-24):** `GET https://openrouter.ai/api/v1/key`
+  with `Authorization: Bearer <key>` is a FREE, zero-cost validity probe that returns the key's own
+  label/usage/limit (never spends, never needs a pod). HTTP 200 = valid; HTTP 401 body
+  `{"error":{"message":"User not found.","code":401}}` = the key no longer maps to an account
+  (deleted key or wrong/deleted account) — the exact error the app logs when a dead key is in
+  dist\.env. The OpenRouter account is vivek.ily26@gmail.com; the RunPod account (epicviv987) is a
+  different service and unrelated.
 
 - **PARTIAL-FILE RACE (2026-09-22, seen live pod `bfxc6gf2pqkwy2`, FIXED in session 96):** a model whose BOOT download stalls partway leaves a PARTIAL file on the pod; ComfyUI's folder scan LISTS that partial file, so "the file is visible" does NOT mean "the download finished". The queue's `_ensure_models` treated visibility as completeness and submitted ~2 s later → ComfyUI died with `ValueError: The safetensors header is too large` (the first 8 bytes of a half-written/HTML file decode to a garbage header length). FIXED: `_wait_downloads_settle()` in [`backend/generation_queue.py`](backend/generation_queue.py) polls BOTH pod download stores (`/downloads` live + `/progress.json` boot) and waits until NO needed filename reports status "active" — pass 1 BEFORE the visibility check (all job models), pass 2 after a live download; 300 s timeout proceeds with a loud warning (NO new kill threshold — AGENTS.md 5a). If a future generation dies with "safetensors header is too large", check whether the exe predates session 96.
 - **The harness abort evidence is UNAMBIGUOUS (2026-09-22, session 96):** `_mark_app_closed()` / `_app_closed_evidence()` in [`scripts/test/harness.py`](scripts/test/harness.py) — the report says "THE USER CLOSED THE APP WINDOW (detected at HH:MM:SS, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed))". Verified live 17:50:53 + 17:54:57 (both user closes, abort within ~1 s). The user CONFIRMED they were closing the window manually during runs.

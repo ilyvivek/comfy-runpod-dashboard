@@ -1,5 +1,9 @@
 Now: 
 
+
+
+To verify: 
+
 I have reason to believe that the search with AI tool in the stall popup (and possible elsewhere too) is not working properly. There was a model that stalled recently (realism by stable yogi) and I clicked the search with AI buttton, but it returned nothing. But, I then I searched manually on Civarchive.com and found at least two other mirrors with different URLs. Why didn't it present those other URLs too from all the sites at the same time? The AI search in the stall popup always needs to search each location, not just the first Civitai Red page, and then present all the URLs from all search locations. 
 
 Now when I have multiple images in queue and the first one generates and the feedback window appears and I am typing out the feedback while the second image is being generated, it resets my feedback and displays the second image in the viewer once the second image generates, which is really annoying. Instead, if there is another image viewer open, any other image generations should not be displayed immediately. It should just silently be added to the gallery for the user to open after they are done with the first image. 
@@ -23,8 +27,6 @@ Now, I realize we have the app look for the model info from Civitai, but current
 Now, there is so much latency when I am scrolling and it is not smooth. This appeared after the comparison panel mods and fixes. What happened?
 
 I have been getting this error: "✕ add_model url host 'civarchive.com' is not a known model host. The model must pull from huggingface.co / civitai.com / civitai.red / github.com." Is this an app side error where it cannot use model URLs directly from civarchive? Let's fix it.
-
-To verify: 
 
 I want to refine the Experiment feature. How can we make it better and more effective? One thing I am thinking is to make some sort of comparison tests so that the AI can change one variable to understand how it affects the image and what the user things about that variable change. With this comparison test, it should develop a baseline and experiment image and then the app should know somehow to display both of those images side by side as a part of that experiment. The AI needs to communicate with the app to do this. What do you think? How can we make this even better? Enhancements? Blind spots? Quality of life upgrades? 
 
