@@ -1,5 +1,32 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 136 (2026-09-24) — FAILURE REDEFINED (THRESHOLD-CROSSING) + LIVE YELLOW SLOW-BOOT BANNER + SORT CONTROLS + STATS RESET (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user's L4/SECURE run (15:26-15:32) exposed a REAL BUG: downloads crawled to
+100% at 0 MB/s, the USER terminated the pod at 15:32:17, the health check
+aborted on "pod status is now offline" and that ABORT path recorded NOTHING —
+boot_failures stayed 0 (dist/gpu_stats.json proof) and no cooldown fired.
+USER-APPROVED REDEFINITION: a FAILURE is recorded at the EXACT MOMENT startup
+crosses the boot-failure threshold (default 180 s) — counted ONCE, no matter
+what happens after (generation, error, user termination); the CLOCK is
+running_since (the SAME clock as the top panel's active-time display,
+runpod_manager state.running_since from RunPod lastStartedAt) with fallback to
+loop start; a pod dying BEFORE the threshold is also a failure (abort path,
+guarded by _failure_recorded so nothing double-counts); boot-complete records
+a SUCCESS only when ready UNDER the threshold (a ready-at-4-min boot does NOT
+reset the cooldown streak); the give-up path is guarded too (watchdog always
+fires first). NEW slow_boot event (rides on_progress -> _relay_boot_progress
+websocket channel): frontend shows a PERSISTENT yellow banner in Live Progress
+(window.__slowBootCounted, reset on each new launch via resetBootStages) —
+"⏱ Boot failure counted — ComfyUI was not ready within 3 min..." + error log +
+error toast at the crossing moment. RELIABILITY PANEL: "ok" renamed to
+"success(es)", errors + failures ALWAYS visible (not only >0), NEW sort row
+(gpu-stats-sort dropdown: ratio = successes/(successes+boot failures), avg
+boot, name, price, VRAM + gpu-stats-sort-dir ↑Asc/↓Desc toggle; persisted in
+localStorage gpuStatsSortKey/Dir; refreshGpuStats sorts via
+gpuStatsSortPairs()). STATS RESET (user request): dist/gpu_stats.json +
+dist/gpu_cooldowns.json DELETED — every pair starts from zero. VERIFY:
+node --check + 213 frontend IDs none missing + py_compile + build → ALL
+MARKERS IN BUNDLE. PENDING: user verification (test steps in chat).
 **START HERE — SESSION 135 (2026-09-24) — ERROR vs FAILURE SPLIT + AUTOMATIC BOOT-FAILURE COOLDOWNS (exe REBUILT + ALL MARKERS PASS + smoke tests 7/7; committed with this handoff):**
 the user redefined the GPU stats: the old "failed" counter is now an ERROR (a
 generation that threw and saved no image — workflow/models signal); a FAILURE

@@ -544,6 +544,9 @@ function resetBootStages() {
         el.className = "boot-stage";
         el.querySelector(".boot-label").textContent = bootDefaultLabels[el.dataset.stage];
     }
+    // SLOW-BOOT flag (user request 2026-09-24): each new launch starts with a
+    // clean failure banner state.
+    window.__slowBootCounted = false;
     // Stage 1 starts working the moment Launch Pod is pressed.
     bootStageEls[0].className = "boot-stage active";
     log("Pod launch started — tracking boot progress (template → pod running → ComfyUI online → models ready).");
@@ -586,8 +589,17 @@ function handleBootProgress(data) {
 
     // Stall warning banner (user mandate 2026-08-25): warn at ~1 min of zero
     // growth; the backend auto-terminates at 5 minutes to stop billing.
+    // SLOW-BOOT (user request 2026-09-24): once the failure threshold has been
+    // crossed (window.__slowBootCounted), the SAME yellow banner shows the
+    // boot-failure note persistently — even while downloads keep moving — so
+    // the counted failure is visible the whole time the pod is starting.
     const banner = $("boot-stall-banner");
-    if (data.stalled || data.terminating) {
+    if (window.__slowBootCounted) {
+        const mins = Math.round((data.threshold_s || 180) / 60);
+        $("boot-stall-text").textContent =
+            `⏱ Boot failure counted — ComfyUI was not ready within ${mins} min. The pod is still starting; this failure is saved for the current GPU + cloud pair no matter what happens next.`;
+        banner.hidden = false;
+    } else if (data.stalled || data.terminating) {
         $("boot-stall-text").textContent = data.terminating
             ? "The download made no progress for 5 minutes — the pod was auto-terminated to stop billing."
             : `No download progress for ${Math.round(data.stall_minutes || 0)} minute(s) — it may be stuck. You can terminate the pod to stop billing.`;
@@ -604,6 +616,22 @@ function handleBootProgress(data) {
     if (data.stalled_model) {
         showStallPopup(data.stalled_model);
     }
+
+    // SLOW-BOOT FAILURE BANNER (user request 2026-09-24): when startup crosses
+    // the failure threshold the backend records ONE failure for this GPU+cloud
+    // pair (counted no matter what happens next) and relays this event. Show a
+    // persistent yellow banner so the user SEES the failure was counted — the
+    // pod keeps booting and may still generate.
+    if (data.slow_boot) {
+        const mins = Math.round((data.threshold_s || 180) / 60);
+        log(`BOOT FAILURE counted: ComfyUI was not ready within ${mins} min on ${data.gpu || "the current GPU"} (${data.cloud || ""}). This failure is saved for that GPU + cloud pair no matter what happens next.`, "err");
+        toast(`Boot failure counted for ${data.gpu || "GPU"} — not ready within ${mins} min.`, "error");
+    }
+    // Keep a session flag so the yellow banner STAYS visible once the
+    // threshold has been crossed (the boot-progress events keep arriving and
+    // would otherwise hide the stall banner each tick).
+    if (window.__slowBootCounted === undefined) window.__slowBootCounted = false;
+    if (data.slow_boot) window.__slowBootCounted = true;
 
     // Log only on meaningful change so the log stays readable.
     const sig = `${data.stage}|${data.current_file}|${pct}|${(data.failed_files || []).join(",")}`;
@@ -4691,18 +4719,62 @@ function renderGpuPrefChips() {
     }
 }
 
+// SORT STATE (user request 2026-09-24): criteria + direction for the GPU
+// reliability rows, kept in module state so a refresh keeps the user's pick.
+let gpuStatsSortKey = localStorage.getItem("gpuStatsSortKey") || "ratio";
+let gpuStatsSortAsc = localStorage.getItem("gpuStatsSortDir") === "asc";
+
+function gpuStatsSortPairs(pairs) {
+    const key = gpuStatsSortKey;
+    const dir = gpuStatsSortAsc ? 1 : -1;
+    const priceOf = (p) => {
+        const g = (Array.isArray(state.gpus) ? state.gpus : []).find((x) => x.id === p.gpu_id);
+        if (!g) return 0;
+        return (p.cloud || "").toUpperCase() === "SECURE"
+            ? (g.secure_price || g.cost_per_hr || 0)
+            : (g.community_price || g.cost_per_hr || 0);
+    };
+    const vramOf = (p) => ((Array.isArray(state.gpus) ? state.gpus : []).find((x) => x.id === p.gpu_id)?.vram_gb) || 0;
+    // Success/failure ratio: successes / (successes + failures). Boot failures
+    // only (errors are a workflow signal, not a GPU one); a pair with no
+    // failures sorts above one with failures at equal successes.
+    const ratioOf = (p) => {
+        const s = Number(p.generations_ok || 0);
+        const f = Number(p.boot_failures || 0);
+        return (s + f) === 0 ? -1 : s / (s + f);
+    };
+    const val = (p) => {
+        switch (key) {
+            case "avg_boot": return (p.avg_boot_s == null ? Infinity : Number(p.avg_boot_s));
+            case "name": return String(p.label || p.gpu_id || "").toLowerCase();
+            case "price": return priceOf(p);
+            case "vram": return vramOf(p);
+            case "ratio":
+            default: return ratioOf(p);
+        }
+    };
+    return [...pairs].sort((a, b) => {
+        const va = val(a), vb = val(b);
+        if (typeof va === "string" || typeof vb === "string") {
+            return String(va).localeCompare(String(vb)) * dir;
+        }
+        return (va - vb) * dir;
+    });
+}
+
 async function refreshGpuStats() {
     const card = $("gpu-stats-card");
     const rowsBox = $("gpu-stats-rows");
     if (!card || !rowsBox) return;
     const res = await api("/api/gpu/stats");
-    const pairs = Array.isArray(res?.pairs) ? res.pairs : [];
+    let pairs = Array.isArray(res?.pairs) ? res.pairs : [];
     rowsBox.replaceChildren();
     if (!pairs.length) {
         card.hidden = true;
         return;
     }
     card.hidden = false;
+    pairs = gpuStatsSortPairs(pairs);
     for (const p of pairs) {
         const row = document.createElement("div");
         row.className = "gpu-stat-row";
@@ -4748,9 +4820,9 @@ async function refreshGpuStats() {
             `<span>${p.launches} launch(es)</span>` +
             `<span>${boot}</span>` +
             `<span>${p.stalls} stall(s)</span>` +
-            `<span class="ok">${p.generations_ok} ok</span>` +
-            (p.errors ? `<span class="bad">${p.errors} error(s)</span>` : "") +
-            (p.boot_failures ? `<span class="bad">${p.boot_failures} failure(s)</span>` : "");
+            `<span class="ok">${p.generations_ok} success(es)</span>` +
+            `<span class="bad">${p.errors || 0} error(s)</span>` +
+            `<span class="bad">${p.boot_failures || 0} failure(s)</span>`;
         const actions = document.createElement("div");
         actions.className = "gpu-stat-actions";
         // COOLDOWN CHIP (user request 2026-09-24): show the remaining
@@ -5095,6 +5167,30 @@ async function init() {
             } catch (err) {
                 toast(`Threshold not saved: ${err?.message || String(err)}`, "error");
             }
+        });
+    }
+
+    // SORT CONTROLS (user request 2026-09-24): criteria dropdown + asc/desc
+    // toggle for the GPU reliability rows. Persisted in localStorage; changing
+    // either re-renders the rows immediately.
+    const sortSel = $("gpu-stats-sort");
+    const sortDirBtn = $("gpu-stats-sort-dir");
+    if (sortSel) {
+        sortSel.value = gpuStatsSortKey;
+        sortSel.addEventListener("change", () => {
+            gpuStatsSortKey = sortSel.value;
+            localStorage.setItem("gpuStatsSortKey", gpuStatsSortKey);
+            refreshGpuStats();
+        });
+    }
+    if (sortDirBtn) {
+        const paintSortDir = () => { sortDirBtn.textContent = gpuStatsSortAsc ? "↑ Asc" : "↓ Desc"; };
+        paintSortDir();
+        sortDirBtn.addEventListener("click", () => {
+            gpuStatsSortAsc = !gpuStatsSortAsc;
+            localStorage.setItem("gpuStatsSortDir", gpuStatsSortAsc ? "asc" : "desc");
+            paintSortDir();
+            refreshGpuStats();
         });
     }
 

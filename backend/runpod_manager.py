@@ -2341,10 +2341,79 @@ class RunPodManager:
         t_start = time.time()
         last_heartbeat = 0.0
         last_waiting_broadcast = 0.0  # throttle for the "waiting for ComfyUI" UI event (fix 2026-09-20)
+        # THRESHOLD-CROSSING FAILURE WATCHDOG (user decision 2026-09-24): a
+        # FAILURE is recorded at the exact moment startup passes the user's
+        # boot-failure threshold (default 180 s) — WHILE THE POD IS STILL
+        # RUNNING — and counts ONCE no matter what happens afterwards
+        # (successful generation, error, user termination). If the pod dies
+        # BEFORE the threshold it never got a fair chance: that is also a
+        # failure (handled by the abort path below). The watchdog NEVER kills
+        # or terminates anything — the pod keeps booting normally.
+        try:
+            from backend.gpu_preferences import boot_failure_threshold_s as _thr_s
+            _fail_threshold_s = _thr_s()
+        except Exception:
+            _fail_threshold_s = 180.0
+        _failure_recorded = False
         while time.time() < deadline:
+            # Watchdog: cross the threshold while still booting -> ONE failure.
+            # CLOCK (user request 2026-09-24): use the SAME clock the top
+            # panel's active-time display uses — running_since (billing
+            # start) — so "the threshold crossed" matches what the user
+            # SEES. Falls back to loop start only when running_since is
+            # not set yet.
+            _clock_start = self.state.running_since if self.state.running_since > 0 else t_start
+            _elapsed = time.time() - _clock_start
+            if not _failure_recorded and not self.state.comfy_ready and _elapsed >= _fail_threshold_s:
+                _failure_recorded = True
+                logger.warning(
+                    "[PodManager] BOOT FAILURE recorded at the %.0f s mark (user threshold %.0f s) — ComfyUI was not ready in time. The failure counts for this GPU+cloud pair no matter what happens next (the pod keeps booting and may still generate).",
+                    _elapsed, _fail_threshold_s,
+                )
+                try:
+                    from backend.gpu_cooldowns import record_outcome
+                    from backend.gpu_stats import record_boot_failure
+                    record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
+                                   reason=f"ComfyUI was not ready at the {_fail_threshold_s:.0f} s mark (still booting)")
+                    record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
+                except Exception as _cd_exc:
+                    logger.info("[PodManager] GPU cooldown threshold record failed (%s) — cooldowns only.", _cd_exc)
+                if on_progress:
+                    try:
+                        await on_progress({
+                            "type": "slow_boot",
+                            "slow_boot": True,
+                            "threshold_s": round(_fail_threshold_s),
+                            "elapsed_s": round(_elapsed),
+                            "gpu": self.state.gpu_label or self.state.gpu_id or "",
+                            "cloud": self.state.cloud_type or "",
+                        })
+                    except Exception as exc:
+                        logger.warning("[PodManager] Slow-boot callback failed: %s", exc)
             if self.state.status not in ("starting", "running", "creating"):
                 logger.warning("[PodManager] Aborting health check — pod status is now %s.", self.state.status)
                 await _emit(3, f"Health check aborted — pod entered state '{self.state.status}'", "failed")
+                # BOOT OUTCOME -> FAILURE (user request 2026-09-24, seen live
+                # 15:32 run): if the pod goes away BEFORE the threshold, it
+                # never got a fair chance to start — that is a failure too
+                # (the threshold-crossing watchdog can never fire for a dead
+                # pod). The failure was ALREADY counted by the watchdog when
+                # the threshold passed first; only record here when it did not
+                # (_failure_recorded False). NEVER records anything for a boot
+                # that already succeeded.
+                if not self.state.comfy_ready and not _failure_recorded:
+                    try:
+                        from backend.gpu_cooldowns import record_outcome
+                        from backend.gpu_stats import record_boot_failure
+                        _why = {
+                            "terminating": "the pod was terminated before ComfyUI could start",
+                            "offline": "the pod went offline before ComfyUI could start",
+                            "failed": "the pod failed before ComfyUI could start",
+                        }.get(self.state.status, f"the pod entered state '{self.state.status}' before ComfyUI could start")
+                        record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False, reason=_why)
+                        record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
+                    except Exception as _cd_exc:
+                        logger.info("[PodManager] GPU cooldown abort record failed (%s) — cooldowns only.", _cd_exc)
                 return False
             if not stage2_done and self.state.status == "running":
                 # Boot stage 2 of 4: RunPod reports the pod as RUNNING.
@@ -2385,36 +2454,27 @@ class RunPodManager:
                                     timeout - (deadline - time.time()))
                     except Exception as _gs_exc:
                         logger.info("[PodManager] GPU stats boot record failed (%s) — stats only.", _gs_exc)
-                    # BOOT OUTCOME -> COOLDOWN (user request 2026-09-24): a pod
-                    # session is a BOOT FAILURE when its ENTIRE startup (deploy
-                    # -> this HTTP-200 moment) took longer than the user's
-                    # threshold (default 180 s), otherwise a SUCCESS. Two
-                    # consecutive failures start an automatic cooldown for the
-                    # pair (backend/gpu_cooldowns.py). This NEVER kills or
-                    # terminates anything — the pod keeps booting and generating
-                    # either way; it only feeds the auto-select ordering.
-                    try:
-                        from backend.gpu_preferences import boot_failure_threshold_s
-                        from backend.gpu_cooldowns import record_outcome
-                        _boot_s = timeout - (deadline - time.time())
-                        _thr = boot_failure_threshold_s()
-                        if _boot_s > _thr:
-                            logger.warning(
-                                "[PodManager] BOOT FAILURE (slow boot): startup took %.0f s — over the user's %.0f s threshold (the pod still boots and generates; only the cooldown stats are fed).",
-                                _boot_s, _thr,
-                            )
-                            record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
-                                           reason=f"startup took {_boot_s:.0f} s (threshold {_thr:.0f} s)")
-                            try:
-                                from backend.gpu_stats import record_boot_failure
-                                record_boot_failure(self.state.gpu_id, self.state.cloud_type, _boot_s)
-                            except Exception as _bf_exc:
-                                logger.info("[PodManager] GPU stats boot-failure record failed (%s) — stats only.", _bf_exc)
-                        else:
+                    # BOOT OUTCOME (user decision 2026-09-24, revised): the
+                    # FAILURE was ALREADY recorded by the threshold-crossing
+                    # watchdog in the loop above (at the 3-min mark, while the
+                    # pod was still running) — a failure that was counted stays
+                    # counted regardless of what happens after. HERE we only
+                    # record a SUCCESS when ComfyUI became ready UNDER the
+                    # threshold (that resets the cooldown streak + escalation).
+                    if not _failure_recorded:
+                        try:
+                            from backend.gpu_cooldowns import record_outcome
+                            _clock_start = self.state.running_since if self.state.running_since > 0 else t_start
+                            _boot_s = time.time() - _clock_start
                             record_outcome(self.state.gpu_id, self.state.cloud_type, ok=True,
-                                           reason=f"startup took {_boot_s:.0f} s (threshold {_thr:.0f} s)")
-                    except Exception as _cd_exc:
-                        logger.info("[PodManager] GPU cooldown outcome record failed (%s) — cooldowns only.", _cd_exc)
+                                           reason=f"startup ready in {_boot_s:.0f} s (under the {_fail_threshold_s:.0f} s threshold)")
+                        except Exception as _cd_exc:
+                            logger.info("[PodManager] GPU cooldown outcome record failed (%s) — cooldowns only.", _cd_exc)
+                    else:
+                        logger.info(
+                            "[PodManager] ComfyUI became ready at %.0f s — AFTER the failure threshold, so the earlier failure stands (success streak NOT reset).",
+                            time.time() - (self.state.running_since if self.state.running_since > 0 else t_start),
+                        )
                     # LOG COMFYUI LORALOADER SCHEMA STATUS (fix 2026-09-01): the
                     # fail was a ComfyUI that serves /object_info/loras as {} while
                     # the LoraLoader node schema lists the files — a version-skew
@@ -2636,19 +2696,21 @@ class RunPodManager:
             await asyncio.sleep(interval)
         logger.error("[PodManager] ComfyUI did NOT become ready within %.0f seconds at %s.", timeout, self.state.proxy_base_url)
         await _emit(3, "ComfyUI did not come online in time", "failed")
-        # BOOT OUTCOME -> COOLDOWN (user request 2026-09-24): a pod that NEVER
-        # became ready is the STRONGEST boot failure — record it so two such
-        # pods in a row start the pair's automatic cooldown. This terminate is
-        # the PRE-EXISTING $0-idle safety (never generates = never idles);
-        # the cooldown itself never kills anything.
-        try:
-            from backend.gpu_cooldowns import record_outcome
-            from backend.gpu_stats import record_boot_failure
-            record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
-                           reason=f"ComfyUI never became ready within {timeout:.0f} s")
-            record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
-        except Exception as _cd_exc:
-            logger.info("[PodManager] GPU cooldown boot-failure record failed (%s) — cooldowns only.", _cd_exc)
+        # BOOT OUTCOME (user decision 2026-09-24): the threshold-crossing
+        # watchdog in the loop ALREADY counted this failure (the threshold is
+        # always below this budget), so record NOTHING here — double-recording
+        # would double the failure count and skip a cooldown cycle.
+        if not _failure_recorded:
+            try:
+                from backend.gpu_cooldowns import record_outcome
+                from backend.gpu_stats import record_boot_failure
+                record_outcome(self.state.gpu_id, self.state.cloud_type, ok=False,
+                               reason=f"ComfyUI never became ready within {timeout:.0f} s")
+                record_boot_failure(self.state.gpu_id, self.state.cloud_type, None)
+            except Exception as _cd_exc:
+                logger.info("[PodManager] GPU cooldown boot-failure record failed (%s) — cooldowns only.", _cd_exc)
+        # This terminate is the PRE-EXISTING $0-idle safety (never generates =
+        # never idles); the cooldown itself never kills anything.
         # DIAGNOSTIC DUMP (user request 2026-08-27): the app used to go blind
         # here — it logged "did not become ready" and returned nothing, so the
         # reason ComfyUI failed to start was never captured. The pod's own logs

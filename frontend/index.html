@@ -121,6 +121,16 @@
             <div class="glass card" id="gpu-stats-card" hidden>
                 <h2 class="card-title"><span class="title-accent"></span>GPU reliability</h2>
                 <p class="hint">How each GPU + cloud combo has behaved for you. Use this to decide favorites (★) and blacklist (🚫) picks.</p>
+                <div class="gpu-pref-row">
+                    <select id="gpu-stats-sort" class="input input-inline" title="Sort the rows">
+                        <option value="ratio">Success / failure ratio</option>
+                        <option value="avg_boot">Avg boot time</option>
+                        <option value="name">Name</option>
+                        <option value="price">Price</option>
+                        <option value="vram">VRAM</option>
+                    </select>
+                    <button class="btn btn-ghost btn-small" id="gpu-stats-sort-dir" title="Toggle ascending / descending">↑ Asc</button>
+                </div>
                 <div id="gpu-stats-rows"></div>
             </div>
 
