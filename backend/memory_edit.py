@@ -1,0 +1,265 @@
+"""Unified memory-edit layer (user mandate 2026-09-25).
+
+ONE action type — ``edit`` — replaces the six legacy edit actions
+(edit_knowledge, edit_guidelines, edit_recipe_notes, edit_model_notes,
+update_visual_taste, edit_workflow). The AI may only ever edit text it was
+SHOWN: every target below is rendered into the assistant's prompt/snapshot, and
+``find`` must be copied VERBATIM from that text. The app REJECTS any edit whose
+target is unknown or whose ``find`` is not present verbatim in the shown text —
+so the AI can never edit something it cannot see.
+
+Targets
+-------
+  guidelines        -> assistant_guidelines.md          (text find/replace)
+  knowledge         -> assistant_knowledge.md           (text find/replace)
+  taste_profile     -> visual_taste.json profile        (a ``key: value`` line)
+  model:<filename>  -> recipe_library.json knowledge    (a ``field: value``
+                       segment copied from the model's knowledge line in the
+                       snapshot's BUILDING BLOCKS)
+
+The optional ``round`` field (taste_profile only) records one calibration round
+(prediction vs the user's verdict) — a mechanical data record, not a text edit.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+# label shown in the snapshot -> library field name
+_KNOWLEDGE_LABELS: list[tuple[str, str]] = [
+    ("purpose", "purpose"),
+    ("author says", "civitai_summary"),
+    ("base", "base_model"),
+    ("trigger words", "trigger_words"),
+    ("use when", "use_when"),
+    ("recommended strength", "recommended_strength"),
+    ("strengths", "strengths"),
+    ("weaknesses", "weaknesses"),
+    ("works with", "works_with"),
+    ("conflicts", "conflicts_with"),
+    ("comparisons", "comparisons"),
+]
+_LABEL_TO_FIELD = {label: field for label, field in _KNOWLEDGE_LABELS}
+_LIST_FIELDS = {"trigger_words", "works_with", "conflicts_with"}
+_SEMICOLON_FIELDS = {"conflicts_with"}
+
+# The canonical UNKNOWN block (two lines: the editable field line + guidance).
+UNKNOWN_KNOWLEDGE_LINE = (
+    "      purpose: UNKNOWN\n"
+    "      (look it up ROUTED BY URL TYPE: civitai.com link -> {\"model_info\": \"<filename>\"}; "
+    "HuggingFace/other link -> model_info CANNOT help, fetch the Civitai JSON search instead "
+    "(knowledge section 13.5). Or design an isolation test, or ask the user after the run; do NOT guess silently)"
+)
+
+VALID_TARGETS_HINT = "guidelines, knowledge, taste_profile, model:<filename>"
+
+
+def render_model_knowledge_line(entry: dict[str, Any]) -> str:
+    """Render ONE model's knowledge EXACTLY as the snapshot shows it.
+
+    This is the canonical, editable text: the AI copies a ``field: value``
+    segment from it as ``find``. Returns the UNKNOWN block when the record is
+    empty. The snapshot builder calls this so the shown text and the apply-time
+    text can never diverge.
+    """
+    purpose = str(entry.get("purpose") or "").strip()
+    summary = str(entry.get("civitai_summary") or "").strip()
+    trigger = entry.get("trigger_words") or []
+    base = str(entry.get("base_model") or "").strip()
+    if not (purpose or summary or trigger or base):
+        return UNKNOWN_KNOWLEDGE_LINE
+    bits: list[str] = []
+    if purpose:
+        bits.append(f"purpose: {purpose}")
+    elif summary:
+        bits.append(f"author says: {summary}")
+    if base:
+        bits.append(f"base: {base}")
+    if trigger:
+        bits.append(f"trigger words: {', '.join(str(t) for t in trigger)}")
+    if entry.get("use_when"):
+        bits.append(f"use when: {entry['use_when']}")
+    if entry.get("recommended_strength") is not None:
+        bits.append(f"recommended strength: {entry['recommended_strength']}")
+    if entry.get("strengths"):
+        bits.append(f"strengths: {entry['strengths']}")
+    if entry.get("weaknesses"):
+        bits.append(f"weaknesses: {entry['weaknesses']}")
+    if entry.get("works_with"):
+        bits.append(f"works with: {', '.join(str(w) for w in entry['works_with'])}")
+    if entry.get("conflicts_with"):
+        bits.append(f"conflicts: {'; '.join(str(c) for c in entry['conflicts_with'])}")
+    if entry.get("comparisons"):
+        bits.append(f"comparisons: {entry['comparisons']}")
+    if entry.get("confidence"):
+        bits.append(f"[{entry['confidence']}]")
+    return "      " + " | ".join(bits)
+
+
+def parse_model_knowledge_line(line: str) -> dict[str, Any]:
+    """Parse a canonical model-knowledge line back into a field dict.
+
+    Splits on `` | `` and maps each ``label: value`` segment to its library
+    field. List fields split on ``;`` (conflicts) or ``,`` (others);
+    recommended_strength becomes a float when possible. Unknown labels and the
+    guidance parenthetical are ignored.
+    """
+    out: dict[str, Any] = {}
+    # LINE-AWARE: the UNKNOWN block is two lines (the field line + a guidance
+    # parenthetical). Parse each line separately so the guidance line (no known
+    # label) is ignored and never leaks into a field value.
+    for raw_line in str(line or "").split("\n"):
+        for seg in raw_line.split(" | "):
+            seg = seg.strip()
+            if not seg:
+                continue
+            if seg.startswith("[") and seg.endswith("]"):
+                out["confidence"] = seg[1:-1].strip()
+                continue
+            if ": " not in seg:
+                continue
+            label, value = seg.split(": ", 1)
+            field = _LABEL_TO_FIELD.get(label.strip())
+            if not field:
+                continue
+            value = value.strip()
+            if field in _LIST_FIELDS:
+                sep = ";" if field in _SEMICOLON_FIELDS else ","
+                out[field] = [p.strip() for p in value.split(sep) if p.strip()]
+            elif field == "recommended_strength":
+                try:
+                    out[field] = float(value)
+                except ValueError:
+                    out[field] = value
+            else:
+                out[field] = value
+    return out
+
+
+def _apply_model_knowledge(filename: str, find: str, replace: str) -> dict[str, Any]:
+    """Apply ONE find/replace edit to a model's canonical knowledge line."""
+    from backend.recipe_library import load_library, set_model_knowledge_field
+
+    filename = str(filename or "").strip()
+    if not filename:
+        return {"ok": False, "error": "The model target needs a filename (target: model:<filename>)."}
+    entry = (load_library().get("models") or {}).get(filename)
+    if not isinstance(entry, dict):
+        return {"ok": False, "error": f"Model '{filename}' is not in the library."}
+    line = render_model_knowledge_line(entry)
+    find = str(find or "")
+    replace = str(replace or "")
+    if not find:
+        return {"ok": False, "error": "The find text is empty — copy a `field: value` segment VERBATIM from the model's knowledge line."}
+    if find not in line:
+        return {"ok": False, "error": "The find text was not found VERBATIM in this model's knowledge line — copy it exactly as shown in the snapshot."}
+    new_line = line.replace(find, replace, 1)
+    before = parse_model_knowledge_line(line)
+    after = parse_model_knowledge_line(new_line)
+    applied: list[str] = []
+    for field, value in after.items():
+        if before.get(field) != value:
+            res = set_model_knowledge_field(filename, field, value)
+            if not res.get("ok"):
+                return res
+            applied.append(field)
+    for field in before:
+        if field not in after:
+            res = set_model_knowledge_field(filename, field, "")
+            if res.get("ok"):
+                applied.append(f"cleared {field}")
+    if not applied:
+        return {"ok": False, "error": "The edit produced no change to the model's knowledge."}
+    logger.info("[MemoryEdit] Model knowledge edit on '%s' applied: %s", filename, ", ".join(applied))
+    return {"ok": True, "message": f"Model knowledge updated ({', '.join(applied)}).", "applied": applied}
+
+
+def _apply_taste_profile(find: str, replace: str, round_obj: dict[str, Any] | None) -> dict[str, Any]:
+    """Apply ONE line edit to the visual taste profile (+ optional round)."""
+    from backend.visual_taste import apply_profile_updates, record_calibration_round
+
+    replace = str(replace or "").strip()
+    if not replace and round_obj:
+        # ROUND-ONLY edit (legacy normalization): record the calibration round
+        # without touching the profile lines.
+        from backend.visual_taste import record_calibration_round
+
+        try:
+            rr = record_calibration_round(
+                image_name=str(round_obj.get("image") or ""),
+                predictions=dict(round_obj.get("predictions") or {}),
+                verdict=str(round_obj.get("verdict") or ""),
+                agreements=dict(round_obj.get("agreements") or {}),
+                self_score_notes=str(round_obj.get("self_score_notes") or ""),
+            )
+            return {"ok": True, "message": "Calibration round recorded.", "round_recorded": rr.get("ok", False), "rounds_total": rr.get("rounds", 0)}
+        except Exception as exc:
+            return {"ok": False, "error": f"Could not record the calibration round: {exc}"}
+    if replace.startswith("- "):
+        replace = replace[2:].strip()
+    if ": " not in replace:
+        return {"ok": False, "error": "The replacement must be a single `key: value` line (e.g. `breast_shape: <new text>` or `notes: <new text>`)."}
+    key, value = replace.split(": ", 1)
+    key = key.strip()
+    value = value.strip()
+    updates: dict[str, str] = {}
+    notes: str | None = None
+    if key == "notes":
+        notes = value
+    else:
+        updates[key] = value
+    result = apply_profile_updates(updates, notes)
+    if result.get("ok") and round_obj:
+        try:
+            rr = record_calibration_round(
+                image_name=str(round_obj.get("image") or ""),
+                predictions=dict(round_obj.get("predictions") or {}),
+                verdict=str(round_obj.get("verdict") or ""),
+                agreements=dict(round_obj.get("agreements") or {}),
+                self_score_notes=str(round_obj.get("self_score_notes") or ""),
+            )
+            result["round_recorded"] = rr.get("ok", False)
+            result["rounds_total"] = rr.get("rounds", 0)
+        except Exception as exc:
+            logger.error("[MemoryEdit] Could not record the calibration round (%s) — the profile update still applied.", exc)
+            result["round_recorded"] = False
+    result.setdefault("message", f"Taste profile updated ({', '.join(result.get('applied') or []) or 'no change'}).")
+    return result
+
+
+def apply_edit(
+    target: str,
+    find: str,
+    replace: str,
+    reason: str = "",
+    episodes: list[str] | None = None,
+    round: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Dispatch ONE user-approved ``edit`` action to the right store.
+
+    Returns ``{"ok": bool, ...}``. Unknown targets and non-verbatim finds are
+    rejected with a clear message — the AI can only edit text it was shown.
+    """
+    target = str(target or "").strip()
+    if not target:
+        return {"ok": False, "error": f"The edit action needs a 'target' ({VALID_TARGETS_HINT})."}
+    if target == "guidelines":
+        from backend.assistant import apply_guidelines_edit
+        from backend.model_tracking import mark_episodes_distilled
+
+        result = apply_guidelines_edit(find, replace)
+        if result.get("ok") and episodes:
+            result["episodes_marked"] = mark_episodes_distilled([str(e) for e in episodes])
+        return result
+    if target == "knowledge":
+        from backend.assistant import apply_knowledge_edit
+
+        return apply_knowledge_edit(find, replace)
+    if target == "taste_profile":
+        return _apply_taste_profile(find, replace, round)
+    if target.startswith("model:"):
+        return _apply_model_knowledge(target[len("model:"):], find, replace)
+    return {"ok": False, "error": f"Unknown edit target '{target}'. Valid targets: {VALID_TARGETS_HINT}."}

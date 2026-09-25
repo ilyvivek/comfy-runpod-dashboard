@@ -195,6 +195,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-25 (user-approved plan): visual-taste apply + log endpoints.
         ("visual-taste apply endpoint (2026-09-25)", "/api/assistant/visual-taste/apply", "string"),
         ("visual-taste log endpoint (2026-09-25)", "/api/assistant/visual-taste/log", "string"),
+        # 2026-09-25 (user mandate): ONE unified memory-edit endpoint replaces
+        # the six legacy edit endpoints for the AI path.
+        ("unified edit endpoint (2026-09-25)", "/api/assistant/edit/apply", "string"),
         # module-level pod-ready relay shared by the manual, agent, and
         # queue-worker launch paths.
         ("shared pod-ready relay (2026-09-24)", "Pod-ready already announced for this launch", "string"),
@@ -328,7 +331,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-23 (live confusion fix): model_info is Civitai-link-only —
         # the lookup instruction + snapshot UNKNOWN line now route by URL type.
         ("lookup routing by URL type (2026-09-23)", "ROUTED BY THE MODEL'S URL TYPE", "string"),
-        ("snapshot UNKNOWN routing line (2026-09-23)", "look it up ROUTED BY URL TYPE", "string"),
         # 2026-09-23 (Mods_to_make.md "Now"): per-model selection rationale in
         # every generation reply + the ask-AI image attachment (multimodal).
         ("model-selection rationale rule (2026-09-23)", "MODEL-SELECTION RATIONALE", "string"),
@@ -374,14 +376,31 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # not in assistant.py's co_consts — the assistant-side marker must point
         # at a string constant in assistant.py itself (the injection log line).
         ("visual taste profile in snapshot (2026-09-25)", "Visual taste profile included in the snapshot", "string"),
-        ("update_visual_taste action doc (2026-09-25)", "update_visual_taste", "string"),
+        ("unified edit target list (2026-09-25)", "taste_profile | model:<filename>", "string"),
+        # 2026-09-25 (user mandate): the six legacy edit actions are RETIRED in
+        # favour of ONE `edit` action; a typeless action is dropped loudly.
+        ("unified edit action doc (2026-09-25)", "THE ONE MEMORY-EDIT ACTION", "string"),
+        ("typeless-action guard (2026-09-25)", "Dropping a TYPELESS action", "string"),
+        ("legacy edit normalization (2026-09-25)", "normalized to edit (target=", "string"),
         ("request_visual_log action doc (2026-09-25)", "request_visual_log", "string"),
     ],
     "backend.visual_taste": [
         # 2026-09-25 (user-approved plan): the visual taste storage module.
-        ("visual taste module (2026-09-25)", "VISUAL TASTE PROFILE (what the user's preferences LOOK like", "string"),
+        ("visual taste module (2026-09-25)", "VISUAL TASTE PROFILE (editable memory — target: taste_profile", "string"),
         ("calibration round recorder (2026-09-25)", "record_calibration_round", "name"),
         ("calibration log renderer (2026-09-25)", "render_calibration_log", "name"),
+        # 2026-09-25 (unified edit): the profile is rendered in the canonical
+        # editable form (target: taste_profile).
+        ("editable taste profile (2026-09-25)", "editable memory — target: taste_profile", "string"),
+    ],
+    "backend.memory_edit": [
+        # 2026-09-25 (user mandate): the ONE unified memory-edit dispatcher.
+        ("unified edit dispatcher (2026-09-25)", "Unknown edit target", "string"),
+        ("canonical model knowledge renderer (2026-09-25)", "render_model_knowledge_line", "name"),
+        ("model knowledge line parser (2026-09-25)", "parse_model_knowledge_line", "name"),
+        # The UNKNOWN knowledge block moved here from assistant.py (the
+        # canonical renderer now lives in this module).
+        ("snapshot UNKNOWN routing line (2026-09-23)", "look it up ROUTED BY URL TYPE", "string"),
     ],
     "backend.model_tracking": [
         # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.
@@ -557,6 +576,11 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "PROMPT SKELETON (user mandate 2026-09-25"),
         ("dist/assistant_knowledge.md", "BLINDING REMOVED (user decision 2026-09-25)"),
         ("dist/assistant_guidelines.md", "Prompting notes (user mandate 2026-09-25"),
+        # 2026-09-25 (unified edit): the ONE edit action + the vision-analysis
+        # independence rule, in both dist copies.
+        ("dist/assistant_knowledge.md", "THE ONE MEMORY-EDIT ACTION"),
+        ("dist/assistant_knowledge.md", "DETAILS NEVER DRIVE THE VERDICT"),
+        ("dist/assistant_guidelines.md", "target: guidelines"),
     ]
     for path, marker in data_file_markers:
         try:

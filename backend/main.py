@@ -3229,6 +3229,31 @@ async def assistant_visual_taste_log(criterion: str = "", limit: int = 20) -> di
     return {"ok": True, "log": text}
 
 
+# ---------------- UNIFIED MEMORY EDIT (user mandate 2026-09-25) ----------------
+# ONE action type — `edit` — replaces the six legacy edit actions. The AI may
+# only edit text it was SHOWN: `target` names a visible block and `find` must be
+# copied VERBATIM from it. See backend/memory_edit.py for the target registry.
+
+class MemoryEditRequest(BaseModel):
+    """One user-approved unified `edit` action."""
+    target: str = ""
+    find: str = ""
+    replace: str = ""
+    reason: str = ""
+    episodes: list[str] = []
+    round: dict[str, Any] | None = None
+
+
+@app.post("/api/assistant/edit/apply")
+async def assistant_edit_apply(req: MemoryEditRequest) -> dict[str, Any]:
+    """Apply ONE user-approved unified `edit` action to the right store."""
+    from backend.memory_edit import apply_edit
+
+    logger.info("[Server] User-approved memory edit: target=%s find=%.60s replace=%.60s",
+                req.target, req.find, req.replace)
+    return apply_edit(req.target, req.find, req.replace, req.reason, req.episodes, req.round)
+
+
 # ---------------- END VISUAL TASTE ANALYSIS ----------------
 
 

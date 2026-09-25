@@ -2161,7 +2161,7 @@ async function submitFeedback() {
             closeViewer();
             if (assistantPanelBridge) assistantPanelBridge(true);
             $("assistant-input").value =
-                "[FEEDBACK EPISODE — attached because you just submitted feedback on this image; that submission is the user's consent to share THIS ONE episode. Process it per the META-GUIDELINES and propose edit_guidelines action(s) in your reply, naming this file in the episodes field.]\n\n" +
+                "[FEEDBACK EPISODE — attached because you just submitted feedback on this image; that submission is the user's consent to share THIS ONE episode. Process it per the META-GUIDELINES and propose edit action(s) (target: guidelines) in your reply, naming this file in the episodes field.]\n\n" +
                 parts.join("\n");
             if (sendAssistantMessageBridge) {
                 pendingAssistantImageData = imageData;
@@ -2923,7 +2923,7 @@ async function sendExperimentVision() {
     expAnalyzeImages = dataUrls;
     // Build the request: experiment details + per-image recipe details.
     const parts = [
-        "[ANALYZE EXPERIMENT WITH AI VISION — the user clicked Send Experiment to AI Vision in the Experiment Viewer. ALL the experiment's pictures are ATTACHED, in the same order as the per-image details listed below. Analyze the experiment RESULTS: compare the images against each other and against the tested variable, hunt mismatches, and predict how the user would rate each. This is NOT a generation request — never propose a plan or offer to generate; only approval-card proposals (update_visual_taste, edit_guidelines, edit_model_notes) are allowed. The user refines your analysis in the viewer, so keep replies compact.]",
+        "[ANALYZE EXPERIMENT WITH AI VISION — the user clicked Send Experiment to AI Vision in the Experiment Viewer. ALL the experiment's pictures are ATTACHED, in the same order as the per-image details listed below. Analyze the experiment RESULTS: compare the images against each other and against the tested variable, hunt mismatches, and predict how the user would rate each. The experiment details below (variable, role, intent, prompt, model, settings, seed) are CONTEXT ONLY — they must NOT influence your analysis or verdict; judge the PIXELS ALONE and never phrase a finding as confirming the hypothesis. This is NOT a generation request — never propose a plan or offer to generate; only approval-card proposals (edit with target taste_profile / guidelines / model:<filename>) are allowed. The user refines your analysis in the viewer, so keep replies compact.]",
     ];
     parts.push(`experiment group: ${group.group_id}${group.variable ? ` | variable tested: ${group.variable}` : ""}`);
     let idx = 1;
@@ -5526,6 +5526,42 @@ async function init() {
     };
     resizer.addEventListener("pointerup", endPaneDrag);
     resizer.addEventListener("pointercancel", endPaneDrag);
+    // ADJUSTABLE EXPERIMENT PANE WIDTH (user request 2026-09-25, Mods line 3):
+    // the SAME drag handle as the image viewer, for the Experiment Viewer's
+    // right info panel. Sets --exp-pane-w on #experiment-overlay; persists in
+    // localStorage as expPaneWidth.
+    const expResizer = $("exp-pane-resizer");
+    const expOverlay = $("experiment-overlay");
+    const savedExpW = parseInt(localStorage.getItem("expPaneWidth") || "", 10);
+    if (savedExpW >= 260 && savedExpW <= 720) {
+        expOverlay.style.setProperty("--exp-pane-w", `${savedExpW}px`);
+    }
+    let expPaneDrag = null;
+    expResizer.addEventListener("pointerdown", (e) => {
+        const pane = $("exp-info");
+        if (!pane) return;
+        expPaneDrag = { pane, startX: e.clientX, startW: pane.getBoundingClientRect().width };
+        expResizer.classList.add("dragging");
+        try { expResizer.setPointerCapture(e.pointerId); } catch { /* non-fatal */ }
+        e.preventDefault();
+    });
+    expResizer.addEventListener("pointermove", (e) => {
+        if (!expPaneDrag) return;
+        // The panel is anchored to the right edge, so dragging LEFT widens it.
+        const newW = Math.min(720, Math.max(260, Math.round(expPaneDrag.startW + (expPaneDrag.startX - e.clientX))));
+        expOverlay.style.setProperty("--exp-pane-w", newW + "px");
+    });
+    const endExpPaneDrag = (e) => {
+        if (!expPaneDrag) return;
+        expPaneDrag = null;
+        expResizer.classList.remove("dragging");
+        try { expResizer.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+        const w = parseInt(expOverlay.style.getPropertyValue("--exp-pane-w"), 10) || 380;
+        localStorage.setItem("expPaneWidth", String(w));
+        log(`[Dashboard] Experiment pane width set to ${w}px (persisted).`);
+    };
+    expResizer.addEventListener("pointerup", endExpPaneDrag);
+    expResizer.addEventListener("pointercancel", endExpPaneDrag);
     // COMPARE PANE + EXPERIMENT HISTORY listeners (user request 2026-09-24,
     // Mods_to_make.md "Now"; REWIRED 2026-09-25 — the Experiment Viewer
     // replaces the old compare pane).
@@ -5783,16 +5819,9 @@ async function init() {
             case "terminate_pod": return "terminate the pod";
             case "generate": return "start a generation";
             case "enqueue_generation": return `queue an image generation (${(action.models || []).length} model(s))`;
-            case "edit_knowledge": return `edit reference file: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
-            case "edit_guidelines": return `edit preference guidelines: replace "${String(action.find).slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
-            case "edit_recipe_notes": return `edit recipe notes (${action.recipe_id || "?"}): replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
-            case "edit_model_notes": return `edit model knowledge (${action.filename || "?"}) field ${action.field || "?"}: ${action.value !== undefined && action.value !== null ? `set to ${JSON.stringify(action.value).slice(0, 300)}` : `replace "${String(action.find || "").slice(0, 300)}" with "${String(action.replace).slice(0, 300)}"`}`;
+            case "edit": return `edit ${action.target || "?"}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace || "").slice(0, 400)}"`;
             case "request_raw_access": return `request permission to view raw data (${action.scope || "recent tracking history"})`;
             case "request_visual_log": return `request permission to view the visual calibration log${action.criterion ? ` (criterion: ${action.criterion})` : ""}`;
-            case "update_visual_taste": {
-                const ups = Object.entries(action.updates || {}).map(([k, v]) => `${k}: ${v}`).join("; ");
-                return `update the visual taste profile (${ups || "no lines"})${action.round ? " + record one calibration round" : ""}`;
-            }
             case "record_feedback": return `record feedback on ${action.output}`;
             case "collect_feedback": return `ask for feedback on ${action.output}`;
             case "add_listener": return `register a reactive listener: when ${(action.condition || {}).event || "?"} fires, ${action.response || "act"}`;
@@ -6089,6 +6118,22 @@ async function init() {
     /* Render one proposed action as an approval card. EVERY value is shown as
        an editable red/green pair — Approve applies the edited values. */
     function renderActionCard(action) {
+        // TYPELESS-ACTION GUARD (fix 2026-09-25, seen live 11:51): the AI split
+        // one update_visual_taste into {updates} + a typeless {reason, round};
+        // the typeless object rendered an approvable card and Approve All died
+        // with "Unknown action type: undefined". A card with no `type` can never
+        // be applied — render a clear skipped card with NO buttons.
+        if (!action || typeof action !== "object" || !String(action.type || "").trim()) {
+            const bad = document.createElement("div");
+            bad.className = "action-card";
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.style.borderColor = "rgba(248, 113, 113, 0.55)";
+            info.textContent = "⚠ Malformed proposal (no action type) — skipped. Every action must carry a \"type\".";
+            bad.appendChild(info);
+            bad._summary = "malformed proposal — skipped (no action type)";
+            return bad;
+        }
         // DUPLICATE-CARD GUARD (fix 2026-09-25, seen live 06:45): the SAME
         // action arrived twice and rendered TWO identical cards — the user
         // approved both, the same edit was applied twice, a guideline line
@@ -6238,64 +6283,54 @@ async function init() {
             info.className = "diff-box";
             info.textContent = "+ Start a generation now";
             card.appendChild(info);
-        } else if (action.type === "edit_knowledge" || action.type === "edit_guidelines" || action.type === "edit_recipe_notes" || action.type === "edit_model_notes") {
-            // GUARD (live bug 2026-08-25): a model retry emitted edit actions
-            // with MISSING find/replace fields, which rendered as approvable-
-            // looking diffs saying replace "undefined" with "undefined".
-            // Show a clear skipped-card instead — never an empty diff.
-            // GUARD FIX (live bug 2026-09-23): empty find = APPEND for
-            // edit_recipe_notes AND edit_model_notes (update_recipe_notes /
-            // update_model_notes both append when find is empty) — five VALID
-            // append proposals (find:"") were wrongly flagged malformed here.
-            // The 2026-08-25 bug was fields MISSING entirely (undefined), not
-            // an empty-string find. Malformed now means: nothing to write (both
-            // sides empty) for the append-capable types, or an empty find for
-            // the strict find/replace types (edit_knowledge / edit_guidelines —
-            // their backend rejects an empty search text).
-            const isModelNotesValued = action.type === "edit_model_notes" && action.value !== undefined && action.value !== null;
-            const appendCapable = action.type === "edit_recipe_notes" || action.type === "edit_model_notes";
-            const guardFind = String(action.find || "");
-            const guardReplace = String(action.replace || "");
-            if (!isModelNotesValued && (appendCapable
-                    ? (!guardReplace.trim() && !guardFind.trim())
-                    : (!guardReplace.trim() || !guardFind.trim()))) {
+        } else if (action.type === "edit") {
+            // UNIFIED MEMORY EDIT (user mandate 2026-09-25): ONE action replaces
+            // the six legacy edit types. `target` names a visible block; `find`
+            // must be copied VERBATIM from it. The card is the SAME red/green
+            // diff for every target.
+            const target = String(action.target || "");
+            const targetLabel = target === "guidelines" ? "preference guidelines"
+                : target === "knowledge" ? "reference manual"
+                : target === "taste_profile" ? "visual taste profile"
+                : target.startsWith("model:") ? `model knowledge (${target.slice(6)})`
+                : `unknown target '${target}'`;
+            const knownTarget = target === "guidelines" || target === "knowledge" || target === "taste_profile" || target.startsWith("model:");
+            if (!knownTarget) {
                 const info = document.createElement("div");
                 info.className = "diff-box";
                 info.style.borderColor = "rgba(248, 113, 113, 0.55)";
-                info.textContent = `⚠ Malformed ${action.type} proposal — the find/replace text was missing, so it was skipped. Ask the assistant to re-propose it.`;
+                info.textContent = `⚠ Malformed edit proposal — unknown target '${target}'. Skipped. Valid targets: guidelines, knowledge, taste_profile, model:<filename>.`;
                 card.appendChild(info);
-                card._summary = `malformed ${action.type} proposal — skipped (missing find/replace)`;
+                card._summary = `malformed edit proposal — skipped (unknown target '${target}')`;
                 return card;
             }
-            // One pair: red = the text being replaced (read-only), green = the
-            // replacement (editable). Approving applies the green side alone.
-            // edit_recipe_notes (user mandate 2026-09-23): the AI PROPOSES edits
-            // to a recipe's personal notes (e.g. a model's purpose); the user
-            // approves the diff. Empty find = append to the notes.
-            const isGuidelines = action.type === "edit_guidelines";
-            const isNotes = action.type === "edit_recipe_notes";
-            const isModelNotes = action.type === "edit_model_notes";
-            // edit_model_notes (user-approved plan 2026-09-23): the AI PROPOSES
-            // edits to a MODEL's knowledge record (purpose, use_when,
-            // strengths/weaknesses, comparisons, works_with / conflicts_with)
-            // so lessons follow the model across recipes. Structured fields
-            // (value present) show the JSON value; text fields use the diff.
-            if (isModelNotes && action.value !== undefined && action.value !== null) {
-                const label = `edit MODEL KNOWLEDGE (${action.filename || "?"}) field ${action.field || "?"}`;
-                card._summary = `${label}: set to ${JSON.stringify(action.value).slice(0, 400)}`;
+            if (!String(action.replace || "").trim() && !action.round) {
                 const info = document.createElement("div");
                 info.className = "diff-box";
-                info.textContent = `+ Set ${label} to: ${JSON.stringify(action.value).slice(0, 400)}`;
+                info.style.borderColor = "rgba(248, 113, 113, 0.55)";
+                info.textContent = "⚠ Malformed edit proposal — the replacement text was empty. Skipped.";
                 card.appendChild(info);
-            } else {
-                const label = isModelNotes
-                    ? `edit MODEL KNOWLEDGE (${action.filename || "?"}) field ${action.field || "?"}`
-                    : isNotes ? `edit RECIPE NOTES (${action.recipe_id || "?"})` : isGuidelines ? "edit preference guidelines" : "edit reference file";
-                card._summary = `${label}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
+                card._summary = "malformed edit proposal — skipped (empty replacement)";
+                return card;
+            }
+            card._summary = `edit ${targetLabel}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace || "").slice(0, 400)}"`;
+            if (String(action.replace || "").trim()) {
                 addEditableDiff(card, edits, "replace",
-                    isModelNotes ? `Model knowledge '${action.field || "?"}' — text to replace (empty = append)` : isNotes ? "Recipe note text to replace (empty = append)" : isGuidelines ? "Guideline text to replace" : "Text to replace", action.find || "",
-                    isModelNotes ? `New '${action.field || "?"}' knowledge text` : isNotes ? "New recipe note text" : isGuidelines ? "New guideline text" : "New text", action.replace,
+                    `Text to replace in the ${targetLabel}`, action.find || "",
+                    "New text", action.replace,
                     (v) => applyAction({ ...action, replace: v }));
+            }
+            if (action.round) {
+                const round = document.createElement("span");
+                round.className = "diff-add";
+                round.textContent = `  + records ONE calibration round for ${String((action.round || {}).image || "an image")} (accuracy tally updated).`;
+                card.appendChild(round);
+            }
+            if (Array.isArray(action.episodes) && action.episodes.length) {
+                const ep = document.createElement("div");
+                ep.className = "action-note";
+                ep.textContent = `Distills ${action.episodes.length} episode(s) — marked consumed on approval.`;
+                card.appendChild(ep);
             }
         } else if (action.type === "request_raw_access") {
             const info = document.createElement("div");
@@ -6310,52 +6345,6 @@ async function init() {
             const info = document.createElement("div");
             info.className = "diff-box";
             info.textContent = `+ The AI asks PERMISSION to view its visual calibration log${action.criterion ? ` (criterion: ${action.criterion})` : ""} for: ${action.reason || "your request"}. Approving attaches the log to the next message ONLY.`;
-            card.appendChild(info);
-        } else if (action.type === "update_visual_taste") {
-            // VISUAL TASTE MEMORY (user-approved plan 2026-09-25): the AI
-            // proposes distilled taste lines for the visual profile (+ an
-            // optional calibration round). The USER approves before anything
-            // is written to visual_taste.json.
-            // RED/GREEN FORMAT (user request 2026-09-25, Mods line 17): the
-            // card now uses the SAME diff styling as the guideline-edit cards
-            // (green = the new/changed taste line) instead of a plain text
-            // block, so every approval card speaks the same visual language.
-            const info = document.createElement("div");
-            info.className = "diff-box";
-            const head = document.createElement("span");
-            head.textContent = `Update the VISUAL TASTE PROFILE for: ${action.reason || "the calibration round"}\n`;
-            info.appendChild(head);
-            const ups = Object.entries(action.updates || {});
-            if (!ups.length) {
-                const none = document.createElement("span");
-                none.className = "diff-del";
-                none.textContent = "  (no criterion lines)";
-                info.appendChild(none);
-            }
-            for (const [k, v] of ups) {
-                const row = document.createElement("span");
-                row.className = "diff-add";
-                row.textContent = `+ ${k}: ${String(v)}`;
-                info.appendChild(row);
-            }
-            if (action.notes) {
-                const notes = document.createElement("span");
-                notes.className = "diff-add";
-                notes.textContent = `  general notes: ${String(action.notes)}`;
-                info.appendChild(notes);
-            }
-            if (action.round) {
-                const round = document.createElement("span");
-                round.className = "diff-add";
-                round.textContent = `  + records ONE calibration round for ${String((action.round || {}).image || "an image")} (accuracy tally updated).`;
-                info.appendChild(round);
-            }
-            card.appendChild(info);
-        } else if (action.type === "edit_workflow") {
-            const info = document.createElement("div");
-            info.className = "diff-box";
-            const editsList = (action.edits || []).map((e) => `node ${e.node_id}.${e.field} = ${JSON.stringify(e.value)}`).join("; ");
-            info.textContent = `+ Adjust workflow "${action.workflow}": ${editsList || "no edits"}`;
             card.appendChild(info);
         } else {
             const info = document.createElement("div");
@@ -6889,26 +6878,26 @@ async function init() {
                 await generate();
                 return "Image queued — the pod will generate it when its turn comes.";
             }
-            case "edit_knowledge": {
-                const res = await api("/api/assistant/knowledge/apply", {
-                    method: "POST",
-                    body: JSON.stringify({ find: action.find, replace: action.replace }),
-                });
-                if (!res.ok) throw new Error(res.error || "Edit rejected");
-                return res.message || "Knowledge updated.";
-            }
-            case "edit_guidelines": {
-                const res = await api("/api/assistant/guidelines/apply", {
+            case "edit": {
+                // UNIFIED MEMORY EDIT (user mandate 2026-09-25): ONE endpoint
+                // dispatches by target (guidelines | knowledge | taste_profile |
+                // model:<filename>). The backend rejects an unknown target or a
+                // find that is not verbatim in the shown text.
+                const res = await api("/api/assistant/edit/apply", {
                     method: "POST",
                     body: JSON.stringify({
-                        find: action.find,
-                        replace: action.replace,
+                        target: action.target || "",
+                        find: action.find || "",
+                        replace: action.replace || "",
+                        reason: action.reason || "",
                         episodes: Array.isArray(action.episodes) ? action.episodes.map(String) : [],
+                        round: action.round && typeof action.round === "object" ? action.round : null,
                     }),
                 });
                 if (!res.ok) throw new Error(res.error || "Edit rejected");
                 const marked = res.episodes_marked ? ` (${res.episodes_marked} episode(s) distilled.)` : "";
-                return (res.message || "Guidelines updated.") + marked;
+                const roundNote = res.round_recorded ? " Calibration round recorded." : "";
+                return (res.message || "Memory updated.") + marked + roundNote;
             }
             case "request_visual_log": {
                 // VISUAL TASTE ANALYSIS consent gate (user-approved plan
@@ -6921,27 +6910,11 @@ async function init() {
                 const logText = res?.log || "(the calibration log could not be loaded)";
                 setTimeout(() => {
                     $("assistant-input").value =
-                        `[VISUAL CALIBRATION LOG — the user APPROVED your request${action.criterion ? ` (criterion: ${String(action.criterion)})` : ""}. Use this ONLY for the current request and do NOT treat it as durable memory; durable taste lines belong in the visual profile via update_visual_taste.]\n\n` +
+                        `[VISUAL CALIBRATION LOG — the user APPROVED your request${action.criterion ? ` (criterion: ${String(action.criterion)})` : ""}. Use this ONLY for the current request and do NOT treat it as durable memory; durable taste lines belong in the visual profile via edit (target: taste_profile).]\n\n` +
                         logText;
                     sendAssistantMessage();
                 }, 300);
                 return "Visual calibration log approved — attaching it to the next message.";
-            }
-            case "update_visual_taste": {
-                // USER-APPROVED VISUAL-TASTE WRITE (user-approved plan
-                // 2026-09-25): the ONLY path that writes visual_taste.json.
-                const res = await api("/api/assistant/visual-taste/apply", {
-                    method: "POST",
-                    body: JSON.stringify({
-                        updates: action.updates && typeof action.updates === "object" ? action.updates : {},
-                        notes: action.notes ?? null,
-                        reason: action.reason || "",
-                        round: action.round && typeof action.round === "object" ? action.round : null,
-                    }),
-                });
-                if (!res.ok) throw new Error(res.error || "Visual-taste update rejected");
-                const roundNote = res.round_recorded ? " Calibration round recorded." : "";
-                return (res.message || `Visual taste profile updated (${(res.applied || []).length} change(s)).`) + roundNote;
             }
             case "request_raw_access": {
                 // USER PERMISSION GATE (user mandate 2026-08-25): raw data is
@@ -6957,47 +6930,11 @@ async function init() {
                 }).join("\n");
                 setTimeout(() => {
                     $("assistant-input").value =
-                        `[RAW DATA ACCESS — the user APPROVED your request. Scope: ${String(action.scope || "recent tracking history")}. Use this ONLY for the current request and do NOT treat it as durable memory; durable knowledge still belongs in the guidelines file via edit_guidelines.]\n\n` +
+                        `[RAW DATA ACCESS — the user APPROVED your request. Scope: ${String(action.scope || "recent tracking history")}. Use this ONLY for the current request and do NOT treat it as durable memory; durable knowledge still belongs in the guidelines file via edit (target: guidelines).]\n\n` +
                         `Recent tracked generations (raw, oldest first):\n${digest || "(none recorded)"}`;
                     sendAssistantMessage();
                 }, 300);
                 return "Raw data approved — attaching the digest to the next message.";
-            }
-            case "edit_workflow": {
-                const res = await api("/api/workflows/edit", {
-                    method: "POST",
-                    body: JSON.stringify({ workflow: action.workflow, edits: action.edits || [] }),
-                });
-                if (!res.ok) throw new Error(res.error || "Workflow edit rejected");
-                return `Workflow updated (${res.applied || 0} field(s)).`;
-            }
-            case "edit_recipe_notes": {
-                // USER-APPROVED RECIPE-NOTE EDIT (user mandate 2026-09-23).
-                const res = await api("/api/recipes/notes/apply", {
-                    method: "POST",
-                    body: JSON.stringify({
-                        recipe_id: action.recipe_id || "",
-                        find: action.find || "",
-                        replace: action.replace || "",
-                    }),
-                });
-                if (!res.ok) throw new Error(res.error || "Recipe note edit rejected");
-                return res.message || "Recipe notes updated.";
-            }
-            case "edit_model_notes": {
-                // USER-APPROVED MODEL-KNOWLEDGE EDIT (user-approved plan 2026-09-23).
-                const res = await api("/api/models/notes/apply", {
-                    method: "POST",
-                    body: JSON.stringify({
-                        filename: action.filename || "",
-                        field: action.field || "",
-                        find: action.find || "",
-                        replace: action.replace || "",
-                        value: action.value !== undefined ? action.value : null,
-                    }),
-                });
-                if (!res.ok) throw new Error(res.error || "Model knowledge edit rejected");
-                return res.message || "Model knowledge updated.";
             }
             case "record_feedback": {
                 const res = await api("/api/tracking/feedback", {

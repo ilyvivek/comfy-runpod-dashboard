@@ -1,5 +1,35 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 144 (2026-09-25) — UNIFIED EDIT ACTION (6 TYPES RETIRED) + EXPERIMENT-VIEWER RESIZER + VISION-ANALYSIS INDEPENDENCE (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user said "mods to make" (§20.1). Analysis table delivered (§20.2). The user then asked WHY there are
+different edit types and whether the AI should only ever propose red/green edits for text it was SHOWN —
+and chose Option 1: FULL UNIFICATION. IMPLEMENTED: (1) **ONE `edit` ACTION** replaces the six legacy
+types (edit_knowledge, edit_guidelines, edit_recipe_notes, edit_model_notes, update_visual_taste,
+edit_workflow). Shape: {"type":"edit","target":"guidelines|knowledge|taste_profile|model:<filename>",
+"find":"...","replace":"...","reason":"...","episodes":[...],"round":{...}}. The AI may ONLY edit text it
+was SHOWN; `find` must be verbatim. NEW backend/memory_edit.py (dispatcher + canonical model-knowledge
+renderer/parser + taste-profile line apply); NEW POST /api/assistant/edit/apply; assistant.py ACTION
+reference + GUARDED_ACTIONS + ~25 prose refs rewritten; the snapshot's model knowledge now renders via the
+SAME canonical renderer (memory_edit.render_model_knowledge_line) so shown text == apply text; the taste
+profile renders in canonical `key: value` form (target: taste_profile). RETIRED: edit_recipe_notes +
+edit_workflow are DROPPED (the AI cannot see recipes/workflows — the user's principle); the other four are
+normalized to `edit` defensively (logged). TYPELESS-ACTION GUARD: an action with no `type` is dropped
+loudly in _extract_actions AND renders a skipped card in the frontend (fixes the 11:51 "Unknown action
+type: undefined" Approve-All failure). Frontend: ONE `edit` card (red/green + target label + optional round
+line + episodes note); applyAction routes to the new endpoint; describeAction unified. (2) **LINE 3 —
+EXPERIMENT VIEWER ADJUSTABLE PANEL:** #exp-pane-resizer + --exp-pane-w + localStorage expPaneWidth
+(mirrors the image viewer). (3) **LINE 5 — VISION-ANALYSIS INDEPENDENCE:** new HARD RULE "DETAILS NEVER
+DRIVE THE VERDICT" in _visual_analysis_protocol + knowledge §Visual taste analysis (backend + dist): the
+attached experiment/recipe metadata is CONTEXT ONLY; verdicts from PIXELS ALONE; never "confirm the
+hypothesis"; judge ABSOLUTE qualities before relative ones. The experiment-vision message header now says
+the details are context-only. (4) **LINE 8 ANSWERED:** the 11:51 double-Approve-All PARTIALLY tracked —
+the update_visual_taste profile line applied (visual_taste.json body_proportions updated) but the
+calibration ROUND and the edit_guidelines card were LOST because the AI split one update_visual_taste into
+{updates} + a TYPELESS {reason, round}; the typeless card killed the batch. Logs DO contain the full edits
+(per-action json.dumps, no slicing). The unified action + typeless guard fix this class. VERIFY: node
+--check + py_compile + smoke test (render/parse round-trip, unknown-target rejection) + build → ALL
+MARKERS IN BUNDLE. PENDING: user verification (test steps in chat); user moves Mods lines 3+5 to To verify.
+
 **START HERE — SESSION 143 (2026-09-25) — "MODS TO MAKE" NOW: PROMPT SKELETON + EXPERIMENT VIEWER + BLINDING REMOVED (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user said "Now section ONLY of mods to make" (§20.1). The 5 vision-pane fix mods
 (copiable text / scroll containment / no-plan rule / Approve All + red-green taste cards /

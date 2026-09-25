@@ -162,18 +162,26 @@ def render_profile_for_snapshot() -> str:
     if not criteria and not notes and rounds == 0:
         return ""
 
-    lines = ["VISUAL TASTE PROFILE (what the user's preferences LOOK like — learned from", "image-analysis calibration rounds; BINDING input for prompt design and image analysis):"]
+    # UNIFIED EDIT (user mandate 2026-09-25): the criteria/notes lines are
+    # rendered in the CANONICAL editable form (`key: value`) so the AI can copy
+    # a line VERBATIM as the `find` of an `edit` action with target
+    # `taste_profile`. Informational lines are prefixed with `# ` so they are
+    # never mistaken for editable lines.
+    lines = [
+        "VISUAL TASTE PROFILE (editable memory — target: taste_profile; copy a line VERBATIM as `find`):",
+        "  (what the user's preferences LOOK like — learned from image-analysis calibration rounds; BINDING input for prompt design and image analysis)",
+    ]
     if criteria:
         for key, text in criteria.items():
-            lines.append(f"- {key}: {text}")
+            lines.append(f"{key}: {text}")
     else:
-        lines.append("- (no per-criterion taste lines learned yet)")
+        lines.append("(no per-criterion taste lines learned yet)")
     if notes:
-        lines.append(f"- General visual notes: {notes}")
+        lines.append(f"notes: {notes}")
     total = sum(int(overall.get(k, 0) or 0) for k in VALID_AGREEMENTS)
     if total:
         lines.append(
-            f"- Prediction accuracy so far ({rounds} calibration round(s)): "
+            f"# accuracy so far ({rounds} calibration round(s)): "
             f"{overall.get(AGREEMENT_MATCH, 0)} match / {overall.get(AGREEMENT_PARTIAL, 0)} partial / "
             f"{overall.get(AGREEMENT_MISS, 0)} miss. Weakest criteria first:"
         )
@@ -187,13 +195,13 @@ def render_profile_for_snapshot() -> str:
             if shown >= 5:
                 break
             lines.append(
-                f"    - {key}: {tally.get(AGREEMENT_MATCH, 0)} match / "
+                f"#   {key}: {tally.get(AGREEMENT_MATCH, 0)} match / "
                 f"{tally.get(AGREEMENT_PARTIAL, 0)} partial / {tally.get(AGREEMENT_MISS, 0)} miss"
             )
             shown += 1
     else:
-        lines.append("- Prediction accuracy: no calibration rounds recorded yet.")
-    lines.append("- The FULL calibration log (every prediction vs the user's verdict) is NOT shown here — request it with the request_visual_log action when you need to study your own past accuracy.")
+        lines.append("# accuracy: no calibration rounds recorded yet.")
+    lines.append("# The FULL calibration log (every prediction vs the user's verdict) is NOT shown here — request it with the request_visual_log action when you need to study your own past accuracy.")
     return "\n".join(lines)
 
 

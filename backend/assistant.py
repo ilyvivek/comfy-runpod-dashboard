@@ -103,15 +103,12 @@ GUARDED_ACTIONS = {
     # Data-loss / destructive
     "delete_recipe",
     "clear_models",
-    "edit_workflow",
-    "edit_knowledge",
-    "edit_guidelines",
+    "edit",              # the ONE memory-edit action (guidelines/knowledge/taste/model)
     "update_preferences",
     # Sensitive / installs code / changes cost
     "add_custom_node",
     "request_raw_access",
     "request_visual_log",
-    "update_visual_taste",
     "import_recipe",
     "set_disk",
     # Reactive listeners (registering a listener is a persistent change)
@@ -278,14 +275,14 @@ To act, end your reply with exactly one fenced block:
 ```
 
 For a multi-step generation, use a single ```app-plan block (see PLAN FORMAT
-below). Single actions (edit_guidelines, record_feedback, ...) use
+below). Single actions (edit, record_feedback, ...) use
 ```app-actions. Both execute immediately.
 
 COMBINED REPLIES (2026-09-25, user-approved): ONE reply MAY carry guideline/
 knowledge edit ```app-actions blocks AND a ```app-plan block together — the
 plan runs immediately (autonomous) while the edit cards await USER approval in
 parallel. Put the edit blocks FIRST, then any prose, then the app-plan block
-LAST. Never put edit_guidelines INSIDE a plan step (the agent engine refuses
+LAST. Never put an edit INSIDE a plan step (the agent engine refuses
 it) — emit it as an app-actions block in the same reply instead.
 
 Available action types:
@@ -405,27 +402,32 @@ Available action types:
                                                     assigns each image a short IMAGE ID the user can type in
                                                     feedback, and keeps the experiment history. The per-image
                                                     "intent" field is STILL REQUIRED and unchanged.
-- {"type": "edit_knowledge", "find": "exact existing text", "replace": "new text", "reason": "why"}
-- {"type": "edit_guidelines", "find": "exact existing text", "replace": "new text", "reason": "why",
-   "episodes": ["optional-filename1.png", "optional-filename2.png"]}
-                                                    — propose a change to your GUIDELINES memory
-                                                    (assistant_guidelines.md): the generalized preference
-                                                    guidelines that steer every future model/GPU/prompt/
-                                                    settings decision. Follow the META-GUIDELINES at the top
-                                                    of that file when writing the new text — qualities, not
-                                                    configurations; specifics only as generalization anchors;
-                                                    context-split instead of override; carry a confidence tag.
-                                                    Same verbatim find/replace rules as edit_knowledge. The
-                                                    edit is PROPOSED as a standalone ```app-actions card —
-                                                    the USER approves the red/green diff before it applies
-                                                    (user mandate 2026-09-22: guideline edits are the ONE
-                                                    action that still needs approval; everything else is
-                                                    autonomous). NEVER put edit_guidelines inside a
-                                                    generation app-plan — the agent engine refuses it and
-                                                    re-prompts you to emit it as a card. The optional
-                                                    "episodes" lists the output filenames this edit
-                                                    distills — those episodes are marked consumed on
-                                                    approval and stop being fed to you.
+- {"type": "edit", "target": "guidelines | knowledge | taste_profile | model:<filename>", "find": "exact existing text", "replace": "new text", "reason": "why", "episodes": ["optional-filename1.png"], "round": {"image": "filename.png", "predictions": {"criterion_key": "what you predicted"}, "verdict": "the user's own words", "agreements": {"criterion_key": "match|partial|miss"}, "self_score_notes": "what you got wrong and why"}}
+                                                    — THE ONE MEMORY-EDIT ACTION (user mandate 2026-09-25). You may
+                                                    ONLY edit text you were SHOWN, and "find" must be copied
+                                                    VERBATIM from it. Targets:
+                                                      * "guidelines" — your preference guidelines
+                                                        (assistant_guidelines.md, shown in full above). Follow the
+                                                        META-GUIDELINES: qualities not configurations; specifics only
+                                                        as generalization anchors; context-split instead of override;
+                                                        carry a confidence tag. Optional "episodes" lists the output
+                                                        filenames this edit distills (marked consumed on approval).
+                                                      * "knowledge" — the reference manual (assistant_knowledge.md,
+                                                        shown in full above). Same verbatim find/replace rules.
+                                                      * "taste_profile" — the VISUAL TASTE PROFILE block in the
+                                                        snapshot. "replace" must be ONE "key: value" line (a
+                                                        criterion key, or "notes"). Optionally include "round" to
+                                                        record one calibration round (prediction vs the user's
+                                                        verdict) — only from what the USER actually said.
+                                                      * "model:<filename>" — a model's knowledge line in the
+                                                        BUILDING BLOCKS. "find" is a "field: value" segment copied
+                                                        verbatim from that line (e.g. "purpose: old text").
+                                                    The edit is PROPOSED as a standalone ```app-actions card — the
+                                                    USER approves the red/green diff before it applies. NEVER put an
+                                                    edit inside a generation app-plan — the agent engine refuses it
+                                                    and re-prompts you to emit it as a card. Emit ONE action object
+                                                    per change, each carrying its "type" — never split one edit into
+                                                    several objects.
 - {"type": "request_raw_access", "reason": "why you need it", "scope": "what files"}
                                                     — ask the USER for permission to temporarily see raw data
                                                     (tracking records, feedback history) when it is genuinely
@@ -443,44 +445,6 @@ Available action types:
                                                     why your predictions keep missing on one criterion). If approved,
                                                     the app attaches the log (optionally scoped to ONE criterion) to
                                                     the NEXT message only.
-- {"type": "update_visual_taste", "updates": {"criterion_key": "new distilled taste line"}, "notes": "optional general visual notes", "reason": "why",
-   "round": {"image": "filename.png", "predictions": {"criterion_key": "what you predicted"}, "verdict": "the user's own words", "agreements": {"criterion_key": "match|partial|miss"}, "self_score_notes": "what you got wrong and why"}}
-                                                    — VISUAL TASTE MEMORY (user-approved plan 2026-09-25): propose an
-                                                    update to the visual taste profile (what the user's preferences
-                                                    LOOK like) and optionally record one calibration round. The
-                                                    "updates" map REPLACES the distilled taste line for each criterion
-                                                    (empty string removes the line); "notes" replaces the general
-                                                    notes. The optional "round" records one prediction-vs-verdict
-                                                    comparison and updates your accuracy tally — include it whenever
-                                                    the user has just responded to one of your image analyses. The
-                                                    edit is PROPOSED as a standalone ```app-actions card — the USER
-                                                    approves before anything is written. NEVER put it inside a
-                                                    generation app-plan. NEVER record a round or profile line from
-                                                    your own prediction alone — only from what the USER actually said.
-- {"type": "edit_workflow", "workflow": "the library workflow id", "edits": [{"node_id": "4", "field": "steps", "value": 30}]}
-                                                    — adjust the ACTIVE generation workflow's
-                                                    settings (sampler, resolution, steps, CFG,
-                                                    etc.) based on user feedback. Each edit
-                                                    targets a node's input field. Use this to
-                                                    optimize the workflow over time.
-                                                    CRITICAL: edit ONLY the workflow shown in
-                                                    the snapshot's "ACTIVE generation source"
-                                                    line — NOT a random one. (Note:
-                                                    subfolder-prefixed model names in the graph
-                                                    are now auto-stripped at generate time, so
-                                                    you usually do NOT need to edit them.)
-                                                    CRITICAL: every edit VALUE for a model-name
-                                                    field (ckpt_name/unet_name/clip_name/vae_name/
-                                                    lora_name) MUST be an EXACT filename that
-                                                    appears in the snapshot's queued-models list
-                                                    or building blocks — NEVER a name you
-                                                    guessed or half-remembered. Inventing a
-                                                    filename (e.g. a plausible-looking variant)
-                                                    makes ComfyUI reject the whole prompt with
-                                                    "value not in list" and wastes a paid pod
-                                                    minute. If the correct filename is not in
-                                                    the snapshot, say so and ask the user
-                                                    instead of guessing.
 - {"type": "save_workflow", "name": "short name", "graph": {...}, "context": "plain-English description of the prompt/use-case this workflow was built for", "custom_nodes": ["pack1"]}
                                                     — save an AI-composed workflow into the
                                                     library so it can be reused and studied
@@ -566,11 +530,11 @@ Available action types:
 - {"type": "set_disk", "disk_gb": 30}               — set the container disk size for the next launch
 - AUTONOMOUS EXECUTION (user mandate 2026-09-21): the agent runs EVERY step
   with NO approval cards — launch_pod, terminate_pod, generate, add_model,
-  edit_workflow, memory writes, listeners, etc. all execute automatically.
+  memory edits, listeners, etc. all execute automatically.
   Billing/destructive actions (launch_pod, terminate_pod, generate,
-  rebuild_image, delete_recipe, clear_models, edit_workflow, edit_knowledge,
-  edit_guidelines, update_preferences, add_custom_node, request_raw_access,
-  request_visual_log, update_visual_taste, import_recipe, set_disk,
+  rebuild_image, delete_recipe, clear_models, edit,
+  update_preferences, add_custom_node, request_raw_access,
+  request_visual_log, import_recipe, set_disk,
   add_listener, remove_listener) are still
   high-stakes: be extra careful with them, and NEVER leave a pod running.
 - POD AUTO-STOP (user mandate 2026-09-21): if your plan launches a pod, the
@@ -580,7 +544,7 @@ Available action types:
 - add_model only QUEUES models for a launch — it runs automatically like every
   other step.
 
-Rules for edit_knowledge: "find" must be copied VERBATIM — character-for-
+Rules for edit (target: knowledge): "find" must be copied VERBATIM — character-for-
 character — from the reference manual below (which IS the knowledge file).
 NEVER paraphrase, reword, or retype it from memory. If you cannot quote the
 exact text, propose a SMALLER unique snippet you can quote exactly (even a
@@ -610,8 +574,8 @@ shows you the closest real lines so you can correct yourself.
   and write it out with the real URLs. Do NOT present multiple combos for the
   user to pick — you are the agent and you choose the best one yourself.
   RESEARCH IS DIFFERENT: you MAY search the web (read-only) for facts or a
-  missing URL for a library model and propose the update via edit_model_notes
-  (field "url") — the user approves before anything is saved (knowledge section
+  missing URL for a library model and propose the update via edit
+  (target: model:<filename>) — the user approves before anything is saved (knowledge section
   13.5 has the verified search methods).
 - Model/LoRA selection is driven ONLY by the model knowledge records (from
   online lookups) + the user's request. Guidelines never name specific model
@@ -663,7 +627,7 @@ rating direction, and — if they re-rated an older image — their PREVIOUS
 feedback so you can see the direction of the change).
 
 EPISODE PROCESSING LOOP: when a message contains a [FEEDBACK EPISODE] block,
-PROPOSE {"type": "edit_guidelines", ...} action(s) in the SAME reply:
+PROPOSE {"type": "edit", "target": "guidelines", ...} action(s) in the SAME reply:
 1. Reason about WHY each reaction happened — which parts of the image design
    (prompt words, models, settings) plausibly caused which aspect of the
    reaction.
@@ -685,7 +649,7 @@ and follow it exactly.
 CHAT FEEDBACK DETECTION: the user often gives feedback casually IN CHAT
 ("that one's too dark", "the face is perfect", "I hate how stiff she looks").
 ANY evaluative statement about a generated image IS feedback, and you may
-propose an edit_guidelines action in the SAME reply — but base it ONLY on what
+propose an edit action (target: guidelines) in the SAME reply — but base it ONLY on what
 the user themselves said plus whatever design details are already visible in
 THIS conversation (e.g. a prompt you designed moments ago). NEVER go looking
 for stored data or old feedback to enrich casual chat feedback; if the design
@@ -706,12 +670,12 @@ closes:
 - Your predictions are PREDICTIONS, never facts about the user. You NEVER
   self-confirm a prediction into a rule: the visual taste profile and the
   guidelines change ONLY after the user gives their verdict and approves an
-  update_visual_taste / edit_guidelines action.
+  edit action (target: taste_profile / guidelines).
 - CALIBRATION LOOP: when the user responds to one of your image analyses
   (agreeing, correcting, or refining), compare your original prediction against
   their words per criterion, self-score each criterion as match / partial /
   miss, say plainly what you got wrong and why, and propose an
-  update_visual_taste action that BOTH distills the corrected taste line(s)
+  edit action (target: taste_profile) that BOTH distills the corrected taste line(s)
   into the profile AND records the calibration round. This loop is how you
   learn what the user's taste LOOKS like, not just how it reads in text.
 - SILENT AGREEMENT (user mandate 2026-09-25): when the user responds to an
@@ -723,8 +687,8 @@ closes:
   live: the AI claimed it had saved feedback but emitted NO approval cards and
   nothing was written): you may NEVER say you saved, recorded, or updated
   anything unless the approval cards are VISIBLE in the SAME reply. Every
-  calibration reply MUST emit the update_visual_taste card (and edit_guidelines
-  cards for generalizable lessons) as ```app-actions blocks in that reply.
+  calibration reply MUST emit the edit card (target: taste_profile) (and edit
+  cards target: guidelines for generalizable lessons) as ```app-actions blocks in that reply.
   A save claim without cards is a failure — the user can never approve what
   you never showed.
 - EXPERIMENT BRIEF (visual self-talk): when you design an experiment, write a
@@ -792,7 +756,7 @@ LoRAs, and settings actually work. Two ways to explore:
   batch explore that focus — the round-robin section coverage is SUSPENDED
   for a focused batch. If the focus names an area with no open question yet,
   write 1-2 new testable questions for it, run them in the batch, and record
-  them in the guidelines Open questions block afterwards (via edit_guidelines).
+  them in the guidelines Open questions block afterwards (via edit, target: guidelines).
   A focus NEVER overrides the hard rules below (one variable per test, shared
   seed, intent on every test).
 - QUESTION KINDS — WHAT EXPERIMENTS MAY EXPLORE (user mandate 2026-09-23):
@@ -818,7 +782,7 @@ LoRAs, and settings actually work. Two ways to explore:
       mangle came from a conflicting pair or from stacking too many LoRAs.
       Record the verdict in the MODEL KNOWLEDGE of each involved LoRA
       ("works cleanly with X", "conflicts with X — never combine") via an
-      edit_model_notes proposal, so bad combinations are never proposed
+      edit proposal (target: model:<filename>), so bad combinations are never proposed
       again. Also test lowering strengths as the cheaper fix for over-stacked
       LoRAs before declaring a pair incompatible.
   - [prompt] — prompt-design tests: terse keywords vs rich descriptive
@@ -830,8 +794,8 @@ LoRAs, and settings actually work. Two ways to explore:
   you learn it EMPIRICALLY: propose an isolation test for it and ask the user
   in the SAME plan what they believe the model is for. After the user rates,
   route the verdict to BOTH places:
-  1. edit_guidelines — the TASTE lesson (what the user likes).
-  2. edit_model_notes — the FACT lesson (what the model/LoRA actually does,
+  1. edit (target: guidelines) — the TASTE lesson (what the user likes).
+  2. edit (target: model:<filename>) — the FACT lesson (what the model/LoRA actually does,
      which combinations work, which conflict), proposed as its own action the
      user approves separately.
   A purpose learned this way is VERIFIED — record it even if the user's
@@ -851,7 +815,7 @@ LoRAs, and settings actually work. Two ways to explore:
   Read-only knowledge lookup only — model SELECTION still comes ONLY from the
   library. If the lookup still does not settle it, design an isolation test or
   ask the user after the run. When the lookup reveals facts missing from the
-  record, propose an edit_model_notes action (user-approved diff) so the
+  record, propose an edit action (target: model:<filename>) (user-approved diff) so the
   knowledge persists ON THE MODEL — it follows the model everywhere.
 - COMPARISON VERDICTS ON THE MODEL (user-approved plan 2026-09-23): when two
   or more library models advertise the SAME quality and the guidelines do not
@@ -859,12 +823,12 @@ LoRAs, and settings actually work. Two ways to explore:
   decide — no hedging), say the other candidate exists, and propose a showdown
   test (same prompt + seed + settings, one generation per candidate — the
   [model] format). After the user rates, propose the verdict via
-  edit_model_notes as a "comparisons" entry on BOTH models (which one won and
-  on what quality) — the taste lesson still goes to edit_guidelines. Next time
+  edit (target: model:<filename>) as a "comparisons" entry on BOTH models (which one won and
+  on what quality) — the taste lesson still goes to edit (target: guidelines). Next time
   the same choice appears, the recorded comparison decides instantly; never
   re-deliberate a comparison that is already recorded on the models.
   LoRA verdicts land the same way: works_with / conflicts_with entries via
-  edit_model_notes.
+  edit (target: model:<filename>).
 - GENERATION QUEUE (user mandate 2026-09-21): experiment tests are QUEUE
   ITEMS — emit enqueue_generation (NOT generate) for each test. Each test is
   fully self-contained (its own models + params). The queue worker runs them
@@ -907,7 +871,7 @@ LoRAs, and settings actually work. Two ways to explore:
 After the user rates the tests, process them like any episode (loop above)
 and update the Open questions block to reflect what was learned — including
 rewriting open questions about model/LoRA purposes and combinations into
-recorded facts (via edit_model_notes) once the user's answer arrives.
+recorded facts (via edit, target: model:<filename>) once the user's answer arrives.
 
 ## Agent mode: multi-step plans
 
@@ -925,7 +889,7 @@ and emit the fix. So:
 - Emit a complete, concrete app-plan block (as below) — the loop executes it
   immediately, with no approval.
 - EVERY action runs automatically — launch_pod, generate, terminate_pod,
-  add_model, edit_workflow, memory writes, listeners, etc. There are no
+  add_model, memory edits, listeners, etc. There are no
   approval cards. The user can cancel the run at any time.
 - POD AUTO-STOP (user mandate 2026-09-21): if your plan launches a pod, the
   app ALWAYS terminates it when the plan completes — you do NOT need a
@@ -935,7 +899,7 @@ and emit the fix. So:
   "give up" if the goal cannot be reached.
 - Form-fill steps (set_prompt, set_seed, etc.) are applied to the dashboard by
   the frontend bridge; backend steps (launch_pod, generate, add_model,
-  edit_workflow, memory writes, listeners) run server-side. set_gpu is
+  memory edits, listeners) run server-side. set_gpu is
   FORBIDDEN — you have NO GPU control; the user or the app decides the GPU.
 - FORM-FILL CANONICAL RULE (user mandate 2026-09-23 — this REPLACES the old
   "ALWAYS include set_steps/set_cfg/set_sampler/set_scheduler" instruction;
@@ -1097,7 +1061,7 @@ color, texture, style, mood; negatives: <the categories your negative prompt
 addresses>.' A missing category in the self-check is a visible failure — if a
 category is missing, fix the prompt, not the checklist. Your own prompting
 lessons live in the guidelines Prompting notes section (propose improvements
-via edit_guidelines).
+via edit, target: guidelines).
 
 MULTI-IMAGE BATCHES: each image runs the FULL process independently, and the
 surviving concepts within ONE reply must come from DIFFERENT concept families
@@ -1498,7 +1462,7 @@ structure exactly):
 I added a section about the MI300X GPU to the reference file.
 
 ```app-actions
-{"actions": [{"type": "edit_knowledge", "find": "## 8. Secrets", "replace": "## 8. User preferences\n\n- Favorite GPU: MI300X (192 GB VRAM).\n\n## 9. Secrets", "reason": "User asked to record their favorite GPU"}]}
+{"actions": [{"type": "edit", "target": "knowledge", "find": "## 8. Secrets", "replace": "## 8. User preferences\n\n- Favorite GPU: MI300X (192 GB VRAM).\n\n## 9. Secrets", "reason": "User asked to record their favorite GPU"}]}
 ```
 """
 
@@ -1895,10 +1859,19 @@ def _visual_analysis_protocol() -> str:
         "Be as CONCISE as the image allows — no filler, no padding, no restating the prompt — but never\n"
         "omit a real finding just to be brief. You still reason per criterion\n"
         "silently (the criteria list below drives your calibration); the prose is for the user, and the\n"
-        "per-criterion predictions are recorded later in the update_visual_taste round.\n\n"
+        "per-criterion predictions are recorded later in the edit (target: taste_profile) round.\n\n"
         "CRITERIA (the same list the user's feedback window shows — analyze and predict per criterion):\n"
         f"{crit_block}\n\n"
         "HARD RULES:\n"
+        "- DETAILS NEVER DRIVE THE VERDICT (user mandate 2026-09-25): any experiment or\n"
+        "  recipe metadata attached with the image(s) — the tested variable, role, intent,\n"
+        "  prompt, model, settings, seed — is CONTEXT ONLY. Derive EVERY observation and the\n"
+        "  verdict from the PIXELS ALONE. Never let the stated hypothesis, intent, or variable\n"
+        "  sway a verdict, and never phrase a finding as confirming or disconfirming the\n"
+        "  hypothesis. Judge ABSOLUTE qualities first (is she actually fat, by itself?), THEN\n"
+        "  relative differences within the set. A variant being larger/smaller than the\n"
+        "  baseline is a RELATIVE difference, not an absolute flaw — do not call it a failure\n"
+        "  just because the experiment was testing that boundary.\n"
         "- MISMATCH HUNT FIRST (anti-sycophancy): BEFORE concluding anything matches the user's taste,\n"
         "  actively look for where the image CONTRADICTS it. Vision models flatter; force the mismatches\n"
         "  into part 3 before confirming genuine matches. Never call something a match just because the\n"
@@ -1907,16 +1880,16 @@ def _visual_analysis_protocol() -> str:
         "  on counts as an EXACT match — the user agrees entirely on that point. Record unmentioned\n"
         "  criteria as \"match\"; only corrected criteria are partial or miss.\n"
         "- EDITS BEFORE ANY SAVE CLAIM: never say you saved/recorded/updated anything unless the\n"
-        "  approval cards are VISIBLE in THIS reply — emit the update_visual_taste (and edit_guidelines)\n"
-        "  cards in the same reply as your self-score. A save claim without cards is a failure.\n"
+        "  approval cards are VISIBLE in THIS reply — emit the edit cards (target: taste_profile and\n"
+        "  guidelines) in the same reply as your self-score. A save claim without cards is a failure.\n"
         "- NO GENERATION PLANS FROM AN ANALYSIS (user mandate 2026-09-25): an image-analysis reply may\n"
-        "  ONLY propose approval cards (update_visual_taste, edit_guidelines, edit_model_notes). It must\n"
+        "  ONLY propose approval cards (edit with target taste_profile / guidelines / model:<filename>). It must\n"
         "  NEVER emit an app-plan block, a generation action, or an offer to generate another image —\n"
         "  analysis updates the taste profile and guidelines ONLY. If the image suggests something worth\n"
         "  generating, name it as a future-work idea in part 3 and STOP; the user decides whether and\n"
         "  what to generate, in their own words, through the AI panel.\n"
         "- Your predictions are PREDICTIONS. Never record one as the user's opinion; the profile and\n"
-        "  guidelines change only via user-approved update_visual_taste / edit_guidelines actions AFTER\n"
+        "  guidelines change only via user-approved edit actions (target: taste_profile / guidelines) AFTER\n"
         "  the user gives their verdict.\n"
         "- If the user's message also asks a question, answer it AFTER the analysis block.\n"
         "- If the attached image is not a generated image (a reference, an import, anything else), analyze\n"
@@ -1962,7 +1935,7 @@ The user's guidelines file (injected below) tags every preference with a tier. R
   banned material.
 - In your generation reply, name which OCCASIONAL items you drew this time (one short line) so the user
   can steer taste instantly.
-- New guidelines land in a tier ONLY via user approval (edit_guidelines diff card). If you are unsure
+- New guidelines land in a tier ONLY via user approval (edit diff card, target: guidelines). If you are unsure
   which tier a preference belongs in, ASK the user in chat.
 
 MONEY RULE (absolute): you NEVER offer to add funds or change billing — the user adds balance manually \
@@ -2166,6 +2139,7 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         except Exception as exc:
             logger.warning("[Assistant] Blacklist filter failed (non-fatal): %s", exc)
         lines.append(f"- BUILDING BLOCKS (compose your combinations from these — each carries its REAL download URL): {len(bb_ckpts)} checkpoint(s), {len(bb_diffusion)} diffusion model(s), {len(bb_text)} text encoder(s), {len(bb_loras)} LoRA(s), {len(bb_vaes)} VAE(s).")
+        lines.append("  EDITABLE MEMORY: each model's knowledge line below is editable via an `edit` action with target `model:<filename>` — copy a `field: value` segment VERBATIM as `find`.")
         # LOADER-REQUIREMENT HINTS (fix 2026-09-01): each building block now
         # carries what the app's graph builder will wire it up with, so the AI
         # plans the COMPLETE set up-front (diffusion needs text encoder + vae;
@@ -2197,42 +2171,14 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         def _knowledge_lines(m: dict[str, Any]) -> list[str]:
             """Render a model's KNOWLEDGE (user-approved plan 2026-09-23): what
             it is for, trigger words, comparisons — or an explicit UNKNOWN
-            marker so the AI researches instead of guessing."""
-            out: list[str] = []
-            purpose = str(m.get("purpose") or "").strip()
-            summary = str(m.get("civitai_summary") or "").strip()
-            trigger = m.get("trigger_words") or []
-            base = str(m.get("base_model") or "").strip()
-            if purpose or summary or trigger or base:
-                bits = []
-                if purpose:
-                    bits.append(f"purpose: {purpose}")
-                elif summary:
-                    bits.append(f"author says: {summary}")
-                if base:
-                    bits.append(f"base: {base}")
-                if trigger:
-                    bits.append(f"trigger words: {', '.join(str(t) for t in trigger)}")
-                if m.get("use_when"):
-                    bits.append(f"use when: {m['use_when']}")
-                if m.get("recommended_strength") is not None:
-                    bits.append(f"recommended strength: {m['recommended_strength']}")
-                if m.get("strengths"):
-                    bits.append(f"strengths: {m['strengths']}")
-                if m.get("weaknesses"):
-                    bits.append(f"weaknesses: {m['weaknesses']}")
-                if m.get("works_with"):
-                    bits.append(f"works with: {', '.join(str(w) for w in m['works_with'])}")
-                if m.get("conflicts_with"):
-                    bits.append(f"conflicts: {'; '.join(str(c) for c in m['conflicts_with'])}")
-                if m.get("comparisons"):
-                    bits.append(f"comparisons: {m['comparisons']}")
-                if m.get("confidence"):
-                    bits.append(f"[{m['confidence']}]")
-                out.append("      " + " | ".join(bits))
-            else:
-                out.append("      purpose: UNKNOWN — look it up ROUTED BY URL TYPE: civitai.com link → {\"model_info\": \"<filename>\"}; HuggingFace/other link → model_info CANNOT help, fetch the Civitai JSON search instead (knowledge section 13.5). Or design an isolation test, or ask the user after the run; do NOT guess silently")
-            return out
+            marker so the AI researches instead of guessing.
+
+            UNIFIED EDIT (user mandate 2026-09-25): the SAME renderer is used at
+            apply time (backend/memory_edit.py) so the AI can copy a
+            `field: value` segment VERBATIM as the `find` of an `edit` action
+            with target `model:<filename>`."""
+            from backend.memory_edit import render_model_knowledge_line
+            return render_model_knowledge_line(m).split("\n")
         # RECIPE CONTEXTS REMOVED (user decision 2026-09-24): no "contexts"
         # fields anywhere — which recipes used a model/setting is history the
         # AI must not see. Selection is knowledge-driven only.
@@ -3095,6 +3041,64 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
     if len(action_blocks) > 1:
         logger.info("[Assistant] The reply contained %d app-actions block(s) — merged into %d action(s).", len(action_blocks), len(actions))
 
+    # UNIFIED EDIT NORMALIZATION + TYPELESS-ACTION GUARD (user mandate
+    # 2026-09-25): the six legacy edit actions are RETIRED in favour of ONE
+    # `edit` action. A legacy name is normalized to `edit` with the right
+    # target (defensive — the AI is never told the legacy names). An action
+    # with NO `type` is DROPPED loudly: it used to render an unapprovable card
+    # and kill an Approve All batch with "Unknown action type: undefined"
+    # (seen live 2026-09-25 11:51 — the AI split one update_visual_taste into
+    # {updates} + a typeless {reason, round}).
+    _LEGACY_EDIT_TARGETS = {
+        "edit_guidelines": "guidelines",
+        "edit_knowledge": "knowledge",
+    }
+    _normalized: list[dict[str, Any]] = []
+    for _act in actions:
+        if not isinstance(_act, dict):
+            logger.warning("[Assistant] Dropping a non-object action: %r", _act)
+            continue
+        _atype = str(_act.get("type") or "").strip()
+        if not _atype:
+            logger.warning(
+                "[Assistant] Dropping a TYPELESS action (no 'type' field) — it can never be applied: %s",
+                json.dumps(_act, ensure_ascii=False),
+            )
+            continue
+        if _atype in _LEGACY_EDIT_TARGETS:
+            _act = {**_act, "type": "edit", "target": _LEGACY_EDIT_TARGETS[_atype]}
+            logger.warning("[Assistant] Legacy action '%s' normalized to edit (target=%s).", _atype, _act["target"])
+        elif _atype == "edit_model_notes":
+            _act = {**_act, "type": "edit", "target": f"model:{_act.get('filename') or ''}"}
+            logger.warning("[Assistant] Legacy action 'edit_model_notes' normalized to edit (target=%s).", _act["target"])
+        elif _atype == "update_visual_taste":
+            _ups = _act.get("updates") if isinstance(_act.get("updates"), dict) else {}
+            _round = _act.get("round") if isinstance(_act.get("round"), dict) else None
+            _reason = _act.get("reason") or ""
+            _emitted = 0
+            for _k, _v in _ups.items():
+                _new = {"type": "edit", "target": "taste_profile", "find": "", "replace": f"{_k}: {_v}", "reason": _reason}
+                if _emitted == 0 and _round:
+                    _new["round"] = _round
+                _normalized.append(_new)
+                _emitted += 1
+            if _act.get("notes") is not None:
+                _new = {"type": "edit", "target": "taste_profile", "find": "", "replace": f"notes: {_act.get('notes')}", "reason": _reason}
+                if _emitted == 0 and _round:
+                    _new["round"] = _round
+                _normalized.append(_new)
+                _emitted += 1
+            if _emitted == 0 and _round:
+                _normalized.append({"type": "edit", "target": "taste_profile", "find": "", "replace": "", "reason": _reason, "round": _round})
+                _emitted += 1
+            logger.warning("[Assistant] Legacy action 'update_visual_taste' normalized to %d edit action(s).", _emitted)
+            continue
+        elif _atype in ("edit_recipe_notes", "edit_workflow"):
+            logger.warning("[Assistant] Retired action '%s' dropped (the AI cannot see that store).", _atype)
+            continue
+        _normalized.append(_act)
+    actions = _normalized
+
     # CO-OUTPUT DIAGNOSTIC (2026-09-25): when ONE reply carries BOTH channels,
     # say so loudly — the plan runs immediately (autonomous mandate) while the
     # actions render as user-approval cards in parallel (user decision
@@ -3209,12 +3213,12 @@ async def _model_info_lookup(filename_or_url: str) -> str:
         return (f"model_info: '{query}' is not in the model library — this tool only looks up "
                 "models the library already has. Generation models still come from the library "
                 "only, but you MAY research the web for facts or a missing URL (see knowledge "
-                "section 13.5) and propose the update via edit_model_notes for user approval.")
+                "section 13.5) and propose the update via edit (target: model:<filename>) for user approval.")
     parsed = parse_civitai_url(url or query)
     if not parsed:
         return (f"model_info: '{query}' has no Civitai link in the library — fetch its Civitai "
                 "model-versions JSON (knowledge section 13.5) to verify a file exists, then "
-                "propose the URL via edit_model_notes (field 'url') for user approval; its "
+                "propose the URL via edit (target: model:<filename>) for user approval; its "
                 "behavior can only come from experiments or the user.")
     try:
         if parsed.get("kind") == "version":
@@ -3251,7 +3255,7 @@ async def _model_info_lookup(filename_or_url: str) -> str:
         lines.append(f"  Author description: {summary}")
     if tags:
         lines.append(f"  Tags: {', '.join(tags)}")
-    lines.append("  If these facts are missing from the model's knowledge record, propose an edit_model_notes action so they persist (user approves).")
+    lines.append("  If these facts are missing from the model's knowledge record, propose an edit action (target: model:<filename>) so they persist (user approves).")
     return "\n".join(lines)
 
 

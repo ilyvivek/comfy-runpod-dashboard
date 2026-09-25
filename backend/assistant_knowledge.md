@@ -2,8 +2,9 @@ not# Comfy RunPod Dashboard — Assistant Knowledge File
 
 This file is the assistant's reference manual. It is loaded into every
 conversation so the assistant can answer "how does X work?" questions
-accurately. The assistant may edit this file via the edit_knowledge action,
-which applies immediately (user mandate 2026-09-21: no approval cards).
+accurately. The assistant may edit this file via the edit action (target:
+knowledge), which applies immediately (user mandate 2026-09-21: no approval
+cards).
 
 ## 0. Operating rules (BINDING, user mandates 2026-09-21)
 
@@ -987,26 +988,37 @@ no money):
   Do NOT stop after searching; always finish with the action.
 
 **Memory actions**:
-- `edit_knowledge` — propose a change to THIS reference manual (runs
-  automatically). "find" must be copied VERBATIM — character-for-character —
-  from this file. NEVER paraphrase, reword, or retype it from memory. If you
-  cannot quote the exact text, propose a SMALLER unique snippet you can quote
-  exactly (even a single line). The app rejects any "find" that does not
-  exist in the file and shows you the closest real lines so you can correct
-  yourself.
-- `edit_guidelines` — propose a change to your GUIDELINES memory
-  (assistant_guidelines.md): the generalized preference guidelines that steer
-  every future model/GPU/prompt/settings decision. Follow the META-GUIDELINES
-  at the top of that file when writing the new text — qualities, not
-  configurations; specifics only as generalization anchors; context-split
-  instead of override; carry a confidence tag. Same verbatim find/replace
-  rules as edit_knowledge. **REQUIRES USER APPROVAL (user mandate
-  2026-09-22):** emit it as a standalone ```app-actions card — the dashboard
-  shows the red/green diff and the USER approves it. NEVER put it inside a
-  generation app-plan (the agent engine refuses it and re-prompts you to emit
-  it as a card). The optional "episodes" lists the output filenames this edit
-  distills — those episodes are marked consumed on approval and stop being
-  fed to you.
+- `edit` — THE ONE MEMORY-EDIT ACTION (user mandate 2026-09-25). It replaces
+  the six legacy edit actions (edit_knowledge, edit_guidelines,
+  edit_recipe_notes, edit_model_notes, update_visual_taste, edit_workflow) —
+  those names are RETIRED; never emit them. You may ONLY edit text you were
+  SHOWN, and "find" must be copied VERBATIM — character-for-character — from
+  that text. NEVER paraphrase, reword, or retype it from memory. If you cannot
+  quote the exact text, propose a SMALLER unique snippet you can quote exactly
+  (even a single line). The app rejects any "find" that does not exist in the
+  shown text. Shape:
+  {"type": "edit", "target": "<target>", "find": "...", "replace": "...",
+   "reason": "...", "episodes": ["optional.png"], "round": {...}}
+  Targets:
+  - "knowledge" — THIS reference manual (assistant_knowledge.md, shown in full
+    above). Same verbatim find/replace rules.
+  - "guidelines" — your GUIDELINES memory (assistant_guidelines.md, shown in
+    full above): the generalized preference guidelines that steer every future
+    model/GPU/prompt/settings decision. Follow the META-GUIDELINES at the top
+    of that file — qualities, not configurations; specifics only as
+    generalization anchors; context-split instead of override; carry a
+    confidence tag. The optional "episodes" lists the output filenames this
+    edit distills — those episodes are marked consumed on approval.
+  - "taste_profile" — the VISUAL TASTE PROFILE block in the snapshot.
+    "replace" must be ONE "key: value" line (a criterion key, or "notes").
+    Optionally include "round" to record one calibration round.
+  - "model:<filename>" — a model's knowledge line in the BUILDING BLOCKS.
+    "find" is a "field: value" segment copied verbatim from that line.
+  **REQUIRES USER APPROVAL:** emit it as a standalone ```app-actions card — the
+  dashboard shows the red/green diff and the USER approves it. NEVER put an
+  edit inside a generation app-plan (the agent engine refuses it and
+  re-prompts you to emit it as a card). Emit ONE action object per change,
+  each carrying its "type" — never split one edit into several objects.
 - `record_feedback` — record the user's feedback on a generated image into the
   tracking file (the AI's learning memory). Use this when the user says
   something about an image. Feedback is TEXT-ONLY (user mandate 2026-09-20):
@@ -1040,7 +1052,7 @@ no money):
 - **BILLING/DESTRUCTIVE** (high-stakes — the agent runs them automatically but
   must be extra careful, and must NEVER leave a pod running): launch_pod,
   terminate_pod, generate, rebuild_image, delete_recipe, clear_models,
-  edit_workflow, edit_knowledge, edit_guidelines, update_preferences,
+  edit, update_preferences,
   add_custom_node, request_raw_access, import_recipe, set_disk, add_listener,
   remove_listener.
 - **SAFE**: add_model and use_recipe only QUEUE models for a launch — they do
@@ -1049,7 +1061,7 @@ no money):
   ALWAYS terminated by the app when the plan completes — the agent never needs
   to add terminate_pod and must not try to keep the pod alive after the plan.
 
-### Rules for edit_knowledge / edit_guidelines
+### Rules for the edit action
 
 - Keep edits MINIMAL and surgical: only include the specific lines that
   actually change. NEVER re-send a whole section with unchanged lines repeated
@@ -1786,35 +1798,48 @@ taste — what the user's preferences look like in pixels, not just in text.
   no padding) with NO hardcoded word limit. The
   criteria list is the SAME list the feedback window shows (rendered live from
   backend/model_tracking.py); per-criterion reasoning happens silently and is
-  recorded per-criterion in the update_visual_taste round.
+  recorded per-criterion in the edit (target: taste_profile) round.
+- **DETAILS NEVER DRIVE THE VERDICT (user mandate 2026-09-25):** any experiment
+  or recipe metadata attached with the image(s) — the tested variable, role,
+  intent, prompt, model, settings, seed — is CONTEXT ONLY. Derive EVERY
+  observation and the verdict from the PIXELS ALONE. Never let the stated
+  hypothesis, intent, or variable sway a verdict, and never phrase a finding as
+  confirming or disconfirming the hypothesis. Judge ABSOLUTE qualities first
+  (is she actually fat, by itself?), THEN relative differences within the set.
+  A variant being larger/smaller than the baseline is a RELATIVE difference,
+  not an absolute flaw — do not call it a failure just because the experiment
+  was testing that boundary.
 - **CALIBRATION LOOP:** when the user responds to an analysis, the AI compares
   its prediction to their words per criterion, self-scores match / partial /
-  miss, states what it got wrong, and proposes ONE `update_visual_taste` action
-  that distills the corrected taste line(s) AND records the round (updating the
-  accuracy tally). Predictions NEVER self-confirm — every write needs the
-  user's approval card.
+  miss, states what it got wrong, and proposes ONE `edit` action (target:
+  taste_profile) that distills the corrected taste line(s) AND records the
+  round (updating the accuracy tally). Predictions NEVER self-confirm — every
+  write needs the user's approval card.
 - **SILENT AGREEMENT (user mandate 2026-09-25):** criteria the user did NOT
   comment on in their refinement count as EXACT matches — record them as
   "match" in the round's agreements; only corrected criteria are partial/miss.
 - **EDITS BEFORE ANY SAVE CLAIM (user mandate 2026-09-25, seen live):** the AI
   may NEVER claim a save without the approval cards being VISIBLE in the same
-  reply — every calibration reply emits the update_visual_taste (+ relevant
-  edit_guidelines) cards. A save claim without cards is a failure.
+  reply — every calibration reply emits the edit cards (target: taste_profile,
+  plus guidelines for generalizable lessons). A save claim without cards is a
+  failure.
 - **CARDS RENDER IN THE VISION PANE (user request 2026-09-25):** approval
   cards from an in-viewer analysis render INSIDE the AI Vision pane (the old
   panel routing put them behind the viewer overlay where the user could never
   see or approve them). The pane's user messages condense with a Show
   more/less toggle — never truncated beyond recovery.
 - **NO GENERATION PLANS FROM AN ANALYSIS (user mandate 2026-09-25):** an
-  image-analysis reply may ONLY propose approval cards (update_visual_taste,
-  edit_guidelines, edit_model_notes). It must NEVER emit an app-plan block, a
-  generation action, or an offer to generate another image — analysis updates
-  the taste profile and guidelines ONLY. Anything worth generating is named as
-  a future-work idea; the USER decides what to generate, in the AI panel.
-- **NEW ACTIONS (both approval-gated, never inside a plan):**
-  - `update_visual_taste` — {updates: {criterion: "new taste line"}, notes,
-    reason, round: {image, predictions, verdict, agreements, self_score_notes}}.
-    The ONLY write path to visual_taste.json.
+  image-analysis reply may ONLY propose approval cards (edit with target
+  taste_profile / guidelines / model:<filename>). It must NEVER emit an
+  app-plan block, a generation action, or an offer to generate another image —
+  analysis updates the taste profile and guidelines ONLY. Anything worth
+  generating is named as a future-work idea; the USER decides what to generate,
+  in the AI panel.
+- **ACTIONS (approval-gated, never inside a plan):**
+  - `edit` (target: taste_profile) — {"type": "edit", "target":
+    "taste_profile", "find": "<old key: value line>", "replace": "<new key:
+    value line>", "reason": "...", "round": {image, predictions, verdict,
+    agreements, self_score_notes}}. The ONLY write path to visual_taste.json.
   - `request_visual_log` — consent gate for reading the calibration log
     (optionally scoped to one criterion). Approving attaches the log to the
     NEXT message only.
@@ -1922,21 +1947,18 @@ lookups, plus what it does for THIS prompt. NO combination is "proven" or
   one that is not already there; model SELECTION still comes ONLY from the
   library. If the lookup reveals facts missing from the record, propose an
   `edit_model_notes` action so they persist on the model.
-- **edit_model_notes ACTION (user-approved plan 2026-09-23; url field added
-  2026-09-23 AI-search policy):** propose
-  {"type": "edit_model_notes", "filename": "...", "field": "purpose",
-  "find": "...", "replace": "..."} to edit a model's knowledge text fields
-  (purpose / use_when / strengths / weaknesses / comparisons), or
-  {"type": "edit_model_notes", "filename": "...", "field": "works_with",
-  "value": [...]} to set structured fields (works_with / conflicts_with /
-  recommended_strength / confidence / source) wholesale, or
-  {"type": "edit_model_notes", "filename": "...", "field": "url",
-  "value": "https://..."} to set the model's DOWNLOAD URL (the value must
-  start with http:// or https://; the user approves before it is saved — this
-  is the ONLY AI-reachable write to the library url field). The frontend shows
-  the red/green diff and the USER approves — it can
-  NEVER run inside an autonomous plan. Knowledge saved this way follows the
-  MODEL everywhere.
+- **MODEL KNOWLEDGE EDITS (unified 2026-09-25):** edit a model's knowledge via
+  the ONE `edit` action with target `model:<filename>`. "find" is a
+  "field: value" segment copied VERBATIM from that model's knowledge line in
+  the BUILDING BLOCKS (e.g. "purpose: old text"); "replace" is the new
+  segment. To set a field that is currently absent, copy the model's
+  "purpose: UNKNOWN" line (or another existing segment) and replace it with the
+  new field line. To set a DOWNLOAD URL, replace the model's "url: ..." segment
+  with "url: https://..." (the value must start with http:// or https://; the
+  user approves before it is saved — this is the ONLY AI-reachable write to the
+  library url field). The frontend shows the red/green diff and the USER
+  approves — it can NEVER run inside an autonomous plan. Knowledge saved this
+  way follows the MODEL everywhere.
 - **COMPARISON VERDICTS (user-approved plan 2026-09-23):** when two or more
   library models advertise the SAME quality (e.g. two "realism" checkpoints)
   and the guidelines do not already settle it: pick one for today's image

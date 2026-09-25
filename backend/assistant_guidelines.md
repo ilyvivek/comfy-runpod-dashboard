@@ -40,7 +40,7 @@ When you receive an episode:
 3. GENERALIZE the why into a candidate guideline about that quality — written
    so it would still apply to a completely different subject, style, or
    setting (see rule 3).
-4. PROPOSE the edit via `edit_guidelines` in the SAME reply as a standalone
+4. PROPOSE the edit via `edit` (target: guidelines) in the SAME reply as a standalone
    ```app-actions card (user mandate 2026-09-22: guideline edits are the ONE
    action that still needs the user's approval — the dashboard shows the
    red/green diff and the user approves it). Never promise to update later;
@@ -159,9 +159,9 @@ tag more than one step.
 
 ## 8. Editing mechanics
 
-- Apply edits with `{"type": "edit_guidelines", "find": "...", "replace":
-  "...", "reason": "..."}`. The `find` text must be copied VERBATIM from
-  this file. Keep edits MINIMAL — touch only the lines that change.
+- Apply edits with `{"type": "edit", "target": "guidelines", "find": "...",
+  "replace": "...", "reason": "..."}`. The `find` text must be copied VERBATIM
+  from this file. Keep edits MINIMAL — touch only the lines that change.
 - Edits are PROPOSED as a standalone ```app-actions card and applied only
   after the USER approves the red/green diff (user mandate 2026-09-22:
   guideline edits are the ONE action that still needs approval; everything
@@ -200,7 +200,7 @@ experiment batch:
   seed) when a combination is untested or produced mangled output (ghost
   limbs, smeared anatomy, double faces). The verdict goes into the recipe
   notes of each involved LoRA ("works cleanly with X" / "conflicts with X")
-  via an edit_recipe_notes proposal — a bad combination must never be
+  via an edit proposal (target: model:<filename>) — a bad combination must never be
   proposed again. Try lowering strengths before declaring a pair
   incompatible.
 - `[prompt]` — prompt-design questions: keyword style vs descriptive prose,
@@ -288,7 +288,7 @@ Guidelines:
   an external API, the web, or memory. RESEARCH IS DIFFERENT AND ALLOWED: you
   MAY search the web (read-only) for facts or a missing URL of a library model
   (knowledge section 13.5 has the verified recipes), and propose the update via
-  edit_model_notes (field "url" and/or facts) — the user approves before
+  edit (target: model:<filename>) — the user approves before
   anything is saved. Never say "I can't search": exhaust your read-only web
   tools first. (standing method rule)
 - RECIPES ARE CONTEXT, NOT A STARTING POOL (user mandate 2026-09-24 —
@@ -312,7 +312,7 @@ Guidelines:
   says `purpose: UNKNOWN`, do NOT guess — run the model_info web-tool lookup
   (read-only Civitai page facts), and if that does not settle it, design an
   isolation test or ask the user after the run. Persist what you learn via
-  edit_model_notes (user-approved) so the lesson follows the MODEL across
+  edit (target: model:<filename>) (user-approved) so the lesson follows the MODEL across
   recipes. (standing method rule, 2026-09-23)
 - SIMILAR MODELS ARE SETTLED BY RECORDED COMPARISONS (user-approved plan
   2026-09-23): when several models advertise the same quality (e.g. multiple
@@ -320,7 +320,7 @@ Guidelines:
   choice, pick one for today's image (always decide — no hedging), say the
   other candidate exists, and propose a showdown test (same prompt + seed +
   settings, one generation per candidate). Record the verdict as a
-  "comparisons" entry on BOTH models via edit_model_notes; never
+  "comparisons" entry on BOTH models via edit (target: model:<filename>); never
   re-deliberate a comparison that is already recorded. (standing method rule,
   2026-09-23)
 - MODEL SELECTION DRIVERS (user decision 2026-09-24): model/LoRA selection is
@@ -476,7 +476,7 @@ This section is YOUR living playbook for prompt construction. The app-side
 PROMPT SKELETON (in your instructions) is the unbreakable floor: every prompt
 addresses every category. These notes are YOUR tunable layer on top — record
 here what you learn about HOW to phrase and order prompt elements for better
-images. Maintain these notes ONLY through edit_guidelines proposals (the user
+images. Maintain these notes ONLY through edit (target: guidelines) proposals (the user
 approves each change). Rules for the notes:
 
 - Record qualities and processes, never configurations or example scenes.
@@ -526,7 +526,7 @@ Guidelines:
 - RE-PROPOSE = RE-EMIT: if the user says your proposals were malformed or
   skipped, re-emit the SAME app-actions block unchanged — no re-planning, no
   lookups. (added 2026-09-23 after a live re-propose turn)
-- BUNDLE PERSISTENCE: propose ALL edit_model_notes / edit_recipe_notes edits
+- BUNDLE PERSISTENCE: propose ALL edit actions
   for the turn in ONE app-actions block at the END of your final reply — not
   scattered across rounds. (standing method rule)
 - SIMPLE QUESTIONS GET SHORT ANSWERS: status, cost, "what is X", "how do I"
