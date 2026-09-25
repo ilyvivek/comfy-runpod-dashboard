@@ -211,6 +211,18 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # Tier 0 prompt and runs the same context-fetch loop.
         ("agent uses shared Tier 0 (2026-09-25)", "build_system_prompt", "name"),
         ("agent context-fetch loop (2026-09-25)", "agent round %d/8: executed %d fetch(es)", "string"),
+        # 2026-09-25 (bug fix, seen live run ag_44398ba4389a): the AI omitted
+        # model_type and URL inference guessed 'checkpoints' for Krea2-base
+        # LORAs (a civitai URL carries no type hint), so build_workflow failed
+        # with "Queued types: ['checkpoints', 'diffusion_models']". The
+        # recipe library's stored type is now consulted FIRST; URL inference is
+        # only the fallback.
+        ("add_model library-type lookup (2026-09-25)", "using the library's stored type", "string"),
+        # 2026-09-25 (bug fix, seen live 17:00 run): the AI sent the SINGULAR
+        # form ("lora"), which was rejected as missing/invalid and then
+        # URL-inferred to 'checkpoints'. A singular-alias map now normalizes
+        # the common singulars before validation.
+        ("add_model singular-type alias map (2026-09-25)", "normalized model_type alias", "string"),
     ],
     "backend.stall_history": [
         # 2026-09-23 (Mods_to_make.md "Now"): per-model stalled-URL history —
@@ -531,6 +543,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # known-name entry are the freshness proof.
         ("realismByStableYogi family rule (2026-09-24)", "FAMILY RULE (fix 2026-09-24", "string"),
         ("known krea2 v30 filename (2026-09-24)", "realismbystableyogi_v30int8fp8extended_3215326.safetensors", "string"),
+        # 2026-09-25 (bug fix, seen live run ag_44398ba4389a): Krea2-base LORAs
+        # (krea2_nud3, ass_krea2_loraholic, ...) also carry "krea2" in the
+        # filename but are LORAS, not raw UNETs — the blanket Krea-2 rule
+        # reclassified them to diffusion_models and destroyed the workflow
+        # build. When the library stores the file as a lora, trust the library
+        # and never reclassify.
+        ("library-type guard: krea2 lora not reclassified (2026-09-25)", "but the library stores it as a LORA", "string"),
     ],
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),

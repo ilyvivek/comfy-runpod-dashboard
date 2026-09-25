@@ -1,15 +1,13 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-25 17:59:48 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-25 18:11:22 Central Daylight Time
 ========================================================================
-FAIL  context_fetch_agent_generate.py -> 9/10 checks passed
+FAIL  context_fetch_agent_generate.py -> 7/8 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
    OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash).
    OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min).
-   OK   Phase-1 fetch: the AI fetched local data before planning - Phase-1 fetch ran: models=True, guidelines=True, taste=True. Fetches: ['[ContextFetch] models_search query="photorealistic female portrait" -> 9 results, 7876 chars', '[ContextFetch] guidelines_essential query="" -> 7 results, 1180 chars', '[ContextFetch] taste_profile query="" -> 1 results, 2300 chars', '[ContextFetch] pod_state query="" -> 5 results, 219 chars', '[ContextFetch] queue_state query="" -> 0 results, 52 chars', '[ContextFetch] round 1/8: executed 5 fetch(es); feeding results back to the model.']
-   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_49b75d7b711d.
+   OK   Phase-1 fetch: the AI fetched local data before planning - Phase-1 fetch ran: models=True, guidelines=True, taste=True. Fetches: ['[ContextFetch] models_search query="" -> 0 results, 88 chars', '[ContextFetch] guidelines_essential query="" -> 7 results, 1180 chars', '[ContextFetch] taste_profile query="" -> 1 results, 2300 chars', '[ContextFetch] pod_state query="" -> 5 results, 219 chars', '[ContextFetch] queue_state query="" -> 0 results, 52 chars', '[ContextFetch] round 1/8: executed 5 fetch(es); feeding results back to the model.']
+   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_44398ba4389a.
    OK   Fetch receipt line visible in the chat - The visible '? Fetched:' receipt line rendered in the chat.
-   OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
-   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 55 s (target: under 240 s).
-   FAIL  Agent runs the plan autonomously (no approval cards) - THE USER CLOSED THE APP WINDOW (detected at 17:59:43, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
+   FAIL  Pod launched with the plain base image (pre-built image OFF) - THE USER CLOSED THE APP WINDOW (detected at 18:11:18, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
 
 Overall: 0/1 passed, 1 failed. Exit code 1.

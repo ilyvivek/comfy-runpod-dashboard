@@ -1106,8 +1106,49 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             "upscale_models", "controlnet", "clip", "clip_vision", "embeddings",
         )
         raw_type = str(action.get("model_type") or "").strip().lower()
-        if raw_type == "models":
-            raw_type = "checkpoints"
+        # SINGULAR-ALIAS MAP (fix 2026-09-25, seen live 17:00 run): the AI
+        # sometimes sends the SINGULAR form ("lora", "checkpoint", "upscale",
+        # ...) which was rejected as missing/invalid and then URL-inferred to
+        # 'checkpoints' — wrong for a LoRA/text-encoder. Normalize the common
+        # singulars to their ComfyUI folder names BEFORE validation. The
+        # existing 'models' -> 'checkpoints' mapping is preserved.
+        _TYPE_ALIASES = {
+            "models": "checkpoints",
+            "checkpoint": "checkpoints",
+            "lora": "loras",
+            "text_encoder": "text_encoders",
+            "embedding": "embeddings",
+            "upscale": "upscale_models",
+        }
+        _aliased = _TYPE_ALIASES.get(raw_type)
+        if _aliased:
+            logger.info(
+                "[AgentLoop] add_model: normalized model_type alias %r -> %r.",
+                raw_type, _aliased,
+            )
+            raw_type = _aliased
+        if raw_type not in _KNOWN_MODEL_TYPES:
+            # LIBRARY-TYPE LOOKUP (fix 2026-09-25, seen live run ag_44398ba4389a):
+            # the AI omitted model_type and the URL inference guessed
+            # 'checkpoints' for Krea2-base LORAs (a civitai download URL carries
+            # no type hint) — the Krea-2 reclassifier then flipped them to
+            # diffusion_models and build_workflow failed ("Queued types:
+            # ['checkpoints', 'diffusion_models']"). The library already KNOWS
+            # most of these files: use its stored type FIRST; URL inference is
+            # only the fallback.
+            _fn_guess = str(action.get("filename") or "").strip()
+            if _fn_guess:
+                try:
+                    from backend.recipe_library import load_library as _load_lib
+                    _lib_type = str((_load_lib().get("models", {}).get(_fn_guess) or {}).get("type") or "").strip().lower()
+                    if _lib_type in _KNOWN_MODEL_TYPES:
+                        raw_type = _lib_type
+                        logger.info(
+                            "[AgentLoop] add_model: model_type was missing/invalid (%r) — using the library's stored type '%s' for '%s'.",
+                            str(action.get("model_type") or action.get("type") or ""), raw_type, _fn_guess,
+                        )
+                except Exception as _exc:
+                    logger.warning("[AgentLoop] add_model library-type lookup for '%s' failed (non-fatal): %s", _fn_guess, _exc)
         if raw_type not in _KNOWN_MODEL_TYPES:
             _low = url.lower()
             if "diffusion_model" in _low or "/diffusion/" in _low or "unet" in _low:
