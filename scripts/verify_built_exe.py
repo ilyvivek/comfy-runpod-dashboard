@@ -389,6 +389,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("context-fetch executor (2026-09-25)", "_run_context_fetches", "name"),
         ("context-fetch results message (2026-09-25)", "Fetch more with another ```context-fetch block", "string"),
         ("context-fetch round guard (2026-09-25)", "round %d/8: executed %d fetch(es)", "string"),
+        # 2026-09-25 (bug fix, seen live): the model degenerate-looped (re-fetching
+        # the same fetchers) and ended a turn with a fetch-only reply → NO plan.
+        # Guard (a) never re-executes an already-served fetcher; guard (b) forces
+        # one final answer at the cap. These markers prove the fix is bundled.
+        ("fetch served-set guard (2026-09-25)", "you re-requested data that is ALREADY in this conversation above", "string"),
+        ("fetch forced-finalize guard (2026-09-25)", "forcing a final answer", "string"),
+        ("fetch discipline prompt rule (2026-09-25)", "FETCH DISCIPLINE (HARD RULES", "string"),
         ("anti-hallucination hard rules (2026-09-25)", "ANTI-HALLUCINATION (HARD RULES)", "string"),
         ("payload-size log line (2026-09-25)", "Payload assembled: %d chars", "string"),
         ("unified edit target list (2026-09-25)", "taste_profile | model:<filename>", "string"),
@@ -612,6 +619,9 @@ def main() -> int:
         # knowledge manual + the fetch note in the guidelines file.
         ("dist/assistant_knowledge.md", "Context-fetch protocol (user-approved plan 2026-09-25)"),
         ("dist/assistant_knowledge.md", "MODEL SELECTION — SEARCH FIRST, FULL LIST AS FALLBACK"),
+        # 2026-09-25 (bug fix): the fetch-discipline rule added after the
+        # degenerate-loop regression (never re-fetch; always finish phase 2).
+        ("dist/assistant_knowledge.md", "FETCH DISCIPLINE (HARD RULES)"),
         ("dist/assistant_guidelines.md", "CONTEXT-FETCH NOTE (2026-09-25)"),
     ]
     for path, marker in data_file_markers:

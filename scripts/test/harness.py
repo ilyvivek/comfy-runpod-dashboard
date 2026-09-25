@@ -11,6 +11,9 @@ Contract:
             CRD_TEST_PROMPT      — the prompt sent to the AI agent
             CRD_TEST_DRIVER      — webview2 | browser | auto (default auto)
             CRD_TEST_HEADLESS    — 1 to run the fallback browser headless
+            CRD_TEST_SETUP_TIMEOUT_S — per-case setup() hard cap, seconds (default 150)
+            CRD_TEST_CHECK_TIMEOUT_S — per-check hard cap, seconds (default 360)
+            CRD_TEST_CASE_TIMEOUT_S  — per-case hard cap, seconds (default 900)
             CRD_TEST_TIMEOUT_MIN — minutes from prompt send (default 10,
                                    user directive 2026-09-23)
   OUTPUT: scripts/test/results/last-run.txt (plain English)
@@ -94,6 +97,15 @@ APP_URL = f"http://{APP_HOST}:{APP_PORT}/"
 EXE_PATH = REPO_ROOT / "dist" / "ComfyRunPodDashboard.exe"
 SOURCE_PYTHON = REPO_ROOT / "venv" / "Scripts" / "python.exe"
 CDP_PORT = int(os.getenv("CRD_TEST_CDP_PORT", "9334"))
+
+# STRICT TIMEOUTS (user mandate 2026-09-25 — "make sure the harness can never
+# freeze or stall"): every phase of every case is bounded by a hard wall-clock
+# cap so a stuck check can NEVER hang the run indefinitely — even when the app
+# is alive and still logging (so the app-close watcher never fires). All three
+# are env-overridable so a longer passive wait can be granted deliberately.
+SETUP_TIMEOUT_S = float(os.getenv("CRD_TEST_SETUP_TIMEOUT_S", "150"))   # per-case setup()
+CHECK_TIMEOUT_S = float(os.getenv("CRD_TEST_CHECK_TIMEOUT_S", "360"))   # per individual check
+CASE_TIMEOUT_S = float(os.getenv("CRD_TEST_CASE_TIMEOUT_S", "900"))     # per whole case (all checks)
 
 # The app's log line format (see desktop_app.py logging config):
 #   2026-09-20 11:42:56,495 CST [PodManager] WARNING: [PodManager] message
@@ -401,7 +413,7 @@ def load_cases(only_names: list[str] | None = None) -> list[dict]:
     return out
 
 
-async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
+async def _run_check_with_app_watch(harness: dict, check: dict, timeout_s: float = CHECK_TIMEOUT_S) -> dict:
     """Run ONE check, but abort it the moment the app process exits.
 
     USER MANDATE (2026-09-21, seen live): the user closed the app during a
@@ -480,7 +492,32 @@ async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
 
     check_task = asyncio.create_task(check["fn"](harness))
     watch_task = asyncio.create_task(_watch_event())
-    done, pending = await asyncio.wait({check_task, watch_task}, return_when=asyncio.FIRST_COMPLETED)
+    # STRICT TIMEOUT (user mandate 2026-09-25): bound the wait so a check whose
+    # own code stalls (with the app alive and logging, so the app-close watcher
+    # never fires) can NEVER hang the run. The cap is min(CHECK cap, remaining
+    # per-case budget — see run_case). On timeout the check is cancelled and
+    # failed with a clear STRICT TIMEOUT message.
+    done, pending = await asyncio.wait(
+        {check_task, watch_task}, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED
+    )
+    if not done:
+        # Neither the check nor the abort-watcher completed — the check stalled.
+        for t in (check_task, watch_task):
+            t.cancel()
+        try:
+            await asyncio.wait({check_task, watch_task}, timeout=5.0)
+        except Exception:
+            pass
+        watch_thread.join(timeout=2.0)
+        print(f"[harness] STRICT TIMEOUT: check '{check['name']}' exceeded {timeout_s:.0f}s — aborted.", flush=True)
+        return {
+            "ok": False,
+            "evidence": (
+                f"STRICT TIMEOUT: '{check['name']}' exceeded the harness cap of "
+                f"{timeout_s:.0f}s — aborted so the test can never freeze or stall "
+                f"(user mandate 2026-09-25)."
+            ),
+        }
     for t in pending:
         t.cancel()
     if watch_task in done:
@@ -504,16 +541,35 @@ async def _run_check_with_app_watch(harness: dict, check: dict) -> dict:
 async def run_case(case_mod, harness: dict) -> dict:
     results = []
     setup_failed = None
-    if callable(getattr(case_mod, "setup", None)):
-        try:
-            await case_mod.setup(harness)
-        except Exception as e:
-            setup_failed = e
-            results.append({"name": "setup", "ok": False, "evidence": str(e)})
-    if not setup_failed:
-        try:
+    # STRICT PER-CASE CAP (user mandate 2026-09-25): the whole case (setup + all
+    # checks) can never drift past CASE_TIMEOUT_S. Each check is additionally
+    # bounded by min(CHECK_TIMEOUT_S, remaining case budget).
+    case_deadline = time.time() + CASE_TIMEOUT_S
+    try:
+        if callable(getattr(case_mod, "setup", None)):
+            # STRICT TIMEOUT (user mandate 2026-09-25): bound setup() too, so a
+            # stuck driver.connect() can never hang the run.
+            try:
+                await asyncio.wait_for(case_mod.setup(harness), timeout=SETUP_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                setup_failed = True
+                results.append({
+                    "name": "setup", "ok": False,
+                    "evidence": f"STRICT TIMEOUT: setup exceeded {SETUP_TIMEOUT_S:.0f}s — aborted (user mandate 2026-09-25).",
+                })
+            except Exception as e:
+                setup_failed = e
+                results.append({"name": "setup", "ok": False, "evidence": str(e)})
+        if not setup_failed:
             for check in case_mod.checks:
-                r = await _run_check_with_app_watch(harness, check)
+                remaining = case_deadline - time.time()
+                if remaining <= 0:
+                    results.append({
+                        "name": check["name"], "ok": False,
+                        "evidence": f"STRICT TIMEOUT: the case exceeded its {CASE_TIMEOUT_S:.0f}s cap — remaining check(s) skipped (user mandate 2026-09-25).",
+                    })
+                    break
+                r = await _run_check_with_app_watch(harness, check, timeout_s=min(CHECK_TIMEOUT_S, remaining))
                 results.append({
                     "name": check["name"],
                     "ok": bool(r and r.get("ok")),
@@ -534,18 +590,21 @@ async def run_case(case_mod, harness: dict) -> dict:
                 if r and (not r.get("ok")) and "5-MINUTE CAP" in ((r.get("evidence") or "").upper()):
                     print(f"[harness] 5-MINUTE CAP EXCEEDED — ending the test as a failure (user mandate 2026-09-24).", flush=True)
                     break
-        finally:
-            if callable(getattr(case_mod, "teardown", None)):
-                _t0 = time.time()
-                print(f"[harness] Teardown starting at {time.strftime('%H:%M:%S')} (45 s cap)...", flush=True)
-                try:
-                    # BOUNDED TEARDOWN (2026-09-22): after an app-close abort the
-                    # backend may be dying — an unbounded teardown (HTTP POST +
-                    # Playwright close) once added ~26 s to the abort. Cap it.
-                    await asyncio.wait_for(case_mod.teardown(harness), timeout=45.0)
-                except Exception as e:
-                    results.append({"name": "teardown", "ok": False, "evidence": str(e)})
-                print(f"[harness] Teardown finished at {time.strftime('%H:%M:%S')} (took {time.time() - _t0:.0f} s).", flush=True)
+    finally:
+        # Teardown ALWAYS runs (moved out of the setup-only guard, user mandate
+        # 2026-09-25) so a setup-timeout case still fires pod termination — the
+        # $0.00 idle guarantee.
+        if callable(getattr(case_mod, "teardown", None)):
+            _t0 = time.time()
+            print(f"[harness] Teardown starting at {time.strftime('%H:%M:%S')} (45 s cap)...", flush=True)
+            try:
+                # BOUNDED TEARDOWN (2026-09-22): after an app-close abort the
+                # backend may be dying — an unbounded teardown (HTTP POST +
+                # Playwright close) once added ~26 s to the abort. Cap it.
+                await asyncio.wait_for(case_mod.teardown(harness), timeout=45.0)
+            except Exception as e:
+                results.append({"name": "teardown", "ok": False, "evidence": str(e)})
+            print(f"[harness] Teardown finished at {time.strftime('%H:%M:%S')} (took {time.time() - _t0:.0f} s).", flush=True)
     all_ok = all(r["ok"] for r in results)
     return {"name": case_mod.name, "ok": all_ok, "status": "PASS" if all_ok else "FAIL", "results": results}
 

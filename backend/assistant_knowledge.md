@@ -1193,6 +1193,14 @@ results as a user message, and re-calls you. You may emit another block if you
 need more — up to 8 fetch rounds per turn (an anti-ping-pong guard, NOT an
 information cap; fetchers return COMPLETE data for their scope).
 
+FETCH DISCIPLINE (HARD RULES): never fetch a fetcher you have ALREADY fetched
+this turn — its results are already in the conversation above. Re-requesting data
+you already hold is FORBIDDEN and wastes the turn. Prefer ONE well-chosen fetch
+round. You MUST finish phase 2 in the SAME turn: after your results return,
+produce your reply with the app-plan (or app-actions) block — NEVER end a turn
+with only a fetch block (the app forces a final answer, and a fetch-only turn
+produces nothing).
+
 OVER-FETCH BIAS: when in doubt whether a piece of app data is relevant — FETCH
 it. A wasted fetch costs a little; a missing fact produces a wrong answer or a
 hallucination. Never answer a question about app data (models, settings, pod,

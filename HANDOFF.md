@@ -1,5 +1,8 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 146 (2026-09-25) — CONTEXT-FETCH HARNESS RUN + AI FETCH-LOOP BUG FIXED (exe REBUILT + ALL MARKERS IN BUNDLE):**
+ran the three new context-fetch harness cases (user-approved). RESULTS: context_fetch_chat PASS 8/8 (Tier 0 = 8,793 chars, total payload 8,830; models_library + pod_state/logs_tail fetched on demand; the "🔍 Fetched:" receipt line renders); context_fetch_edit_guidelines PASS 5/5 (fetch-before-edit PROVEN live — the AI first guessed a `find`, then fetched guidelines_section, saw the real text, and re-emitted the edit with the VERBATIM anchor); context_fetch_agent_generate FAIL 6/11 — the generation turn NEVER produced a plan. ROOT CAUSE (from dist/dashboard.log): the AI degenerate-looped through ALL 8 context-fetch rounds, re-requesting the SAME fetchers (guidelines_essential/taste_profile/pod_state/queue_state) plus 5 different models_search queries, then emitted a 9th fetch block the round guard refused — so the turn ended with a FETCH-ONLY reply and NO plan (the turn's final line at 15:53:02 was a bare context-fetch block). NO pod was ever launched ($0.00 spent; "Pod scan: 0 pod(s)" throughout). FIXED (backend/assistant.py, both chat() and chat_stream()): (a) ANTI-REPEAT GUARD — a fetcher already served this turn is NEVER re-executed (a served-fetcher-name set); a repeat-only block is not counted as a round; (b) FORCED FINALIZATION — when the cap is reached (or only already-served data is requested) and the reply carries no plan/actions, the app appends ONE "give your final answer now, no more fetches" message and re-calls, so a plan is ALWAYS produced; the fetch block is stripped from the visible reply either way; (c) Tier 0 gained a FETCH DISCIPLINE (HARD RULES) block (never re-fetch; always finish phase 2 in the same turn) + the same note in assistant_knowledge.md §10a (backend + dist copies synced). HARNESS HARDENING (user directive "add strict timeouts"): scripts/test/harness.py now has strict outer timeouts — per-check 360 s, per-case 900 s, setup 150 s (all env-tunable via CRD_TEST_CHECK_TIMEOUT_S / CRD_TEST_CASE_TIMEOUT_S / CRD_TEST_SETUP_TIMEOUT_S) — and teardown now ALWAYS runs (even on a setup timeout). VERIFY: py_compile pass; exe REBUILT → ALL MARKERS IN BUNDLE (+3 assistant markers, +1 data-file marker). PENDING: re-run the three cases (the money case should now produce a plan) + the quality comparison vs the 2026-09-24 successful runs. NOTE: the 150 s plan-wait is a HARNESS cap, NOT the app's limit.
+
 **START HERE — SESSION 145 (2026-09-25) — CONTEXT-FETCH REDESIGN IMPLEMENTED (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user asked to implement the context-fetch redesign (plans/context_fetch_redesign.md) in full, with FULL
 Tier 0 condensation, an 8-round loop guard, a VISIBLE fetch-receipt line, and models_search-first with
@@ -2981,22 +2984,27 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### 3BO. CONTEXT-FETCH REDESIGN — USER VERIFICATION (session 145, 2026-09-25)
+### 3BO. CONTEXT-FETCH REDESIGN — HARNESS RUN (chat/edit PASS, generate FAIL) + LOOP BUG FIXED (session 146, 2026-09-25)
 
-The context-fetch redesign is IMPLEMENTED, the exe is REBUILT, and ALL build-verify markers PASS. PENDING:
-the user runs the test steps (delivered in chat) in the app: (1) "Create image" → the reply's first line
-names the request type + fetches, a "🔍 Fetched: ..." receipt line appears under the reply, and the image
-generates as before; (2) "What models do you see?" → the AI fetches models_search/models_library and reports
-real filenames; (3) analyze an image → NO model-library fetch, taste profile fetched; (4) edit a guideline →
-the AI fetches the section first, then the edit card's find matches verbatim; (5) debug a fake failure →
-pod_state + logs_tail fetched. WATCH: the AI must actually EMIT ```context-fetch blocks (if it answers from
-memory instead, the Tier 0 over-fetch rule needs strengthening); the fetch receipt line must render; token
-cost should drop sharply (Tier 0 ~2.2k tokens vs the old ~75k). Also: the harness case
-scripts/test/cases/compare_experiments_ui.py still drives the removed compare pane (test-only, not bundled)
-— rework before the next comparison harness run. HARNESS TESTS DESIGNED (session 145): three new cases
-(scripts/test/cases/context_fetch_chat.py, context_fetch_edit_guidelines.py, context_fetch_agent_generate.py)
-+ the full plan in plans/context_fetch_harness_tests.md — the next conversation RUNS them (the AI must not)
-and then compares the AI's output quality vs the 2026-09-24 successful runs (see the plan's section 4).
+STATUS: the three new context-fetch harness cases were RUN (see the SESSION 146 block at the top for the
+full detail). chat PASS 8/8, edit_guidelines PASS 5/5, agent_generate FAIL 6/11. The generate failure was a
+REAL BUG (the AI looped all 8 fetch rounds and ended with a fetch-only reply → no plan); it is FIXED and the
+exe is REBUILT (ALL MARKERS IN BUNDLE). The harness core also gained strict outer timeouts (per-check 360 s,
+per-case 900 s, setup 150 s) per the user directive.
+
+PENDING (next conversation):
+1. RE-RUN the three cases per plans/context_fetch_harness_tests.md — the money case (context_fetch_agent_generate)
+   should now produce a plan (the anti-repeat + forced-finalize guards are in the new exe). Confirm no orphan
+   pods (kill_pods.py) and $0.00 idle.
+2. Do the QUALITY COMPARISON vs the 2026-09-24 successful runs (plan section 4): concept diversity, model
+   selection, prompt quality, plan completeness, image quality, token cost. Token cost is massively IMPROVED
+   (Tier 0 8,793 chars vs the old ~301,343-char always-sent block); the other dimensions could not be compared
+   this run because the generation case produced no plan/image.
+3. If the plan STILL misses the 150 s window, the next lever is the Tier 0 fetch-round discipline (already
+   strengthened) or the model choice (⚙ dropdown) — NOT an app threshold.
+
+Also WATCH (unchanged): scripts/test/cases/compare_experiments_ui.py still drives the removed compare pane
+(test-only, not bundled) — rework before any comparison harness run.
 
 ### 3BN. GPU-FEATURES CAMPAIGN WRAP (session 133, 2026-09-24 — user STOPPED testing; decisions pending)
 
@@ -5529,12 +5537,14 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 ## 5. Transfer sentence (for the user)
 
-**SESSION 145 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
+**SESSION 146 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
 `.roo/rules/AGENTS.md`) in the project root, then continue with the pending work
-in HANDOFF.md section 3 — **START with section 3BO** (run the three new
-context-fetch harness cases per plans/context_fetch_harness_tests.md, then
-compare the AI's output quality vs the 2026-09-24 successful runs), then
-continue down the section list.
+in HANDOFF.md section 3 — **START with section 3BO** (re-run the three
+context-fetch harness cases per plans/context_fetch_harness_tests.md — the
+agent-generate case previously FAILED because the AI looped all 8 fetch rounds
+without producing a plan, which is now FIXED in the rebuilt exe — then compare
+the AI's output quality vs the 2026-09-24 successful runs), then continue down
+the section list.
 
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.
