@@ -28,12 +28,12 @@
         {
           "name": "Phase-1 fetch: the AI fetched local data before planning",
           "ok": true,
-          "evidence": "Phase-1 fetch ran: models=True, guidelines=True, taste=True. Fetches: ['[ContextFetch] models_search query=\"\" -> 0 results, 88 chars', '[ContextFetch] guidelines_essential query=\"\" -> 7 results, 1180 chars', '[ContextFetch] taste_profile query=\"\" -> 1 results, 2300 chars', '[ContextFetch] pod_state query=\"\" -> 5 results, 219 chars', '[ContextFetch] queue_state query=\"\" -> 0 results, 52 chars', '[ContextFetch] round 1/8: executed 5 fetch(es); feeding results back to the model.']"
+          "evidence": "Phase-1 fetch ran: models=True, guidelines=True, taste=True. Fetches: ['[ContextFetch] models_search query=\"photorealistic female portrait\" -> 9 results, 7876 chars', '[ContextFetch] guidelines_essential query=\"\" -> 7 results, 1180 chars', '[ContextFetch] taste_profile query=\"\" -> 1 results, 2300 chars', '[ContextFetch] pod_state query=\"\" -> 5 results, 219 chars', '[ContextFetch] queue_state query=\"\" -> 0 results, 52 chars', '[ContextFetch] round 1/8: executed 5 fetch(es); feeding results back to the model.']"
         },
         {
           "name": "AI proposes a plan and the agent run starts",
           "ok": true,
-          "evidence": "Plan card appeared; agent run id: ag_953702e4e6b5."
+          "evidence": "Plan card appeared; agent run id: ag_49b75d7b711d."
         },
         {
           "name": "Fetch receipt line visible in the chat",
@@ -42,11 +42,21 @@
         },
         {
           "name": "Pod launched with the plain base image (pre-built image OFF)",
+          "ok": true,
+          "evidence": "Log shows 'Baked image DISABLED by the user toggle' \u2014 the plain base image was used (fast path)."
+        },
+        {
+          "name": "Pod booted quickly (ComfyUI ready)",
+          "ok": true,
+          "evidence": "ComfyUI booted in 55 s (target: under 240 s)."
+        },
+        {
+          "name": "Agent runs the plan autonomously (no approval cards)",
           "ok": false,
-          "evidence": "THE USER CLOSED THE APP WINDOW (detected at 17:28:30, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) \u2014 aborting (assume something went wrong; investigate the logs before continuing)."
+          "evidence": "THE USER CLOSED THE APP WINDOW (detected at 17:59:43, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) \u2014 aborting (assume something went wrong; investigate the logs before continuing)."
         }
       ]
     }
   ],
-  "generated": "2026-09-25 17:28:34 Central Daylight Time"
+  "generated": "2026-09-25 17:59:48 Central Daylight Time"
 }

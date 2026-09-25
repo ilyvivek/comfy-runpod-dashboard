@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -673,8 +674,92 @@ class ComfyClient:
 
     # ------------------------------------------------------------------ Submit
 
+    async def fix_enum_values(self, workflow: dict[str, Any]) -> dict[str, Any]:
+        """Normalize sampler/scheduler values against the pod's REAL enums.
+
+        FIX 2026-09-25 (seen live run ag_49b75d7b711d): the AI wrote
+        scheduler 'sgmuniform' but ComfyUI requires 'sgm_uniform' — the whole
+        workflow was rejected with HTTP 400 and the run burned a self-correct
+        round-trip (the app's own error message even listed the valid values).
+        Before every submission, the pod's /object_info enum for each sampler
+        node is fetched and every sampler_name/scheduler value is matched
+        IGNORING underscores, dashes, and case ('sgmuniform' == 'sgm_uniform',
+        'dpmpp2m' == 'dpmpp_2m'). An unmatched value falls back to the pod's
+        first listed option and the substitution is logged loudly — a wrong
+        sampler name must never kill an otherwise-valid generation.
+        """
+        def _canon(s: Any) -> str:
+            return re.sub(r"[^a-z0-9]", "", str(s).lower())
+
+        # Only the sampler-class nodes carry these fields; fetch each distinct
+        # class's schema once (small per-class GETs, not the multi-MB full map).
+        classes = {
+            str(node.get("class_type") or "")
+            for node in workflow.values()
+            if isinstance(node, dict) and "sampler" in str(node.get("class_type", "")).lower()
+        }
+        enums: dict[str, dict[str, list[str]]] = {}
+        for cls in classes:
+            if not cls:
+                continue
+            try:
+                resp = await self._http.get(f"{self.base_url}/object_info/{cls}")
+                if resp.status_code != 200:
+                    logger.warning("[ComfyClient] /object_info/%s returned HTTP %d — enum validation skipped for it.", cls, resp.status_code)
+                    continue
+                info = (resp.json() or {}).get(cls) or {}
+                required = (info.get("input") or {}).get("required") or {}
+                field_enums: dict[str, list[str]] = {}
+                for field in ("sampler_name", "scheduler"):
+                    spec = required.get(field)
+                    if isinstance(spec, (list, tuple)) and spec and isinstance(spec[0], list):
+                        opts = spec[0]
+                        if opts and all(isinstance(o, str) for o in opts):
+                            field_enums[field] = opts
+                if field_enums:
+                    enums[cls] = field_enums
+            except Exception as exc:
+                logger.warning("[ComfyClient] /object_info/%s fetch failed (%s) — enum validation skipped for it.", cls, exc)
+        if not enums:
+            return workflow
+        fixed = 0
+        for node_id, node in workflow.items():
+            if not isinstance(node, dict):
+                continue
+            cls = str(node.get("class_type") or "")
+            field_enums = enums.get(cls)
+            if not field_enums:
+                continue
+            node_inputs = node.setdefault("inputs", {})
+            for field, options in field_enums.items():
+                value = node_inputs.get(field)
+                if value is None or value in options:
+                    continue
+                match = next((o for o in options if _canon(o) == _canon(value)), None)
+                if match is None:
+                    match = options[0]
+                    logger.warning(
+                        "[ComfyClient] Node %s (%s) field '%s': value '%s' matches NO allowed option %s — falling back to '%s'.",
+                        node_id, cls, field, value, options[:9], match,
+                    )
+                else:
+                    logger.info("[ComfyClient] Node %s (%s) field '%s': normalized '%s' -> '%s'.", node_id, cls, field, value, match)
+                node_inputs[field] = match
+                fixed += 1
+        if fixed:
+            logger.info("[ComfyClient] Enum validation normalized %d sampler/scheduler value(s) against the pod's real enums.", fixed)
+        return workflow
+
     async def submit_workflow(self, workflow: dict[str, Any]) -> str:
         """POST the workflow to /prompt and return the prompt_id."""
+        # ENUM VALIDATION (fix 2026-09-25, seen live run ag_49b75d7b711d): a
+        # misspelled scheduler ('sgmuniform' vs 'sgm_uniform') got the WHOLE
+        # workflow rejected with HTTP 400. Normalize against the pod's real
+        # enums BEFORE the POST so a wrong name can never kill a generation.
+        try:
+            workflow = await self.fix_enum_values(workflow)
+        except Exception as exc:
+            logger.warning("[ComfyClient] Enum validation crashed (%s) — submitting the workflow unchanged.", exc)
         # GRAPH FINGERPRINT (diagnostic, 2026-09-01, user mandate, seen live
         # 17:51:30 pod abxz5rus111que): ComfyUI accepted the workflow but
         # never started executing it for 13 minutes. The dashboard had no

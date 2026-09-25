@@ -31,6 +31,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("duplicate guard REMOVED (2026-09-24)", "DUPLICATE GENERATION REJECTED", "absent"),
     ],
     "backend.comfy_client": [
+        # 2026-09-25 (bug fix, seen live run ag_49b75d7b711d): the AI wrote
+        # scheduler 'sgmuniform' (ComfyUI requires 'sgm_uniform') and the whole
+        # workflow was rejected with HTTP 400. submit_workflow now normalizes
+        # sampler/scheduler values against the pod's real /object_info enums
+        # BEFORE the POST.
+        ("sampler/scheduler enum normalization (2026-09-25)", "normalized '%s' -> '%s'", "string"),
+        ("sampler/scheduler enum fallback (2026-09-25)", "matches NO allowed option", "string"),
         # 2026-09-25 (user-approved blind-spot fix): per-LoRA strengths — the
         # chain can hold an NSFW enforcer at 0.8 while a tested slider LoRA
         # rides at its own value (negative values allowed).
@@ -657,6 +664,7 @@ def main() -> int:
         # 2026-09-25 (never-again flag): the AI-facing rule for the persisted
         # dead-URL flag on model lines.
         ("dist/assistant_knowledge.md", "NEVER-AGAIN FLAG (2026-09-25)"),
+        ("dist/assistant_knowledge.md", "SAMPLER/SCHEDULER NAMES (2026-09-25)"),
         ("dist/assistant_knowledge.md", "BLINDING REMOVED (user decision 2026-09-25)"),
         ("dist/assistant_guidelines.md", "Prompting notes (user mandate 2026-09-25"),
         # 2026-09-25 (unified edit): the ONE edit action + the vision-analysis

@@ -2763,6 +2763,12 @@ persists even if the pod is later auto-terminated. The user can:
   suggest any URL they have already tried — if your search returns only
   known-bad links, say so honestly and suggest re-hosting (Upload to
   <provider>) instead.
+  SAMPLER/SCHEDULER NAMES (2026-09-25): ComfyUI validates sampler_name and
+  scheduler against fixed enums and rejects the WHOLE workflow on a wrong
+  value. The app now auto-corrects misspellings against the pod's real enum
+  list before every submission (e.g. a missing underscore is normalized), so
+  a wrong name can no longer kill a generation — but always prefer the exact
+  common names the pod reports.
   NEVER-AGAIN FLAG (2026-09-25): a model line whose URL carries the
   "⚠ URL in the NEVER-AGAIN list" or "⚠ URL VERIFIED DEAD" flag has a link
   the app already saw fail (stalled or HTTP 404) in a PREVIOUS session —
