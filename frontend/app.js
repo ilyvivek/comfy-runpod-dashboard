@@ -2398,6 +2398,9 @@ function openViewer(index, opts = {}) {
     viewerAskImageOpen = false;
     $("viewer-ask-pane").hidden = true;
     $("viewer-ask-ai").textContent = "💬 Ask AI";
+    // AI VISION analyze pane resets too — a stale conversation must never
+    // bleed onto the NEW image (user request 2026-09-25).
+    viewerResetAnalyze();
     // COMPARE pane resets too (it re-targets the NEW image; user request
     // 2026-09-24) — the ⚖ Compare button only appears when the new image
     // belongs to a comparison experiment (checked once metadata arrives).
@@ -2475,6 +2478,10 @@ function viewerOpenRate(existing) {
     viewerAskImageOpen = false;
     $("viewer-ask-pane").hidden = true;
     $("viewer-ask-ai").textContent = "💬 Ask AI";
+    // Mutually exclusive with the AI Vision analyze pane (thread is KEPT —
+    // re-clicking Analyze for the same image resumes it).
+    viewerAnalyzeOpen = false;
+    $("viewer-analyze-pane").hidden = true;
     viewerCloseCompare();
     $("viewer-rate-pane").hidden = false;
     $("viewer-rate").textContent = "Hide rate";
@@ -2505,6 +2512,9 @@ let viewerAskOutput = "";   // which image the ask-AI pane targets
 let viewerAskImageOpen = false;
 
 function viewerOpenAsk() {
+    // Mutually exclusive with the AI Vision analyze pane (thread is KEPT).
+    viewerAnalyzeOpen = false;
+    $("viewer-analyze-pane").hidden = true;
     const item = galleryItems[viewerIndex];
     viewerAskOutput = item ? item.name : "";
     const target = $("viewer-ask-target");
@@ -3167,13 +3177,64 @@ async function sendAskAi() {
     }
 }
 
-/* ANALYZE WITH AI VISION (user-approved plan 2026-09-25, visual taste
-   analysis): sends the CURRENT viewer image (pixels attached, downscaled) to
-   the AI with a fixed analysis prompt — no typing needed. The AI's mandatory
-   VISUAL ANALYSIS PROTOCOL (injected server-side whenever images ride along)
-   produces the per-criterion taste analysis + prediction and asks for the
-   user's verdict. One image at a time — the viewer is the only entry point;
-   the comparison pane keeps its own include-images send. */
+/* ANALYZE WITH AI VISION (user-approved plan 2026-09-25; REWORKED same day per
+   user request): the analysis CONVERSATION lives INSIDE the image viewer so
+   the user can see the image while refining the AI's analysis. The button
+   opens the viewer's analyze pane and streams the per-criterion analysis into
+   it; the textbox sends refinements (the picture re-attaches EVERY turn so
+   the AI can always re-look at the pixels). Approval cards (visual-taste
+   updates, guideline edits) still render in the AI panel via the shared card
+   bridge — the pane keeps only the conversation. One image at a time. */
+let viewerAnalyzeOutput = "";     // which image the analyze pane targets
+let viewerAnalyzeOpen = false;
+let viewerAnalyzeHistory = [];    // this pane's OWN conversation (string contents)
+let viewerAnalyzeImage = null;    // data URL re-attached on every turn
+let viewerAnalyzeBusy = false;
+
+function viewerOpenAnalyze() {
+    const item = galleryItems[viewerIndex];
+    viewerAnalyzeOutput = item ? item.name : "";
+    const target = $("viewer-analyze-target");
+    if (target) target.textContent = item ? item.name : "—";
+    // Mutually exclusive with the other right-side panes.
+    viewerDetailsOpen = false;
+    $("viewer-details-pane").hidden = true;
+    $("viewer-details").textContent = "Details";
+    $("viewer-rate-pane").hidden = true;
+    $("viewer-rate").textContent = "★ Rate";
+    viewerRateOutput = "";
+    viewerAskImageOpen = false;
+    $("viewer-ask-pane").hidden = true;
+    $("viewer-ask-ai").textContent = "💬 Ask AI";
+    viewerCloseCompare();
+    viewerAnalyzeOpen = true;
+    $("viewer-analyze-pane").hidden = false;
+    viewerZoomFit();
+    log(`[Dashboard] AI Vision analyze pane opened for ${viewerAnalyzeOutput}.`);
+}
+
+function viewerCloseAnalyze() {
+    // Hide ONLY — the refinement thread is kept so re-clicking Analyze for
+    // the same image resumes the conversation instead of restarting it.
+    viewerAnalyzeOpen = false;
+    $("viewer-analyze-pane").hidden = true;
+    viewerZoomFit();
+}
+
+/* Full reset — used when the viewer opens/navigates to a DIFFERENT image, so
+   a stale conversation can never bleed onto the new image. */
+function viewerResetAnalyze() {
+    viewerAnalyzeOpen = false;
+    $("viewer-analyze-pane").hidden = true;
+    viewerAnalyzeOutput = "";
+    viewerAnalyzeHistory = [];
+    viewerAnalyzeImage = null;
+    const convo = $("viewer-analyze-convo");
+    if (convo) convo.innerHTML = "";
+    const note = $("viewer-analyze-note");
+    if (note) note.value = "";
+}
+
 async function sendAnalyzeVision() {
     const item = galleryItems[viewerIndex];
     if (!item) {
@@ -3184,23 +3245,173 @@ async function sendAnalyzeVision() {
         toast("AI Vision analysis works on images only — videos cannot be analyzed.", "error");
         return;
     }
+    // If the pane is already open for THIS image with a live conversation,
+    // just reveal it — never wipe the user's refinement thread.
+    if (viewerAnalyzeOutput === item.name && viewerAnalyzeHistory.length) {
+        $("viewer-analyze-pane").hidden = false;
+        $("viewer-analyze-note").focus();
+        return;
+    }
+    viewerOpenAnalyze();
     const imageData = await downscaleImageToDataUrl(item.url);
     if (!imageData) {
         toast("Could not prepare the image for the AI — analysis cancelled.", "error");
         return;
     }
-    const header = "[ANALYZE WITH AI VISION — the user clicked the Analyze button in the image viewer. Perform the VISUAL ANALYSIS PROTOCOL on the ATTACHED PICTURE: observe every criterion, hunt mismatches first, predict the user's reaction per criterion, then ask for the user's verdict. This is NOT a generation request — do not propose a plan.]";
-    closeViewer();
-    if (assistantPanelBridge) assistantPanelBridge(true);
-    $("assistant-input").value = `${header}\n\nImage: ${item.name}\n\nAnalyze this image against my visual taste profile and predict how I would feel about it.`;
-    if (sendAssistantMessageBridge) {
-        pendingAssistantImageData = imageData;
-        sendAssistantMessageBridge();
-        pendingAssistantImageData = null;
-        log(`[Dashboard] AI Vision analysis sent for ${item.name} (image attached).`, "ok");
-    } else {
-        log("[Dashboard] AI Vision analysis prepared but the assistant sender is not ready yet — the text is in the AI input box.", "warn");
+    viewerAnalyzeImage = imageData;
+    viewerAnalyzeHistory = [];
+    // Recipe details ride along (the same parts the Ask-AI pane sends) so the
+    // AI can connect what it SEES to what made the image.
+    let parts = [];
+    try {
+        const ep = await api(`/api/tracking/episode/${encodeURIComponent(item.name)}`);
+        parts = [
+            `image: ${ep.output}`,
+            `prompt: ${ep.prompt || "(unknown)"}`,
+            `model: ${ep.checkpoint || "?"}`,
+            `loras: ${(Array.isArray(ep.loras) && ep.loras.length) ? ep.loras.join(", ") : "none"}`,
+            `steps: ${ep.steps ?? "?"} | cfg: ${ep.cfg ?? "?"} | sampler: ${ep.sampler || "?"}/${ep.scheduler || "?"} | seed: ${ep.seed ?? "?"}`,
+        ];
+    } catch (epErr) {
+        parts = [`image: ${item.name}`, "(recipe details unavailable — analyze from the image itself)"];
     }
+    const header = "[ANALYZE WITH AI VISION — the user clicked the Analyze button in the image viewer. Perform the VISUAL ANALYSIS PROTOCOL on the ATTACHED PICTURE: observe every criterion, hunt mismatches first, predict the user's reaction per criterion, then ask for the user's verdict. This is NOT a generation request — do not propose a plan. The user refines your analysis in the viewer pane beside the image, so keep replies compact.]";
+    await sendViewerAnalyze(`${header}\n\nImage recipe details:\n${parts.join("\n")}\n\nAnalyze this image against my visual taste profile and predict how I would feel about it.`);
+}
+
+/* One turn of the in-viewer analysis conversation. Runs on the SAME streaming
+   endpoint as the assistant panel but keeps its OWN history and renders into
+   the viewer pane, so the user keeps the image in view while refining. */
+async function sendViewerAnalyze(text) {
+    const convo = $("viewer-analyze-convo");
+    if (!convo || viewerAnalyzeBusy) return;
+    const clean = String(text || "").trim();
+    if (!clean) return;
+    viewerAnalyzeBusy = true;
+    const sendBtn = $("viewer-analyze-send");
+    if (sendBtn) sendBtn.disabled = true;
+
+    const userMsg = document.createElement("div");
+    userMsg.className = "msg msg-user";
+    userMsg.textContent = clean.length > 400 ? clean.slice(0, 400) + "…" : clean;
+    convo.appendChild(userMsg);
+
+    const statusEl = document.createElement("div");
+    statusEl.className = "msg viewer-analyze-status";
+    statusEl.textContent = "Analyzing…";
+    convo.appendChild(statusEl);
+    convo.scrollTop = convo.scrollHeight;
+
+    const replyEl = document.createElement("div");
+    replyEl.className = "msg msg-ai";
+    convo.appendChild(replyEl);
+
+    try {
+        const safeHistory = viewerAnalyzeHistory.map((h) => ({
+            role: String(h.role),
+            content: typeof h.content === "string" ? h.content : JSON.stringify(h.content),
+        }));
+        const resp = await fetch("/api/assistant/chat/stream", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                message: clean,
+                history: safeHistory,
+                ...(viewerAnalyzeImage ? { image_data: viewerAnalyzeImage } : {}),
+            }),
+        });
+        if (!resp.ok || !resp.body) {
+            let detail = `HTTP ${resp.status}`;
+            try { const p = await resp.json(); detail = p.detail ?? detail; } catch { /* keep */ }
+            throw new Error(detail);
+        }
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let replyText = "";
+        let actions = [];
+        let plan = [];
+        let done = false;
+        while (true) {
+            const { value, done: streamDone } = await reader.read();
+            if (streamDone) break;
+            buffer += decoder.decode(value, { stream: true });
+            let idx;
+            while ((idx = buffer.indexOf("\n\n")) !== -1) {
+                const rawEvent = buffer.slice(0, idx);
+                buffer = buffer.slice(idx + 2);
+                const dataLine = rawEvent.split("\n").find((l) => l.startsWith("data:"));
+                if (!dataLine) continue;
+                const data = dataLine.slice(5).trim();
+                if (!data) continue;
+                let evt;
+                try { evt = JSON.parse(data); } catch { continue; }
+                if (evt.type === "status") {
+                    statusEl.textContent = evt.message || "Analyzing…";
+                } else if (evt.type === "content") {
+                    replyText += evt.delta || "";
+                    replyEl.innerHTML = renderMarkdown(replyText);
+                    convo.scrollTop = convo.scrollHeight;
+                } else if (evt.type === "done") {
+                    replyText = typeof evt.reply === "string" ? evt.reply : (replyText || "");
+                    actions = Array.isArray(evt.actions) ? evt.actions : [];
+                    plan = Array.isArray(evt.plan) ? evt.plan : [];
+                    done = true;
+                    break;
+                } else if (evt.type === "error") {
+                    throw new Error(evt.message || "Assistant error");
+                }
+            }
+            if (done) break;
+        }
+        statusEl.remove();
+        replyEl.innerHTML = renderMarkdown(replyText || "(no analysis returned)");
+        viewerAnalyzeHistory.push({ role: "user", content: clean });
+        viewerAnalyzeHistory.push({ role: "assistant", content: replyText });
+        // Approval cards (visual-taste updates, guideline edits, ...) render in
+        // the AI panel via the shared bridge — the pane keeps the conversation.
+        if (Array.isArray(actions) && actions.length) {
+            if (typeof window.__assistantActionCardsBridge === "function") {
+                window.__assistantActionCardsBridge(actions);
+            } else {
+                const note = document.createElement("div");
+                note.className = "msg viewer-analyze-status";
+                note.textContent = `The AI proposed ${actions.length} approval card(s) — open the AI panel to review them.`;
+                convo.appendChild(note);
+            }
+        }
+        if (Array.isArray(plan) && plan.length) {
+            const note = document.createElement("div");
+            note.className = "msg viewer-analyze-status";
+            note.textContent = "⚠ The AI proposed a generation plan from the analysis — it was NOT run. Ask it in the AI panel if you want anything generated.";
+            convo.appendChild(note);
+            log("[Dashboard] AI Vision analysis reply carried a plan — NOT executed from the viewer pane.", "warn");
+        }
+        log(`[Dashboard] AI Vision analysis reply for ${viewerAnalyzeOutput} (${replyText.length} chars, ${actions.length} action(s)).`, "ok");
+    } catch (err) {
+        statusEl.remove();
+        const errMsg = document.createElement("div");
+        errMsg.className = "msg msg-err";
+        errMsg.textContent = `Analysis failed: ${err?.message || err}`;
+        convo.appendChild(errMsg);
+        log(`[Dashboard] AI Vision analysis failed: ${err?.message || err}`, "err");
+    } finally {
+        viewerAnalyzeBusy = false;
+        const sendBtn = $("viewer-analyze-send");
+        if (sendBtn) sendBtn.disabled = false;
+        convo.scrollTop = convo.scrollHeight;
+    }
+}
+
+function sendViewerAnalyzeRefinement() {
+    const noteBox = $("viewer-analyze-note");
+    const text = (noteBox.value || "").trim();
+    if (!text) {
+        toast("Type your refinement first.", "error");
+        return;
+    }
+    noteBox.value = "";
+    sendViewerAnalyze(text);
 }
 
 function closeViewer() {
@@ -3208,6 +3419,7 @@ function closeViewer() {
     // Stop any playing video so audio never lingers after close.
     const vid = $("viewer-video");
     if (vid && !vid.paused) vid.pause();
+    viewerResetAnalyze();
     log("[Dashboard] Viewer closed.");
 }
 
@@ -3424,6 +3636,9 @@ function viewerToggleDetails() {
     }
     if (viewerDetailsOpen && viewerAskImageOpen) {
         $("viewer-ask-pane").hidden = true;
+        // Mutually exclusive with the AI Vision analyze pane (thread KEPT).
+        viewerAnalyzeOpen = false;
+        $("viewer-analyze-pane").hidden = true;
         $("viewer-ask-ai").textContent = "💬 Ask AI";
         viewerAskImageOpen = false;
     }
@@ -5063,8 +5278,15 @@ async function init() {
     // ASK-AI PANE listeners (user mandate 2026-09-23, Mods_to_make.md "Now").
     $("viewer-ask-ai").addEventListener("click", viewerToggleAsk);
     $("ask-ai-send").addEventListener("click", sendAskAi);
-    // ANALYZE WITH AI VISION (user-approved plan 2026-09-25).
+    // ANALYZE WITH AI VISION (user-approved plan 2026-09-25; in-viewer convo).
     $("viewer-analyze").addEventListener("click", sendAnalyzeVision);
+    $("viewer-analyze-send").addEventListener("click", sendViewerAnalyzeRefinement);
+    $("viewer-analyze-note").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            sendViewerAnalyzeRefinement();
+        }
+    });
     // COMPARE PANE + EXPERIMENT HISTORY listeners (user request 2026-09-24,
     // Mods_to_make.md "Now").
     $("viewer-compare").addEventListener("click", viewerToggleCompare);
@@ -5334,6 +5556,24 @@ async function init() {
     // it here (before its definition later in init) is safe.
     assistantPanelBridge = setPanelOpen;
     sendAssistantMessageBridge = sendAssistantMessage;
+    // AI VISION ANALYZE PANE BRIDGE (user request 2026-09-25): the in-viewer
+    // analysis conversation forwards the AI's proposed actions here so the
+    // EXISTING approval-card machinery renders them in the panel (red/green
+    // diffs, approve/deny, status lines) — no card logic is duplicated.
+    window.__assistantActionCardsBridge = (actions) => {
+        const list = Array.isArray(actions) ? actions : [];
+        if (!list.length) return;
+        const box = $("assistant-messages");
+        for (const action of list) {
+            const card = renderActionCard(action);
+            if (!card) continue;  // no-change proposal — skipped
+            box.appendChild(card);
+            transcriptLines.push(`   [Proposed: ${card._summary || describeAction(action)}]`);
+        }
+        setPanelOpen(true);
+        box.scrollTop = box.scrollHeight;
+        log(`[Dashboard] ${list.length} approval card(s) from the AI Vision analysis opened in the AI panel.`, "ok");
+    };
 
     // ---- Draggable resize (400–900 px) via the handle on the panel's left edge ----
     const resizeHandle = $("assistant-resize");

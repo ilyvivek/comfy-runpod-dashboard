@@ -414,6 +414,23 @@
                         <button class="btn btn-primary" id="ask-ai-send">Send to AI</button>
                     </div>
                 </div>
+                <!-- AI VISION ANALYZE PANE (user request 2026-09-25): the
+                     analysis CONVERSATION lives INSIDE the viewer so the user
+                     can see the image while refining the AI's analysis. The
+                     analysis streams into the convo area; the textbox sends
+                     refinements (the picture re-attaches every turn so the AI
+                     can always re-look). Approval cards still render in the AI
+                     panel (shared card machinery). -->
+                <div class="viewer-rate-pane" id="viewer-analyze-pane" hidden>
+                    <div class="viewer-details-head">AI Vision analysis</div>
+                    <div class="viewer-rate-target" id="viewer-analyze-target">—</div>
+                    <div class="viewer-analyze-convo" id="viewer-analyze-convo"></div>
+                    <label class="field-label" for="viewer-analyze-note">Refine the analysis — your verdict teaches the AI your visual taste</label>
+                    <textarea id="viewer-analyze-note" class="input" rows="4" placeholder="e.g. The lighting prediction is right, but I dislike how stiff the pose looks."></textarea>
+                    <div class="viewer-details-actions">
+                        <button class="btn btn-primary" id="viewer-analyze-send">Send refinement</button>
+                    </div>
+                </div>
                 <!-- COMPARE PANE (user request 2026-09-24, Mods_to_make.md
                      "Now"; REWORKED 2026-09-24): a right-side pane like the
                      Rate pane that lists the comparison's images, each with a
