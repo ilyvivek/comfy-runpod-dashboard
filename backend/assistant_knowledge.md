@@ -2763,6 +2763,14 @@ persists even if the pod is later auto-terminated. The user can:
   suggest any URL they have already tried — if your search returns only
   known-bad links, say so honestly and suggest re-hosting (Upload to
   <provider>) instead.
+  NEVER-AGAIN FLAG (2026-09-25): a model line whose URL carries the
+  "⚠ URL in the NEVER-AGAIN list" or "⚠ URL VERIFIED DEAD" flag has a link
+  the app already saw fail (stalled or HTTP 404) in a PREVIOUS session —
+  never write an add_model step with that URL. The MODEL itself stays fully
+  usable: either use the model's CURRENT library URL when it has no flag, or
+  pick a different model. The app auto-repairs dead links in the background
+  and saves the working replacement to the library, so a flagged URL often
+  heals itself between runs.
   VARIANT FIX (2026-09-23, seen live 15:53-15:55): the civitai.red twin of a
   stalled civitai.com URL serves the BYTE-IDENTICAL file (same version id)
   and redirects to the SAME delivery CDN — both stalled models were offered

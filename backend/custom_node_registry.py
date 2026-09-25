@@ -46,23 +46,29 @@ DEFAULT_REGISTRY: dict[str, str] = {
 
 
 def _registry_path() -> Path:
-    """Locate the LIVE registry next to the exe (frozen) or the backend dir."""
-    if getattr(sys, "frozen", False):
-        live = Path(sys.executable).resolve().parent / REGISTRY_FILENAME
-        if live.exists():
-            return live
-        bundled = Path(getattr(sys, "_MEIPASS", "")) / "backend" / REGISTRY_FILENAME
-        try:
-            if bundled.exists():
-                shutil.copyfile(bundled, live)
-                logger.info("[NodeReg] Seeded the editable registry at %s from the bundled template.", live)
-                return live
-        except Exception as exc:
-            logger.error("[NodeReg] Could NOT seed the registry at %s from %s (%s) — starting with the built-in seed.", live, bundled, exc)
-            return live
-        logger.warning("[NodeReg] No registry template found bundled or at %s — using the built-in seed.", live)
+    """Locate the LIVE registry in the ONE data store (user mandate 2026-09-25).
+
+    Frozen: next to the exe (seeded from the bundled template when missing).
+    Source: the project's dist/ folder — the SAME store the exe uses.
+    """
+    from backend.data_paths import data_file
+    live = data_file(REGISTRY_FILENAME)
+    if live.exists():
         return live
-    return Path(__file__).resolve().parent / REGISTRY_FILENAME
+    bundled = Path(getattr(sys, "_MEIPASS", "")) / "backend" / REGISTRY_FILENAME
+    if not bundled.exists():
+        # Source mode: the template is the backend/ source file itself.
+        bundled = Path(__file__).resolve().parent / REGISTRY_FILENAME
+    try:
+        if bundled.exists():
+            shutil.copyfile(bundled, live)
+            logger.info("[NodeReg] Seeded the editable registry at %s from the bundled template.", live)
+            return live
+    except Exception as exc:
+        logger.error("[NodeReg] Could NOT seed the registry at %s from %s (%s) — starting with the built-in seed.", live, bundled, exc)
+        return live
+    logger.warning("[NodeReg] No registry template found bundled or at %s — using the built-in seed.", live)
+    return live
 
 
 def load_registry() -> dict[str, str]:

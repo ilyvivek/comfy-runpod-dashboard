@@ -33,10 +33,9 @@ MAX_URLS_PER_MODEL = 50
 
 
 def _history_path() -> Path:
-    """Locate the history file next to the exe (frozen) or in the project root."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / STALL_HISTORY_FILENAME
-    return Path(__file__).resolve().parent.parent / STALL_HISTORY_FILENAME
+    """Locate the history file in the ONE data store (user mandate 2026-09-25)."""
+    from backend.data_paths import data_file
+    return data_file(STALL_HISTORY_FILENAME)
 
 
 def load_history() -> dict[str, Any]:

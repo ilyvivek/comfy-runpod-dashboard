@@ -168,6 +168,14 @@ async def _resolve_model_url(filename: str, model_type: str, old_url: str = "") 
     except Exception as exc:
         logger.warning("[RecipeAuto] Library lookup for '%s' failed: %s", filename, exc)
 
+    # VERIFY-AND-CONTINUE (fix 2026-09-25, seen live): a search-derived
+    # candidate is VERIFIED downloadable before it is returned. A dead
+    # candidate (e.g. every civarchive mirror of a file pointing back to the
+    # same dead HuggingFace link) must NOT short-circuit the search — the
+    # resolver continues to the next source (HuggingFace, Civitai), which may
+    # hold the working official URL.
+    from backend.url_repair import verify_download_url
+
     # 3. civitai.red EXACT-filename search (USER MANDATE 2026-09-23: red first,
     #    before civarchive / HF / civitai.com). The red API answers server-side
     #    and returns its own-domain download URLs (verified live 2026-09-23).
@@ -182,18 +190,32 @@ async def _resolve_model_url(filename: str, model_type: str, old_url: str = "") 
                 continue
             if red_hit and red_hit.get("download_url"):
                 logger.info("[RecipeAuto] civitai.red exact match for '%s': %s", filename, red_hit["download_url"])
-                return {"url": red_hit["download_url"], "filename": red_hit.get("filename") or filename}
+                _check = await verify_download_url(str(red_hit["download_url"]), model_type)
+                if _check.get("ok"):
+                    return {"url": red_hit["download_url"], "filename": red_hit.get("filename") or filename}
+                logger.warning(
+                    "[RecipeAuto] civitai.red candidate for '%s' is DEAD (%s) — continuing to the next source.",
+                    filename, _check.get("detail"),
+                )
     except Exception as exc:
         logger.warning("[RecipeAuto] civitai.red lookup for '%s' failed: %s", filename, exc)
 
     # 4. civarchive.com mirrors (before HuggingFace and civitai.com). EXACT
     #    full filename only — never a similar-named model. Verified live
-    #    2026-09-23.
+    #    2026-09-23. The mirror URL is VERIFIED before it is returned; a dead
+    #    mirror (all mirrors pointing back to one dead upstream link) falls
+    #    through to HuggingFace / Civitai instead of poisoning the repair.
     try:
         from backend.civarchive import find_model_url
         archived = await find_model_url(filename)
-        if archived:
-            return archived
+        if archived and archived.get("url"):
+            _check = await verify_download_url(str(archived["url"]), model_type)
+            if _check.get("ok"):
+                return archived
+            logger.warning(
+                "[RecipeAuto] civarchive mirror for '%s' is DEAD (%s) — continuing to HuggingFace/Civitai.",
+                filename, _check.get("detail"),
+            )
     except Exception as exc:
         logger.warning("[RecipeAuto] civarchive lookup for '%s' failed: %s", filename, exc)
 

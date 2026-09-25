@@ -69,10 +69,9 @@ def get_feedback_criteria() -> list[dict[str, str]]:
 
 
 def _tracking_path() -> Path:
-    """Locate the tracking file next to the exe (frozen) or in the project root."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / TRACKING_FILENAME
-    return Path(__file__).resolve().parent.parent / TRACKING_FILENAME
+    """Locate the tracking file in the ONE data store (user mandate 2026-09-25)."""
+    from backend.data_paths import data_file
+    return data_file(TRACKING_FILENAME)
 
 
 def _empty_store() -> dict[str, Any]:

@@ -31,10 +31,9 @@ CLOUDS = ("COMMUNITY", "SECURE")
 
 
 def _prefs_path() -> Path:
-    """Locate the prefs file next to the exe (frozen) or in the project root."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / PREFS_FILENAME
-    return Path(__file__).resolve().parent.parent / PREFS_FILENAME
+    """Locate the prefs file in the ONE data store (user mandate 2026-09-25)."""
+    from backend.data_paths import data_file
+    return data_file(PREFS_FILENAME)
 
 
 def _empty_store() -> dict[str, Any]:

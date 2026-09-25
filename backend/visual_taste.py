@@ -73,18 +73,17 @@ def _visual_taste_path() -> Path:
     EXE. On first run it is seeded from the in-code default; after that the
     copy next to the exe is authoritative and survives restarts.
     """
-    if getattr(sys, "frozen", False):
-        live = Path(sys.executable).resolve().parent / VISUAL_TASTE_FILENAME
-        if live.exists():
-            return live
-        try:
-            _write_default(live)
-            logger.info("[VisualTaste] Seeded the visual taste file at %s from the built-in template.", live)
-            return live
-        except Exception as exc:
-            logger.error("[VisualTaste] Could NOT seed the visual taste file at %s (%s) — starting empty.", live, exc)
-            return live
-    return Path(__file__).resolve().parent / VISUAL_TASTE_FILENAME
+    from backend.data_paths import data_file
+    live = data_file(VISUAL_TASTE_FILENAME)
+    if live.exists():
+        return live
+    try:
+        _write_default(live)
+        logger.info("[VisualTaste] Seeded the visual taste file at %s from the built-in template.", live)
+        return live
+    except Exception as exc:
+        logger.error("[VisualTaste] Could NOT seed the visual taste file at %s (%s) — starting empty.", live, exc)
+        return live
 
 
 def _write_default(path: Path) -> None:

@@ -1044,7 +1044,19 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             # from it (the model is NEVER hidden — user mandate — but the AI
             # must stop re-picking a link that 404s every run).
             _KNOWN_DEAD_URLS.add(url)
+            # PERSISTED (user mandate 2026-09-25, unified-store rule): the
+            # in-memory set dies with the process, so a fresh app instance
+            # re-picked the same dead link. Record it in the EXISTING stall
+            # history store (the single never-again URL store — no new file)
+            # so EVERY future app start renders the DO-NOT-USE flag.
             _filename = str(action.get("filename") or "").strip()
+            if _filename:
+                try:
+                    from backend.stall_history import record_stalled_url
+                    _n = record_stalled_url(_filename, url)
+                    logger.info("[AgentLoop] Dead URL for '%s' recorded in the never-again store (%d URL(s) known-bad).", _filename, _n)
+                except Exception as _exc:
+                    logger.warning("[AgentLoop] Could not record the dead URL for '%s' in the never-again store: %s", _filename, _exc)
             if _filename:
                 # BACKGROUND AUTO-REPAIR (user request 2026-09-22): the run must
                 # NOT wait for the URL search. Kick the repair off in the

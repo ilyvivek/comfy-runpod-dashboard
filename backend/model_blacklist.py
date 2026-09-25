@@ -45,10 +45,9 @@ KNOWN_DEAD_MODELS: set[str] = set()
 
 
 def _blacklist_path() -> Path:
-    """Locate the blacklist file next to the exe (frozen) or in the project root."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / BLACKLIST_FILENAME
-    return Path(__file__).resolve().parent.parent / BLACKLIST_FILENAME
+    """Locate the blacklist file in the ONE data store (user mandate 2026-09-25)."""
+    from backend.data_paths import data_file
+    return data_file(BLACKLIST_FILENAME)
 
 
 def _empty_store() -> dict[str, Any]:

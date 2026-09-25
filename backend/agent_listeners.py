@@ -40,9 +40,9 @@ LISTENERS_FILENAME = "agent_listeners.json"
 
 
 def _listeners_path() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / LISTENERS_FILENAME
-    return Path(__file__).resolve().parent.parent / LISTENERS_FILENAME
+    """The listeners file lives in the ONE data store (user mandate 2026-09-25)."""
+    from backend.data_paths import data_file
+    return data_file(LISTENERS_FILENAME)
 
 
 def load_listeners() -> list[dict[str, Any]]:

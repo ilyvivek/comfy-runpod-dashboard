@@ -38,11 +38,6 @@ Add to the pod startup (time threshold) failure message the option to restart th
 
 Add metrics to measure GPU performance after ComfyUI is ready, including time for generation, time to workflow accepted, failure threshold?
 
-I want to explore an idea to have the AI actually search for and fetch the info it needs from the user's local storage based on the request. The goal is to minimize the size of the prompt that is sent for each request. Is this a good idea? How would we implement this? We can also extend this to searching for models and loras. 
-For example, it will create an idea for an image and instead of the app sending the entire database to the AI initially, the AI will instead think about what kind of models and loras it might want, send that back to the app which will perform a search through the database for those models, and then send only those models to the AI. 
-This way, if the database gets massive, the AI will only be fed the tokens it actually needs based on the nature/goal of that specific request. This search should be fuzzy and broad so that the app doesn't accidentally leave out some info that was actually relevant. 
-How can we implement this reliably? If this would work, then we also need to design the default prompt that is sent on every request that tells the AI how it needs to execute these searches and what its behaviors are supposed to look like. Thoughts on this idea? Blind spots? Enhancements? Quality of life upgrades? 
-
 Store AI conversations, create a convo history. 
 
 Let's explore parallel generations on one pod. 

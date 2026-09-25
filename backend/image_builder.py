@@ -145,34 +145,20 @@ def _pod_status_helper_source() -> str:
 
 
 def _manifest_path() -> Path:
-    """Locate the manifest next to the exe (frozen) or in the project root."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / MANIFEST_FILENAME
-    return Path(__file__).resolve().parent.parent / MANIFEST_FILENAME
+    """Locate the manifest in the ONE data store (user mandate 2026-09-25)."""
+    from backend.data_paths import data_file
+    return data_file(MANIFEST_FILENAME)
 
 
 def _library_path() -> Path:
-    """Locate the recipe library the EXE actually uses.
+    """Locate the recipe library in the ONE data store (user mandate 2026-09-25).
 
-    The exe stores its live data (recipe_library.json, model_tracking.json,
-    custom_node_registry.json) NEXT TO ITSELF in dist/. When the build script
-    runs from source, load_library() would read the project-root file (often
-    empty) instead of the exe's real data. This resolver prefers the exe's data
-    directory (dist/) when it exists, then falls back to the project root.
+    The exe stores its live data NEXT TO ITSELF (dist/); source mode now
+    resolves to the SAME dist/ folder, so the build always reads the library
+    the exe actually uses — never a duplicate project-root copy.
     """
-    exe_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else None
-    candidates = []
-    if exe_dir:
-        candidates.append(exe_dir / "recipe_library.json")
-    # When running from source, the exe's live data lives in dist/ (the built
-    # exe stores its data next to itself). Prefer dist/ over the project root
-    # so the build reads the SAME library the exe uses.
-    candidates.append(Path(__file__).resolve().parent.parent / "dist" / "recipe_library.json")
-    candidates.append(Path(__file__).resolve().parent.parent / "recipe_library.json")
-    for c in candidates:
-        if c.exists():
-            return c
-    return candidates[-1]
+    from backend.data_paths import data_file
+    return data_file("recipe_library.json")
 
 
 def load_library_for_build() -> dict[str, Any]:

@@ -2359,11 +2359,23 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         # dead at add_model time are annotated so the AI stops re-picking them.
         # The MODEL stays visible (user mandate — never hide a model); only the
         # dead LINK is flagged.
-        def _dead_flag(u: Any) -> str:
+        def _dead_flag(u: Any, fn: Any = None) -> str:
+            u = str(u or "")
+            if not u:
+                return ""
             try:
                 from backend.agent_loop import _KNOWN_DEAD_URLS
-                if u and str(u) in _KNOWN_DEAD_URLS:
+                if u in _KNOWN_DEAD_URLS:
                     return " | ⚠ URL VERIFIED DEAD (HTTP 404) in a previous run — DO NOT use this URL; pick a DIFFERENT model with a working link"
+            except Exception:
+                pass
+            # PERSISTED never-again store (user mandate 2026-09-25): the flag
+            # survives app restarts via the single stall-history store.
+            try:
+                if fn:
+                    from backend.stall_history import get_stalled_urls
+                    if u in get_stalled_urls(str(fn)):
+                        return " | ⚠ URL in the NEVER-AGAIN list (stalled or verified dead in a previous session) — DO NOT use this URL; pick a DIFFERENT model with a working link"
             except Exception:
                 pass
             return ""
@@ -2386,23 +2398,23 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         # fields anywhere — which recipes used a model/setting is history the
         # AI must not see. Selection is knowledge-driven only.
         for ck in bb_ckpts:
-            lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'}{_dead_flag(ck.get('url'))} | max_resolution: {_mr(ck)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself)")
+            lines.append(f"    checkpoint: {ck.get('filename')} | url: {ck.get('url') or 'MISSING'}{_dead_flag(ck.get('url'), ck.get('filename'))} | max_resolution: {_mr(ck)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself)")
             lines.extend(_knowledge_lines(ck))
         for dm in bb_diffusion:
-            lines.append(f"    diffusion model: {dm.get('filename')} | url: {dm.get('url') or 'MISSING'}{_dead_flag(dm.get('url'))} | max_resolution: {_mr(dm)} | loader: UNETLoader (MODEL only — REQUIRES a text_encoder + vae queued too)")
+            lines.append(f"    diffusion model: {dm.get('filename')} | url: {dm.get('url') or 'MISSING'}{_dead_flag(dm.get('url'), dm.get('filename'))} | max_resolution: {_mr(dm)} | loader: UNETLoader (MODEL only — REQUIRES a text_encoder + vae queued too)")
             lines.extend(_knowledge_lines(dm))
         for te in bb_text:
-            lines.append(f"    text encoder: {te.get('filename')} | url: {te.get('url') or 'MISSING'}{_dead_flag(te.get('url'))} | loader: CLIPLoader (CLIP only)")
+            lines.append(f"    text encoder: {te.get('filename')} | url: {te.get('url') or 'MISSING'}{_dead_flag(te.get('url'), te.get('filename'))} | loader: CLIPLoader (CLIP only)")
             lines.extend(_knowledge_lines(te))
         # ALL LoRAs are listed (fix 2026-09-21, seen live 17:06 run): the old
         # [:10] cap hid 12 of 22 LoRA URLs, and the AI got stuck wondering
         # whether it could use the unlisted ones. Every model the AI can queue
         # must be visible with its URL.
         for lo in bb_loras:
-            lines.append(f"    lora: {lo.get('filename')} | url: {lo.get('url') or 'MISSING'}{_dead_flag(lo.get('url'))} | strength: {lo.get('strength') or 'default'} | loader: LoraLoader (applies to MODEL+CLIP)")
+            lines.append(f"    lora: {lo.get('filename')} | url: {lo.get('url') or 'MISSING'}{_dead_flag(lo.get('url'), lo.get('filename'))} | strength: {lo.get('strength') or 'default'} | loader: LoraLoader (applies to MODEL+CLIP)")
             lines.extend(_knowledge_lines(lo))
         for va in bb_vaes:
-            lines.append(f"    vae: {va.get('filename')} | url: {va.get('url') or 'MISSING'}{_dead_flag(va.get('url'))} | loader: VAELoader (VAE only)")
+            lines.append(f"    vae: {va.get('filename')} | url: {va.get('url') or 'MISSING'}{_dead_flag(va.get('url'), va.get('filename'))} | loader: VAELoader (VAE only)")
             lines.extend(_knowledge_lines(va))
         for key, vals in bb_settings.items():
             for v in vals:

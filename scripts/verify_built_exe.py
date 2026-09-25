@@ -171,6 +171,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # step failed and the run stalled. The executor now falls back to the
         # models the plan's add_model steps already queued.
         ("enqueue_generation models fallback (2026-09-25)", "enqueue_generation had NO models list", "string"),
+        # 2026-09-25 (user mandate: the app + AI resolve dead URLs alone): a
+        # URL the app VERIFIED dead is recorded in the PERSISTED never-again
+        # store (stall_history.json) so every future app start flags it.
+        ("dead URL persisted to never-again store (2026-09-25)", "recorded in the never-again store", "string"),
         # 2026-09-24 (Mods_to_make.md "Now" line 3, UI merge): the agent's
         # launch_pod shares the manual path's boot-stage / live-download /
         # pod-ready relays, so the four boot lights + ready toast track agent
@@ -443,6 +447,16 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("models_search-first fallback rule (2026-09-25)", "use models_library only as a FALLBACK", "string"),
         ("request-type map (2026-09-25)", "create image(s): models_search (PREFER this", "string"),
         ("consent-gated fetchers (2026-09-25)", "CONSENT-GATED", "string"),
+        # 2026-09-25 (user mandate: unified store + persisted dead flag): the
+        # model-line renderer flags URLs found in the persisted never-again
+        # store, not just the in-memory verified-dead set.
+        ("persisted never-again dead flag (2026-09-25)", "URL in the NEVER-AGAIN list", "string"),
+    ],
+    # 2026-09-25 (user mandate): ONE data store — every data file lives in the
+    # exe's folder; source mode resolves to dist/ too (no duplicate stores).
+    "backend.data_paths": [
+        ("data paths module (2026-09-25)", "ONE store location for every local data file", "string"),
+        ("data dir helper (2026-09-25)", "data_dir", "name"),
     ],
     "backend.visual_taste": [
         # 2026-09-25 (user-approved plan): the visual taste storage module.
@@ -514,6 +528,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),
         ("resolver civarchive step before HF/Civitai (2026-09-23)", "civarchive lookup for", "string"),
+        # 2026-09-25 (bug fix, seen live run ag_953702e4e6b5): the civarchive
+        # candidate was returned UNVERIFIED and every mirror pointed back to
+        # the same dead HF link — the resolver never reached the HF step that
+        # holds the working official URL. Candidates are now verified and a
+        # dead one falls through to the next source.
+        ("resolver verify-and-continue (2026-09-25)", "continuing to HuggingFace/Civitai", "string"),
     ],
     # 2026-09-24 (user request): GPU favorites + blacklist + reliability stats.
     "backend.gpu_preferences": [
@@ -634,6 +654,9 @@ def main() -> int:
         # the knowledge file + the blinding-removal wording; the guidelines
         # Prompting notes section (the AI's own notes layer).
         ("dist/assistant_knowledge.md", "PROMPT SKELETON (user mandate 2026-09-25"),
+        # 2026-09-25 (never-again flag): the AI-facing rule for the persisted
+        # dead-URL flag on model lines.
+        ("dist/assistant_knowledge.md", "NEVER-AGAIN FLAG (2026-09-25)"),
         ("dist/assistant_knowledge.md", "BLINDING REMOVED (user decision 2026-09-25)"),
         ("dist/assistant_guidelines.md", "Prompting notes (user mandate 2026-09-25"),
         # 2026-09-25 (unified edit): the ONE edit action + the vision-analysis

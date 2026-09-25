@@ -121,11 +121,27 @@ def _knowledge_path() -> Path:
 # Model rendering helpers (shared by models_library / models_search / model_get)
 # --------------------------------------------------------------------------
 
-def _dead_flag(url: Any) -> str:
+def _dead_flag(url: Any, filename: Any = None) -> str:
+    """Warning flag for a KNOWN-BAD URL (verified dead OR in the persisted
+    never-again stall-history store). The MODEL stays fully visible — only the
+    URL is flagged (user mandate: a dead URL must never hide a model)."""
+    u = str(url or "")
+    if not u:
+        return ""
     try:
         from backend.agent_loop import _KNOWN_DEAD_URLS
-        if url and str(url) in _KNOWN_DEAD_URLS:
+        if u in _KNOWN_DEAD_URLS:
             return " | ⚠ URL VERIFIED DEAD (HTTP 404) in a previous run — DO NOT use this URL; pick a DIFFERENT model with a working link"
+    except Exception:
+        pass
+    # PERSISTED never-again store (user mandate 2026-09-25): survives app
+    # restarts, so a URL the app already verified dead (or that stalled) is
+    # flagged in EVERY session, not just the one that verified it.
+    try:
+        if filename:
+            from backend.stall_history import get_stalled_urls
+            if u in get_stalled_urls(str(filename)):
+                return " | ⚠ URL in the NEVER-AGAIN list (stalled or verified dead in a previous session) — DO NOT use this URL; pick a DIFFERENT model with a working link"
     except Exception:
         pass
     return ""
@@ -147,18 +163,19 @@ def _render_model(kind: str, m: dict[str, Any]) -> list[str]:
     """Render one building-block model with its loader hint + knowledge lines."""
     fn = m.get("filename")
     url = m.get("url") or "MISSING"
+    _flag = _dead_flag(m.get("url"), fn)
     if kind == "checkpoint":
-        head = f"checkpoint: {fn} | url: {url}{_dead_flag(m.get('url'))} | max_resolution: {_max_res(m)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself)"
+        head = f"checkpoint: {fn} | url: {url}{_flag} | max_resolution: {_max_res(m)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself)"
     elif kind == "diffusion model":
-        head = f"diffusion model: {fn} | url: {url}{_dead_flag(m.get('url'))} | max_resolution: {_max_res(m)} | loader: UNETLoader (MODEL only — REQUIRES a text_encoder + vae queued too)"
+        head = f"diffusion model: {fn} | url: {url}{_flag} | max_resolution: {_max_res(m)} | loader: UNETLoader (MODEL only — REQUIRES a text_encoder + vae queued too)"
     elif kind == "text encoder":
-        head = f"text encoder: {fn} | url: {url}{_dead_flag(m.get('url'))} | loader: CLIPLoader (CLIP only)"
+        head = f"text encoder: {fn} | url: {url}{_flag} | loader: CLIPLoader (CLIP only)"
     elif kind == "lora":
-        head = f"lora: {fn} | url: {url}{_dead_flag(m.get('url'))} | strength: {m.get('strength') or 'default'} | loader: LoraLoader (applies to MODEL+CLIP)"
+        head = f"lora: {fn} | url: {url}{_flag} | strength: {m.get('strength') or 'default'} | loader: LoraLoader (applies to MODEL+CLIP)"
     elif kind == "vae":
-        head = f"vae: {fn} | url: {url}{_dead_flag(m.get('url'))} | loader: VAELoader (VAE only)"
+        head = f"vae: {fn} | url: {url}{_flag} | loader: VAELoader (VAE only)"
     else:
-        head = f"{kind}: {fn} | url: {url}"
+        head = f"{kind}: {fn} | url: {url}{_dead_flag(m.get('url'), fn)}"
     return [head, *_knowledge_lines(m)]
 
 

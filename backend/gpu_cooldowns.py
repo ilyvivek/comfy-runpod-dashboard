@@ -40,10 +40,9 @@ MAX_COOLDOWN_S = 24 * 60 * 60    # 24 hours hard cap — a pair can always come 
 
 
 def _cooldowns_path() -> Path:
-    """Locate the cooldowns file next to the exe (frozen) or in the project root."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / COOLDOWNS_FILENAME
-    return Path(__file__).resolve().parent.parent / COOLDOWNS_FILENAME
+    """Locate the cooldowns file in the ONE data store (user mandate 2026-09-25)."""
+    from backend.data_paths import data_file
+    return data_file(COOLDOWNS_FILENAME)
 
 
 def _empty_store() -> dict[str, Any]:

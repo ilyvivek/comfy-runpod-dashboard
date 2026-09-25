@@ -31,10 +31,9 @@ MAX_BOOT_SAMPLES = 20  # rolling window of boot times kept per pair
 
 
 def _stats_path() -> Path:
-    """Locate the stats file next to the exe (frozen) or in the project root."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / STATS_FILENAME
-    return Path(__file__).resolve().parent.parent / STATS_FILENAME
+    """Locate the stats file in the ONE data store (user mandate 2026-09-25)."""
+    from backend.data_paths import data_file
+    return data_file(STATS_FILENAME)
 
 
 def _empty_store() -> dict[str, Any]:

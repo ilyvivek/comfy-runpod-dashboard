@@ -34,10 +34,9 @@ DATA_FILENAMES = (
 
 
 def _data_dir() -> Path:
-    """The folder where the live data files live (next to the exe or project root)."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent.parent
+    """The ONE folder where the live data files live (user mandate 2026-09-25)."""
+    from backend.data_paths import data_dir
+    return data_dir()
 
 
 def backup_data_files() -> Path | None:

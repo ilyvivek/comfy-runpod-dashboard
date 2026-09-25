@@ -131,19 +131,19 @@ LOADER_CLASS_TYPES: dict[str, str] = {
 # ------------------------------------------------------------------ storage
 
 def _library_path() -> Path:
-    """Locate the library file next to the exe (frozen) or in the project root."""
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / LIBRARY_FILENAME
-    return Path(__file__).resolve().parent.parent / LIBRARY_FILENAME
+    """Locate the library file in the ONE data store (user mandate 2026-09-25).
+
+    Frozen: next to the exe. Source: the project's dist/ folder — the SAME
+    store the packaged exe uses, never a duplicate project-root copy.
+    """
+    from backend.data_paths import data_file
+    return data_file(LIBRARY_FILENAME)
 
 
 def _sources_dir() -> Path:
-    """Folder where imported recipe SOURCE images are stored (next to the exe)."""
-    if getattr(sys, "frozen", False):
-        base = Path(sys.executable).resolve().parent
-    else:
-        base = Path(__file__).resolve().parent.parent
-    d = base / RECIPE_SOURCES_DIRNAME
+    """Folder where imported recipe SOURCE images are stored (the ONE data store)."""
+    from backend.data_paths import data_dir
+    d = data_dir() / RECIPE_SOURCES_DIRNAME
     try:
         d.mkdir(parents=True, exist_ok=True)
     except OSError as exc:

@@ -114,9 +114,8 @@ def _archive_root() -> Path:
     Frozen: next to the exe. Source: the project root (where the user
     runs the dev server).
     """
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent / "pod_logs"
-    return Path(__file__).resolve().parent.parent / "pod_logs"
+    from backend.data_paths import data_dir
+    return data_dir() / "pod_logs"
 
 
 # ----------------------------------------------------------------- per-pod state
