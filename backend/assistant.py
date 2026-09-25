@@ -2080,6 +2080,29 @@ app mechanics — fetch the section.
 """
 
 
+def _log_payload_size(system: str, messages: list[dict[str, Any]]) -> None:
+    """Log the assembled payload size (context-fetch redesign, plan section 11).
+
+    Proves the token savings and gives the harness a line to parse:
+    "[Assistant] Payload assembled: N chars (~M approx tokens); Tier 0 system
+    prompt = K chars." The old always-sent block was ~301k chars; the new Tier 0
+    is ~9k, so this line makes the reduction auditable per request.
+    """
+    total = 0
+    for m in messages:
+        c = m.get("content")
+        if isinstance(c, str):
+            total += len(c)
+        elif isinstance(c, list):
+            for part in c:
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    total += len(part["text"])
+    logger.info(
+        "[Assistant] Payload assembled: %d chars (~%d approx tokens); Tier 0 system prompt = %d chars.",
+        total, total // 4, len(system),
+    )
+
+
 def build_system_prompt() -> str:
     """Assemble the Tier 0 system prompt (always sent, byte-identical per turn).
 
@@ -3688,6 +3711,7 @@ async def chat(
         _attach_count = len(image_data) if isinstance(image_data, list) else 1
         _attach_chars = sum(len(u) for u in image_data) if isinstance(image_data, list) else len(image_data)
         logger.info("[Assistant] Chat carries %d ATTACHED IMAGE(S) (%d chars of data-URL) so the AI can look at them directly.", _attach_count, _attach_chars)
+    _log_payload_size(system, messages)
     payload = {"model": _active_model, "messages": messages, "temperature": CREATIVE_TEMPERATURE, **_reasoning_effort_payload()}
     logger.info("[Assistant] Sending chat to OpenRouter (model=%s, %d turns of history, user message: %.80s).", _active_model, len(history), message)
 
@@ -3911,6 +3935,7 @@ async def chat_stream(
         _attach_count = len(image_data) if isinstance(image_data, list) else 1
         _attach_chars = sum(len(u) for u in image_data) if isinstance(image_data, list) else len(image_data)
         logger.info("[Assistant] Streaming chat carries %d ATTACHED IMAGE(S) (%d chars of data-URL) so the AI can look at them directly.", _attach_count, _attach_chars)
+    _log_payload_size(system, messages)
     payload = {
         "model": _active_model,
         "messages": messages,

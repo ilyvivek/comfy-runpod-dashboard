@@ -2993,7 +2993,10 @@ pod_state + logs_tail fetched. WATCH: the AI must actually EMIT ```context-fetch
 memory instead, the Tier 0 over-fetch rule needs strengthening); the fetch receipt line must render; token
 cost should drop sharply (Tier 0 ~2.2k tokens vs the old ~75k). Also: the harness case
 scripts/test/cases/compare_experiments_ui.py still drives the removed compare pane (test-only, not bundled)
-— rework before the next comparison harness run.
+— rework before the next comparison harness run. HARNESS TESTS DESIGNED (session 145): three new cases
+(scripts/test/cases/context_fetch_chat.py, context_fetch_edit_guidelines.py, context_fetch_agent_generate.py)
++ the full plan in plans/context_fetch_harness_tests.md — the next conversation RUNS them (the AI must not)
+and then compares the AI's output quality vs the 2026-09-24 successful runs (see the plan's section 4).
 
 ### 3BN. GPU-FEATURES CAMPAIGN WRAP (session 133, 2026-09-24 — user STOPPED testing; decisions pending)
 
@@ -5528,10 +5531,10 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 **SESSION 145 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
 `.roo/rules/AGENTS.md`) in the project root, then continue with the pending work
-in HANDOFF.md section 3 — **START with section 3BO** (verify the context-fetch
-redesign: send "Create image" and confirm the phase-1 request-type line, the
-"🔍 Fetched:" receipt line, and a normal generation), then continue down the
-section list.
+in HANDOFF.md section 3 — **START with section 3BO** (run the three new
+context-fetch harness cases per plans/context_fetch_harness_tests.md, then
+compare the AI's output quality vs the 2026-09-24 successful runs), then
+continue down the section list.
 
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.

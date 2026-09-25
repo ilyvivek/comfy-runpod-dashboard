@@ -390,6 +390,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("context-fetch results message (2026-09-25)", "Fetch more with another ```context-fetch block", "string"),
         ("context-fetch round guard (2026-09-25)", "round %d/8: executed %d fetch(es)", "string"),
         ("anti-hallucination hard rules (2026-09-25)", "ANTI-HALLUCINATION (HARD RULES)", "string"),
+        ("payload-size log line (2026-09-25)", "Payload assembled: %d chars", "string"),
         ("unified edit target list (2026-09-25)", "taste_profile | model:<filename>", "string"),
         # 2026-09-25 (user mandate): the six legacy edit actions are RETIRED in
         # favour of ONE `edit` action; a typeless action is dropped loudly.
