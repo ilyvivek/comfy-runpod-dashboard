@@ -343,6 +343,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # verdict+grade / flowing paragraph / worth-your-attention.
         ("three-part analysis format (2026-09-25)", "OVERALL VERDICT (1-2 sentences max)", "string"),
         ("worth-your-attention part (2026-09-25)", "WORTH YOUR ATTENTION", "string"),
+        # 2026-09-25 (user mandates after the live salvage): silent agreement +
+        # mandatory approval cards before any save claim.
+        ("silent-agreement rule (2026-09-25)", "SILENT AGREEMENT", "string"),
+        ("edits-before-save-claim rule (2026-09-25)", "EDITS ARE MANDATORY BEFORE ANY SAVE CLAIM", "string"),
         # MARKER LESSON (2026-09-25): the profile TEXT lives in visual_taste.py,
         # not in assistant.py's co_consts — the assistant-side marker must point
         # at a string constant in assistant.py itself (the injection log line).
@@ -365,6 +369,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("depth of field criterion (2026-09-25)", "depth_of_field", "string"),
         ("eye quality criterion (2026-09-25)", "eyes", "string"),
         ("genitals criterion (2026-09-25)", "genitals", "string"),
+        ("composition criterion (2026-09-25)", "composition", "string"),
+        ("artistic style criterion (2026-09-25)", "artistic_style", "string"),
+        ("physique label rename (2026-09-25)", "Body proportions / physique", "string"),
     ],
     "backend.experiments": [
         # 2026-09-24 (Mods_to_make.md "Now"): comparison-experiment history +
@@ -511,6 +518,8 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "COMPARISON TAGS (user request 2026-09-24)"),
         ("dist/assistant_knowledge.md", "NO STRENGTH CLAMP (user mandate 2026-09-25)"),
         ("dist/assistant_knowledge.md", "Visual taste analysis (user-approved plan 2026-09-25)"),
+        ("dist/assistant_knowledge.md", "SILENT AGREEMENT (user mandate 2026-09-25)"),
+        ("dist/assistant_knowledge.md", "CARDS RENDER IN THE VISION PANE"),
     ]
     for path, marker in data_file_markers:
         try:

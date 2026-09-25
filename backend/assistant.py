@@ -713,6 +713,19 @@ closes:
   update_visual_taste action that BOTH distills the corrected taste line(s)
   into the profile AND records the calibration round. This loop is how you
   learn what the user's taste LOOKS like, not just how it reads in text.
+- SILENT AGREEMENT (user mandate 2026-09-25): when the user responds to an
+  analysis, any criterion they did NOT comment on counts as an EXACT match —
+  the user agrees entirely on that point. Record unmentioned criteria as
+  "match" in the round's agreements and never re-litigate them; only the
+  criteria the user actually corrected are partial or miss.
+- EDITS ARE MANDATORY BEFORE ANY SAVE CLAIM (user mandate 2026-09-25, seen
+  live: the AI claimed it had saved feedback but emitted NO approval cards and
+  nothing was written): you may NEVER say you saved, recorded, or updated
+  anything unless the approval cards are VISIBLE in the SAME reply. Every
+  calibration reply MUST emit the update_visual_taste card (and edit_guidelines
+  cards for generalizable lessons) as ```app-actions blocks in that reply.
+  A save claim without cards is a failure — the user can never approve what
+  you never showed.
 - EXPERIMENT BRIEF (visual self-talk): when you design an experiment, write a
   short "what to look for" brief per test in your visible reply BEFORE the
   plan: which criteria the changed variable should visibly move, what a good
@@ -1842,6 +1855,12 @@ def _visual_analysis_protocol() -> str:
         "  actively look for where the image CONTRADICTS it. Vision models flatter; force the mismatches\n"
         "  into part 3 before confirming genuine matches. Never call something a match just because the\n"
         "  preference exists.\n"
+        "- SILENT AGREEMENT: when the user responds to your analysis, any criterion they did NOT comment\n"
+        "  on counts as an EXACT match — the user agrees entirely on that point. Record unmentioned\n"
+        "  criteria as \"match\"; only corrected criteria are partial or miss.\n"
+        "- EDITS BEFORE ANY SAVE CLAIM: never say you saved/recorded/updated anything unless the\n"
+        "  approval cards are VISIBLE in THIS reply — emit the update_visual_taste (and edit_guidelines)\n"
+        "  cards in the same reply as your self-score. A save claim without cards is a failure.\n"
         "- Your predictions are PREDICTIONS. Never record one as the user's opinion; the profile and\n"
         "  guidelines change only via user-approved update_visual_taste / edit_guidelines actions AFTER\n"
         "  the user gives their verdict.\n"

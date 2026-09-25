@@ -1,6 +1,6 @@
 Now: 
 
-
+Check the logs for a pod session where it failed to download the krea2filterbypass model. Why did that happen, how can we prevent it from happening in the future? 
 
 To verify: 
 

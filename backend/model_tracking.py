@@ -41,7 +41,7 @@ FEEDBACK_CRITERIA: list[dict[str, str]] = [
     {"key": "mood", "label": "Overall mood", "description": "The emotional feel and atmosphere of the image."},
     {"key": "facial_beauty", "label": "Facial beauty", "description": "The face, expression, and facial features."},
     {"key": "skin_texture", "label": "Skin & texture", "description": "Pores, subsurface scattering, and surface detail."},
-    {"key": "body_proportions", "label": "Body proportions", "description": "Overall anatomy and proportions, not just the chest."},
+    {"key": "body_proportions", "label": "Body proportions / physique", "description": "Overall anatomy, proportions, and physique — muscle tone, softness, thickness (user request 2026-09-25: physique made explicit in the label)."},
     {"key": "creativity", "label": "Creativity / uniqueness", "description": "How original, interesting, and unique the image is."},
     {"key": "originality", "label": "Originality", "description": "How fresh the STORY and CONCEPT are — a scene idea you have not seen many times before, vs the same familiar setups."},
     {"key": "prompt_adherence", "label": "Prompt adherence", "description": "How well the image matched what you asked for."},
@@ -58,6 +58,8 @@ FEEDBACK_CRITERIA: list[dict[str, str]] = [
     {"key": "background", "label": "Background & environment", "description": "Does the setting hold together — coherent objects and space, no melted or nonsensical elements."},
     {"key": "artifacts", "label": "Technical artifacts", "description": "Generation noise, banding, warped edges, melted details, and other visible defects."},
     {"key": "genitals", "label": "Genitals", "description": "How well the genitals are rendered — anatomy, detail, and believability (user request 2026-09-25)."},
+    {"key": "composition", "label": "Composition", "description": "Rule of thirds, leading lines, visual flow, and how the elements are arranged in the frame (user request 2026-09-25)."},
+    {"key": "artistic_style", "label": "Artistic style", "description": "The stylistic choices — grain, film look, and the type of image/photography (user request 2026-09-25)."},
 ]
 
 

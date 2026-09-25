@@ -3291,9 +3291,30 @@ async function sendViewerAnalyze(text) {
     const sendBtn = $("viewer-analyze-send");
     if (sendBtn) sendBtn.disabled = true;
 
+    // CONDENSED BUT RECOVERABLE (user request 2026-09-25): long refinement
+    // messages render as a preview with a Show more/less toggle — the full
+    // text is always one click away, never truncated beyond recovery.
     const userMsg = document.createElement("div");
     userMsg.className = "msg msg-user";
-    userMsg.textContent = clean.length > 400 ? clean.slice(0, 400) + "…" : clean;
+    const userText = document.createElement("div");
+    userText.className = "viewer-analyze-msgtext";
+    userMsg.appendChild(userText);
+    if (clean.length > 400) {
+        userText.textContent = clean.slice(0, 400) + "…";
+        const expandBtn = document.createElement("button");
+        expandBtn.type = "button";
+        expandBtn.className = "btn btn-ghost btn-small viewer-analyze-expand";
+        expandBtn.textContent = "Show more";
+        let expanded = false;
+        expandBtn.addEventListener("click", () => {
+            expanded = !expanded;
+            userText.textContent = expanded ? clean : (clean.slice(0, 400) + "…");
+            expandBtn.textContent = expanded ? "Show less" : "Show more";
+        });
+        userMsg.appendChild(expandBtn);
+    } else {
+        userText.textContent = clean;
+    }
     convo.appendChild(userMsg);
 
     const statusEl = document.createElement("div");
@@ -3368,11 +3389,12 @@ async function sendViewerAnalyze(text) {
         replyEl.innerHTML = renderMarkdown(replyText || "(no analysis returned)");
         viewerAnalyzeHistory.push({ role: "user", content: clean });
         viewerAnalyzeHistory.push({ role: "assistant", content: replyText });
-        // Approval cards (visual-taste updates, guideline edits, ...) render in
-        // the AI panel via the shared bridge — the pane keeps the conversation.
+        // Approval cards render INSIDE the Vision pane (user request
+        // 2026-09-25, after the live failure where the panel cards opened
+        // BEHIND the viewer overlay and were never seen).
         if (Array.isArray(actions) && actions.length) {
             if (typeof window.__assistantActionCardsBridge === "function") {
-                window.__assistantActionCardsBridge(actions);
+                window.__assistantActionCardsBridge(actions, convo);
             } else {
                 const note = document.createElement("div");
                 note.className = "msg viewer-analyze-status";
@@ -5597,23 +5619,26 @@ async function init() {
     // it here (before its definition later in init) is safe.
     assistantPanelBridge = setPanelOpen;
     sendAssistantMessageBridge = sendAssistantMessage;
-    // AI VISION ANALYZE PANE BRIDGE (user request 2026-09-25): the in-viewer
-    // analysis conversation forwards the AI's proposed actions here so the
-    // EXISTING approval-card machinery renders them in the panel (red/green
-    // diffs, approve/deny, status lines) — no card logic is duplicated.
-    window.__assistantActionCardsBridge = (actions) => {
+    // AI VISION ANALYZE PANE BRIDGE (user request 2026-09-25; REWORKED after
+    // the live failure: the cards rendered in the AI panel BEHIND the viewer
+    // overlay (panel z-index 100 < viewer 1000) so the user never saw them).
+    // The bridge now takes an optional CONTAINER: when the Vision pane calls
+    // it with its conversation element, the SAME approval-card machinery
+    // (red/green diffs, approve/deny, status lines) renders INSIDE the pane —
+    // no card logic duplicated, nothing hidden behind another surface.
+    window.__assistantActionCardsBridge = (actions, container) => {
         const list = Array.isArray(actions) ? actions : [];
         if (!list.length) return;
-        const box = $("assistant-messages");
+        const box = container || $("assistant-messages");
         for (const action of list) {
             const card = renderActionCard(action);
             if (!card) continue;  // no-change proposal — skipped
             box.appendChild(card);
             transcriptLines.push(`   [Proposed: ${card._summary || describeAction(action)}]`);
         }
-        setPanelOpen(true);
+        if (!container) setPanelOpen(true);
         box.scrollTop = box.scrollHeight;
-        log(`[Dashboard] ${list.length} approval card(s) from the AI Vision analysis opened in the AI panel.`, "ok");
+        log(`[Dashboard] ${list.length} approval card(s) rendered ${container ? "in the AI Vision pane" : "in the AI panel"}.`, "ok");
     };
 
     // ---- Draggable resize (400–900 px) via the handle on the panel's left edge ----
@@ -5816,6 +5841,11 @@ async function init() {
     function renderActionCard(action) {
         const card = document.createElement("div");
         card.className = "action-card";
+        // BUTTON BUG FIX (seen live 2026-09-25): _remaining was only set by
+        // addEditableDiff, so non-editable card types (update_visual_taste,
+        // request_visual_log) never reached the `card._remaining === 0` check
+        // below and rendered with NO Approve/Deny buttons — unapprovable.
+        card._remaining = 0;
         const title = document.createElement("div");
         title.className = "action-title";
         title.textContent = `Proposed: ${action.type}`;

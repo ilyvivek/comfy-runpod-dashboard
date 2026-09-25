@@ -1253,6 +1253,11 @@ body.resizing .topbar { transition: none; }
 .viewer-analyze-convo .msg { max-width: 100%; font-size: 12.5px; }
 .viewer-analyze-convo .msg-ai { white-space: normal; }
 .viewer-analyze-status { align-self: center; color: var(--text-2); font-size: 11.5px; }
+.viewer-analyze-msgtext { white-space: pre-wrap; }
+.viewer-analyze-expand { margin-top: 6px; align-self: flex-start; }
+/* Approval cards rendered INSIDE the Vision pane (user request 2026-09-25)
+   keep their full card styling but fit the narrower column. */
+.viewer-analyze-convo .action-card { max-width: 100%; font-size: 12px; }
 #viewer-analyze-note { flex: 0 0 auto; }
 .viewer-details-head {
     font-size: 12.5px;

@@ -1793,6 +1793,18 @@ taste — what the user's preferences look like in pixels, not just in text.
   that distills the corrected taste line(s) AND records the round (updating the
   accuracy tally). Predictions NEVER self-confirm — every write needs the
   user's approval card.
+- **SILENT AGREEMENT (user mandate 2026-09-25):** criteria the user did NOT
+  comment on in their refinement count as EXACT matches — record them as
+  "match" in the round's agreements; only corrected criteria are partial/miss.
+- **EDITS BEFORE ANY SAVE CLAIM (user mandate 2026-09-25, seen live):** the AI
+  may NEVER claim a save without the approval cards being VISIBLE in the same
+  reply — every calibration reply emits the update_visual_taste (+ relevant
+  edit_guidelines) cards. A save claim without cards is a failure.
+- **CARDS RENDER IN THE VISION PANE (user request 2026-09-25):** approval
+  cards from an in-viewer analysis render INSIDE the AI Vision pane (the old
+  panel routing put them behind the viewer overlay where the user could never
+  see or approve them). The pane's user messages condense with a Show
+  more/less toggle — never truncated beyond recovery.
 - **NEW ACTIONS (both approval-gated, never inside a plan):**
   - `update_visual_taste` — {updates: {criterion: "new taste line"}, notes,
     reason, round: {image, predictions, verdict, agreements, self_score_notes}}.
