@@ -304,11 +304,12 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     from backend.assistant import (
         _active_model,
         _extract_actions,
+        _extract_context_fetches,
         _extract_web_tools,
+        _fetch_results_message,
+        _run_context_fetches,
         _run_web_tools,
-        load_guidelines,
-        load_knowledge,
-        SYSTEM_PROMPT,
+        build_system_prompt,
     )
     # FRESH KEY READ (fix 2026-09-24, Mods_to_make.md line 9): the key comes
     # from dist\.env re-read per request, so an edited key lands without a
@@ -348,7 +349,10 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     except Exception as _patch_check_exc:
         logger.debug("[AgentLoop] session-66 patch check skipped: %s", _patch_check_exc)
 
-    system = SYSTEM_PROMPT + load_guidelines() + load_knowledge()
+    # TIER 0 (context-fetch redesign, user-approved plan 2026-09-25): behavioral
+    # rules only; app data is fetched by the model via ```context-fetch blocks
+    # (loop below). Shared assembly so the agent loop can never drift from chat.
+    system = build_system_prompt()
     messages = [{"role": "system", "content": system}, *session.messages, {"role": "user", "content": user_text}]
     # Sanitize the FULL payload right before the httpx call (seen live
     # 2026-09-01 18:29: ag_54ca22cb8813 step 15 launch_pod failed, then
@@ -361,9 +365,14 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     payload = _sanitize({"model": _active_model, "messages": messages})
 
     web_calls = 0
+    fetch_rounds = 0
     try:
         async with httpx.AsyncClient(timeout=OPENROUTER_TIMEOUT) as client:
-            for _attempt in range(3):
+            # NETWORK-RETRY loop; in-turn round-trips decrement `_attempt` so
+            # they do not consume the 3 retry attempts (context-fetch redesign).
+            _attempt = 0
+            while _attempt < 3:
+                _attempt += 1
                 resp = await client.post(
                     OPENROUTER_URL,
                     json=payload,
@@ -378,6 +387,18 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                     reply = data["choices"][0]["message"].get("content") or ""
                 except (KeyError, IndexError):
                     return {"error": "Unexpected OpenRouter response."}
+                # Context-fetch loop (context-fetch redesign): execute local
+                # fetchers, feed results back, re-call. Capped at 8 rounds.
+                if fetch_rounds < 8:
+                    _clean, fetches = _extract_context_fetches(reply)
+                    if fetches:
+                        fetch_rounds += 1
+                        results, _receipts = await _run_context_fetches(fetches)
+                        logger.info("[ContextFetch] agent round %d/8: executed %d fetch(es); feeding results back.", fetch_rounds, len(fetches))
+                        messages.append({"role": "assistant", "content": reply})
+                        messages.append({"role": "user", "content": _fetch_results_message(results)})
+                        _attempt -= 1
+                        continue
                 # Read-only web-tool loop (research may loop until confident).
                 if web_calls < 6:
                     _clean, tools = _extract_web_tools(reply)
@@ -389,6 +410,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                             "Web tool results (read-only, already executed):\n\n" + (results or "(no results)") +
                             "\n\nUse these to continue. You may emit another web-tool block or give your final answer."
                         )})
+                        _attempt -= 1
                         continue
                 clean, actions, _invalid, _jerr, plan, _raw_plan = _extract_actions(reply)
                 return {"reply": clean, "actions": actions, "plan": plan}
@@ -439,8 +461,9 @@ async def self_correct_generation_failure(job: dict[str, Any], error: str) -> di
         "- A model missing on the pod: add_model the missing file, then build_workflow.\n"
         "- A workflow/model mismatch: build_workflow from the queued models.\n"
         "- ComfyUI not ready / pod gone: launch_pod again.\n\n"
-        "[Live app state]\n" + await _live_snapshot_text() +
-        "\n\n[Pod log tail]\n" + (await _pod_log_text())[:1500]
+        "You do NOT have the app state pre-loaded. FETCH what you need FIRST with a "
+        "```context-fetch block (e.g. pod_state, logs_tail, model_get for the failed model), "
+        "then emit your fix."
     )
     fix = await _call_model(session, prompt)
     if fix.get("error"):
@@ -2109,8 +2132,9 @@ async def _run_agent(session: AgentSession) -> None:
                     "REMEMBER (user mandate "
                     "2026-08-31): you ALWAYS build a fresh workflow — never select a "
                     "stored workflow (set_workflow is FORBIDDEN).\n\n"
-                    "[Live app state]\n" + await _live_snapshot_text() +
-                    "\n\n[Pod log tail]\n" + (await _pod_log_text())[:1500]
+                    "You do NOT have the app state pre-loaded. FETCH what you need FIRST with a "
+                    "```context-fetch block (e.g. pod_state, logs_tail, model_get for the failed model), "
+                    "then emit your fix."
                 )
                 fix = await _call_model(session, prompt)
                 # SELF-CORRECT VISIBILITY: the AI's diagnosis is back — tell the

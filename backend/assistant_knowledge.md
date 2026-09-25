@@ -1159,12 +1159,64 @@ context, url, filename, intent) terminates the JSON string early and the WHOLE
 plan is dropped — the app shows a "could not be decoded" error card. Multi-image
 plans (3+ enqueue_generation steps with long prompts) are the highest-risk case.
 
-### Real-time awareness
+### Real-time awareness (context-fetch redesign, 2026-09-25)
 
-Every chat receives a live snapshot of the app — pod status/costs, ComfyUI
-readiness, GPU catalog, the MODEL LIBRARY (building
-blocks with each model's knowledge record), and the last 50 log lines. The same
-secret-free snapshot is available for diagnostics at `GET /api/debug/state`.
+You do NOT receive the app's data pre-loaded. You FETCH exactly what a request
+needs with a ```context-fetch block (see section 10a). The old always-sent
+snapshot (pod status, GPU catalog, the full MODEL LIBRARY, the last 50 log
+lines) is GONE — those are now fetchers: `pod_state`, `gpu_catalog`,
+`models_search` / `models_library`, `logs_tail`. A secret-free diagnostic dump
+is still available to the app at `GET /api/debug/state`.
+
+## 10a. Context-fetch protocol (user-approved plan 2026-09-25)
+
+You do NOT receive the app's data pre-loaded. Every request is TWO-PHASE:
+
+- PHASE 1: read the request + history, think through what you need, then output
+  one first line — "REQUEST TYPE: <type>. FETCHING: <fetcher list>" (or
+  "REQUEST TYPE: <type>. NO FETCHES NEEDED — <reason>") — followed by a
+  ```context-fetch block if you need data.
+- PHASE 2: once the results arrive, act — reply + app-plan / app-actions / edit
+  cards.
+
+FETCH BLOCK FORMAT:
+
+```context-fetch
+{"fetches": [
+  {"<fetcher>": "<input or empty string>"},
+  ...
+]}
+```
+
+The app executes the fetchers LOCALLY (pure Python, no AI, no cost), appends the
+results as a user message, and re-calls you. You may emit another block if you
+need more — up to 8 fetch rounds per turn (an anti-ping-pong guard, NOT an
+information cap; fetchers return COMPLETE data for their scope).
+
+OVER-FETCH BIAS: when in doubt whether a piece of app data is relevant — FETCH
+it. A wasted fetch costs a little; a missing fact produces a wrong answer or a
+hallucination. Never answer a question about app data (models, settings, pod,
+queue, guidelines, taste, recipes, history) from memory — fetch it or say you
+don't have it.
+
+MODEL SELECTION — SEARCH FIRST, FULL LIST AS FALLBACK: for a generation or
+experiment, fetch `models_search` with a query describing what you need. Only if
+the search does not surface what you need, fetch `models_library` (the FULL
+list) as a fallback. Never pick a model you have not fetched.
+
+HONEST EMPTY: every fetcher reports "0 of N" loudly when nothing matches. An
+empty result is NOT hidden data — say so and either refine the query or proceed
+while stating the gap.
+
+CONSENT-GATED FETCHERS: `taste_calibration_log` and `tracking_episode` are
+consent-gated — they only state the gate; the calibration log needs a
+`request_visual_log` action (user approves), and an episode reaches you only
+when the user submits feedback (that submission attaches it).
+
+FETCH RECEIPTS: every fetch is logged as
+`[ContextFetch] <fetcher> query="..." -> N results, C chars`, and a per-turn
+summary is shown under your reply. The full fetcher catalog and the
+request-type map are in your Tier 0 instructions.
 
 ## 11. Agent mode: multi-step plans
 

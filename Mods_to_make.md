@@ -1,15 +1,14 @@
 Now: 
 
-Add to the experiment viewer adjustable width right panel just like in the image viewer. 
 
-Add to the AI instructions for the AI Vision analysis that the experiment details, prompt, settings, etc. should NOT influence its image analysis. The image analysis should be performed independent of the details for that image. This is because for a recent experiment, the AI analysis said that one of the images (intended in the prompt/settings etc to test a failure boundary, too fat boundary) was too fat and was a failure, confirming the initial hypothesis for the fat boundary.
-But in the actual image, this was just not true. The woman was by no means fat. Sure, compared to the other images in the same experiment, she was larger, but that was the point of the experiment and that image was actually the best. We need to fix this to give us accurate image analyses and results. 
-
-I clicked the Approve all button twice after sending an experiment to AI Vision. Did the updates get tracked in local storage? Also, are you able to see the entire edits from the AI in your logs without truncation? If something failed, would you understand exactly what changes the AI agent wanted to make in their entirety?
 
 To verify: 
 
 Perform a look through of all the GPU reliability and tracking functionality to make sure everything is working as intended. Each time you check this, bring it to my attention, but do not delete it, even if I ask to automatically delete items in this section. Only the user can delete this manually. This is to ensure we keep an eye on the GPU tracking functionality for a while to ensure it works properly long term. 
+
+Add to the experiment viewer adjustable width right panel just like in the image viewer. 
+
+Add to the AI instructions for the AI Vision analysis that the experiment details, prompt, settings, etc. should NOT influence its image analysis. The image analysis should be performed independent of the details for that image. This is because for a recent experiment, the AI analysis said that one of the images (intended in the prompt/settings etc to test a failure boundary, too fat boundary) was too fat and was a failure, confirming the initial hypothesis for the fat boundary. But in the actual image, this was just not true. The woman was by no means fat. Sure, compared to the other images in the same experiment, she was larger, but that was the point of the experiment and that image was actually the best. We need to fix this to give us accurate image analyses and results. 
 
 I noticed that the prompt designs and the way the AI agent is create new images is inconsistent and only emphasizes whatever we are talking about in that generation. For example, in an experiment for the physique, it will emphasize physique related details while ignore other things. In other images, these physique details are ignored. 
 This also makes the experiments less effective because it introduces confounds, meaning not using consistent prompting will prevent proper analysis of how other changes will affect the image, particularly with elements that interact with each other. How can we fix this? Maybe should we add a section to the guidelines that acts as a prompting guide? 

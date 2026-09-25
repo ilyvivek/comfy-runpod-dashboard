@@ -2,9 +2,16 @@
 
 This file is the ONLY place where what the assistant knows about the user's
 taste lives. It contains GENERALIZED guidelines, never raw records. It is
-injected into EVERY conversation as BINDING decision guidance, and it is the
-lens through which every model choice, GPU choice, prompt, negative prompt,
-setting value, and workflow decision is made.
+BINDING decision guidance, and it is the lens through which every model choice,
+GPU choice, prompt, negative prompt, setting value, and workflow decision is
+made.
+
+CONTEXT-FETCH NOTE (2026-09-25): this file is NO LONGER injected into every
+conversation. It is FETCHED on demand — `guidelines_toc` lists the sections,
+`guidelines_section <name>` returns one section verbatim, and
+`guidelines_essential` returns the [ESSENTIAL] lines. Fetch the sections a
+request needs (generation, feedback, edits) before acting; fetch a section
+VERBATIM before proposing an `edit` to it.
 
 Raw data (per-image notes, generation records) is deliberately NOT shown to
 the assistant. The only raw material it ever sees is a small number of

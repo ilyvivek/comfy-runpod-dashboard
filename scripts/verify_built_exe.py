@@ -184,6 +184,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("self-correct empty-reply diagnostics (2026-09-23)", "self-correct reply had NO actions and NO plan", "string"),
         ("edit_model_notes action registered (2026-09-23)", "edit_model_notes", "string"),
         ("edit_model_notes handler (2026-09-23)", "Model knowledge updated", "string"),
+        # 2026-09-25 (context-fetch redesign): the agent loop uses the shared
+        # Tier 0 prompt and runs the same context-fetch loop.
+        ("agent uses shared Tier 0 (2026-09-25)", "build_system_prompt", "name"),
+        ("agent context-fetch loop (2026-09-25)", "agent round %d/8: executed %d fetch(es)", "string"),
     ],
     "backend.stall_history": [
         # 2026-09-23 (Mods_to_make.md "Now"): per-model stalled-URL history —
@@ -372,10 +376,20 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # may ONLY propose approval cards — never an app-plan block or a
         # generation offer. Generation belongs to the user, in the AI panel.
         ("no-plan rule in visual protocol (2026-09-25)", "NO GENERATION PLANS FROM AN ANALYSIS", "string"),
-        # MARKER LESSON (2026-09-25): the profile TEXT lives in visual_taste.py,
-        # not in assistant.py's co_consts — the assistant-side marker must point
-        # at a string constant in assistant.py itself (the injection log line).
-        ("visual taste profile in snapshot (2026-09-25)", "Visual taste profile included in the snapshot", "string"),
+        # CONTEXT-FETCH REDESIGN (user-approved plan 2026-09-25): the visual
+        # taste profile is NO LONGER injected into the snapshot — it is fetched
+        # via the `taste_profile` fetcher. NEGATIVE CHECK: the old injection log
+        # string must be ABSENT (a stale .pyc would still carry it).
+        ("visual taste profile injection REMOVED (2026-09-25)", "Visual taste profile included in the snapshot", "absent"),
+        # The Tier 0 base prompt + the two-phase fetch protocol + the parser and
+        # executor + the round guard.
+        ("Tier 0 base prompt (2026-09-25)", "TWO-PHASE FETCH PROTOCOL (MANDATORY for every request)", "string"),
+        ("Tier 0 builder helper (2026-09-25)", "build_system_prompt", "name"),
+        ("context-fetch parser (2026-09-25)", "_extract_context_fetches", "name"),
+        ("context-fetch executor (2026-09-25)", "_run_context_fetches", "name"),
+        ("context-fetch results message (2026-09-25)", "Fetch more with another ```context-fetch block", "string"),
+        ("context-fetch round guard (2026-09-25)", "round %d/8: executed %d fetch(es)", "string"),
+        ("anti-hallucination hard rules (2026-09-25)", "ANTI-HALLUCINATION (HARD RULES)", "string"),
         ("unified edit target list (2026-09-25)", "taste_profile | model:<filename>", "string"),
         # 2026-09-25 (user mandate): the six legacy edit actions are RETIRED in
         # favour of ONE `edit` action; a typeless action is dropped loudly.
@@ -383,6 +397,18 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("typeless-action guard (2026-09-25)", "Dropping a TYPELESS action", "string"),
         ("legacy edit normalization (2026-09-25)", "normalized to edit (target=", "string"),
         ("request_visual_log action doc (2026-09-25)", "request_visual_log", "string"),
+    ],
+    "backend.context_fetchers": [
+        # 2026-09-25 (user-approved plan): the context-fetch layer — the local
+        # data catalog the assistant fetches on demand.
+        ("context fetchers module (2026-09-25)", "Context-fetch layer", "string"),
+        ("fetcher registry (2026-09-25)", "FETCHERS", "name"),
+        ("section indexer (2026-09-25)", "_split_sections", "name"),
+        ("receipt logging (2026-09-25)", "[ContextFetch] %s query=", "string"),
+        ("models_search honest empty (2026-09-25)", "no models matched", "string"),
+        ("models_search-first fallback rule (2026-09-25)", "use models_library only as a FALLBACK", "string"),
+        ("request-type map (2026-09-25)", "create image(s): models_search (PREFER this", "string"),
+        ("consent-gated fetchers (2026-09-25)", "CONSENT-GATED", "string"),
     ],
     "backend.visual_taste": [
         # 2026-09-25 (user-approved plan): the visual taste storage module.
@@ -581,6 +607,11 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "THE ONE MEMORY-EDIT ACTION"),
         ("dist/assistant_knowledge.md", "DETAILS NEVER DRIVE THE VERDICT"),
         ("dist/assistant_guidelines.md", "target: guidelines"),
+        # 2026-09-25 (context-fetch redesign): the new protocol section in the
+        # knowledge manual + the fetch note in the guidelines file.
+        ("dist/assistant_knowledge.md", "Context-fetch protocol (user-approved plan 2026-09-25)"),
+        ("dist/assistant_knowledge.md", "MODEL SELECTION — SEARCH FIRST, FULL LIST AS FALLBACK"),
+        ("dist/assistant_guidelines.md", "CONTEXT-FETCH NOTE (2026-09-25)"),
     ]
     for path, marker in data_file_markers:
         try:

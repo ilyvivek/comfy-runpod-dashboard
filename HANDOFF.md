@@ -1,5 +1,38 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 145 (2026-09-25) — CONTEXT-FETCH REDESIGN IMPLEMENTED (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user asked to implement the context-fetch redesign (plans/context_fetch_redesign.md) in full, with FULL
+Tier 0 condensation, an 8-round loop guard, a VISIBLE fetch-receipt line, and models_search-first with
+models_library as a fallback. IMPLEMENTED: (1) **BASELINE DUMP:** materialized scripts/dump_current_prompt.py
+from plans/dump_current_prompt_script.md and ran it → plans/current_prompt_LITERAL.md; the OLD always-sent
+SYSTEM message was 301,343 chars (~75k tokens) + a 4,095-char snapshot. (2) **NEW backend/context_fetchers.py:**
+the local fetcher catalog — 29 fetchers (pod_state, gpu_catalog, gpu_preferences, models_library, models_search,
+model_get, settings_library, guidelines_toc/section/essential, knowledge_toc/section, taste_profile,
+taste_calibration_log, feedback_criteria, recipes_list, recipe_get, queue_state, logs_tail, pod_logs,
+image_metadata, images_recent, experiments_history, experiment_get, tracking_episode, blacklist_status,
+stall_history, nodes_search, env_status) + a mtime-cached markdown section indexer + honest-empty results +
+per-fetch receipt logging. Web tools stay on the existing ```web-tool block. (3) **TIER 0 BASE PROMPT:**
+new TIER0_SYSTEM_PROMPT + TIER0_SYSTEM_PROMPT_TAIL + build_system_prompt() (shared by chat, chat_stream, and
+the agent loop) — behavioral rules only (identity, content policy, action/plan formats, the NEW two-phase
+fetch protocol, request-type map, fetcher catalog, anti-hallucination rules, DIVERGE-THEN-SEASON, tier
+semantics, speed/money/secrets, reference-manual pointer). Tier 0 = 8,793 chars (~2.2k tokens) — a ~97%
+reduction. (4) **TWO-PHASE FETCH LOOP:** _extract_context_fetches (brace-balanced, reuses _find_fenced_blocks)
++ _run_context_fetches + _fetch_results_message; wired into chat() and chat_stream() with an 8-round guard;
+the outer retry loop was refactored to a while-loop so in-turn rounds DECREMENT the attempt counter and no
+longer consume the 3 network retries (the old shared counter capped in-turn rounds at ~2). The [Live app
+state] snapshot block is GONE from the user message. (5) **AGENT LOOP:** _call_model now uses build_system_prompt()
+and runs the same fetch loop; the self-correct prompts no longer dump the snapshot/pod log — they tell the
+model to FETCH pod_state/logs_tail/model_get. (6) **TASTE PROFILE:** removed from _build_state_snapshot
+(user decision 9); render_profile_for_snapshot() is KEPT for the taste_profile fetcher. (7) **VISUAL PROTOCOL:**
+moved to the USER-message side (cache-friendly, user decision 4) so the Tier 0 prefix stays byte-identical.
+(8) **DOCS:** new knowledge §10a (context-fetch protocol) + updated §10 real-time-awareness + a guidelines
+CONTEXT-FETCH NOTE (backend + dist copies synced). (9) **FRONTEND:** a "fetch" SSE event + a visible
+"🔍 Fetched: ..." receipt line under the reply (main chat + vision/experiment panes) + .fetch-receipt CSS.
+(10) **GATES:** build_exe.bat +--hidden-import backend.context_fetchers; verify_built_exe.py +8 context_fetchers
+markers, +7 assistant markers, +2 agent_loop markers, +3 data-file markers, and the stale taste-injection
+marker replaced by an ABSENT check. VERIFY: py_compile + node --check + 20/20 smoke tests (temp script
+deleted) + build → ALL MARKERS IN BUNDLE. PENDING: user verification (test steps in chat; see section 3BO).
+
 **START HERE — SESSION 144 (2026-09-25) — UNIFIED EDIT ACTION (6 TYPES RETIRED) + EXPERIMENT-VIEWER RESIZER + VISION-ANALYSIS INDEPENDENCE (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user said "mods to make" (§20.1). Analysis table delivered (§20.2). The user then asked WHY there are
 different edit types and whether the AI should only ever propose red/green edits for text it was SHOWN —
@@ -2948,6 +2981,20 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3BO. CONTEXT-FETCH REDESIGN — USER VERIFICATION (session 145, 2026-09-25)
+
+The context-fetch redesign is IMPLEMENTED, the exe is REBUILT, and ALL build-verify markers PASS. PENDING:
+the user runs the test steps (delivered in chat) in the app: (1) "Create image" → the reply's first line
+names the request type + fetches, a "🔍 Fetched: ..." receipt line appears under the reply, and the image
+generates as before; (2) "What models do you see?" → the AI fetches models_search/models_library and reports
+real filenames; (3) analyze an image → NO model-library fetch, taste profile fetched; (4) edit a guideline →
+the AI fetches the section first, then the edit card's find matches verbatim; (5) debug a fake failure →
+pod_state + logs_tail fetched. WATCH: the AI must actually EMIT ```context-fetch blocks (if it answers from
+memory instead, the Tier 0 over-fetch rule needs strengthening); the fetch receipt line must render; token
+cost should drop sharply (Tier 0 ~2.2k tokens vs the old ~75k). Also: the harness case
+scripts/test/cases/compare_experiments_ui.py still drives the removed compare pane (test-only, not bundled)
+— rework before the next comparison harness run.
+
 ### 3BN. GPU-FEATURES CAMPAIGN WRAP (session 133, 2026-09-24 — user STOPPED testing; decisions pending)
 
 The 10-run campaign is DONE (details in the SESSION 133 START HERE block at the top). The user's
@@ -5479,11 +5526,12 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 ## 5. Transfer sentence (for the user)
 
-**SESSION 114 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
+**SESSION 145 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
 `.roo/rules/AGENTS.md`) in the project root, then continue with the pending work
-in HANDOFF.md section 3 — **START with section 3BJ** (verify the malformed-card
-fix: ask the assistant to record model facts and approve the red/green card),
-then continue down the section list.
+in HANDOFF.md section 3 — **START with section 3BO** (verify the context-fetch
+redesign: send "Create image" and confirm the phase-1 request-type line, the
+"🔍 Fetched:" receipt line, and a normal generation), then continue down the
+section list.
 
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.

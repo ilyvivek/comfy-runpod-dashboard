@@ -3073,6 +3073,10 @@ async function expAnalyzeTurn(text) {
                     replyText += evt.delta || "";
                     replyEl.innerHTML = renderMarkdown(replyText);
                     convo.scrollTop = convo.scrollHeight;
+                } else if (evt.type === "fetch") {
+                    // CONTEXT-FETCH RECEIPT (context-fetch redesign): the AI
+                    // fetched local app data this round.
+                    statusEl.textContent = "Fetched app data — continuing…";
                 } else if (evt.type === "done") {
                     replyText = typeof evt.reply === "string" ? evt.reply : (replyText || "");
                     reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
@@ -3551,6 +3555,10 @@ async function sendViewerAnalyze(text) {
                     replyText += evt.delta || "";
                     replyEl.innerHTML = renderMarkdown(replyText);
                     convo.scrollTop = convo.scrollHeight;
+                } else if (evt.type === "fetch") {
+                    // CONTEXT-FETCH RECEIPT (context-fetch redesign): the AI
+                    // fetched local app data this round.
+                    statusEl.textContent = "Fetched app data — continuing…";
                 } else if (evt.type === "done") {
                     replyText = typeof evt.reply === "string" ? evt.reply : (replyText || "");
                     reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
@@ -7474,6 +7482,7 @@ async function init() {
             let plan = [];
             let planDropped = false;
             let rawPlan = "";
+            let fetchReceipts = [];
             let done = false;
 
             // SMART AUTO-SCROLL (user report 2026-08-25): only follow the
@@ -7520,6 +7529,13 @@ async function init() {
                         replyText += evt.delta || "";
                         replyEl.innerHTML = renderMarkdown(replyText);
                         followScroll();
+                    } else if (evt.type === "fetch") {
+                        // CONTEXT-FETCH RECEIPT (context-fetch redesign, user
+                        // request 2026-09-25): the AI fetched local app data this
+                        // round — collect the receipts for the visible line.
+                        if (Array.isArray(evt.receipts)) fetchReceipts.push(...evt.receipts);
+                        statusEl.textContent = "Fetched app data — continuing…";
+                        followScroll();
                     } else if (evt.type === "done") {
                         replyText = typeof evt.reply === "string" ? evt.reply : (replyText || "");
                         actions = Array.isArray(evt.actions) ? evt.actions : [];
@@ -7527,6 +7543,7 @@ async function init() {
                         reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
                         planDropped = !!evt.plan_dropped;
                         rawPlan = typeof evt.raw_plan === "string" ? evt.raw_plan : "";
+                        if (Array.isArray(evt.fetch_receipts) && evt.fetch_receipts.length) fetchReceipts = evt.fetch_receipts;
                         done = true;
                         break;
                     } else if (evt.type === "error") {
@@ -7538,6 +7555,16 @@ async function init() {
 
             // Finalize the reply element.
             replyEl.innerHTML = renderMarkdown(replyText || "(proposed an action below)");
+            // CONTEXT-FETCH RECEIPT LINE (context-fetch redesign, user request
+            // 2026-09-25): a small line under the reply listing what the AI
+            // fetched this turn — transparency + a tuning aid.
+            if (fetchReceipts.length) {
+                const fr = document.createElement("div");
+                fr.className = "fetch-receipt";
+                const parts = fetchReceipts.map((r) => `${r.fetcher}${r.query ? ` "${r.query}"` : ""} (${r.count})`);
+                fr.textContent = "🔍 Fetched: " + parts.join(" · ");
+                replyEl.appendChild(fr);
+            }
             statusEl.remove();
             // If reasoning was streamed, keep the toggle (already populated).
             if (!reasoningText) thinkingToggle.remove();
