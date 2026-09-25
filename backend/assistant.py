@@ -279,6 +279,13 @@ For a multi-step generation, use a single ```app-plan block (see PLAN FORMAT
 below). Single actions (edit_guidelines, record_feedback, ...) use
 ```app-actions. Both execute immediately.
 
+COMBINED REPLIES (2026-09-25, user-approved): ONE reply MAY carry guideline/
+knowledge edit ```app-actions blocks AND a ```app-plan block together — the
+plan runs immediately (autonomous) while the edit cards await USER approval in
+parallel. Put the edit blocks FIRST, then any prose, then the app-plan block
+LAST. Never put edit_guidelines INSIDE a plan step (the agent engine refuses
+it) — emit it as an app-actions block in the same reply instead.
+
 Available action types:
 - {"type": "set_prompt", "value": "..."}            — fill the prompt box
 - {"type": "set_negative_prompt", "value": "..."}   — fill the negative prompt
@@ -365,7 +372,7 @@ Available action types:
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
 - {"type": "rebuild_image"}                         — rebuild the ComfyUI base image in the background
 - {"type": "generate"}                              — same as the Generate button (LEGACY — prefer enqueue_generation)
-- {"type": "enqueue_generation", "models": [{"type": "...", "url": "...", "filename": "..."}], "params": {"prompt": "...", "steps": 28, "cfg": 7.0, "seed": 0, "sampler": "...", "scheduler": "...", "width": 0, "height": 0, "lora_strength": 0.8}, "intent": "..."}
+- {"type": "enqueue_generation", "models": [{"type": "...", "url": "...", "filename": "..."}], "params": {"prompt": "...", "steps": 28, "cfg": 7.0, "seed": 0, "sampler": "...", "scheduler": "...", "width": 0, "height": 0, "lora_strength": 0.8, "lora_strengths": {"optional-filename.safetensors": 1.5}}, "intent": "..."}
                                                     — GENERATION QUEUE (user mandate 2026-09-21): add ONE image
                                                     generation to the queue. Each job is FULLY SELF-CONTAINED:
                                                     its OWN models list (type/url/filename — may differ from
@@ -684,6 +691,30 @@ LoRAs, and settings actually work. Two ways to explore:
   batch cannot fit them all, say which angles the NEXT batch will cover.
   Comprehensive does NOT mean wasteful: still one variable per test, still
   a shared baseline.
+- FUTURE-EXPERIMENT IDEAS MUST BE SAVED (user mandate 2026-09-25,
+  Mods_to_make.md "Now"): before designing a batch, think through EVERYTHING
+  the focus area could test — every angle, scenario, model, LoRA, slider
+  direction, and setting that touches the focus. The batch can only run a few
+  of them, so EVERY idea you will NOT test in this batch must be captured as
+  guideline-edit ```app-actions proposal(s) in the SAME reply as the plan
+  (combined replies are supported): add them to the relevant guidelines
+  section's "Open questions:" block as concrete, testable future-experiment
+  ideas (one line each, tagged [visual]/[model]/[lora] like open questions).
+  This is the ONLY way those ideas survive the conversation being cleared —
+  an idea that is not written into the guidelines is lost forever. CONSOLIDATE
+  them into as FEW edit proposals as possible (ideally ONE edit that appends
+  the whole idea list to one Open questions block) so the user is not flooded
+  with approval cards. Do NOT re-propose ideas that are already in the
+  guidelines — read the current text first.
+- VISIBILITY OVER CINEMATICS (user mandate 2026-09-25, Mods_to_make.md "Now"):
+  experiment images exist to be ANALYZED, not admired. The element under test
+  must be clearly and fully visible in every test image: unobstructed framing,
+  even lighting on the tested feature, and a pose that shows it. If clarity
+  requires multiple subjects or multiple angles in one image (e.g. several
+  figures from different sides when testing physique), do that. Deliberately
+  sacrifice cinematic composition, mood, and prettiness when they compete with
+  the readability of the tested variable — a beautiful image you cannot judge
+  is a failed experiment.
 - USER-PROVIDED EXPERIMENT FOCUS (user mandate 2026-09-23): the experiment
   button lets the user attach CUSTOM FOCUS INSTRUCTIONS to the request. When
   a focus is present it GUIDES THE WHOLE BATCH: pick or
@@ -2177,14 +2208,92 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
     return snapshot
 
 
-# Greedy match: captures from the opening fence to the LAST closing brace, so
-# triple-backticks INSIDE the JSON do not truncate the block. The closing
-# fence is OPTIONAL, the block must be at the very end of the reply, and any
-# stray junk after the final brace (e.g. a stray backtick) is tolerated —
-# models do all of these.
-_ACTIONS_RE = re.compile(r"```app-actions\s*(\{.*\})[^}]*$", re.DOTALL)
-# Agent-mode plan block: {"plan": [ {step, action, note}, ... ]}
-_PLAN_RE = re.compile(r"```app-plan\s*(\{.*\})[^}]*$", re.DOTALL)
+# FENCED-BLOCK EXTRACTION (rewritten 2026-09-25, user-approved plan): the old
+# greedy regexes (`\{.*\}[^}]*$`) matched from the opening fence to the END of
+# the reply, which (a) silently DELETED any prose the AI wrote after the block
+# (the user's "trailing text is truncated and never displayed" report) and
+# (b) made an app-plan block WIN over an app-actions block in the same reply,
+# dropping the guideline-edit approval cards entirely (seen live 2026-09-24
+# 18:38: the AI emitted both; the plan ran; the edits never reached the user).
+# The new extractor is BRACE-BALANCED and STRING-AWARE: it finds the true end
+# of each JSON object, strips ONLY the block, and preserves text before AND
+# after it. Multiple blocks of both kinds are all extracted and merged.
+_ACTIONS_FENCE = "```app-actions"
+_PLAN_FENCE = "```app-plan"
+# GENERIC app-plan fence (2026-09-22, seen live 15:16): kept for the
+# markdown/YAML fallback flag in _extract_actions.
+_PLAN_FENCE_RE = re.compile(r"```app-plan\s*(.*?)```", re.DOTALL)
+
+
+def _scan_json_object(text: str, start: int) -> tuple[str, int] | None:
+    """Walk brace-balanced and string-aware from the '{' at `start` to its
+    matching closing '}'. Returns (json_text, end_index_one_past_close) or
+    None when the object never closes (the model left it unterminated).
+
+    String literals are respected so braces/quotes INSIDE prompt values never
+    end the scan early; escaped quotes (\\\") are skipped correctly too.
+    """
+    depth = 0
+    in_string = False
+    escape = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_string:
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch in "{[":
+            depth += 1
+        elif ch in "}]":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1], i + 1
+    return None
+
+
+def _find_fenced_blocks(reply: str, fence: str) -> list[tuple[str, int, int]]:
+    """Find every ```<fence> block in the reply and extract its JSON object.
+
+    Returns a list of (json_text, span_start, span_end): the span covers the
+    fence marker through the JSON object's closing brace (plus an immediately
+    following closing fence ``` when present) — exactly the span the caller
+    strips from the reply, so prose BEFORE and AFTER each block survives.
+    Fences whose content does not start with a JSON object are skipped here
+    (the markdown/YAML fallback in _extract_actions flags those honestly).
+    """
+    blocks: list[tuple[str, int, int]] = []
+    idx = 0
+    while True:
+        f = reply.find(fence, idx)
+        if f < 0:
+            break
+        j = f + len(fence)
+        while j < len(reply) and reply[j] in " \t\r\n":
+            j += 1
+        if j < len(reply) and reply[j] == "{":
+            scanned = _scan_json_object(reply, j)
+            if scanned:
+                json_text, end = scanned
+                # Swallow an immediately-following closing fence (and the
+                # whitespace between) so no stray ``` lingers in the cleaned
+                # reply. Prose after the block is NEVER consumed.
+                k = end
+                m = k
+                while m < len(reply) and reply[m] in " \t\r\n":
+                    m += 1
+                if reply.startswith("```", m):
+                    k = m + 3
+                blocks.append((json_text, f, k))
+                idx = k
+                continue
+        idx = f + len(fence)
+    return blocks
 # GENERIC app-plan fence (2026-09-22, seen live 15:16): the model sometimes
 # fills the fence with MARKDOWN/YAML ("# ===== App Plan =====", "## Step 1:",
 # "- action: launch_pod") instead of ONE JSON object. _PLAN_RE requires the
@@ -2590,6 +2699,16 @@ def _normalize_plan_steps(plan: list[Any]) -> tuple[bool, str]:
 def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, list[dict[str, Any]], str]:
     """Split proposed ```app-actions and ```app-plan blocks out of the reply.
 
+    REWRITTEN 2026-09-25 (user-approved plan): extracts ALL blocks of BOTH
+    kinds independently, so ONE reply can carry guideline-edit app-actions AND
+    an app-plan together (seen live 2026-09-24 18:38: the old parser gave the
+    plan precedence and silently DROPPED the actions — the user never got the
+    approval cards). The block scan is BRACE-BALANCED and stops at each JSON
+    object's true closing brace, so prose BEFORE and AFTER every block is
+    preserved in the cleaned reply (the old greedy regex deleted everything
+    from the fence to the end of the reply — the user's "trailing text
+    truncated" bug).
+
     Returns (cleaned_reply, actions, invalid_block, json_error, plan, raw_plan):
       - invalid_block is True only when a block WAS present but could not be
         parsed even after repair — the caller may retry the model once.
@@ -2600,15 +2719,14 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
         dropping the plan (2026-09-08 mandate: a dropped plan = no approval
         card = the user can't approve).
     """
-    # Agent-mode plan block takes precedence over a single actions list.
-    plan_match = _PLAN_RE.search(reply)
-    if not plan_match:
-        # GENERIC FENCE FALLBACK (2026-09-22, seen live 15:16): an ```app-plan
-        # fence whose content is Markdown/YAML never matches _PLAN_RE (which
-        # requires '{' right after the fence), so the block was invisible and
-        # the prose-retry message LIED ("contained NO app-plan block") — the
-        # model's own thinking quoted that lie in confusion and re-emitted
-        # prose. Catch ANY non-empty app-plan fence here and flag it honestly.
+    plan_blocks = _find_fenced_blocks(reply, _PLAN_FENCE)
+    action_blocks = _find_fenced_blocks(reply, _ACTIONS_FENCE)
+
+    # GENERIC FENCE FALLBACK (2026-09-22, seen live 15:16): an app-plan fence
+    # whose content is Markdown/YAML contains no JSON object, so
+    # _find_fenced_blocks skipped it — flag it honestly instead of treating
+    # the reply as prose (the retry message must never lie).
+    if not plan_blocks:
         fence_match = _PLAN_FENCE_RE.search(reply)
         if fence_match and fence_match.group(1).strip():
             raw_fence = fence_match.group(1).strip()
@@ -2620,38 +2738,38 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
             return cleaned, [], True, (
                 "the app-plan block did not contain ONE JSON object — it contained Markdown/YAML text"
             ), [], raw_fence
+
+    # ---- PLAN BLOCKS (merge every app-plan block; the model should emit one) ----
     plan: list[dict[str, Any]] = []
-    if plan_match:
-        raw_plan = plan_match.group(1)
-        error_text = ""
+    invalid_plan = False
+    error_text = ""
+    raw_plan = ""
+    for json_text, _span_s, _span_e in plan_blocks:
+        raw_plan = json_text
         parsed_plan: Any = None
         try:
-            parsed_plan = json.loads(raw_plan)
+            parsed_plan = json.loads(json_text)
         except (json.JSONDecodeError, ValueError) as exc:
             error_text = str(exc)
-            # Same best-effort repair the actions path uses (fix 2026-08-29,
-            # seen live): the model emitted a plan block with trailing content
-            # after the closing brace ("Extra data: line 15 column 1"), which
-            # json.loads rejects. Repair it so the plan is NOT silently dropped
-            # (a dropped plan = no approval card = the user can't approve).
-            # 2026-09-08: the repair now ALSO escapes unescaped double quotes
-            # inside prompt values (live failure shape "Expecting property name
-            # enclosed in double quotes: line 3 column 3") and strips trailing
-            # commas.
-            repaired = _repair_actions_json(raw_plan)
+            # Best-effort repair (fix 2026-08-29, seen live): trailing content
+            # after the closing brace, unescaped double quotes inside prompt
+            # values, trailing commas — repair so the plan is NOT silently
+            # dropped (a dropped plan = no approval card = the user can't
+            # approve).
+            repaired = _repair_actions_json(json_text)
             if isinstance(repaired, dict):
                 parsed_plan = repaired
                 logger.info("[Assistant] Plan JSON REPAIRED (original parser error: %s).", error_text)
                 error_text = ""
-        invalid_plan = False
         if isinstance(parsed_plan, dict) and isinstance(parsed_plan.get("plan"), list):
-            plan = parsed_plan.get("plan") or []
-            logger.info("[Assistant] Reply proposes an agent PLAN with %d step(s).", len(plan))
+            _steps = parsed_plan.get("plan") or []
+            plan.extend(_steps)
+            logger.info("[Assistant] Reply proposes an agent PLAN with %d step(s).", len(_steps))
         elif isinstance(parsed_plan, list) and parsed_plan and all(isinstance(item, dict) for item in parsed_plan):
             # SHAPE-TOLERANT (2026-09-22): a bare JSON array of step objects
             # inside the app-plan block is accepted, same as the actions path.
-            plan = list(parsed_plan)
-            logger.info("[Assistant] Accepted a bare JSON array inside the app-plan block as %d step(s).", len(plan))
+            plan.extend(list(parsed_plan))
+            logger.info("[Assistant] Accepted a bare JSON array inside the app-plan block as %d step(s).", len(parsed_plan))
         else:
             # NEW (2026-09-22, seen live with the prompt 'Create image'): the
             # model sometimes wraps a GOOD plan in an INVENTED dict schema
@@ -2662,10 +2780,10 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
             # ran. Try to CONVERT the invented shape into real steps first.
             converted = _convert_invented_plan_dict(parsed_plan) if isinstance(parsed_plan, dict) else []
             if converted:
-                plan = converted
+                plan.extend(converted)
                 logger.warning(
                     "[Assistant] Plan block used an INVENTED schema (top-level keys: %s) — converted it to %d proper step(s) so the plan runs.",
-                    sorted(parsed_plan.keys()), len(plan),
+                    sorted(parsed_plan.keys()), len(converted),
                 )
             else:
                 # A plan block was present but unusable — flag it so the caller
@@ -2674,111 +2792,136 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
                 invalid_plan = True
                 logger.warning(
                     "[Assistant] Plan block was invalid JSON (%s) — flagging for a retry. Raw: %.300s",
-                    error_text or "not a JSON object with a plan list", raw_plan,
+                    error_text or "not a JSON object with a plan list", json_text,
                 )
-        if plan and not invalid_plan:
-            # STEP-SHAPE VALIDATION (2026-09-22, seen live 14:58): name-only
-            # steps ({"step": "launch_gpu", "notes": ...}) used to pass as a
-            # 'valid' plan and fail later inside the AgentLoop ("Plan step has
-            # no action type"), costing an extra self-correct round-trip.
-            # Validate here: salvage top-level-action steps, honestly flag
-            # unrunnable ones.
-            ok, problem = _normalize_plan_steps(plan)
-            if not ok:
+    if len(plan_blocks) > 1:
+        logger.info("[Assistant] The reply contained %d app-plan block(s) — merged into one %d-step plan.", len(plan_blocks), len(plan))
+
+    if plan and not invalid_plan:
+        # STEP-SHAPE VALIDATION (2026-09-22, seen live 14:58): name-only
+        # steps ({"step": "launch_gpu", "notes": ...}) used to pass as a
+        # 'valid' plan and fail later inside the AgentLoop ("Plan step has
+        # no action type"), costing an extra self-correct round-trip.
+        # Validate here: salvage top-level-action steps, honestly flag
+        # unrunnable ones.
+        ok, problem = _normalize_plan_steps(plan)
+        if not ok:
+            invalid_plan = True
+            error_text = error_text or problem
+            plan = []
+            logger.warning(
+                "[Assistant] Plan block had UNRUNNABLE step(s) (%s) — flagging for an honest retry instead of letting the AgentLoop fail mid-run.",
+                problem,
+            )
+    if plan and not invalid_plan:
+        # FULL-PLAN COMPLETENESS GUARD (fix 2026-09-22, seen live 16:37
+        # run): the model emitted a 1-step plan (build_workflow ONLY) while
+        # the pod was OFFLINE and the queue was EMPTY — the run failed
+        # instantly ("No models are queued") and the whole 5-minute budget
+        # was wasted. A generation plan that builds/generates but queues NO
+        # models and launches NO pod is DOOMED — reject it HERE for an
+        # honest retry instead of letting the AgentLoop burn the budget.
+        try:
+            from backend.runpod_manager import runpod_manager
+            _pod_status = str(getattr(getattr(runpod_manager, "state", None), "status", "") or "")
+            _queue_n = len(getattr(getattr(runpod_manager, "state", None), "queued_models", None) or [])
+            _types = {
+                str(((s or {}).get("action") or {}).get("type") or "")
+                for s in plan if isinstance(s, dict)
+            }
+            _gen_intents = _types & {"build_workflow", "generate", "enqueue_generation"}
+            _model_sources = _types & {"add_model", "use_recipe", "enqueue_generation"}
+            if (
+                _gen_intents
+                and _pod_status not in ("running", "creating", "starting")
+                and _queue_n == 0
+                and not _model_sources
+            ):
                 invalid_plan = True
-                error_text = error_text or problem
+                error_text = error_text or (
+                    "INCOMPLETE generation plan: it builds/generates but queues NO models and launches NO pod "
+                    "(the pod is offline and the queue is empty). A generation plan MUST include the add_model "
+                    "step(s) (diffusion model + text encoder + vae, real URLs) AND a launch_pod step BEFORE "
+                    "build_workflow/generate."
+                )
                 plan = []
                 logger.warning(
-                    "[Assistant] Plan block had UNRUNNABLE step(s) (%s) — flagging for an honest retry instead of letting the AgentLoop fail mid-run.",
-                    problem,
+                    "[Assistant] Plan REJECTED as INCOMPLETE (pod=%s, queue=%d, step types=%s) — flagging for an honest retry.",
+                    _pod_status, _queue_n, sorted(t for t in _types if t),
                 )
-        if plan and not invalid_plan:
-            # FULL-PLAN COMPLETENESS GUARD (fix 2026-09-22, seen live 16:37
-            # run): the model emitted a 1-step plan (build_workflow ONLY) while
-            # the pod was OFFLINE and the queue was EMPTY — the run failed
-            # instantly ("No models are queued") and the whole 5-minute budget
-            # was wasted. A generation plan that builds/generates but queues NO
-            # models and launches NO pod is DOOMED — reject it HERE for an
-            # honest retry instead of letting the AgentLoop burn the budget.
-            try:
-                from backend.runpod_manager import runpod_manager
-                _pod_status = str(getattr(getattr(runpod_manager, "state", None), "status", "") or "")
-                _queue_n = len(getattr(getattr(runpod_manager, "state", None), "queued_models", None) or [])
-                _types = {
-                    str(((s or {}).get("action") or {}).get("type") or "")
-                    for s in plan if isinstance(s, dict)
-                }
-                _gen_intents = _types & {"build_workflow", "generate", "enqueue_generation"}
-                _model_sources = _types & {"add_model", "use_recipe", "enqueue_generation"}
-                if (
-                    _gen_intents
-                    and _pod_status not in ("running", "creating", "starting")
-                    and _queue_n == 0
-                    and not _model_sources
-                ):
-                    invalid_plan = True
-                    error_text = error_text or (
-                        "INCOMPLETE generation plan: it builds/generates but queues NO models and launches NO pod "
-                        "(the pod is offline and the queue is empty). A generation plan MUST include the add_model "
-                        "step(s) (diffusion model + text encoder + vae, real URLs) AND a launch_pod step BEFORE "
-                        "build_workflow/generate."
-                    )
-                    plan = []
-                    logger.warning(
-                        "[Assistant] Plan REJECTED as INCOMPLETE (pod=%s, queue=%d, step types=%s) — flagging for an honest retry.",
-                        _pod_status, _queue_n, sorted(t for t in _types if t),
-                    )
-            except Exception as exc:
-                logger.warning("[Assistant] Plan completeness check skipped (%s) — proceeding.", exc)
-        cleaned = _PLAN_RE.sub("", reply).strip()
-        return cleaned, [], invalid_plan, error_text, plan, raw_plan
+        except Exception as exc:
+            logger.warning("[Assistant] Plan completeness check skipped (%s) — proceeding.", exc)
 
-    match = _ACTIONS_RE.search(reply)
-    if not match:
-        return reply.strip(), [], False, "", [], ""
-    raw = match.group(1)
-    error_text = ""
-    parsed: Any = None
-    try:
-        parsed = json.loads(raw)
-    except (json.JSONDecodeError, ValueError) as exc:
-        error_text = str(exc)
-        repaired = _repair_actions_json(raw)
-        if isinstance(repaired, dict):
-            parsed = repaired
-            logger.info("[Assistant] Actions JSON REPAIRED (original parser error: %s).", error_text)
-            error_text = ""
+    # ---- ACTIONS BLOCKS (merge every app-actions block) ----
     actions: list[dict[str, Any]] = []
-    invalid_block = False
-    if isinstance(parsed, dict) and isinstance(parsed.get("actions", []), list):
-        actions = parsed.get("actions", [])
-    elif isinstance(parsed, list):
-        # SHAPE-TOLERANT PARSER (live-confirmed BUG-#3, e2e 2026-09-02): the
-        # model sometimes writes a bare JSON array inside the app-actions
-        # block (e.g. ```app-actions [ {...}, {...} ] ```) instead of the
-        # canonical {"actions": [...]} object. Accept the bare array as
-        # actions so the plan-or-actions guard can re-prompt for the
-        # canonical shape.
-        if all(isinstance(item, dict) for item in parsed):
-            actions = list(parsed)
-            logger.info("[Assistant] Accepted bare JSON array inside app-actions block as %d action(s).", len(actions))
+    invalid_actions = False
+    actions_error = ""
+    for json_text, _span_s, _span_e in action_blocks:
+        parsed: Any = None
+        try:
+            parsed = json.loads(json_text)
+        except (json.JSONDecodeError, ValueError) as exc:
+            actions_error = str(exc)
+            repaired = _repair_actions_json(json_text)
+            if isinstance(repaired, dict):
+                parsed = repaired
+                logger.info("[Assistant] Actions JSON REPAIRED (original parser error: %s).", actions_error)
+                actions_error = ""
+        if isinstance(parsed, dict) and isinstance(parsed.get("actions", []), list):
+            actions.extend(parsed.get("actions", []))
+        elif isinstance(parsed, list):
+            # SHAPE-TOLERANT PARSER (live-confirmed BUG-#3, e2e 2026-09-02): the
+            # model sometimes writes a bare JSON array inside the app-actions
+            # block (e.g. ```app-actions [ {...}, {...} ] ```) instead of the
+            # canonical {"actions": [...]} object. Accept the bare array as
+            # actions.
+            if all(isinstance(item, dict) for item in parsed):
+                actions.extend(list(parsed))
+                logger.info("[Assistant] Accepted bare JSON array inside app-actions block as %d action(s).", len(parsed))
+            else:
+                invalid_actions = True
+                logger.warning("[Assistant] app-actions block was an array but contained non-dict items — ignoring it. Raw: %.300s", json_text)
         else:
-            invalid_block = True
-            logger.warning("[Assistant] app-actions block was an array but contained non-dict items — ignoring it. Raw: %.300s", raw)
-    else:
-        # A block was present but unusable — tell the caller so it can retry.
-        invalid_block = True
-        logger.warning(
-            "[Assistant] Proposed actions block was invalid JSON (%s) — ignoring it. Raw: %.300s",
-            error_text or "not a JSON object with an actions list", raw,
+            # A block was present but unusable — tell the caller so it can retry.
+            invalid_actions = True
+            logger.warning(
+                "[Assistant] Proposed actions block was invalid JSON (%s) — ignoring it. Raw: %.300s",
+                actions_error or "not a JSON object with an actions list", json_text,
+            )
+    if len(action_blocks) > 1:
+        logger.info("[Assistant] The reply contained %d app-actions block(s) — merged into %d action(s).", len(action_blocks), len(actions))
+
+    # CO-OUTPUT DIAGNOSTIC (2026-09-25): when ONE reply carries BOTH channels,
+    # say so loudly — the plan runs immediately (autonomous mandate) while the
+    # actions render as user-approval cards in parallel (user decision
+    # 2026-09-25: no gating, both work at once).
+    if plan and actions:
+        logger.info(
+            "[Assistant] COMBINED REPLY: %d action proposal(s) AND a %d-step plan in ONE message — the plan runs now; the actions await user approval.",
+            len(actions), len(plan),
         )
-    cleaned = _ACTIONS_RE.sub("", reply).strip()
-    # Log the FULL payloads (user request 2026-08-27): the old log only showed
-    # the action TYPES, so it was impossible to see what the AI actually
-    # proposed (e.g. which GPU, which model URL, which pack). Log the complete
-    # JSON so a pasted log is self-describing. Secrets are never in actions.
-    logger.info("[Assistant] Reply proposes %d action(s): %s", len(actions), json.dumps(actions, ensure_ascii=False)[:2000])
-    return cleaned, actions, invalid_block, error_text, [], ""
+
+    # Strip ONLY the block spans; prose before/after every block survives
+    # (the old regex deleted everything from the first fence to the end of
+    # the reply — the user's "trailing text truncated" bug).
+    spans = sorted([(s, e) for (_t, s, e) in plan_blocks + action_blocks], key=lambda p: p[0])
+    parts: list[str] = []
+    pos = 0
+    for s, e in spans:
+        if s < pos:
+            continue  # defensive: overlapping span already consumed
+        parts.append(reply[pos:s])
+        pos = e
+    parts.append(reply[pos:])
+    cleaned = "".join(parts).strip()
+
+    if actions:
+        # Log the FULL payloads (user request 2026-08-27): the old log only showed
+        # the action TYPES, so it was impossible to see what the AI actually
+        # proposed (e.g. which GPU, which model URL, which pack). Log the complete
+        # JSON so a pasted log is self-describing. Secrets are never in actions.
+        logger.info("[Assistant] Reply proposes %d action(s): %s", len(actions), json.dumps(actions, ensure_ascii=False)[:2000])
+    return cleaned, actions, (invalid_plan or invalid_actions), (error_text or actions_error), plan, raw_plan
 
 
 def _log_ai_behavior(reply: str, reasoning: str, actions: list[dict[str, Any]], plan: list[dict[str, Any]]) -> None:
@@ -3124,7 +3267,7 @@ async def chat(
         {"role": "user", "content": _build_user_content(
             message
             + "\n\n[Live app state]\n" + await _build_state_snapshot(ui_state)
-            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Prose for the user comes BEFORE the block. The block is ONE JSON object: {\"plan\": [ {\"step\": 1, \"action\": {\"type\": \"...\", ...}, \"note\": \"...\"} ]} — every step carries an action object with a type; NEVER Markdown headings or YAML lists inside the block.",
+            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Guideline/knowledge edit ```app-actions blocks MAY come BEFORE it in the same reply (they await user approval while the plan runs); prose for the user comes before the blocks. The plan block is ONE JSON object: {\"plan\": [ {\"step\": 1, \"action\": {\"type\": \"...\", ...}, \"note\": \"...\"} ]} — every step carries an action object with a type; NEVER Markdown headings or YAML lists inside the block.",
             image_data,
         )},
     ]
@@ -3317,7 +3460,7 @@ async def chat_stream(
         {"role": "user", "content": _build_user_content(
             message
             + "\n\n[Live app state]\n" + await _build_state_snapshot(ui_state)
-            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Prose for the user comes BEFORE the block. The block is ONE JSON object: {\"plan\": [ {\"step\": 1, \"action\": {\"type\": \"...\", ...}, \"note\": \"...\"} ]} — every step carries an action object with a type; NEVER Markdown headings or YAML lists inside the block.",
+            + "\n\n[Reminder] If your reply proposes a PLAN, the ```app-plan block MUST be in THIS reply and MUST be the LAST thing you output (nothing after it). Guideline/knowledge edit ```app-actions blocks MAY come BEFORE it in the same reply (they await user approval while the plan runs); prose for the user comes before the blocks. The plan block is ONE JSON object: {\"plan\": [ {\"step\": 1, \"action\": {\"type\": \"...\", ...}, \"note\": \"...\"} ]} — every step carries an action object with a type; NEVER Markdown headings or YAML lists inside the block.",
             image_data,
         )},
     ]

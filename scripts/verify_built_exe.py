@@ -31,6 +31,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("duplicate guard REMOVED (2026-09-24)", "DUPLICATE GENERATION REJECTED", "absent"),
     ],
     "backend.comfy_client": [
+        # 2026-09-25 (user-approved blind-spot fix): per-LoRA strengths — the
+        # chain can hold an NSFW enforcer at 0.8 while a tested slider LoRA
+        # rides at its own value (negative values allowed).
+        ("per-LoRA strengths in chain (2026-09-25)", "PER-LORA STRENGTHS (2026-09-25", "string"),
         ("submit_workflow returns prompt_id (2026-09-13)", "Workflow submitted. prompt_id=%s", "string"),
         ("listen_progress prompt_id guard (2026-09-13)", "Internal error: listen_progress was called without a prompt_id", "string"),
         ("false-stall /history guard (2026-09-13)", "treating as success, not a stall", "string"),
@@ -189,6 +193,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # module-level pod-ready relay shared by the manual, agent, and
         # queue-worker launch paths.
         ("shared pod-ready relay (2026-09-24)", "Pod-ready already announced for this launch", "string"),
+        # 2026-09-25 (user-approved blind-spot fix): per-LoRA strengths read
+        # from params.lora_strengths (negative values allowed for sliders).
+        ("per-LoRA strengths applied (2026-09-25)", "Per-LoRA strengths applied: ", "string"),
         ("stall-search civitai.red first source (2026-09-23)", "Stall search civitai.red variant failed for", "string"),
         # 2026-09-24 (Mods_to_make.md "Now"): experiment endpoints + image-ID
         # resolution in chat + the comparison record on save.
@@ -220,6 +227,16 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     ],
     "backend.assistant": [
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
+        # 2026-09-25 (user-approved plan): the reply parser extracts ALL
+        # app-actions AND app-plan blocks independently (combined replies work;
+        # the old parser dropped the actions when a plan was present) and is
+        # brace-balanced so trailing prose after a block survives.
+        ("combined actions+plan parser (2026-09-25)", "COMBINED REPLY: ", "string"),
+        ("future-experiment ideas instruction (2026-09-25)", "FUTURE-EXPERIMENT IDEAS MUST BE SAVED", "string"),
+        ("visibility over cinematics rule (2026-09-25)", "VISIBILITY OVER CINEMATICS", "string"),
+        # NEGATIVE CHECK: the old greedy end-of-reply regex (which deleted all
+        # trailing prose and made the plan win over the actions) must be ABSENT.
+        ("old greedy end-of-reply regex REMOVED (2026-09-25)", "app-actions\\s*(\\{.*\\})[^}]*$", "absent"),
         # 2026-09-24 (Mods_to_make.md "Now"): comparison-tag instructions —
         # intent stays mandatory and unchanged; the tags are IN ADDITION.
         ("comparison tags instruction (2026-09-24)", "COMPARISON TAGS ARE MANDATORY", "string"),

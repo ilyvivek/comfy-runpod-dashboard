@@ -776,6 +776,13 @@ models/LoRAs/settings for the AI — never browse these APIs for model selection
   generation time (a LoraLoader chain after the base loader) using the UI's
   "LoRA strength" box (default 0.8). A LoRA's `trained_words` (shown when a
   link is resolved) belong in the LoRA trigger box.
+- **Per-LoRA strengths (2026-09-25):** an `enqueue_generation` job's `params`
+  may carry `"lora_strengths": {"filename.safetensors": 1.5, ...}` to give
+  INDIVIDUAL LoRAs their own strength (missing names fall back to the shared
+  `lora_strength`). Values may be NEGATIVE (slider LoRAs use the negative
+  direction deliberately; the clamp range is -5..5). Use this in experiments
+  so the NSFW enforcer stays at ~0.8 while the tested slider rides at its own
+  value — the old single shared strength made slider tests impossible.
 - **LoRA presence check (fix 2026-09-01):** the app lists on-pod LoRA files
   from the `LoraLoader` node schema (`/object_info/LoraLoader` → `lora_name`),
   NOT from `/object_info/loras`, which some ComfyUI builds return as `{}` even

@@ -1,5 +1,40 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 140 (2026-09-25) — COMBINED GUIDELINE-EDITS+PLAN REPLIES + TRAILING-TEXT FIX + PER-LORA STRENGTHS + 2 NOW MODS (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+(1) ROOT CAUSE (user report, breasts experiment 2026-09-24 18:38): `_extract_actions`
+gave the app-plan block PRECEDENCE and silently DROPPED the app-actions block — the AI
+emitted 2 edit_guidelines cards + a 14-step plan in ONE reply; the plan ran; the approval
+cards never appeared. ALSO the greedy regexes (`\{.*\}[^}]*$`) matched fence→END-of-reply,
+deleting all trailing prose (the user's "trailing text truncated" report). FIXED:
+`_extract_actions` REWRITTEN — brace-balanced string-aware scanner (`_scan_json_object` +
+`_find_fenced_blocks` in backend/assistant.py) extracts ALL app-actions AND app-plan
+blocks independently, merges multiples, strips ONLY the block spans (prose before/after
+survives). 15/15 temp smoke tests PASS (script deleted). Frontend needed NO change (the
+done event already carries both channels; plan card auto-starts, actions render as
+approval cards — USER DECISION: the plan starts IMMEDIATELY, cards approve in parallel,
+no gating). System prompt + BOTH streaming reminders now BLESS combined replies (edit
+blocks first, plan LAST). agent_loop's edit_guidelines-inside-plan refusal KEPT.
+(2) PER-LORA STRENGTHS (blind-spot fix): `insert_lora_chain` gained a `strengths` dict
+param; main.py reads `params.lora_strengths` {filename: strength}, clamps -5..5 —
+NEGATIVE values now allowed (the old 0.0 floor silently turned every negative-space
+slider test into "LoRA off"; seen live: the AI tried -2/-3 repeatedly). enqueue_generation
+spec + knowledge LoRA-behavior section document it; log line "Per-LoRA strengths applied:".
+(3) NOW MODS (Mods_to_make.md): line 3 → "FUTURE-EXPERIMENT IDEAS MUST BE SAVED"
+instruction (think through EVERYTHING testable; untested ideas become CONSOLIDATED
+guideline-edit proposals in the SAME reply as the plan, into Open questions blocks; never
+re-propose existing ideas); line 5 → "VISIBILITY OVER CINEMATICS" rule (tested element
+clearly visible; multiple subjects/angles if needed; clarity beats prettiness).
+(4) BLIND SPOT #1 VERIFIED: the duplicate-generation guard removal is LIVE — 0 hits in
+generation_queue.py; all 5 "DUPLICATE JOB REJECTED" log lines are 17:03-17:13 (BEFORE the
+session-138 rebuild); the 18:21+ runs show zero.
+(5) VERIFIED: the user's re-asked guideline edits (18:45) persisted correctly to
+dist/assistant_guidelines.md (fuller-not-ski-slope ESSENTIAL ~L446-447, RATEABLE-batch
+rule ~L463). The experiment images DID reach the AI (4 attached, 475 KB total,
+downscaled 1024 px JPEG q0.85 — reasonable).
+VERIFY: py_compile + AST + node --check + 15/15 parser smoke tests + build → ALL MARKERS
+IN BUNDLE (5 new: combined parser, future-ideas, visibility, per-LoRA x2, old-regex
+absent). PENDING: user verification (test steps in chat).
+
 **START HERE — SESSION 139 (2026-09-24) — GENERATION-FAILURE ROOT CAUSE FIXED: realismByStableYogi FAMILY = RAW KREA-2 UNETS + INSTANT REAL-ERROR SURFACING (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user reported "the past few generation attempts fail to generate the image after ComfyUI is
 ready — pod setup is efficient and consistent, but generation is failing and brittle". DIAGNOSED

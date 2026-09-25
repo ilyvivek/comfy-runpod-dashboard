@@ -1441,8 +1441,33 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 strength = float(params.get("lora_strength", 0.8))
             except (TypeError, ValueError):
                 strength = 0.8
-            strength = max(0.0, min(strength, 1.5))
-            inserted = ComfyClient.insert_lora_chain(workflow, usable, strength)
+            # PER-LORA STRENGTHS (2026-09-25, user-approved blind-spot fix):
+            # params may carry "lora_strengths": {filename: strength} so a
+            # slider experiment can hold the NSFW enforcer at 0.8 while the
+            # tested slider LoRA rides at its own value (the single shared
+            # strength made slider tests impossible — seen live 2026-09-24,
+            # exp-breast batches). Negative values are ALLOWED (slider LoRAs
+            # deliberately use the negative direction; the old 0.0 floor
+            # silently turned every negative-space test into "LoRA off").
+            # Clamp widened to the slider authors' documented range (-5..5).
+            _strengths_raw = params.get("lora_strengths")
+            lora_strengths: dict[str, float] = {}
+            if isinstance(_strengths_raw, dict):
+                for _fname, _val in _strengths_raw.items():
+                    try:
+                        lora_strengths[str(_fname)] = max(-5.0, min(float(_val), 5.0))
+                    except (TypeError, ValueError):
+                        logger.warning(
+                            "[Server] lora_strengths entry for %r is not a number (%r) — falling back to the shared strength for that LoRA.",
+                            _fname, _val,
+                        )
+            strength = max(-5.0, min(strength, 5.0))
+            if lora_strengths:
+                logger.info(
+                    "[Server] Per-LoRA strengths applied: %s (shared default %.2f for the rest).",
+                    json.dumps(lora_strengths, ensure_ascii=False), strength,
+                )
+            inserted = ComfyClient.insert_lora_chain(workflow, usable, strength, lora_strengths)
             if not inserted:
                 logger.error("[Server] LoRA chain insertion FAILED for %s — generation continues WITHOUT the LoRAs.", usable)
         elif not available_loras or not usable:

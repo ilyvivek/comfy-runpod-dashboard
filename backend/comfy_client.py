@@ -456,6 +456,7 @@ class ComfyClient:
         workflow: dict[str, Any],
         lora_names: list[str],
         strength: float = 0.8,
+        strengths: dict[str, float] | None = None,
     ) -> list[str]:
         """Insert LoraLoader nodes between the checkpoint and everything else.
 
@@ -469,7 +470,16 @@ class ComfyClient:
         CLIP output ([id,1]) is redirected to the LAST LoRA in the chain; the
         VAE reference ([id,2]) is left untouched. Returns the names actually
         inserted (empty when nothing could be wired up).
+
+        PER-LORA STRENGTHS (2026-09-25, user-approved blind-spot fix): the
+        single `strength` applies to every LoRA in the chain, which made slider
+        experiments impossible (an NSFW enforcer at 0.8 forced the tested
+        slider LoRA to 0.8 too). `strengths` maps filename -> strength and
+        OVERRIDES `strength` per LoRA (missing names fall back to `strength`).
+        Negative values are allowed (ComfyUI LoraLoader accepts them; slider
+        LoRAs use the negative direction deliberately).
         """
+        strengths = strengths or {}
         if not lora_names:
             return []
 
@@ -524,13 +534,22 @@ class ComfyClient:
 
         prev_model: list[Any] = [ckpt_id, 0]
         prev_clip: list[Any] = list(clip_source) if clip_source is not None else []
+        applied: list[tuple[str, float]] = []
         for name in lora_names:
             nid = str(next_id)
             next_id += 1
+            # PER-LORA STRENGTH (2026-09-25): the mapping overrides the shared
+            # default; a bad value falls back to `strength` rather than killing
+            # the chain.
+            try:
+                lora_strength = float(strengths.get(name, strength))
+            except (TypeError, ValueError):
+                lora_strength = float(strength)
+            applied.append((name, lora_strength))
             lora_inputs: dict[str, Any] = {
                 "lora_name": name,
-                "strength_model": strength,
-                "strength_clip": strength,
+                "strength_model": lora_strength,
+                "strength_clip": lora_strength,
                 "model": prev_model,
             }
             if prev_clip:
@@ -553,8 +572,10 @@ class ComfyClient:
                         node["inputs"][key] = [last_id, 1]
 
         logger.info(
-            "[ComfyClient] LoRA chain inserted after base loader node %s (UNET=%s): %s (strength %.2f); %d model/clip reference(s) rewired.",
-            ckpt_id, is_unet, inserted, strength, rewired,
+            "[ComfyClient] LoRA chain inserted after base loader node %s (UNET=%s): %s; %d model/clip reference(s) rewired.",
+            ckpt_id, is_unet,
+            ", ".join(f"{n}@{s:.2f}" for n, s in applied) or "(none)",
+            rewired,
         )
         return inserted
 
