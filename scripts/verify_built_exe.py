@@ -159,6 +159,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-25 (user-approved plan): visual-taste actions refused inside
         # autonomous plans (they are approval-gated cards).
         ("visual-taste plan refusal (2026-09-25)", "cannot run inside an autonomous plan", "string"),
+        # 2026-09-25 (bug fix, seen live run ag_fcb228ed1a45): the model put
+        # launch_pod BEFORE add_model and ended the plan at build_workflow, so
+        # step 1 failed "No models are queued" and no image was ever generated.
+        # _normalize_agent_plan reorders launch_pod after add_model and appends
+        # a generate step when a workflow is built but never generated.
+        ("plan normalization: launch_pod reorder (2026-09-25)", "Plan normalized: moved", "string"),
+        ("plan normalization: append generate (2026-09-25)", "Plan normalized: appended a generate step", "string"),
         # 2026-09-24 (Mods_to_make.md "Now" line 3, UI merge): the agent's
         # launch_pod shares the manual path's boot-stage / live-download /
         # pod-ready relays, so the four boot lights + ready toast track agent
@@ -397,6 +404,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("fetch forced-finalize guard (2026-09-25)", "forcing a final answer", "string"),
         ("fetch discipline prompt rule (2026-09-25)", "FETCH DISCIPLINE (HARD RULES", "string"),
         ("anti-hallucination hard rules (2026-09-25)", "ANTI-HALLUCINATION (HARD RULES)", "string"),
+        # 2026-09-25 (bug fix, seen live run ag_fcb228ed1a45): the context-fetch
+        # redesign condensed the old ACTION_INSTRUCTIONS into Tier 0 and DROPPED
+        # the mandatory plan shape/order + the "must end with generate" rule, so
+        # the agent emitted launch_pod-first, build_workflow-last plans. These
+        # markers prove the restored rules are in the bundled Tier 0 prompt.
+        ("tier0 plan shape/order rule (2026-09-25)", "PLAN SHAPE (HARD RULE", "string"),
+        ("tier0 agent plan execution block (2026-09-25)", "AGENT PLAN EXECUTION (how the app runs your plan)", "string"),
+        ("tier0 form-fill canonical rule (2026-09-25)", "FORM-FILL CANONICAL RULE", "string"),
+        ("tier0 prerequisite gates (2026-09-25)", "PREREQUISITE GATES: add_model", "string"),
         ("payload-size log line (2026-09-25)", "Payload assembled: %d chars", "string"),
         ("unified edit target list (2026-09-25)", "taste_profile | model:<filename>", "string"),
         # 2026-09-25 (user mandate): the six legacy edit actions are RETIRED in
@@ -623,6 +639,9 @@ def main() -> int:
         # degenerate-loop regression (never re-fetch; always finish phase 2).
         ("dist/assistant_knowledge.md", "FETCH DISCIPLINE (HARD RULES)"),
         ("dist/assistant_guidelines.md", "CONTEXT-FETCH NOTE (2026-09-25)"),
+        # 2026-09-25 (bug fix): the plan-shape/order rule + the normalization
+        # note added to the knowledge manual (backend + dist copies synced).
+        ("dist/assistant_knowledge.md", "ORDER IS MANDATORY"),
     ]
     for path, marker in data_file_markers:
         try:

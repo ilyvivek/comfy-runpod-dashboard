@@ -1,5 +1,8 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 147 (2026-09-25) — CONTEXT-FETCH HARNESS RE-RUN (chat PASS 8/8, edit PASS 5/5, generate FAILED on a NEW plan-shape bug) + ROOT CAUSE FIXED (exe REBUILT + ALL MARKERS IN BUNDLE):**
+re-ran the three context-fetch harness cases (user-approved). RESULTS: context_fetch_chat PASS 8/8 (Tier 0 = 9,343 chars, total payload 9,380; models_library + pod_state/logs_tail fetched on demand; the "🔍 Fetched:" receipt renders); context_fetch_edit_guidelines PASS 5/5 (fetch-before-edit PROVEN live — guidelines_toc → guidelines_section "Mood, lighting & atmosphere" → a VERBATIM-anchored edit card); context_fetch_agent_generate FAILED — the fetch-loop bug is GONE (the AI produced a 12-step plan in ~20 s, no looping), but the plan was MIS-ORDERED and INCOMPLETE: step 1 was launch_pod (BEFORE the add_model steps) and the plan ENDED at build_workflow (no generate). The AgentLoop refused step 1 ("No models are queued"), the self-correct loop started, and the USER CLOSED THE APP at 16:45:32 (no pod was ever launched; $0.00 spent; "Pod scan: 0 pod(s)" throughout). ROOT CAUSE (from dist/dashboard.log + source): the context-fetch redesign (session 145) replaced the old SYSTEM_PROMPT/ACTION_INSTRUCTIONS with the new Tier 0 prompt, but Tier 0's "PLAN RULES" was a one-line SUMMARY that DROPPED the mandatory plan SHAPE/ORDER (set_prompt → set_negative_prompt → add_model → build_workflow → launch_pod → generate), the "add_model MUST precede launch_pod" rule, and the "the plan MUST end with generate/enqueue_generation" rule — so the agent no longer knew the required order. FIXED: (a) TIER 0 PROMPT (backend/assistant.py) — restored a "PLAN SHAPE (HARD RULE)" block + a comprehensive "AGENT PLAN EXECUTION" block (server-side loop, stateful pod wait, POD AUTO-STOP, FORM-FILL CANONICAL RULE, PLAN-NOT-SINGLE-ACTIONS, MULTI-IMAGE, JSON-ESCAPING, no placeholders, MODEL SELECTION, PREREQUISITE GATES) — the essential plan-execution info the redesign had dropped; Tier 0 is now 11,766 chars (still under the harness's 12,000 bound); (b) AGENTLOOP PLAN NORMALIZATION (backend/agent_loop.py `_normalize_agent_plan`, applied at BOTH plan-ingest points) — a deterministic safety net that moves launch_pod AFTER the add_model steps and appends a bare generate step when a plan builds a workflow but never generates (smoke-tested 3/3: the exact failing plan is fixed, correct plans untouched, no mutation); (c) knowledge manual (backend + dist) gained the ORDER-IS-MANDATORY rule + the normalization note; (d) verify_built_exe.py +7 markers (2 normalization + 4 Tier 0 + 1 data-file). VERIFY: py_compile + smoke test + build → ALL MARKERS IN BUNDLE. PENDING: the user runs the generate case (see section 3BO).
+
 **START HERE — SESSION 146 (2026-09-25) — CONTEXT-FETCH HARNESS RUN + AI FETCH-LOOP BUG FIXED (exe REBUILT + ALL MARKERS IN BUNDLE):**
 ran the three new context-fetch harness cases (user-approved). RESULTS: context_fetch_chat PASS 8/8 (Tier 0 = 8,793 chars, total payload 8,830; models_library + pod_state/logs_tail fetched on demand; the "🔍 Fetched:" receipt line renders); context_fetch_edit_guidelines PASS 5/5 (fetch-before-edit PROVEN live — the AI first guessed a `find`, then fetched guidelines_section, saw the real text, and re-emitted the edit with the VERBATIM anchor); context_fetch_agent_generate FAIL 6/11 — the generation turn NEVER produced a plan. ROOT CAUSE (from dist/dashboard.log): the AI degenerate-looped through ALL 8 context-fetch rounds, re-requesting the SAME fetchers (guidelines_essential/taste_profile/pod_state/queue_state) plus 5 different models_search queries, then emitted a 9th fetch block the round guard refused — so the turn ended with a FETCH-ONLY reply and NO plan (the turn's final line at 15:53:02 was a bare context-fetch block). NO pod was ever launched ($0.00 spent; "Pod scan: 0 pod(s)" throughout). FIXED (backend/assistant.py, both chat() and chat_stream()): (a) ANTI-REPEAT GUARD — a fetcher already served this turn is NEVER re-executed (a served-fetcher-name set); a repeat-only block is not counted as a round; (b) FORCED FINALIZATION — when the cap is reached (or only already-served data is requested) and the reply carries no plan/actions, the app appends ONE "give your final answer now, no more fetches" message and re-calls, so a plan is ALWAYS produced; the fetch block is stripped from the visible reply either way; (c) Tier 0 gained a FETCH DISCIPLINE (HARD RULES) block (never re-fetch; always finish phase 2 in the same turn) + the same note in assistant_knowledge.md §10a (backend + dist copies synced). HARNESS HARDENING (user directive "add strict timeouts"): scripts/test/harness.py now has strict outer timeouts — per-check 360 s, per-case 900 s, setup 150 s (all env-tunable via CRD_TEST_CHECK_TIMEOUT_S / CRD_TEST_CASE_TIMEOUT_S / CRD_TEST_SETUP_TIMEOUT_S) — and teardown now ALWAYS runs (even on a setup timeout). VERIFY: py_compile pass; exe REBUILT → ALL MARKERS IN BUNDLE (+3 assistant markers, +1 data-file marker). PENDING: re-run the three cases (the money case should now produce a plan) + the quality comparison vs the 2026-09-24 successful runs. NOTE: the 150 s plan-wait is a HARNESS cap, NOT the app's limit.
 
@@ -2984,24 +2987,31 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### 3BO. CONTEXT-FETCH REDESIGN — HARNESS RUN (chat/edit PASS, generate FAIL) + LOOP BUG FIXED (session 146, 2026-09-25)
+### 3BO. CONTEXT-FETCH REDESIGN — HARNESS RE-RUN (chat/edit PASS, generate FAIL on a NEW plan-shape bug) + ROOT CAUSE FIXED (session 147, 2026-09-25)
 
-STATUS: the three new context-fetch harness cases were RUN (see the SESSION 146 block at the top for the
-full detail). chat PASS 8/8, edit_guidelines PASS 5/5, agent_generate FAIL 6/11. The generate failure was a
-REAL BUG (the AI looped all 8 fetch rounds and ended with a fetch-only reply → no plan); it is FIXED and the
-exe is REBUILT (ALL MARKERS IN BUNDLE). The harness core also gained strict outer timeouts (per-check 360 s,
-per-case 900 s, setup 150 s) per the user directive.
+STATUS: the three context-fetch harness cases were RE-RUN (see the SESSION 147 block at the top for the full
+detail). chat PASS 8/8, edit_guidelines PASS 5/5, agent_generate FAILED — the session-146 fetch-loop bug is
+GONE (the AI produced a 12-step plan in ~20 s), but the plan was MIS-ORDERED (launch_pod first, before
+add_model) and INCOMPLETE (ended at build_workflow, no generate). ROOT CAUSE: the context-fetch redesign
+dropped the mandatory plan shape/order + the "must end with generate" rules from the agent's system prompt
+(Tier 0's PLAN RULES was a one-line summary). FIXED: Tier 0 restored the plan shape/order + a comprehensive
+AGENT PLAN EXECUTION block; the AgentLoop gained `_normalize_agent_plan` (reorder launch_pod after add_model;
+append generate if a workflow is built but never generated). exe REBUILT (ALL MARKERS IN BUNDLE). The user
+CLOSED THE APP at 16:45:32 during the failed run (no pod launched, $0.00 spent).
 
-PENDING (next conversation):
-1. RE-RUN the three cases per plans/context_fetch_harness_tests.md — the money case (context_fetch_agent_generate)
-   should now produce a plan (the anti-repeat + forced-finalize guards are in the new exe). Confirm no orphan
-   pods (kill_pods.py) and $0.00 idle.
+PENDING (next conversation — the user runs the harness; the AI must NOT):
+1. RE-RUN ONLY the money case: `.\venv\Scripts\python.exe scripts\test\run.py context_fetch_agent_generate`
+   (chat + edit_guidelines already PASS and need no re-run). The plan should now be correctly ordered and end
+   with generate; the image should land inside the 5-minute cap. Confirm no orphan pods (kill_pods.py) and
+   $0.00 idle. If the plan is STILL wrong, read the ENTIRE dist/dashboard.log section for the run and check
+   whether `_normalize_agent_plan` fired ("Plan normalized: ..." lines) — if it did and the run still failed,
+   the failure is pod-side (node download-speed variance), not the plan shape.
 2. Do the QUALITY COMPARISON vs the 2026-09-24 successful runs (plan section 4): concept diversity, model
    selection, prompt quality, plan completeness, image quality, token cost. Token cost is massively IMPROVED
-   (Tier 0 8,793 chars vs the old ~301,343-char always-sent block); the other dimensions could not be compared
-   this run because the generation case produced no plan/image.
-3. If the plan STILL misses the 150 s window, the next lever is the Tier 0 fetch-round discipline (already
-   strengthened) or the model choice (⚙ dropdown) — NOT an app threshold.
+   (Tier 0 11,766 chars vs the old ~301,343-char always-sent block); the other dimensions need the new run's
+   image (dist/outputs/2026-09-25/) vs the 2026-09-24 images (dist/outputs/2026-09-24/).
+3. If the plan STILL misses the 150 s window, the next lever is the model choice (⚙ dropdown) — NOT an app
+   threshold.
 
 Also WATCH (unchanged): scripts/test/cases/compare_experiments_ui.py still drives the removed compare pane
 (test-only, not bundled) — rework before any comparison harness run.
@@ -5537,14 +5547,15 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 ## 5. Transfer sentence (for the user)
 
-**SESSION 146 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
+**SESSION 147 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
 `.roo/rules/AGENTS.md`) in the project root, then continue with the pending work
-in HANDOFF.md section 3 — **START with section 3BO** (re-run the three
-context-fetch harness cases per plans/context_fetch_harness_tests.md — the
-agent-generate case previously FAILED because the AI looped all 8 fetch rounds
-without producing a plan, which is now FIXED in the rebuilt exe — then compare
-the AI's output quality vs the 2026-09-24 successful runs), then continue down
-the section list.
+in HANDOFF.md section 3 — **START with section 3BO** (re-run ONLY the money case
+`.\venv\Scripts\python.exe scripts\test\run.py context_fetch_agent_generate` —
+the chat and edit_guidelines cases already PASS 8/8 and 5/5 and need no re-run;
+the generate case previously FAILED because the AI's plan was mis-ordered
+(launch_pod before add_model) and ended at build_workflow with no generate, which
+is now FIXED in the rebuilt exe — then compare the AI's output quality vs the
+2026-09-24 successful runs), then continue down the section list.
 
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.

@@ -1383,6 +1383,14 @@ The mandatory plan shape:
 
 set_prompt → set_negative_prompt → add_model (real URLs) → build_workflow → launch_pod → generate.
 
+- ORDER IS MANDATORY: `add_model` MUST come before `launch_pod` (models are
+  queued WITHOUT a pod; launch_pod boots the pod WITH the queued models — a pod
+  launched while the queue is empty is REFUSED). The plan MUST END with
+  `generate` or `enqueue_generation` — `build_workflow` only BUILDS the graph,
+  it does NOT generate. (The app now NORMALIZES a plan that gets this wrong —
+  it moves launch_pod after the add_model steps and appends a generate step if
+  the plan built a workflow but never generated — but you must still emit the
+  correct shape; the normalization is a safety net, not a substitute.)
 - `build_workflow` is MANDATORY: it builds a fresh graph from the EXACT queued
   model files so ComfyUI can never reject it with "value not in list". Never
   rely on a stored workflow.

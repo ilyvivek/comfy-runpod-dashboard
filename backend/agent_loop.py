@@ -1933,6 +1933,65 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
 
 # ------------------------------------------------------------------ Main loop
 
+def _normalize_agent_plan(plan: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deterministically fix the two plan-shape mistakes the model makes most
+    often (seen live 2026-09-25 run ag_fcb228ed1a45), so a mis-ordered or
+    incomplete plan still runs instead of failing at step 1:
+
+    1. ORDER: `launch_pod` MUST come AFTER every `add_model` step. Models are
+       queued WITHOUT a pod; launch_pod boots the pod WITH the queued models.
+       A pod launched while the queue is empty is REFUSED ("No models are
+       queued"), which stalls the run. Move every launch_pod step to just after
+       the last add_model step (relative order otherwise preserved).
+    2. COMPLETENESS: a plan that builds a workflow but never generates produces
+       no image. If the plan has a `build_workflow` step but NO `generate` /
+       `enqueue_generation` step, append a bare `generate` step (the generate
+       executor pulls prompt/settings from the form state build_workflow synced).
+
+    Returns a NEW list; the input is not mutated. Logs loudly when it changes
+    anything so the model's mistake is visible in dashboard.log.
+    """
+    steps = [dict(s) for s in (plan or []) if isinstance(s, dict)]
+    if not steps:
+        return steps
+
+    def _atype(s: dict[str, Any]) -> str:
+        return str((s.get("action") or {}).get("type") or "")
+
+    types = [_atype(s) for s in steps]
+    changed = False
+
+    # 1) Reorder: launch_pod after the last add_model.
+    if "launch_pod" in types and "add_model" in types:
+        launch_idx = [i for i, t in enumerate(types) if t == "launch_pod"]
+        last_add = max(i for i, t in enumerate(types) if t == "add_model")
+        if any(i < last_add for i in launch_idx):
+            launches = [s for s in steps if _atype(s) == "launch_pod"]
+            rest = [s for s in steps if _atype(s) != "launch_pod"]
+            insert_at = max(i for i, s in enumerate(rest) if _atype(s) == "add_model") + 1
+            steps = rest[:insert_at] + launches + rest[insert_at:]
+            changed = True
+            logger.warning(
+                "[AgentLoop] Plan normalized: moved %d launch_pod step(s) to AFTER the add_model "
+                "steps (a pod launched with an empty queue is refused).",
+                len(launches),
+            )
+
+    # 2) Completeness: build_workflow present but no generate/enqueue_generation.
+    types = [_atype(s) for s in steps]
+    if "build_workflow" in types and not ({"generate", "enqueue_generation"} & set(types)):
+        steps.append({"action": {"type": "generate"}, "note": "auto-appended: build_workflow does not generate"})
+        changed = True
+        logger.warning(
+            "[AgentLoop] Plan normalized: appended a generate step (the plan built a workflow but never generated).",
+        )
+
+    if changed:
+        for i, s in enumerate(steps):
+            s["step"] = i + 1
+    return steps
+
+
 async def start_agent_run(
     goal: str,
     plan: list[dict[str, Any]],
@@ -1965,7 +2024,7 @@ async def start_agent_run(
     session = AgentSession(
         run_id=run_id,
         goal=str(goal or ""),
-        plan=[_sanitize(dict(s)) for s in (plan or [])],
+        plan=_normalize_agent_plan([_sanitize(dict(s)) for s in (plan or [])]),
         messages=[dict(m) for m in (messages or [])],
         user_gpu_id=_server_user_gpu_id,
     )
@@ -2018,7 +2077,7 @@ async def _run_agent(session: AgentSession) -> None:
                 session.last_error = "The agent could not assemble a plan for this goal."
                 await _broadcast({"type": "agent_run_done", "data": {**session.to_dict(), "outcome": "assemble_failed", "error": session.last_error}})
                 return
-            session.plan = [_sanitize(dict(s)) for s in assemble["plan"]]
+            session.plan = _normalize_agent_plan([_sanitize(dict(s)) for s in assemble["plan"]])
             session.messages.append({"role": "assistant", "content": assemble.get("reply") or ""})
             logger.info("[AgentLoop] Run %s assembled a %d-step plan from the goal.", session.run_id, len(session.plan))
 
