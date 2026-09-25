@@ -339,6 +339,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-25 (user-approved plan): VISUAL TASTE ANALYSIS — the
         # mandatory per-criterion image analysis + the visual taste profile.
         ("visual analysis protocol (2026-09-25)", "VISUAL ANALYSIS PROTOCOL (MANDATORY", "string"),
+        # 2026-09-25 (user-approved format rework): three-part analysis —
+        # verdict+grade / flowing paragraph / worth-your-attention.
+        ("three-part analysis format (2026-09-25)", "OVERALL VERDICT (1-2 sentences max)", "string"),
+        ("worth-your-attention part (2026-09-25)", "WORTH YOUR ATTENTION", "string"),
         # MARKER LESSON (2026-09-25): the profile TEXT lives in visual_taste.py,
         # not in assistant.py's co_consts — the assistant-side marker must point
         # at a string constant in assistant.py itself (the injection log line).
@@ -360,6 +364,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("hands & feet criterion (2026-09-25)", "hands_feet", "string"),
         ("depth of field criterion (2026-09-25)", "depth_of_field", "string"),
         ("eye quality criterion (2026-09-25)", "eyes", "string"),
+        ("genitals criterion (2026-09-25)", "genitals", "string"),
     ],
     "backend.experiments": [
         # 2026-09-24 (Mods_to_make.md "Now"): comparison-experiment history +

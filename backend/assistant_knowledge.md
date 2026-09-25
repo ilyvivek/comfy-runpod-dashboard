@@ -1774,11 +1774,19 @@ taste — what the user's preferences look like in pixels, not just in text.
     notes). NEVER fed automatically; reachable only via `request_visual_log`.
 - **MANDATORY AUTO-ANALYSIS:** whenever a message carries attached image(s), a
   VISUAL ANALYSIS PROTOCOL is injected into the system prompt. The AI MUST
-  produce the analysis BEFORE answering anything else — observe every criterion
-  (the SAME list the feedback window shows, rendered live from
-  backend/model_tracking.py), hunt MISMATCHES against the profile first
-  (anti-sycophancy), predict the user's reaction per criterion, then ask for
-  the user's verdict. This happens even when the user asked something unrelated.
+  produce the analysis BEFORE answering anything else — even when the user
+  asked something unrelated. FORMAT (user-approved 2026-09-25): (1) OVERALL
+  VERDICT — 1-2 sentences with a predicted match PERCENTAGE (0-100%) for taste
+  (2) THE ANALYSIS — ONE flowing paragraph (no bullet lists) weaving the
+  criteria together, noting where the image aligns with the user's taste;
+  (3) WORTH YOUR ATTENTION — likely conflicts with the user's taste (the
+  mismatch hunt lands here), flaws, uncertainties, future experiment ideas;
+  (4) ONE closing question asking for the verdict. Every fact appears in
+  exactly ONE part; the analysis is as concise as the image allows (no filler,
+  no padding) with NO hardcoded word limit. The
+  criteria list is the SAME list the feedback window shows (rendered live from
+  backend/model_tracking.py); per-criterion reasoning happens silently and is
+  recorded per-criterion in the update_visual_taste round.
 - **CALIBRATION LOOP:** when the user responds to an analysis, the AI compares
   its prediction to their words per criterion, self-scores match / partial /
   miss, states what it got wrong, and proposes ONE `update_visual_taste` action

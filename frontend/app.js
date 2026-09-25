@@ -5287,6 +5287,47 @@ async function init() {
             sendViewerAnalyzeRefinement();
         }
     });
+    // ADJUSTABLE VIEWER PANE WIDTH (user request 2026-09-25): drag the handle
+    // between the stage and the open pane. The width applies to ALL right-side
+    // viewer panes via the --viewer-pane-w CSS variable and persists in
+    // localStorage. A MutationObserver shows the handle only while a pane is
+    // open — no pane-toggle call site needs to remember it.
+    const PANE_IDS = ["viewer-details-pane", "viewer-rate-pane", "viewer-ask-pane", "viewer-analyze-pane", "viewer-compare-pane"];
+    const resizer = $("viewer-pane-resizer");
+    const savedW = parseInt(localStorage.getItem("viewerPaneWidth") || "", 10);
+    if (savedW >= 260 && savedW <= 640) {
+        $("viewer-overlay").style.setProperty("--viewer-pane-w", savedW + "px");
+    }
+    const paneObserver = new MutationObserver(() => {
+        const open = PANE_IDS.some((id) => { const el = $(id); return el && !el.hidden; });
+        resizer.hidden = !open;
+    });
+    PANE_IDS.forEach((id) => { const el = $(id); if (el) paneObserver.observe(el, { attributes: true, attributeFilter: ["hidden"] }); });
+    let paneDrag = null;
+    resizer.addEventListener("pointerdown", (e) => {
+        const pane = document.querySelector(".viewer-details-pane:not([hidden]), .viewer-rate-pane:not([hidden])");
+        if (!pane) return;
+        paneDrag = { pane, startX: e.clientX, startW: pane.getBoundingClientRect().width };
+        resizer.classList.add("dragging");
+        try { resizer.setPointerCapture(e.pointerId); } catch { /* non-fatal */ }
+        e.preventDefault();
+    });
+    resizer.addEventListener("pointermove", (e) => {
+        if (!paneDrag) return;
+        const newW = Math.min(640, Math.max(260, Math.round(paneDrag.startW + (paneDrag.startX - e.clientX))));
+        $("viewer-overlay").style.setProperty("--viewer-pane-w", newW + "px");
+    });
+    const endPaneDrag = (e) => {
+        if (!paneDrag) return;
+        paneDrag = null;
+        resizer.classList.remove("dragging");
+        try { resizer.releasePointerCapture(e.pointerId); } catch { /* already released */ }
+        const w = parseInt($("viewer-overlay").style.getPropertyValue("--viewer-pane-w"), 10) || 340;
+        localStorage.setItem("viewerPaneWidth", String(w));
+        log(`[Dashboard] Viewer pane width set to ${w}px (persisted).`);
+    };
+    resizer.addEventListener("pointerup", endPaneDrag);
+    resizer.addEventListener("pointercancel", endPaneDrag);
     // COMPARE PANE + EXPERIMENT HISTORY listeners (user request 2026-09-24,
     // Mods_to_make.md "Now").
     $("viewer-compare").addEventListener("click", viewerToggleCompare);

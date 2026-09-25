@@ -57,6 +57,7 @@ FEEDBACK_CRITERIA: list[dict[str, str]] = [
     {"key": "eyes", "label": "Eye quality", "description": "Symmetry, catchlights, gaze direction, and overall believability of the eyes."},
     {"key": "background", "label": "Background & environment", "description": "Does the setting hold together — coherent objects and space, no melted or nonsensical elements."},
     {"key": "artifacts", "label": "Technical artifacts", "description": "Generation noise, banding, warped edges, melted details, and other visible defects."},
+    {"key": "genitals", "label": "Genitals", "description": "How well the genitals are rendered — anatomy, detail, and believability (user request 2026-09-25)."},
 ]
 
 

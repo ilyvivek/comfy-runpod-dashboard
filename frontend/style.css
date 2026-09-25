@@ -1199,13 +1199,30 @@ body.resizing .topbar { transition: none; }
    plan-card button: CSS display overrides the hidden attribute). */
 .viewer-stage img[hidden], .viewer-stage video[hidden] { display: none; }
 .viewer-details-pane, .viewer-rate-pane {
-    width: 340px;
-    flex: 0 0 340px;
+    /* ADJUSTABLE WIDTH (user request 2026-09-25): the drag handle sets
+       --viewer-pane-w on #viewer-overlay; it persists in localStorage. */
+    width: var(--viewer-pane-w, 340px);
+    flex: 0 0 var(--viewer-pane-w, 340px);
     border-left: 1px solid var(--border);
     background: rgba(255, 255, 255, 0.03);
     overflow-y: auto;
     padding: 14px 18px;
 }
+/* The drag handle between the stage and the open pane. Visible only while a
+   pane is open (a MutationObserver toggles it with the panes' hidden attr). */
+.viewer-pane-resizer {
+    flex: 0 0 6px;
+    cursor: col-resize;
+    background: transparent;
+    border-left: 1px solid var(--border);
+    touch-action: none;
+    user-select: none;
+}
+.viewer-pane-resizer:hover, .viewer-pane-resizer.dragging {
+    background: var(--accent-dim);
+    border-left-color: rgba(52, 211, 153, 0.5);
+}
+.viewer-pane-resizer[hidden] { display: none; }
 .viewer-details-pane[hidden], .viewer-rate-pane[hidden] { display: none; }
 /* FEEDBACK TEXTBOX FILLS THE PANE (user request 2026-09-24, Mods_to_make.md
    "Now"): the Rate pane becomes a flex column and the note box stretches to
