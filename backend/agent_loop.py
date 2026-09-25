@@ -114,6 +114,8 @@ BACKEND_EXECUTABLE = {
     "add_listener",
     "remove_listener",
     "request_raw_access",
+    "request_visual_log",
+    "update_visual_taste",
     "rebuild_image",
     "set_disk",
     "delete_recipe",
@@ -1879,7 +1881,8 @@ async def _execute_step(session: AgentSession, step: dict[str, Any]) -> str:
     # re-prompts the model to emit it as a card (seen live 2026-09-21 22:45:
     # the AI mixed edit_guidelines into a generation plan and the guidelines
     # were edited with NO user approval).
-    if action_type in ("edit_guidelines", "edit_recipe_notes", "edit_model_notes"):
+    if action_type in ("edit_guidelines", "edit_recipe_notes", "edit_model_notes",
+                       "update_visual_taste", "request_visual_log"):
         raise RuntimeError(
             f"{action_type} cannot run inside an autonomous plan — it requires user approval. "
             f"Emit it as a standalone ```app-actions block (a single {action_type} action) so the "

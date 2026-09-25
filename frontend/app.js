@@ -3167,6 +3167,42 @@ async function sendAskAi() {
     }
 }
 
+/* ANALYZE WITH AI VISION (user-approved plan 2026-09-25, visual taste
+   analysis): sends the CURRENT viewer image (pixels attached, downscaled) to
+   the AI with a fixed analysis prompt — no typing needed. The AI's mandatory
+   VISUAL ANALYSIS PROTOCOL (injected server-side whenever images ride along)
+   produces the per-criterion taste analysis + prediction and asks for the
+   user's verdict. One image at a time — the viewer is the only entry point;
+   the comparison pane keeps its own include-images send. */
+async function sendAnalyzeVision() {
+    const item = galleryItems[viewerIndex];
+    if (!item) {
+        toast("No image is selected for analysis.", "error");
+        return;
+    }
+    if (viewerIsVideo || /\.(mp4|webm)$/i.test(item.name || "")) {
+        toast("AI Vision analysis works on images only — videos cannot be analyzed.", "error");
+        return;
+    }
+    const imageData = await downscaleImageToDataUrl(item.url);
+    if (!imageData) {
+        toast("Could not prepare the image for the AI — analysis cancelled.", "error");
+        return;
+    }
+    const header = "[ANALYZE WITH AI VISION — the user clicked the Analyze button in the image viewer. Perform the VISUAL ANALYSIS PROTOCOL on the ATTACHED PICTURE: observe every criterion, hunt mismatches first, predict the user's reaction per criterion, then ask for the user's verdict. This is NOT a generation request — do not propose a plan.]";
+    closeViewer();
+    if (assistantPanelBridge) assistantPanelBridge(true);
+    $("assistant-input").value = `${header}\n\nImage: ${item.name}\n\nAnalyze this image against my visual taste profile and predict how I would feel about it.`;
+    if (sendAssistantMessageBridge) {
+        pendingAssistantImageData = imageData;
+        sendAssistantMessageBridge();
+        pendingAssistantImageData = null;
+        log(`[Dashboard] AI Vision analysis sent for ${item.name} (image attached).`, "ok");
+    } else {
+        log("[Dashboard] AI Vision analysis prepared but the assistant sender is not ready yet — the text is in the AI input box.", "warn");
+    }
+}
+
 function closeViewer() {
     $("viewer-overlay").hidden = true;
     // Stop any playing video so audio never lingers after close.
@@ -5027,6 +5063,8 @@ async function init() {
     // ASK-AI PANE listeners (user mandate 2026-09-23, Mods_to_make.md "Now").
     $("viewer-ask-ai").addEventListener("click", viewerToggleAsk);
     $("ask-ai-send").addEventListener("click", sendAskAi);
+    // ANALYZE WITH AI VISION (user-approved plan 2026-09-25).
+    $("viewer-analyze").addEventListener("click", sendAnalyzeVision);
     // COMPARE PANE + EXPERIMENT HISTORY listeners (user request 2026-09-24,
     // Mods_to_make.md "Now").
     $("viewer-compare").addEventListener("click", viewerToggleCompare);
@@ -5269,6 +5307,11 @@ async function init() {
             case "edit_recipe_notes": return `edit recipe notes (${action.recipe_id || "?"}): replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace).slice(0, 400)}"`;
             case "edit_model_notes": return `edit model knowledge (${action.filename || "?"}) field ${action.field || "?"}: ${action.value !== undefined && action.value !== null ? `set to ${JSON.stringify(action.value).slice(0, 300)}` : `replace "${String(action.find || "").slice(0, 300)}" with "${String(action.replace).slice(0, 300)}"`}`;
             case "request_raw_access": return `request permission to view raw data (${action.scope || "recent tracking history"})`;
+            case "request_visual_log": return `request permission to view the visual calibration log${action.criterion ? ` (criterion: ${action.criterion})` : ""}`;
+            case "update_visual_taste": {
+                const ups = Object.entries(action.updates || {}).map(([k, v]) => `${k}: ${v}`).join("; ");
+                return `update the visual taste profile (${ups || "no lines"})${action.round ? " + record one calibration round" : ""}`;
+            }
             case "record_feedback": return `record feedback on ${action.output}`;
             case "collect_feedback": return `ask for feedback on ${action.output}`;
             case "add_listener": return `register a reactive listener: when ${(action.condition || {}).event || "?"} fires, ${action.response || "act"}`;
@@ -5683,6 +5726,31 @@ async function init() {
             const info = document.createElement("div");
             info.className = "diff-box";
             info.textContent = `+ The AI asks PERMISSION to view raw data (${action.scope || "recent tracking history"}) for: ${action.reason || "your request"}. Approving attaches a one-off digest to the next message ONLY — nothing raw is ever fed by default.`;
+            card.appendChild(info);
+        } else if (action.type === "request_visual_log") {
+            // VISUAL TASTE ANALYSIS (user-approved plan 2026-09-25): consent
+            // gate for the AI's own calibration log (its past predictions vs
+            // the user's verdicts). Approving attaches the log to the NEXT
+            // message only — never fed automatically.
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            info.textContent = `+ The AI asks PERMISSION to view its visual calibration log${action.criterion ? ` (criterion: ${action.criterion})` : ""} for: ${action.reason || "your request"}. Approving attaches the log to the next message ONLY.`;
+            card.appendChild(info);
+        } else if (action.type === "update_visual_taste") {
+            // VISUAL TASTE MEMORY (user-approved plan 2026-09-25): the AI
+            // proposes distilled taste lines for the visual profile (+ an
+            // optional calibration round). The USER approves before anything
+            // is written to visual_taste.json.
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            const ups = Object.entries(action.updates || {});
+            const lines = ups.length
+                ? ups.map(([k, v]) => `    ${k}: ${String(v)}`).join("\n")
+                : "    (no criterion lines)";
+            info.textContent = `+ Update the VISUAL TASTE PROFILE for: ${action.reason || "the calibration round"}\n` +
+                `New/changed taste lines:\n${lines}` +
+                (action.notes ? `\n    general notes: ${String(action.notes)}` : "") +
+                (action.round ? `\n    + records ONE calibration round for ${String((action.round || {}).image || "an image")} (accuracy tally updated).` : "");
             card.appendChild(info);
         } else if (action.type === "edit_workflow") {
             const info = document.createElement("div");
@@ -6242,6 +6310,39 @@ async function init() {
                 if (!res.ok) throw new Error(res.error || "Edit rejected");
                 const marked = res.episodes_marked ? ` (${res.episodes_marked} episode(s) distilled.)` : "";
                 return (res.message || "Guidelines updated.") + marked;
+            }
+            case "request_visual_log": {
+                // VISUAL TASTE ANALYSIS consent gate (user-approved plan
+                // 2026-09-25): approving fetches the calibration log ONCE and
+                // hands it to the AI as the next chat message.
+                const qs = new URLSearchParams();
+                if (action.criterion) qs.set("criterion", String(action.criterion));
+                if (action.limit) qs.set("limit", String(action.limit));
+                const res = await api(`/api/assistant/visual-taste/log${qs.toString() ? `?${qs}` : ""}`);
+                const logText = res?.log || "(the calibration log could not be loaded)";
+                setTimeout(() => {
+                    $("assistant-input").value =
+                        `[VISUAL CALIBRATION LOG — the user APPROVED your request${action.criterion ? ` (criterion: ${String(action.criterion)})` : ""}. Use this ONLY for the current request and do NOT treat it as durable memory; durable taste lines belong in the visual profile via update_visual_taste.]\n\n` +
+                        logText;
+                    sendAssistantMessage();
+                }, 300);
+                return "Visual calibration log approved — attaching it to the next message.";
+            }
+            case "update_visual_taste": {
+                // USER-APPROVED VISUAL-TASTE WRITE (user-approved plan
+                // 2026-09-25): the ONLY path that writes visual_taste.json.
+                const res = await api("/api/assistant/visual-taste/apply", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        updates: action.updates && typeof action.updates === "object" ? action.updates : {},
+                        notes: action.notes ?? null,
+                        reason: action.reason || "",
+                        round: action.round && typeof action.round === "object" ? action.round : null,
+                    }),
+                });
+                if (!res.ok) throw new Error(res.error || "Visual-taste update rejected");
+                const roundNote = res.round_recorded ? " Calibration round recorded." : "";
+                return (res.message || `Visual taste profile updated (${(res.applied || []).length} change(s)).`) + roundNote;
             }
             case "request_raw_access": {
                 // USER PERMISSION GATE (user mandate 2026-08-25): raw data is

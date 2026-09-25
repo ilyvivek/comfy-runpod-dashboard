@@ -156,6 +156,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("description cleaner (2026-09-23)", "_clean_description", "name"),
     ],
     "backend.agent_loop": [
+        # 2026-09-25 (user-approved plan): visual-taste actions refused inside
+        # autonomous plans (they are approval-gated cards).
+        ("visual-taste plan refusal (2026-09-25)", "cannot run inside an autonomous plan", "string"),
         # 2026-09-24 (Mods_to_make.md "Now" line 3, UI merge): the agent's
         # launch_pod shares the manual path's boot-stage / live-download /
         # pod-ready relays, so the four boot lights + ready toast track agent
@@ -189,7 +192,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall history never-again list (2026-09-23)", "now in the never-again list", "string"),
     ],
     "backend.main": [
-        # 2026-09-24 (Mods_to_make.md "Now" line 3, UI merge): the guarded
+        # 2026-09-25 (user-approved plan): visual-taste apply + log endpoints.
+        ("visual-taste apply endpoint (2026-09-25)", "/api/assistant/visual-taste/apply", "string"),
+        ("visual-taste log endpoint (2026-09-25)", "/api/assistant/visual-taste/log", "string"),
         # module-level pod-ready relay shared by the manual, agent, and
         # queue-worker launch paths.
         ("shared pod-ready relay (2026-09-24)", "Pod-ready already announced for this launch", "string"),
@@ -331,11 +336,30 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # jobs (status + prompt excerpt + model count) are listed in the
         # snapshot so the AI can see what is already enqueued.
         ("generation queue in snapshot (2026-09-24)", "GENERATION QUEUE:", "string"),
+        # 2026-09-25 (user-approved plan): VISUAL TASTE ANALYSIS — the
+        # mandatory per-criterion image analysis + the visual taste profile.
+        ("visual analysis protocol (2026-09-25)", "VISUAL ANALYSIS PROTOCOL (MANDATORY", "string"),
+        # MARKER LESSON (2026-09-25): the profile TEXT lives in visual_taste.py,
+        # not in assistant.py's co_consts — the assistant-side marker must point
+        # at a string constant in assistant.py itself (the injection log line).
+        ("visual taste profile in snapshot (2026-09-25)", "Visual taste profile included in the snapshot", "string"),
+        ("update_visual_taste action doc (2026-09-25)", "update_visual_taste", "string"),
+        ("request_visual_log action doc (2026-09-25)", "request_visual_log", "string"),
+    ],
+    "backend.visual_taste": [
+        # 2026-09-25 (user-approved plan): the visual taste storage module.
+        ("visual taste module (2026-09-25)", "VISUAL TASTE PROFILE (what the user's preferences LOOK like", "string"),
+        ("calibration round recorder (2026-09-25)", "record_calibration_round", "name"),
+        ("calibration log renderer (2026-09-25)", "render_calibration_log", "name"),
     ],
     "backend.model_tracking": [
         # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.
         ("color grading criterion (2026-09-24)", "color_grading", "string"),
         ("color grading label (2026-09-24)", "Color grading", "string"),
+        # 2026-09-25 (user-approved plan): six new visual-analysis criteria.
+        ("hands & feet criterion (2026-09-25)", "hands_feet", "string"),
+        ("depth of field criterion (2026-09-25)", "depth_of_field", "string"),
+        ("eye quality criterion (2026-09-25)", "eyes", "string"),
     ],
     "backend.experiments": [
         # 2026-09-24 (Mods_to_make.md "Now"): comparison-experiment history +
@@ -481,6 +505,7 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "READ EVERY MODEL BEFORE CHOOSING"),
         ("dist/assistant_knowledge.md", "COMPARISON TAGS (user request 2026-09-24)"),
         ("dist/assistant_knowledge.md", "NO STRENGTH CLAMP (user mandate 2026-09-25)"),
+        ("dist/assistant_knowledge.md", "Visual taste analysis (user-approved plan 2026-09-25)"),
     ]
     for path, marker in data_file_markers:
         try:

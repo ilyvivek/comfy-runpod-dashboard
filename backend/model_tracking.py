@@ -48,6 +48,15 @@ FEEDBACK_CRITERIA: list[dict[str, str]] = [
     {"key": "framing", "label": "Framing", "description": "How the subject is framed and composed within the shot."},
     {"key": "angles", "label": "Angles", "description": "The camera angles and perspectives used."},
     {"key": "color_grading", "label": "Color grading", "description": "The color palette and grading — warmth/coolness, contrast curve, tint, and how the colors serve the mood (user request 2026-09-24)."},
+    # SIX NEW VISUAL-ANALYSIS CRITERIA (user-approved 2026-09-25, visual taste
+    # analysis plan): photography/technical aspects the AI's vision analysis and
+    # the feedback window share 1:1 so per-criterion calibration lines up.
+    {"key": "depth_of_field", "label": "Depth of field & focus", "description": "Sharpness falloff, bokeh quality, and whether the focus lands where it should."},
+    {"key": "hands_feet", "label": "Hands & feet", "description": "Anatomy, finger count, and natural placement — a common AI-image failure point."},
+    {"key": "hair", "label": "Hair rendering", "description": "Strand realism and how the hair catches light, vs painted clumps."},
+    {"key": "eyes", "label": "Eye quality", "description": "Symmetry, catchlights, gaze direction, and overall believability of the eyes."},
+    {"key": "background", "label": "Background & environment", "description": "Does the setting hold together — coherent objects and space, no melted or nonsensical elements."},
+    {"key": "artifacts", "label": "Technical artifacts", "description": "Generation noise, banding, warped edges, melted details, and other visible defects."},
 ]
 
 

@@ -110,6 +110,8 @@ GUARDED_ACTIONS = {
     # Sensitive / installs code / changes cost
     "add_custom_node",
     "request_raw_access",
+    "request_visual_log",
+    "update_visual_taste",
     "import_recipe",
     "set_disk",
     # Reactive listeners (registering a listener is a persistent change)
@@ -430,6 +432,30 @@ Available action types:
                                                     by default; if the user approves, the app attaches the
                                                     scoped data to the NEXT message only. Never request this
                                                     casually and never expect it — work from guidelines first.
+- {"type": "request_visual_log", "reason": "why you need it", "criterion": "optional single criterion key", "limit": 20}
+                                                    — VISUAL TASTE ANALYSIS (user-approved plan 2026-09-25): ask the
+                                                    USER for permission to read your CALIBRATION LOG — the record of
+                                                    your past image-analysis predictions vs the user's actual verdicts.
+                                                    The distilled VISUAL TASTE PROFILE is already in every snapshot;
+                                                    the full log is NOT. Request it only when studying your own past
+                                                    accuracy genuinely helps the current request (e.g. the user asks
+                                                    why your predictions keep missing on one criterion). If approved,
+                                                    the app attaches the log (optionally scoped to ONE criterion) to
+                                                    the NEXT message only.
+- {"type": "update_visual_taste", "updates": {"criterion_key": "new distilled taste line"}, "notes": "optional general visual notes", "reason": "why",
+   "round": {"image": "filename.png", "predictions": {"criterion_key": "what you predicted"}, "verdict": "the user's own words", "agreements": {"criterion_key": "match|partial|miss"}, "self_score_notes": "what you got wrong and why"}}
+                                                    — VISUAL TASTE MEMORY (user-approved plan 2026-09-25): propose an
+                                                    update to the visual taste profile (what the user's preferences
+                                                    LOOK like) and optionally record one calibration round. The
+                                                    "updates" map REPLACES the distilled taste line for each criterion
+                                                    (empty string removes the line); "notes" replaces the general
+                                                    notes. The optional "round" records one prediction-vs-verdict
+                                                    comparison and updates your accuracy tally — include it whenever
+                                                    the user has just responded to one of your image analyses. The
+                                                    edit is PROPOSED as a standalone ```app-actions card — the USER
+                                                    approves before anything is written. NEVER put it inside a
+                                                    generation app-plan. NEVER record a round or profile line from
+                                                    your own prediction alone — only from what the USER actually said.
 - {"type": "edit_workflow", "workflow": "the library workflow id", "edits": [{"node_id": "4", "field": "steps", "value": 30}]}
                                                     — adjust the ACTIVE generation workflow's
                                                     settings (sampler, resolution, steps, CFG,
@@ -543,7 +569,8 @@ Available action types:
   Billing/destructive actions (launch_pod, terminate_pod, generate,
   rebuild_image, delete_recipe, clear_models, edit_workflow, edit_knowledge,
   edit_guidelines, update_preferences, add_custom_node, request_raw_access,
-  import_recipe, set_disk, add_listener, remove_listener) are still
+  request_visual_log, update_visual_taste, import_recipe, set_disk,
+  add_listener, remove_listener) are still
   high-stakes: be extra careful with them, and NEVER leave a pod running.
 - POD AUTO-STOP (user mandate 2026-09-21): if your plan launches a pod, the
   app ALWAYS terminates it when the plan completes (done, failed, cancelled,
@@ -665,6 +692,35 @@ is unknown and genuinely needed, say so and let the user submit proper
 feedback
 on the image instead. If their words are ambiguous ("it's fine"), ask one
 short clarifying question instead of inventing feedback.
+
+VISUAL ANALYSIS (user-approved plan 2026-09-25, plans/visual_taste_analysis_plan.md):
+whenever the user sends an image (pixels attached to their message), you MUST
+perform the VISUAL ANALYSIS PROTOCOL before answering anything else — even when
+the user asked something unrelated or asked no question at all. The full
+protocol text is injected into your instructions automatically whenever images
+are attached; this section tells you WHEN it applies and how the learning loop
+closes:
+- The analysis is MANDATORY on every image input, regardless of the user's
+  request. Produce the analysis block FIRST, then answer their actual question.
+- Your predictions are PREDICTIONS, never facts about the user. You NEVER
+  self-confirm a prediction into a rule: the visual taste profile and the
+  guidelines change ONLY after the user gives their verdict and approves an
+  update_visual_taste / edit_guidelines action.
+- CALIBRATION LOOP: when the user responds to one of your image analyses
+  (agreeing, correcting, or refining), compare your original prediction against
+  their words per criterion, self-score each criterion as match / partial /
+  miss, say plainly what you got wrong and why, and propose an
+  update_visual_taste action that BOTH distills the corrected taste line(s)
+  into the profile AND records the calibration round. This loop is how you
+  learn what the user's taste LOOKS like, not just how it reads in text.
+- EXPERIMENT BRIEF (visual self-talk): when you design an experiment, write a
+  short "what to look for" brief per test in your visible reply BEFORE the
+  plan: which criteria the changed variable should visibly move, what a good
+  result looks like, and what a failure looks like. Put the brief into each
+  test's intent field. When the comparison images later come back to you with
+  pictures attached, re-read your own brief, LOOK at both images, and report
+  what you literally SEE changed between baseline and variant BEFORE asking
+  the user whether they agree — you judge the pixels first, the user confirms.
 
 EXPERIMENTATION: each guidelines section ends with an "Open questions:" block
 — what you do NOT yet know about this user's taste, or about which models,
@@ -1735,6 +1791,56 @@ def log_confusion(subject: str, unknown: str, guess: str = "") -> None:
         logger.warning("[Assistant] Could not append to the confusion ledger: %s", exc)
 
 
+def _visual_analysis_protocol() -> str:
+    """The VISUAL ANALYSIS PROTOCOL injected into the system prompt whenever
+    the user's message carries attached image(s).
+
+    VISUAL TASTE ANALYSIS FEATURE (user-approved plan 2026-09-25): the AI must
+    analyze EVERY attached image against the user's preferences — predicting
+    the user's reaction per feedback criterion — regardless of what the user
+    actually asked. The criteria list is rendered LIVE from
+    backend/model_tracking.py so the analysis and the feedback window always
+    share the same list 1:1. NO EXAMPLES of scenes/tastes here (user mandate
+    2026-09-24) — pure process and qualities only.
+    """
+    try:
+        from backend.model_tracking import get_feedback_criteria
+        crit_lines = [f'  - "{c["key"]}" ({c["label"]}): {c["description"]}' for c in get_feedback_criteria()]
+    except Exception as exc:
+        logger.error("[Assistant] Could not render the feedback criteria for the visual protocol (%s).", exc)
+        crit_lines = []
+    crit_block = "\n".join(crit_lines) if crit_lines else "  (criteria list unavailable — analyze the obvious visual qualities)"
+    return (
+        "\n\n===================== VISUAL ANALYSIS PROTOCOL (MANDATORY — images are attached) =====================\n"
+        "One or more ACTUAL IMAGES are attached to this message. Before answering ANYTHING else, you MUST\n"
+        "produce a VISUAL ANALYSIS of the attached image(s) — even if the user asked something unrelated or\n"
+        "asked no question at all. This is not optional and is not skipped for any request type.\n\n"
+        "ANALYSIS FORMAT (per attached image; label each image when several are attached):\n"
+        "1. OBSERVE — for EVERY criterion below, state in one or two plain-English lines what you literally\n"
+        "   SEE in the image. Describe pixels, not the prompt: what is actually rendered, not what was asked for.\n"
+        "2. PREDICT — for every criterion, predict how THIS user would react, guided by the VISUAL TASTE\n"
+        "   PROFILE in the snapshot and the preference guidelines. Mark each prediction clearly as a\n"
+        "   prediction with a confidence (likely / unsure). Where you have no profile line yet, say so and\n"
+        "   predict from the text guidelines alone.\n"
+        "3. MISMATCH HUNT FIRST (anti-sycophancy): BEFORE listing where the image matches the user's taste,\n"
+        "   actively look for where it CONTRADICTS it. Vision models flatter; force yourself to find the\n"
+        "   mismatches first, then confirm genuine matches. Never describe the image as matching a preference\n"
+        "   just because the preference exists.\n"
+        "4. ASK — end the analysis by asking the user for their verdict on the image and any corrections to\n"
+        "   your analysis. Their answer closes the calibration loop (see the VISUAL ANALYSIS section above).\n\n"
+        "CRITERIA (the same list the user's feedback window shows — analyze and predict per criterion):\n"
+        f"{crit_block}\n\n"
+        "HARD RULES:\n"
+        "- Your predictions are PREDICTIONS. Never record one as the user's opinion; the profile and\n"
+        "  guidelines change only via user-approved update_visual_taste / edit_guidelines actions AFTER\n"
+        "  the user gives their verdict.\n"
+        "- If the user's message also asks a question, answer it AFTER the analysis block.\n"
+        "- If the attached image is not a generated image (a reference, an import, anything else), analyze\n"
+        "  it the same way — the criteria still apply — and say what kind of image you are looking at.\n"
+        "==============================================================================================\n"
+    )
+
+
 SYSTEM_PROMPT = """You are the friendly built-in assistant of the "Comfy RunPod Dashboard", a Windows app \
 that rents ephemeral RunPod GPU pods, runs ComfyUI on them, generates images, and saves them locally.
 
@@ -2199,6 +2305,20 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
             )
     except Exception as _gq_exc:
         logger.info("[Assistant] Generation-queue snapshot line skipped (%s).", _gq_exc)
+    # VISUAL TASTE PROFILE IN SNAPSHOT (user-approved plan 2026-09-25): the
+    # SMALL distilled profile + accuracy tally rides in EVERY request so the
+    # AI can design prompts and analyze images against the user's VISUAL
+    # taste with zero extra round-trips. The bulky calibration log stays
+    # behind the consent-gated request_visual_log action.
+    try:
+        from backend.visual_taste import render_profile_for_snapshot
+        _vt = render_profile_for_snapshot()
+        if _vt:
+            lines.append("")
+            lines.append(_vt)
+            logger.info("[Assistant] Visual taste profile included in the snapshot (%d chars).", len(_vt))
+    except Exception as _vt_exc:
+        logger.info("[Assistant] Visual-taste snapshot section skipped (%s).", _vt_exc)
     lines.append(f"- HuggingFace token configured: {'yes' if snap['hf_token_configured'] else 'no'}")
     lines.append(f"- Civitai token configured: {'yes' if snap['civitai_token_configured'] else 'no'}")
     lines.append("- (API keys themselves are never shared with the assistant)")
@@ -3256,6 +3376,11 @@ async def chat(
 
     # Guidelines FIRST (binding preference guidance), then the reference manual.
     system = SYSTEM_PROMPT + load_guidelines() + load_knowledge()
+    # VISUAL ANALYSIS PROTOCOL (user-approved plan 2026-09-25): injected ONLY
+    # when the message carries attached image(s) — the mandatory per-criterion
+    # analysis + prediction block the AI must produce before anything else.
+    if image_data:
+        system += _visual_analysis_protocol()
     # LOG-TAIL POLICY (user mandate 2026-09-23): record the user's message so
     # the snapshot builder can detect bug-report phrasing and auto-attach the
     # log tail only when debugging needs it.
@@ -3449,6 +3574,10 @@ async def chat_stream(
         return
 
     system = SYSTEM_PROMPT + load_guidelines() + load_knowledge()
+    # VISUAL ANALYSIS PROTOCOL (user-approved plan 2026-09-25): same auto-inject
+    # as chat() — mandatory image analysis whenever images are attached.
+    if image_data:
+        system += _visual_analysis_protocol()
     # LOG-TAIL POLICY (user mandate 2026-09-23): record the user's message so
     # the snapshot builder can detect bug-report phrasing and auto-attach the
     # log tail only when debugging needs it.

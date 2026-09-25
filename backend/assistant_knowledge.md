@@ -1760,6 +1760,51 @@ Key properties:
   bounded one-off digest to the NEXT message only; nothing raw is ever fed by
   default.
 
+### Visual taste analysis (user-approved plan 2026-09-25)
+
+The AI can LOOK at images and calibrate its understanding of the user's VISUAL
+taste — what the user's preferences look like in pixels, not just in text.
+
+- **STORAGE — `visual_taste.json`** (next to the exe, seeded on first run):
+  - `profile` — the SMALL distilled layer, AUTO-INJECTED into every snapshot:
+    per-criterion taste lines (what the user's preferences look like), general
+    notes, and an accuracy tally (match / partial / miss per criterion).
+  - `calibration_log` — the LARGE layer: every analysis round (image, timestamp,
+    per-criterion prediction, the user's verdict, agreement marks, self-score
+    notes). NEVER fed automatically; reachable only via `request_visual_log`.
+- **MANDATORY AUTO-ANALYSIS:** whenever a message carries attached image(s), a
+  VISUAL ANALYSIS PROTOCOL is injected into the system prompt. The AI MUST
+  produce the analysis BEFORE answering anything else — observe every criterion
+  (the SAME list the feedback window shows, rendered live from
+  backend/model_tracking.py), hunt MISMATCHES against the profile first
+  (anti-sycophancy), predict the user's reaction per criterion, then ask for
+  the user's verdict. This happens even when the user asked something unrelated.
+- **CALIBRATION LOOP:** when the user responds to an analysis, the AI compares
+  its prediction to their words per criterion, self-scores match / partial /
+  miss, states what it got wrong, and proposes ONE `update_visual_taste` action
+  that distills the corrected taste line(s) AND records the round (updating the
+  accuracy tally). Predictions NEVER self-confirm — every write needs the
+  user's approval card.
+- **NEW ACTIONS (both approval-gated, never inside a plan):**
+  - `update_visual_taste` — {updates: {criterion: "new taste line"}, notes,
+    reason, round: {image, predictions, verdict, agreements, self_score_notes}}.
+    The ONLY write path to visual_taste.json.
+  - `request_visual_log` — consent gate for reading the calibration log
+    (optionally scoped to one criterion). Approving attaches the log to the
+    NEXT message only.
+- **"Analyze with AI Vision" button** (image viewer): sends the current image
+  (pixels attached) with a fixed analysis prompt — no typing. One image at a
+  time; the comparison pane keeps its own include-images send.
+- **EXPERIMENT BRIEF (visual self-talk):** when designing experiments, the AI
+  writes a per-test "what to look for" brief (which criteria the variable
+  should move, what good/failure looks like) in its reply and into each test's
+  intent. When comparison images return with pictures attached, it re-reads
+  its brief, judges the pixels FIRST, and reports what it literally sees
+  changed before asking the user to confirm.
+- **GENERATION USE:** the auto-injected VISUAL TASTE PROFILE is BINDING input
+  for prompt design (read it during DIVERGE-THEN-SEASON STEP 4 alongside the
+  guidelines tiers).
+
 ## 12. The Model Library
 
 The user maintains a LOCAL model library (the BUILDING BLOCKS in your

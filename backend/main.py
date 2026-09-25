@@ -3187,6 +3187,60 @@ async def assistant_guidelines_apply(req: GuidelinesEditRequest) -> dict[str, An
     return result
 
 
+# ---------------- VISUAL TASTE ANALYSIS (user-approved plan 2026-09-25) ----------------
+# The AI's visual memory lives in visual_taste.json (next to the exe). Writes
+# happen ONLY through the user-approved update_visual_taste action card; the
+# calibration log is read ONLY through the user-approved request_visual_log
+# action. Nothing is ever written or fed automatically.
+
+class VisualTasteUpdateRequest(BaseModel):
+    """One user-approved visual-taste profile update (+ optional calibration round)."""
+    updates: dict[str, str] = {}
+    notes: str | None = None
+    reason: str = ""
+    round: dict[str, Any] | None = None
+
+
+@app.post("/api/assistant/visual-taste/apply")
+async def assistant_visual_taste_apply(req: VisualTasteUpdateRequest) -> dict[str, Any]:
+    """Apply ONE user-approved visual-taste profile update and optionally
+    record one calibration round (prediction vs the user's verdict)."""
+    from backend.visual_taste import apply_profile_updates, record_calibration_round
+
+    logger.info("[Server] User-approved visual-taste update: %d criterion line(s), round=%s (%.60s)",
+                len(req.updates), bool(req.round), req.reason)
+    result = apply_profile_updates(req.updates, req.notes)
+    if result.get("ok") and req.round:
+        try:
+            round_result = record_calibration_round(
+                image_name=str(req.round.get("image") or ""),
+                predictions=dict(req.round.get("predictions") or {}),
+                verdict=str(req.round.get("verdict") or ""),
+                agreements=dict(req.round.get("agreements") or {}),
+                self_score_notes=str(req.round.get("self_score_notes") or ""),
+            )
+            result["round_recorded"] = round_result.get("ok", False)
+            result["rounds_total"] = round_result.get("rounds", 0)
+        except Exception as exc:
+            logger.error("[Server] Could not record the calibration round (%s) — the profile update still applied.", exc)
+            result["round_recorded"] = False
+    return result
+
+
+@app.get("/api/assistant/visual-taste/log")
+async def assistant_visual_taste_log(criterion: str = "", limit: int = 20) -> dict[str, Any]:
+    """Return the calibration log (rendered plain-English) for the
+    user-approved request_visual_log attach. Read-only; nothing is fed to the
+    AI automatically — the frontend attaches it to the NEXT message only."""
+    from backend.visual_taste import render_calibration_log
+
+    text = render_calibration_log(criterion=criterion or None, limit=limit)
+    return {"ok": True, "log": text}
+
+
+# ---------------- END VISUAL TASTE ANALYSIS ----------------
+
+
 @app.post("/api/assistant/clear-context")
 async def assistant_clear_context() -> dict[str, Any]:
     """CLEAR-CHAT CONTEXT RESET (fix 2026-09-22, user mandate).
