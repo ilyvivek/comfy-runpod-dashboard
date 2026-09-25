@@ -1,5 +1,41 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 142 (2026-09-25) — "MODS TO MAKE": VISION-PANE PARITY (5 FIXES) + INVESTIGATION ANSWERS (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user said "mods to make" (§20.1 protocol). Analysis table delivered (rule §20.2); 5 fix
+items implemented in ONE pass, ONE rebuild. (1) LINE 9 — Vision pane messages COPYABLE:
+`.viewer-analyze-convo, .viewer-analyze-convo * { user-select: text }` (style.css, same rule
+the AI panel has). (2) LINE 11 — SCROLL CONTAINMENT: `.feedback-overlay` + `.viewer-overlay`
+gained overflow:hidden + overscroll-behavior:contain (backdrop becomes a scroll container
+that swallows the wheel); consolidated contain rule for viewer panes, splitstage, strip,
+feedback/recipe/stall modal bodies + modals; `.viewer-analyze-convo` contained. Scrolling an
+overlay can NEVER scroll the homepage behind it; at top/bottom edge the wheel does nothing.
+(3) LINE 15 — NO-PLAN RULE: new HARD RULE in `_visual_analysis_protocol` (backend/assistant.py)
++ knowledge §Visual taste analysis (backend + dist copies synced): an image-analysis reply may
+ONLY propose approval cards — NEVER an app-plan block, generation action, or offer to generate;
+future-work ideas go in part 3 and STOP. Verify-gate markers: assistant module
+"NO GENERATION PLANS FROM AN ANALYSIS" + dist knowledge data-file marker. (4) LINE 17 —
+VISION-PANE APPROVE ALL: the cards bridge now renders a pane-local Approve All / Deny All bar
+(`.viewer-analyze-approvebar`, glassmorphic) with the SAME stop-on-failure rule; the
+update_visual_taste card was restyled from a plain text block to the RED/GREEN diff format
+(diff-add rows per criterion line + notes + round). (5) LINE 19 — MODEL THINKING IN THE VISION
+PANE: sendViewerAnalyze now handles "reasoning" stream events with the IDENTICAL collapsible
+"Thinking" toggle (copy button, scroll-lock algorithm, removed when no reasoning). INVESTIGATION
+ANSWERS (user may delete these mods): line 3 krea2filterbypass = Civitai URL rot (403/404);
+url_repair auto-fixed it (civitai.red → HF mirror, verified 200, saved to recipe_library) and
+later pods downloaded + USED the LoRA successfully — prevention already built in. Line 5 taste
+file: the SMALL distilled profile rides in EVERY snapshot (assistant.py render_profile_for_
+snapshot); the FULL calibration log is consent-gated via request_visual_log (next message
+only). Line 7 full-fidelity logging: ALREADY implemented session 141 ("Proposed action i/N" +
+"AI ACTION i/N", no slicing) — user prompted to move to To verify. Line 21 verified: full
+edits in logs + applies landed in dist/visual_taste.json (10:03:40 round present). Line 13
+analysis quality: good; the breast-shape lesson is already distilled into the profile notes.
+TO-VERIFY verdicts: line 25 GPU look-through KEEP (all working: threshold-once failures,
+NEITHER/ERROR classification, cooldowns match); line 27 viewer-focus guard implemented but
+never exercised (needs test); line 29 name-fallback implemented, never exercised (needs
+test); line 31 scroll-smoothness fix landed 09-24, needs user scroll test. VERIFY: node
+--check + py_compile PASS; build → ALL MARKERS IN BUNDLE (+2 new). PENDING: user verification
+(test steps in chat); user moves lines 7→To verify and deletes answered mods (3/5/13/21).
+
 **START HERE — SESSION 141 (2026-09-25) — APPROVE-ALL FAILURE ROOT-CAUSED + 6 PENDING EDITS SALVAGED MANUALLY + DOUBLE-APPLY GUARDS (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 (1) ROOT CAUSE (user report: Approve All failed on the exp-realism-sdxl-1 verdict cards): at
 06:45:43 + 06:45:45 the SAME edit_guidelines approval was applied TWICE (two identical POSTs —
