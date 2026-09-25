@@ -470,6 +470,27 @@ Guidelines:
   session; the pod stays up until the batch drains, then an AI-started pod
   auto-terminates. (standing method rule)
 
+## Prompting notes (user mandate 2026-09-25 — YOUR OWN prompting lessons)
+
+This section is YOUR living playbook for prompt construction. The app-side
+PROMPT SKELETON (in your instructions) is the unbreakable floor: every prompt
+addresses every category. These notes are YOUR tunable layer on top — record
+here what you learn about HOW to phrase and order prompt elements for better
+images. Maintain these notes ONLY through edit_guidelines proposals (the user
+approves each change). Rules for the notes:
+
+- Record qualities and processes, never configurations or example scenes.
+- One lesson per line, with a confidence tag (tentative / supported /
+  confirmed / context-dependent / revised).
+- When an experiment or user feedback teaches you that a phrasing choice
+  helped or hurt, propose recording it here.
+- Never let a note contradict the skeleton coverage rule — the notes refine
+  HOW you fill the skeleton, never WHETHER you fill it.
+
+Open questions:
+
+- (none yet — propose the first prompting lessons as you learn them)
+
 ## Speed discipline (user mandate 2026-09-23: fast answers, no minute-long deliberation, accuracy never sacrificed)
 
 Guidelines:

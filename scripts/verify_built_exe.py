@@ -209,9 +209,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall-search civitai.red first source (2026-09-23)", "Stall search civitai.red variant failed for", "string"),
         # 2026-09-24 (Mods_to_make.md "Now"): experiment endpoints + image-ID
         # resolution in chat + the comparison record on save.
-        # VERDICT REMOVED (user decision 2026-09-24): the marker now points at
-        # the unblind endpoint that replaced the verdict endpoint.
-        ("experiments unblind endpoint (2026-09-24)", "/api/experiments/unblind", "string"),
+        # BLINDING REMOVED (user decision 2026-09-25): the unblind endpoint is
+        # GONE — the marker now points at the full-group endpoint that serves
+        # the Experiment Viewer (every image from every run).
+        ("experiment full-group endpoint (2026-09-25)", "/api/experiments/group/", "string"),
         ("experiment run-batch endpoint (2026-09-24)", "/api/experiments/batch/", "string"),
         ("experiment comparison recorded log (2026-09-24)", "Experiment comparison recorded", "string"),
         ("chat image-ID resolution helper (2026-09-24)", "_with_experiment_refs", "name"),
@@ -256,6 +257,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("per-action full-fidelity behavior log (2026-09-25)", "AI ACTION %d/%d: %s", "string"),
         ("future-experiment ideas instruction (2026-09-25)", "FUTURE-EXPERIMENT IDEAS MUST BE SAVED", "string"),
         ("visibility over cinematics rule (2026-09-25)", "VISIBILITY OVER CINEMATICS", "string"),
+        # 2026-09-25 (Mods_to_make.md "Now" line 3): the PROMPT SKELETON hard
+        # rule + the mandatory SKELETON self-check line in every generation
+        # reply; blinding removal texts in the comparison-tags instructions.
+        ("prompt skeleton hard rule (2026-09-25)", "PROMPT SKELETON — EVERY CATEGORY, EVERY GENERATION", "string"),
+        ("skeleton self-check line (2026-09-25)", "SKELETON SELF-CHECK (mandatory, one short line", "string"),
+        ("blinding removed from comparison tags (2026-09-25)", "BLINDING REMOVED (user decision 2026-09-25)", "string"),
         # NEGATIVE CHECK: the old greedy end-of-reply regex (which deleted all
         # trailing prose and made the plan win over the actions) must be ABSENT.
         ("old greedy end-of-reply regex REMOVED (2026-09-25)", "app-actions\\s*(\\{.*\\})[^}]*$", "absent"),
@@ -391,11 +398,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     ],
     "backend.experiments": [
         # 2026-09-24 (Mods_to_make.md "Now"): comparison-experiment history +
-        # short user-typable image IDs + AI-controlled blinding.
+        # short user-typable image IDs. BLINDING REMOVED (user decision
+        # 2026-09-25): lift_blind is GONE — old "blinded" fields are stripped
+        # on load instead (the marker tracks the removal docstring).
         ("experiment history module (2026-09-24)", "New comparison group", "string"),
-        # VERDICT REMOVED (user decision 2026-09-24): lift_blind replaced
-        # set_verdict — the marker tracks the new log text.
-        ("experiment blinding lift (2026-09-24)", "Blinding LIFTED for group", "string"),
+        ("blinding removed — stripped on load (2026-09-25)", "BLINDING REMOVAL (user decision 2026-09-25)", "string"),
         ("experiment run-batch helper (2026-09-24)", "images_in_same_batch", "name"),
         ("image-ID assignment (2026-09-24)", "assign_image_id", "name"),
         ("chat image-ID resolver (2026-09-24)", "find_image_ids_in_text", "name"),
@@ -544,6 +551,12 @@ def main() -> int:
         # 2026-09-25 (Mods_to_make.md "Now" line 15): the no-plan rule is also
         # in the knowledge file (backend + dist copies kept in sync).
         ("dist/assistant_knowledge.md", "NO GENERATION PLANS FROM AN ANALYSIS"),
+        # 2026-09-25 (Mods_to_make.md "Now" lines 3+5): the prompt skeleton in
+        # the knowledge file + the blinding-removal wording; the guidelines
+        # Prompting notes section (the AI's own notes layer).
+        ("dist/assistant_knowledge.md", "PROMPT SKELETON (user mandate 2026-09-25"),
+        ("dist/assistant_knowledge.md", "BLINDING REMOVED (user decision 2026-09-25)"),
+        ("dist/assistant_guidelines.md", "Prompting notes (user mandate 2026-09-25"),
     ]
     for path, marker in data_file_markers:
         try:

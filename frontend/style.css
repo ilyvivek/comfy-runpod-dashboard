@@ -1281,8 +1281,8 @@ body.resizing .topbar { transition: none; }
    it. "contain" keeps the wheel inside the window; when the window is not
    scrollable or already at its top/bottom edge, scrolling further does
    NOTHING instead of scrolling the page behind. */
-.viewer-details-pane, .viewer-rate-pane, .viewer-splitstage, .viewer-strip,
-.feedback-body, .recipe-form-pane, .stall-body, .feedback-modal, .viewer-modal {
+.viewer-details-pane, .viewer-rate-pane, .viewer-strip, .experiment-grid-wrap,
+.experiment-info, .feedback-body, .recipe-form-pane, .stall-body, .feedback-modal, .viewer-modal {
     overscroll-behavior: contain;
 }
 /* Approve All / Deny All bar rendered INSIDE the AI Vision pane (user request
@@ -1953,9 +1953,126 @@ body.resizing .topbar { transition: none; }
     font-size: 12px; color: var(--text-1); word-break: break-word; line-height: 1.35;
 }
 
-/* ---------- Experiment comparison + history (user request 2026-09-24,
-   Mods_to_make.md "Now") — glassmorphic, same tokens as the rest of the UI ---------- */
+/* ---------- EXPERIMENT VIEWER (user decision 2026-09-25, Mods_to_make.md
+   "Now") — a full-screen window replacing the old compare pane + split view.
+   Glassmorphic, same tokens as the rest of the UI. ---------- */
 
+.experiment-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 1100;
+    background: rgba(8, 10, 16, 0.72);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    /* SCROLL CONTAINMENT (same rule as the other overlays, 2026-09-25):
+       scrolling the Experiment Viewer must NEVER scroll the page behind it. */
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
+.experiment-overlay[hidden] { display: none; }
+.experiment-window {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: rgba(15, 18, 28, 0.92);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+    overflow: hidden;
+}
+.experiment-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+}
+.experiment-head-meta {
+    flex: 1;
+    font-size: 12.5px;
+    color: var(--text-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.experiment-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 0;
+}
+.experiment-grid-wrap {
+    flex: 1;
+    min-width: 0;
+    overflow-y: auto;
+    padding: 16px;
+    overscroll-behavior: contain;
+}
+.experiment-grid { display: flex; flex-direction: column; gap: 12px; }
+.experiment-grid.exp-grid-stacked { display: flex; flex-direction: column; }
+.experiment-grid.exp-grid-multi {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    align-items: start;
+}
+.exp-run-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text-2);
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    margin-top: 4px;
+}
+.exp-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.03);
+    transition: border-color 0.15s ease;
+}
+.exp-tile:hover { border-color: var(--border-bright); }
+.exp-tile-img {
+    width: 100%;
+    height: auto;
+    max-height: 78vh;
+    object-fit: contain;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: rgba(0, 0, 0, 0.3);
+    cursor: zoom-in;
+}
+.exp-tile-label {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 0.4px;
+}
+.exp-tile-intent {
+    font-size: 11.5px;
+    color: var(--text-1);
+    line-height: 1.45;
+}
+.experiment-info {
+    width: 380px;
+    flex: 0 0 380px;
+    border-left: 1px solid var(--border);
+    padding: 14px 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+#exp-analyze-vision { width: 100%; margin: 10px 0; }
+#exp-analyze-convo { min-height: 120px; max-height: 40vh; }
+
+/* Variable line (kept from the old compare pane — same look). */
 .viewer-compare-variable {
     font-size: 12.5px;
     color: var(--warn);
@@ -1966,131 +2083,12 @@ body.resizing .topbar { transition: none; }
     margin-bottom: 10px;
     line-height: 1.45;
 }
-.viewer-compare-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-    margin-bottom: 10px;
-}
-.viewer-compare-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: rgba(255, 255, 255, 0.03);
-    transition: border-color 0.15s ease;
-}
-.viewer-compare-card:hover { border-color: var(--border-bright); }
-/* CHECKBOX PICK (2026-09-24 rework): each card's "Compare" checkbox decides
-   whether the image joins the split view + gets a feedback textbox. */
-.viewer-compare-pick {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    font-size: 11.5px;
-    font-weight: 600;
-    color: var(--text-1);
-    cursor: pointer;
-    user-select: none;
-}
-.viewer-compare-pick input { accent-color: var(--accent); cursor: pointer; width: 15px; height: 15px; }
-.viewer-compare-img {
-    width: 100%;
-    aspect-ratio: 1 / 1;
-    object-fit: contain;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: rgba(0, 0, 0, 0.3);
-    cursor: zoom-in;
-}
-.viewer-compare-label {
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--accent);
-    letter-spacing: 0.4px;
-}
-.viewer-compare-intent {
-    font-size: 11.5px;
-    color: var(--text-1);
-    line-height: 1.45;
-}
-.viewer-compare-blindnote {
-    font-size: 11.5px;
-    color: var(--text-2);
-    font-style: italic;
-    margin-bottom: 8px;
-}
-/* The "Split view" BUTTON was removed (user request 2026-09-24): ticking a
-   second image opens the split view automatically. */
 
-/* ---------- SPLIT-VIEW STAGE (2026-09-24 rework): every TICKED experiment
-   image shown LARGE in the main viewer area (2+ images). The JS sets
-   flex-direction from the real aspect ratios: column = all-landscape sets
-   STACKED VERTICALLY (each image gets the full width), row = sets with any
-   portrait image SIDE BY SIDE (each image gets the full height).
-   Glassmorphic tokens. ---------- */
-.viewer-splitstage {
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    gap: 8px;
-    padding: 10px;
-    border-radius: var(--radius);
-    overflow: auto;
-    position: relative;
-}
-.viewer-splitstage[hidden] { display: none; }
-.viewer-splitstage.landscape-pair { flex-direction: column; }   /* stacked vertically */
-.viewer-splitstage.portrait-pair  { flex-direction: row; flex-wrap: wrap; } /* side by side; wraps for 3+ */
-.viewer-split-half {
-    flex: 1 1 0;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: rgba(0, 0, 0, 0.25);
-    padding: 8px;
-    cursor: zoom-in;
-    transition: border-color 0.15s ease;
-}
-/* 3+ images side by side: each half keeps a readable minimum width and the
-   stage scrolls (overflow: auto above). */
-.viewer-splitstage.portrait-pair .viewer-split-half { min-width: 240px; }
-.viewer-split-half:hover { border-color: var(--border-bright); }
-.viewer-split-half img {
-    flex: 1 1 auto;
-    min-height: 0;
-    width: 100%;
-    object-fit: contain;
-    border-radius: 8px;
-    background: rgba(0, 0, 0, 0.3);
-}
-.viewer-split-label {
-    flex: 0 0 auto;
-    font-size: 12.5px;
-    font-weight: 700;
-    color: var(--accent);
-    letter-spacing: 0.4px;
-    text-align: center;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.viewer-split-label .split-role { color: var(--text-2); font-weight: 600; }
-
-/* COMPARISON FEEDBACK SLOTS (2026-09-24 rework): ONE LABELED textbox per
-   TICKED image in the compare pane — the label names the image ID (with a
-   tiny thumbnail) so the user always knows which box belongs to which
-   picture. COMPARE-ONLY height: 10 lines (~230px) per the user's follow-up
-   (the rate-pane + Ask-AI boxes stay at 20 lines). */
+/* EXPERIMENT FEEDBACK SLOTS (adapted from the removed compare pane, user
+   decision 2026-09-25): ONE LABELED textbox per image — every image, no
+   ticking. Compact height so the info panel scrolls comfortably. */
 .compare-feedback-slot { margin-bottom: 10px; }
-.compare-feedback-slot textarea { height: 230px; }
+.compare-feedback-slot textarea { height: 150px; }
 
 /* ---------- Stray-pod scanner (user mandate 2026-09-24, Mods_to_make.md
    line 19): glassmorphic rows matching the queue panel's look. ---------- */

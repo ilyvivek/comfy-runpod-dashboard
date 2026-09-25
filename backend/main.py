@@ -1701,10 +1701,12 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     logger.warning("[Server] Could not write experiment intent into the image metadata: %s", exc)
             # EXPERIMENT COMPARISON (user request 2026-09-24, Mods_to_make.md
             # "Now"): when this generation carries the AI's comparison tags
-            # (group / role / variable / blinded), assign the short
-            # user-typable IMAGE ID, embed the link into the PNG, and record it
-            # in the experiment history so the viewer can show the pair SIDE
-            # BY SIDE. The per-image intent field above is UNCHANGED.
+            # (group / role / variable), assign the short user-typable IMAGE
+            # ID, embed the link into the PNG, and record it in the experiment
+            # history so the Experiment Viewer can show the whole experiment.
+            # BLINDING REMOVED (user decision 2026-09-25): no blinded flag —
+            # all experiment info is always visible. The per-image intent
+            # field above is UNCHANGED.
             # RUN BATCHING (fix 2026-09-24, wrong-image bug): the agent run id
             # (experiment_run_id, injected by the AgentLoop) is recorded per
             # image so the compare pane only shows images from the SAME run —
@@ -1717,7 +1719,6 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     from backend import experiments as _experiments
                     from backend.image_metadata import write_experiment_metadata
                     _exp_variable = str(params.get("experiment_variable") or "").strip()
-                    _exp_blinded = bool(params.get("experiment_blinded", True))
                     _exp_run_id = str(params.get("experiment_run_id") or "").strip()
                     # ACTUAL PARAMS (user mandate 2026-09-25): record the
                     # values that were ACTUALLY submitted to ComfyUI so
@@ -1742,7 +1743,6 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                             group_id=_exp_group_raw,
                             role=_exp_role,
                             variable=_exp_variable,
-                            blinded=_exp_blinded,
                             image_id=_experiments.assign_image_id(),
                             filename=Path(_p).name,
                             date=Path(_p).parent.name,
@@ -1757,15 +1757,14 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                             "group": _group["group_id"],
                             "role": _exp_role,
                             "variable": _exp_variable,
-                            "blinded": _exp_blinded,
                             "image_id": _iid,
                             "run_id": _exp_run_id,
                         })
                         _exp_image_ids.append(_iid)
                     if _exp_image_ids:
                         logger.info(
-                            "[Server] Experiment comparison recorded: group='%s' role=%s run='%s' image_id(s)=%s blinded=%s",
-                            _exp_group_raw, _exp_role, _exp_run_id or "(none)", ",".join(_exp_image_ids), _exp_blinded,
+                            "[Server] Experiment comparison recorded: group='%s' role=%s run='%s' image_id(s)=%s",
+                            _exp_group_raw, _exp_role, _exp_run_id or "(none)", ",".join(_exp_image_ids),
                         )
                 except Exception as exc:
                     logger.warning("[Server] Could not record the experiment comparison: %s", exc)
@@ -1964,23 +1963,15 @@ async def experiments_batch(group_id: str, filename: str) -> dict[str, Any]:
     return {"ok": True, "images": images_in_same_batch(group, filename)}
 
 
-class ExperimentUnblindRequest(BaseModel):
-    group_id: str
-
-
-@app.post("/api/experiments/unblind")
-async def experiments_unblind(req: ExperimentUnblindRequest) -> dict[str, Any]:
-    """Lift the blinding of a comparison group.
-
-    VERDICT REMOVED (user decision 2026-09-24): sending comparison FEEDBACK
-    is now the trigger that ends the blind — the old separate
-    "verdict" feature (winner + note) is gone and is no longer tracked.
-    """
-    from backend.experiments import lift_blind
-    try:
-        group = lift_blind(req.group_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+@app.get("/api/experiments/group/{group_id}")
+async def experiments_group(group_id: str) -> dict[str, Any]:
+    """The FULL experiment group — every image from EVERY agent run
+    (user decision 2026-09-25: the Experiment Viewer always shows the
+    entire experiment, grouped and labeled by run)."""
+    from backend.experiments import get_group
+    group = get_group(group_id)
+    if group is None:
+        raise HTTPException(status_code=404, detail=f"No experiment group '{group_id}' exists.")
     return {"ok": True, "group": group}
 
 

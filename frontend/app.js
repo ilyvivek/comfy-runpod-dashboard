@@ -2342,12 +2342,15 @@ let viewerZoom = 1.0;            // 1 = fit-to-window
 let viewerPanX = 0, viewerPanY = 0;
 let viewerIsVideo = false;
 let viewerDetailsOpen = false;
-let viewerCompareOpen = false;   // COMPARE pane state (experiment pairs, 2026-09-24)
-let viewerCompareGroup = null;   // the experiment group currently shown in the Compare pane
-let viewerSplitOpen = false;     // SPLIT VIEW state (user request 2026-09-24): ticked images LARGE
-let viewerSplitImages = [];      // the TICKED experiment images shown in the split view
-let viewerSplitSelection = new Set(); // image_ids ticked in the compare pane (checkbox, 2026-09-24 rework)
-let viewerCompareSeedPending = false; // true right after the pane opens — seed the selection with the viewed image ONLY (user decision: no other image is pre-ticked)
+// EXPERIMENT VIEWER (user decision 2026-09-25): a full-screen window that
+// shows the WHOLE experiment (every run's images) + its info + the AI Vision
+// analysis conversation. It REPLACES the old compare pane + split view.
+let expViewerOpen = false;       // the Experiment Viewer overlay is open
+let expViewerGroup = null;       // the FULL group object (all runs) currently shown
+let expAnalyzeGroupId = "";      // which group the analysis conversation belongs to
+let expAnalyzeHistory = [];      // the Experiment Viewer's AI Vision conversation
+let expAnalyzeBusy = false;      // a streaming turn is in flight
+let expAnalyzeImages = [];       // data URLs re-attached on every analysis turn
 let viewerStripHidden = false;   // persisted in localStorage
 let viewerMetaCache = null;      // /api/outputs/metadata (recipe summaries)
 let viewerMetaRefreshedFor = ""; // image name we last force-refreshed metadata for (loop guard)
@@ -2401,20 +2404,16 @@ function openViewer(index, opts = {}) {
     // AI VISION analyze pane resets too — a stale conversation must never
     // bleed onto the NEW image (user request 2026-09-25).
     viewerResetAnalyze();
-    // COMPARE pane resets too (it re-targets the NEW image; user request
-    // 2026-09-24) — the ⚖ Compare button only appears when the new image
-    // belongs to a comparison experiment (checked once metadata arrives).
-    viewerCompareOpen = false;
-    $("viewer-compare-pane").hidden = true;
-    $("viewer-compare").hidden = true;
-    // SPLIT VIEW (user request 2026-09-24) closes on every open/navigation so
-    // the normal single-image stage is always restored first.
-    viewerCloseSplit();
+    // The 🧪 Open Experiment button only appears when the new image belongs
+    // to a comparison experiment (checked once metadata arrives). The
+    // Experiment Viewer is its own overlay — it never bleeds into the viewer.
+    const expBtn = $("viewer-open-experiment");
+    if (expBtn) expBtn.hidden = true;
     $("viewer-overlay").hidden = false;
     renderViewerStrip();
     renderViewerDetails();
     applyViewerTransform();
-    ensureViewerMeta().then(() => updateCompareButton());
+    ensureViewerMeta().then(() => updateExperimentButton());
     log(`[Dashboard] Viewer opened: ${item.name} (${viewerIndex + 1}/${galleryItems.length}).`);
     // Re-open the rate pane for the NEW image when navigating with it open,
     // or when the caller asked for it (openFeedbackModal).
@@ -2482,7 +2481,6 @@ function viewerOpenRate(existing) {
     // re-clicking Analyze for the same image resumes it).
     viewerAnalyzeOpen = false;
     $("viewer-analyze-pane").hidden = true;
-    viewerCloseCompare();
     $("viewer-rate-pane").hidden = false;
     $("viewer-rate").textContent = "Hide rate";
     viewerZoomFit();
@@ -2536,7 +2534,6 @@ function viewerOpenAsk() {
     $("viewer-rate").textContent = "★ Rate";
     viewerRateOutput = "";
     viewerAskImageOpen = true;
-    viewerCloseCompare();
     $("viewer-ask-pane").hidden = false;
     $("viewer-ask-ai").textContent = "Hide Ask AI";
     viewerZoomFit();
@@ -2558,15 +2555,18 @@ function viewerToggleAsk() {
     else viewerCloseAsk();
 }
 
-/* ---- COMPARE PANE (user request 2026-09-24, Mods_to_make.md "Now";
-   reworked 2026-09-24) ----
-   Shows the images of the current image's comparison group (its own run
-   batch). Each image card carries a "Compare" CHECKBOX — ticking adds the
-   image to the large split view and gives it a feedback textbox (the user
-   adds every image beyond the viewed one themselves). When the AI blinded
-   the comparison, the baseline/variant labels stay hidden until the user
-   SENDS comparison feedback. Each image carries its short IMAGE ID so the
-   user can reference it in feedback ("K7F2 was better"). */
+/* ---- EXPERIMENT VIEWER (user decision 2026-09-25, Mods_to_make.md "Now") ----
+   A full-screen window that replaces the old compare pane + split view. It
+   ALWAYS shows the ENTIRE experiment: every image from EVERY agent run,
+   grouped and labeled by run, in an auto-fit grid that reorients to maximize
+   image size (no checkboxes — nothing can be removed from the view). The
+   right panel shows the experiment info (variable, per-image ID / role /
+   intent / run) with a feedback textbox per image, a combined "Send feedback
+   to AI" button, and "Send Experiment to AI Vision" — the SAME analysis →
+   refinement → approval-card flow as the single-image Analyze with AI Vision
+   (thinking toggle, pane-local approval cards, copyable text, and the
+   no-generation-plans rule all carry over). BLINDING REMOVED: roles and
+   intents are ALWAYS visible. */
 
 function currentViewerExperiment() {
     // The current image's experiment link (from its PNG metadata), or null.
@@ -2577,197 +2577,166 @@ function currentViewerExperiment() {
     return (exp && typeof exp === "object" && exp.group) ? exp : null;
 }
 
-function updateCompareButton() {
-    // Show ⚖ Compare only when the CURRENT image belongs to a comparison.
-    const btn = $("viewer-compare");
+function updateExperimentButton() {
+    // Show 🧪 Open Experiment ONLY when the CURRENT image belongs to an
+    // experiment (user decision 2026-09-25 — replaces the old ⚖ Compare).
+    const btn = $("viewer-open-experiment");
     if (!btn) return;
     btn.hidden = !currentViewerExperiment();
 }
 
-function viewerCloseCompare() {
-    viewerCompareOpen = false;
-    $("viewer-compare-pane").hidden = true;
-    // Closing the compare pane also closes the SPLIT VIEW (user request
-    // 2026-09-24) so the normal single-image stage is restored.
-    viewerCloseSplit();
+function closeExperimentViewer() {
+    expViewerOpen = false;
+    const ov = $("experiment-overlay");
+    if (ov) ov.hidden = true;
 }
 
-async function viewerToggleCompare() {
-    if ($("viewer-compare-pane").hidden) {
-        // Mutually exclusive with the Details, Rate and Ask-AI panes.
-        viewerDetailsOpen = false;
-        $("viewer-details-pane").hidden = true;
-        $("viewer-details").textContent = "Details";
-        $("viewer-rate-pane").hidden = true;
-        $("viewer-rate").textContent = "★ Rate";
-        viewerAskImageOpen = false;
-        $("viewer-ask-pane").hidden = true;
-        $("viewer-ask-ai").textContent = "💬 Ask AI";
-        $("viewer-compare-pane").hidden = false;
-        viewerCompareOpen = true;
-        // INCLUDE-PICTURES CHECKBOX: reset to OFF each time the pane opens.
-        const cmpChk = $("compare-include-images");
-        if (cmpChk) cmpChk.checked = false;
-        // CHECKBOX SELECTION (2026-09-24 rework): a fresh pane open resets the
-        // ticked set — the render seeds it with ONLY the viewed image (the
-        // user adds every other image themselves).
-        viewerCompareSeedPending = true;
-        viewerSplitSelection = new Set();
-        await renderComparePane();
-    } else {
-        viewerCloseCompare();
+async function openExperimentViewer(groupId) {
+    // groupId: an explicit group id, or empty to use the image currently open
+    // in the image viewer (the 🧪 Open Experiment button path).
+    let gid = String(groupId || "").trim();
+    if (!gid) {
+        const exp = currentViewerExperiment();
+        gid = exp ? String(exp.group) : "";
     }
-}
-
-async function renderComparePane() {
-    const exp = currentViewerExperiment();
-    const target = $("viewer-compare-target");
-    const varEl = $("viewer-compare-variable");
-    const grid = $("viewer-compare-grid");
-    const blindEl = $("viewer-compare-blindnote");
-    if (!exp || !grid) { viewerCloseCompare(); return; }
-    const item = galleryItems[viewerIndex];
-    target.textContent = item ? item.name : "—";
-    grid.innerHTML = "";
-    varEl.hidden = true;
-    blindEl.hidden = true;
-    // Fetch the experiment history and find this image's group.
+    if (!gid) {
+        toast("This image is not part of an experiment.", "error");
+        return;
+    }
     let group = null;
     try {
-        const res = await api("/api/experiments");
-        const groups = Array.isArray(res.groups) ? res.groups : [];
-        group = groups.find((g) => String(g.group_id) === String(exp.group)) || null;
+        const res = await api(`/api/experiments/group/${encodeURIComponent(gid)}`);
+        group = (res && res.group) ? res.group : null;
     } catch (err) {
-        log(`[Dashboard] Could not load the experiment history: ${err?.message || err}`, "warn");
+        log(`[Dashboard] Could not load experiment group '${gid}': ${err?.message || err}`, "warn");
     }
-    viewerCompareGroup = group;
-    if (group && group.variable) {
-        varEl.textContent = `Variable tested: ${group.variable}`;
-        varEl.hidden = false;
+    if (!group) {
+        toast(`No experiment group '${gid}' exists.`, "error");
+        return;
     }
-    // RUN BATCHING (fix 2026-09-24, wrong-image bug): show only the images of
-    // the SAME agent run batch as the viewed image — a group id the AI reused
-    // across two runs can no longer mix the experiments. The backend helper
-    // does the batching; the fallback below keeps working when the helper is
-    // unavailable (version skew).
-    let images = (group && Array.isArray(group.images)) ? group.images : [];
-    try {
-        const res = await api(`/api/experiments/batch/${encodeURIComponent(exp.group)}/${encodeURIComponent(item ? item.name : "")}`);
-        if (res && Array.isArray(res.images)) images = res.images;
-    } catch (err) {
-        log(`[Dashboard] Run-batch lookup failed (showing the whole group): ${err?.message || err}`, "warn");
+    expViewerGroup = group;
+    expViewerOpen = true;
+    $("experiment-overlay").hidden = false;
+    // A DIFFERENT group starts a FRESH analysis conversation — a stale thread
+    // must never bleed onto another experiment.
+    if (expAnalyzeGroupId !== String(group.group_id || "")) {
+        expAnalyzeGroupId = String(group.group_id || "");
+        expAnalyzeHistory = [];
+        expAnalyzeImages = [];
+        const convo = $("exp-analyze-convo");
+        if (convo) convo.innerHTML = "";
+        const note = $("exp-analyze-note");
+        if (note) note.value = "";
     }
-    const blinded = !!(group && group.blinded);
-    blindEl.hidden = !blinded;
-    // SEED THE SELECTION (user decision 2026-09-24): on a fresh pane open the
-    // viewed image is ticked and NOTHING else — the user adds the rest.
-    if (viewerCompareSeedPending) {
-        viewerCompareSeedPending = false;
-        viewerSplitSelection = new Set(images.slice(0, 1).map((im) => String(im.image_id || "")));
+    log(`[Dashboard] Experiment Viewer opened for group '${group.group_id}' (${(group.images || []).length} image(s) across every run).`);
+    await renderExperimentViewer();
+}
+
+/* Render the WHOLE Experiment Viewer: the left auto-fit grid (ALL images from
+   EVERY run, grouped and labeled by run) + the right info panel (variable,
+   per-image rows, feedback boxes). No checkboxes — every image is always
+   shown (user decision 2026-09-25). */
+async function renderExperimentViewer() {
+    const group = expViewerGroup;
+    const grid = $("exp-grid");
+    const metaEl = $("exp-viewer-meta");
+    const varEl = $("exp-variable");
+    if (!group || !grid) return;
+    const images = (Array.isArray(group.images) ? group.images : []).filter((i) => i && typeof i === "object");
+    if (metaEl) {
+        const runCount = new Set(images.map((im) => String(im.run_id || "").trim() || "legacy")).size;
+        metaEl.textContent = `${group.group_id} · ${images.length} image(s) · ${runCount} run(s)`;
     }
-    // Build one checkbox card per batch image. Ticking adds the image to the
-    // split view + creates its feedback textbox; unticking removes both.
+    if (varEl) {
+        varEl.hidden = !group.variable;
+        varEl.textContent = group.variable ? `Variable tested: ${group.variable}` : "";
+    }
+    grid.innerHTML = "";
+    // RUN BATCHES: one labeled section per agent run, newest first (legacy
+    // batch last) — the WHOLE experiment is always visible (user decision).
+    const batchOrder = [];
+    const batches = new Map();
     for (const img of images) {
-        const gItem = galleryItems.find((g) => g.name === img.filename);
-        const card = document.createElement("div");
-        card.className = "viewer-compare-card glass";
-        const pick = document.createElement("label");
-        pick.className = "viewer-compare-pick";
-        const chk = document.createElement("input");
-        chk.type = "checkbox";
-        chk.checked = viewerSplitSelection.has(String(img.image_id || ""));
-        chk.dataset.imageId = String(img.image_id || "");
-        chk.addEventListener("change", () => {
-            const id = String(img.image_id || "");
-            if (chk.checked) viewerSplitSelection.add(id);
-            else viewerSplitSelection.delete(id);
-            log(`[Dashboard] Compare selection: ${viewerSplitSelection.size} image(s) ticked (added: ${id} = ${chk.checked}).`);
-            renderCompareFeedbackSlots();
-            // AUTO SPLIT VIEW (user request 2026-09-24): entering split view is
-            // no longer a button — ticking a SECOND image opens it
-            // automatically; unticking below 2 closes it back to single view.
-            if (viewerSplitSelection.size >= 2) {
-                viewerOpenSplit().catch((err) => log(`[Dashboard] Could not open the split view: ${err?.message || err}`, "warn"));
-            } else if (viewerSplitOpen) {
-                viewerCloseSplit();
-            }
-        });
-        pick.appendChild(chk);
-        const pickText = document.createElement("span");
-        pickText.textContent = "Compare";
-        pick.appendChild(pickText);
-        card.appendChild(pick);
-        const pic = document.createElement("img");
-        pic.className = "viewer-compare-img";
-        pic.alt = img.filename || "";
-        if (gItem) pic.src = `${gItem.url}?v=${gItem.mtime || 0}`;
-        pic.addEventListener("click", () => {
-            const idx = galleryItems.findIndex((g) => g.name === img.filename);
-            if (idx >= 0) openViewer(idx);
-        });
-        const label = document.createElement("div");
-        label.className = "viewer-compare-label";
-        const roleShown = !blinded && img.role ? ` · ${img.role}` : "";
-        label.textContent = `ID ${img.image_id || "?"}${roleShown}`;
-        card.appendChild(pic);
-        card.appendChild(label);
-        if (img.intent) {
-            const intent = document.createElement("div");
-            intent.className = "viewer-compare-intent";
-            intent.textContent = img.intent;
-            card.appendChild(intent);
+        const key = String(img.run_id || "").trim() || "legacy";
+        if (!batches.has(key)) { batches.set(key, []); batchOrder.push(key); }
+        batches.get(key).push(img);
+    }
+    batchOrder.sort((a, b) => {
+        if (a === "legacy") return 1;
+        if (b === "legacy") return -1;
+        const ra = Math.max(...batches.get(a).map((i) => Number(i.recorded_at) || 0));
+        const rb = Math.max(...batches.get(b).map((i) => Number(i.recorded_at) || 0));
+        return rb - ra;
+    });
+    const picTiles = [];
+    for (const key of batchOrder) {
+        if (batchOrder.length > 1) {
+            const runLabel = document.createElement("div");
+            runLabel.className = "exp-run-label";
+            runLabel.textContent = key === "legacy"
+                ? "Earlier session (before run batching)"
+                : `Agent run ${key.slice(0, 12)}`;
+            grid.appendChild(runLabel);
         }
-        grid.appendChild(card);
+        for (const img of batches.get(key)) {
+            const gItem = galleryItems.find((g) => g.name === img.filename);
+            const tile = document.createElement("div");
+            tile.className = "exp-tile glass";
+            if (gItem) {
+                const pic = document.createElement("img");
+                pic.className = "exp-tile-img";
+                pic.alt = img.filename || "";
+                pic.src = `${gItem.url}?v=${gItem.mtime || 0}`;
+                pic.addEventListener("click", () => {
+                    const idx = galleryItems.findIndex((g) => g.name === img.filename);
+                    if (idx >= 0) { closeExperimentViewer(); openViewer(idx); }
+                });
+                tile.appendChild(pic);
+                picTiles.push(pic);
+            } else {
+                const missing = document.createElement("div");
+                missing.className = "hint";
+                missing.textContent = "Not generated yet — it appears here when the queue completes it.";
+                tile.appendChild(missing);
+            }
+            const label = document.createElement("div");
+            label.className = "exp-tile-label";
+            label.textContent = `ID ${img.image_id || "?"}${img.role ? ` · ${img.role}` : ""}`;
+            tile.appendChild(label);
+            if (img.intent) {
+                const intent = document.createElement("div");
+                intent.className = "exp-tile-intent";
+                intent.textContent = img.intent;
+                tile.appendChild(intent);
+            }
+            grid.appendChild(tile);
+        }
     }
     if (!images.length) {
         const empty = document.createElement("p");
         empty.className = "hint";
-        empty.textContent = "The images have not been generated yet — they appear here as the queue completes them.";
+        empty.textContent = "No images recorded in this experiment yet.";
         grid.appendChild(empty);
     }
-    // COMPARISON FEEDBACK SLOTS (2026-09-24 rework): one labeled textbox per
-    // TICKED image, rebuilt on every pane render (typed text is preserved in
-    // renderCompareFeedbackSlots).
-    renderCompareFeedbackSlots();
-    // The split view re-renders against the FRESH group (roles/blinding may
-    // have changed after feedback lifted the blind).
-    if (viewerSplitOpen) {
-        viewerCloseSplit();
-        if (viewerSplitSelection.size >= 2) {
-            viewerOpenSplit().catch((err) => log(`[Dashboard] Could not refresh the split view: ${err?.message || err}`, "warn"));
-        }
-    }
-}
-
-/* ---- SPLIT VIEW (2026-09-24 rework): every TICKED experiment image shown
-   LARGE in the main viewer area (2 or more — the user controls the selection
-   with the checkboxes in the compare pane). THE APP DECIDES THE LAYOUT from
-   the images' REAL aspect ratios (measured after they load):
-   • ALL images horizontal (landscape) → STACKED VERTICALLY (each gets the
-     full stage width — the largest possible size for wide pictures);
-   • ANY image vertical (portrait/square) → SIDE BY SIDE (each gets the full
-     stage height — the largest possible size for tall pictures).
-   Every half carries a LABEL with the image's short ID (and the role once
-   the blind is lifted) so the user always knows which picture is which.
-   Clicking a half opens that image alone in the normal viewer. */
-
-function viewerCloseSplit() {
-    viewerSplitOpen = false;
-    viewerSplitImages = [];
-    const stage = $("viewer-splitstage");
-    if (stage) { stage.hidden = true; stage.innerHTML = ""; }
-    // RESTORE THE SINGLE STAGE (fix 2026-09-24, user-reported "images
-    // disappeared from the viewer"): viewerOpenSplit hides the normal stage,
-    // so closing the split view MUST un-hide it. Before the .viewer-stage[hidden]
-    // CSS fix this gap was invisible (display:flex overrode hidden), but once
-    // the fix landed, any viewer that had EVER shown a split view kept the
-    // stage hidden — every later image (experiment or not) showed nothing.
-    const single = $("viewer-stage");
-    if (single) single.hidden = false;
+    // AUTO-FIT LAYOUT (user decision 2026-09-25 — maximize image size): the
+    // app measures the REAL aspect ratios and picks the grid — all-landscape
+    // sets stack in ONE column (each image full width); any portrait image
+    // switches to a multi-column grid so tall images keep their height.
+    const measurements = await Promise.all(picTiles.map((t) => _measureImage(t.src)));
+    let landscapeCount = 0;
+    measurements.forEach((m) => { if (m && m.w >= m.h) landscapeCount += 1; });
+    const allLandscape = picTiles.length > 0 && landscapeCount === picTiles.length;
+    grid.classList.toggle("exp-grid-stacked", allLandscape);
+    grid.classList.toggle("exp-grid-multi", !allLandscape);
+    log(`[Dashboard] Experiment grid layout: ${allLandscape ? "ONE COLUMN (all images landscape — each gets the full width)" : "MULTI-COLUMN (portrait/mixed set — tall images keep their height)"} (${picTiles.length} image(s) measured).`);
+    // Feedback slots for EVERY image (no ticking — user decision).
+    renderExperimentFeedbackSlots();
 }
 
 /* Measure an image's real aspect ratio (loaded via Image()). Resolves to
-   width/height in pixels, or null on failure. */
+   width/height in pixels, or null on failure. (Kept by the Experiment
+   Viewer's auto-fit grid — the split view it once served is REMOVED,
+   user decision 2026-09-25.) */
 function _measureImage(url) {
     return new Promise((resolve) => {
         const probe = new Image();
@@ -2777,99 +2746,27 @@ function _measureImage(url) {
     });
 }
 
-async function viewerOpenSplit() {
-    const group = viewerCompareGroup;
-    const images = (group && Array.isArray(group.images)) ? group.images : [];
-    // SHOW THE TICKED IMAGES (2026-09-24 rework): the checkbox selection in
-    // the compare pane is the single source of truth. Split view needs 2+
-    // images — a single image stays in the normal stage (nothing to compare).
-    const ticked = images.filter((im) => viewerSplitSelection.has(String(im.image_id || "")));
-    if (ticked.length < 2) { return; }
-    viewerSplitImages = ticked;
-    viewerSplitOpen = true;
-    $("viewer-stage").hidden = true;
-    const stage = $("viewer-splitstage");
-    stage.hidden = false;
-    stage.innerHTML = "";
-    log(`[Dashboard] Split view opened automatically (${viewerSplitImages.length} images ticked) for experiment '${group.group_id}' — measuring aspect ratios to pick the layout.`);
-    // Build one half per image; measure ALL ratios in parallel, THEN decide
-    // the layout (the app decides — user request 2026-09-24).
-    const halves = [];
-    for (const exp of viewerSplitImages) {
-        const gItem = galleryItems.find((g) => g.name === exp.filename);
-        const half = document.createElement("div");
-        half.className = "viewer-split-half glass";
-        half.dataset.imageId = String(exp.image_id || "");
-        const label = document.createElement("div");
-        label.className = "viewer-split-label";
-        const blinded = !!(group.blinded);
-        const roleShown = (!blinded && exp.role) ? ` <span class="split-role">· ${exp.role}</span>` : "";
-        label.innerHTML = `ID ${exp.image_id || "?"}${roleShown}`;
-        half.appendChild(label);
-        if (gItem) {
-            const pic = document.createElement("img");
-            pic.src = `${gItem.url}?v=${gItem.mtime || 0}`;
-            pic.alt = exp.filename || "";
-            pic.addEventListener("click", () => {
-                const idx = galleryItems.findIndex((g) => g.name === exp.filename);
-                if (idx >= 0) openViewer(idx);
-            });
-            half.appendChild(pic);
-        } else {
-            const missing = document.createElement("div");
-            missing.className = "hint";
-            missing.textContent = "Image not found in the gallery (it may still be generating).";
-            half.appendChild(missing);
-        }
-        stage.appendChild(half);
-        halves.push({ exp, gItem, el: half });
-    }
-    const measurements = await Promise.all(halves.map((h) => (h.gItem ? _measureImage(`${h.gItem.url}?v=${h.gItem.mtime || 0}`) : Promise.resolve(null))));
-    let landscapeCount = 0;
-    measurements.forEach((m, i) => {
-        if (m) {
-            halves[i].ratio = m.w / m.h;
-            if (m.w >= m.h) landscapeCount += 1;
-        } else {
-            halves[i].ratio = 1;
-            log(`[Dashboard] Split view: could not measure the aspect ratio of ${halves[i].exp.filename || "?"} (expected a loadable image; found a failed load) — treating it as square.`);
-        }
-    });
-    // THE DECISION (user request 2026-09-24, generalized to N images): any
-    // PORTRAIT (or square) image → side by side; only when ALL are landscape
-    // → stacked vertically. Mixed sets go side by side so the portrait ones
-    // keep their full height (a portrait image stacked vertically is tiny).
-    const allLandscape = landscapeCount === halves.length;
-    stage.classList.toggle("landscape-pair", allLandscape);
-    stage.classList.toggle("portrait-pair", !allLandscape);
-    log(`[Dashboard] Split view layout: ${allLandscape ? "STACKED VERTICALLY (all images are landscape — each gets the full width)" : "SIDE BY SIDE (portrait/mixed set — each gets the full height)"} (${halves.map((h) => `${h.exp.image_id || "?"}=${(h.ratio || 1).toFixed(2)}`).join(", ")}).`);
-}
 
-/* ---- COMPARISON FEEDBACK (2026-09-24 rework): ONE labeled feedback box per
-   TICKED image (checkbox selection) plus a combined send. Each label carries
-   a tiny thumbnail + the image's short ID so the user can never mix up which
-   box belongs to which picture. "Send feedback to AI" saves every note
-   through the normal feedback endpoint, fetches every episode, and builds
-   ONE chat message with all ticked images' details + their respective
-   feedback (framed as a comparison) so the AI analyzes them together in a
-   single turn. SENDING ALSO LIFTS THE BLIND (user decision 2026-09-24 — the
-   removed "verdict" feature's role). An optional checkbox attaches the
-   ticked pictures themselves (downscaled). */
+/* ---- EXPERIMENT FEEDBACK (adapted from the removed compare pane, user
+   decision 2026-09-25): ONE labeled feedback box per image — EVERY image,
+   no ticking. "Send feedback to AI" saves every note through the normal
+   feedback endpoint, fetches every episode, and builds ONE chat message
+   with all images' details + their respective feedback so the AI analyzes
+   the experiment together in a single turn. BLINDING REMOVED — roles are
+   always shown. An optional checkbox attaches the pictures (downscaled). */
 
-function renderCompareFeedbackSlots() {
-    const box = $("compare-feedback-slots");
+function renderExperimentFeedbackSlots() {
+    const box = $("exp-feedback-slots");
     if (!box) return;
     box.innerHTML = "";
-    const group = viewerCompareGroup;
-    const images = (group && Array.isArray(group.images)) ? group.images : [];
-    const blinded = !!(group && group.blinded);
-    const ticked = images.filter((im) => viewerSplitSelection.has(String(im.image_id || "")));
-    for (const exp of ticked) {
+    const group = expViewerGroup;
+    const images = (group && Array.isArray(group.images)) ? group.images.filter((i) => i && typeof i === "object") : [];
+    for (const exp of images) {
         const gItem = galleryItems.find((g) => g.name === exp.filename);
         const slot = document.createElement("div");
         slot.className = "compare-feedback-slot";
-        // THE LABEL: thumbnail + ID (+ role when unblinded) so the user knows
-        // exactly which picture this box is for.
+        // THE LABEL: thumbnail + ID + role so the user knows exactly which
+        // picture this box is for (roles are ALWAYS visible — blinding removed).
         const label = document.createElement("div");
         label.className = "compare-feedback-label";
         if (gItem) {
@@ -2882,7 +2779,7 @@ function renderCompareFeedbackSlots() {
         const idSpan = document.createElement("span");
         idSpan.textContent = `Feedback for ID ${exp.image_id || "?"}`;
         label.appendChild(idSpan);
-        if (!blinded && exp.role) {
+        if (exp.role) {
             const role = document.createElement("span");
             role.className = "fb-role";
             role.textContent = `· ${exp.role}`;
@@ -2891,38 +2788,36 @@ function renderCompareFeedbackSlots() {
         slot.appendChild(label);
         const ta = document.createElement("textarea");
         ta.className = "input";
-        ta.rows = 10;   // COMPARE-ONLY height (user request 2026-09-24): 10 lines; rate + Ask-AI stay 20
-        ta.id = `compare-feedback-note-${exp.image_id || "x"}`;
+        ta.rows = 6;   // compact per-image boxes — the info panel scrolls
+        ta.id = `exp-feedback-note-${exp.image_id || "x"}`;
         ta.dataset.imageId = String(exp.image_id || "");
         ta.placeholder = `What do you like or want changed about ID ${exp.image_id || "?"}?`;
-        // Preserve the user's typed notes across pane re-renders.
+        // Preserve the user's typed notes across re-renders.
         const prev = box.querySelector(`textarea[data-image-id="${exp.image_id}"]`);
         if (prev) ta.value = prev.value;
         slot.appendChild(ta);
         box.appendChild(slot);
     }
-    if (!ticked.length) {
+    if (!images.length) {
         const hint = document.createElement("p");
         hint.className = "hint";
-        hint.textContent = "Tick an image above to get its feedback box here.";
+        hint.textContent = "No images recorded in this experiment yet.";
         box.appendChild(hint);
     }
 }
 
-async function sendCompareFeedback() {
-    const group = viewerCompareGroup;
+async function sendExperimentFeedback() {
+    const group = expViewerGroup;
     if (!group) { toast("No experiment group is loaded.", "error"); return; }
-    // THE TICKED IMAGES (2026-09-24 rework): feedback goes to exactly the
-    // images the user ticked — no slice(0, 2) cap, no auto-picks.
-    const allImages = (Array.isArray(group.images) ? group.images : []);
-    const images = allImages.filter((im) => viewerSplitSelection.has(String(im.image_id || "")));
-    if (!images.length) { toast("Tick at least one image in the compare pane first.", "error"); return; }
-    const includeImages = !$("compare-include-images").disabled && $("compare-include-images").checked;
+    const images = (Array.isArray(group.images) ? group.images : []).filter((i) => i && typeof i === "object");
+    if (!images.length) { toast("This experiment has no images yet.", "error"); return; }
+    const includeChk = $("exp-include-images");
+    const includeImages = !!(includeChk && !includeChk.disabled && includeChk.checked);
     // Collect the notes + the per-image gallery items first.
     const entries = [];
     for (const exp of images) {
         const gItem = galleryItems.find((g) => g.name === exp.filename);
-        const ta = document.querySelector(`#compare-feedback-slots textarea[data-image-id="${exp.image_id}"]`);
+        const ta = document.querySelector(`#exp-feedback-slots textarea[data-image-id="${exp.image_id}"]`);
         entries.push({ exp, gItem, note: ta ? (ta.value || "").trim() : "", dataUrl: "" });
     }
     if (includeImages) {
@@ -2948,14 +2843,13 @@ async function sendCompareFeedback() {
     }
     // 2) Fetch EVERY episode (the recipes behind the images).
     const parts = [
-        `[COMPARISON FEEDBACK — the user just reviewed a comparison experiment and is giving feedback on ${entries.length} image(s) at once. This is a conversation about the comparison, NOT a generation request — analyze ALL the listed images together, weigh their differences against the tested variable, and answer/propose guideline edits accordingly.]`,
+        `[EXPERIMENT FEEDBACK — the user just reviewed the WHOLE experiment in the Experiment Viewer and is giving feedback on ${entries.length} image(s) at once. This is a conversation about the experiment, NOT a generation request — analyze ALL the listed images together, weigh their differences against the tested variable, and answer/propose guideline edits accordingly.]`,
     ];
     parts.push(`experiment group: ${group.group_id}${group.variable ? ` | variable tested: ${group.variable}` : ""}`);
     if (entries.some((e) => e.dataUrl)) parts.push("the pictures are ATTACHED below, in the same order as listed here");
     let idx = 1;
     for (const e of entries) {
-        const unblinded = !(group.blinded);
-        parts.push(`--- IMAGE ${idx} of ${entries.length} (ID ${e.exp.image_id || "?"}${unblinded && e.exp.role ? `, role: ${e.exp.role}` : ""}) ---`);
+        parts.push(`--- IMAGE ${idx} of ${entries.length} (ID ${e.exp.image_id || "?"}${e.exp.role ? `, role: ${e.exp.role}` : ""}) ---`);
         parts.push(`user feedback on this image: "${e.note || "(none given)"}"`);
         try {
             const ep = await api(`/api/tracking/episode/${encodeURIComponent(e.gItem ? e.gItem.name : e.exp.filename)}`);
@@ -2977,9 +2871,9 @@ async function sendCompareFeedback() {
         if (e.exp.intent) parts.push(`experiment intent for this image: ${e.exp.intent}`);
         idx += 1;
     }
-    // 3) Close the viewer, open the AI panel, and send ONE combined message
-    //    through the existing bridges (the same path the single-image
-    //    feedback flow uses).
+    // 3) Close the Experiment Viewer, open the AI panel, and send ONE
+    //    combined message through the existing bridges.
+    closeExperimentViewer();
     closeViewer();
     if (assistantPanelBridge) assistantPanelBridge(true);
     $("assistant-input").value = parts.join("\n");
@@ -2988,23 +2882,256 @@ async function sendCompareFeedback() {
         if (!pendingAssistantImageData.length) pendingAssistantImageData = null;
         sendAssistantMessageBridge();
         pendingAssistantImageData = null;
-        log(`[Dashboard] Comparison feedback sent for group '${group.group_id}' (${savedCount} note(s) saved; ${entries.length} image(s)' details${entries.some((e) => e.dataUrl) ? " + pictures" : ""} delivered to the AI).`, "ok");
+        log(`[Dashboard] Experiment feedback sent for group '${group.group_id}' (${savedCount} note(s) saved; ${entries.length} image(s)' details${entries.some((e) => e.dataUrl) ? " + pictures" : ""} delivered to the AI).`, "ok");
     } else {
-        log("[Dashboard] Comparison feedback prepared but the assistant sender is not ready yet — the text is in the AI input box.", "warn");
+        log("[Dashboard] Experiment feedback prepared but the assistant sender is not ready yet — the text is in the AI input box.", "warn");
     }
-    // 4) LIFT THE BLIND (user decision 2026-09-24): sending comparison
-    //    feedback ends the blind — the same role the removed verdict
-    //    feature played. Fire-and-forget: a failure must not undo the send.
-    try {
-        await api("/api/experiments/unblind", {
-            method: "POST",
-            body: JSON.stringify({ group_id: group.group_id }),
+}
+
+/* ---- SEND EXPERIMENT TO AI VISION (user decision 2026-09-25): attaches ALL
+   the experiment's pictures (downscaled) + the experiment details and runs
+   the SAME analysis → refinement → approval-card flow as the single-image
+   Analyze with AI Vision — same streaming endpoint, same Thinking toggle,
+   same pane-local approval cards, same no-generation-plans rule. The
+   conversation lives in the Experiment Viewer's right panel. */
+
+async function sendExperimentVision() {
+    const group = expViewerGroup;
+    if (!group) { toast("No experiment group is loaded.", "error"); return; }
+    const images = (Array.isArray(group.images) ? group.images : []).filter((i) => i && typeof i === "object");
+    const picEntries = images.filter((im) => {
+        const gItem = galleryItems.find((g) => g.name === im.filename);
+        return gItem && !/\.(mp4|webm)$/i.test(gItem.name || "");
+    });
+    if (!picEntries.length) {
+        toast("AI Vision analysis works on images only — nothing to attach yet.", "error");
+        return;
+    }
+    if (picEntries.length > 8) {
+        toast(`This experiment has ${picEntries.length} images — attaching the first 8 to keep the request affordable.`, "warn");
+    }
+    const attach = picEntries.slice(0, 8);
+    const down = await Promise.all(attach.map((im) => {
+        const gItem = galleryItems.find((g) => g.name === im.filename);
+        return downscaleImageToDataUrl(gItem.url);
+    }));
+    const dataUrls = down.filter(Boolean);
+    if (!dataUrls.length) {
+        toast("Could not prepare the images for the AI — analysis cancelled.", "error");
+        return;
+    }
+    expAnalyzeImages = dataUrls;
+    // Build the request: experiment details + per-image recipe details.
+    const parts = [
+        "[ANALYZE EXPERIMENT WITH AI VISION — the user clicked Send Experiment to AI Vision in the Experiment Viewer. ALL the experiment's pictures are ATTACHED, in the same order as the per-image details listed below. Analyze the experiment RESULTS: compare the images against each other and against the tested variable, hunt mismatches, and predict how the user would rate each. This is NOT a generation request — never propose a plan or offer to generate; only approval-card proposals (update_visual_taste, edit_guidelines, edit_model_notes) are allowed. The user refines your analysis in the viewer, so keep replies compact.]",
+    ];
+    parts.push(`experiment group: ${group.group_id}${group.variable ? ` | variable tested: ${group.variable}` : ""}`);
+    let idx = 1;
+    for (const im of attach) {
+        parts.push(`--- PICTURE ${idx} of ${attach.length} (ID ${im.image_id || "?"}${im.role ? `, role: ${im.role}` : ""}) ---`);
+        if (im.intent) parts.push(`experiment intent: ${im.intent}`);
+        try {
+            const ep = await api(`/api/tracking/episode/${encodeURIComponent(im.filename)}`);
+            parts.push(`image file: ${ep.output || im.filename}`);
+            parts.push(`prompt: ${ep.prompt || "(unknown)"}`);
+            parts.push(`model: ${ep.checkpoint || "?"}`);
+            parts.push(`loras: ${(Array.isArray(ep.loras) && ep.loras.length) ? ep.loras.join(", ") : "none"}`);
+            parts.push(`steps: ${ep.steps ?? "?"} | cfg: ${ep.cfg ?? "?"} | sampler: ${ep.sampler || "?"}/${ep.scheduler || "?"} | seed: ${ep.seed ?? "?"}`);
+        } catch (epErr) {
+            parts.push("(recipe details unavailable — analyze from the picture itself)");
+        }
+        idx += 1;
+    }
+    await expAnalyzeTurn(`${parts.join("\n")}\n\nAnalyze this experiment against my visual taste profile: what did the tested variable actually change, which image serves my taste best, and what should I test next?`);
+}
+
+/* One turn of the Experiment Viewer's analysis conversation — the SAME
+   streaming machinery as the single-image viewer pane (thinking toggle,
+   scroll-lock, approval cards in-pane, plan warning). */
+async function expAnalyzeTurn(text) {
+    const convo = $("exp-analyze-convo");
+    if (!convo || expAnalyzeBusy) return;
+    const clean = String(text || "").trim();
+    if (!clean) return;
+    expAnalyzeBusy = true;
+    const sendBtn = $("exp-analyze-send");
+    if (sendBtn) sendBtn.disabled = true;
+
+    const userMsg = document.createElement("div");
+    userMsg.className = "msg msg-user";
+    const userText = document.createElement("div");
+    userText.className = "viewer-analyze-msgtext";
+    userMsg.appendChild(userText);
+    if (clean.length > 400) {
+        userText.textContent = clean.slice(0, 400) + "…";
+        const expandBtn = document.createElement("button");
+        expandBtn.type = "button";
+        expandBtn.className = "btn btn-ghost btn-small viewer-analyze-expand";
+        expandBtn.textContent = "Show more";
+        let expanded = false;
+        expandBtn.addEventListener("click", () => {
+            expanded = !expanded;
+            userText.textContent = expanded ? clean : (clean.slice(0, 400) + "…");
+            expandBtn.textContent = expanded ? "Show less" : "Show more";
         });
-        log(`[Dashboard] Blinding lifted for group '${group.group_id}' (feedback was sent).`, "ok");
-        refreshExperiments();
-    } catch (err) {
-        log(`[Dashboard] Could not lift the blinding for group '${group.group_id}': ${err?.message || err}`, "warn");
+        userMsg.appendChild(expandBtn);
+    } else {
+        userText.textContent = clean;
     }
+    convo.appendChild(userMsg);
+
+    const statusEl = document.createElement("div");
+    statusEl.className = "msg viewer-analyze-status";
+    statusEl.textContent = "Analyzing…";
+    convo.appendChild(statusEl);
+    convo.scrollTop = convo.scrollHeight;
+
+    // MODEL THINKING — identical collapsible toggle + copy button + scroll
+    // lock as the AI panel and the single-image Vision pane (user mandate:
+    // the Experiment Viewer must look, feel, and behave the same way).
+    const thinkingToggle = document.createElement("details");
+    thinkingToggle.className = "assistant-thinking";
+    thinkingToggle.hidden = true;
+    const thinkingSummary = document.createElement("summary");
+    thinkingSummary.textContent = "Thinking";
+    const thinkingCopyBtn = document.createElement("button");
+    thinkingCopyBtn.className = "thinking-copy-btn";
+    thinkingCopyBtn.type = "button";
+    thinkingCopyBtn.title = "Copy this thinking block (works while it is still streaming)";
+    thinkingCopyBtn.textContent = "⧉";
+    thinkingCopyBtn.addEventListener("click", async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const ok = await copyToClipboard(thinkingBody.textContent || "");
+        toast(ok ? "Thinking block copied." : "Copy failed — the clipboard is unavailable.", ok ? "success" : "error");
+    });
+    thinkingSummary.appendChild(thinkingCopyBtn);
+    const thinkingBody = document.createElement("div");
+    thinkingBody.className = "assistant-thinking-body";
+    thinkingToggle.appendChild(thinkingSummary);
+    thinkingToggle.appendChild(thinkingBody);
+    convo.appendChild(thinkingToggle);
+    let thinkingLocked = true;
+    thinkingBody.addEventListener("scroll", () => {
+        const distFromBottom = thinkingBody.scrollHeight - thinkingBody.scrollTop - thinkingBody.clientHeight;
+        thinkingLocked = distFromBottom < 24;
+    });
+
+    const replyEl = document.createElement("div");
+    replyEl.className = "msg msg-ai";
+    convo.appendChild(replyEl);
+
+    try {
+        const safeHistory = expAnalyzeHistory.map((h) => ({
+            role: String(h.role),
+            content: typeof h.content === "string" ? h.content : JSON.stringify(h.content),
+        }));
+        const resp = await fetch("/api/assistant/chat/stream", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                message: clean,
+                history: safeHistory,
+                ...(expAnalyzeImages.length ? { image_data: expAnalyzeImages.slice() } : {}),
+            }),
+        });
+        if (!resp.ok || !resp.body) {
+            let detail = `HTTP ${resp.status}`;
+            try { const p = await resp.json(); detail = p.detail ?? detail; } catch { /* keep */ }
+            throw new Error(detail);
+        }
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let replyText = "";
+        let reasoningText = "";
+        let actions = [];
+        let plan = [];
+        let done = false;
+        while (true) {
+            const { value, done: streamDone } = await reader.read();
+            if (streamDone) break;
+            buffer += decoder.decode(value, { stream: true });
+            let idx;
+            while ((idx = buffer.indexOf("\n\n")) !== -1) {
+                const rawEvent = buffer.slice(0, idx);
+                buffer = buffer.slice(idx + 2);
+                const dataLine = rawEvent.split("\n").find((l) => l.startsWith("data:"));
+                if (!dataLine) continue;
+                const data = dataLine.slice(5).trim();
+                if (!data) continue;
+                let evt;
+                try { evt = JSON.parse(data); } catch { continue; }
+                if (evt.type === "status") {
+                    statusEl.textContent = evt.message || "Analyzing…";
+                } else if (evt.type === "reasoning") {
+                    thinkingToggle.hidden = false;
+                    reasoningText += evt.delta || "";
+                    thinkingBody.textContent = reasoningText;
+                    if (thinkingLocked) thinkingBody.scrollTop = thinkingBody.scrollHeight;
+                } else if (evt.type === "content") {
+                    replyText += evt.delta || "";
+                    replyEl.innerHTML = renderMarkdown(replyText);
+                    convo.scrollTop = convo.scrollHeight;
+                } else if (evt.type === "done") {
+                    replyText = typeof evt.reply === "string" ? evt.reply : (replyText || "");
+                    reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
+                    actions = Array.isArray(evt.actions) ? evt.actions : [];
+                    plan = Array.isArray(evt.plan) ? evt.plan : [];
+                    done = true;
+                    break;
+                } else if (evt.type === "error") {
+                    throw new Error(evt.message || "Assistant error");
+                }
+            }
+            if (done) break;
+        }
+        statusEl.remove();
+        if (!reasoningText) thinkingToggle.remove();
+        replyEl.innerHTML = renderMarkdown(replyText || "(no analysis returned)");
+        expAnalyzeHistory.push({ role: "user", content: clean });
+        expAnalyzeHistory.push({ role: "assistant", content: replyText });
+        // Approval cards render INSIDE the Experiment Viewer (same bridge the
+        // Vision pane uses — the cards must never open behind the overlay).
+        if (Array.isArray(actions) && actions.length) {
+            if (typeof window.__assistantActionCardsBridge === "function") {
+                window.__assistantActionCardsBridge(actions, convo);
+            } else {
+                const note = document.createElement("div");
+                note.className = "msg viewer-analyze-status";
+                note.textContent = `The AI proposed ${actions.length} approval card(s) — open the AI panel to review them.`;
+                convo.appendChild(note);
+            }
+        }
+        if (Array.isArray(plan) && plan.length) {
+            const note = document.createElement("div");
+            note.className = "msg viewer-analyze-status";
+            note.textContent = "⚠ The AI proposed a generation plan from the analysis — it was NOT run. Ask it in the AI panel if you want anything generated.";
+            convo.appendChild(note);
+            log("[Dashboard] Experiment AI Vision analysis reply carried a plan — NOT executed from the Experiment Viewer.", "warn");
+        }
+        log(`[Dashboard] Experiment AI Vision reply for group '${expAnalyzeGroupId}' (${replyText.length} chars, ${actions.length} action(s)).`, "ok");
+    } catch (err) {
+        statusEl.remove();
+        const errMsg = document.createElement("div");
+        errMsg.className = "msg msg-err";
+        errMsg.textContent = `Analysis failed: ${err?.message || err}`;
+        convo.appendChild(errMsg);
+        log(`[Dashboard] Experiment AI Vision analysis failed: ${err?.message || err}`, "err");
+    } finally {
+        expAnalyzeBusy = false;
+        const btn = $("exp-analyze-send");
+        if (btn) btn.disabled = false;
+        convo.scrollTop = convo.scrollHeight;
+    }
+}
+
+async function sendExperimentAnalyzeRefinement() {
+    const note = $("exp-analyze-note");
+    const text = note ? (note.value || "").trim() : "";
+    if (!text) { toast("Type a refinement first.", "error"); return; }
+    if (note) note.value = "";
+    await expAnalyzeTurn(text);
 }
 
 /* ---- EXPERIMENT HISTORY (user request 2026-09-24, Mods_to_make.md "Now";
@@ -3029,16 +3156,23 @@ async function refreshExperiments() {
             card.className = "experiment-group glass";
             const head = document.createElement("div");
             head.className = "experiment-group-head";
-            const blinded = !!(group.blinded);
             const headId = document.createElement("span");
             headId.className = "experiment-group-id";
             headId.textContent = `🧪 ${String(group.group_id || "")}`;
             const headMeta = document.createElement("span");
             headMeta.className = "experiment-group-meta";
-            headMeta.textContent = blinded ? "blinded" : "feedback sent";
+            // BLINDING REMOVED (user decision 2026-09-25): the status line
+            // shows the image count instead of the old blinding state.
+            const imgCount = (Array.isArray(group.images) ? group.images : []).length;
+            headMeta.textContent = `${imgCount} image(s)`;
             head.appendChild(headId);
             head.appendChild(headMeta);
-            card.appendChild(head);
+            // OPEN THE EXPERIMENT VIEWER (user decision 2026-09-25): clicking
+            // the card (outside a thumbnail) opens the whole experiment.
+            card.addEventListener("click", (e) => {
+                if (e.target.closest(".experiment-thumb")) return;
+                openExperimentViewer(String(group.group_id || "")).catch((err) => log(`[Dashboard] Could not open the Experiment Viewer: ${err?.message || err}`, "err"));
+            });
             if (group.variable) {
                 const v = document.createElement("div");
                 v.className = "experiment-group-variable";
@@ -3206,7 +3340,6 @@ function viewerOpenAnalyze() {
     viewerAskImageOpen = false;
     $("viewer-ask-pane").hidden = true;
     $("viewer-ask-ai").textContent = "💬 Ask AI";
-    viewerCloseCompare();
     viewerAnalyzeOpen = true;
     $("viewer-analyze-pane").hidden = false;
     viewerZoomFit();
@@ -3640,19 +3773,14 @@ function renderViewerDetails() {
     // changes and what to look for). Show it FIRST so it is never missed.
     if (s.intent) rows.push(["🧪 Test intent", s.intent]);
     // EXPERIMENT COMPARISON LINK (user request 2026-09-24): the image's short
-    // ID + its comparison group. The role stays hidden while the group is
-    // STILL blinded — checked against the LIVE experiment history (the PNG's
-    // baked "blinded" flag goes stale once feedback lifts the blind).
+    // ID + its comparison group. BLINDING REMOVED (user decision 2026-09-25):
+    // the role is ALWAYS shown — no blinding state exists anymore.
     const exp = (s.experiment && typeof s.experiment === "object") ? s.experiment : null;
     if (exp && exp.group) {
         rows.push(["Image ID", String(exp.image_id || "?")]);
         rows.push(["Experiment", String(exp.group)]);
         if (exp.variable) rows.push(["Variable tested", String(exp.variable)]);
-        const liveGroup = viewerCompareGroup && String(viewerCompareGroup.group_id) === String(exp.group)
-            ? viewerCompareGroup
-            : null;
-        const liveBlinded = liveGroup ? !!liveGroup.blinded : !!exp.blinded;
-        if (exp.role && !liveBlinded) rows.push(["Role", exp.role === "baseline" ? "baseline" : "variant"]);
+        if (exp.role) rows.push(["Role", exp.role === "baseline" ? "baseline" : "variant"]);
     }
     if (fb && fb.note) rows.push(["Your feedback", `"${fb.note}"`]);
     // GENERATION DATE/TIME (fix 2026-09-20, user request): show when the image
@@ -3713,7 +3841,6 @@ function viewerToggleDetails() {
         $("viewer-ask-ai").textContent = "💬 Ask AI";
         viewerAskImageOpen = false;
     }
-    if (viewerDetailsOpen) viewerCloseCompare();
     // Re-fit the image to the new stage size.
     viewerZoomFit();
     if (viewerDetailsOpen) ensureViewerMeta().then(() => renderViewerDetails());
@@ -5363,7 +5490,7 @@ async function init() {
     // viewer panes via the --viewer-pane-w CSS variable and persists in
     // localStorage. A MutationObserver shows the handle only while a pane is
     // open — no pane-toggle call site needs to remember it.
-    const PANE_IDS = ["viewer-details-pane", "viewer-rate-pane", "viewer-ask-pane", "viewer-analyze-pane", "viewer-compare-pane"];
+    const PANE_IDS = ["viewer-details-pane", "viewer-rate-pane", "viewer-ask-pane", "viewer-analyze-pane"];
     const resizer = $("viewer-pane-resizer");
     const savedW = parseInt(localStorage.getItem("viewerPaneWidth") || "", 10);
     if (savedW >= 260 && savedW <= 640) {
@@ -5400,15 +5527,32 @@ async function init() {
     resizer.addEventListener("pointerup", endPaneDrag);
     resizer.addEventListener("pointercancel", endPaneDrag);
     // COMPARE PANE + EXPERIMENT HISTORY listeners (user request 2026-09-24,
-    // Mods_to_make.md "Now").
-    $("viewer-compare").addEventListener("click", viewerToggleCompare);
-    // VERDICT REMOVED (user decision 2026-09-24): there is no verdict-save
-    // listener anymore — sending feedback lifts the blinding instead.
-    // SPLIT VIEW (2026-09-24 rework): NO BUTTON ANYMORE — ticking a second
-    // image opens the split view automatically; unticking below 2 closes it.
-    // COMPARISON FEEDBACK (user request 2026-09-24).
-    $("compare-feedback-send").addEventListener("click", () => {
-        sendCompareFeedback().catch((err) => log(`[Dashboard] Comparison feedback send failed: ${err?.message || err}`, "err"));
+    // Mods_to_make.md "Now"; REWIRED 2026-09-25 — the Experiment Viewer
+    // replaces the old compare pane).
+    $("viewer-open-experiment").addEventListener("click", () => {
+        openExperimentViewer().catch((err) => log(`[Dashboard] Could not open the Experiment Viewer: ${err?.message || err}`, "err"));
+    });
+    $("experiment-close").addEventListener("click", closeExperimentViewer);
+    $("experiment-overlay").addEventListener("click", (e) => {
+        if (e.target === $("experiment-overlay")) closeExperimentViewer();
+    });
+    // EXPERIMENT FEEDBACK (adapted from the compare pane — every image, no
+    // ticking; blinding removed).
+    $("exp-feedback-send").addEventListener("click", () => {
+        sendExperimentFeedback().catch((err) => log(`[Dashboard] Experiment feedback send failed: ${err?.message || err}`, "err"));
+    });
+    // SEND EXPERIMENT TO AI VISION (user decision 2026-09-25).
+    $("exp-analyze-vision").addEventListener("click", () => {
+        sendExperimentVision().catch((err) => log(`[Dashboard] Experiment AI Vision send failed: ${err?.message || err}`, "err"));
+    });
+    $("exp-analyze-send").addEventListener("click", () => {
+        sendExperimentAnalyzeRefinement().catch((err) => log(`[Dashboard] Experiment refinement send failed: ${err?.message || err}`, "err"));
+    });
+    $("exp-analyze-note").addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            sendExperimentAnalyzeRefinement().catch((err) => log(`[Dashboard] Experiment refinement send failed: ${err?.message || err}`, "err"));
+        }
     });
     $("experiments-refresh").addEventListener("click", refreshExperiments);
     $("ask-ai-question").addEventListener("keydown", (e) => {

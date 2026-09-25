@@ -326,10 +326,11 @@
                 <div class="viewer-actions">
                     <button class="btn btn-ghost btn-small" id="viewer-details" title="Show the generation recipe">Details</button>
                     <button class="btn btn-ghost btn-small" id="viewer-rate" title="Rate this image">★ Rate</button>
-                    <!-- COMPARE (user request 2026-09-24, Mods_to_make.md "Now"):
-                         shown only when the current image belongs to a
-                         comparison experiment — opens the side-by-side pane. -->
-                    <button class="btn btn-ghost btn-small" id="viewer-compare" title="Compare this image with its experiment pair" hidden>⚖ Compare</button>
+                    <!-- OPEN EXPERIMENT (user decision 2026-09-25, Mods_to_make.md
+                         "Now"): shown ONLY when the current image belongs to a
+                         comparison experiment — opens the Experiment Viewer
+                         window (the whole experiment, every run). -->
+                    <button class="btn btn-ghost btn-small" id="viewer-open-experiment" title="Open this image's experiment in the Experiment Viewer" hidden>🧪 Open Experiment</button>
                     <!-- ASK AI (user mandate 2026-09-23, Mods_to_make.md "Now"):
                          opens the ask-AI pane — send this image's details (and
                          optionally the image itself) to the AI with a question. -->
@@ -350,15 +351,6 @@
                     <img id="viewer-image" alt="Generated image" />
                     <video id="viewer-video" muted loop controls hidden></video>
                 </div>
-                <!-- SPLIT-VIEW STAGE (user request 2026-09-24): the compare
-                     pane's "⛶ Split view" swaps the single-image stage for
-                     this container, which shows BOTH experiment images LARGE.
-                     The app measures the pair's real aspect ratios and picks
-                     the layout itself: landscape pairs STACK VERTICALLY
-                     (each image gets the full width), portrait pairs sit
-                     SIDE BY SIDE (each gets the full height). Each half is
-                     labeled with the image's short ID. -->
-                <div class="viewer-splitstage" id="viewer-splitstage" hidden></div>
                 <!-- PANE RESIZER (user request 2026-09-25): drag to adjust the
                      width of whichever right-side viewer pane is open. The
                      width persists in localStorage (viewerPaneWidth). -->
@@ -435,41 +427,50 @@
                         <button class="btn btn-primary" id="viewer-analyze-send">Send refinement</button>
                     </div>
                 </div>
-                <!-- COMPARE PANE (user request 2026-09-24, Mods_to_make.md
-                     "Now"; REWORKED 2026-09-24): a right-side pane like the
-                     Rate pane that lists the comparison's images, each with a
-                     "Compare" checkbox — ticking adds the image to the large
-                     split view + creates its feedback textbox (only the
-                     viewed image starts ticked; the user adds the rest).
-                     When the AI blinded the comparison, the baseline/variant
-                     labels stay hidden until the user SENDS feedback (the
-                     removed "verdict" feature's role). Each image carries its
-                     short IMAGE ID so the user can reference it in feedback.
-                     The "Split view" button shows every TICKED image LARGE in
-                     the main viewer area (the app picks the layout: all-
-                     landscape sets stack vertically, anything with a portrait
-                     image sits side by side) + a combined "Send feedback to
-                     AI" button sends all ticked images' details + their
-                     respective feedback to the AI agent in ONE message. -->
-                <div class="viewer-rate-pane" id="viewer-compare-pane" hidden>
-                    <div class="viewer-details-head">Experiment comparison</div>
-                    <div class="viewer-rate-target" id="viewer-compare-target">—</div>
-                    <div class="viewer-compare-variable" id="viewer-compare-variable" hidden></div>
-                    <div class="viewer-compare-blindnote" id="viewer-compare-blindnote" hidden>Blinded comparison — the baseline/variant labels appear after you send feedback.</div>
-                    <div class="field-label" style="margin-top:10px">Images in this comparison — ticking a SECOND image opens the split view automatically:</div>
-                    <div class="viewer-compare-grid" id="viewer-compare-grid"></div>
-                    <!-- COMPARISON FEEDBACK (reworked 2026-09-24, user decision):
-                         one LABELED textbox per TICKED image plus a combined
-                         send. Sending also lifts the blinding (the removed
-                         "verdict" feature's role). -->
-                    <div class="viewer-details-head" style="margin-top:14px">Feedback on the ticked images</div>
-                    <div id="compare-feedback-slots"></div>
-                    <label class="field-label checkbox-label" for="compare-include-images">
-                        <input type="checkbox" id="compare-include-images" />
-                        Include the ticked pictures in the request (the AI looks at the images itself)
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================== EXPERIMENT VIEWER (user decision 2026-09-25) =====================
+         A full-screen window that REPLACES the old compare pane: the LEFT side
+         shows the WHOLE experiment (every image from EVERY agent run, grouped
+         and labeled by run) in an auto-fit grid that maximizes image size —
+         no checkboxes, nothing can be removed. The RIGHT panel shows the
+         experiment info (variable, per-image ID/role/intent), a feedback
+         textbox per image with a combined "Send feedback to AI" button, and
+         "Send Experiment to AI Vision" — the same analysis → refinement →
+         approval-card flow as the single-image Analyze with AI Vision
+         (thinking toggle, pane-local cards, copyable text, no generation
+         plans). BLINDING REMOVED — roles and intents are always visible. -->
+    <div class="experiment-overlay" id="experiment-overlay" hidden>
+        <div class="experiment-window glass">
+            <div class="experiment-head">
+                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Experiment viewer</h2>
+                <div class="experiment-head-meta" id="exp-viewer-meta">—</div>
+                <button class="btn btn-ghost btn-small" id="experiment-close" title="Close">✕</button>
+            </div>
+            <div class="experiment-body">
+                <div class="experiment-grid-wrap" id="exp-grid-wrap">
+                    <div class="experiment-grid" id="exp-grid"></div>
+                </div>
+                <div class="experiment-info" id="exp-info">
+                    <div class="viewer-details-head">Experiment details</div>
+                    <div class="viewer-compare-variable" id="exp-variable" hidden></div>
+                    <button class="btn btn-primary" id="exp-analyze-vision" title="Send ALL the experiment's images + details to the AI Vision analysis">📤 Send Experiment to AI Vision</button>
+                    <div class="viewer-analyze-convo" id="exp-analyze-convo"></div>
+                    <label class="field-label" for="exp-analyze-note">Refine the analysis — your verdict teaches the AI your visual taste</label>
+                    <textarea id="exp-analyze-note" class="input" rows="4" placeholder="e.g. The baseline keeps the better skin texture — the variant lost detail."></textarea>
+                    <div class="viewer-details-actions">
+                        <button class="btn btn-primary" id="exp-analyze-send">Send refinement</button>
+                    </div>
+                    <div class="viewer-details-head" style="margin-top:14px">Feedback per image</div>
+                    <div id="exp-feedback-slots"></div>
+                    <label class="field-label checkbox-label" for="exp-include-images">
+                        <input type="checkbox" id="exp-include-images" />
+                        Include the pictures in the request (the AI looks at the images itself)
                     </label>
                     <div class="viewer-details-actions">
-                        <button class="btn btn-primary" id="compare-feedback-send">Send feedback to AI</button>
+                        <button class="btn btn-primary" id="exp-feedback-send">Send feedback to AI</button>
                     </div>
                 </div>
             </div>

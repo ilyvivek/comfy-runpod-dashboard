@@ -201,14 +201,16 @@ def write_experiment_metadata(path: Path, data: dict[str, Any]) -> bool:
     PNG itself as a JSON 'experiment' tEXt chunk.
 
     Fields: group (the comparison group id), role ("baseline"|"variant"),
-    variable (the one-line tested variable), blinded (bool — the AI's choice),
-    image_id (the short user-typable ID, e.g. "K7F2"). This is IN ADDITION to
-    the per-image 'intent' chunk (unchanged, user mandate 2026-09-24). The
-    viewer uses this chunk to offer the side-by-side Compare view and to show
-    the image ID. Returns True on success.
+    variable (the one-line tested variable), image_id (the short user-typable
+    ID, e.g. "K7F2"). BLINDING REMOVED (user decision 2026-09-25) — no
+    blinded field is written; old images that carry one are ignored by the
+    reader. This is IN ADDITION to the per-image 'intent' chunk (unchanged,
+    user mandate 2026-09-24). The viewer uses this chunk to offer the
+    Experiment view and to show the image ID. Returns True on success.
     """
     if not isinstance(data, dict) or not data:
         return False
+    data = {k: v for k, v in data.items() if k != "blinded"}
     try:
         value = json.dumps(data, ensure_ascii=False, sort_keys=True)
     except (TypeError, ValueError) as exc:
@@ -369,11 +371,13 @@ def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict
         if intent:
             summary["intent"] = intent
         # EXPERIMENT COMPARISON LINK (user request 2026-09-24): read the
-        # 'experiment' chunk (group / role / variable / blinded / image_id) so
-        # the viewer can offer the side-by-side Compare view and show the
-        # image's short ID.
+        # 'experiment' chunk (group / role / variable / image_id) so the
+        # viewer can offer the Experiment view and show the image's short ID.
+        # BLINDING REMOVED (user decision 2026-09-25): a blinded field in an
+        # old chunk is dropped here so it can never resurface.
         experiment = read_experiment_metadata(f)
         if experiment:
+            experiment.pop("blinded", None)
             summary["experiment"] = experiment
         entry: dict[str, Any] = {
             "name": f.name,

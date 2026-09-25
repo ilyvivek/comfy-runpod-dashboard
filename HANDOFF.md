@@ -1,5 +1,49 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 143 (2026-09-25) — "MODS TO MAKE" NOW: PROMPT SKELETON + EXPERIMENT VIEWER + BLINDING REMOVED (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
+the user said "Now section ONLY of mods to make" (§20.1). The 5 vision-pane fix mods
+(copiable text / scroll containment / no-plan rule / Approve All + red-green taste cards /
+thinking toggle) were VERIFIED in code as already implemented (session 142) and the user
+moved them to To verify. The two remaining Now items were brainstormed with the user and
+implemented per plans/experiment_viewer_and_prompt_skeleton_plan.md. USER DECISIONS: (1)
+PROMPT SKELETON = a checklist of element CATEGORIES (subject/anatomy, pose/action,
+camera/composition, lighting, environment, color/grade, skin/texture, style/quality,
+mood/story) that EVERY prompt must address — categories only, never specifics (concept
+diversity untouched); applies to EVERY generation; ONE short clause per category; in an
+experiment the tested variable lives in ONE category and the others stay substantively
+constant + seed identical; a mandatory visible "SKELETON:" self-check line follows the
+CONCEPT TRAIL; the AI's own prompting lessons live in a NEW guidelines "Prompting notes"
+section (edit_guidelines-maintained). Implemented in backend/assistant.py (system prompt
+after CONCEPT TRAIL STEP 5 + SPEED concise-prompt line reconciled) + knowledge §PROMPT
+SKELETON + guidelines section (backend + dist copies synced). (2) BLINDING REMOVED
+COMPLETELY (user decision): experiments.py (blinded field, lift_blind deleted, load_history
+strips blinded), main.py (unblind endpoint + ExperimentUnblindRequest deleted; record path
+no longer writes blinded), agent_loop.py (both experiment-tag sites), image_metadata.py
+(writer drops the field; reader pops it from old chunks), assistant.py + knowledge texts,
+frontend role-hiding + lift_blind call. (3) EXPERIMENT VIEWER (replaces the compare pane +
+split view ENTIRELY): new full-screen overlay #experiment-overlay — LEFT auto-fit grid of
+ALL images from EVERY run (grouped+labeled by run, no checkboxes; all-landscape sets stack
+in one column, any portrait switches to multi-column via _measureImage, which was KEPT),
+RIGHT info panel (variable, per-image feedback boxes for EVERY image, include-pictures
+checkbox, combined send) + "Send Experiment to AI Vision" (attaches up to 8 downscaled
+pictures + details; SAME streaming machinery as the Vision pane: Thinking toggle + copy,
+scroll-lock, pane-local approval cards via __assistantActionCardsBridge, plan warning, no
+generation plans). The ⚖ Compare button is now 🧪 Open Experiment (#viewer-open-experiment,
+visible ONLY when the open image belongs to an experiment); homepage experiment-history
+cards open the Experiment Viewer on click (thumbnails still open the image); status line
+shows image count (blinding state text gone). New endpoint GET /api/experiments/group/
+{group_id} (full group, all runs). Removed: viewerToggleCompare/renderComparePane/
+viewerOpenSplit/viewerCloseSplit/renderCompareFeedbackSlots/sendCompareFeedback/
+#viewer-compare-pane/#viewer-splitstage markup + CSS; PANE_IDS lost viewer-compare-pane;
+verify_frontend_ids 223 IDs NONE missing; ZERO dangling references to removed symbols.
+VERIFY GATE: verify_built_exe.py — unblind + blinding-lift markers REPLACED (full-group
+endpoint + blinding-removal docstring), +3 assistant markers (skeleton, self-check,
+blinding-removed), +3 data-file markers (knowledge skeleton + blinding removal, guidelines
+Prompting notes) — build → ALL MARKERS IN BUNDLE. NOTE: scripts/test/cases/
+compare_experiments_ui.py drives the REMOVED compare pane — it needs a rework before the
+next harness comparison run (test-only, not bundled). PENDING: user verification (test
+steps in chat); user moves Mods lines 3+5 to To verify when satisfied.
+
 **START HERE — SESSION 142 (2026-09-25) — "MODS TO MAKE": VISION-PANE PARITY (5 FIXES) + INVESTIGATION ANSWERS (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 the user said "mods to make" (§20.1 protocol). Analysis table delivered (rule §20.2); 5 fix
 items implemented in ONE pass, ONE rebuild. (1) LINE 9 — Vision pane messages COPYABLE:

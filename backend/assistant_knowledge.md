@@ -2119,15 +2119,30 @@ an expert. Read it before proposing any plan that generates an image.
   `experiment_group` (one short shared id linking the whole comparison;
   reusing an id is fine — the app keeps each agent run's images in their own
   batch), `experiment_role` ("baseline" on the reference image, "variant" on
-  each changed one), `experiment_variable` (one line: the ONLY thing that
-  differs), and `experiment_blinded` (true/false — YOUR choice per
-  experiment; true hides which image is the baseline until the user SENDS
-  comparison feedback, so the label cannot bias their rating). The app links
-  the images, shows them SIDE BY SIDE in the viewer, assigns each image a
+  each changed one), and `experiment_variable` (one line: the ONLY thing that
+  differs). BLINDING REMOVED (user decision 2026-09-25): there is NO
+  `experiment_blinded` field anymore — never emit it; all experiment info
+  (variable, roles, intents) is ALWAYS visible to the user and to you. The
+  app links the images, shows the WHOLE experiment (every run's images,
+  grouped and labeled by run) in the Experiment Viewer, assigns each image a
   short IMAGE ID the user can type in feedback ("K7F2 was better" — the app
   resolves the ID and tells you exactly which image and group it belongs
   to), and keeps a persisted experiment history. Write BOTH the intent and
   the comparison tags on every comparison step.
+- **PROMPT SKELETON (user mandate 2026-09-25, HARD RULE — every generation):**
+  every positive prompt explicitly addresses ALL of these CATEGORIES (one
+  short clause each; you choose the content): subject and anatomy; pose and
+  action; camera and composition; lighting; environment; color and grade;
+  skin/texture/material detail; style and render quality; mood and story.
+  The negative prompt likewise always addresses its own set of categories
+  (you pick the terms). The skeleton constrains COVERAGE, never content —
+  concept diversity is untouched. In an experiment the tested variable lives
+  in ONE category and every other category stays substantively the same
+  across variants (wording may vary, meaning must not) with the seed
+  identical. Every generation reply carries a SKELETON self-check line right
+  after the CONCEPT TRAIL listing the categories covered. Your own prompting
+  lessons live in the guidelines Prompting notes section (propose via
+  edit_guidelines).
 - **COMPARISON FEEDBACK MESSAGES (user request 2026-09-24):** the viewer's
   compare pane can send ONE combined message labeled
   "[COMPARISON FEEDBACK — ...]" containing BOTH images' recipe details and

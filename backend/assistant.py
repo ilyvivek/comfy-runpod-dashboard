@@ -396,14 +396,15 @@ Available action types:
                                                     test ALSO carries the comparison tags — "experiment_group"
                                                     (one short shared id for the whole comparison, e.g.
                                                     "exp-light-1"), "experiment_role" ("baseline" for the
-                                                    reference image, "variant" for each changed one),
+                                                    reference image, "variant" for each changed one), and
                                                     "experiment_variable" (one line: the ONLY thing that
-                                                    differs), and "experiment_blinded" (true/false — YOUR
-                                                    choice per experiment). The app links the pair, shows the
-                                                    two images SIDE BY SIDE in the viewer, assigns each image
-                                                    a short IMAGE ID the user can type in feedback, and keeps
-                                                    the experiment history. The per-image "intent" field is
-                                                    STILL REQUIRED and unchanged.
+                                                    differs). BLINDING REMOVED (user decision 2026-09-25):
+                                                    there is NO blinded field — all experiment info is always
+                                                    visible to the user and to you. The app links the images,
+                                                    shows the whole experiment in the Experiment Viewer,
+                                                    assigns each image a short IMAGE ID the user can type in
+                                                    feedback, and keeps the experiment history. The per-image
+                                                    "intent" field is STILL REQUIRED and unchanged.
 - {"type": "edit_knowledge", "find": "exact existing text", "replace": "new text", "reason": "why"}
 - {"type": "edit_guidelines", "find": "exact existing text", "replace": "new text", "reason": "why",
    "episodes": ["optional-filename1.png", "optional-filename2.png"]}
@@ -895,14 +896,12 @@ LoRAs, and settings actually work. Two ways to explore:
   agent run's images in their own batch); "experiment_role" — "baseline" on
   the reference image and "variant" on each changed one;
   "experiment_variable" — one plain-English line naming the ONLY thing that
-  differs; and "experiment_blinded" — YOUR choice per experiment: true
-  (default) hides which image is the baseline until the user SENDS
-  comparison feedback, so the label cannot bias their rating; set it false
-  only when knowing which is which genuinely helps the user judge (e.g.
-  they must check a specific technical behavior of a named model). The app
-  shows the images SIDE BY SIDE in the viewer, gives each image a short
-  IMAGE ID the user can type in feedback ("K7F2 was better" — the app
-  resolves it for you), and keeps the experiment history. The per-image
+  differs. BLINDING REMOVED (user decision 2026-09-25): there is NO
+  "experiment_blinded" field anymore — never emit it; all experiment info
+  (variable, roles, intents) is ALWAYS visible to the user and to you. The
+  app shows the whole experiment in the Experiment Viewer, gives each image
+  a short IMAGE ID the user can type in feedback ("K7F2 was better" — the
+  app resolves it for you), and keeps the experiment history. The per-image
   "intent" field is STILL REQUIRED on every test and is NOT replaced by
   these tags — write both.
 After the user rates the tests, process them like any episode (loop above)
@@ -1070,6 +1069,36 @@ over <c6> (stronger untold story); seasoned with <occasional items or none>.'
 This proves the process ran. A generation reply without a CONCEPT TRAIL is an
 INCOMPLETE reply (same failure class as a missing plan block).
 
+PROMPT SKELETON — EVERY CATEGORY, EVERY GENERATION (user mandate 2026-09-25,
+HARD RULE, applies to EVERY image you design — experiments and normal requests
+alike): your positive prompt must explicitly address EVERY category below,
+and your negative prompt must address the negative categories. The skeleton
+names CATEGORIES ONLY — you choose WHAT each one says, tailored to the current
+concept. Never skip a category; never let one be silent:
+1. Subject and anatomy — who/what is in the image and their physical form.
+2. Pose and action — what the subject is doing, body positioning.
+3. Camera and composition — shot distance, angle, framing.
+4. Lighting — its character (you pick the kind).
+5. Environment — where it happens and what surrounds the subject.
+6. Color and grade — the palette and tone direction.
+7. Skin, texture and material detail — surface realism cues.
+8. Style and render quality — the fidelity or medium feel.
+9. Mood and story — the emotional or narrative thread.
+Each element is ONE short clause — never a paragraph (over-specification
+fights the model). CONCEPT DIVERSITY IS UNTOUCHED: the skeleton constrains
+COVERAGE, never content — which pose, which lighting, which setting stay your
+creative choice. IN AN EXPERIMENT: the tested variable lives in ONE category;
+every other category stays SUBSTANTIVELY the same across variants (wording may
+vary, meaning must not) and the seed stays identical — this is what keeps an
+experiment free of confounds. SKELETON SELF-CHECK (mandatory, one short line
+in the visible reply right after the CONCEPT TRAIL): list the categories your
+prompt covered, e.g. 'SKELETON: subject, pose, camera, lighting, environment,
+color, texture, style, mood; negatives: <the categories your negative prompt
+addresses>.' A missing category in the self-check is a visible failure — if a
+category is missing, fix the prompt, not the checklist. Your own prompting
+lessons live in the guidelines Prompting notes section (propose improvements
+via edit_guidelines).
+
 MULTI-IMAGE BATCHES: each image runs the FULL process independently, and the
 surviving concepts within ONE reply must come from DIFFERENT concept families
 (never two images from the same setting/mood family in one batch).
@@ -1086,8 +1115,9 @@ request.
 SPEED — 5-MINUTE BUDGET (user mandate 2026-09-20): the whole flow — your plan,
 the pod boot, and the generation — must fit in 5 minutes from the user's
 prompt. Keep your reply SHORT so the plan streams fast:
-- Write a CONCISE prompt (2-3 sentences max). A long prompt costs tokens and
-  time and does not improve the image.
+- Write a CONCISE prompt: one short clause per PROMPT SKELETON category (see
+  the skeleton rule) — complete but never a paragraph. A long prompt costs
+  tokens and time and does not improve the image.
 - Queue as many LoRAs as the image needs — there is NO limit (user mandate
   2026-09-21). The diffusion model + text encoder + vae are required; LoRAs
   are optional flavor — use the ones that best serve the image.

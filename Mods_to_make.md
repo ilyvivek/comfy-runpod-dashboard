@@ -1,8 +1,12 @@
 Now: 
 
-Check the logs for a pod session where it failed to download the krea2filterbypass model. Why did that happen, how can we prevent it from happening in the future? 
+I noticed that the prompt designs and the way the AI agent is create new images is inconsistent and only emphasizes whatever we are talking about in that generation. For example, in an experiment for the physique, it will emphasize physique related details while ignore other things. In other images, these physique details are ignored. This also makes the experiments less effective because it introduces confounds, meaning not using consistent prompting will prevent proper analysis of how other changes will affect the image, particularly with elements that interact with each other. How can we fix this? Maybe should we add a section to the guidelines that acts as a prompting guide? This will function as a set of notes for the AI to make for itself on how to prompt to get the best images. Then, whenever it is creating a prompt, it needs to abide by these guidelines so that it doesn't miss anything. We can do the same for negative prompting too. Is this a good idea? Thoughts? Blind Spots? Enhancements? Quality of life upgrades? 
 
-When exactly is the full taste file sent to the AI agent? Does it not send automatically? Does the AI have the ability to request it?
+I feel like it is quite inconvenient the way the experiment is analyzed after all the images are generated, so let's brainstorm how to make this better. I am thinking about creating a separate "Experiment Viewer" window to help with this. This viewer will display all the images in an experiment on the left, like how it does now in the in Comparison window, but it should display the images in a grid so that it can reorient the placement to maximize image viewing size. It should always show all the images, so no need for checkboxes to add or remove images. On the right, there should be the panel that shows the info for the experiment. Let's also add a button "Send Experiment to AI Vision" that sends all the images and experiment details so it can analyze the results of the experiment. Basically, I want it to be the same as the Analyze with AI VIsion button with how the AI presents its analysis, how the user refines the analysis, and how the results are transformed into guideline/file edits, etc. Except this will be tailored to experiments. Thoughts on this? Blind spots? Enhancements? Quality of life upgrades?
+
+To verify: 
+
+Perform a look through of all the GPU reliability and tracking functionality to make sure everything is working as intended. Each time you check this, bring it to my attention, but do not delete it, even if I ask to automatically delete items in this section. Only the user can delete this manually. This is to ensure we keep an eye on the GPU tracking functionality for a while to ensure it works properly long term. 
 
 Make sure the logs record the ENTIRE AI agent's responses, including the guideline edits. 
 
@@ -10,19 +14,11 @@ The messages in the AI Vision window are not copiable. Fix this.
 
 There are a few instances where scrolling in a window scrolls the homepage/window behind it. This should not happen. It should only ever scroll the window that is in the foreground. If it is not scrollable or if it is already scrolled to the bottom, scrolling further should do nothing and not scroll the window behind. 
 
-Take a look at the latest AI Vision analysis. Did it do a good job of analyzing the image? Any changes we should make to the AI instructions to make this more effective? 
-
 Also in this latest AI Vision analysis, it gave me a plan for another image. It should not do that. When an image is analyzed, it should only ever update the taste file and guidelines but it should not generate another image. This should be included in the AI instructions. 
 
 Also, for the guideline edits in the vision window, it needs to have the same interface as the edits in the normal AI panel. The vision window did not have the Approve All button. Also, why is the update visual taste rendered in a different style with the yellow card? Is this appropriate or should we have the same red/green edits format? 
 
 Also, the vision panel does not show model thinking. I want this panel to look, feel, and behave exactly the same as the AI panel. 
-
-Also, I want you to verify that you can see the entire guideline edits from this past vision analysis in your logs. The ENTIRE edits, not truncated. Then, determine if the edits were actually applied properly to permanent storage. 
-
-To verify: 
-
-Perform a look through of all the GPU reliability and tracking functionality to make sure everything is working as intended. Each time you check this, bring it to my attention, but do not delete it, even if I ask to automatically delete items in this section. Only the user can delete this manually. This is to ensure we keep an eye on the GPU tracking functionality for a while to ensure it works properly long term. 
 
 Now when I have multiple images in queue and the first one generates and the feedback window appears and I am typing out the feedback while the second image is being generated, it resets my feedback and displays the second image in the viewer once the second image generates, which is really annoying. Instead, if there is another image viewer open, any other image generations should not be displayed immediately. It should just silently be added to the gallery for the user to open after they are done with the first image. 
 
@@ -49,3 +45,5 @@ Store AI conversations, create a convo history.
 Let's explore parallel generations on one pod. 
 
 Let's explore the idea for the AI agent to search for the information it needs from local storage instead of sending everything upfront. This saves tokens and cost. The baseline instructions must have instructions on how to do the search and exactly what it needs to search for for different types of requests the user might send. 
+
+Explore character creation

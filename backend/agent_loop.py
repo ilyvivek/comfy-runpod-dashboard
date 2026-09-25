@@ -1204,34 +1204,29 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             params["intent"] = intent
         # EXPERIMENT COMPARISON FIELDS (user request 2026-09-24, Mods_to_make.md
         # "Now"): a comparison test tags its jobs with a shared group id, a
-        # baseline/variant role, the one-line tested variable, and whether the
-        # group is BLINDED (the AI's choice per experiment). These ride in the
-        # params like intent so the generate endpoint writes them into the
-        # image's metadata + the experiment history. Accept BOTH flat fields
-        # and a nested "experiment" dict (defensive — the model may emit either
-        # shape). The per-image intent field is UNCHANGED and still mandatory.
+        # baseline/variant role, and the one-line tested variable. BLINDING
+        # REMOVED (user decision 2026-09-25) — all experiment info is always
+        # visible. These ride in the params like intent so the generate
+        # endpoint writes them into the image's metadata + the experiment
+        # history. Accept BOTH flat fields and a nested "experiment" dict
+        # (defensive — the model may emit either shape). The per-image intent
+        # field is UNCHANGED and still mandatory.
         _exp = dict(action.get("experiment") or {})
         _exp_group = str(_exp.get("group") or action.get("experiment_group") or "").strip()
         _exp_role = str(_exp.get("role") or action.get("experiment_role") or "").strip().lower()
         _exp_var = str(_exp.get("variable") or action.get("experiment_variable") or "").strip()
-        if "blinded" in _exp:
-            _exp_blinded = bool(_exp.get("blinded"))
-        else:
-            _exp_blinded = action.get("experiment_blinded")
-            _exp_blinded = True if _exp_blinded is None else bool(_exp_blinded)
         if _exp_group and _exp_role in ("baseline", "variant"):
             params["experiment_group"] = _exp_group
             params["experiment_role"] = _exp_role
             params["experiment_variable"] = _exp_var
-            params["experiment_blinded"] = _exp_blinded
             # RUN BATCHING (fix 2026-09-24, wrong-image bug): the agent run id
             # rides in params so the generate endpoint can record WHICH run
             # generated each experiment image. A reused group id across two
-            # runs then can never mix the images in the compare view.
+            # runs then can never mix the images in the experiment view.
             params["experiment_run_id"] = _active_run_id
             logger.info(
-                "[AgentLoop] enqueue_generation: experiment comparison job — group='%s' role=%s blinded=%s variable=%.80s run='%s'",
-                _exp_group, _exp_role, _exp_blinded, _exp_var, _active_run_id,
+                "[AgentLoop] enqueue_generation: experiment comparison job — group='%s' role=%s variable=%.80s run='%s'",
+                _exp_group, _exp_role, _exp_var, _active_run_id,
             )
         elif _exp_group or _exp_role or _exp_var:
             logger.warning(
@@ -1744,28 +1739,23 @@ async def _execute_generate(action: dict[str, Any]) -> str:
         _params["intent"] = str(action.get("intent"))
     # EXPERIMENT COMPARISON FIELDS (user request 2026-09-24): the legacy
     # generate path carries the same comparison tags as enqueue_generation
-    # (group / role / variable / blinded) so a comparison run through either
-    # path lands in the experiment history + side-by-side view.
+    # (group / role / variable) so a comparison run through either path
+    # lands in the experiment history + Experiment Viewer. BLINDING REMOVED
+    # (user decision 2026-09-25) — all experiment info is always visible.
     _exp = dict(action.get("experiment") or {})
     _exp_group = str(_exp.get("group") or action.get("experiment_group") or "").strip()
     _exp_role = str(_exp.get("role") or action.get("experiment_role") or "").strip().lower()
     _exp_var = str(_exp.get("variable") or action.get("experiment_variable") or "").strip()
-    if "blinded" in _exp:
-        _exp_blinded = bool(_exp.get("blinded"))
-    else:
-        _exp_blinded = action.get("experiment_blinded")
-        _exp_blinded = True if _exp_blinded is None else bool(_exp_blinded)
     if _exp_group and _exp_role in ("baseline", "variant"):
         _params["experiment_group"] = _exp_group
         _params["experiment_role"] = _exp_role
         _params["experiment_variable"] = _exp_var
-        _params["experiment_blinded"] = _exp_blinded
         # RUN BATCHING (fix 2026-09-24, wrong-image bug): same as the
         # enqueue path — the run id identifies the experiment batch.
         _params["experiment_run_id"] = _active_run_id
         logger.info(
-            "[AgentLoop] generate: experiment comparison job — group='%s' role=%s blinded=%s variable=%.80s run='%s'",
-            _exp_group, _exp_role, _exp_blinded, _exp_var, _active_run_id,
+            "[AgentLoop] generate: experiment comparison job — group='%s' role=%s variable=%.80s run='%s'",
+            _exp_group, _exp_role, _exp_var, _active_run_id,
         )
     _res = str(_params.get("resolution") or "").strip().lower()
     if _res and "x" in _res and "width" not in _params and "height" not in _params:

@@ -9,12 +9,10 @@ same seed, one variable changed), the app must:
 2. Give every experiment image a SHORT, user-typable IMAGE ID (a few
    characters, e.g. "K7F2") so the user can clearly say which image they
    mean in feedback or chat ("K7F2 was better").
-3. Support BLINDING, controlled BY THE AI per experiment: when blinded, the
-   user does NOT see which image is the baseline and which is a variant
-   until they send comparison feedback — so the label cannot bias the
-   rating. The AI sets experiment_blinded true or false for each group;
-   SENDING FEEDBACK lifts the blind (user decision 2026-09-24 — the old
-   "verdict" feature was REMOVED completely and is no longer tracked).
+3. BLINDING REMOVED (user decision 2026-09-25): the old blinding feature is
+   GONE completely — every experiment's variable, roles and intents are
+   ALWAYS visible to the user AND to the AI. Any "blinded" fields left in
+   an older data file are stripped on load.
 4. Keep a persisted EXPERIMENT HISTORY list (every past group: the variable
    tested and the images with their IDs).
 
@@ -77,6 +75,8 @@ def load_history() -> dict[str, Any]:
     VERDICT REMOVAL (user decision 2026-09-24): any "verdict" fields left in
     an older data file are STRIPPED here — the verdict feature is gone and
     must not be tracked or displayed anywhere.
+    BLINDING REMOVAL (user decision 2026-09-25): "blinded" fields are stripped
+    the same way — all experiment info is always visible.
     """
     path = _history_path()
     if not path.exists():
@@ -88,6 +88,7 @@ def load_history() -> dict[str, Any]:
         for group in data["groups"]:
             if isinstance(group, dict):
                 group.pop("verdict", None)
+                group.pop("blinded", None)
         return data
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("[Experiments] Could not read %s (%s) — starting empty.", path, exc)
@@ -140,7 +141,6 @@ def record_experiment_image(
     group_id: str,
     role: str,
     variable: str,
-    blinded: bool,
     image_id: str,
     filename: str,
     date: str,
@@ -150,10 +150,10 @@ def record_experiment_image(
 ) -> dict[str, Any] | None:
     """Record one saved experiment image in its comparison group.
 
-    Creates the group on first sight (with the tested variable + blinding
-    flag), then appends the image. The intent is stored per image TOO (it is
-    shown in the compare view) — the top-level intent field on the image's
-    own PNG metadata is unchanged and remains the primary source.
+    Creates the group on first sight (with the tested variable), then
+    appends the image. The intent is stored per image TOO (it is shown in
+    the experiment view) — the top-level intent field on the image's own
+    PNG metadata is unchanged and remains the primary source.
 
     run_id is the agent run that generated this image (RUN BATCHING, see the
     module docstring): the compare pane only shows images from the same run
@@ -176,18 +176,16 @@ def record_experiment_image(
         group = {
             "group_id": gid,
             "variable": str(variable or "").strip(),
-            "blinded": bool(blinded),
             "created_at": time.time(),
             "images": [],
         }
         groups.append(group)
         logger.info(
-            "[Experiments] New comparison group '%s' (blinded=%s, variable=%.80s).",
-            gid, bool(blinded), str(variable or ""),
+            "[Experiments] New comparison group '%s' (variable=%.80s).",
+            gid, str(variable or ""),
         )
-    # Keep the group's variable/blinded fresh (the AI may refine wording on a
-    # later job of the same group; blinded stays as FIRST set to avoid a
-    # mid-test flip that would unblind an image the user already saw).
+    # Keep the group's variable fresh (the AI may refine wording on a later
+    # job of the same group).
     if not group.get("variable") and variable:
         group["variable"] = str(variable).strip()
     images = group.setdefault("images", [])
@@ -267,30 +265,6 @@ def list_groups() -> list[dict[str, Any]]:
     groups = list(load_history().get("groups") or [])
     groups.sort(key=lambda g: float(g.get("created_at") or 0.0), reverse=True)
     return groups
-
-
-def lift_blind(group_id: str) -> dict[str, Any]:
-    """Lift the blinding of a comparison group (user decision 2026-09-24).
-
-    SENDING COMPARISON FEEDBACK is the trigger (it replaced the removed
-    verdict feature): once the user has reviewed the images closely enough
-    to send feedback, the baseline/variant labels can no longer bias their
-    judgement, so the roles become visible in the UI. Returns the updated
-    group; raises when the group does not exist.
-    """
-    gid = _normalize_group_id(group_id)
-    data = load_history()
-    groups: list[dict[str, Any]] = data.setdefault("groups", [])
-    group = next((g for g in groups if str(g.get("group_id")) == gid), None)
-    if group is None:
-        raise ValueError(f"No experiment group '{gid}' exists.")
-    if group.get("blinded"):
-        group["blinded"] = False
-        save_history(data)
-        logger.info("[Experiments] Blinding LIFTED for group '%s' (comparison feedback was sent).", gid)
-    else:
-        logger.info("[Experiments] Group '%s' was not blinded — nothing to lift.", gid)
-    return group
 
 
 def find_image(image_id: str) -> dict[str, Any] | None:
