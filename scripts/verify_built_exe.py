@@ -242,6 +242,18 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the old parser dropped the actions when a plan was present) and is
         # brace-balanced so trailing prose after a block survives.
         ("combined actions+plan parser (2026-09-25)", "COMBINED REPLY: ", "string"),
+        # 2026-09-25 (Approve-All failure fix, seen live 06:45): the SAME
+        # approved edit was applied twice (duplicate action card) and the
+        # duplicate guideline line made the NEXT edit reject ("search text
+        # found 2 times"), stopping the batch. The already-applied guard
+        # rejects an edit whose NEW text is already in the file verbatim.
+        ("already-applied double-approval guard (2026-09-25)", "already-applied guard", "string"),
+        # 2026-09-25 (user mandate: logs must contain the ENTIRE edits): the
+        # old single-line dumps were sliced to 2000/4000 chars and cut off
+        # later actions in multi-card replies. Each action now logs in full
+        # on its own line.
+        ("per-action full-fidelity proposal log (2026-09-25)", "Proposed action %d/%d: %s", "string"),
+        ("per-action full-fidelity behavior log (2026-09-25)", "AI ACTION %d/%d: %s", "string"),
         ("future-experiment ideas instruction (2026-09-25)", "FUTURE-EXPERIMENT IDEAS MUST BE SAVED", "string"),
         ("visibility over cinematics rule (2026-09-25)", "VISIBILITY OVER CINEMATICS", "string"),
         # NEGATIVE CHECK: the old greedy end-of-reply regex (which deleted all
@@ -520,6 +532,11 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "Visual taste analysis (user-approved plan 2026-09-25)"),
         ("dist/assistant_knowledge.md", "SILENT AGREEMENT (user mandate 2026-09-25)"),
         ("dist/assistant_knowledge.md", "CARDS RENDER IN THE VISION PANE"),
+        # 2026-09-25 (Approve-All failure follow-up): the PURPOSE card sent
+        # find="UNKNOWN" for an EMPTY field (the card DISPLAYS UNKNOWN for
+        # empty) — the knowledge rule now says the display text is not the
+        # stored value; empty field => find must be "".
+        ("dist/assistant_knowledge.md", "display text is NOT the stored value"),
     ]
     for path, marker in data_file_markers:
         try:

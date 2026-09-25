@@ -1534,6 +1534,24 @@ def _apply_md_edit(path: Path, find: str, replace: str, label: str) -> dict[str,
     content = path.read_text(encoding="utf-8")
     count = content.count(find)
 
+    # ALREADY-APPLIED GUARD (fix 2026-09-25, seen live 06:45): the SAME approved
+    # edit was applied TWICE (a duplicate action card) — the second apply
+    # re-matched its find INSIDE the first apply's replacement and inserted the
+    # new text a second time, so the guideline line existed twice and the NEXT
+    # edit rejected with "search text found 2 times", stopping an Approve All
+    # batch. If the NEW text already exists verbatim in the file, applying this
+    # edit would only duplicate content — reject loudly instead. This MUST run
+    # BEFORE the exact-match apply below (that branch returns first).
+    if replace and replace != find and content.count(replace) > 0:
+        logger.warning(
+            "[Assistant] %s edit REJECTED (already-applied guard): the new text is already in the file verbatim — refusing to duplicate it.",
+            label,
+        )
+        return {
+            "ok": False,
+            "error": "The new text is already present in the file — this edit appears to have been applied already (double-approval guard). Nothing to change.",
+        }
+
     if count == 1:
         new_content = content.replace(find, replace, 1)
         path.write_text(new_content, encoding="utf-8")
@@ -3066,11 +3084,15 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
     cleaned = "".join(parts).strip()
 
     if actions:
-        # Log the FULL payloads (user request 2026-08-27): the old log only showed
-        # the action TYPES, so it was impossible to see what the AI actually
-        # proposed (e.g. which GPU, which model URL, which pack). Log the complete
-        # JSON so a pasted log is self-describing. Secrets are never in actions.
-        logger.info("[Assistant] Reply proposes %d action(s): %s", len(actions), json.dumps(actions, ensure_ascii=False)[:2000])
+        # Log the FULL payloads (user request 2026-08-27; hardened 2026-09-25):
+        # ONE log line PER ACTION with the COMPLETE JSON — the old single line
+        # was sliced to 2000 chars, so a multi-card reply's later actions were
+        # cut off and the proposed edits could not be recovered from the log
+        # alone (seen live: the exp-realism-sdxl-1 verdict cards). Secrets are
+        # never in actions.
+        logger.info("[Assistant] Reply proposes %d action(s):", len(actions))
+        for _idx, _act in enumerate(actions, start=1):
+            logger.info("[Assistant] Proposed action %d/%d: %s", _idx, len(actions), json.dumps(_act, ensure_ascii=False))
     return cleaned, actions, (invalid_plan or invalid_actions), (error_text or actions_error), plan, raw_plan
 
 
@@ -3091,7 +3113,12 @@ def _log_ai_behavior(reply: str, reasoning: str, actions: list[dict[str, Any]], 
     if reply:
         logger.info("[Assistant] AI REPLY (%d chars):\n%s", len(reply), reply[:4000])
     if actions:
-        logger.info("[Assistant] AI ACTIONS (%d):\n%s", len(actions), json.dumps(actions, ensure_ascii=False)[:4000])
+        # FULL fidelity (user mandate 2026-09-25): one line per action, NEVER
+        # truncated — the old single 4000-char slice cut off later actions in
+        # multi-card replies, so the proposed edits were unrecoverable from
+        # the log.
+        for _idx, _act in enumerate(actions, start=1):
+            logger.info("[Assistant] AI ACTION %d/%d: %s", _idx, len(actions), json.dumps(_act, ensure_ascii=False))
     if plan:
         logger.info("[Assistant] AI PLAN (%d step(s)):\n%s", len(plan), json.dumps(plan, ensure_ascii=False)[:4000])
     logger.info("[Assistant] ===== END AI THINKING =====")

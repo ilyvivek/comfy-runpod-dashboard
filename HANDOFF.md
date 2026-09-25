@@ -1,5 +1,40 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 141 (2026-09-25) — APPROVE-ALL FAILURE ROOT-CAUSED + 6 PENDING EDITS SALVAGED MANUALLY + DOUBLE-APPLY GUARDS (exe NOT rebuilt — user deferred; build when the user says go):**
+(1) ROOT CAUSE (user report: Approve All failed on the exp-realism-sdxl-1 verdict cards): at
+06:45:43 + 06:45:45 the SAME edit_guidelines approval was applied TWICE (two identical POSTs —
+a duplicate action card; the Approve button disables on click, so two identical cards existed).
+Each apply inserted the gold-standard line → it existed TWICE (guidelines L345-346) → the
+06:58 Approve All applied the visual-taste card OK, then rejected the first edit_guidelines
+("search text found 2 times") and STOPPED the batch — 5 cards never attempted. ALSO latent:
+the PURPOSE card sent find="UNKNOWN" for an EMPTY field (the card DISPLAYS the word UNKNOWN
+for an empty field) — it would have failed next.
+(2) SALVAGE (user-approved; applied MANUALLY to the dist files; temp verify script ALL PASS,
+deleted): the visual-taste card had ALREADY landed (dist/visual_taste.json notes + calibration
+round). Guidelines: gold-standard line DEDUPED to ONE line carrying the CONFIRMED batch text
+(NOT-yet-tested tail preserved); body-plan ESSENTIAL/OCCASIONAL rules inserted under
+## Prompt design → Guidelines (the AI's proposed trailing duplicate header was deliberately
+NOT applied). recipe_library.json: comparisons appended to epicrealismXL_pureFix.safetensors
+("TWO torsos emerging"), bigasp_v20.safetensors ("fused core + headless region"),
+lustifyNSFWCheckpoint_endgame.safetensors ("back-to-back torsos, overly long legs"); purpose
+SET on krea2_turbo_fp8_scaled.safetensors ("VERIFIED GOLD STANDARD… 8 steps, CFG 1,
+euler/simple") — all stamped source=user + updated_ts=1790347323; JSON re-validated.
+(3) APP FIXES (exe NOT rebuilt yet): (a) `_apply_md_edit` ALREADY-APPLIED GUARD — rejects an
+edit whose NEW text already exists verbatim in the file; placed BEFORE the exact-match apply
+(first placement was AFTER the count==1 early-return and never fired — smoke test caught it);
+smoke 7/7 (replay rejected, no-op/deletion/follow-up pass through). (b) frontend
+`renderActionCard` DUPLICATE-CARD GUARD — an identical pending action returns null (both
+callers already skip null). (c) FULL-FIDELITY action logging — per-action lines
+"Proposed action i/N:" + "AI ACTION i/N:" replace the [:2000]/[:4000] sliced dumps (user
+mandate: logs contain the ENTIRE edits). (d) knowledge rule hardened in backend+dist copies:
+the card DISPLAYS UNKNOWN for an empty field — display text is NOT the stored value; find
+must be "".
+(4) VERIFY GATE READY: verify_built_exe.py +3 assistant markers (already-applied guard,
+Proposed action i/N, AI ACTION i/N) +1 data-file marker ("display text is NOT the stored
+value"). PENDING: user clicks Deny All on the 6 stale cards in the RUNNING app (all six are
+already applied manually — denying just clears the UI); exe rebuild ONCE when the user says
+go; log rotation after user verification.
+
 **START HERE — SESSION 140 (2026-09-25) — COMBINED GUIDELINE-EDITS+PLAN REPLIES + TRAILING-TEXT FIX + PER-LORA STRENGTHS + 2 NOW MODS (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 (1) ROOT CAUSE (user report, breasts experiment 2026-09-24 18:38): `_extract_actions`
 gave the app-plan block PRECEDENCE and silently DROPPED the app-actions block — the AI

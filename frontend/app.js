@@ -5839,8 +5839,22 @@ async function init() {
     /* Render one proposed action as an approval card. EVERY value is shown as
        an editable red/green pair — Approve applies the edited values. */
     function renderActionCard(action) {
+        // DUPLICATE-CARD GUARD (fix 2026-09-25, seen live 06:45): the SAME
+        // action arrived twice and rendered TWO identical cards — the user
+        // approved both, the same edit was applied twice, a guideline line
+        // ended up in the file twice, and the NEXT edit rejected with
+        // "search text found 2 times", stopping an Approve All batch. If an
+        // identical action already has a PENDING card, skip the duplicate.
+        const actionKey = JSON.stringify(action);
+        for (const existing of pendingCards) {
+            if (existing._actionKey === actionKey) {
+                log(`Duplicate proposal skipped — an identical card is already pending: ${describeAction(action)}`, "warn");
+                return null;
+            }
+        }
         const card = document.createElement("div");
         card.className = "action-card";
+        card._actionKey = actionKey;
         // BUTTON BUG FIX (seen live 2026-09-25): _remaining was only set by
         // addEditableDiff, so non-editable card types (update_visual_taste,
         // request_visual_log) never reached the `card._remaining === 0` check

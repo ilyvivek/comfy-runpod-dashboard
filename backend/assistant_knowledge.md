@@ -2282,7 +2282,11 @@ library. Record the facts you learned in the same way (field `purpose`,
 3. **edit_model_notes find/replace:** `find` must appear VERBATIM in the
    field's current value. When the field is EMPTY (the usual case for
    `purpose: UNKNOWN`), use `"find": ""` — an empty find APPENDS the
-   replacement. Do not guess the current text.
+   replacement. Do not guess the current text. SEEN LIVE 2026-09-25: the
+   approval card DISPLAYS the literal word UNKNOWN for an empty field — that
+   display text is NOT the stored value; the field is empty, so `find` must
+   be `""`. Sending `"find": "UNKNOWN"` fails verbatim matching and the card
+   can never apply.
 4. **One app-actions block can carry MULTIPLE actions** — bundle all your
    edit_model_notes proposals for the turn into ONE block; the user reviews
    and approves them together.
