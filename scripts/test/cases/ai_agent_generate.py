@@ -35,10 +35,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from helpers.app_driver import AppDriver  # noqa: E402
 
-DEFAULT_PROMPT = (
-    "Create an image that is extremely unique, creative, seductive, and tells and enticing story. "
-    "It must have explicit sexual content and have full body nudity."
-)
+# USER DIRECTIVE 2026-09-25: ALL image-generation harness tests use the prompt
+# "Create image" (the user's standing test prompt) — never the old explicit
+# test prompt. CRD_TEST_PROMPT still overrides for one-off runs.
+DEFAULT_PROMPT = "Create image"
 PROMPT = os.getenv("CRD_TEST_PROMPT", DEFAULT_PROMPT)
 # TIMEOUT DEFAULT 5 MIN (user mandate 2026-09-24: "the goal is to always get
 # the app running generations end to end in under 5 min, anything over it is a

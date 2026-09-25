@@ -3039,6 +3039,21 @@ def _normalize_plan_steps(plan: list[Any]) -> tuple[bool, str]:
                 f"plan step {idx + 1} has an action without a type "
                 f"(raw action: {json.dumps(action, ensure_ascii=False)[:200]})"
             )
+        # FIELD-NAME TOLERANCE (2026-09-25, seen live run ag_4eb6d9b4f8b1): the
+        # model sometimes emits set_prompt / set_negative_prompt with the text
+        # under "prompt" instead of the canonical "value" — the frontend then
+        # CLEARED the prompt box ("the step carried NO text"). Normalize the
+        # alias to "value" so the prompt is actually set.
+        _atype = str(action.get("type") or "").strip()
+        if _atype in ("set_prompt", "set_negative_prompt") and not action.get("value"):
+            for _alias in ("prompt", "text", "content"):
+                if action.get(_alias):
+                    action["value"] = action[_alias]
+                    logger.info(
+                        "[Assistant] Plan step %d %s used '%s' instead of 'value' — normalized it.",
+                        idx + 1, _atype, _alias,
+                    )
+                    break
     return True, ""
 
 

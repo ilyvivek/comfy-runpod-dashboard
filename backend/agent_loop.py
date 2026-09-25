@@ -1256,6 +1256,21 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 "[AgentLoop] enqueue_generation: incomplete experiment fields (group=%r role=%r) — comparison metadata SKIPPED; the image generates without a pair link.",
                 _exp_group, _exp_role,
             )
+        # DETERMINISTIC FALLBACK (2026-09-25, seen live run ag_4eb6d9b4f8b1): the
+        # model sometimes emits enqueue_generation with only an intent and NO
+        # models list, even though the plan's add_model steps already queued the
+        # models (it means "generate with what I just queued"). Fall back to the
+        # server queue so the final step still runs instead of failing and
+        # stalling the whole run (the pod had already launched).
+        if not models and not action.get("recipe_id"):
+            _queued = [dict(m) for m in (runpod_manager.state.queued_models or [])]
+            if _queued:
+                models = _queued
+                logger.warning(
+                    "[AgentLoop] enqueue_generation had NO models list — falling back to the %d model(s) already queued by the plan's add_model steps: %s",
+                    len(models),
+                    ", ".join(str(m.get("filename") or m.get("url", "").rsplit("/", 1)[-1]) for m in models),
+                )
         if not models and not action.get("recipe_id"):
             raise RuntimeError("enqueue_generation needs a models list (or a recipe_id) — a job with no models cannot generate.")
         job = await generation_queue.add_job(

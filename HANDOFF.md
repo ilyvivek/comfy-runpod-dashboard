@@ -1,5 +1,8 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 148 (2026-09-25) — 3BO MONEY-CASE RE-RUN: PLAN ORDER FIXED, NEW enqueue_generation BUG FOUND + FIXED (exe REBUILT + ALL MARKERS IN BUNDLE):**
+re-ran ONLY the money case `context_fetch_agent_generate` (user-approved). RESULT: FAIL 8/11 — but the session-147 plan-shape fix WORKED: the AI produced a correctly-ORDERED 7-step plan (set_prompt → set_negative_prompt → add_model ×2 → build_workflow → launch_pod → enqueue_generation) in ~37 s, and `_normalize_agent_plan` correctly did NOTHING (no reorder/append needed). The run failed on a NEW, DIFFERENT bug: the AI's `enqueue_generation` action carried ONLY an `intent` and NO `models` list, so step 7 failed ("needs a models list") and the run stalled. The pod had ALREADY launched and booted FAST (bootstrap: models downloaded at 34 s @ 512 MiB/s, ComfyUI launched at 48 s) — but because no job was ever enqueued, nothing waited for ComfyUI, so "COMFYUI FULLY BOOTED" never logged and the harness's boot check timed out (256 s). A SECOND, minor bug: the AI emitted `set_prompt` with the text under key `"prompt"` instead of `"value"`, so the frontend CLEARED the prompt box ("the step carried NO text"). FIXED (all in this session, exe REBUILT, ALL MARKERS IN BUNDLE): (a) `backend/agent_loop.py` enqueue_generation executor — when the action has NO models and NO recipe_id, it now FALLS BACK to the models the plan's add_model steps already queued (`runpod_manager.state.queued_models`), with a loud warning; the honest error still fires when the queue is empty; (b) `backend/assistant.py` `_normalize_plan_steps` — set_prompt/set_negative_prompt now accept `prompt`/`text`/`content` as aliases for `value` (normalized at plan ingest, so the plan card AND the form-fill both work); (c) HARNESS PROMPT (user directive): `scripts/test/cases/ai_agent_generate.py` DEFAULT_PROMPT is now exactly `Create image` (was the old explicit-content prompt) — recorded as a new standing rule in `.roo/rules/AGENTS.md` §19.3. VERIFY: py_compile + 3/3 smoke tests (set_prompt alias, enqueue fallback, empty-queue error) + build → ALL MARKERS IN BUNDLE (+2 new: "enqueue_generation models fallback", "set_prompt field-name tolerance"). NO orphan pods (kill_pods.py = 0), $0.00 idle (pod terminated at 17:05:39). CONFUSION LEDGER: no new entries. 6-DIMENSION COMPARISON vs 2026-09-24: concept diversity GOOD (fresh "ghost-light burlesque confession", 6 seeds/4 discarded); model selection OK (2 models — fineporn checkpoint + snofs LoRA; the AI deliberately avoided inventing text_encoder/vae URLs); prompt quality GOOD (full CONCEPT TRAIL + SKELETON self-check); plan completeness FIXED (order correct; the models gap is now closed by the fallback); image quality N/A (no image this run); token cost MASSIVELY IMPROVED (Tier 0 = 11,766 chars / payload 11,922 ≈ 2,980 tokens vs the old ~301,343-char always-sent block ≈ 75k tokens). WATCH: the agent self-correct loop now runs the context-fetch loop and re-fetched repeatedly (rounds 1-6, ~4 min) — a speed item for a future session. PENDING: user re-runs the money case (now with the "Create image" prompt) to confirm the image lands in-cap.
+
 **START HERE — SESSION 147 (2026-09-25) — CONTEXT-FETCH HARNESS RE-RUN (chat PASS 8/8, edit PASS 5/5, generate FAILED on a NEW plan-shape bug) + ROOT CAUSE FIXED (exe REBUILT + ALL MARKERS IN BUNDLE):**
 re-ran the three context-fetch harness cases (user-approved). RESULTS: context_fetch_chat PASS 8/8 (Tier 0 = 9,343 chars, total payload 9,380; models_library + pod_state/logs_tail fetched on demand; the "🔍 Fetched:" receipt renders); context_fetch_edit_guidelines PASS 5/5 (fetch-before-edit PROVEN live — guidelines_toc → guidelines_section "Mood, lighting & atmosphere" → a VERBATIM-anchored edit card); context_fetch_agent_generate FAILED — the fetch-loop bug is GONE (the AI produced a 12-step plan in ~20 s, no looping), but the plan was MIS-ORDERED and INCOMPLETE: step 1 was launch_pod (BEFORE the add_model steps) and the plan ENDED at build_workflow (no generate). The AgentLoop refused step 1 ("No models are queued"), the self-correct loop started, and the USER CLOSED THE APP at 16:45:32 (no pod was ever launched; $0.00 spent; "Pod scan: 0 pod(s)" throughout). ROOT CAUSE (from dist/dashboard.log + source): the context-fetch redesign (session 145) replaced the old SYSTEM_PROMPT/ACTION_INSTRUCTIONS with the new Tier 0 prompt, but Tier 0's "PLAN RULES" was a one-line SUMMARY that DROPPED the mandatory plan SHAPE/ORDER (set_prompt → set_negative_prompt → add_model → build_workflow → launch_pod → generate), the "add_model MUST precede launch_pod" rule, and the "the plan MUST end with generate/enqueue_generation" rule — so the agent no longer knew the required order. FIXED: (a) TIER 0 PROMPT (backend/assistant.py) — restored a "PLAN SHAPE (HARD RULE)" block + a comprehensive "AGENT PLAN EXECUTION" block (server-side loop, stateful pod wait, POD AUTO-STOP, FORM-FILL CANONICAL RULE, PLAN-NOT-SINGLE-ACTIONS, MULTI-IMAGE, JSON-ESCAPING, no placeholders, MODEL SELECTION, PREREQUISITE GATES) — the essential plan-execution info the redesign had dropped; Tier 0 is now 11,766 chars (still under the harness's 12,000 bound); (b) AGENTLOOP PLAN NORMALIZATION (backend/agent_loop.py `_normalize_agent_plan`, applied at BOTH plan-ingest points) — a deterministic safety net that moves launch_pod AFTER the add_model steps and appends a bare generate step when a plan builds a workflow but never generates (smoke-tested 3/3: the exact failing plan is fixed, correct plans untouched, no mutation); (c) knowledge manual (backend + dist) gained the ORDER-IS-MANDATORY rule + the normalization note; (d) verify_built_exe.py +7 markers (2 normalization + 4 Tier 0 + 1 data-file). VERIFY: py_compile + smoke test + build → ALL MARKERS IN BUNDLE. PENDING: the user runs the generate case (see section 3BO).
 
@@ -2987,31 +2990,36 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### 3BO. CONTEXT-FETCH REDESIGN — HARNESS RE-RUN (chat/edit PASS, generate FAIL on a NEW plan-shape bug) + ROOT CAUSE FIXED (session 147, 2026-09-25)
+### 3BO. CONTEXT-FETCH REDESIGN — MONEY-CASE RE-RUN (session 148, 2026-09-25 — plan order FIXED, new enqueue_generation bug FIXED)
 
-STATUS: the three context-fetch harness cases were RE-RUN (see the SESSION 147 block at the top for the full
-detail). chat PASS 8/8, edit_guidelines PASS 5/5, agent_generate FAILED — the session-146 fetch-loop bug is
-GONE (the AI produced a 12-step plan in ~20 s), but the plan was MIS-ORDERED (launch_pod first, before
-add_model) and INCOMPLETE (ended at build_workflow, no generate). ROOT CAUSE: the context-fetch redesign
-dropped the mandatory plan shape/order + the "must end with generate" rules from the agent's system prompt
-(Tier 0's PLAN RULES was a one-line summary). FIXED: Tier 0 restored the plan shape/order + a comprehensive
-AGENT PLAN EXECUTION block; the AgentLoop gained `_normalize_agent_plan` (reorder launch_pod after add_model;
-append generate if a workflow is built but never generated). exe REBUILT (ALL MARKERS IN BUNDLE). The user
-CLOSED THE APP at 16:45:32 during the failed run (no pod launched, $0.00 spent).
+STATUS: the money case `context_fetch_agent_generate` was RE-RUN (session 148; see the SESSION 148 block at the
+top). The session-147 plan-shape fix WORKED — the AI produced a correctly-ORDERED 7-step plan
+(set_prompt → set_negative_prompt → add_model ×2 → build_workflow → launch_pod → enqueue_generation) in ~37 s,
+and `_normalize_agent_plan` correctly did nothing. The run FAILED 8/11 on a NEW bug: the AI's
+`enqueue_generation` action carried only an `intent` and NO `models` list, so step 7 failed and the run stalled
+(the pod had already launched and booted fast — 34 s downloads, 48 s ComfyUI launch — but nothing waited for it
+because no job was enqueued). A second minor bug: `set_prompt` used key `"prompt"` instead of `"value"`, so the
+prompt box was CLEARED. BOTH FIXED (exe REBUILT, ALL MARKERS IN BUNDLE): the enqueue_generation executor now
+falls back to the plan's already-queued models; `_normalize_plan_steps` maps `prompt`/`text`/`content` → `value`.
+The harness default prompt is now `Create image` (user directive; new rule in AGENTS.md §19.3). No orphan pods,
+$0.00 idle. 6-dimension comparison vs 2026-09-24: concept diversity GOOD, model selection OK, prompt quality
+GOOD, plan completeness FIXED, image quality N/A (no image), token cost MASSIVELY IMPROVED (Tier 0 11,766 chars
+≈ 2,980 tokens vs the old ~301,343-char block ≈ 75k tokens).
 
 PENDING (next conversation — the user runs the harness; the AI must NOT):
 1. RE-RUN ONLY the money case: `.\venv\Scripts\python.exe scripts\test\run.py context_fetch_agent_generate`
-   (chat + edit_guidelines already PASS and need no re-run). The plan should now be correctly ordered and end
-   with generate; the image should land inside the 5-minute cap. Confirm no orphan pods (kill_pods.py) and
-   $0.00 idle. If the plan is STILL wrong, read the ENTIRE dist/dashboard.log section for the run and check
-   whether `_normalize_agent_plan` fired ("Plan normalized: ..." lines) — if it did and the run still failed,
-   the failure is pod-side (node download-speed variance), not the plan shape.
-2. Do the QUALITY COMPARISON vs the 2026-09-24 successful runs (plan section 4): concept diversity, model
-   selection, prompt quality, plan completeness, image quality, token cost. Token cost is massively IMPROVED
-   (Tier 0 11,766 chars vs the old ~301,343-char always-sent block); the other dimensions need the new run's
-   image (dist/outputs/2026-09-25/) vs the 2026-09-24 images (dist/outputs/2026-09-24/).
-3. If the plan STILL misses the 150 s window, the next lever is the model choice (⚙ dropdown) — NOT an app
-   threshold.
+   (chat + edit_guidelines already PASS and need no re-run). It now sends the prompt `Create image`. The plan
+   should be correctly ordered, end with enqueue_generation, and the enqueue step should now succeed (models
+   fallback). The image should land inside the 5-minute cap. Confirm no orphan pods (kill_pods.py) and $0.00
+   idle. If it STILL fails, read the ENTIRE dist/dashboard.log section for the run: check for
+   "enqueue_generation had NO models list — falling back" (the fix fired) and "COMFYUI FULLY BOOTED" (the pod
+   became ready). A boot-time failure is node download-speed variance, not an app bug.
+2. WATCH (new, speed): the agent self-correct loop now runs the context-fetch loop and re-fetched repeatedly
+   (rounds 1-6, ~4 min) after the step-7 failure — a future speed item (the self-correct should not re-run the
+   full fetch protocol).
+3. WATCH (model selection): the AI wanted the krea2_turbo gold-standard stack but said it had no
+   text_encoder/vae URLs from the fetch, so it fell back to the self-contained fineporn checkpoint. Consider
+   whether models_search should surface the krea2 text_encoder/vae URLs.
 
 Also WATCH (unchanged): scripts/test/cases/compare_experiments_ui.py still drives the removed compare pane
 (test-only, not bundled) — rework before any comparison harness run.

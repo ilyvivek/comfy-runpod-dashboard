@@ -166,6 +166,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # a generate step when a workflow is built but never generated.
         ("plan normalization: launch_pod reorder (2026-09-25)", "Plan normalized: moved", "string"),
         ("plan normalization: append generate (2026-09-25)", "Plan normalized: appended a generate step", "string"),
+        # 2026-09-25 (bug fix, seen live run ag_4eb6d9b4f8b1): the model emitted
+        # enqueue_generation with only an intent and NO models list, so the final
+        # step failed and the run stalled. The executor now falls back to the
+        # models the plan's add_model steps already queued.
+        ("enqueue_generation models fallback (2026-09-25)", "enqueue_generation had NO models list", "string"),
         # 2026-09-24 (Mods_to_make.md "Now" line 3, UI merge): the agent's
         # launch_pod shares the manual path's boot-stage / live-download /
         # pod-ready relays, so the four boot lights + ready toast track agent
@@ -252,6 +257,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     ],
     "backend.assistant": [
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
+        # 2026-09-25 (bug fix, seen live run ag_4eb6d9b4f8b1): the model emitted
+        # set_prompt with the text under "prompt" instead of "value", so the
+        # frontend CLEARED the prompt box. _normalize_plan_steps now maps the
+        # alias to "value".
+        ("set_prompt field-name tolerance (2026-09-25)", "instead of 'value'", "string"),
         # 2026-09-25 (user-approved plan): the reply parser extracts ALL
         # app-actions AND app-plan blocks independently (combined replies work;
         # the old parser dropped the actions when a plan was present) and is
