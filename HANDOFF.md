@@ -1,6 +1,6 @@
 # HANDOFF — Comfy RunPod Dashboard
 
-**START HERE — SESSION 141 (2026-09-25) — APPROVE-ALL FAILURE ROOT-CAUSED + 6 PENDING EDITS SALVAGED MANUALLY + DOUBLE-APPLY GUARDS (exe NOT rebuilt — user deferred; build when the user says go):**
+**START HERE — SESSION 141 (2026-09-25) — APPROVE-ALL FAILURE ROOT-CAUSED + 6 PENDING EDITS SALVAGED MANUALLY + DOUBLE-APPLY GUARDS (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 (1) ROOT CAUSE (user report: Approve All failed on the exp-realism-sdxl-1 verdict cards): at
 06:45:43 + 06:45:45 the SAME edit_guidelines approval was applied TWICE (two identical POSTs —
 a duplicate action card; the Approve button disables on click, so two identical cards existed).
@@ -29,11 +29,11 @@ callers already skip null). (c) FULL-FIDELITY action logging — per-action line
 mandate: logs contain the ENTIRE edits). (d) knowledge rule hardened in backend+dist copies:
 the card DISPLAYS UNKNOWN for an empty field — display text is NOT the stored value; find
 must be "".
-(4) VERIFY GATE READY: verify_built_exe.py +3 assistant markers (already-applied guard,
-Proposed action i/N, AI ACTION i/N) +1 data-file marker ("display text is NOT the stored
-value"). PENDING: user clicks Deny All on the 6 stale cards in the RUNNING app (all six are
-already applied manually — denying just clears the UI); exe rebuild ONCE when the user says
-go; log rotation after user verification.
+(4) VERIFY GATE: verify_built_exe.py +3 assistant markers (already-applied guard, per-action
+full-fidelity proposal log, per-action full-fidelity behavior log) +1 data-file marker
+("display text is NOT the stored value") — exe REBUILT, ALL MARKERS IN BUNDLE. PENDING: user
+verification (the 6 stale cards vanish on app restart — they were in-memory only; all six
+edits are already in the files); log rotation after user verification.
 
 **START HERE — SESSION 140 (2026-09-25) — COMBINED GUIDELINE-EDITS+PLAN REPLIES + TRAILING-TEXT FIX + PER-LORA STRENGTHS + 2 NOW MODS (exe REBUILT + ALL MARKERS PASS; committed with this handoff):**
 (1) ROOT CAUSE (user report, breasts experiment 2026-09-24 18:38): `_extract_actions`
