@@ -2628,7 +2628,9 @@ async function openExperimentViewer(groupId) {
         const note = $("exp-analyze-note");
         if (note) note.value = "";
     }
-    log(`[Dashboard] Experiment Viewer opened for group '${group.group_id}' (${(group.images || []).length} image(s) across every run).`);
+    // SELF-DESCRIBING LOG (fix 2026-09-25): list the EXACT images loaded so a
+    // "wrong experiment" report is diagnosable from the log alone.
+    log(`[Dashboard] Experiment Viewer opened for group '${group.group_id}' (variable: ${group.variable || "(none)"}) — ${(group.images || []).length} image(s) across every run: ${(group.images || []).map((im) => `${im.image_id || "?"}=${im.filename || "?"}`).join(", ")}.`);
     await renderExperimentViewer();
 }
 

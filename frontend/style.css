@@ -1965,7 +1965,12 @@ body.resizing .topbar { transition: none; }
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     display: flex;
-    align-items: center;
+    /* STRETCH (fix 2026-09-25, user-reported "window cut off"): the window
+       must ALWAYS fit the viewport — align-items:stretch pins its height to
+       the overlay, and the grid/info panels scroll INTERNALLY. The old
+       align-items:center let the content dictate the height, so a tall grid
+       pushed the header (and the close button) off-screen. */
+    align-items: stretch;
     justify-content: center;
     padding: 24px;
     /* SCROLL CONTAINMENT (same rule as the other overlays, 2026-09-25):
@@ -1978,6 +1983,7 @@ body.resizing .topbar { transition: none; }
     flex: 1;
     min-width: 0;
     min-height: 0;
+    max-height: 100%;
     display: flex;
     flex-direction: column;
     border-radius: var(--radius);
@@ -2006,6 +2012,8 @@ body.resizing .topbar { transition: none; }
     min-height: 0;
     display: flex;
     gap: 0;
+    /* The body NEVER grows the window — both sides scroll internally. */
+    overflow: hidden;
 }
 .experiment-grid-wrap {
     flex: 1;
