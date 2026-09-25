@@ -1214,7 +1214,16 @@ def build_workflow(
             strength = float(strength) if strength is not None else 0.8
         except (TypeError, ValueError):
             strength = 0.8
-        strength = max(0.0, min(strength, 1.5))
+        # NO-INTERFERENCE MANDATE (user mandate 2026-09-25): strengths pass
+        # through VERBATIM — the old 0.0-1.5 clamp silently changed the AI's
+        # values (seen live: the exp-breast-size-1 batch's 2/2/5 all became
+        # 1.5 -> three identical images). A value outside the slider authors'
+        # documented range (|v| > 5) gets a LOUD WARNING, never a change.
+        if abs(strength) > 5.0:
+            logger.warning(
+                "[RecipeLib] LoRA %s strength %.3f is outside the slider authors' documented range (-5..5) — using it VERBATIM (no clamp, app never changes AI values).",
+                filename, strength,
+            )
         nid = str(next_id)
         next_id += 1
         graph[nid] = {
@@ -1484,7 +1493,16 @@ def build_workflow_from_models(
             strength = float(strength) if strength is not None else 0.8
         except (TypeError, ValueError):
             strength = 0.8
-        strength = max(0.0, min(strength, 1.5))
+        # NO-INTERFERENCE MANDATE (user mandate 2026-09-25): strengths pass
+        # through VERBATIM — the old 0.0-1.5 clamp silently changed the AI's
+        # values (seen live: the exp-breast-size-1 batch's 2/2/5 all became
+        # 1.5 -> three identical images). A value outside the slider authors'
+        # documented range (|v| > 5) gets a LOUD WARNING, never a change.
+        if abs(strength) > 5.0:
+            logger.warning(
+                "[RecipeLib] LoRA %s strength %.3f is outside the slider authors' documented range (-5..5) — using it VERBATIM (no clamp, app never changes AI values).",
+                filename, strength,
+            )
         nid = str(next_id)
         next_id += 1
         graph[nid] = {

@@ -195,7 +195,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("shared pod-ready relay (2026-09-24)", "Pod-ready already announced for this launch", "string"),
         # 2026-09-25 (user-approved blind-spot fix): per-LoRA strengths read
         # from params.lora_strengths (negative values allowed for sliders).
-        ("per-LoRA strengths applied (2026-09-25)", "Per-LoRA strengths applied: ", "string"),
+        # 2026-09-25 (no-interference mandate): the log text now says VERBATIM
+        # (the old clamp is gone — the AI's values pass through unchanged).
+        ("per-LoRA strengths applied verbatim (2026-09-25)", "Per-LoRA strengths applied VERBATIM: ", "string"),
+        ("no-strength-clamp warning (2026-09-25)", "passing it through VERBATIM (no clamp, app never changes AI values)", "string"),
+        ("identical-graph watchdog (2026-09-25)", "IDENTICAL-GRAPH WATCHDOG", "string"),
+        ("experiment applied-params record (2026-09-25)", "lora_strengths", "string"),
         ("stall-search civitai.red first source (2026-09-23)", "Stall search civitai.red variant failed for", "string"),
         # 2026-09-24 (Mods_to_make.md "Now"): experiment endpoints + image-ID
         # resolution in chat + the comparison record on save.
@@ -475,6 +480,7 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "14.6b The realismByStableYogi family"),
         ("dist/assistant_knowledge.md", "READ EVERY MODEL BEFORE CHOOSING"),
         ("dist/assistant_knowledge.md", "COMPARISON TAGS (user request 2026-09-24)"),
+        ("dist/assistant_knowledge.md", "NO STRENGTH CLAMP (user mandate 2026-09-25)"),
     ]
     for path, marker in data_file_markers:
         try:

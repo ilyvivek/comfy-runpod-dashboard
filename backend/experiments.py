@@ -146,6 +146,7 @@ def record_experiment_image(
     date: str,
     intent: str = "",
     run_id: str = "",
+    applied: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Record one saved experiment image in its comparison group.
 
@@ -199,6 +200,12 @@ def record_experiment_image(
         "run_id": str(run_id or "").strip(),
         "recorded_at": time.time(),
     }
+    # ACTUAL PARAMS (user mandate 2026-09-25): record what was ACTUALLY sent to
+    # ComfyUI (seed, steps, cfg, the real per-LoRA strengths) so the compare
+    # view shows facts, not just the AI's stated intent. The app never changes
+    # these values — it only records them.
+    if isinstance(applied, dict) and applied:
+        entry["applied"] = applied
     # Same image recorded twice (retry) — update in place instead of duplicating.
     existing = next((i for i in images if i.get("filename") == entry["filename"]), None)
     if existing:

@@ -102,6 +102,11 @@ _generation_task: asyncio.Task | None = None
 _generation_events: dict[str, asyncio.Event] = {}
 _generation_results: dict[str, dict[str, Any]] = {}
 
+# IDENTICAL-GRAPH WATCHDOG store (user mandate 2026-09-25): per experiment
+# group, the last submitted graph's JSON + its role label. Diagnostics only —
+# nothing here ever blocks or changes a generation.
+_identical_graph_watch: dict[str, tuple[str, str]] = {}
+
 # Recipe drafts built from civitai.red image-page links (TamperMonkey bridge),
 # keyed by the image URL. The bridge POSTs the scraped model metadata here; the
 # dashboard's "Import from link" button then fetches the draft whose URL matches
@@ -1437,10 +1442,27 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 len(missing), len(available_loras), missing,
             )
         if usable:
+            # NO-INTERFERENCE MANDATE (user mandate 2026-09-25, seen live in the
+            # exp-breast-size-1 batch: the old 0.0-1.5 clamp turned the AI's
+            # slider values 2/2/5 into 1.5/1.5/1.5 — three identical images).
+            # The AI's strength values pass through VERBATIM. The 0.8 default
+            # applies ONLY when the AI sent no strength at all. A value outside
+            # the slider authors' documented range (|v| > 5) gets a LOUD
+            # WARNING — never a change; ComfyUI's own rejection (if any) is the
+            # AI's feedback to learn from.
             try:
                 strength = float(params.get("lora_strength", 0.8))
             except (TypeError, ValueError):
+                logger.warning(
+                    "[Server] lora_strength %r is not a number — using the 0.8 default (the AI sent no usable value).",
+                    params.get("lora_strength"),
+                )
                 strength = 0.8
+            if abs(strength) > 5.0:
+                logger.warning(
+                    "[Server] lora_strength %.3f is outside the slider authors' documented range (-5..5) — passing it through VERBATIM (no clamp, app never changes AI values).",
+                    strength,
+                )
             # PER-LORA STRENGTHS (2026-09-25, user-approved blind-spot fix):
             # params may carry "lora_strengths": {filename: strength} so a
             # slider experiment can hold the NSFW enforcer at 0.8 while the
@@ -1449,22 +1471,27 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             # exp-breast batches). Negative values are ALLOWED (slider LoRAs
             # deliberately use the negative direction; the old 0.0 floor
             # silently turned every negative-space test into "LoRA off").
-            # Clamp widened to the slider authors' documented range (-5..5).
             _strengths_raw = params.get("lora_strengths")
             lora_strengths: dict[str, float] = {}
             if isinstance(_strengths_raw, dict):
                 for _fname, _val in _strengths_raw.items():
                     try:
-                        lora_strengths[str(_fname)] = max(-5.0, min(float(_val), 5.0))
+                        _sv = float(_val)
                     except (TypeError, ValueError):
                         logger.warning(
                             "[Server] lora_strengths entry for %r is not a number (%r) — falling back to the shared strength for that LoRA.",
                             _fname, _val,
                         )
-            strength = max(-5.0, min(strength, 5.0))
+                        continue
+                    if abs(_sv) > 5.0:
+                        logger.warning(
+                            "[Server] lora_strengths[%s]=%.3f is outside the slider authors' documented range (-5..5) — passing it through VERBATIM (no clamp, app never changes AI values).",
+                            _fname, _sv,
+                        )
+                    lora_strengths[str(_fname)] = _sv
             if lora_strengths:
                 logger.info(
-                    "[Server] Per-LoRA strengths applied: %s (shared default %.2f for the rest).",
+                    "[Server] Per-LoRA strengths applied VERBATIM: %s (shared default %.3f for the rest).",
                     json.dumps(lora_strengths, ensure_ascii=False), strength,
                 )
             inserted = ComfyClient.insert_lora_chain(workflow, usable, strength, lora_strengths)
@@ -1601,6 +1628,33 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         p.get("scheduler") or "(workflow default)",
     )
 
+    # IDENTICAL-GRAPH WATCHDOG (user mandate 2026-09-25, diagnostics only —
+    # seen live in the exp-breast-size-1 batch: the old strength clamp made
+    # three variant graphs byte-identical and nobody noticed until the user
+    # saw three identical images). When this generation belongs to an
+    # experiment group AND its submitted graph is IDENTICAL to a graph already
+    # submitted for the same group+run, log a LOUD warning + toast. The app
+    # NEVER blocks or changes anything — the AI (and the user) learn from the
+    # warning. Keyed on the graph's full JSON (the truest "what will render").
+    _exp_group_for_watch = str(params.get("experiment_group") or "").strip()
+    if _exp_group_for_watch:
+        try:
+            _graph_key = json.dumps(injected, sort_keys=True, ensure_ascii=False)
+            _prev = _identical_graph_watch.get(_exp_group_for_watch)
+            if _prev and _prev[0] == _graph_key:
+                _msg = (
+                    f"Experiment '{_exp_group_for_watch}': this graph is IDENTICAL to the previous one "
+                    f"({_prev[1]}) — the tested variable did NOT change, so the images will look the same. "
+                    "No app interference: the values were passed through exactly as sent."
+                )
+                logger.warning("[Server] IDENTICAL-GRAPH WATCHDOG: %s", _msg)
+                await broadcast({"type": "generation_warning", "data": {"message": _msg}})
+            else:
+                _role_label = str(params.get("experiment_role") or "?")
+                _identical_graph_watch[_exp_group_for_watch] = (_graph_key, _role_label)
+        except Exception as _exc:
+            logger.warning("[Server] Identical-graph watchdog could not run: %s", _exc)
+
     try:
         prompt_id = await _active_client.submit_workflow(injected)
         # A successful submission means the previous error (if any) is resolved.
@@ -1665,6 +1719,24 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     _exp_variable = str(params.get("experiment_variable") or "").strip()
                     _exp_blinded = bool(params.get("experiment_blinded", True))
                     _exp_run_id = str(params.get("experiment_run_id") or "").strip()
+                    # ACTUAL PARAMS (user mandate 2026-09-25): record the
+                    # values that were ACTUALLY submitted to ComfyUI so
+                    # the compare view shows facts. Read from the
+                    # submitted graph itself (the truest record).
+                    _applied: dict[str, Any] = {}
+                    try:
+                        for _node in injected.values():
+                            _inputs = _node.get("inputs", {}) if isinstance(_node, dict) else {}
+                            if "seed" in _inputs and "seed" not in _applied:
+                                _applied["seed"] = _inputs["seed"]
+                            if "steps" in _inputs and "steps" not in _applied:
+                                _applied["steps"] = _inputs["steps"]
+                            if "cfg" in _inputs and "cfg" not in _applied:
+                                _applied["cfg"] = _inputs["cfg"]
+                            if _node.get("class_type") == "LoraLoader" and isinstance(_inputs.get("lora_name"), str):
+                                _applied.setdefault("lora_strengths", {})[_inputs["lora_name"]] = _inputs.get("strength_model")
+                    except Exception:
+                        pass
                     for _p in saved:
                         _group = _experiments.record_experiment_image(
                             group_id=_exp_group_raw,
@@ -1676,6 +1748,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                             date=Path(_p).parent.name,
                             intent=_intent,
                             run_id=_exp_run_id,
+                            applied=_applied,
                         )
                         if _group is None:
                             break

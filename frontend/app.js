@@ -1139,6 +1139,14 @@ function handleProgressEvent(event) {
         log("Generation queue drained — all queued images are done.", "ok");
         toast("Queue drained — all queued images are done.", "success");
         pollStatus();
+    } else if (type === "generation_warning") {
+        // IDENTICAL-GRAPH WATCHDOG (user mandate 2026-09-25): the backend warns
+        // when an experiment generation's submitted graph is identical to the
+        // previous one in the same group (the tested variable did not change).
+        // Diagnostics only — nothing is blocked or changed.
+        const msg = (data && data.message) || "Generation warning.";
+        log(`⚠ ${msg}`, "warn");
+        toast(msg, "warn");
     } else if (type === "generation_self_correct") {
         // AI SELF-CORRECT ON GENERATION FAILURE (user mandate 2026-09-22): the
         // queue worker hands a failed generation to the AI, applies its fix, and

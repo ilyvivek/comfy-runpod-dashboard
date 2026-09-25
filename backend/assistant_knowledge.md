@@ -780,9 +780,25 @@ models/LoRAs/settings for the AI — never browse these APIs for model selection
   may carry `"lora_strengths": {"filename.safetensors": 1.5, ...}` to give
   INDIVIDUAL LoRAs their own strength (missing names fall back to the shared
   `lora_strength`). Values may be NEGATIVE (slider LoRAs use the negative
-  direction deliberately; the clamp range is -5..5). Use this in experiments
-  so the NSFW enforcer stays at ~0.8 while the tested slider rides at its own
-  value — the old single shared strength made slider tests impossible.
+  direction deliberately). Use this in experiments so the NSFW enforcer stays
+  at ~0.8 while the tested slider rides at its own value — the old single
+  shared strength made slider tests impossible.
+- **NO STRENGTH CLAMP (user mandate 2026-09-25):** the app NEVER changes a
+  strength value you send — every `lora_strength` / `lora_strengths` value
+  passes to ComfyUI VERBATIM (the old 0.0-1.5 clamp once turned slider values
+  2/2/5 into 1.5/1.5/1.5 and produced three identical images). A value outside
+  the slider authors' documented range (|v| > 5) only earns a loud warning;
+  ComfyUI itself rejects absurd values and that error reaches you to learn
+  from. In an experiment, make the intent's direction match the value's sign
+  (a "pushed DOWN" test must send a NEGATIVE strength).
+- **Identical-graph watchdog (2026-09-25):** when two generations in the same
+  experiment group submit IDENTICAL graphs, the app warns loudly (log + toast)
+  that the tested variable did not change. It never blocks — treat the warning
+  as a signal to redesign the variant.
+- **Actual params recorded (2026-09-25):** every experiment image's history
+  entry carries an `applied` record (seed, steps, cfg, the real per-LoRA
+  strengths read from the submitted graph) so comparisons show what ACTUALLY
+  ran, not just the stated intent.
 - **LoRA presence check (fix 2026-09-01):** the app lists on-pod LoRA files
   from the `LoraLoader` node schema (`/object_info/LoraLoader` → `lora_name`),
   NOT from `/object_info/loras`, which some ComfyUI builds return as `{}` even
