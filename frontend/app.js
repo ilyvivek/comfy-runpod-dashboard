@@ -3323,6 +3323,42 @@ async function sendViewerAnalyze(text) {
     convo.appendChild(statusEl);
     convo.scrollTop = convo.scrollHeight;
 
+    // MODEL THINKING IN THE VISION PANE (user request 2026-09-25, Mods line 19):
+    // the pane must look, feel, and behave EXACTLY like the AI panel — same
+    // collapsible "Thinking" toggle, same live streaming, same per-block copy
+    // button, same scroll-lock algorithm. Hidden until reasoning starts.
+    const thinkingToggle = document.createElement("details");
+    thinkingToggle.className = "assistant-thinking";
+    thinkingToggle.hidden = true;
+    const thinkingSummary = document.createElement("summary");
+    thinkingSummary.textContent = "Thinking";
+    const thinkingCopyBtn = document.createElement("button");
+    thinkingCopyBtn.className = "thinking-copy-btn";
+    thinkingCopyBtn.type = "button";
+    thinkingCopyBtn.title = "Copy this thinking block (works while it is still streaming)";
+    thinkingCopyBtn.textContent = "⧉";
+    thinkingCopyBtn.addEventListener("click", async (e) => {
+        // preventDefault stops the <summary> from toggling the block.
+        e.preventDefault();
+        e.stopPropagation();
+        const ok = await copyToClipboard(thinkingBody.textContent || "");
+        toast(ok ? "Thinking block copied." : "Copy failed — the clipboard is unavailable.", ok ? "success" : "error");
+    });
+    thinkingSummary.appendChild(thinkingCopyBtn);
+    const thinkingBody = document.createElement("div");
+    thinkingBody.className = "assistant-thinking-body";
+    thinkingToggle.appendChild(thinkingSummary);
+    thinkingToggle.appendChild(thinkingBody);
+    convo.appendChild(thinkingToggle);
+    // Same LOCK ALGORITHM as the AI panel: the thinking pane follows new
+    // thoughts by DEFAULT; scrolling up inside it unlocks, scrolling back to
+    // the bottom re-locks.
+    let thinkingLocked = true;
+    thinkingBody.addEventListener("scroll", () => {
+        const distFromBottom = thinkingBody.scrollHeight - thinkingBody.scrollTop - thinkingBody.clientHeight;
+        thinkingLocked = distFromBottom < 24;
+    });
+
     const replyEl = document.createElement("div");
     replyEl.className = "msg msg-ai";
     convo.appendChild(replyEl);
@@ -3350,6 +3386,7 @@ async function sendViewerAnalyze(text) {
         const decoder = new TextDecoder();
         let buffer = "";
         let replyText = "";
+        let reasoningText = "";
         let actions = [];
         let plan = [];
         let done = false;
@@ -3369,12 +3406,21 @@ async function sendViewerAnalyze(text) {
                 try { evt = JSON.parse(data); } catch { continue; }
                 if (evt.type === "status") {
                     statusEl.textContent = evt.message || "Analyzing…";
+                } else if (evt.type === "reasoning") {
+                    // MODEL THINKING (user request 2026-09-25): stream the
+                    // reasoning live into the same collapsible toggle the AI
+                    // panel uses — identical behavior, pane-local scroll.
+                    thinkingToggle.hidden = false;
+                    reasoningText += evt.delta || "";
+                    thinkingBody.textContent = reasoningText;
+                    if (thinkingLocked) thinkingBody.scrollTop = thinkingBody.scrollHeight;
                 } else if (evt.type === "content") {
                     replyText += evt.delta || "";
                     replyEl.innerHTML = renderMarkdown(replyText);
                     convo.scrollTop = convo.scrollHeight;
                 } else if (evt.type === "done") {
                     replyText = typeof evt.reply === "string" ? evt.reply : (replyText || "");
+                    reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
                     actions = Array.isArray(evt.actions) ? evt.actions : [];
                     plan = Array.isArray(evt.plan) ? evt.plan : [];
                     done = true;
@@ -3386,6 +3432,9 @@ async function sendViewerAnalyze(text) {
             if (done) break;
         }
         statusEl.remove();
+        // If no reasoning was streamed, remove the empty toggle (same as the
+        // AI panel); otherwise it stays populated and collapsible.
+        if (!reasoningText) thinkingToggle.remove();
         replyEl.innerHTML = renderMarkdown(replyText || "(no analysis returned)");
         viewerAnalyzeHistory.push({ role: "user", content: clean });
         viewerAnalyzeHistory.push({ role: "assistant", content: replyText });
@@ -5630,11 +5679,65 @@ async function init() {
         const list = Array.isArray(actions) ? actions : [];
         if (!list.length) return;
         const box = container || $("assistant-messages");
+        const paneCards = [];
         for (const action of list) {
             const card = renderActionCard(action);
             if (!card) continue;  // no-change proposal — skipped
             box.appendChild(card);
+            paneCards.push(card);
             transcriptLines.push(`   [Proposed: ${card._summary || describeAction(action)}]`);
+        }
+        // APPROVE ALL IN THE VISION PANE (user request 2026-09-25, Mods line 17):
+        // the pane must have the SAME interface as the AI panel — a local
+        // Approve All / Deny All bar for the cards it shows, with the same
+        // stop-on-failure rule. Cards approved/denied individually keep their
+        // own status lines; the bar only touches cards still pending.
+        if (container && paneCards.length) {
+            const bar = document.createElement("div");
+            bar.className = "viewer-analyze-approvebar";
+            const label = document.createElement("span");
+            label.className = "action-note";
+            label.textContent = `${paneCards.length} proposal(s) pending:`;
+            const approveAll = document.createElement("button");
+            approveAll.className = "btn btn-primary btn-small";
+            approveAll.textContent = "Approve All";
+            const denyAll = document.createElement("button");
+            denyAll.className = "btn btn-ghost btn-small";
+            denyAll.textContent = "Deny All";
+            approveAll.addEventListener("click", async () => {
+                approveAll.disabled = true;
+                // STOP-ON-FAILURE — identical to the AI panel's Approve All.
+                let failed = null;
+                for (const card of paneCards) {
+                    if (!pendingCards.has(card) || !card._applyAll) continue;
+                    try {
+                        await card._applyAll();
+                    } catch (err) {
+                        failed = err;
+                        log(`Approve All item FAILED — stopping the batch: ${err?.message || err}`, "err");
+                        break;
+                    }
+                }
+                if (failed) {
+                    toast(`Approve All stopped: ${failed?.message || failed} — fix the model set and re-approve.`, "error");
+                    approveAll.disabled = false;
+                    return;
+                }
+                toast("All proposals applied.", "success");
+            });
+            denyAll.addEventListener("click", () => {
+                for (const card of paneCards) {
+                    if (!pendingCards.has(card)) continue;
+                    pendingCards.delete(card);
+                    card.remove();
+                }
+                updateActionBar();
+                log("All Vision-pane proposals denied by user.");
+            });
+            bar.appendChild(label);
+            bar.appendChild(approveAll);
+            bar.appendChild(denyAll);
+            container.appendChild(bar);
         }
         if (!container) setPanelOpen(true);
         box.scrollTop = box.scrollHeight;
@@ -6066,16 +6169,40 @@ async function init() {
             // proposes distilled taste lines for the visual profile (+ an
             // optional calibration round). The USER approves before anything
             // is written to visual_taste.json.
+            // RED/GREEN FORMAT (user request 2026-09-25, Mods line 17): the
+            // card now uses the SAME diff styling as the guideline-edit cards
+            // (green = the new/changed taste line) instead of a plain text
+            // block, so every approval card speaks the same visual language.
             const info = document.createElement("div");
             info.className = "diff-box";
+            const head = document.createElement("span");
+            head.textContent = `Update the VISUAL TASTE PROFILE for: ${action.reason || "the calibration round"}\n`;
+            info.appendChild(head);
             const ups = Object.entries(action.updates || {});
-            const lines = ups.length
-                ? ups.map(([k, v]) => `    ${k}: ${String(v)}`).join("\n")
-                : "    (no criterion lines)";
-            info.textContent = `+ Update the VISUAL TASTE PROFILE for: ${action.reason || "the calibration round"}\n` +
-                `New/changed taste lines:\n${lines}` +
-                (action.notes ? `\n    general notes: ${String(action.notes)}` : "") +
-                (action.round ? `\n    + records ONE calibration round for ${String((action.round || {}).image || "an image")} (accuracy tally updated).` : "");
+            if (!ups.length) {
+                const none = document.createElement("span");
+                none.className = "diff-del";
+                none.textContent = "  (no criterion lines)";
+                info.appendChild(none);
+            }
+            for (const [k, v] of ups) {
+                const row = document.createElement("span");
+                row.className = "diff-add";
+                row.textContent = `+ ${k}: ${String(v)}`;
+                info.appendChild(row);
+            }
+            if (action.notes) {
+                const notes = document.createElement("span");
+                notes.className = "diff-add";
+                notes.textContent = `  general notes: ${String(action.notes)}`;
+                info.appendChild(notes);
+            }
+            if (action.round) {
+                const round = document.createElement("span");
+                round.className = "diff-add";
+                round.textContent = `  + records ONE calibration round for ${String((action.round || {}).image || "an image")} (accuracy tally updated).`;
+                info.appendChild(round);
+            }
             card.appendChild(info);
         } else if (action.type === "edit_workflow") {
             const info = document.createElement("div");

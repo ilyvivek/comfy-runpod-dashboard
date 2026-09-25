@@ -1805,6 +1805,12 @@ taste — what the user's preferences look like in pixels, not just in text.
   panel routing put them behind the viewer overlay where the user could never
   see or approve them). The pane's user messages condense with a Show
   more/less toggle — never truncated beyond recovery.
+- **NO GENERATION PLANS FROM AN ANALYSIS (user mandate 2026-09-25):** an
+  image-analysis reply may ONLY propose approval cards (update_visual_taste,
+  edit_guidelines, edit_model_notes). It must NEVER emit an app-plan block, a
+  generation action, or an offer to generate another image — analysis updates
+  the taste profile and guidelines ONLY. Anything worth generating is named as
+  a future-work idea; the USER decides what to generate, in the AI panel.
 - **NEW ACTIONS (both approval-gated, never inside a plan):**
   - `update_visual_taste` — {updates: {criterion: "new taste line"}, notes,
     reason, round: {image, predictions, verdict, agreements, self_score_notes}}.

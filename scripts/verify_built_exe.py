@@ -359,6 +359,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # mandatory approval cards before any save claim.
         ("silent-agreement rule (2026-09-25)", "SILENT AGREEMENT", "string"),
         ("edits-before-save-claim rule (2026-09-25)", "EDITS ARE MANDATORY BEFORE ANY SAVE CLAIM", "string"),
+        # 2026-09-25 (Mods_to_make.md "Now" line 15): an image-analysis reply
+        # may ONLY propose approval cards — never an app-plan block or a
+        # generation offer. Generation belongs to the user, in the AI panel.
+        ("no-plan rule in visual protocol (2026-09-25)", "NO GENERATION PLANS FROM AN ANALYSIS", "string"),
         # MARKER LESSON (2026-09-25): the profile TEXT lives in visual_taste.py,
         # not in assistant.py's co_consts — the assistant-side marker must point
         # at a string constant in assistant.py itself (the injection log line).
@@ -537,6 +541,9 @@ def main() -> int:
         # empty) — the knowledge rule now says the display text is not the
         # stored value; empty field => find must be "".
         ("dist/assistant_knowledge.md", "display text is NOT the stored value"),
+        # 2026-09-25 (Mods_to_make.md "Now" line 15): the no-plan rule is also
+        # in the knowledge file (backend + dist copies kept in sync).
+        ("dist/assistant_knowledge.md", "NO GENERATION PLANS FROM AN ANALYSIS"),
     ]
     for path, marker in data_file_markers:
         try:

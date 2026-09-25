@@ -984,6 +984,12 @@ body.resizing .topbar { transition: none; }
        modal was not visibly on top. */
     z-index: 1000;
     padding: 24px;
+    /* SCROLL CONTAINMENT (user request 2026-09-25): overflow:hidden makes the
+       full-screen backdrop a scroll container and overscroll-behavior:contain
+       swallows the wheel there — scrolling over the dark backdrop (or past a
+       modal's edge) can NEVER scroll the homepage behind the window. */
+    overflow: hidden;
+    overscroll-behavior: contain;
 }
 /* The `hidden` attribute MUST win over `display: flex` above — otherwise the
    modal is always visible on startup with a broken image and cannot be
@@ -1110,6 +1116,11 @@ body.resizing .topbar { transition: none; }
        image is the only thing that glows. */
     background: rgba(4, 6, 10, 0.92);
     padding: 12px;
+    /* SCROLL CONTAINMENT (user request 2026-09-25): same trick as the feedback
+       overlay — the backdrop becomes a scroll container that absorbs the wheel
+       so the homepage behind the viewer never scrolls. */
+    overflow: hidden;
+    overscroll-behavior: contain;
 }
 .viewer-modal {
     width: 100%;
@@ -1241,6 +1252,9 @@ body.resizing .topbar { transition: none; }
     flex: 1 1 auto;
     min-height: 180px;
     overflow-y: auto;
+    /* SCROLL CONTAINMENT (user request 2026-09-25): reaching the top/bottom of
+       the analysis conversation must never scroll the page behind the viewer. */
+    overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -1250,6 +1264,9 @@ body.resizing .topbar { transition: none; }
     padding: 10px 12px;
     margin-bottom: 10px;
 }
+/* Text in the AI Vision pane must be selectable so the user can copy it —
+   same rule the assistant panel already has (user request 2026-09-25). */
+.viewer-analyze-convo, .viewer-analyze-convo * { user-select: text; -webkit-user-select: text; }
 .viewer-analyze-convo .msg { max-width: 100%; font-size: 12.5px; }
 .viewer-analyze-convo .msg-ai { white-space: normal; }
 .viewer-analyze-status { align-self: center; color: var(--text-2); font-size: 11.5px; }
@@ -1259,6 +1276,28 @@ body.resizing .topbar { transition: none; }
    keep their full card styling but fit the narrower column. */
 .viewer-analyze-convo .action-card { max-width: 100%; font-size: 12px; }
 #viewer-analyze-note { flex: 0 0 auto; }
+/* SCROLL CONTAINMENT FOR EVERY OVERLAY WINDOW (user request 2026-09-25):
+   scrolling inside any pane/modal must NEVER chain into the homepage behind
+   it. "contain" keeps the wheel inside the window; when the window is not
+   scrollable or already at its top/bottom edge, scrolling further does
+   NOTHING instead of scrolling the page behind. */
+.viewer-details-pane, .viewer-rate-pane, .viewer-splitstage, .viewer-strip,
+.feedback-body, .recipe-form-pane, .stall-body, .feedback-modal, .viewer-modal {
+    overscroll-behavior: contain;
+}
+/* Approve All / Deny All bar rendered INSIDE the AI Vision pane (user request
+   2026-09-25) — same controls as the AI panel's bottom bar, glassmorphic. */
+.viewer-analyze-approvebar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.04);
+}
 .viewer-details-head {
     font-size: 12.5px;
     font-weight: 700;

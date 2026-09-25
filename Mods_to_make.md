@@ -6,6 +6,20 @@ When exactly is the full taste file sent to the AI agent? Does it not send autom
 
 Make sure the logs record the ENTIRE AI agent's responses, including the guideline edits. 
 
+The messages in the AI Vision window are not copiable. Fix this. 
+
+There are a few instances where scrolling in a window scrolls the homepage/window behind it. This should not happen. It should only ever scroll the window that is in the foreground. If it is not scrollable or if it is already scrolled to the bottom, scrolling further should do nothing and not scroll the window behind. 
+
+Take a look at the latest AI Vision analysis. Did it do a good job of analyzing the image? Any changes we should make to the AI instructions to make this more effective? 
+
+Also in this latest AI Vision analysis, it gave me a plan for another image. It should not do that. When an image is analyzed, it should only ever update the taste file and guidelines but it should not generate another image. This should be included in the AI instructions. 
+
+Also, for the guideline edits in the vision window, it needs to have the same interface as the edits in the normal AI panel. The vision window did not have the Approve All button. Also, why is the update visual taste rendered in a different style with the yellow card? Is this appropriate or should we have the same red/green edits format? 
+
+Also, the vision panel does not show model thinking. I want this panel to look, feel, and behave exactly the same as the AI panel. 
+
+Also, I want you to verify that you can see the entire guideline edits from this past vision analysis in your logs. The ENTIRE edits, not truncated. Then, determine if the edits were actually applied properly to permanent storage. 
+
 To verify: 
 
 Perform a look through of all the GPU reliability and tracking functionality to make sure everything is working as intended. Each time you check this, bring it to my attention, but do not delete it, even if I ask to automatically delete items in this section. Only the user can delete this manually. This is to ensure we keep an eye on the GPU tracking functionality for a while to ensure it works properly long term. 
