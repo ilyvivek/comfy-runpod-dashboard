@@ -463,8 +463,12 @@
                     <div class="viewer-details-actions">
                         <button class="btn btn-primary" id="exp-analyze-send">Send refinement</button>
                     </div>
-                    <div class="viewer-details-head" style="margin-top:14px">Feedback per image</div>
-                    <div id="exp-feedback-slots"></div>
+                    <!-- EXPERIMENT FEEDBACK (user decision 2026-09-25): ONE
+                         textbox for the whole run batch — the per-image boxes
+                         are gone because all images are analyzed together.
+                         Sends feedback WITHOUT the AI Vision analysis. -->
+                    <div class="viewer-details-head" style="margin-top:14px">Feedback on this experiment</div>
+                    <textarea id="exp-feedback-note" class="input" rows="8" placeholder="What did you like or want changed about this experiment? Your note applies to every image in this run batch."></textarea>
                     <label class="field-label checkbox-label" for="exp-include-images">
                         <input type="checkbox" id="exp-include-images" />
                         Include the pictures in the request (the AI looks at the images itself)

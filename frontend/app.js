@@ -2591,13 +2591,41 @@ function closeExperimentViewer() {
     if (ov) ov.hidden = true;
 }
 
-async function openExperimentViewer(groupId) {
+/* RUN-BATCH SELECTION (user decision 2026-09-25, reverting the "all runs"
+   experiment-wide view): the Experiment Viewer shows ONLY the images of the
+   SAME agent run as the source image — the EXACT logic the old compare pane
+   used (RUN BATCHING, wrong-image fix 2026-09-24). A group id the AI reused
+   across two runs can never mix the experiments. */
+function _expBatchKey(img) {
+    return String((img || {}).run_id || "").trim() || "legacy";
+}
+
+function _imagesInSameBatch(group, filename) {
+    const images = ((group || {}).images || []).filter((i) => i && typeof i === "object");
+    const target = images.find((i) => String(i.filename || "") === String(filename || ""));
+    if (!target) return images;   // no source image — show everything (defensive)
+    const wanted = _expBatchKey(target);
+    const same = images.filter((i) => _expBatchKey(i) === wanted);
+    // The source image is FIRST (the same order the compare pane used).
+    same.sort((a, b) => (a === target ? -1 : b === target ? 1 : (Number(a.recorded_at) || 0) - (Number(b.recorded_at) || 0)));
+    return same;
+}
+
+async function openExperimentViewer(groupId, sourceFilename) {
     // groupId: an explicit group id, or empty to use the image currently open
     // in the image viewer (the 🧪 Open Experiment button path).
+    // sourceFilename: the image whose RUN BATCH to show (the button passes the
+    // image open in the viewer; a history-card open without one shows the
+    // NEWEST run batch).
     let gid = String(groupId || "").trim();
+    let src = String(sourceFilename || "").trim();
     if (!gid) {
         const exp = currentViewerExperiment();
         gid = exp ? String(exp.group) : "";
+        if (!src) {
+            const item = galleryItems[viewerIndex];
+            src = item ? String(item.name || "") : "";
+        }
     }
     if (!gid) {
         toast("This image is not part of an experiment.", "error");
@@ -2614,7 +2642,24 @@ async function openExperimentViewer(groupId) {
         toast(`No experiment group '${gid}' exists.`, "error");
         return;
     }
-    expViewerGroup = group;
+    // RUN-BATCH FILTER (user decision 2026-09-25 — same as the old compare
+    // pane): show ONLY the source image's run batch. Without a source image
+    // (history-card open), show the NEWEST run batch.
+    const totalImages = ((group.images || [])).filter((i) => i && typeof i === "object").length;
+    let shown = null;
+    if (src) {
+        shown = _imagesInSameBatch(group, src);
+        if (!shown.length) shown = null;
+    }
+    if (!shown) {
+        // Newest batch: order all images by recorded_at desc and take the
+        // first image's batch.
+        const all = (group.images || []).filter((i) => i && typeof i === "object");
+        const newest = all.slice().sort((a, b) => (Number(b.recorded_at) || 0) - (Number(a.recorded_at) || 0))[0];
+        shown = newest ? _imagesInSameBatch(group, newest.filename) : all;
+        src = "";
+    }
+    expViewerGroup = { ...group, images: shown, _source_filename: src, _total_images: totalImages };
     expViewerOpen = true;
     $("experiment-overlay").hidden = false;
     // A DIFFERENT group starts a FRESH analysis conversation — a stale thread
@@ -2630,14 +2675,13 @@ async function openExperimentViewer(groupId) {
     }
     // SELF-DESCRIBING LOG (fix 2026-09-25): list the EXACT images loaded so a
     // "wrong experiment" report is diagnosable from the log alone.
-    log(`[Dashboard] Experiment Viewer opened for group '${group.group_id}' (variable: ${group.variable || "(none)"}) — ${(group.images || []).length} image(s) across every run: ${(group.images || []).map((im) => `${im.image_id || "?"}=${im.filename || "?"}`).join(", ")}.`);
+    log(`[Dashboard] Experiment Viewer opened for group '${group.group_id}' (variable: ${group.variable || "(none)"}) — showing the ${src ? `run batch of ${src}` : "newest run batch"}: ${shown.length} of ${totalImages} image(s): ${shown.map((im) => `${im.image_id || "?"}=${im.filename || "?"}`).join(", ")}.`);
     await renderExperimentViewer();
 }
 
-/* Render the WHOLE Experiment Viewer: the left auto-fit grid (ALL images from
-   EVERY run, grouped and labeled by run) + the right info panel (variable,
-   per-image rows, feedback boxes). No checkboxes — every image is always
-   shown (user decision 2026-09-25). */
+/* Render the WHOLE Experiment Viewer: the left auto-fit grid of the CURRENT
+   RUN BATCH (the source image's agent run — the old compare-pane logic) +
+   the right info panel (variable, single feedback box). No checkboxes. */
 async function renderExperimentViewer() {
     const group = expViewerGroup;
     const grid = $("exp-grid");
@@ -2646,16 +2690,19 @@ async function renderExperimentViewer() {
     if (!group || !grid) return;
     const images = (Array.isArray(group.images) ? group.images : []).filter((i) => i && typeof i === "object");
     if (metaEl) {
-        const runCount = new Set(images.map((im) => String(im.run_id || "").trim() || "legacy")).size;
-        metaEl.textContent = `${group.group_id} · ${images.length} image(s) · ${runCount} run(s)`;
+        const runKey = images.length ? _expBatchKey(images[0]) : "legacy";
+        const runLabel = runKey === "legacy" ? "earlier session" : `run ${runKey.slice(0, 12)}`;
+        const total = Number(group._total_images) || images.length;
+        metaEl.textContent = `${group.group_id} · ${images.length} of ${total} image(s) · ${runLabel}`;
     }
     if (varEl) {
         varEl.hidden = !group.variable;
         varEl.textContent = group.variable ? `Variable tested: ${group.variable}` : "";
     }
     grid.innerHTML = "";
-    // RUN BATCHES: one labeled section per agent run, newest first (legacy
-    // batch last) — the WHOLE experiment is always visible (user decision).
+    // RUN BATCH LABEL: the viewer shows ONE run batch (the source image's) —
+    // label it so the user always knows which agent run these images came
+    // from (user decision 2026-09-25, reverting the all-runs view).
     const batchOrder = [];
     const batches = new Map();
     for (const img of images) {
@@ -2672,7 +2719,7 @@ async function renderExperimentViewer() {
     });
     const picTiles = [];
     for (const key of batchOrder) {
-        if (batchOrder.length > 1) {
+        {
             const runLabel = document.createElement("div");
             runLabel.className = "exp-run-label";
             runLabel.textContent = key === "legacy"
@@ -2731,8 +2778,7 @@ async function renderExperimentViewer() {
     grid.classList.toggle("exp-grid-stacked", allLandscape);
     grid.classList.toggle("exp-grid-multi", !allLandscape);
     log(`[Dashboard] Experiment grid layout: ${allLandscape ? "ONE COLUMN (all images landscape — each gets the full width)" : "MULTI-COLUMN (portrait/mixed set — tall images keep their height)"} (${picTiles.length} image(s) measured).`);
-    // Feedback slots for EVERY image (no ticking — user decision).
-    renderExperimentFeedbackSlots();
+    // (The single experiment feedback box is static HTML — nothing to render.)
 }
 
 /* Measure an image's real aspect ratio (loaded via Image()). Resolves to
@@ -2749,95 +2795,47 @@ function _measureImage(url) {
 }
 
 
-/* ---- EXPERIMENT FEEDBACK (adapted from the removed compare pane, user
-   decision 2026-09-25): ONE labeled feedback box per image — EVERY image,
-   no ticking. "Send feedback to AI" saves every note through the normal
-   feedback endpoint, fetches every episode, and builds ONE chat message
-   with all images' details + their respective feedback so the AI analyzes
-   the experiment together in a single turn. BLINDING REMOVED — roles are
-   always shown. An optional checkbox attaches the pictures (downscaled). */
-
-function renderExperimentFeedbackSlots() {
-    const box = $("exp-feedback-slots");
-    if (!box) return;
-    box.innerHTML = "";
-    const group = expViewerGroup;
-    const images = (group && Array.isArray(group.images)) ? group.images.filter((i) => i && typeof i === "object") : [];
-    for (const exp of images) {
-        const gItem = galleryItems.find((g) => g.name === exp.filename);
-        const slot = document.createElement("div");
-        slot.className = "compare-feedback-slot";
-        // THE LABEL: thumbnail + ID + role so the user knows exactly which
-        // picture this box is for (roles are ALWAYS visible — blinding removed).
-        const label = document.createElement("div");
-        label.className = "compare-feedback-label";
-        if (gItem) {
-            const thumb = document.createElement("img");
-            thumb.className = "fb-thumb";
-            thumb.src = `${gItem.url}?v=${gItem.mtime || 0}`;
-            thumb.alt = "";
-            label.appendChild(thumb);
-        }
-        const idSpan = document.createElement("span");
-        idSpan.textContent = `Feedback for ID ${exp.image_id || "?"}`;
-        label.appendChild(idSpan);
-        if (exp.role) {
-            const role = document.createElement("span");
-            role.className = "fb-role";
-            role.textContent = `· ${exp.role}`;
-            label.appendChild(role);
-        }
-        slot.appendChild(label);
-        const ta = document.createElement("textarea");
-        ta.className = "input";
-        ta.rows = 6;   // compact per-image boxes — the info panel scrolls
-        ta.id = `exp-feedback-note-${exp.image_id || "x"}`;
-        ta.dataset.imageId = String(exp.image_id || "");
-        ta.placeholder = `What do you like or want changed about ID ${exp.image_id || "?"}?`;
-        // Preserve the user's typed notes across re-renders.
-        const prev = box.querySelector(`textarea[data-image-id="${exp.image_id}"]`);
-        if (prev) ta.value = prev.value;
-        slot.appendChild(ta);
-        box.appendChild(slot);
-    }
-    if (!images.length) {
-        const hint = document.createElement("p");
-        hint.className = "hint";
-        hint.textContent = "No images recorded in this experiment yet.";
-        box.appendChild(hint);
-    }
-}
+/* ---- EXPERIMENT FEEDBACK (user decision 2026-09-25): ONE textbox for the
+   WHOLE run batch — the per-image boxes are gone because all images are
+   analyzed together. "Send feedback to AI" saves the note against EVERY
+   image in the batch (so each image's episode carries it as previous
+   feedback), fetches every episode, and builds ONE chat message with all
+   images' details + the shared feedback — WITHOUT running the AI Vision
+   analysis. An optional checkbox attaches the pictures (downscaled). */
 
 async function sendExperimentFeedback() {
     const group = expViewerGroup;
     if (!group) { toast("No experiment group is loaded.", "error"); return; }
     const images = (Array.isArray(group.images) ? group.images : []).filter((i) => i && typeof i === "object");
     if (!images.length) { toast("This experiment has no images yet.", "error"); return; }
+    const noteEl = $("exp-feedback-note");
+    const note = noteEl ? (noteEl.value || "").trim() : "";
+    if (!note) { toast("Type your feedback on this experiment first.", "error"); return; }
     const includeChk = $("exp-include-images");
     const includeImages = !!(includeChk && !includeChk.disabled && includeChk.checked);
-    // Collect the notes + the per-image gallery items first.
-    const entries = [];
-    for (const exp of images) {
-        const gItem = galleryItems.find((g) => g.name === exp.filename);
-        const ta = document.querySelector(`#exp-feedback-slots textarea[data-image-id="${exp.image_id}"]`);
-        entries.push({ exp, gItem, note: ta ? (ta.value || "").trim() : "", dataUrl: "" });
-    }
+    // Collect the per-image gallery items first.
+    const entries = images.map((exp) => ({
+        exp,
+        gItem: galleryItems.find((g) => g.name === exp.filename),
+        dataUrl: "",
+    }));
     if (includeImages) {
         const withPics = entries.filter((e) => e.gItem && !/\.(mp4|webm)$/i.test(e.gItem.name));
         const down = await Promise.all(withPics.map((e) => downscaleImageToDataUrl(e.gItem.url)));
         down.forEach((d, i) => { if (d) withPics[i].dataUrl = d; });
     }
-    // 1) Save EVERY note through the normal feedback endpoint (so the
-    //    AI's "previous feedback" memory keeps working per image).
+    // 1) Save the shared note against EVERY image in the batch (the same
+    //    role the old per-image boxes played — each image's episode carries
+    //    it as previous feedback).
     let savedCount = 0;
     for (const e of entries) {
-        if (!e.note || !e.gItem) continue;
+        if (!e.gItem) continue;
         try {
             await api("/api/tracking/feedback", {
                 method: "POST",
-                body: JSON.stringify({ output: e.gItem.name, note: e.note }),
+                body: JSON.stringify({ output: e.gItem.name, note }),
             });
-            e.gItem.feedback = { note: e.note, ts: Math.floor(Date.now() / 1000) };
+            e.gItem.feedback = { note, ts: Math.floor(Date.now() / 1000) };
             savedCount += 1;
         } catch (err) {
             log(`[Dashboard] Could not save the feedback for ${e.gItem.name}: ${err?.message || err}`, "err");
@@ -2845,14 +2843,14 @@ async function sendExperimentFeedback() {
     }
     // 2) Fetch EVERY episode (the recipes behind the images).
     const parts = [
-        `[EXPERIMENT FEEDBACK — the user just reviewed the WHOLE experiment in the Experiment Viewer and is giving feedback on ${entries.length} image(s) at once. This is a conversation about the experiment, NOT a generation request — analyze ALL the listed images together, weigh their differences against the tested variable, and answer/propose guideline edits accordingly.]`,
+        `[EXPERIMENT FEEDBACK — the user just reviewed this experiment's run batch in the Experiment Viewer and is giving ONE shared feedback on ${entries.length} image(s) at once. This is a conversation about the experiment, NOT a generation request — analyze ALL the listed images together, weigh their differences against the tested variable, and answer/propose guideline edits accordingly.]`,
     ];
     parts.push(`experiment group: ${group.group_id}${group.variable ? ` | variable tested: ${group.variable}` : ""}`);
+    parts.push(`user feedback on this experiment (applies to ALL ${entries.length} listed images): "${note}"`);
     if (entries.some((e) => e.dataUrl)) parts.push("the pictures are ATTACHED below, in the same order as listed here");
     let idx = 1;
     for (const e of entries) {
         parts.push(`--- IMAGE ${idx} of ${entries.length} (ID ${e.exp.image_id || "?"}${e.exp.role ? `, role: ${e.exp.role}` : ""}) ---`);
-        parts.push(`user feedback on this image: "${e.note || "(none given)"}"`);
         try {
             const ep = await api(`/api/tracking/episode/${encodeURIComponent(e.gItem ? e.gItem.name : e.exp.filename)}`);
             parts.push(`image file: ${ep.output || (e.gItem && e.gItem.name) || e.exp.filename}`);
@@ -2884,7 +2882,7 @@ async function sendExperimentFeedback() {
         if (!pendingAssistantImageData.length) pendingAssistantImageData = null;
         sendAssistantMessageBridge();
         pendingAssistantImageData = null;
-        log(`[Dashboard] Experiment feedback sent for group '${group.group_id}' (${savedCount} note(s) saved; ${entries.length} image(s)' details${entries.some((e) => e.dataUrl) ? " + pictures" : ""} delivered to the AI).`, "ok");
+        log(`[Dashboard] Experiment feedback sent for group '${group.group_id}' (saved on ${savedCount} image(s); ${entries.length} image(s)' details${entries.some((e) => e.dataUrl) ? " + pictures" : ""} delivered to the AI).`, "ok");
     } else {
         log("[Dashboard] Experiment feedback prepared but the assistant sender is not ready yet — the text is in the AI input box.", "warn");
     }
@@ -5532,7 +5530,10 @@ async function init() {
     // Mods_to_make.md "Now"; REWIRED 2026-09-25 — the Experiment Viewer
     // replaces the old compare pane).
     $("viewer-open-experiment").addEventListener("click", () => {
-        openExperimentViewer().catch((err) => log(`[Dashboard] Could not open the Experiment Viewer: ${err?.message || err}`, "err"));
+        // Pass the image open in the viewer — the viewer shows ONLY that
+        // image's run batch (the old compare-pane logic, user decision).
+        const item = galleryItems[viewerIndex];
+        openExperimentViewer(null, item ? item.name : "").catch((err) => log(`[Dashboard] Could not open the Experiment Viewer: ${err?.message || err}`, "err"));
     });
     $("experiment-close").addEventListener("click", closeExperimentViewer);
     $("experiment-overlay").addEventListener("click", (e) => {

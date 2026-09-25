@@ -2092,11 +2092,8 @@ body.resizing .topbar { transition: none; }
     line-height: 1.45;
 }
 
-/* EXPERIMENT FEEDBACK SLOTS (adapted from the removed compare pane, user
-   decision 2026-09-25): ONE LABELED textbox per image — every image, no
-   ticking. Compact height so the info panel scrolls comfortably. */
-.compare-feedback-slot { margin-bottom: 10px; }
-.compare-feedback-slot textarea { height: 150px; }
+/* (The per-image feedback slots were REMOVED, user decision 2026-09-25 —
+   the Experiment Viewer uses ONE shared feedback textbox instead.) */
 
 /* ---------- Stray-pod scanner (user mandate 2026-09-24, Mods_to_make.md
    line 19): glassmorphic rows matching the queue panel's look. ---------- */
@@ -2120,26 +2117,6 @@ body.resizing .topbar { transition: none; }
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.compare-feedback-label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    font-weight: 700;
-    color: var(--accent);
-    letter-spacing: 0.4px;
-    margin-bottom: 5px;
-}
-.compare-feedback-label .fb-thumb {
-    width: 34px;
-    height: 34px;
-    object-fit: cover;
-    border-radius: 6px;
-    border: 1px solid var(--border);
-    background: rgba(0, 0, 0, 0.3);
-}
-.compare-feedback-label .fb-role { color: var(--text-2); font-weight: 600; }
-.compare-feedback-slot textarea { width: 100%; resize: vertical; }
 
 /* Experiment history card on the homepage */
 .experiment-group {
