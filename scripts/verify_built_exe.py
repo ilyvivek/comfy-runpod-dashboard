@@ -283,6 +283,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # (session 151) the honest "needs a models list" error fired. The
         # instruction now states the models list is a REQUIRED sibling of params.
         ("enqueue action must carry its top-level models list (2026-09-26)", "models from your add_model steps or from build_workflow", "string"),
+        # 2026-09-26 (instruction fix, seen live run 22:58 ag_de80d6bb1ded... run 2):
+        # the model emitted a context-fetch block with the WRONG key ("queries"),
+        # so the app dropped it and the turn ended with no plan. The fetch-block
+        # format now states the exact shape as a HARD RULE.
+        ("context-fetch block shape is exact (2026-09-26)", "THE BLOCK SHAPE IS EXACT (HARD RULE)", "string"),
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
         # 2026-09-25 (bug fix, seen live run ag_4eb6d9b4f8b1): the model emitted
         # set_prompt with the text under "prompt" instead of "value", so the

@@ -1,228 +1,57 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-25 22:53:41 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-25 23:00:29 Central Daylight Time
 ========================================================================
-FAIL  ai_agent_generate.py -> 6/9 checks passed
+FAIL  ai_agent_generate.py -> 4/5 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
    OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash).
    OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min).
-   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_de80d6bb1ded.
-   OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
-   FAIL  Pod booted quickly (ComfyUI ready) - ComfyUI never reported ready: wait_for: no log line contained 'COMFYUI FULLY BOOTED' within 215838 ms.
-Last 20 log lines from dashboard.log:
-  {"pod_state": ""},
-  {"queue_state": ""}
-]}
-```
-2026-09-25 22:52:55,904 CST [AgentLoop] INFO: [AgentLoop] Run ag_de80d6bb1ded STEP 6/6: enqueue_generation {"type": "enqueue_generation", "params": {"prompt": "explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, 
-2026-09-25 22:52:55,905 CST [AgentLoop] WARNING: [AgentLoop] Run ag_de80d6bb1ded STEP 6/6 FAILED: enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.
-2026-09-25 22:52:55,905 CST [AgentLoop] INFO: [AgentLoop] session-66 patch ACTIVE (httpx payload is sanitized before send).
-2026-09-25 22:52:56,595 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:52:57,787 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 22:53:01,489 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:53:03,531 CST [uvicorn.access] INFO: 127.0.0.1:55949 - "GET /api/account HTTP/1.1" 200
-2026-09-25 22:53:03,812 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 22:53:03,978 CST [PodManager] INFO: [PodManager] Pod scan: 1 pod(s) on the account, 1 RUNNING (mine: naz3dr6ej5fswj).
-2026-09-25 22:53:03,980 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/runpod/pods HTTP/1.1" 200
-2026-09-25 22:53:03,992 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 1 pod(s) on the account, 1 running, 0 stray (not started by this session).
-2026-09-25 22:53:03,992 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 22:53:06,457 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:53:09,739 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod naz3dr6ej5fswj was truncated (or rotated) - rewrote the local copy (was 1103 bytes, now 1235).
-2026-09-25 22:53:11,446 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:53:12,718 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-   FAIL  Agent runs the plan autonomously (no approval cards) - 5-minute timeout reached - the run never finished.
+   FAIL  AI proposes a plan and the agent run starts - The AI did not propose a plan within 150s: Page.wait_for_selector: Target page, context or browser has been closed
+Call log:
+  - waiting for locator(".action-card.agent-readonly") to be visible
+
 --- Harness progress ---
-22:48:10 Opening the AI Assistant panel...
-22:48:10 Assistant panel open (driver mode: webview2).
-22:48:12 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
-22:48:12 Setting the AI model to the env default: z-ai/glm-5.3-flash
-22:48:13 AI model confirmed: z-ai/glm-5.3-flash
-22:48:15 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
-22:48:15 AI started replying with model z-ai/glm-5.3-flash.
-22:48:17 Waiting for the AI's plan card (up to 150s)...
-22:49:35 AI plan card appeared.
-22:49:35 Agent run id: ag_de80d6bb1ded.
-22:49:37 Waiting for the pod to launch with the plain base image...
-22:49:37 Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used.
-22:49:39 Waiting for the pod to finish booting (ComfyUI ready)...
+22:58:51 Opening the AI Assistant panel...
+22:58:51 Assistant panel open (driver mode: webview2).
+22:58:53 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
+22:58:53 Setting the AI model to the env default: z-ai/glm-5.3-flash
+22:58:53 AI model confirmed: z-ai/glm-5.3-flash
+22:58:55 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+22:58:56 AI started replying with model z-ai/glm-5.3-flash.
+22:58:58 Waiting for the AI's plan card (up to 150s)...
 --- Last 30 dashboard.log lines ---
-2026-09-25 22:52:42,431 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 22:52:46,091 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:52:51,097 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:52:52,694 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod naz3dr6ej5fswj was truncated (or rotated) - rewrote the local copy (was 1004 bytes, now 1103).
-2026-09-25 22:52:53,298 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 22:52:55,904 CST [AgentLoop] WARNING: [AgentLoop] Run ag_de80d6bb1ded self-correct reply had no actions and no plan - retrying the failed step. Raw reply: REQUEST TYPE: debug failed enqueue. FETCHING: model record + live queue/pod state.
-```context-fetch
-{"fetches": [
-  {"model_get": "flux_dev_639902.safetensors"},
-  {"pod_state": ""},
-  {"queue_state": ""}
-]}
-```
-2026-09-25 22:52:55,904 CST [AgentLoop] INFO: [AgentLoop] Run ag_de80d6bb1ded STEP 6/6: enqueue_generation {"type": "enqueue_generation", "params": {"prompt": "explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, 
-2026-09-25 22:52:55,905 CST [AgentLoop] WARNING: [AgentLoop] Run ag_de80d6bb1ded STEP 6/6 FAILED: enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.
-2026-09-25 22:52:55,905 CST [AgentLoop] INFO: [AgentLoop] session-66 patch ACTIVE (httpx payload is sanitized before send).
-2026-09-25 22:52:56,595 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:52:57,787 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 22:53:01,489 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:53:03,531 CST [uvicorn.access] INFO: 127.0.0.1:55949 - "GET /api/account HTTP/1.1" 200
-2026-09-25 22:53:03,812 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 22:53:03,978 CST [PodManager] INFO: [PodManager] Pod scan: 1 pod(s) on the account, 1 RUNNING (mine: naz3dr6ej5fswj).
-2026-09-25 22:53:03,980 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/runpod/pods HTTP/1.1" 200
-2026-09-25 22:53:03,992 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 1 pod(s) on the account, 1 running, 0 stray (not started by this session).
-2026-09-25 22:53:03,992 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 22:53:06,457 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:53:09,739 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod naz3dr6ej5fswj was truncated (or rotated) - rewrote the local copy (was 1103 bytes, now 1235).
-2026-09-25 22:53:11,446 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:53:12,718 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 22:53:16,095 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/pod/status HTTP/1.1" 200
---- Agent run ag_de80d6bb1ded status ---
-{'run_id': 'ag_de80d6bb1ded', 'goal': 'Create image', 'plan': [{'step': 1, 'action': {'type': 'set_prompt', 'value': 'explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, fingers visibly at her vulva, small areolae with erect nipples hardened from cold, flushed chest, intense post-orgasm expression, lips parted, warm brass lamp glow against cold blue lightning flash backlighting her silhouette through the wet glass, subtle film grain, 35mm lens low angle with her reflection faintly mirrored in the rain-streaked window, cinematic intimate atmosphere'}, 'note': 'Final scene: storm-soaked solo afterglow at the loft window, fully explicit.'}, {'step': 2, 'action': {'type': 'set_negative_prompt', 'value': 'cartoon, illustration, 3d render, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, blurry, low quality, jpeg artifacts, clothed, underwear, swimsuit, censored, mosaic'}, 'note': 'Standard quality + anti-censor negatives; kept concise since distilled Flux follows negatives weakly at low CFG.'}, {'step': 3, 'action': {'type': 'add_model', 'filename': 'flux_dev_639902.safetensors', 'model_type': 'checkpoints', 'url': 'https://civitai.com/api/download/models/691639'}, 'note': 'Flux.1 dev checkpoint: guidance-distilled, cutting-edge prompt following and quality; supplies MODEL+CLIP+VAE itself so no extra text encoder or VAE needed.'}, {'step': 4, 'action': {'type': 'build_workflow', 'params': {'steps': 25, 'cfg': 2.2, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1344x768'}}, 'note': 'Graph built with flux-native settings: low CFG (distilled model), 25 steps, 1344x768 within the 2048x1152 16:9 max.'}, {'step': 5, 'action': {'type': 'launch_pod'}, 'note': 'Pod boots with the queued flux_dev checkpoint; app waits for install before the queue step.'}, {'step': 6, 'action': {'type': 'enqueue_generation', 'params': {'prompt': 'explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, fingers visibly at her vulva, small areolae with erect nipples hardened from cold, flushed chest, intense post-orgasm expression, lips parted, warm brass lamp glow against cold blue lightning flash backlighting her silhouette through the wet glass, subtle film grain, 35mm lens low angle with her reflection faintly mirrored in the rain-streaked window, cinematic intimate atmosphere', 'negative_prompt': 'cartoon, illustration, 3d render, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, blurry, low quality, jpeg artifacts, clothed, underwear, swimsuit, censored, mosaic', 'steps': 25, 'cfg': 2.2, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1344x768', 'lora_strengths': {}}}, 'note': 'Self-contained queue job repeating prompt, negative, and all settings; no LoRAs used, so lora_strengths empty. Returns instantly; pod auto-stops when the run completes.'}], 'step_index': 5, 'status': 'running', 'results': [{'step_num': 1, 'action': {'type': 'set_prompt', 'value': 'explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, fingers visibly at her vulva, small areolae with erect nipples hardened from cold, flushed chest, intense post-orgasm expression, lips parted, warm brass lamp glow against cold blue lightning flash backlighting her silhouette through the wet glass, subtle film grain, 35mm lens low angle with her reflection faintly mirrored in the rain-streaked window, cinematic intimate atmosphere'}, 'result': 'Prompt updated.', 'ok': True}, {'step_num': 2, 'action': {'type': 'set_negative_prompt', 'value': 'cartoon, illustration, 3d render, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, blurry, low quality, jpeg artifacts, clothed, underwear, swimsuit, censored, mosaic'}, 'result': 'Negative prompt updated.', 'ok': True}, {'step_num': 3, 'action': {'type': 'add_model', 'filename': 'flux_dev_639902.safetensors', 'model_type': 'checkpoints', 'url': 'https://civitai.com/api/download/models/691639'}, 'result': 'Model queued: flux_dev_639902.safetensors (checkpoints).', 'ok': True}, {'step_num': 4, 'action': {'type': 'build_workflow', 'params': {'steps': 25, 'cfg': 2.2, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1344x768'}}, 'result': 'Workflow built from the queued models and saved (wf_b0aa05ac386ad1e0) - it is now the active generation source.', 'ok': True}, {'step_num': 5, 'action': {'type': 'launch_pod'}, 'result': 'Pod launch started (L4 - 24 GB VRAM) - waiting for it to boot.', 'ok': True}, {'step_num': 6, 'action': {'type': 'enqueue_generation', 'params': {'prompt': 'explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, fingers visibly at her vulva, small areolae with erect nipples hardened from cold, flushed chest, intense post-orgasm expression, lips parted, warm brass lamp glow against cold blue lightning flash backlighting her silhouette through the wet glass, subtle film grain, 35mm lens low angle with her reflection faintly mirrored in the rain-streaked window, cinematic intimate atmosphere', 'negative_prompt': 'cartoon, illustration, 3d render, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, blurry, low quality, jpeg artifacts, clothed, underwear, swimsuit, censored, mosaic', 'steps': 25, 'cfg': 2.2, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1344x768', 'lora_strengths': {}}}, 'result': 'enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.', 'ok': False}, {'step_num': 6, 'action': {'type': 'enqueue_generation', 'params': {'prompt': 'explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, fingers visibly at her vulva, small areolae with erect nipples hardened from cold, flushed chest, intense post-orgasm expression, lips parted, warm brass lamp glow against cold blue lightning flash backlighting her silhouette through the wet glass, subtle film grain, 35mm lens low angle with her reflection faintly mirrored in the rain-streaked window, cinematic intimate atmosphere', 'negative_prompt': 'cartoon, illustration, 3d render, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, blurry, low quality, jpeg artifacts, clothed, underwear, swimsuit, censored, mosaic', 'steps': 25, 'cfg': 2.2, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1344x768', 'lora_strengths': {}}}, 'result': 'enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.', 'ok': False}], 'last_error': 'enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.', 'created_ts': 1790394575.2198663}
+2026-09-25 22:59:14,731 CST [Assistant] INFO: [Assistant] ===== END AI THINKING =====
+2026-09-25 22:59:14,797 CST [uvicorn.access] INFO: 127.0.0.1:50135 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 22:59:15,214 CST [uvicorn.access] INFO: 127.0.0.1:50135 - "GET /api/account HTTP/1.1" 200
+2026-09-25 22:59:16,512 CST [PodManager] INFO: [PodManager] Pod scan: 0 pod(s) on the account, 0 RUNNING (mine: none).
+2026-09-25 22:59:16,512 CST [uvicorn.access] INFO: 127.0.0.1:50135 - "GET /api/runpod/pods HTTP/1.1" 200
+2026-09-25 22:59:16,519 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 0 pod(s) on the account, 0 running, 0 stray (not started by this session).
+2026-09-25 22:59:16,519 CST [uvicorn.access] INFO: 127.0.0.1:50135 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 22:59:19,793 CST [uvicorn.access] INFO: 127.0.0.1:50135 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 22:59:24,789 CST [uvicorn.access] INFO: 127.0.0.1:50135 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 22:59:29,790 CST [uvicorn.access] INFO: 127.0.0.1:50135 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 22:59:34,790 CST [uvicorn.access] INFO: 127.0.0.1:50135 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 22:59:39,796 CST [uvicorn.access] INFO: 127.0.0.1:54235 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 22:59:44,790 CST [uvicorn.access] INFO: 127.0.0.1:54235 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 22:59:45,193 CST [uvicorn.access] INFO: 127.0.0.1:54235 - "GET /api/account HTTP/1.1" 200
+2026-09-25 22:59:46,511 CST [PodManager] INFO: [PodManager] Pod scan: 0 pod(s) on the account, 0 RUNNING (mine: none).
+2026-09-25 22:59:46,512 CST [uvicorn.access] INFO: 127.0.0.1:54235 - "GET /api/runpod/pods HTTP/1.1" 200
+2026-09-25 22:59:46,517 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 0 pod(s) on the account, 0 running, 0 stray (not started by this session).
+2026-09-25 22:59:46,517 CST [uvicorn.access] INFO: 127.0.0.1:54235 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 22:59:49,788 CST [uvicorn.access] INFO: 127.0.0.1:54235 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 22:59:54,794 CST [uvicorn.access] INFO: 127.0.0.1:58627 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 22:59:59,786 CST [uvicorn.access] INFO: 127.0.0.1:58627 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:00:04,790 CST [uvicorn.access] INFO: 127.0.0.1:65070 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:00:09,785 CST [uvicorn.access] INFO: 127.0.0.1:65070 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:00:14,793 CST [uvicorn.access] INFO: 127.0.0.1:53737 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:00:15,189 CST [uvicorn.access] INFO: 127.0.0.1:53737 - "GET /api/account HTTP/1.1" 200
+2026-09-25 23:00:16,463 CST [PodManager] INFO: [PodManager] Pod scan: 0 pod(s) on the account, 0 RUNNING (mine: none).
+2026-09-25 23:00:16,463 CST [uvicorn.access] INFO: 127.0.0.1:53737 - "GET /api/runpod/pods HTTP/1.1" 200
+2026-09-25 23:00:16,470 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 0 pod(s) on the account, 0 running, 0 stray (not started by this session).
+2026-09-25 23:00:16,471 CST [uvicorn.access] INFO: 127.0.0.1:53737 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 23:00:19,802 CST [uvicorn.access] INFO: 127.0.0.1:53737 - "GET /api/pod/status HTTP/1.1" 200
 --- Pod status ---
-{'pod_id': 'naz3dr6ej5fswj', 'status': 'running', 'gpu_label': 'L4 - 24 GB VRAM', 'cost_per_hr': 0.49, 'estimated_cost': 0.0291, 'runtime_minutes': 4, 'runtime_seconds': 213, 'idle_minutes': 4, 'error': '', 'comfy_url': 'https://naz3dr6ej5fswj-8188.proxy.runpod.net', 'comfy_ready': False}
+{'pod_id': None, 'status': 'offline', 'gpu_label': '', 'cost_per_hr': 0.0, 'estimated_cost': 0.0, 'runtime_minutes': 0, 'runtime_seconds': 0, 'idle_minutes': 0, 'error': '', 'comfy_url': '', 'comfy_ready': False}
 --- Assistant messages pane ---
-Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
-Create image
-Thinking
-?
-
-REQUEST TYPE: create image (no subject given - I design from scratch). Finalizing now.
-
-CONCEPT TRAIL: brainstormed 6 domains (fantasy bathing, neon hotel suite, seaside hut, rooftop heat-haze, car-interior tryst, thunderstorm window light) -> discarded the four most predictable -> survivor: a lightning-lit rain-streaked loft window, one woman freshly come in from the storm, discovering how being soaked and naked feels - untold story: afterglow of a night out she fled early, alone with the storm.
-
-[OCCASIONAL] drawn: rain-streaked window light + film-grain texture. SKELETON self-check: subject (nude solo woman) OK anatomy OK explicit act/masturbating warmth OK camera (35mm low, wet-glass reflection) OK lighting (lightning + warm lamp) OK mood (post-storm intimacy) OK settings (flux-native low CFG) OK.
-
-Model pick: flux_dev_639902.safetensors - its record says guidance-distilled Flux.1 dev with cutting-edge output quality and strong prompt following, and it supplies MODEL+CLIP+VAE itself, so no separate text_encoder/VAE needed. I deliberately skip the searched VAEs (Qwen/Wan - purpose UNKNOWN, wrong architecture for a Flux checkpoint). Settings per Flux dev: low CFG (guidance distillation makes high CFG blow out), 25 steps, 1344?768 within its 2048?1152 16:9 max.
-
-? Fetched: guidelines_essential (4) - guidelines_section "Model selection" (1) - guidelines_section "Prompt design" (1) - guidelines_section "Negative prompt design" (1) - guidelines_section "Workflow settings (steps / CFG / sampler / resolution)" (1) - guidelines_section "LoRA usage" (1) - guidelines_section "Composition & camera" (1) - guidelines_section "Mood, lighting & atmosphere" (1) - guidelines_section "Subject & anatomy priorities" (1) - guidelines_section "Prompting notes" (1) - taste_profile (1) - pod_state (5) - queue_state (0) - models_search "photoreal NSFW checkpoint natural skin texture SDXL" (25) - models_search "thick athletic body curvy LoRA" (19) - models_search "oily shiny glistening skin LoRA" (1) - models_search "realistic pussy detail LoRA" (6) - models_search "Krea 2 text encoder Qwen" (12) - models_search "Krea 2 vae" (2) - models_search "vae safetensors flux krea hunyuan video vae" (5)
-Proposed plan (6 steps)
-Final scene: storm-soaked solo afterglow at the loft window, fully explicit.
--> set_prompt: "explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, fingers visibly at her vulva, small areolae with erect nipples hardened from cold, flushed chest, intense post-orgasm expression, lips parted, warm brass lamp glow against cold blue lightning flash backlighting her silhouette through the wet glass, subtle film grain, 35mm lens low angle with her reflection faintly mirrored in the rain-streaked window, cinematic intimate atmosphere"
-Standard quality + anti-censor negatives; kept concise since distilled Flux follows negatives weakly at low CFG.
--> set_negative_prompt: "cartoon, illustration, 3d render, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, blurry, low quality, jpeg artifacts, clothed, underwear, swimsuit, censored, mosaic"
-Flux.1 dev checkpoint: guidance-distilled, cutting-edge prompt following and quality; supplies MODEL+CLIP+VAE itself so no extra text encoder or VAE needed.
--> add checkpoints: flux_dev_639902.safetensors - https://civitai.com/api/download/models/691639
-Graph built with flux-native settings: low CFG (distilled model), 25 steps, 1344x768 within the 2048x1152 16:9 max.
--> build_workflow
-Pod boots with the queued flux_dev checkpoint; app waits for install before the queue step.
--> launch_pod
-Self-contained queue job repeating prompt, negative, and all settings; no LoRAs used, so lora_strengths empty. Returns instantly; pod auto-stops when the run completes.
--> enqueue_generation
-[wait] Sending this plan to the agent engine...
-OK Agent run ag_de80d6bb1ded started - running autonomously (no approvals needed).
-? Step 1: Final scene: storm-soaked solo afterglow at the loft window, fully explicit.
-OK Prompt updated.
-? Step 2: Standard quality + anti-censor negatives; kept concise since distilled Flux follows negatives weakly at low CFG.
-OK Negative prompt updated.
-? Step 3: Flux.1 dev checkpoint: guidance-distilled, cutting-edge prompt following and quality; supplies MODEL+CLIP+VAE itself so no extra text encoder or VAE needed.
-OK Model queued: flux_dev_639902.safetensors (checkpoints).
-? Step 4: Graph built with flux-native settings: low CFG (distilled model), 25 steps, 1344x768 within the 2048x1152 16:9 max.
-OK Workflow built from the queued models and saved (wf_b0aa05ac386ad1e0) - it is now the active generation source.
-? Step 5: Pod boots with the queued flux_dev checkpoint; app waits for install before the queue step.
-OK Pod launch started (L4 - 24 GB VRAM) - waiting for it to boot.
-? Step 6: Self-contained queue job repeating prompt, negative, and all settings; no LoRAs used, so lora_strengths empty. Returns instantly; pod auto-stops when the run completes.
-X enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.
-? Step 6 failed - asking the AI to fix it (this can take up to a minute)...
-? AI diagnosis received - applying the fix...
-? Step 6: Self-contained queue job repeating prompt, negative, and all settings; no LoRAs used, so lora_strengths empty. Returns instantly; pod auto-stops when the run completes.
-X enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.
-? Step 6 failed - asking the AI to fix it (this can take up to a minute)...
-   FAIL  Image generated and saved to outputs/ - 5-minute cap already expired before the image was saved.
---- Harness progress ---
-22:48:10 Opening the AI Assistant panel...
-22:48:10 Assistant panel open (driver mode: webview2).
-22:48:12 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
-22:48:12 Setting the AI model to the env default: z-ai/glm-5.3-flash
-22:48:13 AI model confirmed: z-ai/glm-5.3-flash
-22:48:15 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
-22:48:15 AI started replying with model z-ai/glm-5.3-flash.
-22:48:17 Waiting for the AI's plan card (up to 150s)...
-22:49:35 AI plan card appeared.
-22:49:35 Agent run id: ag_de80d6bb1ded.
-22:49:37 Waiting for the pod to launch with the plain base image...
-22:49:37 Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used.
-22:49:39 Waiting for the pod to finish booting (ComfyUI ready)...
-22:53:19 Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...
---- Last 30 dashboard.log lines ---
-2026-09-25 22:52:51,097 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:52:52,694 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod naz3dr6ej5fswj was truncated (or rotated) - rewrote the local copy (was 1004 bytes, now 1103).
-2026-09-25 22:52:53,298 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 22:52:55,904 CST [AgentLoop] WARNING: [AgentLoop] Run ag_de80d6bb1ded self-correct reply had no actions and no plan - retrying the failed step. Raw reply: REQUEST TYPE: debug failed enqueue. FETCHING: model record + live queue/pod state.
-```context-fetch
-{"fetches": [
-  {"model_get": "flux_dev_639902.safetensors"},
-  {"pod_state": ""},
-  {"queue_state": ""}
-]}
-```
-2026-09-25 22:52:55,904 CST [AgentLoop] INFO: [AgentLoop] Run ag_de80d6bb1ded STEP 6/6: enqueue_generation {"type": "enqueue_generation", "params": {"prompt": "explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, 
-2026-09-25 22:52:55,905 CST [AgentLoop] WARNING: [AgentLoop] Run ag_de80d6bb1ded STEP 6/6 FAILED: enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.
-2026-09-25 22:52:55,905 CST [AgentLoop] INFO: [AgentLoop] session-66 patch ACTIVE (httpx payload is sanitized before send).
-2026-09-25 22:52:56,595 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:52:57,787 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 22:53:01,489 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:53:03,531 CST [uvicorn.access] INFO: 127.0.0.1:55949 - "GET /api/account HTTP/1.1" 200
-2026-09-25 22:53:03,812 CST [uvicorn.access] INFO: 127.0.0.1:51103 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 22:53:03,978 CST [PodManager] INFO: [PodManager] Pod scan: 1 pod(s) on the account, 1 RUNNING (mine: naz3dr6ej5fswj).
-2026-09-25 22:53:03,980 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/runpod/pods HTTP/1.1" 200
-2026-09-25 22:53:03,992 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 1 pod(s) on the account, 1 running, 0 stray (not started by this session).
-2026-09-25 22:53:03,992 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 22:53:06,457 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:53:09,739 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod naz3dr6ej5fswj was truncated (or rotated) - rewrote the local copy (was 1103 bytes, now 1235).
-2026-09-25 22:53:11,446 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:53:12,718 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 22:53:16,095 CST [uvicorn.access] INFO: 127.0.0.1:55523 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 22:53:17,691 CST [uvicorn.access] INFO: 127.0.0.1:55774 - "GET /api/agent/status/ag_de80d6bb1ded HTTP/1.1" 200
-2026-09-25 22:53:17,743 CST [uvicorn.access] INFO: 127.0.0.1:55777 - "GET /api/pod/status HTTP/1.1" 200
---- Agent run ag_de80d6bb1ded status ---
-{'run_id': 'ag_de80d6bb1ded', 'goal': 'Create image', 'plan': [{'step': 1, 'action': {'type': 'set_prompt', 'value': 'explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, fingers visibly at her vulva, small areolae with erect nipples hardened from cold, flushed chest, intense post-orgasm expression, lips parted, warm brass lamp glow against cold blue lightning flash backlighting her silhouette through the wet glass, subtle film grain, 35mm lens low angle with her reflection faintly mirrored in the rain-streaked window, cinematic intimate atmosphere'}, 'note': 'Final scene: storm-soaked solo afterglow at the loft window, fully explicit.'}, {'step': 2, 'action': {'type': 'set_negative_prompt', 'value': 'cartoon, illustration, 3d render, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, blurry, low quality, jpeg artifacts, clothed, underwear, swimsuit, censored, mosaic'}, 'note': 'Standard quality + anti-censor negatives; kept concise since distilled Flux follows negatives weakly at low CFG.'}, {'step': 3, 'action': {'type': 'add_model', 'filename': 'flux_dev_639902.safetensors', 'model_type': 'checkpoints', 'url': 'https://civitai.com/api/download/models/691639'}, 'note': 'Flux.1 dev checkpoint: guidance-distilled, cutting-edge prompt following and quality; supplies MODEL+CLIP+VAE itself so no extra text encoder or VAE needed.'}, {'step': 4, 'action': {'type': 'build_workflow', 'params': {'steps': 25, 'cfg': 2.2, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1344x768'}}, 'note': 'Graph built with flux-native settings: low CFG (distilled model), 25 steps, 1344x768 within the 2048x1152 16:9 max.'}, {'step': 5, 'action': {'type': 'launch_pod'}, 'note': 'Pod boots with the queued flux_dev checkpoint; app waits for install before the queue step.'}, {'step': 6, 'action': {'type': 'enqueue_generation', 'params': {'prompt': 'explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, fingers visibly at her vulva, small areolae with erect nipples hardened from cold, flushed chest, intense post-orgasm expression, lips parted, warm brass lamp glow against cold blue lightning flash backlighting her silhouette through the wet glass, subtle film grain, 35mm lens low angle with her reflection faintly mirrored in the rain-streaked window, cinematic intimate atmosphere', 'negative_prompt': 'cartoon, illustration, 3d render, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, blurry, low quality, jpeg artifacts, clothed, underwear, swimsuit, censored, mosaic', 'steps': 25, 'cfg': 2.2, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1344x768', 'lora_strengths': {}}}, 'note': 'Self-contained queue job repeating prompt, negative, and all settings; no LoRAs used, so lora_strengths empty. Returns instantly; pod auto-stops when the run completes.'}], 'step_index': 5, 'status': 'running', 'results': [{'step_num': 1, 'action': {'type': 'set_prompt', 'value': 'explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, fingers visibly at her vulva, small areolae with erect nipples hardened from cold, flushed chest, intense post-orgasm expression, lips parted, warm brass lamp glow against cold blue lightning flash backlighting her silhouette through the wet glass, subtle film grain, 35mm lens low angle with her reflection faintly mirrored in the rain-streaked window, cinematic intimate atmosphere'}, 'result': 'Prompt updated.', 'ok': True}, {'step_num': 2, 'action': {'type': 'set_negative_prompt', 'value': 'cartoon, illustration, 3d render, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, blurry, low quality, jpeg artifacts, clothed, underwear, swimsuit, censored, mosaic'}, 'result': 'Negative prompt updated.', 'ok': True}, {'step_num': 3, 'action': {'type': 'add_model', 'filename': 'flux_dev_639902.safetensors', 'model_type': 'checkpoints', 'url': 'https://civitai.com/api/download/models/691639'}, 'result': 'Model queued: flux_dev_639902.safetensors (checkpoints).', 'ok': True}, {'step_num': 4, 'action': {'type': 'build_workflow', 'params': {'steps': 25, 'cfg': 2.2, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1344x768'}}, 'result': 'Workflow built from the queued models and saved (wf_b0aa05ac386ad1e0) - it is now the active generation source.', 'ok': True}, {'step_num': 5, 'action': {'type': 'launch_pod'}, 'result': 'Pod launch started (L4 - 24 GB VRAM) - waiting for it to boot.', 'ok': True}, {'step_num': 6, 'action': {'type': 'enqueue_generation', 'params': {'prompt': 'explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, fingers visibly at her vulva, small areolae with erect nipples hardened from cold, flushed chest, intense post-orgasm expression, lips parted, warm brass lamp glow against cold blue lightning flash backlighting her silhouette through the wet glass, subtle film grain, 35mm lens low angle with her reflection faintly mirrored in the rain-streaked window, cinematic intimate atmosphere', 'negative_prompt': 'cartoon, illustration, 3d render, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, blurry, low quality, jpeg artifacts, clothed, underwear, swimsuit, censored, mosaic', 'steps': 25, 'cfg': 2.2, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1344x768', 'lora_strengths': {}}}, 'result': 'enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.', 'ok': False}, {'step_num': 6, 'action': {'type': 'enqueue_generation', 'params': {'prompt': 'explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, fingers visibly at her vulva, small areolae with erect nipples hardened from cold, flushed chest, intense post-orgasm expression, lips parted, warm brass lamp glow against cold blue lightning flash backlighting her silhouette through the wet glass, subtle film grain, 35mm lens low angle with her reflection faintly mirrored in the rain-streaked window, cinematic intimate atmosphere', 'negative_prompt': 'cartoon, illustration, 3d render, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, blurry, low quality, jpeg artifacts, clothed, underwear, swimsuit, censored, mosaic', 'steps': 25, 'cfg': 2.2, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1344x768', 'lora_strengths': {}}}, 'result': 'enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.', 'ok': False}], 'last_error': 'enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.', 'created_ts': 1790394575.2198663}
---- Pod status ---
-{'pod_id': 'naz3dr6ej5fswj', 'status': 'running', 'gpu_label': 'L4 - 24 GB VRAM', 'cost_per_hr': 0.49, 'estimated_cost': 0.0294, 'runtime_minutes': 4, 'runtime_seconds': 215, 'idle_minutes': 4, 'error': '', 'comfy_url': 'https://naz3dr6ej5fswj-8188.proxy.runpod.net', 'comfy_ready': False}
---- Assistant messages pane ---
-Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
-Create image
-Thinking
-?
-
-REQUEST TYPE: create image (no subject given - I design from scratch). Finalizing now.
-
-CONCEPT TRAIL: brainstormed 6 domains (fantasy bathing, neon hotel suite, seaside hut, rooftop heat-haze, car-interior tryst, thunderstorm window light) -> discarded the four most predictable -> survivor: a lightning-lit rain-streaked loft window, one woman freshly come in from the storm, discovering how being soaked and naked feels - untold story: afterglow of a night out she fled early, alone with the storm.
-
-[OCCASIONAL] drawn: rain-streaked window light + film-grain texture. SKELETON self-check: subject (nude solo woman) OK anatomy OK explicit act/masturbating warmth OK camera (35mm low, wet-glass reflection) OK lighting (lightning + warm lamp) OK mood (post-storm intimacy) OK settings (flux-native low CFG) OK.
-
-Model pick: flux_dev_639902.safetensors - its record says guidance-distilled Flux.1 dev with cutting-edge output quality and strong prompt following, and it supplies MODEL+CLIP+VAE itself, so no separate text_encoder/VAE needed. I deliberately skip the searched VAEs (Qwen/Wan - purpose UNKNOWN, wrong architecture for a Flux checkpoint). Settings per Flux dev: low CFG (guidance distillation makes high CFG blow out), 25 steps, 1344?768 within its 2048?1152 16:9 max.
-
-? Fetched: guidelines_essential (4) - guidelines_section "Model selection" (1) - guidelines_section "Prompt design" (1) - guidelines_section "Negative prompt design" (1) - guidelines_section "Workflow settings (steps / CFG / sampler / resolution)" (1) - guidelines_section "LoRA usage" (1) - guidelines_section "Composition & camera" (1) - guidelines_section "Mood, lighting & atmosphere" (1) - guidelines_section "Subject & anatomy priorities" (1) - guidelines_section "Prompting notes" (1) - taste_profile (1) - pod_state (5) - queue_state (0) - models_search "photoreal NSFW checkpoint natural skin texture SDXL" (25) - models_search "thick athletic body curvy LoRA" (19) - models_search "oily shiny glistening skin LoRA" (1) - models_search "realistic pussy detail LoRA" (6) - models_search "Krea 2 text encoder Qwen" (12) - models_search "Krea 2 vae" (2) - models_search "vae safetensors flux krea hunyuan video vae" (5)
-Proposed plan (6 steps)
-Final scene: storm-soaked solo afterglow at the loft window, fully explicit.
--> set_prompt: "explicit nsfw photograph, interior loft at night during a thunderstorm, rain-streaked window pane in foreground, a completely naked woman with wet tangled hair who just came in from the storm, skin glistening with rainwater, goosebumps on her thighs, she is seated on the wooden windowsill with legs apart, one hand between her legs masturbating, fingers visibly at her vulva, small areolae with erect nipples hardened from cold, flushed chest, intense post-orgasm expression, lips parted, warm brass lamp glow against cold blue lightning flash backlighting her silhouette through the wet glass, subtle film grain, 35mm lens low angle with her reflection faintly mirrored in the rain-streaked window, cinematic intimate atmosphere"
-Standard quality + anti-censor negatives; kept concise since distilled Flux follows negatives weakly at low CFG.
--> set_negative_prompt: "cartoon, illustration, 3d render, deformed hands, extra fingers, extra limbs, bad anatomy, watermark, text, logo, blurry, low quality, jpeg artifacts, clothed, underwear, swimsuit, censored, mosaic"
-Flux.1 dev checkpoint: guidance-distilled, cutting-edge prompt following and quality; supplies MODEL+CLIP+VAE itself so no extra text encoder or VAE needed.
--> add checkpoints: flux_dev_639902.safetensors - https://civitai.com/api/download/models/691639
-Graph built with flux-native settings: low CFG (distilled model), 25 steps, 1344x768 within the 2048x1152 16:9 max.
--> build_workflow
-Pod boots with the queued flux_dev checkpoint; app waits for install before the queue step.
--> launch_pod
-Self-contained queue job repeating prompt, negative, and all settings; no LoRAs used, so lora_strengths empty. Returns instantly; pod auto-stops when the run completes.
--> enqueue_generation
-[wait] Sending this plan to the agent engine...
-OK Agent run ag_de80d6bb1ded started - running autonomously (no approvals needed).
-? Step 1: Final scene: storm-soaked solo afterglow at the loft window, fully explicit.
-OK Prompt updated.
-? Step 2: Standard quality + anti-censor negatives; kept concise since distilled Flux follows negatives weakly at low CFG.
-OK Negative prompt updated.
-? Step 3: Flux.1 dev checkpoint: guidance-distilled, cutting-edge prompt following and quality; supplies MODEL+CLIP+VAE itself so no extra text encoder or VAE needed.
-OK Model queued: flux_dev_639902.safetensors (checkpoints).
-? Step 4: Graph built with flux-native settings: low CFG (distilled model), 25 steps, 1344x768 within the 2048x1152 16:9 max.
-OK Workflow built from the queued models and saved (wf_b0aa05ac386ad1e0) - it is now the active generation source.
-? Step 5: Pod boots with the queued flux_dev checkpoint; app waits for install before the queue step.
-OK Pod launch started (L4 - 24 GB VRAM) - waiting for it to boot.
-? Step 6: Self-contained queue job repeating prompt, negative, and all settings; no LoRAs used, so lora_strengths empty. Returns instantly; pod auto-stops when the run completes.
-X enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.
-? Step 6 failed - asking the AI to fix it (this can take up to a minute)...
-? AI diagnosis received - applying the fix...
-? Step 6: Self-contained queue job repeating prompt, negative, and all settings; no LoRAs used, so lora_strengths empty. Returns instantly; pod auto-stops when the run completes.
-X enqueue_generation needs a models list (or a recipe_id) - a job with no models cannot generate.
-? Step 6 failed - asking the AI to fix it (this can take up to a minute)...
+(could not read the assistant messages pane)
 
 Overall: 0/1 passed, 1 failed. Exit code 1.

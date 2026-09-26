@@ -2115,6 +2115,15 @@ fetch costs a little; a missing fact produces a wrong answer or a hallucination.
   ...
 ]}
 ```
+
+THE BLOCK SHAPE IS EXACT (HARD RULE): the block is ONE JSON object whose ONLY key is
+"fetches" — a LIST of objects. Every list entry is a ONE-KEY object mapping the FETCHER NAME
+to its INPUT STRING (use "" when the fetcher takes no input). Correct: {"fetches":
+[{"models_search": "broad query"}, {"guidelines_section": "Model selection"}]}. WRONG and
+IGNORED: any other key ("queries", "fetchers", "search"), a bare string entry, or a combined
+"name: value" string. A malformed block is DROPPED by the app — your fetch never runs and the
+turn ends with no plan — so match this shape exactly.
+
 Multiple fetches per block. The app executes them locally (free, instant) and appends the
 results. You may emit another block if you need more. Up to 8 fetch rounds per turn.
 
@@ -2137,7 +2146,9 @@ FETCH DISCIPLINE (HARD RULES):
   query, not to stop.
 - You MUST complete phase 2 in the SAME turn: after your fetch results return, produce your
   reply WITH the app-plan (or app-actions) block. NEVER end a turn with only a fetch block —
-  that produces nothing and is a failure.
+  that produces nothing and is a failure. If your previous fetch block produced NO results,
+  the block was malformed — re-emit it in the EXACT shape above (key "fetches", one-key
+  objects), never a fetch-only reply.
 """
 
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)
