@@ -33,7 +33,7 @@
         {
           "name": "AI proposes a plan and the agent run starts",
           "ok": true,
-          "evidence": "Plan card appeared; agent run id: ag_29b8110bc31a."
+          "evidence": "Plan card appeared; agent run id: ag_340db978ef30."
         },
         {
           "name": "Fetch receipt line visible in the chat",
@@ -48,22 +48,22 @@
         {
           "name": "Pod booted quickly (ComfyUI ready)",
           "ok": true,
-          "evidence": "ComfyUI booted in 66 s (target: under 240 s)."
+          "evidence": "ComfyUI booted in 56 s (target: under 240 s)."
         },
         {
           "name": "Agent runs the plan autonomously (no approval cards)",
           "ok": true,
-          "evidence": "Run ag_29b8110bc31a finished autonomously: [AgentLoop] Run ag_29b8110bc31a finished but the generation queue still has 1 job(s) \u2014 pod stays up until the queue drains."
+          "evidence": "Run ag_340db978ef30 finished autonomously: [AgentLoop] Run ag_340db978ef30 finished but the generation queue still has 1 job(s) \u2014 pod stays up until the queue drains."
         },
         {
           "name": "Image generated and saved to outputs/",
           "ok": true,
-          "evidence": "Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\dist\\outputs\\2026-09-25\\193354_ComfyRunPod_00001_.png | Image landed within the 5-min cap."
+          "evidence": "Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\dist\\outputs\\2026-09-25\\194732_ComfyRunPod_00001_.png | Image landed within the 5-min cap."
         },
         {
           "name": "Agent run finished with status 'done'",
           "ok": true,
-          "evidence": "Run ag_29b8110bc31a finished with status 'done'."
+          "evidence": "Run ag_340db978ef30 finished with status 'done'."
         },
         {
           "name": "teardown",
@@ -73,5 +73,5 @@
       ]
     }
   ],
-  "generated": "2026-09-25 19:34:47 Central Daylight Time"
+  "generated": "2026-09-25 19:48:32 Central Daylight Time"
 }

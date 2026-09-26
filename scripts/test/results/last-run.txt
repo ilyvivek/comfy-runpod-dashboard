@@ -1,4 +1,4 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-25 19:34:47 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-25 19:48:32 Central Daylight Time
 ========================================================================
 FAIL  context_fetch_agent_generate.py -> 12/13 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
@@ -6,13 +6,13 @@ FAIL  context_fetch_agent_generate.py -> 12/13 checks passed
    OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash).
    OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min).
    OK   Phase-1 fetch: the AI fetched local data before planning - Phase-1 fetch ran: models=True, guidelines=True, taste=True. Fetches: ['[ContextFetch] models_search query="" -> 0 results, 88 chars', '[ContextFetch] guidelines_essential query="" -> 7 results, 1180 chars', '[ContextFetch] guidelines_section query="Prompt design" -> 1 results, 385 chars', '[ContextFetch] guidelines_section query="LoRA usage" -> 1 results, 331 chars', '[ContextFetch] guidelines_section query="Workflow settings (steps / CFG / sampler / resolution)" -> 1 results, 395 chars', '[ContextFetch] taste_profile query="" -> 1 results, 2300 chars', '[ContextFetch] pod_state query="" -> 5 results, 219 chars', '[ContextFetch] queue_state query="" -> 0 results, 52 chars', '[ContextFetch] round 1/8: executed 8 fetch(es); feeding results back to the model.']
-   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_29b8110bc31a.
+   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_340db978ef30.
    OK   Fetch receipt line visible in the chat - The visible '? Fetched:' receipt line rendered in the chat.
    OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
-   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 66 s (target: under 240 s).
-   OK   Agent runs the plan autonomously (no approval cards) - Run ag_29b8110bc31a finished autonomously: [AgentLoop] Run ag_29b8110bc31a finished but the generation queue still has 1 job(s) - pod stays up until the queue drains.
-   OK   Image generated and saved to outputs/ - Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\outputs\2026-09-25\193354_ComfyRunPod_00001_.png | Image landed within the 5-min cap.
-   OK   Agent run finished with status 'done' - Run ag_29b8110bc31a finished with status 'done'.
+   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 56 s (target: under 240 s).
+   OK   Agent runs the plan autonomously (no approval cards) - Run ag_340db978ef30 finished autonomously: [AgentLoop] Run ag_340db978ef30 finished but the generation queue still has 1 job(s) - pod stays up until the queue drains.
+   OK   Image generated and saved to outputs/ - Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\outputs\2026-09-25\194732_ComfyRunPod_00001_.png | Image landed within the 5-min cap.
+   OK   Agent run finished with status 'done' - Run ag_340db978ef30 finished with status 'done'.
    FAIL  teardown
 
 Overall: 0/1 passed, 1 failed. Exit code 1.
