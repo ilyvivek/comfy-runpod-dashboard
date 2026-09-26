@@ -277,6 +277,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # and the queue built an EMPTY-prompt graph (a random image). The job
         # must be self-contained.
         ("enqueue job must carry the prompt (2026-09-25)", "THE ENQUEUE JOB MUST BE SELF-CONTAINED", "string"),
+        # 2026-09-26 (instruction fix, seen live run ag_de80d6bb1ded): the AI put
+        # everything in `params` and omitted the TOP-LEVEL `models` list from the
+        # enqueue_generation action; with the app-side models fallback removed
+        # (session 151) the honest "needs a models list" error fired. The
+        # instruction now states the models list is a REQUIRED sibling of params.
+        ("enqueue action must carry its top-level models list (2026-09-26)", "models from your add_model steps or from build_workflow", "string"),
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
         # 2026-09-25 (bug fix, seen live run ag_4eb6d9b4f8b1): the model emitted
         # set_prompt with the text under "prompt" instead of "value", so the

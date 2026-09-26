@@ -374,8 +374,10 @@ Available action types:
 - {"type": "enqueue_generation", "models": [{"type": "...", "url": "...", "filename": "..."}], "params": {"prompt": "...", "steps": 28, "cfg": 7.0, "seed": 0, "sampler": "...", "scheduler": "...", "width": 0, "height": 0, "lora_strength": 0.8, "lora_strengths": {"optional-filename.safetensors": 1.5}}, "intent": "..."}
                                                     — GENERATION QUEUE (user mandate 2026-09-21): add ONE image
                                                     generation to the queue. Each job is FULLY SELF-CONTAINED:
-                                                    its OWN models list (type/url/filename — may differ from
-                                                    other jobs), its OWN params (prompt/settings), and an
+                                                    its OWN REQUIRED top-level "models" list (a sibling of
+                                                    "params"; type/url/filename — the app does NOT infer the
+                                                    models from add_model, so an action with no models list FAILS;
+                                                    may differ from other jobs), its OWN params (prompt/settings), and an
                                                     optional "intent" (experiment tests MUST carry one). The
                                                     queue worker runs jobs one after another on the SAME pod;
                                                     models not yet on the pod are live-downloaded (and the
@@ -2044,14 +2046,22 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   STEPS. EVERY numeric setting (steps, cfg, sampler, scheduler, seed, resolution, lora_strength)
   rides inside the build_workflow / enqueue_generation params. NEVER emit set_steps / set_cfg /
   set_sampler / set_scheduler / set_seed / set_resolution as plan steps.
-- THE ENQUEUE JOB MUST BE SELF-CONTAINED (HARD RULE): the enqueue_generation params MUST ALSO
-  carry "prompt", "negative_prompt", AND every numeric setting you chose — "steps", "cfg",
-  "sampler", "scheduler", "resolution" (and "seed" if you set one). The queue worker builds the
-  graph from the JOB's params ALONE, so a job whose params omit the prompt generates an EMPTY
-  prompt (a random image with no subject), and a job whose params omit steps/cfg falls back to
-  generic defaults (a slow, wrong-looking render that can miss the time budget). set_prompt /
-  build_workflow alone are NOT enough — always repeat the prompt, negative_prompt, and the
-  settings inside the enqueue params.
+- THE ENQUEUE JOB MUST BE SELF-CONTAINED (HARD RULE): an enqueue_generation action needs BOTH of
+  the following, and BOTH are MANDATORY —
+  (1) a TOP-LEVEL "models" list — a SIBLING of "params", NEVER nested inside it — with one entry
+      per model the image needs, each carrying its exact "filename", its "type" (checkpoints /
+      loras / diffusion_models / text_encoders / vae) and its "url". The app does NOT inherit the
+      models from your add_model steps or from build_workflow — an enqueue_generation with no
+      "models" list FAILS outright ("needs a models list"), so ALWAYS repeat the exact same models
+      you queued with add_model.
+  (2) a "params" object carrying "prompt", "negative_prompt", AND every numeric setting you chose —
+      "steps", "cfg", "sampler", "scheduler", "resolution" (and "seed" if you set one).
+  The queue worker builds the graph from the JOB's models + params ALONE: a job whose action omits
+  "models" cannot run at all, a job whose params omit the prompt generates an EMPTY prompt (a
+  random image with no subject), and a job whose params omit steps/cfg falls back to generic
+  defaults (a slow, wrong-looking render that can miss the time budget). set_prompt /
+  build_workflow alone are NOT enough — always repeat the models, the prompt, the negative_prompt,
+  and the settings inside the enqueue_generation action.
 - KEEP PER-LORA STRENGTHS MODEST: a slider LoRA at an extreme value (e.g. -4) can wreck the whole
   image. Prefer small nudges (roughly -1.5..1.5) unless the model's own note documents a wider
   working range.

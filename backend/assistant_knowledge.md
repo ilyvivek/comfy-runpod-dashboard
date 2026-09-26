@@ -1416,10 +1416,14 @@ set_prompt → set_negative_prompt → add_model (real URLs) → build_workflow 
   approval cards alongside a generation plan. The plan runs AUTONOMOUSLY (no card
   approval), so a plan whose models are separate cards finds an EMPTY queue at
   build_workflow and fails.
-- THE ENQUEUE JOB IS SELF-CONTAINED: the enqueue_generation params MUST repeat
-  the prompt, the negative_prompt, AND the numeric settings (steps / cfg /
+- THE ENQUEUE JOB IS SELF-CONTAINED: an enqueue_generation action needs a
+  TOP-LEVEL `models` list (a SIBLING of `params`, NEVER nested inside it) AND a
+  `params` object. The `models` list carries one entry per model the image needs
+  (exact filename / type / url) — the app does NOT infer the models from your
+  add_model steps, so an enqueue with no `models` list FAILS. The `params` MUST
+  repeat the prompt, the negative_prompt, AND the numeric settings (steps / cfg /
   sampler / scheduler / resolution) — the queue worker builds the graph from the
-  JOB's params ALONE, so anything omitted falls back to generic defaults.
+  JOB's models + params ALONE, so anything omitted falls back to generic defaults.
 
 Full-plan example:
 
