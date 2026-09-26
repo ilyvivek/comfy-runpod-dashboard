@@ -366,6 +366,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
 
     web_calls = 0
     fetch_rounds = 0
+    _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     try:
         async with httpx.AsyncClient(timeout=OPENROUTER_TIMEOUT) as client:
             # NETWORK-RETRY loop; in-turn round-trips decrement `_attempt` so
@@ -393,7 +394,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                     _clean, fetches = _extract_context_fetches(reply)
                     if fetches:
                         fetch_rounds += 1
-                        results, _receipts = await _run_context_fetches(fetches)
+                        results, _receipts = await _run_context_fetches(fetches, _sent_items)
                         logger.info("[ContextFetch] agent round %d/8: executed %d fetch(es); feeding results back.", fetch_rounds, len(fetches))
                         messages.append({"role": "assistant", "content": reply})
                         messages.append({"role": "user", "content": _fetch_results_message(results)})

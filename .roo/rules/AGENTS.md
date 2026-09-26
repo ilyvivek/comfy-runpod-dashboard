@@ -295,3 +295,13 @@ Whenever the AI presents its analysis of the items in `Mods_to_make.md` (the `No
 - **Analysis & rationale** — a concise per-item justification: what the evidence showed (log lines, data files, code locations) and WHY that action follows.
 
 More detailed per-item information (evidence excerpts, test steps, explanations) MAY follow outside the table, but the table itself is MANDATORY — it standardizes and maximizes visibility of the file's status at a glance.
+
+---
+
+## 21. AI-behavior fixes: INSTRUCTION-ONLY FIRST (user mandate 2026-09-26)
+
+- For ANY issue involving the AI agent's BEHAVIOR (wrong plan shape, bad model picks, wasted or repeated fetches, refusals, loops, missing information), the AI MUST FIRST design a fix using ONLY the AI instructions — the Tier 0 prompt in [`backend/assistant.py`](../backend/assistant.py), the fetcher catalog + request-type map in [`backend/context_fetchers.py`](../backend/context_fetchers.py), [`backend/assistant_knowledge.md`](../backend/assistant_knowledge.md), and [`backend/assistant_guidelines.md`](../backend/assistant_guidelines.md).
+- ONLY if the issue CANNOT be sufficiently fixed with instructions alone may app-code changes be considered.
+- RATIONALE: hardcoded app-side guards FALSE-POSITIVE on CORRECT AI behavior and block legitimate execution. The app must not try to detect "bad AI behavior" and intervene; the AI's own instructions are the enforcement.
+- This does NOT forbid app changes that are pure DATA/plumbing fixes (a dead URL, a broken fetcher, a dedupe mechanism) — it forbids NEW behavioral guards/safety nets that second-guess the AI.
+- When an app change IS needed, prefer a REMOVAL of a false-positive guard over adding a smarter guard.

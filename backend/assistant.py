@@ -2108,10 +2108,23 @@ fetch costs a little; a missing fact produces a wrong answer or a hallucination.
 Multiple fetches per block. The app executes them locally (free, instant) and appends the
 results. You may emit another block if you need more. Up to 8 fetch rounds per turn.
 
-FETCH DISCIPLINE (HARD RULES — a wasted or repeated fetch is a failure):
-- NEVER fetch a fetcher you have ALREADY fetched this turn — its results are already in this
-  conversation above. Re-requesting data you already hold is forbidden.
-- Prefer ONE well-chosen fetch round; fetch a second only for a genuinely NEW need.
+FETCH DISCIPLINE (HARD RULES):
+- Fetch in ROUNDS when the request needs it. For a generation, ROUND 1 gathers the creative
+  inputs (guidelines + taste + pod/queue); you then design the concept; ROUND 2 searches for
+  models with a query derived from that concept. NEVER search for models before the concept is
+  designed — a search with no concept has no query and returns nothing.
+- Design every search query BROADER than you think you need — you always want a wider selection
+  of models than the minimum. Include synonyms and related terms.
+- models_library is a LAST-RESORT fallback (it is far more expensive than a targeted
+  models_search). Use it only when a search cannot surface what you need.
+- If a fetch returns nothing (or "0 new"), do NOT give up and do NOT ask the user to fetch —
+  immediately try a DIFFERENT query (or a different fetcher) yourself in the SAME turn.
+- NEVER ask the user to fetch data for you. You have the fetchers; use them.
+- Repeats: a fetcher tagged [repeat: yes] may be fetched again with a NEW query (partial) or for
+  fresh data (live). A fetcher tagged [repeat: no] returns its COMPLETE set — repeating it is
+  pointless. The app DEDUPES: a repeated fetch only returns items NOT already sent this turn and
+  reports "N new of M". An exact repeat returns "0 new" — that is your signal to change the
+  query, not to stop.
 - You MUST complete phase 2 in the SAME turn: after your fetch results return, produce your
   reply WITH the app-plan (or app-actions) block. NEVER end a turn with only a fetch block —
   that produces nothing and is a failure.
@@ -3586,13 +3599,18 @@ def _extract_context_fetches(reply: str) -> tuple[str, list[dict[str, Any]]]:
     return cleaned, fetches
 
 
-async def _run_context_fetches(fetches: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+async def _run_context_fetches(
+    fetches: list[dict[str, Any]],
+    sent_items: dict[str, set[str]] | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
     """Execute context-fetch requests locally and return (results_text, receipts).
 
-    Read-only, no approval, no AI cost. Never raises.
+    Read-only, no approval, no AI cost. Never raises. `sent_items` carries the
+    per-turn dedupe map (fetcher name -> item keys already sent) so a repeated
+    fetch never re-sends the same item (user mandate 2026-09-26).
     """
     from backend import context_fetchers
-    return await context_fetchers.run_fetches(fetches)
+    return await context_fetchers.run_fetches(fetches, sent_items)
 
 
 def _fetch_results_message(results_text: str) -> str:
@@ -3820,7 +3838,7 @@ async def chat(
     retried_empty = False         # one polite "your reply was EMPTY" retry per chat turn
     _web_tool_calls = 0           # read-only web-tool calls this turn (capped at 3)
     _fetch_rounds = 0             # context-fetch rounds this turn (capped at 8)
-    _served_fetchers: set[str] = set()   # fetcher names already fetched this turn (anti-repeat)
+    _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     _fetch_finalize_forced = False       # set once we have forced a final, fetch-free answer
     _all_receipts: list[dict[str, Any]] = []
     async with httpx.AsyncClient(timeout=90.0) as client:
@@ -3887,43 +3905,37 @@ async def chat(
             # message, and re-call the model. Capped at 8 rounds per turn (a
             # generous anti-ping-pong guard, NOT an information cap).
             #
-            # FAIL-FAST GUARDS (bug fix 2026-09-25, seen live): the model can
-            # degenerate into re-requesting the SAME fetchers every round AND,
-            # at the round cap, emit a final reply that is ONLY a fetch block —
-            # so the turn produced NO plan and generation silently failed. Two
-            # guards prevent that: (a) a fetcher already served this turn is
-            # NEVER re-executed; (b) when the cap is hit (or only already-served
-            # data is requested) and the reply carries no plan/actions, the app
-            # FORCES one final, fetch-free answer so a plan is always produced.
+            # DEDUPE, NOT BLOCKING (user mandate 2026-09-26): repeats are NEVER
+            # blocked — the app DEDUPES instead (a repeated fetch only returns
+            # items not already sent this turn, via _sent_items). The ONLY guard
+            # left is the 8-round cap: at the cap, if the reply carries no
+            # plan/actions, the app FORCES one final, fetch-free answer so a plan
+            # is always produced.
             _reply_wo_fetch, _fetches = _extract_context_fetches(reply)
             if _fetches:
-                _names = {k for _f in _fetches for k in _f.keys()}
-                _all_served = bool(_names) and _names.issubset(_served_fetchers)
-                if _fetch_rounds < 8 and not _all_served:
+                if _fetch_rounds < 8:
                     _fetch_rounds += 1
-                    _served_fetchers.update(_names)
-                    results, receipts = await _run_context_fetches(_fetches)
+                    results, receipts = await _run_context_fetches(_fetches, _sent_items)
                     _all_receipts.extend(receipts)
                     logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
                     messages.append({"role": "assistant", "content": reply})
                     messages.append({"role": "user", "content": _fetch_results_message(results)})
                     attempt -= 1
                     continue
-                # Cap reached OR the model re-requested data it already has.
-                # Strip the fetch block; keep any plan/actions the reply also
-                # carried. If it carried neither, force ONE final answer.
+                # Cap reached: strip the fetch block; keep any plan/actions the
+                # reply also carried. If it carried neither, force ONE final
+                # answer so a plan is always produced.
                 reply = _reply_wo_fetch
                 clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
                 if not actions and not plan and not _fetch_finalize_forced:
                     _fetch_finalize_forced = True
-                    _why = ("you have used all 8 fetch rounds" if _fetch_rounds >= 8
-                            else "you re-requested data that is ALREADY in this conversation above")
+                    _why = "you have used all 8 fetch rounds"
                     logger.warning("[ContextFetch] forcing a final answer (%s) — the reply had no plan/actions.", _why)
                     messages.append({"role": "assistant", "content": _reply_wo_fetch})
                     messages.append({"role": "user", "content": (
-                        f"You may NOT fetch again ({_why}). The data you need is already above. "
-                        "Give your FINAL answer NOW — include the app-plan (or app-actions) block "
-                        "if you propose changes. Do NOT emit another ```context-fetch block."
+                        f"You may NOT fetch again ({_why}). Give your FINAL answer NOW — include "
+                        "the app-plan (or app-actions) block if you propose changes. Do NOT emit "
+                        "another ```context-fetch block."
                     )})
                     attempt -= 1
                     continue
@@ -4078,7 +4090,7 @@ async def chat_stream(
     retried_empty = False
     _web_tool_calls = 0           # read-only web-tool calls this turn (capped at 3)
     _fetch_rounds = 0             # context-fetch rounds this turn (capped at 8)
-    _served_fetchers: set[str] = set()   # fetcher names already fetched this turn (anti-repeat)
+    _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     _fetch_finalize_forced = False       # set once we have forced a final, fetch-free answer
     _all_receipts: list[dict[str, Any]] = []
     async with httpx.AsyncClient(timeout=120.0) as client:
@@ -4164,21 +4176,17 @@ async def chat_stream(
                     # the results as a user message, and re-call. Capped at 8
                     # rounds per turn (anti-ping-pong guard, NOT an info cap).
                     #
-                    # FAIL-FAST GUARDS (bug fix 2026-09-25, seen live): the model
-                    # can re-request the SAME fetchers every round AND, at the
-                    # round cap, end with a fetch-only reply → NO plan produced
-                    # and generation silently failed. (a) a fetcher already
-                    # served this turn is NEVER re-executed; (b) at the cap (or
-                    # when only already-served data is requested) with no
-                    # plan/actions, the app FORCES one final fetch-free answer.
+                    # DEDUPE, NOT BLOCKING (user mandate 2026-09-26): repeats are
+                    # NEVER blocked — the app DEDUPES instead (a repeated fetch
+                    # only returns items not already sent this turn, via
+                    # _sent_items). The ONLY guard left is the 8-round cap: at the
+                    # cap, if the reply carries no plan/actions, the app FORCES
+                    # one final fetch-free answer so a plan is always produced.
                     _reply_wo_fetch, _fetches = _extract_context_fetches(reply)
                     if _fetches:
-                        _names = {k for _f in _fetches for k in _f.keys()}
-                        _all_served = bool(_names) and _names.issubset(_served_fetchers)
-                        if _fetch_rounds < 8 and not _all_served:
+                        if _fetch_rounds < 8:
                             _fetch_rounds += 1
-                            _served_fetchers.update(_names)
-                            results, receipts = await _run_context_fetches(_fetches)
+                            results, receipts = await _run_context_fetches(_fetches, _sent_items)
                             _all_receipts.extend(receipts)
                             logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
                             yield {"type": "fetch", "receipts": receipts}
@@ -4186,21 +4194,20 @@ async def chat_stream(
                             messages.append({"role": "user", "content": _fetch_results_message(results)})
                             attempt -= 1
                             continue
-                        # Cap reached OR already-served data re-requested: strip
-                        # the fetch block; keep any plan/actions the reply also
-                        # carried. If it carried neither, force ONE final answer.
+                        # Cap reached: strip the fetch block; keep any plan/actions
+                        # the reply also carried. If it carried neither, force ONE
+                        # final answer so a plan is always produced.
                         reply = _reply_wo_fetch
                         clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
                         if not actions and not plan and not _fetch_finalize_forced:
                             _fetch_finalize_forced = True
-                            _why = ("you have used all 8 fetch rounds" if _fetch_rounds >= 8
-                                    else "you re-requested data that is ALREADY in this conversation above")
+                            _why = "you have used all 8 fetch rounds"
                             logger.warning("[ContextFetch] forcing a final answer (%s) — the reply had no plan/actions.", _why)
                             messages.append({"role": "assistant", "content": _reply_wo_fetch})
                             messages.append({"role": "user", "content": (
-                                f"You may NOT fetch again ({_why}). The data you need is already above. "
-                                "Give your FINAL answer NOW — include the app-plan (or app-actions) block "
-                                "if you propose changes. Do NOT emit another ```context-fetch block."
+                                f"You may NOT fetch again ({_why}). Give your FINAL answer NOW — include "
+                                "the app-plan (or app-actions) block if you propose changes. Do NOT emit "
+                                "another ```context-fetch block."
                             )})
                             attempt -= 1
                             continue

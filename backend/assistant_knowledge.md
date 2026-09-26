@@ -1193,13 +1193,26 @@ results as a user message, and re-calls you. You may emit another block if you
 need more — up to 8 fetch rounds per turn (an anti-ping-pong guard, NOT an
 information cap; fetchers return COMPLETE data for their scope).
 
-FETCH DISCIPLINE (HARD RULES): never fetch a fetcher you have ALREADY fetched
-this turn — its results are already in the conversation above. Re-requesting data
-you already hold is FORBIDDEN and wastes the turn. Prefer ONE well-chosen fetch
-round. You MUST finish phase 2 in the SAME turn: after your results return,
-produce your reply with the app-plan (or app-actions) block — NEVER end a turn
-with only a fetch block (the app forces a final answer, and a fetch-only turn
-produces nothing).
+FETCH DISCIPLINE (HARD RULES): fetch in ROUNDS when the request needs it. For a
+generation, ROUND 1 gathers the creative inputs (guidelines + taste + pod/queue);
+you then design the concept; ROUND 2 searches for models with a query derived
+from that concept. NEVER search for models before the concept is designed — a
+search with no concept has no query and returns nothing. Design every search
+query BROADER than you think you need (include synonyms and related terms). If a
+fetch returns nothing (or "0 new"), do NOT give up and do NOT ask the user to
+fetch — immediately try a DIFFERENT query (or a different fetcher) yourself in
+the SAME turn. NEVER ask the user to fetch data for you. You MUST finish phase 2
+in the SAME turn: after your results return, produce your reply with the
+app-plan (or app-actions) block — NEVER end a turn with only a fetch block.
+
+REPEATS + DEDUPE: every fetcher carries a [repeat: ...] tag in the catalog.
+[repeat: no — complete set] means the first fetch already returned everything
+that fetcher can ever return (repeating it is pointless). [repeat: yes — new
+query] means a different query selects a different subset. [repeat: yes — live
+data] means the data changes over time. Repeats are NEVER blocked — the app
+DEDUPES instead: a repeated fetch only returns items NOT already sent this turn
+and reports "N new of M". An exact repeat returns "0 new" — that is your signal
+to change the query, not to stop.
 
 OVER-FETCH BIAS: when in doubt whether a piece of app data is relevant — FETCH
 it. A wasted fetch costs a little; a missing fact produces a wrong answer or a
@@ -1207,10 +1220,11 @@ hallucination. Never answer a question about app data (models, settings, pod,
 queue, guidelines, taste, recipes, history) from memory — fetch it or say you
 don't have it.
 
-MODEL SELECTION — SEARCH FIRST, FULL LIST AS FALLBACK: for a generation or
-experiment, fetch `models_search` with a query describing what you need. Only if
-the search does not surface what you need, fetch `models_library` (the FULL
-list) as a fallback. Never pick a model you have not fetched.
+MODEL SELECTION — SEARCH FIRST, FULL LIST AS LAST RESORT: for a generation or
+experiment, fetch `models_search` with a BROAD query derived from the final
+concept. `models_library` (the FULL list) is a LAST-RESORT fallback — it is far
+more expensive than a targeted search; use it only when a search cannot surface
+what you need. Never pick a model you have not fetched.
 
 HONEST EMPTY: every fetcher reports "0 of N" loudly when nothing matches. An
 empty result is NOT hidden data — say so and either refine the query or proceed

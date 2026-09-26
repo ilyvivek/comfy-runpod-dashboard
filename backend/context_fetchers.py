@@ -16,6 +16,15 @@ DESIGN RULES (from the plan):
 - Imports are LAZY (inside functions) so this module can be imported by
   backend.assistant without a circular-import at load time.
 
+DEDUPE (user mandate 2026-09-26): a repeated fetch must NEVER re-send an item
+already sent this turn. Every fetcher returns, alongside its text, the list of
+ITEM KEYS it rendered (model filenames, section titles, recipe ids, ...). The
+fetch loop accumulates those keys per fetcher name and passes the already-sent
+set back in; a fetcher skips any item whose key is already in that set and
+reports "N new of M". An exact repeat therefore returns "0 new" — honest and
+cheap, and NEVER blocked (the model decides what to do with it). This applies to
+EVERY fetcher type, not just model fetches.
+
 The web tools (web_search / web_fetch / web_node_pack / web_model_info) are NOT
 duplicated here — they keep their existing ```web-tool block machinery.
 """
@@ -28,9 +37,37 @@ from typing import Any, Callable, Awaitable
 
 logger = logging.getLogger("ContextFetch")
 
-# A fetcher returns (rendered_text, result_count).
-FetcherResult = tuple[str, int]
-Fetcher = Callable[[str], Awaitable[FetcherResult]]
+# A fetcher returns (rendered_text, new_result_count, item_keys).
+# `item_keys` are the identifiers of the items rendered (model filenames,
+# section titles, recipe ids, ...). The fetch loop accumulates them per fetcher
+# so a repeated fetch never re-sends an item already sent this turn (dedupe).
+FetcherResult = tuple[str, int, list[str]]
+Fetcher = Callable[[str, set[str]], Awaitable[FetcherResult]]
+
+
+# --------------------------------------------------------------------------
+# Dedupe renderer (shared by every list-rendering fetcher)
+# --------------------------------------------------------------------------
+
+def _render_items(
+    header: str,
+    items: list[tuple[str, list[str]]],
+    seen: set[str],
+) -> FetcherResult:
+    """Render (key, lines) items, skipping any key already in `seen`.
+
+    Returns (text, new_count, new_keys). When items were skipped the header
+    gains a note so the model knows the fetch was DEDUPED (not empty) and can
+    decide whether a different query is worth trying.
+    """
+    new = [(k, ls) for (k, ls) in items if k not in seen]
+    skipped = len(items) - len(new)
+    if skipped:
+        header = f"{header} ({skipped} already sent this turn — omitted)"
+    lines = [header]
+    for _k, ls in new:
+        lines.extend(ls)
+    return "\n".join(lines), len(new), [k for k, _ in new]
 
 
 # --------------------------------------------------------------------------
@@ -202,7 +239,7 @@ def _model_search_blob(kind: str, m: dict[str, Any]) -> str:
 # Fetchers
 # --------------------------------------------------------------------------
 
-async def _f_pod_state(query: str) -> FetcherResult:
+async def _f_pod_state(query: str, seen: set[str]) -> FetcherResult:
     from backend.assistant import build_debug_state, get_last_generation_error
     snap = build_debug_state(None)
     pod = snap["pod"]
@@ -218,24 +255,25 @@ async def _f_pod_state(query: str) -> FetcherResult:
     gen_err = get_last_generation_error()
     if gen_err:
         lines.append(f"- LAST GENERATION ERROR (diagnose this): {gen_err}")
-    return "\n".join(lines), len(lines)
+    return "\n".join(lines), len(lines), []
 
 
-async def _f_gpu_catalog(query: str) -> FetcherResult:
+async def _f_gpu_catalog(query: str, seen: set[str]) -> FetcherResult:
     from backend.runpod_manager import runpod_manager
     gpus = await runpod_manager.list_gpu_types()
     q = (query or "").strip().lower()
     if q:
         gpus = [g for g in gpus if q in str(g.get("label") or "").lower()]
     if not gpus:
-        return f"(no GPUs matched '{query}' — 0 of 0)", 0
-    lines = [f"{len(gpus)} GPU type(s) (informational only — you have NO GPU control; never emit set_gpu):"]
-    for g in sorted(gpus, key=lambda x: x.get("cost_per_hr") or 0):
-        lines.append(f"    {g.get('label')} — ${g.get('cost_per_hr')}/hr")
-    return "\n".join(lines), len(gpus)
+        return f"(no GPUs matched '{query}' — 0 of 0)", 0, []
+    gpus = sorted(gpus, key=lambda x: x.get("cost_per_hr") or 0)
+    items = [(str(g.get("label") or ""), [f"    {g.get('label')} — ${g.get('cost_per_hr')}/hr"]) for g in gpus]
+    return _render_items(
+        f"{len(gpus)} GPU type(s) (informational only — you have NO GPU control; never emit set_gpu):",
+        items, seen)
 
 
-async def _f_gpu_preferences(query: str) -> FetcherResult:
+async def _f_gpu_preferences(query: str, seen: set[str]) -> FetcherResult:
     from backend.gpu_preferences import favorite_ids, blacklisted_pairs
     from backend.runpod_manager import runpod_manager
     try:
@@ -250,10 +288,10 @@ async def _f_gpu_preferences(query: str) -> FetcherResult:
         f"- Blacklisted GPU+cloud pairs (USER-OWNED, context only): {blacks or 'none'}",
         "- The app's auto-pick prefers favorites and never attempts blacklisted pairs. You have NO control over either list and no action can change them.",
     ]
-    return "\n".join(lines), len(favs) + len(blacks)
+    return "\n".join(lines), len(favs) + len(blacks), []
 
 
-async def _f_models_library(query: str) -> FetcherResult:
+async def _f_models_library(query: str, seen: set[str]) -> FetcherResult:
     import random
     from backend.recipe_library import catalog_for_assistant
     from backend.model_blacklist import blacklisted_filenames
@@ -262,21 +300,20 @@ async def _f_models_library(query: str) -> FetcherResult:
     bl = blacklisted_filenames()
     models = [(k, m) for (k, m) in _iter_models(bb) if m.get("filename") not in bl]
     random.shuffle(models)
-    lines = [
+    items = [(str(m.get("filename") or ""), _render_model(kind, m)) for kind, m in models]
+    text, count, keys = _render_items(
         f"FULL MODEL LIBRARY — {len(models)} model(s), order is RANDOM (anti-bias). "
-        "MANDATORY READING RULE: read EVERY entry before selecting; position means nothing.",
+        "MANDATORY READING RULE: read EVERY entry before selecting; position means nothing.\n"
         "ONLY the models listed here have usable URLs — never invent a URL or filename.",
-    ]
-    for kind, m in models:
-        lines.extend(_render_model(kind, m))
+        items, seen)
     settings = bb.get("settings") or {}
-    for key, vals in settings.items():
-        for v in vals:
-            lines.append(f"    setting {key}: {v.get('value')}")
-    return "\n".join(lines), len(models)
+    extra = [f"    setting {key}: {v.get('value')}" for key, vals in settings.items() for v in vals]
+    if extra:
+        text = text + "\n" + "\n".join(extra)
+    return text, count, keys
 
 
-async def _f_models_search(query: str) -> FetcherResult:
+async def _f_models_search(query: str, seen: set[str]) -> FetcherResult:
     from backend.recipe_library import catalog_for_assistant
     from backend.model_blacklist import blacklisted_filenames
     q = (query or "").strip().lower()
@@ -286,7 +323,7 @@ async def _f_models_search(query: str) -> FetcherResult:
     models = [(k, m) for (k, m) in _iter_models(bb) if m.get("filename") not in bl]
     total = len(models)
     if not q:
-        return (f"(models_search needs a query — {total} model(s) exist; use models_library for the full list)", 0)
+        return (f"(models_search needs a query — {total} model(s) exist; use models_library for the full list)", 0, [])
     terms = [t for t in re.split(r"[^a-z0-9]+", q) if len(t) >= 3]
     scored: list[tuple[int, str, dict[str, Any]]] = []
     for kind, m in models:
@@ -297,146 +334,129 @@ async def _f_models_search(query: str) -> FetcherResult:
     scored.sort(key=lambda x: x[0], reverse=True)
     top = scored[:25]
     if not top:
-        return (f"(no models matched '{query}' — 0 of {total} total models. Try different words, or fetch models_library for the full list.)", 0)
-    lines = [
-        f"models_search '{query}': {len(top)} of {total} total model(s) matched (ranked by relevance — read every entry).",
+        return (f"(no models matched '{query}' — 0 of {total} total models. Try different words, or fetch models_library for the full list.)", 0, [])
+    items = [(str(m.get("filename") or ""), _render_model(kind, m)) for _s, kind, m in top]
+    text, count, keys = _render_items(
+        f"models_search '{query}': {len(top)} of {total} total model(s) matched "
+        "(ranked by relevance — read every entry).\n"
         "ONLY the models listed here have usable URLs — never invent a URL or filename.",
-    ]
-    for _score, kind, m in top:
-        lines.extend(_render_model(kind, m))
+        items, seen)
     if len(scored) > len(top):
-        lines.append(f"    ({len(scored) - len(top)} more weaker match(es) not shown — refine the query or fetch models_library for the full list.)")
-    return "\n".join(lines), len(top)
+        text += f"\n    ({len(scored) - len(top)} more weaker match(es) not shown — refine the query or fetch models_library for the full list.)"
+    return text, count, keys
 
 
-async def _f_model_get(query: str) -> FetcherResult:
+async def _f_model_get(query: str, seen: set[str]) -> FetcherResult:
     from backend.recipe_library import get_model_entry
     fn = (query or "").strip()
     if not fn:
-        return "(model_get needs a filename)", 0
+        return "(model_get needs a filename)", 0, []
     entry = get_model_entry(fn)
     if not entry:
-        return (f"(no model named '{fn}' in the library — 0 of 1. Check the filename, or fetch models_search / models_library.)", 0)
+        return (f"(no model named '{fn}' in the library — 0 of 1. Check the filename, or fetch models_search / models_library.)", 0, [])
     kind = str(entry.get("type") or "model")
-    lines = _render_model(kind, entry)
-    return "\n".join(lines), 1
+    return _render_items(f"model {fn}:", [(fn, _render_model(kind, entry))], seen)
 
 
-async def _f_settings_library(query: str) -> FetcherResult:
+async def _f_settings_library(query: str, seen: set[str]) -> FetcherResult:
     from backend.recipe_library import catalog_for_assistant
     bb = (catalog_for_assistant().get("building_blocks") or {})
     settings = bb.get("settings") or {}
     q = (query or "").strip().lower()
-    lines: list[str] = []
-    count = 0
+    items: list[tuple[str, list[str]]] = []
     for key, vals in settings.items():
         if q and q not in key.lower():
             continue
         for v in vals:
-            lines.append(f"    setting {key}: {v.get('value')}")
-            count += 1
-    if not lines:
-        return (f"(no settings matched '{query}' — 0 of {sum(len(v) for v in settings.values())} total)", 0)
-    return "\n".join(lines), count
+            val = str(v.get("value"))
+            items.append((f"{key}={val}", [f"    setting {key}: {val}"]))
+    if not items:
+        return (f"(no settings matched '{query}' — 0 of {sum(len(v) for v in settings.values())} total)", 0, [])
+    return _render_items("SETTINGS building blocks:", items, seen)
 
 
-async def _f_guidelines_toc(query: str) -> FetcherResult:
+async def _f_guidelines_toc(query: str, seen: set[str]) -> FetcherResult:
     secs = _index_file(_guidelines_path())
     if not secs:
-        return "(guidelines file not found or empty)", 0
-    lines = ["GUIDELINES — table of contents (fetch a section with guidelines_section):"]
-    for s in secs:
-        if s["level"] == 0:
-            continue
-        lines.append(f"  {'  ' * (s['level'] - 1)}{s['title']}")
-    return "\n".join(lines), len(secs)
+        return "(guidelines file not found or empty)", 0, []
+    items = [(s["title"], [f"  {'  ' * (s['level'] - 1)}{s['title']}"]) for s in secs if s["level"] > 0]
+    return _render_items("GUIDELINES — table of contents (fetch a section with guidelines_section):", items, seen)
 
 
-async def _f_guidelines_section(query: str) -> FetcherResult:
+async def _f_guidelines_section(query: str, seen: set[str]) -> FetcherResult:
     secs = _index_file(_guidelines_path())
     sec = _find_section(secs, query)
     if not sec:
         titles = "; ".join(s["title"] for s in secs if s["level"] > 0)
-        return (f"(no guidelines section matched '{query}' — 0 of {len(secs)}. Available: {titles})", 0)
-    return _section_text(sec), 1
+        return (f"(no guidelines section matched '{query}' — 0 of {len(secs)}. Available: {titles})", 0, [])
+    return _render_items(f"guidelines section '{sec['title']}':", [(sec["title"], [_section_text(sec)])], seen)
 
 
-async def _f_guidelines_essential(query: str) -> FetcherResult:
+async def _f_guidelines_essential(query: str, seen: set[str]) -> FetcherResult:
     secs = _index_file(_guidelines_path())
-    lines: list[str] = ["[ESSENTIAL] guidelines (apply to EVERY image):"]
-    count = 0
+    items: list[tuple[str, list[str]]] = []
     for s in secs:
         hits = [ln for ln in s["lines"] if "[ESSENTIAL]" in ln]
         if hits:
-            lines.append(f"  ## {s['title']}")
-            lines.extend(f"  {h.strip()}" for h in hits)
-            count += len(hits)
-    if count == 0:
-        return ("(no [ESSENTIAL] lines found in the guidelines file — 0)", 0)
-    return "\n".join(lines), count
+            items.append((f"essential::{s['title']}", [f"  ## {s['title']}"] + [f"  {h.strip()}" for h in hits]))
+    if not items:
+        return ("(no [ESSENTIAL] lines found in the guidelines file — 0)", 0, [])
+    return _render_items("[ESSENTIAL] guidelines (apply to EVERY image):", items, seen)
 
 
-async def _f_knowledge_toc(query: str) -> FetcherResult:
+async def _f_knowledge_toc(query: str, seen: set[str]) -> FetcherResult:
     secs = _index_file(_knowledge_path())
     if not secs:
-        return "(knowledge manual not found or empty)", 0
-    lines = ["REFERENCE MANUAL — table of contents (fetch a section with knowledge_section):"]
-    for s in secs:
-        if s["level"] == 0:
-            continue
-        lines.append(f"  {'  ' * (s['level'] - 1)}{s['title']}")
-    return "\n".join(lines), len(secs)
+        return "(knowledge manual not found or empty)", 0, []
+    items = [(s["title"], [f"  {'  ' * (s['level'] - 1)}{s['title']}"]) for s in secs if s["level"] > 0]
+    return _render_items("REFERENCE MANUAL — table of contents (fetch a section with knowledge_section):", items, seen)
 
 
-async def _f_knowledge_section(query: str) -> FetcherResult:
+async def _f_knowledge_section(query: str, seen: set[str]) -> FetcherResult:
     secs = _index_file(_knowledge_path())
     sec = _find_section(secs, query)
     if not sec:
         titles = "; ".join(s["title"] for s in secs if s["level"] > 0)
-        return (f"(no manual section matched '{query}' — 0 of {len(secs)}. Available: {titles})", 0)
-    return _section_text(sec), 1
+        return (f"(no manual section matched '{query}' — 0 of {len(secs)}. Available: {titles})", 0, [])
+    return _render_items(f"manual section '{sec['title']}':", [(sec["title"], [_section_text(sec)])], seen)
 
 
-async def _f_taste_profile(query: str) -> FetcherResult:
+async def _f_taste_profile(query: str, seen: set[str]) -> FetcherResult:
     from backend.visual_taste import render_profile_for_snapshot
     txt = render_profile_for_snapshot()
     if not txt:
-        return ("(no visual taste profile learned yet — 0)", 0)
-    return txt, 1
+        return ("(no visual taste profile learned yet — 0)", 0, [])
+    return txt, 1, []
 
 
-async def _f_taste_calibration_log(query: str) -> FetcherResult:
+async def _f_taste_calibration_log(query: str, seen: set[str]) -> FetcherResult:
     # CONSENT-GATED (unchanged semantics): the full calibration log is never fed
     # automatically. The AI must emit a request_visual_log action and the user
     # approves it. This fetcher only states the gate.
-    return ("(the full calibration log is CONSENT-GATED — emit a request_visual_log action and the user will approve it; it is never fetched automatically)", 0)
+    return ("(the full calibration log is CONSENT-GATED — emit a request_visual_log action and the user will approve it; it is never fetched automatically)", 0, [])
 
 
-async def _f_feedback_criteria(query: str) -> FetcherResult:
+async def _f_feedback_criteria(query: str, seen: set[str]) -> FetcherResult:
     from backend.model_tracking import get_feedback_criteria
     crit = get_feedback_criteria()
-    lines = ["FEEDBACK CRITERIA (the per-criterion list the visual analysis predicts against):"]
-    for c in crit:
-        lines.append(f"  {c.get('key')}: {c.get('label')} — {c.get('description')}")
-    return "\n".join(lines), len(crit)
+    items = [(str(c.get("key")), [f"  {c.get('key')}: {c.get('label')} — {c.get('description')}"]) for c in crit]
+    return _render_items("FEEDBACK CRITERIA (the per-criterion list the visual analysis predicts against):", items, seen)
 
 
-async def _f_recipes_list(query: str) -> FetcherResult:
+async def _f_recipes_list(query: str, seen: set[str]) -> FetcherResult:
     from backend.recipe_library import catalog_for_assistant
     recipes = catalog_for_assistant().get("recipes") or []
     if not recipes:
-        return ("(no recipes in the library — 0)", 0)
-    lines = [f"{len(recipes)} recipe(s) (ids/names only — fetch recipe_get for one):"]
-    for r in recipes:
-        lines.append(f"  {r.get('id')} — {r.get('name')}")
-    return "\n".join(lines), len(recipes)
+        return ("(no recipes in the library — 0)", 0, [])
+    items = [(str(r.get("id")), [f"  {r.get('id')} — {r.get('name')}"]) for r in recipes]
+    return _render_items(f"{len(recipes)} recipe(s) (ids/names only — fetch recipe_get for one):", items, seen)
 
 
-async def _f_recipe_get(query: str) -> FetcherResult:
+async def _f_recipe_get(query: str, seen: set[str]) -> FetcherResult:
     from backend.recipe_library import catalog_for_assistant, get_recipe_full
     q = (query or "").strip()
     if not q:
-        return "(recipe_get needs a recipe id or name)", 0
+        return "(recipe_get needs a recipe id or name)", 0, []
     rec = get_recipe_full(q)
     if not rec:
         for r in catalog_for_assistant().get("recipes") or []:
@@ -444,8 +464,8 @@ async def _f_recipe_get(query: str) -> FetcherResult:
                 rec = get_recipe_full(str(r.get("id")))
                 break
     if not rec:
-        return (f"(no recipe matched '{query}' — 0. Fetch recipes_list to see the ids/names.)", 0)
-    lines = [f"recipe {rec.get('id')} — {rec.get('name')}"]
+        return (f"(no recipe matched '{query}' — 0. Fetch recipes_list to see the ids/names.)", 0, [])
+    lines: list[str] = []
     if rec.get("prompt"):
         lines.append(f"  prompt: {rec.get('prompt')}")
     if rec.get("negative_prompt"):
@@ -456,10 +476,10 @@ async def _f_recipe_get(query: str) -> FetcherResult:
         lines.append(f"  setting {k}: {v}")
     if rec.get("notes"):
         lines.append(f"  notes: {rec.get('notes')}")
-    return "\n".join(lines), 1
+    return _render_items(f"recipe {rec.get('id')} — {rec.get('name')}:", [(str(rec.get("id")), lines)], seen)
 
 
-async def _f_queue_state(query: str) -> FetcherResult:
+async def _f_queue_state(query: str, seen: set[str]) -> FetcherResult:
     from backend.generation_queue import generation_queue
     jobs = generation_queue.list_jobs()
     waiting = [j for j in jobs if j.get("status") in ("pending", "preparing", "generating")]
@@ -470,10 +490,10 @@ async def _f_queue_state(query: str) -> FetcherResult:
             f"    job {j.get('job_id')} [{j.get('status')}] source={j.get('source')} "
             f"models={len(j.get('models') or [])} prompt={jp[:120]}{'…' if len(jp) > 120 else ''}"
         )
-    return "\n".join(lines), len(jobs)
+    return "\n".join(lines), len(jobs), []
 
 
-async def _f_logs_tail(query: str) -> FetcherResult:
+async def _f_logs_tail(query: str, seen: set[str]) -> FetcherResult:
     from backend.assistant import get_recent_logs, _filter_ai_behavior_logs
     try:
         n = int(str(query).strip()) if str(query).strip() else 50
@@ -482,27 +502,27 @@ async def _f_logs_tail(query: str) -> FetcherResult:
     n = max(1, min(n, 200))
     recent = _filter_ai_behavior_logs(get_recent_logs(n))
     if not recent:
-        return ("(no recent app log lines — 0)", 0)
+        return ("(no recent app log lines — 0)", 0, [])
     lines = [f"Recent app activity log ({len(recent)} lines, oldest first):"]
     lines.extend(f"    {ln}" for ln in recent)
-    return "\n".join(lines), len(recent)
+    return "\n".join(lines), len(recent), []
 
 
-async def _f_pod_logs(query: str) -> FetcherResult:
+async def _f_pod_logs(query: str, seen: set[str]) -> FetcherResult:
     from backend.pod_logs_archive import _archive_root
     root = _archive_root()
     if not root.exists():
-        return ("(no pod logs archived yet — 0)", 0)
+        return ("(no pod logs archived yet — 0)", 0, [])
     pods = sorted([d for d in root.iterdir() if d.is_dir()], key=lambda d: d.stat().st_mtime, reverse=True)
     q = (query or "").strip()
     if q:
         pods = [d for d in pods if q in d.name]
     if not pods:
-        return (f"(no archived pod matched '{query}' — 0. Available: {', '.join(d.name for d in sorted(root.iterdir()) if d.is_dir()) or 'none'})", 0)
+        return (f"(no archived pod matched '{query}' — 0. Available: {', '.join(d.name for d in sorted(root.iterdir()) if d.is_dir()) or 'none'})", 0, [])
     pod = pods[0]
     sessions = sorted([d for d in pod.iterdir() if d.is_dir()], key=lambda d: d.stat().st_mtime, reverse=True)
     if not sessions:
-        return (f"(pod {pod.name} has no archived sessions — 0)", 0)
+        return (f"(pod {pod.name} has no archived sessions — 0)", 0, [])
     sess = sessions[0]
     lines = [f"Pod {pod.name} — newest session {sess.name}:"]
     count = 0
@@ -516,24 +536,24 @@ async def _f_pod_logs(query: str) -> FetcherResult:
         lines.extend(f"    {ln}" for ln in tail)
         count += 1
     if count == 0:
-        return (f"(pod {pod.name} session {sess.name} has no .log files — 0)", 0)
-    return "\n".join(lines), count
+        return (f"(pod {pod.name} session {sess.name} has no .log files — 0)", 0, [])
+    return _render_items(f"Pod {pod.name} — newest session {sess.name}:", [(pod.name, lines)], seen)
 
 
-async def _f_image_metadata(query: str) -> FetcherResult:
+async def _f_image_metadata(query: str, seen: set[str]) -> FetcherResult:
     from backend.config import OUTPUT_DIR
     from backend.image_metadata import (
         extract_generation_info, summarize_graph, read_intent_metadata, read_experiment_metadata,
     )
     fn = (query or "").strip()
     if not fn:
-        return "(image_metadata needs a filename)", 0
+        return "(image_metadata needs a filename)", 0, []
     try:
         matches = [f for f in OUTPUT_DIR.rglob(fn) if f.is_file()]
     except Exception as exc:
-        return (f"(could not scan outputs: {exc})", 0)
+        return (f"(could not scan outputs: {exc})", 0, [])
     if not matches:
-        return (f"(no output image named '{fn}' — 0)", 0)
+        return (f"(no output image named '{fn}' — 0)", 0, [])
     f = matches[0]
     info = extract_generation_info(f)
     summary = summarize_graph(info["graph"]) if info else {}
@@ -549,10 +569,10 @@ async def _f_image_metadata(query: str) -> FetcherResult:
         lines.append(f"  {k}: {v}")
     if not summary:
         lines.append("  (no embedded generation metadata)")
-    return "\n".join(lines), 1
+    return _render_items(f"image {f.name} (in {f.parent.name}):", [(f.name, lines)], seen)
 
 
-async def _f_images_recent(query: str) -> FetcherResult:
+async def _f_images_recent(query: str, seen: set[str]) -> FetcherResult:
     from backend.image_metadata import recent_generations
     try:
         n = int(str(query).strip()) if str(query).strip() else 10
@@ -561,76 +581,77 @@ async def _f_images_recent(query: str) -> FetcherResult:
     n = max(1, min(n, 25))
     gens = recent_generations(limit=n)
     if not gens:
-        return ("(no recent outputs — 0)", 0)
-    lines = [f"{len(gens)} recent output(s) (newest first):"]
-    for g in gens:
-        lines.append(f"  {g.get('name')} ({g.get('date')})")
-    return "\n".join(lines), len(gens)
+        return ("(no recent outputs — 0)", 0, [])
+    items = [(str(g.get("name")), [f"  {g.get('name')} ({g.get('date')})"]) for g in gens]
+    return _render_items(f"{len(gens)} recent output(s) (newest first):", items, seen)
 
 
-async def _f_experiments_history(query: str) -> FetcherResult:
+async def _f_experiments_history(query: str, seen: set[str]) -> FetcherResult:
     from backend.experiments import list_groups
     groups = list_groups()
     if not groups:
-        return ("(no experiments recorded — 0)", 0)
-    lines = [f"{len(groups)} experiment group(s) (newest first — fetch experiment_get for one):"]
-    for g in groups:
-        lines.append(f"  {g.get('group_id')} — {g.get('variable') or g.get('name') or '(untitled)'} ({len(g.get('runs') or [])} run(s))")
-    return "\n".join(lines), len(groups)
+        return ("(no experiments recorded — 0)", 0, [])
+    items = [
+        (str(g.get("group_id")),
+         [f"  {g.get('group_id')} — {g.get('variable') or g.get('name') or '(untitled)'} ({len(g.get('runs') or [])} run(s))"])
+        for g in groups
+    ]
+    return _render_items(f"{len(groups)} experiment group(s) (newest first — fetch experiment_get for one):", items, seen)
 
 
-async def _f_experiment_get(query: str) -> FetcherResult:
+async def _f_experiment_get(query: str, seen: set[str]) -> FetcherResult:
     from backend.experiments import get_group
     gid = (query or "").strip()
     if not gid:
-        return "(experiment_get needs a group id)", 0
+        return "(experiment_get needs a group id)", 0, []
     g = get_group(gid)
     if not g:
-        return (f"(no experiment group '{gid}' — 0. Fetch experiments_history for the ids.)", 0)
+        return (f"(no experiment group '{gid}' — 0. Fetch experiments_history for the ids.)", 0, [])
     lines = [f"experiment {g.get('group_id')} — variable: {g.get('variable') or '(none)'}"]
     for run in g.get("runs") or []:
         lines.append(f"  run {run.get('run_id') or run.get('id')}: {run.get('label') or ''}")
         for img in run.get("images") or []:
             lines.append(f"    image: {img.get('name') or img.get('filename')}")
-    return "\n".join(lines), 1
+    return _render_items(f"experiment {g.get('group_id')} — variable: {g.get('variable') or '(none)'}:", [(str(g.get("group_id")), lines)], seen)
 
 
-async def _f_tracking_episode(query: str) -> FetcherResult:
+async def _f_tracking_episode(query: str, seen: set[str]) -> FetcherResult:
     # CONSENT-GATED (unchanged semantics): an episode reaches the AI only when
     # the USER submits feedback (that submission IS the consent) and the
     # frontend attaches it. This fetcher only states the gate.
-    return ("(episodes are CONSENT-GATED — they reach you only when the user submits feedback, which attaches that one episode to the next message; they are never fetched automatically)", 0)
+    return ("(episodes are CONSENT-GATED — they reach you only when the user submits feedback, which attaches that one episode to the next message; they are never fetched automatically)", 0, [])
 
 
-async def _f_blacklist_status(query: str) -> FetcherResult:
+async def _f_blacklist_status(query: str, seen: set[str]) -> FetcherResult:
     from backend.model_blacklist import blacklisted_filenames
     n = len(blacklisted_filenames())
-    return (f"{n} model(s) are hidden from your view (names are never shown).", n)
+    return (f"{n} model(s) are hidden from your view (names are never shown).", n, [])
 
 
-async def _f_stall_history(query: str) -> FetcherResult:
+async def _f_stall_history(query: str, seen: set[str]) -> FetcherResult:
     from backend.stall_history import get_stalled_urls
     fn = (query or "").strip()
     if not fn:
-        return "(stall_history needs a model filename)", 0
+        return "(stall_history needs a model filename)", 0, []
     urls = get_stalled_urls(fn)
     if not urls:
-        return (f"(no stalled URLs recorded for '{fn}' — 0)", 0)
-    lines = [f"stalled URLs for {fn} ({len(urls)}):"]
-    lines.extend(f"  {u}" for u in urls)
-    return "\n".join(lines), len(urls)
+        return (f"(no stalled URLs recorded for '{fn}' — 0)", 0, [])
+    items = [(u, [f"  {u}"]) for u in urls]
+    return _render_items(f"stalled URLs for {fn} ({len(urls)}):", items, seen)
 
 
-async def _f_nodes_search(query: str) -> FetcherResult:
+async def _f_nodes_search(query: str, seen: set[str]) -> FetcherResult:
     from backend.custom_node_registry import search_node_pack
     name = (query or "").strip()
     if not name:
-        return "(nodes_search needs a node class name)", 0
+        return "(nodes_search needs a node class name)", 0, []
     txt = search_node_pack(name)
-    return txt or f"(no pack found for node '{name}' — 0)", 1 if txt else 0
+    if not txt:
+        return (f"(no pack found for node '{name}' — 0)", 0, [])
+    return _render_items(f"node pack for '{name}':", [(name, [txt])], seen)
 
 
-async def _f_env_status(query: str) -> FetcherResult:
+async def _f_env_status(query: str, seen: set[str]) -> FetcherResult:
     from backend.config import HF_TOKEN, CIVITAI_API_KEY
     from backend.config import openrouter_api_key
     lines = [
@@ -639,7 +660,7 @@ async def _f_env_status(query: str) -> FetcherResult:
         f"- OpenRouter key configured: {'yes' if openrouter_api_key() else 'no'}",
         "- (API keys themselves are never shared with the assistant)",
     ]
-    return "\n".join(lines), 3
+    return "\n".join(lines), 3, []
 
 
 # --------------------------------------------------------------------------
@@ -679,42 +700,58 @@ FETCHERS: dict[str, Fetcher] = {
 }
 
 # One line per fetcher — printed in Tier 0 so the AI always knows what exists.
+# The [repeat: ...] tag tells the model whether a repeated fetch can yield NEW
+# information (user mandate 2026-09-26): "no — complete set" means the first
+# fetch already returned everything that fetcher can ever return; "yes — new
+# query" means a different query selects a different subset; "yes — live data"
+# means the data changes over time. The app ALSO dedupes repeats (it never
+# re-sends an item already sent this turn), so a repeat is always safe.
 CATALOG_LINES: list[str] = [
-    "pod_state — pod status, GPU, cost, runtime, ComfyUI URL, last generation error",
-    "gpu_catalog — GPU list + prices (informational; you have NO GPU control)",
-    "gpu_preferences — favorites + blacklisted pairs (USER-OWNED, informational)",
-    "models_library — the FULL model library, all types, shuffled, with URLs + knowledge lines (FALLBACK — prefer models_search)",
-    "models_search — fuzzy ranked search across models + settings; reports total match count",
-    "model_get — one model's full record by filename",
-    "settings_library — the settings building blocks",
-    "guidelines_toc — section list of the guidelines file",
-    "guidelines_section — one full verbatim guidelines section by name",
-    "guidelines_essential — the [ESSENTIAL] tier lines only",
-    "knowledge_toc — the reference manual's section list",
-    "knowledge_section — one full verbatim manual section by number/title",
-    "taste_profile — the user's full distilled visual taste profile",
-    "taste_calibration_log — consent-gated calibration history (states the gate)",
-    "feedback_criteria — the per-criterion list the visual analysis predicts against",
-    "recipes_list — recipe ids/names only",
-    "recipe_get — one full recipe by id/name",
-    "queue_state — generation queue jobs",
-    "logs_tail — recent app log lines (your own prior turns are filtered out)",
-    "pod_logs — archived pod-side logs for a pod",
-    "image_metadata — one image's full metadata",
-    "images_recent — recent outputs list",
-    "experiments_history / experiment_get — experiment groups",
-    "tracking_episode — consent-gated episode for one image (states the gate)",
-    "blacklist_status — count only (names never shown)",
-    "stall_history — stalled URLs for a model filename",
-    "nodes_search — custom-node registry lookup",
-    "env_status — which API tokens are configured (never the secrets)",
+    "pod_state — pod status, GPU, cost, runtime, ComfyUI URL, last generation error [repeat: yes — live data]",
+    "gpu_catalog — GPU list + prices (informational; you have NO GPU control) [repeat: yes — new query]",
+    "gpu_preferences — favorites + blacklisted pairs (USER-OWNED, informational) [repeat: no — complete set]",
+    "models_library — the FULL model library, all types, shuffled, with URLs + knowledge lines (LAST-RESORT fallback — prefer models_search) [repeat: no — complete set]",
+    "models_search — fuzzy ranked search across models + settings; REQUIRES a query; returns up to 25 matches [repeat: yes — new query]",
+    "model_get — one model's full record by filename [repeat: yes — new filename]",
+    "settings_library — the settings building blocks [repeat: yes — new query]",
+    "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
+    "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",
+    "guidelines_essential — the [ESSENTIAL] tier lines only [repeat: no — complete set]",
+    "knowledge_toc — the reference manual's section list [repeat: no — complete set]",
+    "knowledge_section — one full verbatim manual section by number/title [repeat: yes — new section]",
+    "taste_profile — the user's full distilled visual taste profile [repeat: no — complete set]",
+    "taste_calibration_log — consent-gated calibration history (states the gate) [repeat: no]",
+    "feedback_criteria — the per-criterion list the visual analysis predicts against [repeat: no — complete set]",
+    "recipes_list — recipe ids/names only [repeat: no — complete set]",
+    "recipe_get — one full recipe by id/name [repeat: yes — new recipe]",
+    "queue_state — generation queue jobs [repeat: yes — live data]",
+    "logs_tail — recent app log lines (your own prior turns are filtered out) [repeat: yes — live data]",
+    "pod_logs — archived pod-side logs for a pod [repeat: yes — new pod]",
+    "image_metadata — one image's full metadata [repeat: yes — new image]",
+    "images_recent — recent outputs list [repeat: yes — live data]",
+    "experiments_history / experiment_get — experiment groups [repeat: yes — new group]",
+    "tracking_episode — consent-gated episode for one image (states the gate) [repeat: no]",
+    "blacklist_status — count only (names never shown) [repeat: no — complete set]",
+    "stall_history — stalled URLs for a model filename [repeat: yes — new filename]",
+    "nodes_search — custom-node registry lookup [repeat: yes — new node]",
+    "env_status — which API tokens are configured (never the secrets) [repeat: no — complete set]",
     "web_search / web_fetch / web_node_pack / web_model_info — read-only web lookups (max 3/turn, via the ```web-tool block)",
 ]
 
 # The request-type map (Tier 0). "Required" = fetch (or explicitly reason why not)
 # before acting. The AI may ALWAYS fetch more than the map lists.
 REQUEST_TYPE_MAP_LINES: list[str] = [
-    "- create image(s): models_search (PREFER this; use models_library only as a FALLBACK if search does not surface what you need), guidelines_essential, guidelines_section \"Prompt design\", guidelines_section \"LoRA usage\", guidelines_section \"Workflow settings (steps / CFG / sampler / resolution)\", taste_profile, pod_state, queue_state",
+    "- create image(s) — CONCEPT-FIRST, TWO ROUNDS. ROUND 1 (creative inputs): guidelines_essential, "
+    "guidelines_section \"Model selection\", guidelines_section \"Prompt design\", "
+    "guidelines_section \"Negative prompt design\", "
+    "guidelines_section \"Workflow settings (steps / CFG / sampler / resolution)\", "
+    "guidelines_section \"LoRA usage\", guidelines_section \"Composition & camera\", "
+    "guidelines_section \"Mood, lighting & atmosphere\", "
+    "guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Prompting notes\", "
+    "taste_profile, pod_state, queue_state. Then design the 6-concept brainstorm and pick the final "
+    "concept. ROUND 2 (models): ONLY NOW fetch models_search with a BROAD query derived from the final "
+    "concept (models_library is a LAST-RESORT fallback). If a needed guidelines section is not listed, "
+    "fetch guidelines_toc first to see the full list.",
     "- analyze image(s): taste_profile, image_metadata (if a generated image) — NEVER the model library",
     "- edit guidelines/knowledge/taste/model notes: the EXACT target section first (fetch-before-edit)",
     "- research a model/fact: model_get (if a library model) + web tools",
@@ -742,36 +779,46 @@ def request_type_map_text() -> str:
 # Execution
 # --------------------------------------------------------------------------
 
-async def run_fetches(fetches: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """Execute a list of fetch requests locally.
+async def run_fetches(
+    fetches: list[dict[str, Any]],
+    sent_items: dict[str, set[str]] | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Execute a list of fetch requests locally. Returns (combined_text, receipts).
 
-    Each entry is a single-key dict {"<fetcher>": "<input>"}. Returns
-    (combined_text, receipts) where receipts is a list of
-    {"fetcher", "query", "count", "chars"} for logging + the UI receipt line.
-    Never raises.
+    Each entry is a single-key dict {"<fetcher>": "<input>"}. `sent_items` is a
+    per-turn map {fetcher_name -> set of item keys already sent}; it is MUTATED
+    in place so the caller can carry it across rounds. A fetcher skips any item
+    whose key is already in its set (dedupe — user mandate 2026-09-26), so a
+    repeated fetch never re-sends the same item. Never raises.
     """
     blocks: list[str] = []
     receipts: list[dict[str, Any]] = []
+    if sent_items is None:
+        sent_items = {}
     for item in fetches:
         if not isinstance(item, dict) or not item:
             continue
         name = str(next(iter(item.keys()))).strip()
         query = str(item.get(name) or "")
         fn = FETCHERS.get(name)
+        keys: list[str] = []
         if fn is None:
             text = (f"(unknown fetcher '{name}' — 0. Fetch knowledge_section 'Context fetch' or see the "
                     f"FETCHER CATALOG in your instructions for the valid names.)")
             count = 0
         else:
             try:
-                text, count = await fn(query)
+                text, count, keys = await fn(query, sent_items.get(name, set()))
             except Exception as exc:  # never let a fetcher break the turn
                 logger.warning("[ContextFetch] fetcher %s failed: %s", name, exc)
                 text = f"(fetcher '{name}' failed: {exc})"
                 count = 0
+                keys = []
+        if keys:
+            sent_items.setdefault(name, set()).update(keys)
         chars = len(text)
-        logger.info('[ContextFetch] %s query="%s" -> %d results, %d chars', name, query, count, chars)
+        logger.info('[ContextFetch] %s query="%s" -> %d new result(s), %d chars', name, query, count, chars)
         receipts.append({"fetcher": name, "query": query, "count": count, "chars": chars})
-        header = f'=== {name} "{query}" ({count} result(s)) ===' if query else f"=== {name} ({count} result(s)) ==="
+        header = f'=== {name} "{query}" ({count} new result(s)) ===' if query else f"=== {name} ({count} new result(s)) ==="
         blocks.append(header + "\n" + text)
     return "\n\n".join(blocks), receipts

@@ -427,13 +427,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("context-fetch executor (2026-09-25)", "_run_context_fetches", "name"),
         ("context-fetch results message (2026-09-25)", "Fetch more with another ```context-fetch block", "string"),
         ("context-fetch round guard (2026-09-25)", "round %d/8: executed %d fetch(es)", "string"),
-        # 2026-09-25 (bug fix, seen live): the model degenerate-looped (re-fetching
-        # the same fetchers) and ended a turn with a fetch-only reply → NO plan.
-        # Guard (a) never re-executes an already-served fetcher; guard (b) forces
-        # one final answer at the cap. These markers prove the fix is bundled.
-        ("fetch served-set guard (2026-09-25)", "you re-requested data that is ALREADY in this conversation above", "string"),
+        # 2026-09-26 (user mandate): repeats are NEVER blocked — the app DEDUPES
+        # instead (a repeated fetch only returns items not already sent this turn,
+        # via _sent_items). The ONLY guard left is the 8-round cap, which forces
+        # one final answer. These markers prove the new behavior is bundled.
+        ("fetch cap-only finalize (2026-09-26)", "you have used all 8 fetch rounds", "string"),
         ("fetch forced-finalize guard (2026-09-25)", "forcing a final answer", "string"),
         ("fetch discipline prompt rule (2026-09-25)", "FETCH DISCIPLINE (HARD RULES", "string"),
+        ("fetch never-ask-user rule (2026-09-26)", "NEVER ask the user to fetch data for you", "string"),
+        ("fetch concept-first rule (2026-09-26)", "NEVER search for models before the concept is", "string"),
         ("anti-hallucination hard rules (2026-09-25)", "ANTI-HALLUCINATION (HARD RULES)", "string"),
         # 2026-09-25 (bug fix, seen live run ag_fcb228ed1a45): the context-fetch
         # redesign condensed the old ACTION_INSTRUCTIONS into Tier 0 and DROPPED
@@ -465,8 +467,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("section indexer (2026-09-25)", "_split_sections", "name"),
         ("receipt logging (2026-09-25)", "[ContextFetch] %s query=", "string"),
         ("models_search honest empty (2026-09-25)", "no models matched", "string"),
-        ("models_search-first fallback rule (2026-09-25)", "use models_library only as a FALLBACK", "string"),
-        ("request-type map (2026-09-25)", "create image(s): models_search (PREFER this", "string"),
+        ("fetch dedupe renderer (2026-09-26)", "already sent this turn — omitted", "string"),
+        ("repeatability tags (2026-09-26)", "[repeat: no — complete set]", "string"),
+        ("concept-first request map (2026-09-26)", "CONCEPT-FIRST, TWO ROUNDS", "string"),
+        ("models_library last-resort rule (2026-09-26)", "LAST-RESORT fallback", "string"),
         ("consent-gated fetchers (2026-09-25)", "CONSENT-GATED", "string"),
         # 2026-09-25 (user mandate: unified store + persisted dead flag): the
         # model-line renderer flags URLs found in the persisted never-again
@@ -689,7 +693,8 @@ def main() -> int:
         # 2026-09-25 (context-fetch redesign): the new protocol section in the
         # knowledge manual + the fetch note in the guidelines file.
         ("dist/assistant_knowledge.md", "Context-fetch protocol (user-approved plan 2026-09-25)"),
-        ("dist/assistant_knowledge.md", "MODEL SELECTION — SEARCH FIRST, FULL LIST AS FALLBACK"),
+        ("dist/assistant_knowledge.md", "MODEL SELECTION — SEARCH FIRST, FULL LIST AS LAST RESORT"),
+        ("dist/assistant_knowledge.md", "REPEATS + DEDUPE"),
         # 2026-09-25 (bug fix): the fetch-discipline rule added after the
         # degenerate-loop regression (never re-fetch; always finish phase 2).
         ("dist/assistant_knowledge.md", "FETCH DISCIPLINE (HARD RULES)"),
