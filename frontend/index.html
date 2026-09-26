@@ -28,10 +28,10 @@
 
         <div class="main-col">
             <!-- ===================== TOP BAR (condensed, centered) =====================
-                 UI refinement (2026-09-26): the pod-status indicators (status pill,
-                 boot lights, progress, cost) and the Logs button MOVED into the
-                 status card inside the AI panel. The bar now holds only the brand
-                 and the Terminate action, and is centered. -->
+                 UI refinement (2026-09-26): the bar keeps the brand, the pod status
+                 pill (Offline), the cost block (Balance/Rate/Session/Active), and
+                 Terminate. Only the boot lights, the progress bar, and the Logs
+                 button moved into the status card inside the AI panel. -->
             <header class="topbar glass" id="topbar">
                 <div class="brand">
                     <div class="brand-icon">◈</div>
@@ -39,6 +39,16 @@
                         <h1>Comfy RunPod</h1>
                         <p class="brand-sub">Ephemeral GPU Studio</p>
                     </div>
+                </div>
+                <div class="status-pill" id="status-pill">
+                    <span class="status-dot" id="status-dot"></span>
+                    <span id="status-text">OFFLINE</span>
+                </div>
+                <div class="cost-block">
+                    <div class="cost-line"><span class="cost-label">Balance</span><span id="cost-balance">—</span></div>
+                    <div class="cost-line"><span class="cost-label">Rate</span><span id="cost-rate">$0.00/hr</span></div>
+                    <div class="cost-line"><span class="cost-label">Session</span><span id="cost-session">$0.0000</span></div>
+                    <div class="cost-line"><span class="cost-label">Active</span><span id="cost-idle">0 min</span></div>
                 </div>
                 <div class="topbar-actions">
                     <button class="btn btn-danger" id="btn-terminate" disabled>Terminate</button>
@@ -53,31 +63,24 @@
                     <div class="assistant-header">
                         <h2 class="card-title" style="margin:0"><span class="title-accent"></span>AI Agent</h2>
                         <div class="assistant-header-buttons">
-                            <!-- UI refinement (2026-09-26): the four header buttons
-                                 (Experiment, Copy, Clear, AI-model settings) were
-                                 REMOVED at the user's request. Their code + the
-                                 windows they open are KEPT (unreachable from the UI).
-                                 The hidden close button stays so existing wiring
-                                 never crashes. -->
+                            <button class="btn btn-ghost btn-small" id="assistant-experiment" title="Design a short batch of test generations that explore your preferences. You can attach a custom focus (lighting, posing...) or leave it blank. Each test costs GPU money while the pod runs.">🧪 Experiment</button>
+                            <button class="btn btn-ghost btn-small" id="assistant-copy" title="Copy the chat transcript to the clipboard">⧉ Copy</button>
+                            <button class="btn btn-ghost btn-small" id="assistant-clear" title="Clear the chat and start fresh">🗑 Clear</button>
+                            <button class="btn btn-ghost btn-small" id="assistant-settings" title="Choose the AI model">⚙</button>
                             <button class="btn btn-ghost btn-small" id="assistant-close" title="Close" hidden>✕</button>
                         </div>
                     </div>
 
                     <!-- ===================== POD STATUS CARD (UI refinement 2026-09-26) =====================
-                         The pod-status indicators (status pill, boot lights, progress,
-                         progress detail, stall banner, cost) and the Logs button MOVED
-                         here from the top bar. They are only relevant while a pod is
-                         running, so they live inside the AI panel. Layout is a first
-                         pass — the user will refine how it looks. -->
+                         Holds ONLY the boot lights (with their text labels), the live
+                         progress bar (+ detail + stall banner), and the Logs button.
+                         The status pill and cost block stay in the top bar. -->
                     <div class="glass card status-card" id="status-card">
                         <div class="status-card-top">
-                            <div class="status-pill" id="status-pill">
-                                <span class="status-dot" id="status-dot"></span>
-                                <span id="status-text">OFFLINE</span>
-                            </div>
-                            <!-- Boot lights: the same four stages, compact dots. The
-                                 .boot-label spans MUST stay in the DOM (app.js reads
-                                 their text at startup for the stage names). -->
+                            <!-- Boot lights: the four stages with their text labels
+                                 (the labels were hidden in the slim top bar; they are
+                                 shown again here). The .boot-label spans MUST stay in
+                                 the DOM (app.js reads their text at startup). -->
                             <div class="boot-stages" id="boot-stages" hidden>
                                 <div class="boot-stage" data-stage="1" title="Preparing the launch template"><span class="boot-dot"></span><span class="boot-label">Preparing the launch template</span></div>
                                 <div class="boot-stage" data-stage="2" title="Waiting for the pod to start"><span class="boot-dot"></span><span class="boot-label">Waiting for the pod to start</span></div>
@@ -104,12 +107,6 @@
                                 <button class="btn btn-ghost btn-small" id="btn-stall-reopen" hidden title="Reopen the model-download stall popup (search a new URL, blacklist, upload to HuggingFace)">⚠ Stall actions</button>
                             </div>
                         </div>
-                        <div class="cost-block">
-                            <div class="cost-line"><span class="cost-label">Balance</span><span id="cost-balance">—</span></div>
-                            <div class="cost-line"><span class="cost-label">Rate</span><span id="cost-rate">$0.00/hr</span></div>
-                            <div class="cost-line"><span class="cost-label">Session</span><span id="cost-session">$0.0000</span></div>
-                            <div class="cost-line"><span class="cost-label">Active</span><span id="cost-idle">0 min</span></div>
-                        </div>
                     </div>
 
                     <div class="assistant-model-row" id="assistant-model-row" style="display:none">
@@ -128,8 +125,10 @@
                         <div class="msg msg-ai">Hi! I can see what the app is doing right now. Ask me anything — GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.</div>
                     </div>
                     <div class="assistant-actionbar" id="assistant-actionbar" style="display:none"></div>
-                    <!-- QUICK-ACTION CHIPS (UI overhaul 2026-09-26): one-tap common asks. -->
-                    <div class="quick-chips" id="quick-chips"></div>
+                    <!-- QUICK-ACTION CHIPS REMOVED (user request 2026-09-26): the
+                         "Create image" / "What's in my queue?" / etc. one-tap chips
+                         were removed. The initQuickChips code is kept but no longer
+                         called (the #quick-chips element is gone). -->
                     <div class="assistant-input-row">
                         <!-- UI refinement (2026-09-26): the Manual-mode ⚙ button was
                              REMOVED at the user's request (they will never use manual

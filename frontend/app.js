@@ -5558,32 +5558,9 @@ function appendInlineImageCards(files) {
     log(`[Dashboard] ${added} inline image card(s) added to the conversation (already saved to the gallery).`, "ok");
 }
 
-/* ---------- Quick-action chips ---------- */
-const QUICK_ACTIONS = [
-    { label: "✦ Create image", text: "Create image" },
-    { label: "☰ What's in my queue?", text: "What is in my generation queue right now?" },
-    { label: "💵 What am I spending?", text: "What am I spending right now, and how long has the pod been running?" },
-    { label: "🩺 Diagnose the last failure", text: "Diagnose the most recent failure in the app log and tell me how to fix it." },
-];
-
-function initQuickChips() {
-    const box = $("quick-chips");
-    if (!box) return;
-    box.replaceChildren();
-    for (const qa of QUICK_ACTIONS) {
-        const b = document.createElement("button");
-        b.className = "chip-quick";
-        b.type = "button";
-        b.textContent = qa.label;
-        b.addEventListener("click", () => {
-            const input = $("assistant-input");
-            if (!input) return;
-            input.value = qa.text;
-            if (sendAssistantMessageBridge) sendAssistantMessageBridge();
-        });
-        box.appendChild(b);
-    }
-}
+/* ---------- Quick-action chips REMOVED (user request 2026-09-26) ----------
+   The "Create image" / "What's in my queue?" / etc. one-tap chips were removed
+   from the UI, so the QUICK_ACTIONS list and initQuickChips() are gone. */
 
 /* ---------- Command palette (Ctrl+K) ---------- */
 const PALETTE_ACTIONS = [
@@ -5714,8 +5691,7 @@ function initShell() {
             if (ov && !ov.hidden) closePalette(); else openPalette();
         }
     });
-    // Quick chips + notification list.
-    initQuickChips();
+    // Notification list (the quick-action chips were removed 2026-09-26).
     renderNotifications();
     // Remembered state: restore the last view.
     try {

@@ -644,16 +644,15 @@ body.resizing .assistant-panel { transition: none; }
 body.resizing .layout,
 body.resizing .topbar { transition: none; }
 
-/* ---------- Pod boot staged progress (compact lights in the top bar) ---------- */
+/* ---------- Pod boot staged progress (lights + labels in the status card) ---------- */
 .boot-stages {
-    /* UI OVERHAUL (2026-09-26): the four boot lights now live IN the top bar
-       as compact dots. The .boot-label spans stay in the DOM (app.js reads
-       their text at startup) but are visually hidden; the active stage's
-       name shows in the progress label instead. */
+    /* UI refinement (2026-09-26): the four boot lights live in the AI panel's
+       status card WITH their text labels (the labels were hidden in the slim
+       top bar; the user asked for them back). */
     display: flex;
-    flex-direction: row;
-    gap: 7px;
-    align-items: center;
+    flex-direction: column;
+    gap: 6px;
+    align-items: flex-start;
     padding: 0;
     background: transparent;
     border: none;
@@ -662,7 +661,6 @@ body.resizing .topbar { transition: none; }
     flex-shrink: 0;
 }
 .boot-stages[hidden] { display: none; }
-.boot-stage .boot-label { display: none; }
 .boot-stage {
     display: flex;
     align-items: center;
@@ -706,10 +704,8 @@ body.resizing .topbar { transition: none; }
     gap: 12px;
     flex-wrap: wrap;
 }
-.status-card-top .status-pill { padding: 5px 12px; font-size: 11.5px; }
-.status-card-top .boot-stages { margin-left: auto; }
+.status-card-top { justify-content: space-between; }
 .status-card .topbar-progress { flex: 1 1 auto; }
-.status-card .cost-block { min-width: 0; }
 /* The alerts strip floats below the bar in the top bar; inside the card it is a
    normal in-flow block. */
 .status-card .topbar-alerts {

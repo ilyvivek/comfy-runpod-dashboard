@@ -78,7 +78,7 @@ async def _check_shell(harness: dict) -> dict:
                 views: document.querySelectorAll('.views .view').length,
                 active: [...document.querySelectorAll('.views .view.active')].map(v => v.dataset.view),
                 panelOpen: !!document.querySelector('#assistant-panel.open'),
-                chips: document.querySelectorAll('#quick-chips .chip-quick').length,
+                headerBtns: document.querySelectorAll('.assistant-header-buttons button:not([hidden])').length,
                 topbar: !!document.querySelector('#topbar'),
                 logsBtn: !!document.querySelector('#btn-open-logs'),
             })"""
@@ -95,14 +95,14 @@ async def _check_shell(harness: dict) -> dict:
     if not info["panelOpen"]:
         problems.append("the assistant panel is not open (.open class missing)")
     if not info["topbar"] or not info["logsBtn"]:
-        problems.append("the merged top bar or its Logs button is missing")
-    if info["chips"] < 3:
-        problems.append(f"expected at least 3 quick-action chips, found {info['chips']}")
+        problems.append("the top bar or its Logs button is missing")
+    if info["headerBtns"] < 4:
+        problems.append(f"expected the 4 AI-panel header buttons, found {info['headerBtns']}")
     if problems:
         return {"ok": False, "evidence": "Shell problems: " + "; ".join(problems)}
     return {"ok": True, "evidence": (
         f"Shell OK — {info['rail']} rail buttons, {info['views']} views, chat active, "
-        f"panel open, {info['chips']} quick chips, merged top bar with Logs button."
+        f"panel open, {info['headerBtns']} header buttons, top bar with Logs button."
     )}
 
 
