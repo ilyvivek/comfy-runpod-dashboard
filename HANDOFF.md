@@ -3018,6 +3018,18 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3BS. SESSION 156 (cont.) — ROOT CAUSE OF THE MIS-TYPED MODELS + MANUAL DATA FIX (2026-09-26)
+
+ROOT CAUSE (verified): the app maps Civitai's `type` field to a ComfyUI folder via `TYPE_TO_FOLDER` (backend/civitai.py:59): `"Checkpoint" -> "checkpoints"`. Civitai's taxonomy labels ANY full image-generation model as "Checkpoint" — including RAW UNETs (Krea 2, ZImageTurbo) that ship WITHOUT a bundled CLIP/VAE. So the app stores them as `checkpoints`, the graph uses CheckpointLoaderSimple, and ComfyUI fails with "clip input is invalid: None". The app IS getting the info accurately from Civitai — but Civitai's `type` is a COARSE category that does not distinguish a full checkpoint from a raw UNET. The distinguishing signal is the `base_model` field ("Krea 2", "ZImageTurbo"). The app already has a runtime reclassifier (`_is_krea2_diffusion`, backend/recipe_library.py:1275) but it matches by FILENAME (contains "krea2" / starts with "realismbystableyogi"), so files whose names lack "krea2" slip through.
+
+DATA FIX (user directive: manual data fix only, NO app changes, NO safety nets): corrected the `type` from `checkpoints` to `diffusion_models` for the three raw-UNET files that slip through the reclassifier, in BOTH the model entries AND the recipe model lists of dist/recipe_library.json:
+- finepornV4INT8NVFP4BF16_v30.safetensors (base_model "Krea 2")
+- finepornV4INT8NVFP4BF16_v3FIXFP8_3035310.safetensors (base_model "Krea 2")
+- zImageTurbo_turbo.safetensors (base_model "ZImageTurbo")
+VERIFY: JSON valid; temp check ALL PASS (model entries + recipe lists). NO exe rebuild needed (the library is runtime data, not bundled).
+
+NOTE: the krea2-named raw-UNET files (krea2TurboOfficialComfy, krea2Turbo_v10, krea2Raw_v10, krea2TurboFP8, gonzalomoKrea2, redcraftHybridH3Krea2dual, sickOllie_krea2) are ALSO stored as `checkpoints` but are reclassified at runtime by `_is_krea2_diffusion`, so they work — their data was left unchanged (user directive: no other changes). PENDING (user decision): the ROOT-CAUSE fix (derive the folder from `base_model`, not Civitai's coarse `type`) — NOT implemented (user said no other changes for now).
+
 ### 3BR. SESSION 156 — MALFORMED context-fetch BLOCK FIXED VIA AI INSTRUCTIONS ONLY (2026-09-26)
 
 STATUS: DONE in code (exe REBUILT, ALL MARKERS IN BUNDLE). PENDING: a user-approved harness run of the money case `ai_agent_generate` (prompt "Create image", 5-min cap) in a FRESH SUBTASK (§22) to confirm the model now emits the object form and produces a plan.

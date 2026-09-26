@@ -1,67 +1,160 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-25 23:48:52 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-26 00:27:11 Central Daylight Time
 ========================================================================
-FAIL  ai_agent_generate.py -> 4/6 checks passed
+FAIL  ai_agent_generate.py -> 8/9 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
    OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash).
    OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min).
-   FAIL  AI proposes a plan and the agent run starts - The AI did not propose a plan within 150s: Page.wait_for_selector: Timeout 150000ms exceeded.
-Call log:
-  - waiting for locator(".action-card.agent-readonly") to be visible
-
+   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_3f796ed1f0de.
+   OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
+   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 61 s (target: under 240 s).
+   OK   Agent runs the plan autonomously (no approval cards) - Run ag_3f796ed1f0de finished autonomously: [AgentLoop] Run ag_3f796ed1f0de finished but the generation queue still has 1 job(s) - pod stays up until the queue drains.
+   FAIL  Image generated and saved to outputs/ - 5-MINUTE CAP EXCEEDED - no 'Image saved' log line arrived within 5:00 of the prompt.
 --- Harness progress ---
-23:45:40 Opening the AI Assistant panel...
-23:45:40 Assistant panel open (driver mode: webview2).
-23:45:42 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
-23:45:42 Setting the AI model to the env default: z-ai/glm-5.3-flash
-23:45:43 AI model confirmed: z-ai/glm-5.3-flash
-23:45:45 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
-23:45:45 AI started replying with model z-ai/glm-5.3-flash.
-23:45:47 Waiting for the AI's plan card (up to 150s)...
+00:21:49 Opening the AI Assistant panel...
+00:21:49 Assistant panel open (driver mode: webview2).
+00:21:51 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
+00:21:51 Setting the AI model to the env default: z-ai/glm-5.3-flash
+00:21:52 AI model confirmed: z-ai/glm-5.3-flash
+00:21:54 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+00:21:54 AI started replying with model z-ai/glm-5.3-flash.
+00:21:56 Waiting for the AI's plan card (up to 150s)...
+00:22:57 AI plan card appeared.
+00:22:57 Agent run id: ag_3f796ed1f0de.
+00:22:59 Waiting for the pod to launch with the plain base image...
+00:22:59 Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used.
+00:23:01 Waiting for the pod to finish booting (ComfyUI ready)...
+00:24:09 ComfyUI booted in 61 s.
+00:24:11 Agent run finished autonomously (no approvals needed).
+00:24:13 Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...
 --- Last 30 dashboard.log lines ---
-2026-09-25 23:47:04,180 CST [uvicorn.access] INFO: 127.0.0.1:58265 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:47:04,683 CST [uvicorn.access] INFO: 127.0.0.1:58265 - "GET /api/account HTTP/1.1" 200
-2026-09-25 23:47:06,017 CST [PodManager] INFO: [PodManager] Pod scan: 0 pod(s) on the account, 0 RUNNING (mine: none).
-2026-09-25 23:47:06,018 CST [uvicorn.access] INFO: 127.0.0.1:58265 - "GET /api/runpod/pods HTTP/1.1" 200
-2026-09-25 23:47:06,027 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 0 pod(s) on the account, 0 running, 0 stray (not started by this session).
-2026-09-25 23:47:06,028 CST [uvicorn.access] INFO: 127.0.0.1:58265 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 23:47:09,174 CST [uvicorn.access] INFO: 127.0.0.1:58265 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:47:14,184 CST [uvicorn.access] INFO: 127.0.0.1:62506 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:47:19,187 CST [uvicorn.access] INFO: 127.0.0.1:62506 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:47:24,189 CST [uvicorn.access] INFO: 127.0.0.1:62506 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:47:29,179 CST [uvicorn.access] INFO: 127.0.0.1:62506 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:47:34,193 CST [uvicorn.access] INFO: 127.0.0.1:52613 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:47:34,673 CST [uvicorn.access] INFO: 127.0.0.1:52613 - "GET /api/account HTTP/1.1" 200
-2026-09-25 23:47:35,955 CST [PodManager] INFO: [PodManager] Pod scan: 0 pod(s) on the account, 0 RUNNING (mine: none).
-2026-09-25 23:47:35,955 CST [uvicorn.access] INFO: 127.0.0.1:52613 - "GET /api/runpod/pods HTTP/1.1" 200
-2026-09-25 23:47:35,962 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 0 pod(s) on the account, 0 running, 0 stray (not started by this session).
-2026-09-25 23:47:35,962 CST [uvicorn.access] INFO: 127.0.0.1:52613 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 23:47:39,184 CST [uvicorn.access] INFO: 127.0.0.1:52613 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:47:44,173 CST [uvicorn.access] INFO: 127.0.0.1:52613 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:47:49,191 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:47:54,186 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:47:59,187 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:48:04,178 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:48:04,673 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/account HTTP/1.1" 200
-2026-09-25 23:48:05,935 CST [PodManager] INFO: [PodManager] Pod scan: 0 pod(s) on the account, 0 RUNNING (mine: none).
-2026-09-25 23:48:05,935 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/runpod/pods HTTP/1.1" 200
-2026-09-25 23:48:05,940 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 0 pod(s) on the account, 0 running, 0 stray (not started by this session).
-2026-09-25 23:48:05,940 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 23:48:09,178 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:48:14,179 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-26 00:26:23,579 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-26 00:26:24,364 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-26 00:26:27,957 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-26 00:26:32,956 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-26 00:26:33,471 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-26 00:26:37,948 CST [Assistant] INFO: [Assistant] Reply contains 4 context-fetch request(s): [['pod_state'], ['model_get'], ['model_get'], ['logs_tail']]
+2026-09-26 00:26:37,961 CST [ContextFetch] INFO: [ContextFetch] pod_state query="" -> 6 new result(s), 588 chars
+2026-09-26 00:26:37,968 CST [ContextFetch] INFO: [ContextFetch] model_get query="zImageTurbo_turbo.safetensors" -> 0 new result(s), 73 chars
+2026-09-26 00:26:37,973 CST [ContextFetch] INFO: [ContextFetch] model_get query="87QQRDP8S6BJY6CE40QCNC83R0.safetensors" -> 0 new result(s), 82 chars
+2026-09-26 00:26:37,973 CST [ContextFetch] INFO: [ContextFetch] logs_tail query="" -> 50 new result(s), 6464 chars
+2026-09-26 00:26:37,973 CST [AgentLoop] INFO: [ContextFetch] agent round 5/8: executed 4 fetch(es); feeding results back.
+2026-09-26 00:26:37,978 CST [Assistant] INFO: [Assistant] Reply contains 3 context-fetch request(s): [['pod_state'], ['logs_tail'], ['queue_state']]
+2026-09-26 00:26:37,991 CST [ContextFetch] INFO: [ContextFetch] pod_state query="" -> 6 new result(s), 588 chars
+2026-09-26 00:26:37,992 CST [ContextFetch] INFO: [ContextFetch] logs_tail query="" -> 50 new result(s), 6524 chars
+2026-09-26 00:26:37,992 CST [ContextFetch] INFO: [ContextFetch] queue_state query="" -> 1 new result(s), 233 chars
+2026-09-26 00:26:37,992 CST [AgentLoop] INFO: [ContextFetch] agent round 2/8: executed 3 fetch(es); feeding results back.
+2026-09-26 00:26:37,996 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-26 00:26:39,111 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-26 00:26:39,263 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod hx01hpvsdgrjpd was truncated (or rotated) - rewrote the local copy (was 1267 bytes, now 1366).
+2026-09-26 00:26:42,956 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-26 00:26:43,924 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/account HTTP/1.1" 200
+2026-09-26 00:26:45,260 CST [PodManager] INFO: [PodManager] Pod scan: 1 pod(s) on the account, 1 RUNNING (mine: hx01hpvsdgrjpd).
+2026-09-26 00:26:45,260 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/runpod/pods HTTP/1.1" 200
+2026-09-26 00:26:45,271 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 1 pod(s) on the account, 1 running, 0 stray (not started by this session).
+2026-09-26 00:26:45,271 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-26 00:26:47,957 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-26 00:26:48,588 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-26 00:26:52,739 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod hx01hpvsdgrjpd was truncated (or rotated) - rewrote the local copy (was 1366 bytes, now 1465).
+2026-09-26 00:26:53,318 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-26 00:26:53,808 CST [uvicorn.access] INFO: 127.0.0.1:65342 - "GET /api/pod/logs?which=all HTTP/1.1" 200
 --- Pod status ---
-{'pod_id': None, 'status': 'offline', 'gpu_label': '', 'cost_per_hr': 0.0, 'estimated_cost': 0.0, 'runtime_minutes': 0, 'runtime_seconds': 0, 'idle_minutes': 0, 'error': '', 'comfy_url': '', 'comfy_ready': False}
+{'pod_id': 'hx01hpvsdgrjpd', 'status': 'running', 'gpu_label': 'A40 - 48 GB VRAM', 'cost_per_hr': 0.49, 'estimated_cost': 0.0311, 'runtime_minutes': 4, 'runtime_seconds': 228, 'idle_minutes': 3, 'error': '', 'comfy_url': 'https://hx01hpvsdgrjpd-8188.proxy.runpod.net', 'comfy_ready': True}
 --- Assistant messages pane ---
 Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
 Create image
+Thinking
+?
 
-REQUEST TYPE: create image. FETCHING: creative inputs (guidelines, taste, pod/queue state).
+Concept is set; the library gave me a clean pairing: zImageTurbo_turbo.safetensors (checkpoint, self-contained MODEL+CLIP+VAE, strong photoreal skin) as the base - its fast turbo nature leaves the 5-minute budget headroom for pod boot plus downloads - plus 87QQRDP8S6BJY6CE40QCNC83R0.safetensors (ZImageTurbo-base LoRA explicitly built to give a fit feminine hourglass: small waist, firm glutes, toned muscles, realistic proportions) which is exactly the "thickness + athletic muscle layer" the taste profile targets, at a modest 0.6 per its own ?0.7 warning. BigASP/lustify both carry recorded losses vs. newer bases, so they stay out; the wetness slider is Krea2-base and mismatches our checkpoint, so shine is carried by prompt wording instead.
 
-```context-fetch
+CONCEPT TRAIL: outdoor beach shower at noon - thick athletic nude rinsing under sunlit spray, water beads and oil sheen justified by the scene, pore-real skin, honest weight on her feet.
 
-{"fetches": ["guidelines_essential", "guidelines_section:Model selection", "guidelines_section:Prompt design", "guidelines_section:Negative prompt design", "guidelines_section:Workflow settings (steps / CFG / sampler / resolution)", "guidelines_section:LoRA usage", "guidelines_section:Composition & camera", "guidelines_section:Mood, lighting & atmosphere", "guidelines_section:Subject & anatomy priorities", "guidelines_section:Prompting notes", "taste_profile", "pod_state", "queue_state"]}
+SKELETON self-check: subject OK (explicit full nudity, solo), anatomy OK (soft hourglass + thick thighs/glutes, ski-slope chest, small pale areolae), composition OK (medium-wide, face in frame), lighting OK (hard noon sun, sparkling spray), mood OK (sensual, fresh), style OK (photoreal, pore grain), negative OK (blemish/fat-drift/hand guards).
 
-```
-   FAIL  Pod launched with the plain base image (pre-built image OFF) - THE USER CLOSED THE APP WINDOW (detected at 23:48:46, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
+OCCASIONAL draws: shiny/oiled skin (scene-justified by shower), ski-slope chest descriptor, bright sunny mood (rotated in place of the golden-hour look). Optional_int lids? Wait-checking: none - actually the raw text ends: Optional_int
+
+? Fetched: guidelines_essential (4) - guidelines_section "Model selection" (1) - guidelines_section "Prompt design" (1) - guidelines_section "Negative prompt design" (1) - guidelines_section "Workflow settings (steps / CFG / sampler / resolution)" (1) - guidelines_section "LoRA usage" (1) - guidelines_section "Composition & camera" (1) - guidelines_section "Mood, lighting & atmosphere" (1) - guidelines_section "Subject & anatomy priorities" (1) - guidelines_section "Prompting notes" (1) - taste_profile (1) - pod_state (5) - queue_state (0) - models_search "photoreal thick curvy nude body" (20) - models_search "oily glistening skin shower wet" (13) - models_search "athletic fitness girl muscular" (6)
+Proposed plan (7 steps)
+Scene: beach-shower noon. Explicit nudity, scene-justified sheen, baseline body + athletic layer, face in frame per taste.
+-> set_prompt: "photorealistic medium-wide shot of a nude adult woman rinsing off under an outdoor beach shower, face fully in frame looking toward the camera with a relaxed sensual smile, her body glistening with water droplets and a light oil sheen as warm noon sunlight catches the spray, soft hourglass figure with thick rounded glutes, wide hips and thick powerful thighs layered over athletic toned muscle, slim defined waist, large natural supple breasts with ski-slope chest shape and small pale areolae, completely nude with visible pussy, natural pore-level skin texture with real grain, sun-bronzed skin with sparkling wet highlights, wet hair slicked back, water running down her curves, believable body weight standing on both feet in the shallow wet concrete, beach and dunes blurred in the background, explicit uncensored full nudity, sharp focus, raw photographic realism"
+Guards: clothed result, blemish ban per ESSENTIAL, fat-drift boundary, semen-reading droplets, multi-twist artifacts.
+-> set_negative_prompt: "clothing, swimsuit, saggy breasts, drooping breasts, blemishes, acne, freckles spots, deformed hands, extra fingers, fused fingers, twisted torso, rotated hips, muddy anatomy, obese, fat rolls, plastic skin, airbrushed skin, waxy skin, semen-like droplets, blurry face, cartoon, anime, watermark, low quality"
+Base checkpoint: Z-Image Turbo, self-contained MODEL+CLIP+VAE, excels at photorealistic skin and fast inference - fits the shared time budget.
+-> add checkpoints: zImageTurbo_turbo.safetensors - https://civitai.com/api/download/models/2442439
+ZImageTurbo-base body LoRA: fit feminine hourglass, toned muscle, realistic proportions - delivers the taste-profile thickness-plus-athletic target; capped at 0.6 per its own <0.7 deformation warning.
+-> add loras: 87QQRDP8S6BJY6CE40QCNC83R0.safetensors - https://civitai.com/api/download/models/2622063
+Z-Image Turbo is distilled: ~8-10 steps at low CFG; 10 steps / CFG 2 for the single final image so the prompt stays followed; portrait ratio for a standing medium-wide.
+-> build_workflow
+Boots pod with the two queued models installed; app waits for ComfyUI readiness before the next step.
+-> launch_pod
+Self-contained queued job: full prompt + negative + all numerics + own models + modest 0.6 LoRA strength; generation runs in the background.
+-> enqueue_generation
+[wait] Sending this plan to the agent engine...
+OK Agent run ag_3f796ed1f0de started - running autonomously (no approvals needed).
+OK Agent run finished.
+? Step 1: Scene: beach-shower noon. Explicit nudity, scene-justified sheen, baseline body + athletic layer, face in frame per taste.
+OK Prompt updated.
+? Step 2: Guards: clothed result, blemish ban per ESSENTIAL, fat-drift boundary, semen-reading droplets, multi-twist artifacts.
+OK Negative prompt updated.
+? Step 3: Base checkpoint: Z-Image Turbo, self-contained MODEL+CLIP+VAE, excels at photorealistic skin and fast inference - fits the shared time budget.
+OK Model queued: zImageTurbo_turbo.safetensors (checkpoints).
+? Step 4: ZImageTurbo-base body LoRA: fit feminine hourglass, toned muscle, realistic proportions - delivers the taste-profile thickness-plus-athletic target; capped at 0.6 per its own <0.7 deformation warning.
+OK Model queued: 87QQRDP8S6BJY6CE40QCNC83R0.safetensors (loras).
+? Step 5: Z-Image Turbo is distilled: ~8-10 steps at low CFG; 10 steps / CFG 2 for the single final image so the prompt stays followed; portrait ratio for a standing medium-wide.
+OK Workflow built from the queued models and saved (wf_2381aa5dfbdc7607) - it is now the active generation source.
+? Step 6: Boots pod with the two queued models installed; app waits for ComfyUI readiness before the next step.
+OK Pod launch started (A40 - 48 GB VRAM) - waiting for it to boot.
+? Step 7: Self-contained queued job: full prompt + negative + all numerics + own models + modest 0.6 LoRA strength; generation runs in the background.
+OK Enqueued generation job qj_eaea4e1eb3d0 (position 1) - the pod will generate it when its turn comes.
+[Agent] Run ag_3f796ed1f0de finished: done. (7 step(s) succeeded)
+[!] Generation failed: ComfyUI failed this workflow immediately (the error landed before the progress stream connected): RuntimeError: ERROR: clip input is invalid: None If the clip is from a checkpoint loader node your checkpoint does not contain a valid clip or text encoder model. . Ask the assistant to fix it (e.g. add a model) and retry.
+The generation just failed with this error: ComfyUI failed this workflow immediately (the error landed before the progress stream connected): RuntimeError: ERROR: clip input is invalid: None If the clip is from a checkpoint loader node your checkpoint does not contain a valid clip or text encoder model. Read the recent app log and diagnose the root cause, then propose a plan to fix it and execute the ORIGINAL goal (generate the image). Apply the checklist before you propose.
+Thinking
+?
+
+Diagnosis (from logs): The queue built the graph from the queued models alone - text_encoder=- vae=- - so the workflow used CheckpointLoaderSimple on zImageTurbo_turbo.safetensors, but that checkpoint ships without a usable CLIP/text encoder inside it (ComfyUI error: "clip input is invalid: None"). The base Z-Image architecture expects an external Qwen3-VL text encoder + Qwen VAE. The pod itself is healthy (booted, model downloaded, pre-submission check passed) - the failure was purely a missing TE/VAE in the model set.
+
+Fix: queue the matching pair - qwen3vl_4b_fp8_scaled.safetensors (text encoder, Comfy-Org official build for this architecture family) and qwen_image_vae.safetensors (the Qwen VAE Z-Image/Krea2 both decode with) - alongside the checkpoint and LoRA, then rebuild, launch, and re-enqueue the same goal (scene kept per original request, with fresh detail variation so it isn't a repeat render).
+
+? Fetched: logs_tail (48) - pod_state (6) - model_get "zImageTurbo_turbo.safetensors" (1) - models_search "z image text encoder qwen 8B vae" (25)
+Proposed plan (9 steps)
+Same original goal scene, refreshed wording variant.
+-> set_prompt: "photorealistic medium-wide shot of a nude adult woman rinsing off under an outdoor beach shower, face fully in frame looking toward the camera with a relaxed sensual smile, thick athletic hourglass body, small waist and firm glutes, toned thighs and soft muscle definition, large heavy breasts with ski-slope curve and small pale areolae, fully explicit, labia clearly visible, sunlit water spray beading over oiled pore-real skin, glistening rivulets running down her torso, wet hair slicked back, hard noon sunlight, sparkling droplets, seaside shower pole and dune grass in background, candid vacation photo realism, natural skin grain and pores"
+Guards re-applied.
+-> set_negative_prompt: "clothing, swimsuit, saggy breasts, drooping breasts, blemishes, acne, freckles spots, deformed hands, extra fingers, fused fingers, twisted torso, rotated hips, muddy anatomy, obese, fat rolls, plastic skin, airbrushed, cartoon, anime, 3d render, oversaturated, blurry, watermark, text"
+Base checkpoint, photoreal and fast.
+-> add checkpoints: zImageTurbo_turbo.safetensors - https://civitai.com/api/download/models/2442439
+Missing CLIP was the root cause - Qwen3-VL 4B is the text encoder for this architecture family.
+-> add text_encoders: qwen3vl_4b_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
+Matching Qwen VAE to complete the model set.
+-> add vae: qwen_image_vae.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
+Shape LoRA from original goal; it is already on the pod but must be re-queued for the fresh build.
+-> add loras: 87QQRDP8S6BJY6CE40QCNC83R0.safetensors - https://civitai.com/api/download/models/REPLACED
+Rebuild graph now that TE and VAE are queued.
+-> build_workflow
+Pod already running and warm with the checkpoint; ensures new files install.
+-> launch_pod
+Self-contained job: full prompt, all numerics, fresh seed, LoRA strength.
+-> enqueue_generation
+[wait] Sending this plan to the agent engine...
+OK Agent run ag_c4d89c3f33c4 started - running autonomously (no approvals needed).
+? Step 1: Same original goal scene, refreshed wording variant.
+OK Prompt updated.
+? Step 2: Guards re-applied.
+OK Negative prompt updated.
+? Step 3: Base checkpoint, photoreal and fast.
+OK Model queued: zImageTurbo_turbo.safetensors (checkpoints).
+? Step 4: Missing CLIP was the root cause - Qwen3-VL 4B is the text encoder for this architecture family.
+OK Model queued: qwen3vl_4b_fp8_scaled.safetensors (text_encoders).
+? Step 5: Matching Qwen VAE to complete the model set.
+OK Model queued: qwen_image_vae.safetensors (vae).
+? Step 6: Shape LoRA from original goal; it is already on the pod but must be re-queued for the fresh build.
+OK Model queued: 87QQRDP8S6BJY6CE40QCNC83R0.safetensors (loras).
+? Step 7: Rebuild graph now that TE and VAE are queued.
+OK Workflow built from the queued models and saved (wf_2381aa5dfbdc7607) - it is now the active generation source.
+? Step 8: Pod already running and warm with the checkpoint; ensures new files install.
+X A pod is already running or launching. Terminate it first - never launch two pods at once (double cost).
+? Step 8 failed - asking the AI to fix it (this can take up to a minute)...
 
 Overall: 0/1 passed, 1 failed. Exit code 1.
