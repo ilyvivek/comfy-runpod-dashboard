@@ -437,6 +437,20 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("fetch never-ask-user rule (2026-09-26)", "NEVER ask the user to fetch data for you", "string"),
         ("fetch concept-first rule (2026-09-26)", "NEVER search for models before the concept is", "string"),
         ("anti-hallucination hard rules (2026-09-25)", "ANTI-HALLUCINATION (HARD RULES)", "string"),
+        # 2026-09-26 (instruction-only fix, seen live run 23:45): the model emitted
+        # the fetch block as a LIST OF BARE STRINGS ("fetcher: input") instead of a
+        # list of objects, so the parser dropped the whole block and no plan was
+        # produced. The Tier 0 fetch-format rule now states the list-of-objects
+        # shape (same as a plan's step list), forbids bare strings, and adds a
+        # self-check. These markers prove the strengthened rule is bundled.
+        ("fetch block list-of-objects rule (2026-09-26)", "FETCH BLOCK FORMAT (HARD RULE)", "string"),
+        ("fetch block same-shape-as-plan rule (2026-09-26)", "the SAME shape as a plan's step list", "string"),
+        ("fetch block bare-string forbidden (2026-09-26)", "never write a fetcher as a single quoted string", "string"),
+        ("fetch block self-check rule (2026-09-26)", "SELF-CHECK before you finish the block", "string"),
+        # 2026-09-26 (run-1 gap): the enqueue_generation action omitted the
+        # TOP-LEVEL models list (session-151 removed the app fallback), so the job
+        # was refused. The Tier 0 rule now requires the top-level models list.
+        ("enqueue top-level models list rule (2026-09-26)", "THE ENQUEUE JOB MUST CARRY ITS OWN MODELS", "string"),
         # 2026-09-25 (bug fix, seen live run ag_fcb228ed1a45): the context-fetch
         # redesign condensed the old ACTION_INSTRUCTIONS into Tier 0 and DROPPED
         # the mandatory plan shape/order + the "must end with generate" rule, so
@@ -702,6 +716,10 @@ def main() -> int:
         # 2026-09-25 (bug fix): the plan-shape/order rule + the normalization
         # note added to the knowledge manual (backend + dist copies synced).
         ("dist/assistant_knowledge.md", "ORDER IS MANDATORY"),
+        # 2026-09-26 (instruction-only fix): the strengthened fetch-block format
+        # rule (list of objects, bare strings forbidden, self-check) in the
+        # knowledge manual's context-fetch protocol section.
+        ("dist/assistant_knowledge.md", "FETCH BLOCK FORMAT (HARD RULE)"),
     ]
     for path, marker in data_file_markers:
         try:

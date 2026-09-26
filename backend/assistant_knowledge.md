@@ -1166,13 +1166,19 @@ You do NOT receive the app's data pre-loaded. Every request is TWO-PHASE:
 - PHASE 2: once the results arrive, act — reply + app-plan / app-actions / edit
   cards.
 
-FETCH BLOCK FORMAT: a context-fetch block is a fenced block labelled
+FETCH BLOCK FORMAT (HARD RULE): a context-fetch block is a fenced block labelled
 context-fetch whose content is ONE JSON object with exactly ONE key, "fetches",
-whose value is a LIST. Each list entry is an object with exactly ONE key — the
-fetcher name — whose value is a PLAIN STRING (the fetcher's input, or an empty
-string when the fetcher takes no input). To use the same fetcher more than once,
-add SEPARATE list entries. The block holds exactly one JSON object and nothing
-else.
+whose value is a LIST OF OBJECTS — the SAME shape as a plan's step list (a list
+whose every entry is a JSON object in curly braces). Each entry object has exactly
+ONE key — the fetcher name — whose value is a PLAIN STRING (the fetcher's input,
+or an empty string when the fetcher takes no input). To use the same fetcher more
+than once, add SEPARATE entry objects. The block holds exactly one JSON object and
+nothing else. EVERY entry MUST be a JSON object: an entry that is a bare quoted
+string is INVALID and the app DISCARDS THE ENTIRE BLOCK (you receive NO data and
+the turn fails). This is NOT a function-call or tool-call format — never write a
+fetcher as a single quoted string, never use numbered keys, and never use a
+name/arguments shape. SELF-CHECK before you finish: every entry opens with { and
+closes with }.
 
 The app executes the fetchers LOCALLY (pure Python, no AI, no cost), appends the
 results as a user message, and re-calls you. You may emit another block if you

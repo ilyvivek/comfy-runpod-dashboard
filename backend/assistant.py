@@ -2054,6 +2054,10 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   generic defaults (a slow, wrong-looking render that can miss the time budget). set_prompt /
   build_workflow alone are NOT enough — always repeat the prompt, negative_prompt, and the
   settings inside the enqueue params.
+- THE ENQUEUE JOB MUST CARRY ITS OWN MODELS (HARD RULE): the enqueue_generation ACTION must
+  carry a TOP-LEVEL "models" list — a SIBLING of "params" and "intent", NOT inside "params".
+  Each entry is a model object with "filename", "type" (the exact ComfyUI folder), and "url".
+  A job with no models list (and no recipe_id) is REFUSED and NOTHING is generated.
 - KEEP PER-LORA STRENGTHS MODEST: a slider LoRA at an extreme value can wreck the whole image.
   Prefer small nudges unless the model's own note documents a wider working range.
 - PLAN, NOT SINGLE ACTIONS: for a create/generate request ALWAYS reply with an app-plan — NEVER
@@ -2098,13 +2102,24 @@ fetch costs a little; a missing fact produces a wrong answer or a hallucination.
 - World knowledge (what a technique is, general model knowledge) is fine. App facts are not.
 - An `edit` action's `find` must be VERBATIM text from a fetch in this conversation.
 
-## FETCH BLOCK FORMAT
+## FETCH BLOCK FORMAT (HARD RULE)
 
-A context-fetch block is a fenced block labelled context-fetch whose content is ONE JSON object.
-That object has exactly ONE key, "fetches", whose value is a LIST. Each list entry is an object
-with exactly ONE key — the fetcher name — whose value is a PLAIN STRING (the fetcher's input, or
-an empty string when the fetcher takes no input). To use the same fetcher more than once, add
-SEPARATE list entries. The block must contain exactly one JSON object and nothing else.
+A context-fetch block is a fenced block labelled context-fetch. Its content is ONE JSON object
+and nothing else. That object has exactly ONE key, "fetches", whose value is a LIST OF OBJECTS —
+the SAME shape as a plan's step list: a list whose every entry is a JSON object in curly braces.
+Each entry object has exactly ONE key — the fetcher name — whose value is a PLAIN STRING (the
+fetcher's input, or an empty string when the fetcher takes no input). To use the same fetcher
+more than once, add SEPARATE entry objects. The nesting is: one object, holding one list, whose
+entries are objects, whose single value is a string.
+
+EVERY entry MUST be a JSON object (curly braces). An entry that is a bare quoted string is
+INVALID: the app DISCARDS THE ENTIRE BLOCK, you receive NO data, and the turn fails. This is NOT
+a function-call or tool-call format — never write a fetcher as a single quoted string, never use
+numbered keys, and never use a name/arguments shape.
+
+SELF-CHECK before you finish the block: every entry opens with { and closes with }. If any entry
+is a quoted string, rewrite it as an object whose key is the fetcher name and whose value is the
+input string.
 
 Multiple fetches per block. The app executes them locally (free, instant) and appends the
 results. You may emit another block if you need more. Up to 8 fetch rounds per turn.
