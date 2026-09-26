@@ -223,6 +223,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # URL-inferred to 'checkpoints'. A singular-alias map now normalizes
         # the common singulars before validation.
         ("add_model singular-type alias map (2026-09-25)", "normalized model_type alias", "string"),
+        # 2026-09-25 (bug fix, seen live run ag_68886e79ba86): the AI emitted
+        # add_model with ONLY a url (no filename); the by-filename lookup missed
+        # and the Krea2 LoRAs typed as 'checkpoints'. The library is now matched
+        # by URL to recover the filename AND the stored type.
+        ("add_model library URL lookup (2026-09-25)", "matched the library by URL to", "string"),
     ],
     "backend.stall_history": [
         # 2026-09-23 (Mods_to_make.md "Now"): per-model stalled-URL history —

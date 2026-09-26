@@ -1127,6 +1127,23 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 raw_type, _aliased,
             )
             raw_type = _aliased
+        # RESOLVE THE FILENAME (fix 2026-09-25, seen live run ag_68886e79ba86):
+        # the AI sometimes emits add_model with ONLY a url and no filename. The
+        # library stores each model's url too — match on it to recover the
+        # filename (so the pod names the file correctly) AND to feed the
+        # by-filename type lookup below. Without this, an omitted filename made
+        # the Krea2 LoRAs infer as 'checkpoints' and the workflow lost its LoRAs.
+        _fn_guess = str(action.get("filename") or "").strip()
+        if not _fn_guess and url:
+            try:
+                from backend.recipe_library import load_library as _load_lib_u
+                for _fn_i, _e_i in (_load_lib_u().get("models") or {}).items():
+                    if str((_e_i or {}).get("url") or "").strip() == url:
+                        _fn_guess = str(_fn_i).strip()
+                        logger.info("[AgentLoop] add_model had NO filename — matched the library by URL to '%s'.", _fn_guess)
+                        break
+            except Exception as _exc:
+                logger.warning("[AgentLoop] add_model library URL lookup failed (non-fatal): %s", _exc)
         if raw_type not in _KNOWN_MODEL_TYPES:
             # LIBRARY-TYPE LOOKUP (fix 2026-09-25, seen live run ag_44398ba4389a):
             # the AI omitted model_type and the URL inference guessed
@@ -1136,7 +1153,6 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             # ['checkpoints', 'diffusion_models']"). The library already KNOWS
             # most of these files: use its stored type FIRST; URL inference is
             # only the fallback.
-            _fn_guess = str(action.get("filename") or "").strip()
             if _fn_guess:
                 try:
                     from backend.recipe_library import load_library as _load_lib
@@ -1174,7 +1190,10 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         model = {
             "type": raw_type,
             "url": url,
-            "filename": str(action.get("filename") or "").strip(),
+            # Prefer the library-resolved filename when the action omitted it
+            # (fix 2026-09-25): an empty filename made the pod guess the name and
+            # lost the library's stored type.
+            "filename": _fn_guess or str(action.get("filename") or "").strip(),
             "size_mb": float(action.get("size_mb") or 0),
         }
         # BLACKLIST WARNING (user mandate 2026-09-01): the blacklist is ADVISORY

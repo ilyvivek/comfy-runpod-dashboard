@@ -1,235 +1,264 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-25 19:10:59 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-25 19:25:30 Central Daylight Time
 ========================================================================
-FAIL  context_fetch_agent_generate.py -> 9/11 checks passed
+FAIL  context_fetch_agent_generate.py -> 8/11 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
    OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash).
    OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min).
-   OK   Phase-1 fetch: the AI fetched local data before planning - Phase-1 fetch ran: models=True, guidelines=True, taste=True. Fetches: ['[ContextFetch] models_search query="" -> 0 results, 88 chars', '[ContextFetch] guidelines_essential query="" -> 7 results, 1180 chars', '[ContextFetch] taste_profile query="" -> 1 results, 2300 chars', '[ContextFetch] pod_state query="" -> 5 results, 219 chars', '[ContextFetch] queue_state query="" -> 0 results, 52 chars', '[ContextFetch] round 1/8: executed 5 fetch(es); feeding results back to the model.']
-   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_ab97f4ecd0b1.
+   OK   Phase-1 fetch: the AI fetched local data before planning - Phase-1 fetch ran: models=True, guidelines=True, taste=True. Fetches: ['[ContextFetch] models_search query="" -> 0 results, 88 chars', '[ContextFetch] guidelines_essential query="" -> 7 results, 1180 chars', '[ContextFetch] guidelines_section query="Prompt design" -> 1 results, 385 chars', '[ContextFetch] guidelines_section query="LoRA usage" -> 1 results, 331 chars', '[ContextFetch] guidelines_section query="Workflow settings (steps / CFG / sampler / resolution)" -> 1 results, 395 chars', '[ContextFetch] taste_profile query="" -> 1 results, 2300 chars', '[ContextFetch] pod_state query="" -> 5 results, 219 chars', '[ContextFetch] queue_state query="" -> 0 results, 52 chars', '[ContextFetch] round 1/8: executed 8 fetch(es); feeding results back to the model.']
+   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_68886e79ba86.
    OK   Fetch receipt line visible in the chat - The visible '? Fetched:' receipt line rendered in the chat.
    OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
-   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 182 s (target: under 240 s).
+   FAIL  Pod booted quickly (ComfyUI ready) - ComfyUI never reported ready: wait_for: no log line contained 'COMFYUI FULLY BOOTED' within 273746 ms.
+Last 20 log lines from dashboard.log:
+2026-09-25 19:24:53,454 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/runpod/pods HTTP/1.1" 200
+2026-09-25 19:24:53,878 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 1 pod(s) on the account, 1 running, 0 stray (not started by this session).
+2026-09-25 19:24:53,879 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 19:24:54,227 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:24:55,394 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod vtqepayj60vt81 was truncated (or rotated) - rewrote the local copy (was 1240 bytes, now 1364).
+2026-09-25 19:24:57,937 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-25 19:24:57,937 CST [Server] INFO: [Server] Boot progress: stage=starting file=krea2_turbo_fp8_scaled.safetensors 19101.3/19101.4 MB (100%) at 6.3 MB/s ETA 0s stalled=False
+2026-09-25 19:24:58,622 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log all for pod vtqepayj60vt81 was truncated (or rotated) - rewrote the local copy (was 22585 bytes, now 22585).
+2026-09-25 19:24:59,227 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:25:04,039 CST [PodManager] INFO: [PodManager] Still waiting for ComfyUI... 252 s elapsed (status=running).
+2026-09-25 19:25:04,340 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:25:05,052 CST [Server] INFO: [Server] Boot progress: stage=Launching ComfyUI file=- 6813.4/19101.4 MB (36%) at 0 MB/s ETA 0s stalled=False
+2026-09-25 19:25:05,053 CST [Server] ERROR: [Server] Boot progress reports FAILED download(s): ['krea2_turbo_fp8_scaled.safetensors'] (expected all queued models to succeed). These files will be MISSING on the pod and generation will fail with 'not in []'.
+2026-09-25 19:25:05,053 CST [url_repair] WARNING: [URLRepair] Failed model 'krea2_turbo_fp8_scaled.safetensors' is not in the queued list - nothing to repair.
+2026-09-25 19:25:05,061 CST [Server] INFO: [Frontend] Pod setup: Setting up pod - Launching ComfyUI
+2026-09-25 19:25:05,061 CST [uvicorn.access] INFO: 127.0.0.1:58160 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 19:25:05,064 CST [Server] INFO: [Frontend] Download FAILED on the pod: krea2_turbo_fp8_scaled.safetensors. The model will be missing - check the assistant panel.
+2026-09-25 19:25:05,065 CST [uvicorn.access] INFO: 127.0.0.1:59148 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 19:25:05,123 CST [PodManager] INFO: [PodManager] Fetched pod log 'all' (25131 chars).
+2026-09-25 19:25:05,124 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/logs?which=all HTTP/1.1" 200
    FAIL  Agent runs the plan autonomously (no approval cards) - 5-minute timeout reached - the run never finished.
 --- Harness progress ---
-19:05:22 Opening the AI Assistant panel...
-19:05:22 Assistant panel open (driver mode: webview2).
-19:05:24 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
-19:05:24 Setting the AI model to the env default: z-ai/glm-5.3-flash
-19:05:25 AI model confirmed: z-ai/glm-5.3-flash
-19:05:27 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
-19:05:27 AI started replying with model z-ai/glm-5.3-flash.
-19:05:29 Waiting for the AI's phase-1 context-fetch (models + guidelines/taste)...
-19:05:29 Fetches seen: ['[ContextFetch] models_search query="" -> 0 results, 88 chars', '[ContextFetch] guidelines_essential query="" -> 7 results, 1180 chars', '[ContextFetch] taste_profile query="" -> 1 results, 2300 chars', '[ContextFetch] pod_state query="" -> 5 results, 219 chars', '[ContextFetch] queue_state query="" -> 0 results, 52 chars', '[ContextFetch] round 1/8: executed 5 fetch(es); feeding results back to the model.']
-19:05:31 Waiting for the AI's plan card (up to 150s)...
-19:05:39 AI plan card appeared.
-19:05:39 Agent run id: ag_ab97f4ecd0b1.
-19:05:43 Waiting for the pod to launch with the plain base image...
-19:05:46 Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used.
-19:05:48 Waiting for the pod to finish booting (ComfyUI ready)...
-19:09:08 ComfyUI booted in 182 s.
+19:19:59 Opening the AI Assistant panel...
+19:19:59 Assistant panel open (driver mode: webview2).
+19:20:01 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
+19:20:01 Setting the AI model to the env default: z-ai/glm-5.3-flash
+19:20:03 AI model confirmed: z-ai/glm-5.3-flash
+19:20:05 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+19:20:05 AI started replying with model z-ai/glm-5.3-flash.
+19:20:07 Waiting for the AI's phase-1 context-fetch (models + guidelines/taste)...
+19:20:08 Fetches seen: ['[ContextFetch] models_search query="" -> 0 results, 88 chars', '[ContextFetch] guidelines_essential query="" -> 7 results, 1180 chars', '[ContextFetch] guidelines_section query="Prompt design" -> 1 results, 385 chars', '[ContextFetch] guidelines_section query="LoRA usage" -> 1 results, 331 chars', '[ContextFetch] guidelines_section query="Workflow settings (steps / CFG / sampler / resolution)" -> 1 results, 395 chars', '[ContextFetch] taste_profile query="" -> 1 results, 2300 chars', '[ContextFetch] pod_state query="" -> 5 results, 219 chars', '[ContextFetch] queue_state query="" -> 0 results, 52 chars', '[ContextFetch] round 1/8: executed 8 fetch(es); feeding results back to the model.']
+19:20:10 Waiting for the AI's plan card (up to 150s)...
+19:20:20 AI plan card appeared.
+19:20:21 Agent run id: ag_68886e79ba86.
+19:20:25 Waiting for the pod to launch with the plain base image...
+19:20:29 Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used.
+19:20:31 Waiting for the pod to finish booting (ComfyUI ready)...
 --- Last 30 dashboard.log lines ---
-2026-09-25 19:10:08,270 CST [uvicorn.access] INFO: 127.0.0.1:64953 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 19:10:08,399 CST [ComfyClient] INFO: [ComfyClient] Progress: step 5 of 8 (62%).
-2026-09-25 19:10:08,535 CST [Server] INFO: [Frontend] Generating - step 5 of 8 (63%)
-2026-09-25 19:10:08,536 CST [uvicorn.access] INFO: 127.0.0.1:64953 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 19:10:09,267 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod wu6jzkoihkyuke was truncated (or rotated) - rewrote the local copy (was 1332 bytes, now 1517).
-2026-09-25 19:10:10,618 CST [uvicorn.access] INFO: 127.0.0.1:64953 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 19:10:13,222 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log all for pod wu6jzkoihkyuke was truncated (or rotated) - rewrote the local copy (was 26470 bytes, now 26406).
-2026-09-25 19:10:14,256 CST [ComfyClient] INFO: [ComfyClient] Progress: step 6 of 8 (75%).
-2026-09-25 19:10:14,267 CST [Server] INFO: [Frontend] Generating - step 6 of 8 (75%)
-2026-09-25 19:10:14,267 CST [uvicorn.access] INFO: 127.0.0.1:64953 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 19:10:15,605 CST [uvicorn.access] INFO: 127.0.0.1:64953 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 19:10:17,617 CST [uvicorn.access] INFO: 127.0.0.1:61274 - "GET /api/account HTTP/1.1" 200
-2026-09-25 19:10:18,439 CST [PodManager] INFO: [PodManager] Fetched pod log 'all' (26374 chars).
-2026-09-25 19:10:18,442 CST [uvicorn.access] INFO: 127.0.0.1:64953 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 19:10:18,734 CST [PodManager] INFO: [PodManager] Pod scan: 1 pod(s) on the account, 1 RUNNING (mine: wu6jzkoihkyuke).
-2026-09-25 19:10:18,736 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "GET /api/runpod/pods HTTP/1.1" 200
-2026-09-25 19:10:18,752 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 1 pod(s) on the account, 1 running, 0 stray (not started by this session).
-2026-09-25 19:10:18,753 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 19:10:20,123 CST [ComfyClient] INFO: [ComfyClient] Progress: step 7 of 8 (88%).
-2026-09-25 19:10:20,135 CST [Server] INFO: [Frontend] Generating - step 7 of 8 (88%)
-2026-09-25 19:10:20,136 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 19:10:21,130 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 19:10:23,853 CST [PodManager] INFO: [PodManager] Fetched pod log 'all' (26338 chars).
-2026-09-25 19:10:23,853 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 19:10:24,919 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log bootstrap for pod wu6jzkoihkyuke was truncated (or rotated) - rewrote the local copy (was 7968 bytes, now 7920).
-2026-09-25 19:10:25,656 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 19:10:25,989 CST [ComfyClient] INFO: [ComfyClient] Progress: step 8 of 8 (100%).
-2026-09-25 19:10:26,004 CST [Server] INFO: [Frontend] Generating - step 8 of 8 (100%)
-2026-09-25 19:10:26,004 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 19:10:26,813 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log comfyui for pod wu6jzkoihkyuke was truncated (or rotated) - rewrote the local copy (was 7968 bytes, now 7880).
---- Agent run ag_ab97f4ecd0b1 status ---
-{'run_id': 'ag_ab97f4ecd0b1', 'goal': 'Create image', 'plan': [{'step': 1, 'action': {'type': 'set_prompt', 'value': 'photorealistic explicit full nude of an adult woman in her late twenties doing a lazy morning stretch on an unmade bed, warm window light. Soft hourglass figure: big rounded glutes, thick soft thighs, full padded torso with athletic muscle shape layered on top, slim defined waist. Large natural supple full breasts with small pale areolae, explicit exposed vulva with realistic natural anatomy. Visible skin pores and natural grain, smooth warm sheen from morning light, no blemishes. Face fully in frame, relaxed sleepy expression, body weight settling naturally into the mattress, believable physics and natural posing, mid-motion stretch with one arm overhead.'}}, {'step': 2, 'action': {'type': 'set_negative_prompt', 'value': 'saggy hanging breasts, wide areolae, large areolae, plastic skin, airbrushed skin, blemishes, freckles blotchy skin, extra limbs, fused body, double torso, malformed hands, semen-like droplets, water droplets on skin, cartoon, anime, doll-like face, face cut off at eyes'}}, {'step': 3, 'action': {'type': 'add_model', 'filename': 'krea2_turbo_fp8_scaled.safetensors', 'url': 'https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors', 'rationale': "Verified gold standard for photoreal single-subject anatomy in the user's own realism experiment"}}, {'step': 4, 'action': {'type': 'add_model', 'filename': 'qwen3vl_4b_fp8_scaled.safetensors', 'url': 'https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors', 'rationale': 'Required text encoder paired with the Krea 2 UNET loader'}}, {'step': 5, 'action': {'type': 'add_model', 'filename': 'qwen_image_vae.safetensors', 'url': 'https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors', 'rationale': 'Required VAE paired with the Krea 2 UNET loader'}}, {'step': 6, 'action': {'type': 'add_model', 'filename': 'krea2_nud3.safetensors', 'url': 'https://civitai.com/api/download/models/3066702', 'rationale': 'NSFW LoRA with reworked genital anatomy, no face influence - supports explicit vulva realism without touching likeness'}}, {'step': 7, 'action': {'type': 'add_model', 'filename': 'ass_v2_krea2_loraholic.safetensors', 'url': 'https://civitai.com/api/download/models/3207249', 'rationale': 'Thickness/ass shaping LoRA the user previously praised for delivering near-ideal thick physiques'}}, {'step': 8, 'action': {'type': 'build_workflow', 'params': {'steps': 8, 'cfg': 1, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1536x864', 'lora_strengths': {'krea2_nud3.safetensors': 1, 'ass_v2_krea2_loraholic.safetensors': 1}}}}, {'step': 9, 'action': {'type': 'launch_pod'}}, {'step': 10, 'action': {'type': 'generate'}}], 'step_index': 9, 'status': 'running', 'results': [{'step_num': 1, 'action': {'type': 'set_prompt', 'value': 'photorealistic explicit full nude of an adult woman in her late twenties doing a lazy morning stretch on an unmade bed, warm window light. Soft hourglass figure: big rounded glutes, thick soft thighs, full padded torso with athletic muscle shape layered on top, slim defined waist. Large natural supple full breasts with small pale areolae, explicit exposed vulva with realistic natural anatomy. Visible skin pores and natural grain, smooth warm sheen from morning light, no blemishes. Face fully in frame, relaxed sleepy expression, body weight settling naturally into the mattress, believable physics and natural posing, mid-motion stretch with one arm overhead.'}, 'result': 'Prompt updated.', 'ok': True}, {'step_num': 2, 'action': {'type': 'set_negative_prompt', 'value': 'saggy hanging breasts, wide areolae, large areolae, plastic skin, airbrushed skin, blemishes, freckles blotchy skin, extra limbs, fused body, double torso, malformed hands, semen-like droplets, water droplets on skin, cartoon, anime, doll-like face, face cut off at eyes'}, 'result': 'Negative prompt updated.', 'ok': True}, {'step_num': 3, 'action': {'type': 'add_model', 'filename': 'krea2_turbo_fp8_scaled.safetensors', 'url': 'https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors', 'rationale': "Verified gold standard for photoreal single-subject anatomy in the user's own realism experiment"}, 'result': 'Model queued: krea2_turbo_fp8_scaled.safetensors (diffusion_models).', 'ok': True}, {'step_num': 4, 'action': {'type': 'add_model', 'filename': 'qwen3vl_4b_fp8_scaled.safetensors', 'url': 'https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors', 'rationale': 'Required text encoder paired with the Krea 2 UNET loader'}, 'result': 'Model queued: qwen3vl_4b_fp8_scaled.safetensors (text_encoders).', 'ok': True}, {'step_num': 5, 'action': {'type': 'add_model', 'filename': 'qwen_image_vae.safetensors', 'url': 'https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors', 'rationale': 'Required VAE paired with the Krea 2 UNET loader'}, 'result': 'Model queued: qwen_image_vae.safetensors (vae).', 'ok': True}, {'step_num': 6, 'action': {'type': 'add_model', 'filename': 'krea2_nud3.safetensors', 'url': 'https://civitai.com/api/download/models/3066702', 'rationale': 'NSFW LoRA with reworked genital anatomy, no face influence - supports explicit vulva realism without touching likeness'}, 'result': 'Model queued: krea2_nud3.safetensors (loras).', 'ok': True}, {'step_num': 7, 'action': {'type': 'add_model', 'filename': 'ass_v2_krea2_loraholic.safetensors', 'url': 'https://civitai.com/api/download/models/3207249', 'rationale': 'Thickness/ass shaping LoRA the user previously praised for delivering near-ideal thick physiques'}, 'result': 'Model queued: ass_v2_krea2_loraholic.safetensors (loras).', 'ok': True}, {'step_num': 8, 'action': {'type': 'build_workflow', 'params': {'steps': 8, 'cfg': 1, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1536x864', 'lora_strengths': {'krea2_nud3.safetensors': 1, 'ass_v2_krea2_loraholic.safetensors': 1}}}, 'result': 'Workflow built from the queued models and saved (wf_d7d5724e4b6ffb02) - it is now the active generation source.', 'ok': True}, {'step_num': 9, 'action': {'type': 'launch_pod'}, 'result': 'Pod launch started (L4 - 24 GB VRAM) - waiting for it to boot.', 'ok': True}], 'last_error': '', 'created_ts': 1790381139.0278301}
+2026-09-25 19:24:40,124 CST [Server] INFO: [Server] Boot progress: stage=starting file=krea2_turbo_fp8_scaled.safetensors 19001.4/19101.4 MB (99%) at 6.0 MB/s ETA 17.0s stalled=False
+2026-09-25 19:24:44,223 CST [uvicorn.access] INFO: 127.0.0.1:50530 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:24:45,055 CST [uvicorn.access] INFO: 127.0.0.1:50530 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-25 19:24:48,452 CST [Server] INFO: [Server] Boot progress: stage=starting file=krea2_turbo_fp8_scaled.safetensors 19061.4/19101.4 MB (100%) at 5.0 MB/s ETA 8.0s stalled=False
+2026-09-25 19:24:48,458 CST [Server] INFO: [Frontend] Pod setup: Downloading krea2_turbo_fp8_scaled.safetensors - 18.61 GB / 18.65 GB - 5 MB/s - ETA 8s
+2026-09-25 19:24:48,458 CST [uvicorn.access] INFO: 127.0.0.1:50530 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 19:24:49,217 CST [uvicorn.access] INFO: 127.0.0.1:50530 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:24:51,262 CST [uvicorn.access] INFO: 127.0.0.1:50530 - "GET /api/account HTTP/1.1" 200
+2026-09-25 19:24:53,454 CST [PodManager] INFO: [PodManager] Pod scan: 1 pod(s) on the account, 1 RUNNING (mine: vtqepayj60vt81).
+2026-09-25 19:24:53,454 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/runpod/pods HTTP/1.1" 200
+2026-09-25 19:24:53,878 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 1 pod(s) on the account, 1 running, 0 stray (not started by this session).
+2026-09-25 19:24:53,879 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 19:24:54,227 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:24:55,394 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod vtqepayj60vt81 was truncated (or rotated) - rewrote the local copy (was 1240 bytes, now 1364).
+2026-09-25 19:24:57,937 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-25 19:24:57,937 CST [Server] INFO: [Server] Boot progress: stage=starting file=krea2_turbo_fp8_scaled.safetensors 19101.3/19101.4 MB (100%) at 6.3 MB/s ETA 0s stalled=False
+2026-09-25 19:24:58,622 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log all for pod vtqepayj60vt81 was truncated (or rotated) - rewrote the local copy (was 22585 bytes, now 22585).
+2026-09-25 19:24:59,227 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:25:04,039 CST [PodManager] INFO: [PodManager] Still waiting for ComfyUI... 252 s elapsed (status=running).
+2026-09-25 19:25:04,340 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:25:05,052 CST [Server] INFO: [Server] Boot progress: stage=Launching ComfyUI file=- 6813.4/19101.4 MB (36%) at 0 MB/s ETA 0s stalled=False
+2026-09-25 19:25:05,053 CST [Server] ERROR: [Server] Boot progress reports FAILED download(s): ['krea2_turbo_fp8_scaled.safetensors'] (expected all queued models to succeed). These files will be MISSING on the pod and generation will fail with 'not in []'.
+2026-09-25 19:25:05,053 CST [url_repair] WARNING: [URLRepair] Failed model 'krea2_turbo_fp8_scaled.safetensors' is not in the queued list - nothing to repair.
+2026-09-25 19:25:05,061 CST [Server] INFO: [Frontend] Pod setup: Setting up pod - Launching ComfyUI
+2026-09-25 19:25:05,061 CST [uvicorn.access] INFO: 127.0.0.1:58160 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 19:25:05,064 CST [Server] INFO: [Frontend] Download FAILED on the pod: krea2_turbo_fp8_scaled.safetensors. The model will be missing - check the assistant panel.
+2026-09-25 19:25:05,065 CST [uvicorn.access] INFO: 127.0.0.1:59148 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 19:25:05,123 CST [PodManager] INFO: [PodManager] Fetched pod log 'all' (25131 chars).
+2026-09-25 19:25:05,124 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-25 19:25:07,095 CST [PodManager] INFO: [PodManager] Queued live download on pod vtqepayj60vt81: krea2_turbo_fp8_scaled.safetensors -> diffusion_models/models/krea2_turbo_fp8_scaled.safetensors/ (reporter HTTP 200).
 --- Pod status ---
-{'pod_id': 'wu6jzkoihkyuke', 'status': 'running', 'gpu_label': 'L4 - 24 GB VRAM', 'cost_per_hr': 0.49, 'estimated_cost': 0.0359, 'runtime_minutes': 4, 'runtime_seconds': 263, 'idle_minutes': 1, 'error': '', 'comfy_url': 'https://wu6jzkoihkyuke-8188.proxy.runpod.net', 'comfy_ready': True}
+{'pod_id': 'vtqepayj60vt81', 'status': 'running', 'gpu_label': 'A100 PCIe - 80 GB VRAM', 'cost_per_hr': 1.19, 'estimated_cost': 0.0855, 'runtime_minutes': 4, 'runtime_seconds': 258, 'idle_minutes': 4, 'error': '', 'comfy_url': 'https://vtqepayj60vt81-8188.proxy.runpod.net', 'comfy_ready': False}
 --- Assistant messages pane ---
 Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
 Create image
 Thinking
 ?
 
-Designing a fresh explicit nude scene from scratch, tuned to the fetched [ESSENTIAL] guidelines and taste profile (thickness + athletic shape over near-ideal, full natural breasts with small pale areolae, pore-level skin texture, natural posing, face in frame).
+Reading the full library, the composition picks itself: krea2_turbo_fp8_scaled is your own verified gold standard for anatomically perfect realism (beat all SDXL challengers in exp-realism-sdxl-1), so it anchors the run. It's a UNET-only diffusion model, so I queue its official Comfy-Org companions: qwen3vl_4b_fp8_scaled text encoder and qwen_image_vae VAE (matching Krea-2 family, exact HF paths from the library). For taste: ass_v2_krea2_loraholic drives the thickness your profile demands (big rounded glutes, thick thighs), breast_size_v2_krea2_loraholic pushes fullness while keeping the body lean (its note says it avoids fat-drift - exactly your weakest criteria), and snofs_krea_v1_4 is the verified NSFW strengthener so the explicit request cannot come back clothed.
 
-CONCEPT TRAIL: grown six candidate scenes (gym mirror selfie, bath overflow, balcony dawn, shower steam, bed-stretch morning, couch sprawl) -> discarded the four most predictable -> kept the morning bed-stretch: a soft-window-lit nude stretch after waking, weight settled naturally into the mattress - pose physics that reward the taste profile's body-density preferences. [OCCASIONAL] items drawn: soft body sheen (scene-justified: warm morning light on skin), no water droplets (avoids the semen-read artifact risk).
+CONCEPT TRAIL: shower steam -> post-gym bathroom mirror shot -> rain window nude -> bedsheets morning sprawl -> kitchen counter dusk -> neon bathtub glow. Discarding the four most predictable, the survivor is the post-gym mirror scene - thick glutes, sheen justifying body shine (your profile's shine trigger), soft daylight, believable weight on both feet.
 
-SKELETON: subject adult woman OK - explicit full nudity/vulva OK - soft hourglass + thick glutes/thighs + athletic layer OK - large natural supple breasts, small pale areolae OK - pore texture, no blemish words OK - face in frame OK - natural mechanics (mattress weight) OK - no repeat scene OK.
+[OCCASIONAL] drawn: soft window daylight grade, light body sheen from the justifications ("glow from workout") - fitting, not forced.
 
-Models: krea2_turbo_fp8_scaled - VERIFIED gold standard for realism in the user's own experiment; qwen3vl_4b_fp8_scaled text encoder + qwen_image_vae - required companions for this UNET loader; krea2_nud3 - improved explicit genital anatomy (vulva realism is an open taste question, so clean anatomy matters); ass_v2_krea2_loraholic - delivers the thickness the user called best-in-batch. Turbo model -> 8 steps, CFG 1, euler/simple.
+SKELETON self-check: subject explicit OK body baseline (soft hourglass, large supple breasts, small pale areolae) OK thick lower body per taste OK skin texture w/ pore words, no blemish words OK face in frame OK natural posing OK no semen-like droplets OK no repeat of prior scene OK.
 
-? Fetched: models_search (0) - guidelines_essential (7) - taste_profile (1) - pod_state (5) - queue_state (0) - models_library (101) - settings_library (20)
-Proposed plan (10 steps)
-set prompt to "photorealistic explicit full nude of an adult woman in her late twenties doing a lazy morning stretch on an unmade bed, warm window light. Soft hourglass figure: big rounded glutes, thick soft thighs, full padded torso with athletic muscle shape layered on top, slim defined waist. Large natural supple full breasts with small pale areolae, explicit exposed vulva with realistic natural anatomy. Visible skin pores and natural grain, smooth warm sheen from morning light, no blemishes. Face fully in frame, relaxed sleepy expression, body weight settling naturally into the mattress, believable physics and natural posing, mid-motion stretch with one arm overhead."
--> set_prompt: "photorealistic explicit full nude of an adult woman in her late twenties doing a lazy morning stretch on an unmade bed, warm window light. Soft hourglass figure: big rounded glutes, thick soft thighs, full padded torso with athletic muscle shape layered on top, slim defined waist. Large natural supple full breasts with small pale areolae, explicit exposed vulva with realistic natural anatomy. Visible skin pores and natural grain, smooth warm sheen from morning light, no blemishes. Face fully in frame, relaxed sleepy expression, body weight settling naturally into the mattress, believable physics and natural posing, mid-motion stretch with one arm overhead."
-set negative prompt to "saggy hanging breasts, wide areolae, large areolae, plastic skin, airbrushed skin, blemishes, freckles blotchy skin, extra limbs, fused body, double torso, malformed hands, semen-like droplets, water droplets on skin, cartoon, anime, doll-like face, face cut off at eyes"
--> set_negative_prompt: "saggy hanging breasts, wide areolae, large areolae, plastic skin, airbrushed skin, blemishes, freckles blotchy skin, extra limbs, fused body, double torso, malformed hands, semen-like droplets, water droplets on skin, cartoon, anime, doll-like face, face cut off at eyes"
-add undefined model from https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors
--> add model: krea2_turbo_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors
-add undefined model from https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
--> add model: qwen3vl_4b_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
-add undefined model from https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
--> add model: qwen_image_vae.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
-add undefined model from https://civitai.com/api/download/models/3066702
--> add model: krea2_nud3.safetensors - https://civitai.com/api/download/models/3066702
-add undefined model from https://civitai.com/api/download/models/3207249
--> add model: ass_v2_krea2_loraholic.safetensors - https://civitai.com/api/download/models/3207249
-build a fresh workflow from the queued models (AI-composed)
+? Fetched: models_search (0) - guidelines_essential (7) - guidelines_section "Prompt design" (1) - guidelines_section "LoRA usage" (1) - guidelines_section "Workflow settings (steps / CFG / sampler / resolution)" (1) - taste_profile (1) - pod_state (5) - queue_state (0) - models_library (101)
+Proposed plan (11 steps)
+Explicit NSFW core + [ESSENTIAL] baseline applied; sheen justified by post-workout sweat context per taste profile.
+-> set_prompt: "Amateur smartphone mirror selfie of a nude 25-year-old adult woman in a gym locker room after a workout, taken with a high-end phone camera, soft overhead locker-room daylight, natural confident expression looking at the phone screen, face fully in frame. Explicit full nudity: bare breasts with small pale areolae and erect nipples, cleanly shaved vulva visible between her thighs. Body: soft hourglass figure, very thick rounded glutes and wide hips, big soft thighs, slightly padded full torso, athletic gym-girl muscle shape layered on top, large full natural supple breasts that hold their shape. Skin: natural pore texture, fine real skin grain, warm post-shower body sheen from the workout, no blemishes. Weight settles naturally on both feet, hand holding phone relaxed, believable balance and physics, candid unposed realism."
+Blocks fat/sag drift, hated areola style, blemish words, droplet artifact, and framing misses.
+-> set_negative_prompt: "saggy breasts, hanging breasts, large areolae, blemishes, freckles on body, acne, water droplets resembling semen, drops on skin, plastic skin, airbrushed skin, deformed hands, extra fingers, two torsos, fused limbs, face cut off at eyes, clothed, underwear, bra, oversaturated, cartoon, blurry"
+UNET backbone: user-verified gold standard for single-subject realism, 8 steps CFG 1 euler/simple.
+-> add model: (name unknown) - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors
+Matching official Krea-2 text encoder, required by the UNET-only diffusion model.
+-> add model: (name unknown) - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
+Matching official Krea-2 VAE, required by the UNET-only diffusion model.
+-> add model: (name unknown) - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
+snofs_krea_v1_4 - verified Krea2 NSFW LoKR, guarantees explicit uncensored rendering on turbo bases.
+-> add model: (name unknown) - https://civitai.com/api/download/models/3290120
+ass_v2_krea2_loraholic - delivers the thick rounded glutes the taste profile demands as near-ideal.
+-> add model: (name unknown) - https://civitai.com/api/download/models/3207249
+breast_size_v2_krea2_loraholic - increases breast fullness while keeping the body lean, directly targeting the two missed breast_shape criteria.
+-> add model: (name unknown) - https://civitai.com/api/download/models/3131773
+Model's own verified quality preset (8 steps, CFG 1, euler/simple); portrait 2:3 orientation for a full-body mirror shot.
 -> build_workflow
-launch the pod (starts billing)
+Boots pod with the queued model set; AgentLoop waits for ComfyUI readiness automatically.
 -> launch_pod
-start a generation
--> generate
+snofs full strength for NSFW fidelity; ass LoRA near max for thickness; breast slider +3 within its naked range -5..5 for fullness without fat drift.
+-> enqueue_generation
 [wait] Sending this plan to the agent engine...
-OK Agent run ag_ab97f4ecd0b1 started - running autonomously (no approvals needed).
-? Step 1: {"type":"set_prompt","value":"photorealistic explicit full nude of an adult woman in her late twenties doing a lazy morning stretch on an unmade bed, warm window light. Soft hourglass figure: big rounded glutes, thick soft thighs, full padded torso with athletic muscle shape layered on top, slim defined waist. Large natural supple full breasts with small pale areolae, explicit exposed vulva with realistic natural anatomy. Visible skin pores and natural grain, smooth warm sheen from morning light, no blemishes. Face fully in frame, relaxed sleepy expression, body weight settling naturally into the mattress, believable physics and natural posing, mid-motion stretch with one arm overhead."}
+OK Agent run ag_68886e79ba86 started - running autonomously (no approvals needed).
+OK Agent run finished.
+? Step 1: Explicit NSFW core + [ESSENTIAL] baseline applied; sheen justified by post-workout sweat context per taste profile.
 OK Prompt updated.
-? Step 2: {"type":"set_negative_prompt","value":"saggy hanging breasts, wide areolae, large areolae, plastic skin, airbrushed skin, blemishes, freckles blotchy skin, extra limbs, fused body, double torso, malformed hands, semen-like droplets, water droplets on skin, cartoon, anime, doll-like face, face cut off at eyes"}
+? Step 2: Blocks fat/sag drift, hated areola style, blemish words, droplet artifact, and framing misses.
 OK Negative prompt updated.
-? Step 3: {"type":"add_model","filename":"krea2_turbo_fp8_scaled.safetensors","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors","rationale":"Verified gold standard for photoreal single-subject anatomy in the user's own realism experiment"}
+? Step 3: UNET backbone: user-verified gold standard for single-subject realism, 8 steps CFG 1 euler/simple.
 OK Model queued: krea2_turbo_fp8_scaled.safetensors (diffusion_models).
-? Step 4: {"type":"add_model","filename":"qwen3vl_4b_fp8_scaled.safetensors","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors","rationale":"Required text encoder paired with the Krea 2 UNET loader"}
+? Step 4: Matching official Krea-2 text encoder, required by the UNET-only diffusion model.
 OK Model queued: qwen3vl_4b_fp8_scaled.safetensors (text_encoders).
-? Step 5: {"type":"add_model","filename":"qwen_image_vae.safetensors","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors","rationale":"Required VAE paired with the Krea 2 UNET loader"}
+? Step 5: Matching official Krea-2 VAE, required by the UNET-only diffusion model.
 OK Model queued: qwen_image_vae.safetensors (vae).
-? Step 6: {"type":"add_model","filename":"krea2_nud3.safetensors","url":"https://civitai.com/api/download/models/3066702","rationale":"NSFW LoRA with reworked genital anatomy, no face influence - supports explicit vulva realism without touching likeness"}
-OK Model queued: krea2_nud3.safetensors (loras).
-? Step 7: {"type":"add_model","filename":"ass_v2_krea2_loraholic.safetensors","url":"https://civitai.com/api/download/models/3207249","rationale":"Thickness/ass shaping LoRA the user previously praised for delivering near-ideal thick physiques"}
-OK Model queued: ass_v2_krea2_loraholic.safetensors (loras).
-? Step 8: {"type":"build_workflow","params":{"steps":8,"cfg":1,"sampler":"euler","scheduler":"simple","resolution":"1536x864","lora_strengths":{"krea2_nud3.safetensors":1,"ass_v2_krea2_loraholic.safetensors":1}}}
-OK Workflow built from the queued models and saved (wf_d7d5724e4b6ffb02) - it is now the active generation source.
-? Step 9: {"type":"launch_pod"}
-OK Pod launch started (L4 - 24 GB VRAM) - waiting for it to boot.
-? Step 10: {"type":"generate"}
+? Step 6: snofs_krea_v1_4 - verified Krea2 NSFW LoKR, guarantees explicit uncensored rendering on turbo bases.
+OK Model queued: 3290120 (checkpoints).
+? Step 7: ass_v2_krea2_loraholic - delivers the thick rounded glutes the taste profile demands as near-ideal.
+OK Model queued: 3207249 (checkpoints).
+? Step 8: breast_size_v2_krea2_loraholic - increases breast fullness while keeping the body lean, directly targeting the two missed breast_shape criteria.
+OK Model queued: 3131773 (checkpoints).
+? Step 9: Model's own verified quality preset (8 steps, CFG 1, euler/simple); portrait 2:3 orientation for a full-body mirror shot.
+OK Workflow built from the queued models and saved (wf_af9275dd0074321f) - it is now the active generation source.
+? Step 10: Boots pod with the queued model set; AgentLoop waits for ComfyUI readiness automatically.
+OK Pod launch started (A100 PCIe - 80 GB VRAM) - waiting for it to boot.
+? Step 11: snofs full strength for NSFW fidelity; ass LoRA near max for thickness; breast slider +3 within its naked range -5..5 for fullness without fat drift.
+OK Enqueued generation job qj_ae411ec9b061 (position 1) - the pod will generate it when its turn comes.
+[Agent] Run ag_68886e79ba86 finished: done. (11 step(s) succeeded)
    FAIL  Image generated and saved to outputs/ - 5-minute cap already expired before the image was saved.
 --- Harness progress ---
-19:05:22 Opening the AI Assistant panel...
-19:05:22 Assistant panel open (driver mode: webview2).
-19:05:24 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
-19:05:24 Setting the AI model to the env default: z-ai/glm-5.3-flash
-19:05:25 AI model confirmed: z-ai/glm-5.3-flash
-19:05:27 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
-19:05:27 AI started replying with model z-ai/glm-5.3-flash.
-19:05:29 Waiting for the AI's phase-1 context-fetch (models + guidelines/taste)...
-19:05:29 Fetches seen: ['[ContextFetch] models_search query="" -> 0 results, 88 chars', '[ContextFetch] guidelines_essential query="" -> 7 results, 1180 chars', '[ContextFetch] taste_profile query="" -> 1 results, 2300 chars', '[ContextFetch] pod_state query="" -> 5 results, 219 chars', '[ContextFetch] queue_state query="" -> 0 results, 52 chars', '[ContextFetch] round 1/8: executed 5 fetch(es); feeding results back to the model.']
-19:05:31 Waiting for the AI's plan card (up to 150s)...
-19:05:39 AI plan card appeared.
-19:05:39 Agent run id: ag_ab97f4ecd0b1.
-19:05:43 Waiting for the pod to launch with the plain base image...
-19:05:46 Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used.
-19:05:48 Waiting for the pod to finish booting (ComfyUI ready)...
-19:09:08 ComfyUI booted in 182 s.
-19:10:29 Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...
+19:19:59 Opening the AI Assistant panel...
+19:19:59 Assistant panel open (driver mode: webview2).
+19:20:01 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
+19:20:01 Setting the AI model to the env default: z-ai/glm-5.3-flash
+19:20:03 AI model confirmed: z-ai/glm-5.3-flash
+19:20:05 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+19:20:05 AI started replying with model z-ai/glm-5.3-flash.
+19:20:07 Waiting for the AI's phase-1 context-fetch (models + guidelines/taste)...
+19:20:08 Fetches seen: ['[ContextFetch] models_search query="" -> 0 results, 88 chars', '[ContextFetch] guidelines_essential query="" -> 7 results, 1180 chars', '[ContextFetch] guidelines_section query="Prompt design" -> 1 results, 385 chars', '[ContextFetch] guidelines_section query="LoRA usage" -> 1 results, 331 chars', '[ContextFetch] guidelines_section query="Workflow settings (steps / CFG / sampler / resolution)" -> 1 results, 395 chars', '[ContextFetch] taste_profile query="" -> 1 results, 2300 chars', '[ContextFetch] pod_state query="" -> 5 results, 219 chars', '[ContextFetch] queue_state query="" -> 0 results, 52 chars', '[ContextFetch] round 1/8: executed 8 fetch(es); feeding results back to the model.']
+19:20:10 Waiting for the AI's plan card (up to 150s)...
+19:20:20 AI plan card appeared.
+19:20:21 Agent run id: ag_68886e79ba86.
+19:20:25 Waiting for the pod to launch with the plain base image...
+19:20:29 Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used.
+19:20:31 Waiting for the pod to finish booting (ComfyUI ready)...
+19:25:09 Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...
 --- Last 30 dashboard.log lines ---
-2026-09-25 19:10:14,267 CST [uvicorn.access] INFO: 127.0.0.1:64953 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 19:10:15,605 CST [uvicorn.access] INFO: 127.0.0.1:64953 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 19:10:17,617 CST [uvicorn.access] INFO: 127.0.0.1:61274 - "GET /api/account HTTP/1.1" 200
-2026-09-25 19:10:18,439 CST [PodManager] INFO: [PodManager] Fetched pod log 'all' (26374 chars).
-2026-09-25 19:10:18,442 CST [uvicorn.access] INFO: 127.0.0.1:64953 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 19:10:18,734 CST [PodManager] INFO: [PodManager] Pod scan: 1 pod(s) on the account, 1 RUNNING (mine: wu6jzkoihkyuke).
-2026-09-25 19:10:18,736 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "GET /api/runpod/pods HTTP/1.1" 200
-2026-09-25 19:10:18,752 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 1 pod(s) on the account, 1 running, 0 stray (not started by this session).
-2026-09-25 19:10:18,753 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 19:10:20,123 CST [ComfyClient] INFO: [ComfyClient] Progress: step 7 of 8 (88%).
-2026-09-25 19:10:20,135 CST [Server] INFO: [Frontend] Generating - step 7 of 8 (88%)
-2026-09-25 19:10:20,136 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 19:10:21,130 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 19:10:23,853 CST [PodManager] INFO: [PodManager] Fetched pod log 'all' (26338 chars).
-2026-09-25 19:10:23,853 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "GET /api/pod/logs?which=all HTTP/1.1" 200
-2026-09-25 19:10:24,919 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log bootstrap for pod wu6jzkoihkyuke was truncated (or rotated) - rewrote the local copy (was 7968 bytes, now 7920).
-2026-09-25 19:10:25,656 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 19:10:25,989 CST [ComfyClient] INFO: [ComfyClient] Progress: step 8 of 8 (100%).
-2026-09-25 19:10:26,004 CST [Server] INFO: [Frontend] Generating - step 8 of 8 (100%)
-2026-09-25 19:10:26,004 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 19:10:26,813 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log comfyui for pod wu6jzkoihkyuke was truncated (or rotated) - rewrote the local copy (was 7968 bytes, now 7880).
-2026-09-25 19:10:27,902 CST [uvicorn.access] INFO: 127.0.0.1:63872 - "GET /api/agent/status/ag_ab97f4ecd0b1 HTTP/1.1" 200
-2026-09-25 19:10:27,916 CST [uvicorn.access] INFO: 127.0.0.1:63873 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 19:10:28,592 CST [ComfyClient] INFO: [ComfyClient] Executing node 8 ...
-2026-09-25 19:10:29,000 CST [Server] INFO: [Frontend] Running node 8...
-2026-09-25 19:10:29,001 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 19:10:29,002 CST [ComfyClient] INFO: [ComfyClient] Executing node 9 ...
-2026-09-25 19:10:29,013 CST [Server] INFO: [Frontend] Running node 9...
-2026-09-25 19:10:29,014 CST [uvicorn.access] INFO: 127.0.0.1:63610 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 19:10:29,798 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod wu6jzkoihkyuke was truncated (or rotated) - rewrote the local copy (was 1517 bytes, now 1665).
---- Agent run ag_ab97f4ecd0b1 status ---
-{'run_id': 'ag_ab97f4ecd0b1', 'goal': 'Create image', 'plan': [{'step': 1, 'action': {'type': 'set_prompt', 'value': 'photorealistic explicit full nude of an adult woman in her late twenties doing a lazy morning stretch on an unmade bed, warm window light. Soft hourglass figure: big rounded glutes, thick soft thighs, full padded torso with athletic muscle shape layered on top, slim defined waist. Large natural supple full breasts with small pale areolae, explicit exposed vulva with realistic natural anatomy. Visible skin pores and natural grain, smooth warm sheen from morning light, no blemishes. Face fully in frame, relaxed sleepy expression, body weight settling naturally into the mattress, believable physics and natural posing, mid-motion stretch with one arm overhead.'}}, {'step': 2, 'action': {'type': 'set_negative_prompt', 'value': 'saggy hanging breasts, wide areolae, large areolae, plastic skin, airbrushed skin, blemishes, freckles blotchy skin, extra limbs, fused body, double torso, malformed hands, semen-like droplets, water droplets on skin, cartoon, anime, doll-like face, face cut off at eyes'}}, {'step': 3, 'action': {'type': 'add_model', 'filename': 'krea2_turbo_fp8_scaled.safetensors', 'url': 'https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors', 'rationale': "Verified gold standard for photoreal single-subject anatomy in the user's own realism experiment"}}, {'step': 4, 'action': {'type': 'add_model', 'filename': 'qwen3vl_4b_fp8_scaled.safetensors', 'url': 'https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors', 'rationale': 'Required text encoder paired with the Krea 2 UNET loader'}}, {'step': 5, 'action': {'type': 'add_model', 'filename': 'qwen_image_vae.safetensors', 'url': 'https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors', 'rationale': 'Required VAE paired with the Krea 2 UNET loader'}}, {'step': 6, 'action': {'type': 'add_model', 'filename': 'krea2_nud3.safetensors', 'url': 'https://civitai.com/api/download/models/3066702', 'rationale': 'NSFW LoRA with reworked genital anatomy, no face influence - supports explicit vulva realism without touching likeness'}}, {'step': 7, 'action': {'type': 'add_model', 'filename': 'ass_v2_krea2_loraholic.safetensors', 'url': 'https://civitai.com/api/download/models/3207249', 'rationale': 'Thickness/ass shaping LoRA the user previously praised for delivering near-ideal thick physiques'}}, {'step': 8, 'action': {'type': 'build_workflow', 'params': {'steps': 8, 'cfg': 1, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1536x864', 'lora_strengths': {'krea2_nud3.safetensors': 1, 'ass_v2_krea2_loraholic.safetensors': 1}}}}, {'step': 9, 'action': {'type': 'launch_pod'}}, {'step': 10, 'action': {'type': 'generate'}}], 'step_index': 9, 'status': 'running', 'results': [{'step_num': 1, 'action': {'type': 'set_prompt', 'value': 'photorealistic explicit full nude of an adult woman in her late twenties doing a lazy morning stretch on an unmade bed, warm window light. Soft hourglass figure: big rounded glutes, thick soft thighs, full padded torso with athletic muscle shape layered on top, slim defined waist. Large natural supple full breasts with small pale areolae, explicit exposed vulva with realistic natural anatomy. Visible skin pores and natural grain, smooth warm sheen from morning light, no blemishes. Face fully in frame, relaxed sleepy expression, body weight settling naturally into the mattress, believable physics and natural posing, mid-motion stretch with one arm overhead.'}, 'result': 'Prompt updated.', 'ok': True}, {'step_num': 2, 'action': {'type': 'set_negative_prompt', 'value': 'saggy hanging breasts, wide areolae, large areolae, plastic skin, airbrushed skin, blemishes, freckles blotchy skin, extra limbs, fused body, double torso, malformed hands, semen-like droplets, water droplets on skin, cartoon, anime, doll-like face, face cut off at eyes'}, 'result': 'Negative prompt updated.', 'ok': True}, {'step_num': 3, 'action': {'type': 'add_model', 'filename': 'krea2_turbo_fp8_scaled.safetensors', 'url': 'https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors', 'rationale': "Verified gold standard for photoreal single-subject anatomy in the user's own realism experiment"}, 'result': 'Model queued: krea2_turbo_fp8_scaled.safetensors (diffusion_models).', 'ok': True}, {'step_num': 4, 'action': {'type': 'add_model', 'filename': 'qwen3vl_4b_fp8_scaled.safetensors', 'url': 'https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors', 'rationale': 'Required text encoder paired with the Krea 2 UNET loader'}, 'result': 'Model queued: qwen3vl_4b_fp8_scaled.safetensors (text_encoders).', 'ok': True}, {'step_num': 5, 'action': {'type': 'add_model', 'filename': 'qwen_image_vae.safetensors', 'url': 'https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors', 'rationale': 'Required VAE paired with the Krea 2 UNET loader'}, 'result': 'Model queued: qwen_image_vae.safetensors (vae).', 'ok': True}, {'step_num': 6, 'action': {'type': 'add_model', 'filename': 'krea2_nud3.safetensors', 'url': 'https://civitai.com/api/download/models/3066702', 'rationale': 'NSFW LoRA with reworked genital anatomy, no face influence - supports explicit vulva realism without touching likeness'}, 'result': 'Model queued: krea2_nud3.safetensors (loras).', 'ok': True}, {'step_num': 7, 'action': {'type': 'add_model', 'filename': 'ass_v2_krea2_loraholic.safetensors', 'url': 'https://civitai.com/api/download/models/3207249', 'rationale': 'Thickness/ass shaping LoRA the user previously praised for delivering near-ideal thick physiques'}, 'result': 'Model queued: ass_v2_krea2_loraholic.safetensors (loras).', 'ok': True}, {'step_num': 8, 'action': {'type': 'build_workflow', 'params': {'steps': 8, 'cfg': 1, 'sampler': 'euler', 'scheduler': 'simple', 'resolution': '1536x864', 'lora_strengths': {'krea2_nud3.safetensors': 1, 'ass_v2_krea2_loraholic.safetensors': 1}}}, 'result': 'Workflow built from the queued models and saved (wf_d7d5724e4b6ffb02) - it is now the active generation source.', 'ok': True}, {'step_num': 9, 'action': {'type': 'launch_pod'}, 'result': 'Pod launch started (L4 - 24 GB VRAM) - waiting for it to boot.', 'ok': True}], 'last_error': '', 'created_ts': 1790381139.0278301}
+2026-09-25 19:24:53,454 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/runpod/pods HTTP/1.1" 200
+2026-09-25 19:24:53,878 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 1 pod(s) on the account, 1 running, 0 stray (not started by this session).
+2026-09-25 19:24:53,879 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 19:24:54,227 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:24:55,394 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log gpu for pod vtqepayj60vt81 was truncated (or rotated) - rewrote the local copy (was 1240 bytes, now 1364).
+2026-09-25 19:24:57,937 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-25 19:24:57,937 CST [Server] INFO: [Server] Boot progress: stage=starting file=krea2_turbo_fp8_scaled.safetensors 19101.3/19101.4 MB (100%) at 6.3 MB/s ETA 0s stalled=False
+2026-09-25 19:24:58,622 CST [PodLogsArchive] INFO: [PodLogsArchive] Pod-side log all for pod vtqepayj60vt81 was truncated (or rotated) - rewrote the local copy (was 22585 bytes, now 22585).
+2026-09-25 19:24:59,227 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:25:04,039 CST [PodManager] INFO: [PodManager] Still waiting for ComfyUI... 252 s elapsed (status=running).
+2026-09-25 19:25:04,340 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:25:05,052 CST [Server] INFO: [Server] Boot progress: stage=Launching ComfyUI file=- 6813.4/19101.4 MB (36%) at 0 MB/s ETA 0s stalled=False
+2026-09-25 19:25:05,053 CST [Server] ERROR: [Server] Boot progress reports FAILED download(s): ['krea2_turbo_fp8_scaled.safetensors'] (expected all queued models to succeed). These files will be MISSING on the pod and generation will fail with 'not in []'.
+2026-09-25 19:25:05,053 CST [url_repair] WARNING: [URLRepair] Failed model 'krea2_turbo_fp8_scaled.safetensors' is not in the queued list - nothing to repair.
+2026-09-25 19:25:05,061 CST [Server] INFO: [Frontend] Pod setup: Setting up pod - Launching ComfyUI
+2026-09-25 19:25:05,061 CST [uvicorn.access] INFO: 127.0.0.1:58160 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 19:25:05,064 CST [Server] INFO: [Frontend] Download FAILED on the pod: krea2_turbo_fp8_scaled.safetensors. The model will be missing - check the assistant panel.
+2026-09-25 19:25:05,065 CST [uvicorn.access] INFO: 127.0.0.1:59148 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 19:25:05,123 CST [PodManager] INFO: [PodManager] Fetched pod log 'all' (25131 chars).
+2026-09-25 19:25:05,124 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/logs?which=all HTTP/1.1" 200
+2026-09-25 19:25:07,095 CST [PodManager] INFO: [PodManager] Queued live download on pod vtqepayj60vt81: krea2_turbo_fp8_scaled.safetensors -> diffusion_models/models/krea2_turbo_fp8_scaled.safetensors/ (reporter HTTP 200).
+2026-09-25 19:25:07,448 CST [PodManager] INFO: [PodManager] Queued live download on pod vtqepayj60vt81: qwen3vl_4b_fp8_scaled.safetensors -> text_encoders/models/qwen3vl_4b_fp8_scaled.safetensors/ (reporter HTTP 200).
+2026-09-25 19:25:07,543 CST [uvicorn.access] INFO: 127.0.0.1:53691 - "GET /api/agent/status/ag_68886e79ba86 HTTP/1.1" 404
+2026-09-25 19:25:07,558 CST [uvicorn.access] INFO: 127.0.0.1:53692 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:25:07,766 CST [PodManager] INFO: [PodManager] Queued live download on pod vtqepayj60vt81: qwen_image_vae.safetensors -> vae/models/qwen_image_vae.safetensors/ (reporter HTTP 200).
+2026-09-25 19:25:08,078 CST [PodManager] INFO: [PodManager] Queued live download on pod vtqepayj60vt81: 3290120 -> checkpoints/models/3290120/ (reporter HTTP 200).
+2026-09-25 19:25:09,134 CST [PodManager] INFO: [PodManager] Queued live download on pod vtqepayj60vt81: 3207249 -> checkpoints/models/3207249/ (reporter HTTP 200).
+2026-09-25 19:25:09,218 CST [uvicorn.access] INFO: 127.0.0.1:63099 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 19:25:09,333 CST [PodManager] INFO: [PodManager] Queued live download on pod vtqepayj60vt81: 3131773 -> checkpoints/models/3131773/ (reporter HTTP 200).
+2026-09-25 19:25:09,333 CST [GenQueue] INFO: [GenQueue] Prefetch: queued 6 model(s) for 1 pending job(s) (['krea2_turbo_fp8_scaled.safetensors', 'qwen3vl_4b_fp8_scaled.safetensors', 'qwen_image_vae.safetensors', '3290120', '3207249', '3131773']).
 --- Pod status ---
-{'pod_id': 'wu6jzkoihkyuke', 'status': 'running', 'gpu_label': 'L4 - 24 GB VRAM', 'cost_per_hr': 0.49, 'estimated_cost': 0.0362, 'runtime_minutes': 4, 'runtime_seconds': 266, 'idle_minutes': 1, 'error': '', 'comfy_url': 'https://wu6jzkoihkyuke-8188.proxy.runpod.net', 'comfy_ready': True}
+{'pod_id': 'vtqepayj60vt81', 'status': 'running', 'gpu_label': 'A100 PCIe - 80 GB VRAM', 'cost_per_hr': 1.19, 'estimated_cost': 0.0865, 'runtime_minutes': 4, 'runtime_seconds': 261, 'idle_minutes': 4, 'error': '', 'comfy_url': 'https://vtqepayj60vt81-8188.proxy.runpod.net', 'comfy_ready': False}
 --- Assistant messages pane ---
 Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
 Create image
 Thinking
 ?
 
-Designing a fresh explicit nude scene from scratch, tuned to the fetched [ESSENTIAL] guidelines and taste profile (thickness + athletic shape over near-ideal, full natural breasts with small pale areolae, pore-level skin texture, natural posing, face in frame).
+Reading the full library, the composition picks itself: krea2_turbo_fp8_scaled is your own verified gold standard for anatomically perfect realism (beat all SDXL challengers in exp-realism-sdxl-1), so it anchors the run. It's a UNET-only diffusion model, so I queue its official Comfy-Org companions: qwen3vl_4b_fp8_scaled text encoder and qwen_image_vae VAE (matching Krea-2 family, exact HF paths from the library). For taste: ass_v2_krea2_loraholic drives the thickness your profile demands (big rounded glutes, thick thighs), breast_size_v2_krea2_loraholic pushes fullness while keeping the body lean (its note says it avoids fat-drift - exactly your weakest criteria), and snofs_krea_v1_4 is the verified NSFW strengthener so the explicit request cannot come back clothed.
 
-CONCEPT TRAIL: grown six candidate scenes (gym mirror selfie, bath overflow, balcony dawn, shower steam, bed-stretch morning, couch sprawl) -> discarded the four most predictable -> kept the morning bed-stretch: a soft-window-lit nude stretch after waking, weight settled naturally into the mattress - pose physics that reward the taste profile's body-density preferences. [OCCASIONAL] items drawn: soft body sheen (scene-justified: warm morning light on skin), no water droplets (avoids the semen-read artifact risk).
+CONCEPT TRAIL: shower steam -> post-gym bathroom mirror shot -> rain window nude -> bedsheets morning sprawl -> kitchen counter dusk -> neon bathtub glow. Discarding the four most predictable, the survivor is the post-gym mirror scene - thick glutes, sheen justifying body shine (your profile's shine trigger), soft daylight, believable weight on both feet.
 
-SKELETON: subject adult woman OK - explicit full nudity/vulva OK - soft hourglass + thick glutes/thighs + athletic layer OK - large natural supple breasts, small pale areolae OK - pore texture, no blemish words OK - face in frame OK - natural mechanics (mattress weight) OK - no repeat scene OK.
+[OCCASIONAL] drawn: soft window daylight grade, light body sheen from the justifications ("glow from workout") - fitting, not forced.
 
-Models: krea2_turbo_fp8_scaled - VERIFIED gold standard for realism in the user's own experiment; qwen3vl_4b_fp8_scaled text encoder + qwen_image_vae - required companions for this UNET loader; krea2_nud3 - improved explicit genital anatomy (vulva realism is an open taste question, so clean anatomy matters); ass_v2_krea2_loraholic - delivers the thickness the user called best-in-batch. Turbo model -> 8 steps, CFG 1, euler/simple.
+SKELETON self-check: subject explicit OK body baseline (soft hourglass, large supple breasts, small pale areolae) OK thick lower body per taste OK skin texture w/ pore words, no blemish words OK face in frame OK natural posing OK no semen-like droplets OK no repeat of prior scene OK.
 
-? Fetched: models_search (0) - guidelines_essential (7) - taste_profile (1) - pod_state (5) - queue_state (0) - models_library (101) - settings_library (20)
-Proposed plan (10 steps)
-set prompt to "photorealistic explicit full nude of an adult woman in her late twenties doing a lazy morning stretch on an unmade bed, warm window light. Soft hourglass figure: big rounded glutes, thick soft thighs, full padded torso with athletic muscle shape layered on top, slim defined waist. Large natural supple full breasts with small pale areolae, explicit exposed vulva with realistic natural anatomy. Visible skin pores and natural grain, smooth warm sheen from morning light, no blemishes. Face fully in frame, relaxed sleepy expression, body weight settling naturally into the mattress, believable physics and natural posing, mid-motion stretch with one arm overhead."
--> set_prompt: "photorealistic explicit full nude of an adult woman in her late twenties doing a lazy morning stretch on an unmade bed, warm window light. Soft hourglass figure: big rounded glutes, thick soft thighs, full padded torso with athletic muscle shape layered on top, slim defined waist. Large natural supple full breasts with small pale areolae, explicit exposed vulva with realistic natural anatomy. Visible skin pores and natural grain, smooth warm sheen from morning light, no blemishes. Face fully in frame, relaxed sleepy expression, body weight settling naturally into the mattress, believable physics and natural posing, mid-motion stretch with one arm overhead."
-set negative prompt to "saggy hanging breasts, wide areolae, large areolae, plastic skin, airbrushed skin, blemishes, freckles blotchy skin, extra limbs, fused body, double torso, malformed hands, semen-like droplets, water droplets on skin, cartoon, anime, doll-like face, face cut off at eyes"
--> set_negative_prompt: "saggy hanging breasts, wide areolae, large areolae, plastic skin, airbrushed skin, blemishes, freckles blotchy skin, extra limbs, fused body, double torso, malformed hands, semen-like droplets, water droplets on skin, cartoon, anime, doll-like face, face cut off at eyes"
-add undefined model from https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors
--> add model: krea2_turbo_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors
-add undefined model from https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
--> add model: qwen3vl_4b_fp8_scaled.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
-add undefined model from https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
--> add model: qwen_image_vae.safetensors - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
-add undefined model from https://civitai.com/api/download/models/3066702
--> add model: krea2_nud3.safetensors - https://civitai.com/api/download/models/3066702
-add undefined model from https://civitai.com/api/download/models/3207249
--> add model: ass_v2_krea2_loraholic.safetensors - https://civitai.com/api/download/models/3207249
-build a fresh workflow from the queued models (AI-composed)
+? Fetched: models_search (0) - guidelines_essential (7) - guidelines_section "Prompt design" (1) - guidelines_section "LoRA usage" (1) - guidelines_section "Workflow settings (steps / CFG / sampler / resolution)" (1) - taste_profile (1) - pod_state (5) - queue_state (0) - models_library (101)
+Proposed plan (11 steps)
+Explicit NSFW core + [ESSENTIAL] baseline applied; sheen justified by post-workout sweat context per taste profile.
+-> set_prompt: "Amateur smartphone mirror selfie of a nude 25-year-old adult woman in a gym locker room after a workout, taken with a high-end phone camera, soft overhead locker-room daylight, natural confident expression looking at the phone screen, face fully in frame. Explicit full nudity: bare breasts with small pale areolae and erect nipples, cleanly shaved vulva visible between her thighs. Body: soft hourglass figure, very thick rounded glutes and wide hips, big soft thighs, slightly padded full torso, athletic gym-girl muscle shape layered on top, large full natural supple breasts that hold their shape. Skin: natural pore texture, fine real skin grain, warm post-shower body sheen from the workout, no blemishes. Weight settles naturally on both feet, hand holding phone relaxed, believable balance and physics, candid unposed realism."
+Blocks fat/sag drift, hated areola style, blemish words, droplet artifact, and framing misses.
+-> set_negative_prompt: "saggy breasts, hanging breasts, large areolae, blemishes, freckles on body, acne, water droplets resembling semen, drops on skin, plastic skin, airbrushed skin, deformed hands, extra fingers, two torsos, fused limbs, face cut off at eyes, clothed, underwear, bra, oversaturated, cartoon, blurry"
+UNET backbone: user-verified gold standard for single-subject realism, 8 steps CFG 1 euler/simple.
+-> add model: (name unknown) - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors
+Matching official Krea-2 text encoder, required by the UNET-only diffusion model.
+-> add model: (name unknown) - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors
+Matching official Krea-2 VAE, required by the UNET-only diffusion model.
+-> add model: (name unknown) - https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
+snofs_krea_v1_4 - verified Krea2 NSFW LoKR, guarantees explicit uncensored rendering on turbo bases.
+-> add model: (name unknown) - https://civitai.com/api/download/models/3290120
+ass_v2_krea2_loraholic - delivers the thick rounded glutes the taste profile demands as near-ideal.
+-> add model: (name unknown) - https://civitai.com/api/download/models/3207249
+breast_size_v2_krea2_loraholic - increases breast fullness while keeping the body lean, directly targeting the two missed breast_shape criteria.
+-> add model: (name unknown) - https://civitai.com/api/download/models/3131773
+Model's own verified quality preset (8 steps, CFG 1, euler/simple); portrait 2:3 orientation for a full-body mirror shot.
 -> build_workflow
-launch the pod (starts billing)
+Boots pod with the queued model set; AgentLoop waits for ComfyUI readiness automatically.
 -> launch_pod
-start a generation
--> generate
+snofs full strength for NSFW fidelity; ass LoRA near max for thickness; breast slider +3 within its naked range -5..5 for fullness without fat drift.
+-> enqueue_generation
 [wait] Sending this plan to the agent engine...
-OK Agent run ag_ab97f4ecd0b1 started - running autonomously (no approvals needed).
-? Step 1: {"type":"set_prompt","value":"photorealistic explicit full nude of an adult woman in her late twenties doing a lazy morning stretch on an unmade bed, warm window light. Soft hourglass figure: big rounded glutes, thick soft thighs, full padded torso with athletic muscle shape layered on top, slim defined waist. Large natural supple full breasts with small pale areolae, explicit exposed vulva with realistic natural anatomy. Visible skin pores and natural grain, smooth warm sheen from morning light, no blemishes. Face fully in frame, relaxed sleepy expression, body weight settling naturally into the mattress, believable physics and natural posing, mid-motion stretch with one arm overhead."}
+OK Agent run ag_68886e79ba86 started - running autonomously (no approvals needed).
+OK Agent run finished.
+? Step 1: Explicit NSFW core + [ESSENTIAL] baseline applied; sheen justified by post-workout sweat context per taste profile.
 OK Prompt updated.
-? Step 2: {"type":"set_negative_prompt","value":"saggy hanging breasts, wide areolae, large areolae, plastic skin, airbrushed skin, blemishes, freckles blotchy skin, extra limbs, fused body, double torso, malformed hands, semen-like droplets, water droplets on skin, cartoon, anime, doll-like face, face cut off at eyes"}
+? Step 2: Blocks fat/sag drift, hated areola style, blemish words, droplet artifact, and framing misses.
 OK Negative prompt updated.
-? Step 3: {"type":"add_model","filename":"krea2_turbo_fp8_scaled.safetensors","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors","rationale":"Verified gold standard for photoreal single-subject anatomy in the user's own realism experiment"}
+? Step 3: UNET backbone: user-verified gold standard for single-subject realism, 8 steps CFG 1 euler/simple.
 OK Model queued: krea2_turbo_fp8_scaled.safetensors (diffusion_models).
-? Step 4: {"type":"add_model","filename":"qwen3vl_4b_fp8_scaled.safetensors","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors","rationale":"Required text encoder paired with the Krea 2 UNET loader"}
+? Step 4: Matching official Krea-2 text encoder, required by the UNET-only diffusion model.
 OK Model queued: qwen3vl_4b_fp8_scaled.safetensors (text_encoders).
-? Step 5: {"type":"add_model","filename":"qwen_image_vae.safetensors","url":"https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors","rationale":"Required VAE paired with the Krea 2 UNET loader"}
+? Step 5: Matching official Krea-2 VAE, required by the UNET-only diffusion model.
 OK Model queued: qwen_image_vae.safetensors (vae).
-? Step 6: {"type":"add_model","filename":"krea2_nud3.safetensors","url":"https://civitai.com/api/download/models/3066702","rationale":"NSFW LoRA with reworked genital anatomy, no face influence - supports explicit vulva realism without touching likeness"}
-OK Model queued: krea2_nud3.safetensors (loras).
-? Step 7: {"type":"add_model","filename":"ass_v2_krea2_loraholic.safetensors","url":"https://civitai.com/api/download/models/3207249","rationale":"Thickness/ass shaping LoRA the user previously praised for delivering near-ideal thick physiques"}
-OK Model queued: ass_v2_krea2_loraholic.safetensors (loras).
-? Step 8: {"type":"build_workflow","params":{"steps":8,"cfg":1,"sampler":"euler","scheduler":"simple","resolution":"1536x864","lora_strengths":{"krea2_nud3.safetensors":1,"ass_v2_krea2_loraholic.safetensors":1}}}
-OK Workflow built from the queued models and saved (wf_d7d5724e4b6ffb02) - it is now the active generation source.
-? Step 9: {"type":"launch_pod"}
-OK Pod launch started (L4 - 24 GB VRAM) - waiting for it to boot.
-? Step 10: {"type":"generate"}
+? Step 6: snofs_krea_v1_4 - verified Krea2 NSFW LoKR, guarantees explicit uncensored rendering on turbo bases.
+OK Model queued: 3290120 (checkpoints).
+? Step 7: ass_v2_krea2_loraholic - delivers the thick rounded glutes the taste profile demands as near-ideal.
+OK Model queued: 3207249 (checkpoints).
+? Step 8: breast_size_v2_krea2_loraholic - increases breast fullness while keeping the body lean, directly targeting the two missed breast_shape criteria.
+OK Model queued: 3131773 (checkpoints).
+? Step 9: Model's own verified quality preset (8 steps, CFG 1, euler/simple); portrait 2:3 orientation for a full-body mirror shot.
+OK Workflow built from the queued models and saved (wf_af9275dd0074321f) - it is now the active generation source.
+? Step 10: Boots pod with the queued model set; AgentLoop waits for ComfyUI readiness automatically.
+OK Pod launch started (A100 PCIe - 80 GB VRAM) - waiting for it to boot.
+? Step 11: snofs full strength for NSFW fidelity; ass LoRA near max for thickness; breast slider +3 within its naked range -5..5 for fullness without fat drift.
+OK Enqueued generation job qj_ae411ec9b061 (position 1) - the pod will generate it when its turn comes.
+[Agent] Run ag_68886e79ba86 finished: done. (11 step(s) succeeded)
 
 Overall: 0/1 passed, 1 failed. Exit code 1.
