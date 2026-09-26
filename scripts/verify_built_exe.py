@@ -302,6 +302,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("plan ends with enqueue_generation (2026-09-25)", "MUST END with enqueue_generation", "string"),
         ("per-LoRA strengths in enqueue params (2026-09-25)", "is DROPPED (the LoRAs then run at the shared default)", "string"),
         ("use the model's documented settings rule (2026-09-25)", "USE THE MODEL'S OWN DOCUMENTED SETTINGS", "string"),
+        # 2026-09-25 (bug fix, seen live run ag_29b8110bc31a): the AI put the
+        # prompt only in set_prompt, so the enqueue job's params had NO prompt
+        # and the queue built an EMPTY-prompt graph (a random image). The job
+        # must be self-contained.
+        ("enqueue job must carry the prompt (2026-09-25)", "THE ENQUEUE JOB MUST BE SELF-CONTAINED", "string"),
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
         # 2026-09-25 (bug fix, seen live run ag_4eb6d9b4f8b1): the model emitted
         # set_prompt with the text under "prompt" instead of "value", so the

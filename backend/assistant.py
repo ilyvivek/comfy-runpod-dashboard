@@ -2036,10 +2036,18 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   next step — never add a "wait" step.
 - POD AUTO-STOP: a pod your plan launches is ALWAYS terminated when the plan completes — never
   add a terminate_pod step.
-- FORM-FILL CANONICAL RULE: a generation plan carries ONLY set_prompt + set_negative_prompt.
-  EVERY numeric setting (steps, cfg, sampler, scheduler, seed, resolution, lora_strength) rides
-  inside the build_workflow / enqueue_generation params. NEVER emit set_steps / set_cfg /
+- FORM-FILL CANONICAL RULE: a generation plan carries ONLY set_prompt + set_negative_prompt as
+  STEPS. EVERY numeric setting (steps, cfg, sampler, scheduler, seed, resolution, lora_strength)
+  rides inside the build_workflow / enqueue_generation params. NEVER emit set_steps / set_cfg /
   set_sampler / set_scheduler / set_seed / set_resolution as plan steps.
+- THE ENQUEUE JOB MUST BE SELF-CONTAINED (HARD RULE): the enqueue_generation params MUST ALSO
+  carry "prompt" and "negative_prompt" — the EXACT same text you put in set_prompt /
+  set_negative_prompt. The queue worker builds the graph from the JOB's params, so a job whose
+  params omit the prompt generates an EMPTY prompt (a random image with no subject). set_prompt
+  alone is NOT enough — always repeat the prompt + negative_prompt inside the enqueue params.
+- KEEP PER-LORA STRENGTHS MODEST: a slider LoRA at an extreme value (e.g. -4) can wreck the whole
+  image. Prefer small nudges (roughly -1.5..1.5) unless the model's own note documents a wider
+  working range.
 - PLAN, NOT SINGLE ACTIONS: for a create/generate request ALWAYS reply with an app-plan — NEVER
   a bare launch_pod or generate action (a bare generate fires while ComfyUI is still booting).
 - MULTI-IMAGE: for "generate N images" emit N enqueue_generation steps, each with its OWN
