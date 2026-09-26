@@ -566,7 +566,8 @@ Guidelines:
   model search that returns matching records is enough to choose from; stop
   searching once the records in hand cover the concept. You choose how many
   searches to run — run the ones that add facts you still need, and move to the
-  plan once you have them. (added 2026-09-26 to cut deliberation time)
+  plan once you have them. Plan your searches together and put the queries you
+  need into the round you are already in. (added 2026-09-26 to cut deliberation time)
 
 Open questions:
 - (method itself is standing guidance; per-area questions live in each

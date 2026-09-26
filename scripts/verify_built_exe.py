@@ -296,6 +296,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("search-efficiently rule (2026-09-26)", "SEARCH EFFICIENTLY AND DECIDE FOR YOURSELF WHEN YOU HAVE ENOUGH", "string"),
         ("settings are a lookup rule (2026-09-26)", "settings are a lookup, not a deliberation", "string"),
         ("think about the delta rule (2026-09-26)", "Think about the delta only", "string"),
+        # 2026-09-26 (user mandate): cut output tokens — the app labels steps
+        # automatically (no note field), the thinking stays brief, and searches
+        # are planned together.
+        ("thinking-brevity rule (2026-09-26)", "Keep your thinking brief", "string"),
+        ("no step note field (2026-09-26)", "pauses there for the user to choose; the app labels the step automatically", "string"),
+        ("plan-searches-together rule (2026-09-26)", "Plan your searches together and put the queries you need", "string"),
         # 2026-09-25 (instruction fix, seen live runs ag_545a556d35ec + ag_c137823b512d):
         # the AI omitted the settings from the enqueue params (the queue rebuilt with
         # Flux-era defaults) and emitted add_model as separate cards beside a plan
@@ -540,6 +546,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # AI during a generation, and the map emphasizes search efficiency.
         ("speed-discipline in create-image map (2026-09-26)", "guidelines_section \"Speed discipline\"", "string"),
         ("search-efficiently in request map (2026-09-26)", "Search efficiently and decide for yourself when you have enough", "string"),
+        ("plan-searches-together in request map (2026-09-26)", "plan your searches together and put the queries you need into the round you are already in", "string"),
         ("consent-gated fetchers (2026-09-25)", "CONSENT-GATED", "string"),
         # 2026-09-25 (user mandate: unified store + persisted dead flag): the
         # model-line renderer flags URLs found in the persisted never-again
@@ -787,6 +794,10 @@ def main() -> int:
         # the dist copies (backend + dist synced).
         ("dist/assistant_guidelines.md", "WRITE EACH THING ONCE"),
         ("dist/assistant_guidelines.md", "SEARCH EFFICIENTLY, DECIDE WHEN YOU HAVE ENOUGH"),
+        # 2026-09-26 (user mandate): the note-field removal + the plan-searches-
+        # together clause in the dist copies (backend + dist synced).
+        ("dist/assistant_knowledge.md", "pauses there for the user to choose; the app labels the step automatically"),
+        ("dist/assistant_guidelines.md", "Plan your searches together and put the queries you"),
     ]
     for path, marker in data_file_markers:
         try:

@@ -1532,8 +1532,8 @@ this plan yet — leave it out and say so.
 ### PLAN RULES
 
 - Each step's "action" is one of the normal action types above.
-- Steps that need a user decision (like picking a model from browse results)
-  are marked with a note; the app pauses there for the user to choose.
+- A step that needs a user decision (like picking a model from browse results)
+  pauses there for the user to choose; the app labels the step automatically.
 - AUTONOMY (user mandate 2026-09-21): the plan runs immediately with NO
   approval — every step executes automatically. The plan is shown read-only
   in the UI so the user can watch. Any pod you launch is auto-terminated when
