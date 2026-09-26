@@ -278,6 +278,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("plan ends with enqueue_generation (2026-09-25)", "MUST END with enqueue_generation", "string"),
         ("per-LoRA strengths in enqueue params (2026-09-25)", "is DROPPED (the LoRAs then run at the shared default)", "string"),
         ("use the model's documented settings rule (2026-09-25)", "USE THE MODEL'S OWN DOCUMENTED SETTINGS", "string"),
+        # 2026-09-25 (instruction fix, seen live runs ag_545a556d35ec + ag_c137823b512d):
+        # the AI omitted the settings from the enqueue params (the queue rebuilt with
+        # Flux-era defaults) and emitted add_model as separate cards beside a plan
+        # (build_workflow found an empty queue). Both fixed via AI instructions only.
+        ("enqueue params carry settings rule (2026-09-25)", "AND every numeric setting you chose", "string"),
+        ("add_model inside the plan rule (2026-09-25)", "The add_model steps MUST be INSIDE the plan too", "string"),
         # 2026-09-25 (bug fix, seen live run ag_29b8110bc31a): the AI put the
         # prompt only in set_prompt, so the enqueue job's params had NO prompt
         # and the queue built an EMPTY-prompt graph (a random image). The job

@@ -2045,15 +2045,21 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   rides inside the build_workflow / enqueue_generation params. NEVER emit set_steps / set_cfg /
   set_sampler / set_scheduler / set_seed / set_resolution as plan steps.
 - THE ENQUEUE JOB MUST BE SELF-CONTAINED (HARD RULE): the enqueue_generation params MUST ALSO
-  carry "prompt" and "negative_prompt" — the EXACT same text you put in set_prompt /
-  set_negative_prompt. The queue worker builds the graph from the JOB's params, so a job whose
-  params omit the prompt generates an EMPTY prompt (a random image with no subject). set_prompt
-  alone is NOT enough — always repeat the prompt + negative_prompt inside the enqueue params.
+  carry "prompt", "negative_prompt", AND every numeric setting you chose — "steps", "cfg",
+  "sampler", "scheduler", "resolution" (and "seed" if you set one). The queue worker builds the
+  graph from the JOB's params ALONE, so a job whose params omit the prompt generates an EMPTY
+  prompt (a random image with no subject), and a job whose params omit steps/cfg falls back to
+  generic defaults (a slow, wrong-looking render that can miss the time budget). set_prompt /
+  build_workflow alone are NOT enough — always repeat the prompt, negative_prompt, and the
+  settings inside the enqueue params.
 - KEEP PER-LORA STRENGTHS MODEST: a slider LoRA at an extreme value (e.g. -4) can wreck the whole
   image. Prefer small nudges (roughly -1.5..1.5) unless the model's own note documents a wider
   working range.
 - PLAN, NOT SINGLE ACTIONS: for a create/generate request ALWAYS reply with an app-plan — NEVER
   a bare launch_pod or generate action (a bare generate fires while ComfyUI is still booting).
+  The add_model steps MUST be INSIDE the plan too — NEVER emit add_model as separate approval
+  cards alongside a generation plan. The plan runs AUTONOMOUSLY (no card approval), so a plan
+  whose models are separate cards finds an EMPTY queue at build_workflow and fails.
 - MULTI-IMAGE: for "generate N images" emit N enqueue_generation steps, each with its OWN
   models + params.
 - JSON-ESCAPING: every string value in the plan JSON (prompt, negative_prompt, note, url,

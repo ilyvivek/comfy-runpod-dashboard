@@ -1401,6 +1401,14 @@ set_prompt → set_negative_prompt → add_model (real URLs) → build_workflow 
   auto-pick — you have NO GPU control and must NEVER emit a set_gpu step.
 - Do NOT end the plan at add_model — carry it through to generate so the user
   sees the whole path and approves it at once.
+- The add_model steps MUST be INSIDE the plan — NEVER emit add_model as separate
+  approval cards alongside a generation plan. The plan runs AUTONOMOUSLY (no card
+  approval), so a plan whose models are separate cards finds an EMPTY queue at
+  build_workflow and fails.
+- THE ENQUEUE JOB IS SELF-CONTAINED: the enqueue_generation params MUST repeat
+  the prompt, the negative_prompt, AND the numeric settings (steps / cfg /
+  sampler / scheduler / resolution) — the queue worker builds the graph from the
+  JOB's params ALONE, so anything omitted falls back to generic defaults.
 
 Full-plan example:
 

@@ -1,5 +1,8 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 150 (2026-09-26) — "BEHAVE LIKE YESTERDAY" STREAK GOAL MET: 3 CONSECUTIVE IN-CAP NUDE IMAGES; TWO FAILURES FIXED VIA AI INSTRUCTIONS ONLY (exe REBUILT + ALL MARKERS IN BUNDLE):**
+continued the session-149 campaign (user-authorized pod spending). RESULT: 3 CONSECUTIVE in-cap image generations (20:11 → 3:05, 20:16 → 3:08, 20:20 → 3:21), all PASS 12/12, all explicit nudes on the gold-standard stack (krea2_turbo_fp8_scaled UNET + qwen3vl text_encoder + qwen_image_vae + LoRAs), all with correctly-typed models, all ending in enqueue_generation. TWO FAILURES FOUND + FIXED — VIA AI INSTRUCTIONS ONLY (user directive: change ONLY the AI instructions + context-fetch logic; NO other app code): (1) run 19:50 FAIL 10/11 — the AI's enqueue_generation params omitted steps/cfg/sampler/scheduler/resolution, so the queue worker rebuilt the graph with Flux-era defaults (28 steps, CFG 7) and blew the cap; FIX: the Tier 0 "ENQUEUE JOB MUST BE SELF-CONTAINED" rule now requires the numeric settings too. (2) run 20:02 ABORTED (user closed the app) — the AI emitted a COMBINED reply with 7 add_model actions as SEPARATE cards + a 5-step plan with NO add_model steps, so build_workflow found an EMPTY queue and failed; FIX: the Tier 0 "PLAN, NOT SINGLE ACTIONS" rule now says add_model MUST be INSIDE the plan. An earlier APP-CODE attempt to fix these (agent_loop enqueue settings fallback + assistant plan-merge) was REVERTED at the user's explicit direction. VERIFY: py_compile + build → ALL MARKERS IN BUNDLE (+2 new instruction markers). PENDING: see section 3BO.
+
 **START HERE — SESSION 149 (2026-09-25) — "BEHAVE LIKE YESTERDAY" CAMPAIGN: 2 CONSECUTIVE IN-CAP NUDE IMAGES; APP-CODE CHANGES REVERTED, FIXED VIA AI INSTRUCTIONS + FETCH LOGIC ONLY (exe REBUILT + ALL MARKERS IN BUNDLE):**
 GOAL (user mandate): the app + AI agent must behave EXACTLY as yesterday (2026-09-24), except the AI now FETCHES its info instead of being fed it. Every run analysis must judge "did it behave like yesterday?". The user directed: change ONLY the AI instructions + context-fetch logic; NO other app code. RESULTS: 5 money-case runs. Run 1 FAIL 10/11 (LoRAs mis-typed as checkpoints; generation failed "clip input is invalid: None"). Run 2 FAIL 9/11 (gold-standard stack CORRECT; image saved 14 s AFTER the cap — slow 182 s boot). Run 3 FAIL 8/11 (plan ended with enqueue_generation + run finished fast; but the AI omitted add_model filenames → LoRAs typed checkpoints; slow 276 s boot). Run 4 FAIL 12/13 (image IN-CAP but a random BUILDING — the enqueue job's params had NO prompt → EMPTY-prompt graph). Run 5 FAIL 12/13 (image IN-CAP and CORRECT explicit nude; only the harness `teardown` check failed — a pod-termination timeout, not an app bug). STREAK: 2 consecutive in-cap generations (runs 4+5). ROOT CAUSES FOUND + FIXED (all via AI instructions / fetch logic / data, per the user's directive): (1) the AI put the prompt ONLY in set_prompt, so the enqueue_generation params had no prompt → the queue built an EMPTY-prompt graph (random image). FIX: Tier 0 now has a HARD RULE "THE ENQUEUE JOB MUST BE SELF-CONTAINED" — the enqueue params MUST repeat prompt + negative_prompt. (2) the AI omitted add_model filename/model_type → LoRAs typed as checkpoints. FIX: Tier 0 PLAN RULES now require BOTH filename AND model_type on every add_model. (3) the AI used the legacy `generate` (blocks the run ~5 min) instead of `enqueue_generation`. FIX: Tier 0 PLAN SHAPE now REQUIRES the plan to END with enqueue_generation. (4) the AI used draft settings (8 steps CFG 1) → weak prompt/negative adherence. FIX: Tier 0 now says use the model's BEST preset for a single final image + keep LoRA strengths modest. (5) the AI under-fetched the settings/prompting guidance. FIX: the create-image request-type map now also requires guidelines_section "Prompt design" / "LoRA usage" / "Workflow settings". (6) the persisted "never-again" URL flag (added 09-25) falsely condemned the LIVE gold-standard krea2_turbo URL (HTTP 200) → the AI refused it. FIX (DATA, not code): removed the false entry from dist/stall_history.json. APP-CODE REVERTS (user directive): backend/agent_loop.py, backend/recipe_library.py, backend/stall_history.py reverted to bfbfd1d; the _dead_flag changes in backend/assistant.py + backend/context_fetchers.py reverted; the NEVER-AGAIN knowledge text reverted (backend + dist). KEPT (allowed): all Tier 0 instruction changes + the request-type map change. VERIFY: py_compile + JSON validate + build → ALL MARKERS IN BUNDLE. PENDING: 1 more consecutive in-cap pass (streak 3); user verification of the run-5 image quality; the GPU-favorites question (see 3BO).
 
@@ -2993,26 +2996,44 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### 3BO. CONTEXT-FETCH REDESIGN — "BEHAVE LIKE YESTERDAY" CAMPAIGN (session 149, 2026-09-25 — 2 consecutive in-cap nude images; app-code reverted, fixed via instructions + fetch logic)
+### 3BO. CONTEXT-FETCH REDESIGN — "BEHAVE LIKE YESTERDAY" CAMPAIGN (session 150, 2026-09-26 — 3 CONSECUTIVE in-cap nude images ACHIEVED; fixed via AI instructions ONLY)
 
-STATUS: 5 money-case runs. The app now behaves like yesterday (fetching instead of being fed): the AI picks the
-gold-standard stack (krea2_turbo_fp8_scaled UNET + qwen3vl text_encoder + qwen_image_vae + LoRAs), types every
-model correctly, ends the plan with enqueue_generation (run finishes in seconds), and the image lands in-cap.
-Runs 4 + 5 both produced in-cap images; run 5's image is a correct explicit nude. The ONLY remaining harness
-failure is the `teardown` check (a pod-termination timeout in the harness, not an app bug).
+STATUS: STREAK GOAL MET — 3 CONSECUTIVE in-cap image generations (20:11 → 3:05, 20:16 → 3:08, 20:20 → 3:21),
+all PASS 12/12, all explicit nudes, all on the gold-standard stack (krea2_turbo_fp8_scaled UNET + qwen3vl
+text_encoder + qwen_image_vae + LoRAs), all with correctly-typed models, all ending in enqueue_generation.
+The app now behaves like yesterday (fetching instead of being fed).
 
-PENDING (next conversation — the user runs the harness; the AI must NOT):
-1. Run `.\venv\Scripts\python.exe scripts\test\run.py context_fetch_agent_generate` until 3 CONSECUTIVE in-cap
-   image generations (streak is at 2). After EVERY run read the ENTIRE dist/dashboard.log section + scan
-   dist/ai_confusions.jsonl. Judge each run against "did it behave like yesterday?".
-2. WATCH (GPU favorites): run 3 launched an A100 PCIe (not a favorite). Cause: the AI queued a large set at
-   2048x1152, so the "resolution-aware VRAM bump" raised the deploy VRAM floor to 63 GB — the user's favorites
-   (max 48 GB) were filtered out BEFORE the ladder, so they were never tried. Decide whether the AI should
-   request a smaller resolution (lower floor) or whether this is acceptable.
-3. WATCH (resolution): the AI's requested resolution (e.g. 1024x1536 portrait) is overridden to the model's max
-   2048x1152 (existing "RESOLUTION ALWAYS FOLLOWS THE MODEL" rule) — confirm this matches yesterday.
-4. WATCH (image quality): run 5's image is nude but the physique is heavier than the taste profile's "athletic
-   with slight padding" — a model/LoRA-strength outcome, not a fetch gap. Confirm with the user.
+TWO FAILURES FOUND + FIXED THIS SESSION — VIA AI INSTRUCTIONS ONLY (user directive: change ONLY the AI
+instructions + context-fetch logic; NO other app code):
+1. Run 19:50 FAIL 10/11: the AI's enqueue_generation params carried prompt/negative_prompt but NO
+   steps/cfg/sampler/scheduler/resolution, so the queue worker rebuilt the graph with Flux-era defaults
+   (28 steps, CFG 7, dpmpp_2m/karras) and blew the 5-minute cap. FIX (Tier 0 prompt + knowledge): the
+   "ENQUEUE JOB MUST BE SELF-CONTAINED" rule now requires the numeric settings too.
+2. Run 20:02 ABORTED (user closed the app): the AI emitted a COMBINED reply with 7 add_model actions as
+   SEPARATE approval cards + a 5-step plan with NO add_model steps, so build_workflow found an EMPTY queue
+   and failed; the self-correct loop started and the user closed the window. FIX (Tier 0 prompt + knowledge):
+   the "PLAN, NOT SINGLE ACTIONS" rule now says the add_model steps MUST be INSIDE the plan — never separate
+   cards beside a generation plan.
+NOTE: an earlier attempt to fix these in APP CODE (an enqueue settings fallback in agent_loop.py + a
+plan-merge in assistant.py) was REVERTED at the user's explicit direction — the app logic must stay exactly
+as it was yesterday; only the AI instructions + fetch logic may change.
+
+VERIFIED FACTS (2026-09-26):
+- The AI now reliably emits the full ordered plan (set_prompt → set_negative_prompt → add_model ×N →
+  build_workflow → launch_pod → enqueue_generation) with add_model INSIDE the plan.
+- The AI now reliably repeats the settings (steps/cfg/sampler/scheduler/resolution) in the enqueue params.
+- Boots: 63 s / 57 s / 53 s. Prompt→image: 3:05 / 3:08 / 3:21. All under the 5-minute cap.
+- No CONFUSION lines in any run; the confusion ledger holds only the known 2026-09-23 model-purpose UNKNOWNs.
+- The only remaining harness failure is the `teardown` check (a pod-termination timeout in the harness, not
+  an app bug) — it did not block the streak.
+
+PENDING (next conversation):
+1. WATCH (GPU favorites): a run launched an A40 (not a favorite) when the AI queued a large set at
+   2048x1152 — the resolution-aware VRAM bump raised the floor above the favorites' 48 GB. Decide whether
+   the AI should request a smaller resolution (lower floor) or whether this is acceptable.
+2. WATCH (resolution): the AI's requested resolution (e.g. 1024x1536 portrait) is overridden to the model's
+   max 2048x1152 (existing "RESOLUTION ALWAYS FOLLOWS THE MODEL" rule) — confirm this matches yesterday.
+3. WATCH (image quality): confirm the physique matches the taste profile's "athletic with slight padding".
 
 ### 3BO-OLD. CONTEXT-FETCH REDESIGN — MONEY-CASE RE-RUN (session 148, 2026-09-25 — plan order FIXED, new enqueue_generation bug FIXED)
 
