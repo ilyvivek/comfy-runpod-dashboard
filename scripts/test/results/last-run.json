@@ -1,7 +1,7 @@
 {
   "cases": [
     {
-      "name": "ai_agent_generate",
+      "name": "context_fetch_image_metadata",
       "ok": true,
       "status": "PASS",
       "results": [
@@ -16,52 +16,32 @@
           "evidence": "Assistant panel opened (driver mode: webview2)."
         },
         {
-          "name": "AI model set to the env-file default (OPENROUTER_MODEL)",
+          "name": "AI model set to the env-file default",
           "ok": true,
-          "evidence": "AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash)."
+          "evidence": "AI model set to the env default: z-ai/glm-5.3-flash."
         },
         {
-          "name": "Prompt sent to the AI agent (5-minute timer starts here)",
+          "name": "Two-phase fetch: the AI fetched the required data (image_metadata)",
           "ok": true,
-          "evidence": "Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min)."
+          "evidence": "Required fetches ran: {'image_metadata': True}. Fetches: ['[ContextFetch] images_recent query=\"\" -> 10 new result(s), 485 chars', '[ContextFetch] round 1/8: executed 1 fetch(es); feeding results back to the model.', '[ContextFetch] image_metadata query=\"010432_ComfyRunPod_00001_.png\" -> 1 new result(s), 1856 chars', '[ContextFetch] round 2/8: executed 1 fetch(es); feeding results back to the model.']"
         },
         {
-          "name": "AI proposes a plan and the agent run starts",
+          "name": "The AI produced its phase-2 reply (the turn completed)",
           "ok": true,
-          "evidence": "Plan card appeared; agent run id: ag_0afed7f3fcb0."
+          "evidence": "The AI produced its phase-2 reply after the fetch round(s)."
         },
         {
-          "name": "Pod launched with the plain base image (pre-built image OFF)",
+          "name": "The visible '\ud83d\udd0d Fetched:' receipt line rendered",
           "ok": true,
-          "evidence": "Log shows 'Baked image DISABLED by the user toggle' \u2014 the plain base image was used (fast path)."
+          "evidence": "The visible '\ud83d\udd0d Fetched:' receipt line rendered in the chat."
         },
         {
-          "name": "Pod booted quickly (ComfyUI ready)",
+          "name": "No generation plan for a non-generation request",
           "ok": true,
-          "evidence": "ComfyUI booted in 51 s (target: under 240 s)."
-        },
-        {
-          "name": "Agent runs the plan autonomously (no approval cards)",
-          "ok": true,
-          "evidence": "Run ag_0afed7f3fcb0 finished autonomously: [AgentLoop] Run ag_0afed7f3fcb0 finished but the generation queue still has 1 job(s) \u2014 pod stays up until the queue drains."
-        },
-        {
-          "name": "Image generated and saved to outputs/",
-          "ok": true,
-          "evidence": "Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\dist\\outputs\\2026-09-26\\010432_ComfyRunPod_00001_.png | Image landed within the 5-min cap."
-        },
-        {
-          "name": "Agent run finished with status 'done'",
-          "ok": true,
-          "evidence": "Run ag_0afed7f3fcb0 finished with status 'done'."
-        },
-        {
-          "name": "Diagnostic: the AI explains any improper context-fetch format",
-          "ok": true,
-          "evidence": "DIAGNOSTIC: no improper context-fetch format was emitted this run."
+          "evidence": "No agent run started \u2014 the AI answered without a generation plan."
         }
       ]
     }
   ],
-  "generated": "2026-09-26 01:04:47 Central Daylight Time"
+  "generated": "2026-09-26 02:27:51 Central Daylight Time"
 }

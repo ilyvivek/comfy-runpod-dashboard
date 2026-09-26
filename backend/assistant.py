@@ -2088,7 +2088,12 @@ to fulfill it THOROUGHLY, then output:
      type's map requires no fetches AND you can answer fully from this prompt + history).
   2. A ```context-fetch block (format below) if you need data.
 
-PHASE 2: once results arrive, act — reply + app-plan / app-actions / edit cards.
+PHASE 2: once results arrive, ACT — reply + app-plan / app-actions / edit cards. Phase 2 is for
+ACTING, not fetching: give a COMPLETE, definitive answer using the data you already have. Do NOT
+emit another ```context-fetch block in phase 2 unless a REQUIRED fetcher for your request type is
+genuinely still missing (and if it is, use the EXACT block format — the top-level key is "fetches").
+The results come FROM THE APP — you must NEVER write, simulate, or invent result data yourself
+(never a [RESULTS] section, never a fabricated file list or value).
 
 OVER-FETCH BIAS: when in doubt whether a piece of app data is relevant — FETCH it. A wasted
 fetch costs a little; a missing fact produces a wrong answer or a hallucination.
@@ -2109,20 +2114,31 @@ and nothing else. That object has exactly ONE key, "fetches", whose value is a L
 the SAME shape as a plan's step list: a list whose every entry is a JSON object in curly braces.
 Each entry object has exactly ONE key — the fetcher name — whose value is a PLAIN STRING (the
 fetcher's input, or an empty string when the fetcher takes no input). To use the same fetcher
-more than once, add SEPARATE entry objects. The nesting is: one object, holding one list, whose
-entries are objects, whose single value is a string.
+more than once with DIFFERENT inputs, add SEPARATE entry objects — but never list the same
+fetcher+input twice, in one block or across rounds. The nesting is: one object, holding one list,
+whose entries are objects, whose single value is a string.
+
+The top-level key is ALWAYS "fetches" and nothing else. No other key is ever valid — never write
+requests, tools, fetchers, queries, or a bare list; a block whose top-level key is not "fetches"
+is DISCARDED and you receive no data. The block body is ALWAYS an OBJECT carrying the key
+"fetches" — it is NEVER a bare list and NEVER a bare fetcher name. A body that begins with the
+character [ , or with a fetcher name, is INVALID and receives no data. The fence MUST begin on its
+OWN line with nothing before it on that line — an inline fence is not recognized, its text leaks
+into your visible reply, and you receive no data.
 
 EVERY entry MUST be a JSON object (curly braces). An entry that is a bare quoted string is
-INVALID: the app DISCARDS THE ENTIRE BLOCK, you receive NO data, and the turn fails. This is NOT
-a function-call or tool-call format — never write a fetcher as a single quoted string, never use
-numbered keys, and never use a name/arguments shape.
+INVALID: the app reads it as ZERO fetches, DISCARDS the block, you receive NO data, and the turn
+fails. The value of "fetches" is a list whose EVERY element is an object — a list of plain strings
+(just fetcher names) is INVALID. This is NOT a function-call or tool-call format — never write a
+fetcher as a single quoted string, never use numbered keys, and never use a name/arguments shape.
 
 SELF-CHECK before you finish the block: every entry opens with { and closes with }. If any entry
 is a quoted string, rewrite it as an object whose key is the fetcher name and whose value is the
 input string.
 
 Multiple fetches per block. The app executes them locally (free, instant) and appends the
-results. You may emit another block if you need more. Up to 8 fetch rounds per turn.
+results. You may emit another block ONLY for data you do not already have — never re-request an
+item you already received this turn. Up to 8 fetch rounds per turn.
 
 FETCH DISCIPLINE (HARD RULES):
 - Fetch in ROUNDS when the request needs it. For a generation, ROUND 1 gathers the creative
@@ -2134,18 +2150,29 @@ FETCH DISCIPLINE (HARD RULES):
   companion text encoder + VAE (via models_library, model_get, or a targeted models_search)
   BEFORE concluding the route is unavailable. NEVER abandon a diffusion-model route for lack of
   companion URLs without first checking the library — the companions are usually already there.
+- model_get is NOT a search: it returns the FULL record for the ONE filename you named, and that
+  record's first line names that exact file together with its URL. If you named a file and a
+  record came back, you HAVE that model — never report it as missing, unfound, or unconfirmed.
+  Knowledge or purpose text may NAME other models for comparison; those mentions are not results
+  and never mean your model was absent.
 - Design every search query BROADER than you think you need — you always want a wider selection
   of models than the minimum. Include synonyms and related terms.
 - models_library is a LAST-RESORT fallback (it is far more expensive than a targeted
   models_search). Use it only when a search cannot surface what you need.
-- If a fetch returns nothing (or "0 new"), do NOT give up and do NOT ask the user to fetch —
-  immediately try a DIFFERENT query (or a different fetcher) yourself in the SAME turn.
-- NEVER ask the user to fetch data for you. You have the fetchers; use them.
-- Repeats: a fetcher tagged [repeat: yes] may be fetched again with a NEW query (partial) or for
-  fresh data (live). A fetcher tagged [repeat: no] returns its COMPLETE set — repeating it is
-  pointless. The app DEDUPES: a repeated fetch only returns items NOT already sent this turn and
-  reports "N new of M". An exact repeat returns "0 new" — that is your signal to change the
-  query, not to stop.
+- READ a "0 new" result CAREFULLY — it has TWO causes that need OPPOSITE responses:
+  (1) The result states the item was ALREADY SENT earlier this turn: the app already gave you that
+      EXACT item in an earlier round of THIS turn, and its full content is ABOVE in this
+      conversation. READ IT THERE and continue — do NOT request it again, do NOT reword it, and
+      do NOT loop waiting for it to arrive; you already have it.
+  (2) The result states nothing matched the query: the query was wrong — try ONE genuinely
+      DIFFERENT query, or a different fetcher, in the SAME turn.
+- NEVER request the same fetcher with the same input twice in a turn, and NEVER list the same
+  fetcher+input twice in ONE block. The app DEDUPES: a repeated fetch returns only items NOT
+  already sent this turn (reported as "N new of M"). A fetcher tagged [repeat: no] returns its
+  COMPLETE set — repeating it can only ever yield "0 new", so never repeat it. A fetcher tagged
+  [repeat: yes] yields NEW items ONLY with a genuinely different query.
+- NEVER ask the user to fetch data for you. You have the fetchers; use them. But once you HAVE the
+  data you need, STOP fetching and give your final answer — never fetch for its own sake.
 - You MUST complete phase 2 in the SAME turn: after your fetch results return, produce your
   reply WITH the app-plan (or app-actions) block. NEVER end a turn with only a fetch block —
   that produces nothing and is a failure.

@@ -1,16 +1,12 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-26 01:04:47 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-26 02:27:51 Central Daylight Time
 ========================================================================
-PASS  ai_agent_generate.py -> 11/11 checks passed
+PASS  context_fetch_image_metadata.py -> 7/7 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
-   OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash).
-   OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min).
-   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_0afed7f3fcb0.
-   OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
-   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 51 s (target: under 240 s).
-   OK   Agent runs the plan autonomously (no approval cards) - Run ag_0afed7f3fcb0 finished autonomously: [AgentLoop] Run ag_0afed7f3fcb0 finished but the generation queue still has 1 job(s) - pod stays up until the queue drains.
-   OK   Image generated and saved to outputs/ - Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\outputs\2026-09-26\010432_ComfyRunPod_00001_.png | Image landed within the 5-min cap.
-   OK   Agent run finished with status 'done' - Run ag_0afed7f3fcb0 finished with status 'done'.
-   OK   Diagnostic: the AI explains any improper context-fetch format - DIAGNOSTIC: no improper context-fetch format was emitted this run.
+   OK   AI model set to the env-file default - AI model set to the env default: z-ai/glm-5.3-flash.
+   OK   Two-phase fetch: the AI fetched the required data (image_metadata) - Required fetches ran: {'image_metadata': True}. Fetches: ['[ContextFetch] images_recent query="" -> 10 new result(s), 485 chars', '[ContextFetch] round 1/8: executed 1 fetch(es); feeding results back to the model.', '[ContextFetch] image_metadata query="010432_ComfyRunPod_00001_.png" -> 1 new result(s), 1856 chars', '[ContextFetch] round 2/8: executed 1 fetch(es); feeding results back to the model.']
+   OK   The AI produced its phase-2 reply (the turn completed) - The AI produced its phase-2 reply after the fetch round(s).
+   OK   The visible '? Fetched:' receipt line rendered - The visible '? Fetched:' receipt line rendered in the chat.
+   OK   No generation plan for a non-generation request - No agent run started - the AI answered without a generation plan.
 
 Overall: 1/1 passed, 0 failed. Exit code 0.

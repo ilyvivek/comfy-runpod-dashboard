@@ -30,9 +30,12 @@ from helpers.app_driver import AppDriver  # noqa: E402
 HEADLESS = os.getenv("CRD_TEST_HEADLESS", "1") in ("1", "true", "yes")
 TURN_TIMEOUT_S = float(os.getenv("CRD_TEST_TURN_TIMEOUT_S", "150"))
 
+# NOTE (user request 2026-09-26): the prompt deliberately does NOT tell the AI to
+# fetch the guidelines first — we are testing that the AI fetches automatically on
+# its own initiative (a real user will not spell out the fetch step every time).
+# The fetch-before-edit check below must still pass WITHOUT that hint.
 EDIT_PROMPT = (
-    "Propose a guidelines edit that adds this preference: 'I love dramatic rim lighting.' "
-    "Use the edit action with target guidelines. Fetch the guidelines first so your find text is verbatim."
+    "Propose a guidelines edit that adds this preference: 'I love dramatic rim lighting.'"
 )
 
 

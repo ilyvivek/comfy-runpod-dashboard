@@ -457,7 +457,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # self-check. These markers prove the strengthened rule is bundled.
         ("fetch block list-of-objects rule (2026-09-26)", "FETCH BLOCK FORMAT (HARD RULE)", "string"),
         ("fetch block same-shape-as-plan rule (2026-09-26)", "the SAME shape as a plan's step list", "string"),
-        ("fetch block bare-string forbidden (2026-09-26)", "never write a fetcher as a single quoted string", "string"),
+        ("fetch block bare-string forbidden (2026-09-26)", "fetcher as a single quoted string", "string"),
         ("fetch block self-check rule (2026-09-26)", "SELF-CHECK before you finish the block", "string"),
         # 2026-09-26 (run-1 gap): the enqueue_generation action omitted the
         # TOP-LEVEL models list (session-151 removed the app fallback), so the job
@@ -480,6 +480,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("typeless-action guard (2026-09-25)", "Dropping a TYPELESS action", "string"),
         ("legacy edit normalization (2026-09-25)", "normalized to edit (target=", "string"),
         ("request_visual_log action doc (2026-09-25)", "request_visual_log", "string"),
+        # 2026-09-26 (seen live): the Tier 0 prompt now forbids FABRICATING fetch
+        # results (no [RESULTS] sections) and demands well-formed context-fetch
+        # blocks. This marker proves the instruction is in the bundled module.
+        ("no fabricated fetch results rule (2026-09-26)", "NEVER write, simulate, or invent result data", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-09-25 (regression fix, seen live): a generation request must fetch
@@ -493,7 +497,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("section indexer (2026-09-25)", "_split_sections", "name"),
         ("receipt logging (2026-09-25)", "[ContextFetch] %s query=", "string"),
         ("models_search honest empty (2026-09-25)", "no models matched", "string"),
-        ("fetch dedupe renderer (2026-09-26)", "already sent this turn — omitted", "string"),
+        ("fetch dedupe renderer (2026-09-26)", "already sent earlier in this turn", "string"),
         ("repeatability tags (2026-09-26)", "[repeat: no — complete set]", "string"),
         ("concept-first request map (2026-09-26)", "CONCEPT-FIRST, TWO ROUNDS", "string"),
         ("companion-fetch in request map (2026-09-26)", "COMPANION FETCH (HARD RULE)", "string"),

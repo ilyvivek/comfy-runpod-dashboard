@@ -63,7 +63,19 @@ def _render_items(
     new = [(k, ls) for (k, ls) in items if k not in seen]
     skipped = len(items) - len(new)
     if skipped:
-        header = f"{header} ({skipped} already sent this turn — omitted)"
+        header = (
+            f"{header} ({skipped} already sent earlier in this turn — the full content is ABOVE "
+            f"in this conversation; read it there and do NOT re-request it)"
+        )
+    if skipped and not new:
+        # FULLY DEDUPED: the model asked again for data it ALREADY has this turn. Say so plainly
+        # so it does not loop (seen live 2026-09-26: a model re-requested the same model_get across
+        # four rounds, reading the terse "omitted" note as "the app is withholding it").
+        header = (
+            f"{header}\n(0 new — you already received all {skipped} item(s) earlier in this "
+            f"turn; their full content is ABOVE — read it there and continue. Do NOT request "
+            f"them again.)"
+        )
     lines = [header]
     for _k, ls in new:
         lines.extend(ls)
@@ -735,7 +747,8 @@ CATALOG_LINES: list[str] = [
     "stall_history — stalled URLs for a model filename [repeat: yes — new filename]",
     "nodes_search — custom-node registry lookup [repeat: yes — new node]",
     "env_status — which API tokens are configured (never the secrets) [repeat: no — complete set]",
-    "web_search / web_fetch / web_node_pack / web_model_info — read-only web lookups (max 3/turn, via the ```web-tool block)",
+    "web tools — read-only lookups (max 3/turn, via the ```web-tool block): the block key is the "
+    "BARE tool name — search, fetch, node_pack, model_info — never prefixed with web_",
 ]
 
 # The request-type map (Tier 0). "Required" = fetch (or explicitly reason why not)
@@ -759,7 +772,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- analyze image(s): taste_profile, image_metadata (if a generated image) — NEVER the model library",
     "- edit guidelines/knowledge/taste/model notes: the EXACT target section first (fetch-before-edit)",
     "- research a model/fact: model_get (if a library model) + web tools",
-    "- debug a failure: pod_state, logs_tail, model_get (if model-related)",
+    "- debug a failure: pod_state, logs_tail, queue_state (and model_get if the failure looks model-related)",
     "- app status: pod_state, queue_state",
     "- brainstorm/discuss: none required",
     "- experiment design: models_search (or models_library fallback), taste_profile, guidelines_section Experimentation strategy, experiments_history",
