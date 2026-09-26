@@ -262,6 +262,15 @@ The Playwright UI test harness lives in [`scripts/test/`](../scripts/test/) (mir
 - Implemented in [`scripts/test/harness.py`](../scripts/test/harness.py) `_run_check_with_app_watch` / `_watch_app_exit` (watches the app process, the CDP page, the app's CDP debug port, and the app's log growth during EVERY check), and `run_case` STOPS the remaining checks on ANY evidence containing "closed" (the browser can report "Target page, context or browser has been closed" before the process check fires). The teardown is BOUNDED (`asyncio.wait_for` 45 s on the case teardown; the case's own terminate + driver-close are capped at 12 s / 15 s) so an abort lands the report in seconds, not minutes.
 - If a FUTURE harness run ever again keeps waiting after the app is closed, suspect a case that bypasses `_run_check_with_app_watch` — do NOT re-diagnose from scratch; the log-stall rule above is the definitive fix.
 
+### 19.6 NO TIER-0 PROMPT SIZE CAP (user mandate 2026-09-26)
+
+- The assistant's Tier 0 (always-sent) system prompt has **NO size cap**. The retired `context_fetch_chat`
+  case asserted `< 12,000` chars, which FALSE-POSITIVED on legitimately-larger instructions (the
+  concept-first fetch map + repeatability tags + dedupe rules). Do NOT add ANY size/token assertion on
+  the Tier 0 prompt to a harness case, and do NOT condense instructions just to satisfy a size number.
+- The `context_fetch_chat` case was RETIRED (user mandate 2026-09-26) after its BEHAVIOR checks passed
+  (on-demand fetches + receipt line + a normal answer); its file is deleted — do NOT re-add it.
+
 
 ## 20. Mods_to_make.md — the user's personal modification list (user mandate 2026-09-23)
 

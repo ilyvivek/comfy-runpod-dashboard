@@ -10,11 +10,16 @@ Companion: [`plans/context_fetch_redesign.md`](context_fetch_redesign.md) (the d
 
 ---
 
-## 1. The three new cases
+## 1. The cases
+
+> NOTE (2026-09-26, user mandate): `context_fetch_chat` was RETIRED — its behavior checks PASSED
+> (the AI fetched models_library / pod_state + logs_tail on demand, the receipt rendered, a simple
+> question answered). Its ONLY failing check was a Tier-0 size cap, which the user has declared
+> INVALID: there is NO cap on the Tier 0 instruction size (AGENTS.md §19.6). The case file is
+> deleted; do NOT re-add it.
 
 | Case file | Cost | What it proves |
 |---|---|---|
-| [`scripts/test/cases/context_fetch_chat.py`](../scripts/test/cases/context_fetch_chat.py) | FREE (no pod) | Tier 0 is small; the AI FETCHES for model/debug questions; the visible receipt line renders; a simple question still answers |
 | [`scripts/test/cases/context_fetch_edit_guidelines.py`](../scripts/test/cases/context_fetch_edit_guidelines.py) | FREE (no pod) | Fetch-before-edit: the AI fetches the guidelines BEFORE proposing an edit card |
 | [`scripts/test/cases/context_fetch_agent_generate.py`](../scripts/test/cases/context_fetch_agent_generate.py) | SPENDS MONEY (pod) | The full generation path still works AND the AI fetches before planning; the receipt line renders; the image lands inside the 5-minute cap |
 
@@ -25,12 +30,13 @@ terminate-and-verify teardown.
 
 ---
 
+---
+
 ## 2. How to run (the next conversation)
 
-Run the two FREE cases first, then the expensive one:
+Run the FREE case first, then the expensive one:
 
 ```
-.\venv\Scripts\python.exe scripts\test\run.py context_fetch_chat
 .\venv\Scripts\python.exe scripts\test\run.py context_fetch_edit_guidelines
 .\venv\Scripts\python.exe scripts\test\run.py context_fetch_agent_generate
 ```
@@ -45,18 +51,6 @@ FAILED/WARNING/ERROR/self-correct lines and fix real bugs before the next run.
 ---
 
 ## 3. What each check proves + the exact log evidence
-
-### context_fetch_chat
-- **Tier 0 is small** — parses `[Assistant] Payload assembled: N chars (~M approx tokens); Tier 0
-  system prompt = K chars.` Asserts `K < 12000` (the old always-sent block was ~301,000 chars) and
-  `N < 40000` (the knowledge manual + guidelines + model library + snapshot are no longer pre-loaded).
-- **Model question fetches** — after "List the exact model filenames you can see right now", a
-  `[ContextFetch] models_search query=...` or `models_library` line must appear, and the reply must
-  name a real `.safetensors` file.
-- **Debug question fetches** — after "The last image generation failed. Why?", both `pod_state` and
-  `logs_tail` `[ContextFetch]` lines must appear.
-- **Simple question** — "What does CFG control?" must produce a normal visible reply (no crash).
-- **Receipt line** — the chat pane must contain `🔍 Fetched:`.
 
 ### context_fetch_edit_guidelines
 - **Fetch-before-edit** — after the edit request, a `[ContextFetch] guidelines_section` or
