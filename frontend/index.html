@@ -12,78 +12,9 @@
     <div class="bg-glow bg-glow-2"></div>
     <div class="bg-glow bg-glow-3"></div>
 
-    <!-- ===================== TOP BAR (single merged bar, UI overhaul 2026-09-26) =====================
-         One slim glass bar holds EVERYTHING glanceable: brand, pod status, the four boot
-         lights (compact dots), the live progress bar, cost, Terminate, and the Logs button
-         (opens the Diagnostics window). Nothing lives at the bottom of the screen. -->
-    <header class="topbar glass" id="topbar">
-        <div class="brand">
-            <div class="brand-icon">◈</div>
-            <div>
-                <h1>Comfy RunPod</h1>
-                <p class="brand-sub">Ephemeral GPU Studio</p>
-            </div>
-        </div>
-        <div class="status-pill" id="status-pill">
-            <span class="status-dot" id="status-dot"></span>
-            <span id="status-text">OFFLINE</span>
-        </div>
-
-        <!-- Boot lights: the same four stages as before, restyled as compact dots.
-             The .boot-label spans MUST stay in the DOM (app.js reads their text at
-             startup for the stage names) — CSS hides them in the slim bar. -->
-        <div class="boot-stages" id="boot-stages" hidden>
-            <div class="boot-stage" data-stage="1" title="Preparing the launch template"><span class="boot-dot"></span><span class="boot-label">Preparing the launch template</span></div>
-            <div class="boot-stage" data-stage="2" title="Waiting for the pod to start"><span class="boot-dot"></span><span class="boot-label">Waiting for the pod to start</span></div>
-            <div class="boot-stage" data-stage="3" title="Waiting for ComfyUI to come online"><span class="boot-dot"></span><span class="boot-label">Waiting for ComfyUI to come online</span></div>
-            <div class="boot-stage" data-stage="4" title="Checking downloaded models"><span class="boot-dot"></span><span class="boot-label">Checking downloaded models</span></div>
-        </div>
-
-        <!-- Live progress: the same bar + label + percent, compact. -->
-        <div class="topbar-progress">
-            <div class="progress-track">
-                <div class="progress-fill" id="progress-fill"></div>
-            </div>
-            <span class="progress-label" id="progress-label">Idle — no generation running</span>
-            <span class="progress-pct" id="progress-pct"></span>
-        </div>
-
-        <div class="cost-block">
-            <div class="cost-line"><span class="cost-label">Balance</span><span id="cost-balance">—</span></div>
-            <div class="cost-line"><span class="cost-label">Rate</span><span id="cost-rate">$0.00/hr</span></div>
-            <div class="cost-line"><span class="cost-label">Session</span><span id="cost-session">$0.0000</span></div>
-            <div class="cost-line"><span class="cost-label">Active</span><span id="cost-idle">0 min</span></div>
-        </div>
-
-        <div class="topbar-actions">
-            <button class="btn btn-ghost btn-small" id="btn-open-logs" title="Open the Diagnostics window (app log + pod log)">🧾 Logs</button>
-            <!-- Notification bell REMOVED (user request 2026-09-26): toasts already
-                 appear at the bottom of the screen, so the bell was redundant. The
-                 notification-center panel + its JS are intentionally KEPT (per the
-                 user) but are no longer reachable from the top bar. -->
-            <button class="btn btn-danger" id="btn-terminate" disabled>Terminate</button>
-        </div>
-
-        <!-- Alerts strip: floats BELOW the bar (absolute) so appearing detail text
-             or the stall banner never shifts the bar's layout. -->
-        <div class="topbar-alerts" id="topbar-alerts">
-            <div class="progress-detail" id="progress-detail" hidden></div>
-            <div class="boot-stall-banner" id="boot-stall-banner" hidden>
-                <span class="stall-icon">⚠</span>
-                <span id="boot-stall-text"></span>
-                <button class="btn btn-small stall-terminate" id="btn-stall-terminate">Terminate pod</button>
-            </div>
-            <div class="stall-reopen-row">
-                <!-- HIDDEN BY DEFAULT (user mandate 2026-09-22): the "Stall
-                     actions" button only appears once the stall threshold
-                     has actually triggered (showStallPopup reveals it) and
-                     stays visible afterwards. -->
-                <button class="btn btn-ghost btn-small" id="btn-stall-reopen" hidden title="Reopen the model-download stall popup (search a new URL, blacklist, upload to HuggingFace)">⚠ Stall actions</button>
-            </div>
-        </div>
-    </header>
-
-    <!-- ===================== APP SHELL: icon rail + switching views ===================== -->
+    <!-- ===================== APP SHELL: icon rail + main column =====================
+         UI refinement (2026-09-26): the rail is now FULL HEIGHT on the left and the
+         condensed top bar sits centered above the views in the main column. -->
     <div class="app-shell">
         <!-- LEFT ICON RAIL: switches the center view. Nothing is deleted — every
              card from the old two-column page lives in one of these views. -->
@@ -93,11 +24,28 @@
             <button class="rail-btn" id="rail-queue" data-view="queue" title="Generation queue">☰</button>
             <button class="rail-btn" id="rail-library" data-view="library" title="Library — recipes, custom nodes, baked image">▤</button>
             <button class="rail-btn" id="rail-system" data-view="system" title="System — GPU reliability, stray pods, listeners">⚙</button>
-            <div class="rail-spacer"></div>
-            <button class="rail-btn rail-launch" id="rail-launch" title="Launch settings — GPU, disk, models">▲</button>
         </nav>
 
-        <main class="views" id="views">
+        <div class="main-col">
+            <!-- ===================== TOP BAR (condensed, centered) =====================
+                 UI refinement (2026-09-26): the pod-status indicators (status pill,
+                 boot lights, progress, cost) and the Logs button MOVED into the
+                 status card inside the AI panel. The bar now holds only the brand
+                 and the Terminate action, and is centered. -->
+            <header class="topbar glass" id="topbar">
+                <div class="brand">
+                    <div class="brand-icon">◈</div>
+                    <div>
+                        <h1>Comfy RunPod</h1>
+                        <p class="brand-sub">Ephemeral GPU Studio</p>
+                    </div>
+                </div>
+                <div class="topbar-actions">
+                    <button class="btn btn-danger" id="btn-terminate" disabled>Terminate</button>
+                </div>
+            </header>
+
+            <main class="views" id="views">
             <!-- ============ CHAT VIEW (default): the AI agent IS the app ============ -->
             <section class="view view-chat active" id="view-chat" data-view="chat">
                 <div class="assistant-panel glass open" id="assistant-panel">
@@ -105,13 +53,65 @@
                     <div class="assistant-header">
                         <h2 class="card-title" style="margin:0"><span class="title-accent"></span>AI Agent</h2>
                         <div class="assistant-header-buttons">
-                            <button class="btn btn-ghost btn-small" id="assistant-experiment" title="Design a short batch of test generations that explore your preferences. You can attach a custom focus (lighting, posing...) or leave it blank. Each test costs GPU money while the pod runs.">🧪 Experiment</button>
-                            <button class="btn btn-ghost btn-small" id="assistant-copy" title="Copy the chat transcript to the clipboard">⧉ Copy</button>
-                            <button class="btn btn-ghost btn-small" id="assistant-clear" title="Clear the chat and start fresh">🗑 Clear</button>
-                            <button class="btn btn-ghost btn-small" id="assistant-settings" title="Choose the AI model">⚙</button>
+                            <!-- UI refinement (2026-09-26): the four header buttons
+                                 (Experiment, Copy, Clear, AI-model settings) were
+                                 REMOVED at the user's request. Their code + the
+                                 windows they open are KEPT (unreachable from the UI).
+                                 The hidden close button stays so existing wiring
+                                 never crashes. -->
                             <button class="btn btn-ghost btn-small" id="assistant-close" title="Close" hidden>✕</button>
                         </div>
                     </div>
+
+                    <!-- ===================== POD STATUS CARD (UI refinement 2026-09-26) =====================
+                         The pod-status indicators (status pill, boot lights, progress,
+                         progress detail, stall banner, cost) and the Logs button MOVED
+                         here from the top bar. They are only relevant while a pod is
+                         running, so they live inside the AI panel. Layout is a first
+                         pass — the user will refine how it looks. -->
+                    <div class="glass card status-card" id="status-card">
+                        <div class="status-card-top">
+                            <div class="status-pill" id="status-pill">
+                                <span class="status-dot" id="status-dot"></span>
+                                <span id="status-text">OFFLINE</span>
+                            </div>
+                            <!-- Boot lights: the same four stages, compact dots. The
+                                 .boot-label spans MUST stay in the DOM (app.js reads
+                                 their text at startup for the stage names). -->
+                            <div class="boot-stages" id="boot-stages" hidden>
+                                <div class="boot-stage" data-stage="1" title="Preparing the launch template"><span class="boot-dot"></span><span class="boot-label">Preparing the launch template</span></div>
+                                <div class="boot-stage" data-stage="2" title="Waiting for the pod to start"><span class="boot-dot"></span><span class="boot-label">Waiting for the pod to start</span></div>
+                                <div class="boot-stage" data-stage="3" title="Waiting for ComfyUI to come online"><span class="boot-dot"></span><span class="boot-label">Waiting for ComfyUI to come online</span></div>
+                                <div class="boot-stage" data-stage="4" title="Checking downloaded models"><span class="boot-dot"></span><span class="boot-label">Checking downloaded models</span></div>
+                            </div>
+                            <button class="btn btn-ghost btn-small" id="btn-open-logs" title="Open the Diagnostics window (app log + pod log)">🧾 Logs</button>
+                        </div>
+                        <div class="topbar-progress">
+                            <div class="progress-track">
+                                <div class="progress-fill" id="progress-fill"></div>
+                            </div>
+                            <span class="progress-label" id="progress-label">Idle — no generation running</span>
+                            <span class="progress-pct" id="progress-pct"></span>
+                        </div>
+                        <div class="topbar-alerts" id="topbar-alerts">
+                            <div class="progress-detail" id="progress-detail" hidden></div>
+                            <div class="boot-stall-banner" id="boot-stall-banner" hidden>
+                                <span class="stall-icon">⚠</span>
+                                <span id="boot-stall-text"></span>
+                                <button class="btn btn-small stall-terminate" id="btn-stall-terminate">Terminate pod</button>
+                            </div>
+                            <div class="stall-reopen-row">
+                                <button class="btn btn-ghost btn-small" id="btn-stall-reopen" hidden title="Reopen the model-download stall popup (search a new URL, blacklist, upload to HuggingFace)">⚠ Stall actions</button>
+                            </div>
+                        </div>
+                        <div class="cost-block">
+                            <div class="cost-line"><span class="cost-label">Balance</span><span id="cost-balance">—</span></div>
+                            <div class="cost-line"><span class="cost-label">Rate</span><span id="cost-rate">$0.00/hr</span></div>
+                            <div class="cost-line"><span class="cost-label">Session</span><span id="cost-session">$0.0000</span></div>
+                            <div class="cost-line"><span class="cost-label">Active</span><span id="cost-idle">0 min</span></div>
+                        </div>
+                    </div>
+
                     <div class="assistant-model-row" id="assistant-model-row" style="display:none">
                         <label class="assistant-model-label" for="assistant-model-select">AI model</label>
                         <select class="input" id="assistant-model-select"></select>
@@ -131,7 +131,9 @@
                     <!-- QUICK-ACTION CHIPS (UI overhaul 2026-09-26): one-tap common asks. -->
                     <div class="quick-chips" id="quick-chips"></div>
                     <div class="assistant-input-row">
-                        <button class="btn btn-ghost btn-small composer-btn" id="btn-manual-drawer" title="Manual mode — open the prompt & settings form">⚙</button>
+                        <!-- UI refinement (2026-09-26): the Manual-mode ⚙ button was
+                             REMOVED at the user's request (they will never use manual
+                             mode). The manual drawer + its code are KEPT. -->
                         <textarea class="input" id="assistant-input" rows="1" placeholder="Ask the agent... (Enter to send, Shift+Enter for a new line)"></textarea>
                         <button class="btn btn-primary" id="assistant-send">Send</button>
                     </div>
@@ -257,6 +259,73 @@
                     <div id="gpu-stats-rows"></div>
                 </div>
 
+                <!-- LAUNCH SETTINGS (UI refinement 2026-09-26): the old Launch
+                     settings drawer, MOVED here next to the GPU reliability panel
+                     (the user's request). Every element ID is unchanged — the AI's
+                     form-fill actions keep working. -->
+                <div class="glass card" id="launch-settings-card">
+                    <h2 class="card-title"><span class="title-accent"></span>Launch settings</h2>
+                    <p class="hint">GPU, disk, models, and custom nodes for the next pod launch.</p>
+                    <div class="drawer-card">
+                        <label class="field-label" for="gpu-select">GPU tier</label>
+                        <select id="gpu-select" class="input"></select>
+
+                        <!-- GPU FAVORITES / BLACKLIST (user request 2026-09-24): act on
+                             the currently selected GPU. Favorite = auto-select prefers
+                             it. Blacklist picks a cloud pair the ladder never attempts. -->
+                        <div class="gpu-pref-row">
+                            <button class="btn btn-ghost btn-small" id="btn-gpu-favorite" title="Auto-select will prefer this GPU type (any cloud)">★ Favorite</button>
+                            <select id="gpu-blacklist-cloud" class="input input-inline" title="Which cloud to block">
+                                <option value="COMMUNITY">Community</option>
+                                <option value="SECURE">Secure</option>
+                            </select>
+                            <button class="btn btn-ghost btn-small" id="btn-gpu-blacklist" title="The deploy ladder will never attempt this GPU on the chosen cloud">🚫 Blacklist</button>
+                        </div>
+                        <div id="gpu-pref-chips" class="gpu-pref-chips"></div>
+
+                        <!-- BOOT-FAILURE THRESHOLD (user request 2026-09-24): what counts
+                             as a "failure" for the automatic cooldown. A pod session is a
+                             failure when its WHOLE startup (launch -> ComfyUI ready) takes
+                             longer than this. Two consecutive failures put the pair on a
+                             temporary automatic cooldown (30 min, doubling per repeat, cap
+                             24 h); any success resets it. Manual picks always bypass. -->
+                        <label class="field-label" for="gpu-failure-threshold">Failure = startup longer than (minutes)</label>
+                        <div class="gpu-pref-row">
+                            <input id="gpu-failure-threshold" class="input input-inline" type="number" value="3" min="1" max="120" step="1">
+                            <button class="btn btn-ghost btn-small" id="btn-gpu-threshold-save" title="Save this threshold. It only feeds the cooldown stats — it never kills a pod.">Save</button>
+                        </div>
+
+                        <label class="toggle-row" for="strict-gpu" title="When ON and a GPU is picked, ONLY that GPU is tried. If it is sold out, the launch fails instead of silently picking another GPU.">
+                            <input type="checkbox" id="strict-gpu">
+                            <span class="toggle-label">Use ONLY my picked GPU (never substitute)</span>
+                        </label>
+
+                        <label class="field-label" for="disk-input">Disk size (GB)</label>
+                        <input id="disk-input" class="input" type="number" value="30" min="10" max="200">
+
+                        <label class="toggle-row" for="use-baked-image" title="When ON, the pod launches from the pre-built ComfyUI image (faster boot). When OFF, everything downloads at pod start — the classic flow before the image existed.">
+                            <input type="checkbox" id="use-baked-image">
+                            <span class="toggle-label">Use pre-built ComfyUI image</span>
+                        </label>
+
+                        <div class="field-label">Models to download at startup</div>
+                        <div id="model-rows"></div>
+                        <div class="civitai-resolve-row">
+                            <input id="civitai-url-input" class="input" placeholder="Paste any Civitai link (model page or download)">
+                            <button class="btn btn-ghost btn-small" id="btn-resolve-civitai" title="Look the link up on Civitai and add it with the right type and filename">Resolve</button>
+                        </div>
+                        <p class="hint" id="civitai-hint" hidden></p>
+                        <button class="btn btn-ghost btn-small" id="btn-add-model">+ Add model</button>
+
+                        <label class="field-label" for="nodes-input">Custom nodes (one git URL per line)</label>
+                        <textarea id="nodes-input" class="input" rows="2"
+                            placeholder="https://github.com/ltdrdata/ComfyUI-Manager"></textarea>
+
+                        <button class="btn btn-primary btn-block" id="btn-start">Launch Pod</button>
+                        <p class="hint" id="pod-hint">Pods are 100% ephemeral — nothing persists, $0.00 when terminated.</p>
+                    </div>
+                </div>
+
                 <!-- Active Listeners (reactive agent, user mandate 2026-08-28) -->
                 <div class="glass card">
                     <div class="card-title-row">
@@ -267,87 +336,25 @@
                     <div id="listeners-list"></div>
                 </div>
             </section>
-        </main>
+            </main>
+        </div>
     </div>
 
     <!-- The old edge-notch tab: kept in the DOM (hidden) so existing click
          wiring and harness helpers never crash — the chat is now always open. -->
     <button class="assistant-tab" id="assistant-tab" title="AI Assistant" hidden>✦</button>
 
-    <!-- ===================== LAUNCH SETTINGS DRAWER (left) =====================
-         The old Pod Control card, re-homed. Opens from the rail's 🚀 button.
-         Every element ID is unchanged — the AI's form-fill actions keep working. -->
-    <aside class="drawer drawer-left glass" id="launch-drawer" hidden>
-        <div class="drawer-head">
-            <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Launch settings</h2>
-            <button class="btn btn-ghost btn-small" id="launch-drawer-close" title="Close">✕</button>
-        </div>
-        <div class="drawer-body">
-            <div class="drawer-card">
-                <label class="field-label" for="gpu-select">GPU tier</label>
-                <select id="gpu-select" class="input"></select>
-
-                <!-- GPU FAVORITES / BLACKLIST (user request 2026-09-24): act on
-                     the currently selected GPU. Favorite = auto-select prefers
-                     it. Blacklist picks a cloud pair the ladder never attempts. -->
-                <div class="gpu-pref-row">
-                    <button class="btn btn-ghost btn-small" id="btn-gpu-favorite" title="Auto-select will prefer this GPU type (any cloud)">★ Favorite</button>
-                    <select id="gpu-blacklist-cloud" class="input input-inline" title="Which cloud to block">
-                        <option value="COMMUNITY">Community</option>
-                        <option value="SECURE">Secure</option>
-                    </select>
-                    <button class="btn btn-ghost btn-small" id="btn-gpu-blacklist" title="The deploy ladder will never attempt this GPU on the chosen cloud">🚫 Blacklist</button>
-                </div>
-                <div id="gpu-pref-chips" class="gpu-pref-chips"></div>
-
-                <!-- BOOT-FAILURE THRESHOLD (user request 2026-09-24): what counts
-                     as a "failure" for the automatic cooldown. A pod session is a
-                     failure when its WHOLE startup (launch -> ComfyUI ready) takes
-                     longer than this. Two consecutive failures put the pair on a
-                     temporary automatic cooldown (30 min, doubling per repeat, cap
-                     24 h); any success resets it. Manual picks always bypass. -->
-                <label class="field-label" for="gpu-failure-threshold">Failure = startup longer than (minutes)</label>
-                <div class="gpu-pref-row">
-                    <input id="gpu-failure-threshold" class="input input-inline" type="number" value="3" min="1" max="120" step="1">
-                    <button class="btn btn-ghost btn-small" id="btn-gpu-threshold-save" title="Save this threshold. It only feeds the cooldown stats — it never kills a pod.">Save</button>
-                </div>
-
-                <label class="toggle-row" for="strict-gpu" title="When ON and a GPU is picked, ONLY that GPU is tried. If it is sold out, the launch fails instead of silently picking another GPU.">
-                    <input type="checkbox" id="strict-gpu">
-                    <span class="toggle-label">Use ONLY my picked GPU (never substitute)</span>
-                </label>
-
-                <label class="field-label" for="disk-input">Disk size (GB)</label>
-                <input id="disk-input" class="input" type="number" value="30" min="10" max="200">
-
-                <label class="toggle-row" for="use-baked-image" title="When ON, the pod launches from the pre-built ComfyUI image (faster boot). When OFF, everything downloads at pod start — the classic flow before the image existed.">
-                    <input type="checkbox" id="use-baked-image">
-                    <span class="toggle-label">Use pre-built ComfyUI image</span>
-                </label>
-
-                <div class="field-label">Models to download at startup</div>
-                <div id="model-rows"></div>
-                <div class="civitai-resolve-row">
-                    <input id="civitai-url-input" class="input" placeholder="Paste any Civitai link (model page or download)">
-                    <button class="btn btn-ghost btn-small" id="btn-resolve-civitai" title="Look the link up on Civitai and add it with the right type and filename">Resolve</button>
-                </div>
-                <p class="hint" id="civitai-hint" hidden></p>
-                <button class="btn btn-ghost btn-small" id="btn-add-model">+ Add model</button>
-
-                <label class="field-label" for="nodes-input">Custom nodes (one git URL per line)</label>
-                <textarea id="nodes-input" class="input" rows="2"
-                    placeholder="https://github.com/ltdrdata/ComfyUI-Manager"></textarea>
-
-                <button class="btn btn-primary btn-block" id="btn-start">Launch Pod</button>
-                <p class="hint" id="pod-hint">Pods are 100% ephemeral — nothing persists, $0.00 when terminated.</p>
-            </div>
-        </div>
-    </aside>
+    <!-- LAUNCH SETTINGS DRAWER REMOVED (UI refinement 2026-09-26): its contents
+         MOVED into the System view's "Launch settings" card, next to the GPU
+         reliability panel. The drawer element is gone; the drawer JS is guarded
+         (openDrawer/closeDrawer return early when the element is missing). -->
 
     <!-- ===================== MANUAL MODE DRAWER (right) =====================
-         The old Generation card, re-homed. Opens from the ⚙ button next to the
-         chat input. Every element ID is unchanged — the AI's form-fill actions
-         and the plan executor keep working. -->
+         The old Generation card, re-homed. UI refinement (2026-09-26): the ⚙
+         button that opened it was REMOVED (the user will never use manual mode),
+         so the drawer is no longer reachable from the UI — but the element and
+         its code are KEPT. Every element ID is unchanged — the AI's form-fill
+         actions and the plan executor keep working. -->
     <aside class="drawer drawer-right glass" id="manual-drawer" hidden>
         <div class="drawer-head">
             <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Manual mode</h2>

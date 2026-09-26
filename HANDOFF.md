@@ -1,5 +1,8 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 161 (2026-09-26) — UI REFINEMENT: DECLUTTERED CHAT + CONDENSED CENTERED TOP BAR + FULL-HEIGHT RAIL + STATUS CARD (exe REBUILT + ALL MARKERS IN BUNDLE; committed with this handoff):**
+the user asked for a second round of UI refinement. IMPLEMENTED: (1) **REMOVED the four AI-panel header buttons** (🧪 Experiment, ⧉ Copy, 🗑 Clear, ⚙ AI-model settings) — their code + the windows they open are KEPT but are no longer reachable from the UI. (2) **REMOVED the Manual-mode ⚙ button** next to the chat input (the user will never use manual mode) — the manual drawer + its code are KEPT. (3) **REMOVED the rail ▲ (Launch settings) button** and **MOVED the Launch settings drawer contents into a new "Launch settings" card in the System view**, next to the GPU reliability panel; the launch drawer element is gone. (4) **NEW POD STATUS CARD inside the AI panel** (`#status-card`) holding the status pill, boot lights, progress bar + label + percent, progress detail, stall banner, cost block, and the 🧾 Logs button — all MOVED out of the top bar (first-pass layout; the user will refine it). (5) **CONDENSED the top bar** to just the brand + Terminate, hugging its content and centered; **the rail is now FULL HEIGHT** on the left (the top bar moved into a new `.main-col` inside `.app-shell`). Every element ID was preserved (the moved indicators keep their IDs, so `updatePodUi`/`setBootStage`/`handleBootProgress`/`refreshBalance`/`openDiagnostics` all keep working). app.js: the removed-button listeners now use optional chaining (`?.`) so a missing element never throws; the Ctrl+K "Open Launch settings" entry now switches to the System view. Test-only harness helpers updated (`app_driver.py` open/close_drawer, trigger_experiment, set_model_via_ui; `ui_look.py` drawer check). VERIFY: `node --check` PASS; `py_compile` PASS; build → ALL MARKERS IN BUNDLE. PENDING: user verification (see section 3BX). NOTE: the `ai_agent_clear_chat_midrun` harness case still targets the removed `#assistant-clear` button and needs rework before its next run.
+
 **START HERE — SESSION 160 (2026-09-26) — UI CLICK-BLOCKER FIXED + NOTIFICATION BELL REMOVED (exe REBUILT + ALL MARKERS IN BUNDLE; committed with this handoff):**
 the user reported that after the session-159 UI overhaul the app became UNCLICKABLE — they opened the Launch settings drawer and then nothing responded, including the drawer button itself. ROOT CAUSE (confirmed in source): the `.drawer-backdrop` in frontend/style.css was a full-screen fixed layer (`position: fixed; inset: 0; z-index: 190; opacity: 0`) with NO `pointer-events: none`. It is created lazily the first time any drawer opens (app.js `ensureDrawerBackdrop`) and appended to `<body>` permanently; when the drawer closes only the `.show` class is removed, so the element stayed in the DOM at opacity 0 and kept swallowing EVERY click across the whole window. FIX: `pointer-events: none` on the base `.drawer-backdrop` + `pointer-events: auto` on `.drawer-backdrop.show` (so it still closes the drawer when the dimmed area is clicked). ALSO (user request): the top-bar notification BELL button (`#btn-notifications` + `#notification-count`) was REMOVED from frontend/index.html — toasts already appear at the bottom, so the bell was redundant. Per the user, the notification-center PANEL markup, its CSS, and its JS are KEPT (unreachable from the UI now); `initShell` already guards the missing button (`if (bell)` / `bell && ...`), so nothing crashes. The 🧾 Logs button was KEPT (the user reversed the earlier "remove it" request). The test-only `scripts/test/cases/ui_look.py` notification screenshot check was removed (it clicked the deleted button). VERIFY: `node --check frontend/app.js` PASS; `py_compile ui_look.py` PASS; build → ALL MARKERS IN BUNDLE. PENDING: user verification (open the Launch settings drawer, close it, confirm the whole app is clickable again; confirm the bell is gone and toasts still appear).
 
@@ -3030,6 +3033,22 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3BX. SESSION 161 — UI REFINEMENT (DECLUTTER + CONDENSED BAR + STATUS CARD): USER VERIFICATION (2026-09-26)
+
+STATUS: implemented, exe REBUILT, ALL MARKERS IN BUNDLE, committed. PENDING: user verification.
+
+WHAT CHANGED:
+1. Removed the four AI-panel header buttons (Experiment, Copy, Clear, AI-model settings) — code kept, unreachable from the UI.
+2. Removed the Manual-mode ⚙ button next to the chat input — manual drawer + code kept.
+3. Removed the rail ▲ (Launch settings) button; moved the Launch settings contents into a new card in the System view (next to GPU reliability); the launch drawer is gone.
+4. New pod status card inside the AI panel (`#status-card`) with the status pill, boot lights, progress, progress detail, stall banner, cost, and the Logs button (moved out of the top bar).
+5. Condensed the top bar to brand + Terminate, centered; the rail is now full height.
+
+WHAT TO DO NEXT:
+1. **User verification in the app** (exe rebuilt): confirm the chat panel has no header buttons and no ⚙ by the input; the top bar is a small centered pill (brand + Terminate); the rail is full height; the AI panel shows the new status card with the indicators + Logs button; the System view (rail ⚙) shows the Launch settings card next to GPU reliability.
+2. Then continue with 3BW (the click-blocker + bell verification) and 3BV (the session-159 UI-overhaul verification + the FREE `ui_look` run).
+3. **Harness rework pending:** `scripts/test/cases/ai_agent_clear_chat_midrun.py` targets the removed `#assistant-clear` button — rework before its next run.
+
 ### 3BW. SESSION 160 — UI CLICK-BLOCKER FIX + NOTIFICATION BELL REMOVAL: USER VERIFICATION (2026-09-26)
 
 STATUS: implemented, exe REBUILT, ALL MARKERS IN BUNDLE, committed. PENDING: user verification.
@@ -5754,12 +5773,13 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 ## 5. Transfer sentence (for the user)
 
-**SESSION 160 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
+**SESSION 161 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
 `.roo/rules/AGENTS.md`) in the project root, then continue with the pending work
-in HANDOFF.md section 3 — **START with section 3BW** (the UI click-blocker is
-fixed and the notification bell removed; the exe is rebuilt: verify in the app
-that opening and closing the Launch settings drawer leaves the whole app
-clickable and that the bell is gone), then continue with section 3BV (the
+in HANDOFF.md section 3 — **START with section 3BX** (the UI refinement: the
+chat is decluttered, the top bar is condensed + centered, the rail is full
+height, and the pod-status indicators + Logs button now live in a status card
+inside the AI panel; the exe is rebuilt — verify in the app), then continue with
+section 3BW (the click-blocker + bell verification) and section 3BV (the
 session-159 UI-overhaul verification + the FREE
 `.\venv\Scripts\python.exe scripts\test\run.py ui_look` run), then down the
 section list.

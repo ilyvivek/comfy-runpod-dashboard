@@ -128,13 +128,13 @@ async def _check_views(harness: dict) -> dict:
 
 
 async def _check_drawers(harness: dict) -> dict:
-    """Open + screenshot + close both drawers."""
+    """Screenshot the Manual-mode drawer.
+
+    UI refinement (2026-09-26): the Launch settings drawer was REMOVED — its
+    contents now live in the System view's "Launch settings" card (captured by
+    the view screenshots). Only the Manual-mode drawer remains."""
     saved = []
     try:
-        await harness["driver"].open_drawer("launch-drawer")
-        saved.append(await _shot(harness, "03_drawer_launch"))
-        await harness["driver"].close_drawer("launch-drawer")
-        await asyncio.sleep(0.5)
         await harness["driver"].open_drawer("manual-drawer")
         saved.append(await _shot(harness, "04_drawer_manual"))
         await harness["driver"].close_drawer("manual-drawer")

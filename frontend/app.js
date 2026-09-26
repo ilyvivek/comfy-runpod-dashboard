@@ -5592,7 +5592,7 @@ const PALETTE_ACTIONS = [
     { icon: "☰", label: "Go to Queue", run: () => switchView("queue") },
     { icon: "▤", label: "Go to Library", run: () => switchView("library") },
     { icon: "⚙", label: "Go to System", run: () => switchView("system") },
-    { icon: "▲", label: "Open Launch settings", run: () => openDrawer("launch-drawer") },
+    { icon: "⚙", label: "Go to Launch settings", run: () => switchView("system") },
     { icon: "⚙", label: "Open Manual mode", run: () => openDrawer("manual-drawer") },
     { icon: "🧾", label: "Open Diagnostics — app log", run: () => openDiagnostics("app") },
     { icon: "🧾", label: "Open Diagnostics — pod log", run: () => openDiagnostics("pod") },
@@ -6216,8 +6216,10 @@ async function init() {
         document.body.classList.toggle("panel-open", open);
         console.log(`[Dashboard] Assistant panel ${open ? "opened" : "closed"}.`);
     }
-    $("assistant-tab").addEventListener("click", () => setPanelOpen(true));
-    $("assistant-close").addEventListener("click", () => setPanelOpen(false));
+    // UI refinement (2026-09-26): the header buttons were removed from the DOM,
+    // so these listeners use optional chaining — a missing element never throws.
+    $("assistant-tab")?.addEventListener("click", () => setPanelOpen(true));
+    $("assistant-close")?.addEventListener("click", () => setPanelOpen(false));
 
     // BRIDGE REGISTRATION (fix 2026-09-22): expose the init()-scoped panel
     // opener + message sender to TOP-LEVEL code (submitFeedback) so the
@@ -6362,7 +6364,7 @@ async function init() {
         }
         return `Comfy RunPod Dashboard — AI assistant transcript (${new Date().toLocaleString()})\n\n${parts.join("\n\n")}\n`;
     }
-    $("assistant-copy").addEventListener("click", async () => {
+    $("assistant-copy")?.addEventListener("click", async () => {
         const transcript = buildLiveTranscript();
         const ok = await copyToClipboard(transcript);
         if (ok) {
@@ -6375,7 +6377,7 @@ async function init() {
     });
 
     // ---- Clear chat button (2026-09-21): wipe the conversation and start fresh ----
-    $("assistant-clear").addEventListener("click", () => {
+    $("assistant-clear")?.addEventListener("click", () => {
         assistantHistory.length = 0;   // API history (sent with the next request)
         transcriptLines.length = 0;    // Copy-transcript buffer
         const box = $("assistant-messages");
@@ -8132,7 +8134,7 @@ async function init() {
     // isolation/combination tests, queue behavior) lives in the AI's own
     // instructions (backend/assistant.py EXPERIMENTATION section) — never in
     // the sent prompt.
-    $("assistant-experiment").addEventListener("click", () => {
+    $("assistant-experiment")?.addEventListener("click", () => {
         setPanelOpen(true);
         const box = $("assistant-experiment-box");
         const show = box.style.display === "none" || !box.style.display;
@@ -8207,7 +8209,7 @@ async function init() {
         }
     }
 
-    $("assistant-settings").addEventListener("click", () => {
+    $("assistant-settings")?.addEventListener("click", () => {
         const showing = modelRow.style.display !== "none";
         modelRow.style.display = showing ? "none" : "flex";
         if (!showing) loadAssistantModels();

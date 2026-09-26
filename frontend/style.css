@@ -76,13 +76,18 @@ body {
 
 /* ---------- Top bar (single merged bar, UI overhaul 2026-09-26) ---------- */
 .topbar {
+    /* UI refinement (2026-09-26): the bar is now CONDENSED — it holds only the
+       brand + Terminate, hugs its content, and is centered in the main column.
+       The pod-status indicators moved into the AI panel's status card. */
     position: relative;
     z-index: 1;
     display: flex;
     align-items: center;
     gap: 14px;
-    padding: 10px 16px;
-    margin-bottom: 14px;
+    padding: 8px 16px;
+    align-self: center;
+    width: fit-content;
+    max-width: 100%;
     flex-shrink: 0;
 }
 
@@ -682,6 +687,36 @@ body.resizing .topbar { transition: none; }
 .boot-stage.failed .boot-dot { background: var(--danger); border-color: rgba(248, 113, 113, 0.45); }
 .assistant-header-buttons { display: flex; align-items: center; gap: 6px; }
 .assistant-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+
+/* ---------- Pod status card (UI refinement 2026-09-26) ----------
+   Holds the pod-status indicators (status pill, boot lights, progress, cost)
+   and the Logs button, moved out of the top bar. First-pass layout — the user
+   will refine how it looks. */
+.status-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    margin-bottom: 14px;
+    flex-shrink: 0;
+}
+.status-card-top {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.status-card-top .status-pill { padding: 5px 12px; font-size: 11.5px; }
+.status-card-top .boot-stages { margin-left: auto; }
+.status-card .topbar-progress { flex: 1 1 auto; }
+.status-card .cost-block { min-width: 0; }
+/* The alerts strip floats below the bar in the top bar; inside the card it is a
+   normal in-flow block. */
+.status-card .topbar-alerts {
+    position: static;
+    align-items: stretch;
+    margin-top: 2px;
+}
 /* Text in the assistant panel must be selectable so the user can copy it. */
 .assistant-panel, .assistant-panel * { user-select: text; -webkit-user-select: text; }
 .assistant-messages {
@@ -2212,6 +2247,17 @@ body.resizing .topbar { transition: none; }
     flex: 1;
     min-height: 0;
     display: flex;
+    gap: 14px;
+}
+
+/* Main column: the condensed top bar + the switching views, to the right of the
+   full-height rail (UI refinement 2026-09-26). */
+.main-col {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     gap: 14px;
 }
 

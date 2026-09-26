@@ -240,27 +240,21 @@ class AppDriver:
         return True
 
     async def trigger_experiment(self, focus: str = "", timeout_s: float = 20.0) -> bool:
-        """Trigger an experiment the way a real user does with the REWORKED
-        🧪 button (user mandate 2026-09-23): click the button, which opens the
-        experiment-focus textbox, optionally type a focus, then click
-        "Run experiment". Blank focus = the default behavior (the AI picks
-        from the guidelines' open questions). All clicks are JS-dispatched
-        (the panel is position:fixed — see _js_click)."""
-        await self._js_click("trigger_experiment.button", "#assistant-experiment", timeout_s=10.0)
-        # The focus box must appear (display toggled to block).
+        """Trigger an experiment the way a real user does.
+
+        UI refinement (2026-09-26): the 🧪 Experiment header button was REMOVED
+        from the UI, so this helper now replicates its behavior directly — it
+        types the experiment request into the chat input and clicks Send (the
+        exact message the old button produced). Blank focus = the default
+        behavior (the AI picks from the guidelines' open questions)."""
+        prompt = ("Run an experiment session. Focus for this batch: " + focus) if focus else "Run an experiment session."
         await self._bounded(
-            "trigger_experiment.box",
-            self.page.wait_for_selector("#assistant-experiment-box", state="attached", timeout=timeout_s * 1000),
+            "trigger_experiment.fill",
+            self.page.fill("#assistant-input", prompt, timeout=timeout_s * 1000),
             timeout_s + 5,
         )
-        if focus:
-            await self._bounded(
-                "trigger_experiment.fill",
-                self.page.fill("#assistant-experiment-focus", focus, timeout=timeout_s * 1000),
-                timeout_s + 5,
-            )
-        await self._js_click("trigger_experiment.run", "#assistant-experiment-run", timeout_s=10.0)
-        self.log(f"AppDriver: experiment triggered via the 🧪 button (focus: {focus or '(blank — default behavior)'}).")
+        await self._js_click("trigger_experiment.send", "#assistant-send", timeout_s=10.0)
+        self.log(f"AppDriver: experiment triggered via the chat input (focus: {focus or '(blank — default behavior)'}).")
         return True
 
     async def wait_for_plan_card(self, timeout_s: float = 120.0) -> bool:
@@ -344,24 +338,30 @@ class AppDriver:
         )
 
     async def set_model_via_ui(self, model_id: str, timeout_s: float = 10.0) -> bool:
-        """Set the AI model through the app's own ⚙ settings dropdown (the same
-        interaction a real user performs). Best-effort with a STRICT timeout:
-        the caller also does the authoritative server-side set, so a UI hiccup
-        must never block the test."""
-        await self._js_click("set_model_via_ui.settings", "#assistant-settings", timeout_s=timeout_s)
-        await asyncio.sleep(0.5)
-        await self._bounded(
-            "set_model_via_ui.select",
-            self.page.wait_for_selector("#assistant-model-select", state="visible", timeout=timeout_s * 1000),
-            timeout_s + 3,
-        )
-        await self._bounded(
-            "set_model_via_ui.choose",
-            self.page.select_option("#assistant-model-select", model_id, timeout=timeout_s * 1000),
-            timeout_s + 3,
-        )
-        self.log(f"AppDriver: AI model set via the UI dropdown to {model_id}.")
-        return True
+        """Set the AI model through the app's own ⚙ settings dropdown.
+
+        UI refinement (2026-09-26): the ⚙ AI-model header button was REMOVED, so
+        the dropdown is no longer reachable from the UI. This is BEST-EFFORT and
+        now returns False without raising — the caller always does the
+        authoritative server-side set (POST /api/assistant/model)."""
+        try:
+            await self._js_click("set_model_via_ui.settings", "#assistant-settings", timeout_s=timeout_s)
+            await asyncio.sleep(0.5)
+            await self._bounded(
+                "set_model_via_ui.select",
+                self.page.wait_for_selector("#assistant-model-select", state="visible", timeout=timeout_s * 1000),
+                timeout_s + 3,
+            )
+            await self._bounded(
+                "set_model_via_ui.choose",
+                self.page.select_option("#assistant-model-select", model_id, timeout=timeout_s * 1000),
+                timeout_s + 3,
+            )
+            self.log(f"AppDriver: AI model set via the UI dropdown to {model_id}.")
+            return True
+        except Exception as e:  # noqa: BLE001
+            self.log(f"AppDriver: UI model dropdown unavailable ({e}) — relying on the server-side set.")
+            return False
 
     async def read_messages(self) -> str:
         """Dump the assistant messages pane text (for evidence)."""
@@ -383,17 +383,39 @@ class AppDriver:
         return True
 
     async def open_drawer(self, drawer_id: str, timeout_s: float = 10.0) -> bool:
-        """Open a drawer: 'launch-drawer' (rail 🚀) or 'manual-drawer' (⚙ by the input)."""
-        selector = "#rail-launch" if drawer_id == "launch-drawer" else "#btn-manual-drawer"
-        await self._js_click(f"open_drawer:{drawer_id}", selector, timeout_s)
+        """Open a drawer.
+
+        UI refinement (2026-09-26): the rail ▲ (Launch settings) button was
+        REMOVED and its contents MOVED into the System view; the ⚙ (Manual mode)
+        button was also REMOVED. So 'launch-drawer' now switches to the System
+        view, and 'manual-drawer' is opened directly via JS (the drawer element
+        still exists)."""
+        if drawer_id == "launch-drawer":
+            await self.switch_view("system", timeout_s)
+            self.log("AppDriver: 'launch-drawer' → switched to the System view (Launch settings card).")
+            return True
+        await self._bounded(
+            f"open_drawer:{drawer_id}",
+            self.page.evaluate(
+                """() => {
+                    const d = document.getElementById('manual-drawer');
+                    if (!d) return false;
+                    d.hidden = false;
+                    requestAnimationFrame(() => d.classList.add('open'));
+                    return true;
+                }"""
+            ),
+            timeout_s + 3,
+        )
         await asyncio.sleep(0.5)  # let the slide-in finish before a screenshot
-        self.log(f"AppDriver: opened the '{drawer_id}' drawer.")
+        self.log(f"AppDriver: opened the '{drawer_id}' drawer directly.")
         return True
 
     async def close_drawer(self, drawer_id: str, timeout_s: float = 10.0) -> bool:
-        """Close a drawer via its ✕ button."""
-        selector = "#launch-drawer-close" if drawer_id == "launch-drawer" else "#manual-drawer-close"
-        await self._js_click(f"close_drawer:{drawer_id}", selector, timeout_s)
+        """Close a drawer via its ✕ button (the launch drawer no longer exists)."""
+        if drawer_id == "launch-drawer":
+            return True
+        await self._js_click(f"close_drawer:{drawer_id}", "#manual-drawer-close", timeout_s)
         await asyncio.sleep(0.5)
         return True
 
