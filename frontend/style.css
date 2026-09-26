@@ -2538,7 +2538,9 @@ body.resizing .topbar { transition: none; }
 /* ---------- Notification center ---------- */
 .notification-panel {
     position: fixed;
-    top: 74px;
+    /* Clears the merged top bar (bar bottom edge sits at ~80px) so the panel
+       never overlaps it. */
+    top: 90px;
     right: 16px;
     width: min(360px, 92vw);
     max-height: min(460px, 70vh);

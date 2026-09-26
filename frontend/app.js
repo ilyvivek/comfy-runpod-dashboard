@@ -5588,11 +5588,11 @@ function initQuickChips() {
 /* ---------- Command palette (Ctrl+K) ---------- */
 const PALETTE_ACTIONS = [
     { icon: "✦", label: "Go to AI Agent", run: () => switchView("chat") },
-    { icon: "🖼", label: "Go to Gallery", run: () => switchView("gallery") },
+    { icon: "▦", label: "Go to Gallery", run: () => switchView("gallery") },
     { icon: "☰", label: "Go to Queue", run: () => switchView("queue") },
-    { icon: "📚", label: "Go to Library", run: () => switchView("library") },
+    { icon: "▤", label: "Go to Library", run: () => switchView("library") },
     { icon: "⚙", label: "Go to System", run: () => switchView("system") },
-    { icon: "🚀", label: "Open Launch settings", run: () => openDrawer("launch-drawer") },
+    { icon: "▲", label: "Open Launch settings", run: () => openDrawer("launch-drawer") },
     { icon: "⚙", label: "Open Manual mode", run: () => openDrawer("manual-drawer") },
     { icon: "🧾", label: "Open Diagnostics — app log", run: () => openDiagnostics("app") },
     { icon: "🧾", label: "Open Diagnostics — pod log", run: () => openDiagnostics("pod") },

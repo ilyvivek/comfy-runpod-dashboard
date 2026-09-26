@@ -3029,7 +3029,9 @@ do not duplicate them here.
 
 ### 3BV. SESSION 159 — UI OVERHAUL: USER VERIFICATION + A FREE `ui_look` SCREENSHOT RUN (2026-09-26)
 
-STATUS: implemented, exe REBUILT, ALL MARKERS IN BUNDLE, committed. PENDING: user verification + a free harness run.
+STATUS: implemented, exe REBUILT, ALL MARKERS IN BUNDLE, committed. PENDING: user verification.
+
+FREE `ui_look` RUN DONE (2026-09-26, subtask): PASS 8/8 (shell structure, chat/view/drawer/diagnostics screenshots, command palette, notification center, summary). The run's log section was CLEAN — the only WARNING was the benign "Pod log fetch 'all' failed: No pod is running to fetch logs from." (the harness opened the pod-log tab with no pod running); no ERROR/CONFUSION lines. The AI coder OPENED all 11 PNGs and polished two things: (1) the LEFT RAIL mixed monochrome glyphs (✦ ☰ ⚙) with full-color emoji (🖼 📚 🚀) — the emoji popped bright while the glyphs stayed dim, so the rail looked uneven and the active/hover accent color only applied to the glyphs; the rail is now fully monochrome (✦ ▦ ☰ ▤ ⚙ ▲) with the launch button keeping its accent color as the primary action, and the Ctrl+K palette icons were matched (frontend/index.html + frontend/app.js). (2) the NOTIFICATION panel overlapped the top bar (top:74px vs the bar's ~80px bottom edge) — now top:90px (frontend/style.css). exe REBUILT (ALL MARKERS IN BUNDLE). The screenshots otherwise showed a clean, minimal, glassy, AI-centered shell with no clipping/overlap/crowding.
 
 WHAT TO DO NEXT (in order):
 1. **User verification in the app** (the exe is rebuilt): open the app and check the new shell —

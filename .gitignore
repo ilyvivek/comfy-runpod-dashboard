@@ -41,6 +41,9 @@ citivai-red-downloads/
 dashboard.log
 *.log
 
+# Harness screenshots (regenerated on every ui_look run — the AI coder's eyes)
+scripts/test/results/screenshots/
+
 # OS junk
 Thumbs.db
 .DS_Store
