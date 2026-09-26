@@ -579,9 +579,15 @@ async def run_case(case_mod, harness: dict) -> dict:
                 # closed — stop running further checks instead of wasting
                 # minutes on dead timeouts. The browser can report "Target
                 # page, context or browser has been closed" BEFORE the process
-                # check fires (seen live 2026-09-22 14:40), so match ANY
-                # "closed" evidence.
-                if r and "closed" in ((r.get("evidence") or "").lower()):
+                # check fires (seen live 2026-09-22 14:40).
+                # PRECISION FIX (2026-09-26, seen live): matching ANY "closed"
+                # FALSE-POSITIVED on a passing check whose evidence merely used
+                # the word (the prompt_viewer case's "Collapse all closed all"
+                # aborted the run before its final check). Match ONLY the two
+                # genuine app-close signals: our own evidence line ("THE USER
+                # CLOSED THE APP WINDOW") and the browser's "has been closed".
+                _ev = (r.get("evidence") or "").lower()
+                if r and ("the user closed the app window" in _ev or "has been closed" in _ev):
                     break
                 # USER MANDATE (2026-09-24): the 5-minute cap is a HARD
                 # pass/fail bar — once the cap is exceeded the test must END

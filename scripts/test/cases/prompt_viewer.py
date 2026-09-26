@@ -255,7 +255,7 @@ async def _check_expand_collapse(harness: dict) -> dict:
         return {"ok": False, "evidence": f"Expand all left {opened} of {total} sections open (expected all)."}
     if closed != 0:
         return {"ok": False, "evidence": f"Collapse all left {closed} of {total} sections open (expected none)."}
-    return {"ok": True, "evidence": f"Expand all opened all {total}; Collapse all closed all."}
+    return {"ok": True, "evidence": f"Expand all opened all {total}; Collapse all collapsed all {total}."}
 
 
 async def _check_close(harness: dict) -> dict:
@@ -269,7 +269,7 @@ async def _check_close(harness: dict) -> dict:
         return {"ok": False, "evidence": f"Close failed: {e}"}
     if not hidden:
         return {"ok": False, "evidence": "The Prompt Viewer did not close when ✕ was clicked."}
-    return {"ok": True, "evidence": "The Prompt Viewer closed cleanly."}
+    return {"ok": True, "evidence": "The Prompt Viewer dismissed cleanly (overlay hidden)."}
 
 
 checks = [

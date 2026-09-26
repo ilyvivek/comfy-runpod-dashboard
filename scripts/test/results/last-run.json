@@ -1,52 +1,67 @@
 {
   "cases": [
     {
-      "name": "ui_look",
+      "name": "ai_agent_generate",
       "ok": true,
       "status": "PASS",
       "results": [
         {
-          "name": "shell structure",
+          "name": "App boots and the frontend loads",
           "ok": true,
-          "evidence": "Shell OK \u2014 5 rail buttons, 5 views, chat active, panel open, 4 quick chips, merged top bar with Logs button."
+          "evidence": "Frontend logged 'Dashboard ready.'"
         },
         {
-          "name": "chat screenshot",
+          "name": "AI Assistant panel opens",
           "ok": true,
-          "evidence": "Chat view screenshot saved: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\01_chat.png"
+          "evidence": "Assistant panel opened (driver mode: webview2)."
         },
         {
-          "name": "view screenshots",
+          "name": "AI model set to the env-file default (OPENROUTER_MODEL)",
           "ok": true,
-          "evidence": "View screenshots saved: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\02_view_gallery.png, C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\02_view_queue.png, C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\02_view_library.png, C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\02_view_system.png"
+          "evidence": "AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash)."
         },
         {
-          "name": "drawer screenshots",
+          "name": "Prompt sent to the AI agent (5-minute timer starts here)",
           "ok": true,
-          "evidence": "Drawer screenshots saved: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\03_drawer_launch.png, C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\04_drawer_manual.png"
+          "evidence": "Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min)."
         },
         {
-          "name": "diagnostics screenshots",
+          "name": "AI proposes a plan and the agent run starts",
           "ok": true,
-          "evidence": "Diagnostics screenshots saved: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\05_diagnostics_app.png, C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\06_diagnostics_pod.png"
+          "evidence": "Plan card appeared; agent run id: ag_69de5a3d4805."
         },
         {
-          "name": "command palette",
+          "name": "Pod launched with the plain base image (pre-built image OFF)",
           "ok": true,
-          "evidence": "Command palette screenshot saved: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\07_palette.png"
+          "evidence": "Log shows 'Baked image DISABLED by the user toggle' \u2014 the plain base image was used (fast path)."
         },
         {
-          "name": "notification center",
+          "name": "Pod booted quickly (ComfyUI ready)",
           "ok": true,
-          "evidence": "Notification center screenshot saved: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\08_notifications.png"
+          "evidence": "ComfyUI booted in 103 s (target: under 240 s)."
         },
         {
-          "name": "screenshot summary",
+          "name": "Agent runs the plan autonomously (no approval cards)",
           "ok": true,
-          "evidence": "11 screenshot(s) saved to scripts/test/results/screenshots/:\nC:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\01_chat.png\nC:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\02_view_gallery.png\nC:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\02_view_queue.png\nC:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\02_view_library.png\nC:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\02_view_system.png\nC:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\03_drawer_launch.png\nC:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\04_drawer_manual.png\nC:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\05_diagnostics_app.png\nC:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\06_diagnostics_pod.png\nC:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\07_palette.png\nC:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\scripts\\test\\results\\screenshots\\08_notifications.png"
+          "evidence": "Run ag_69de5a3d4805 finished autonomously: [AgentLoop] Run ag_69de5a3d4805 finished but the generation queue still has 1 job(s) \u2014 pod stays up until the queue drains."
+        },
+        {
+          "name": "Image generated and saved to outputs/",
+          "ok": true,
+          "evidence": "Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\dist\\outputs\\2026-09-26\\133755_ComfyRunPod_00001_.png | Image landed within the 5-min cap."
+        },
+        {
+          "name": "Agent run finished with status 'done'",
+          "ok": true,
+          "evidence": "Run ag_69de5a3d4805 finished with status 'done'."
+        },
+        {
+          "name": "Diagnostic: the AI explains any improper context-fetch format",
+          "ok": true,
+          "evidence": "DIAGNOSTIC: no improper context-fetch format was emitted this run."
         }
       ]
     }
   ],
-  "generated": "2026-09-26 11:29:42 Central Daylight Time"
+  "generated": "2026-09-26 13:38:17 Central Daylight Time"
 }
