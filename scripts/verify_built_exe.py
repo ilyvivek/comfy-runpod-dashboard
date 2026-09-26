@@ -444,6 +444,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("fetch discipline prompt rule (2026-09-25)", "FETCH DISCIPLINE (HARD RULES", "string"),
         ("fetch never-ask-user rule (2026-09-26)", "NEVER ask the user to fetch data for you", "string"),
         ("fetch concept-first rule (2026-09-26)", "NEVER search for models before the concept is", "string"),
+        # 2026-09-26 (instruction fix, seen live run 1): the AI abandoned a
+        # diffusion-model route because it never fetched the companion text
+        # encoder + VAE. The rule now requires the companion fetch first.
+        ("companion-fetch rule (2026-09-26)", "COMPANION FETCH (HARD RULE)", "string"),
         ("anti-hallucination hard rules (2026-09-25)", "ANTI-HALLUCINATION (HARD RULES)", "string"),
         # 2026-09-26 (instruction-only fix, seen live run 23:45): the model emitted
         # the fetch block as a LIST OF BARE STRINGS ("fetcher: input") instead of a
@@ -492,6 +496,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("fetch dedupe renderer (2026-09-26)", "already sent this turn — omitted", "string"),
         ("repeatability tags (2026-09-26)", "[repeat: no — complete set]", "string"),
         ("concept-first request map (2026-09-26)", "CONCEPT-FIRST, TWO ROUNDS", "string"),
+        ("companion-fetch in request map (2026-09-26)", "COMPANION FETCH (HARD RULE)", "string"),
         ("models_library last-resort rule (2026-09-26)", "LAST-RESORT fallback", "string"),
         ("consent-gated fetchers (2026-09-25)", "CONSENT-GATED", "string"),
         # 2026-09-25 (user mandate: unified store + persisted dead flag): the
@@ -728,6 +733,9 @@ def main() -> int:
         # rule (list of objects, bare strings forbidden, self-check) in the
         # knowledge manual's context-fetch protocol section.
         ("dist/assistant_knowledge.md", "FETCH BLOCK FORMAT (HARD RULE)"),
+        # 2026-09-26 (instruction fix): the companion-fetch rule in the
+        # knowledge manual's context-fetch protocol section.
+        ("dist/assistant_knowledge.md", "COMPANION FETCH (HARD"),
     ]
     for path, marker in data_file_markers:
         try:

@@ -1189,7 +1189,12 @@ FETCH DISCIPLINE (HARD RULES): fetch in ROUNDS when the request needs it. For a
 generation, ROUND 1 gathers the creative inputs (guidelines + taste + pod/queue);
 you then design the concept; ROUND 2 searches for models with a query derived
 from that concept. NEVER search for models before the concept is designed — a
-search with no concept has no query and returns nothing. Design every search
+search with no concept has no query and returns nothing. COMPANION FETCH (HARD
+RULE): a diffusion-model (raw UNET) route REQUIRES a text encoder + a VAE queued
+alongside it — when a diffusion-model route is a candidate, fetch the companion
+text encoder + VAE (models_library, model_get, or a targeted models_search)
+BEFORE concluding the route is unavailable; never abandon a diffusion route for
+lack of companion URLs without first checking the library. Design every search
 query BROADER than you think you need (include synonyms and related terms). If a
 fetch returns nothing (or "0 new"), do NOT give up and do NOT ask the user to
 fetch — immediately try a DIFFERENT query (or a different fetcher) yourself in

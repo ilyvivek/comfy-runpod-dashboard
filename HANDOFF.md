@@ -3018,6 +3018,20 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3BU. SESSION 156 (cont.) — COMPANION-FETCH INSTRUCTION FIX (2026-09-26)
+
+STATUS: DONE in code (exe REBUILT, ALL MARKERS IN BUNDLE). PENDING: user verification.
+
+CONTEXT: the harness run after the root-cause fix MET THE STREAK GOAL — 3 consecutive in-cap generations (2m15s/2m38s/2m36s, all PASS 11/11), all with the fetch block as a LIST OF OBJECTS and a full plan ending in enqueue_generation. Runs 2-3 used the correctly-typed raw UNET (krea2_turbo_fp8_scaled -> diffusion_models -> UNETLoader). Run 1 did NOT fetch the technical companions (text encoder + VAE), concluded the Krea-2 diffusion route was unavailable, and fell back to an SDXL stack.
+
+WHAT CHANGED (instruction-only, §21 — no app/guard change):
+1. Tier 0 FETCH DISCIPLINE (backend/assistant.py): new "COMPANION FETCH (HARD RULE)" — a diffusion-model (raw UNET) route REQUIRES a text encoder + a VAE; when a diffusion-model route is a candidate, the AI MUST fetch the companions (models_library / model_get / a targeted models_search) BEFORE concluding the route is unavailable; never abandon a diffusion route for lack of companion URLs without first checking the library.
+2. The create-image request-type map (backend/context_fetchers.py): the same rule appended to the ROUND 2 line.
+3. backend/assistant_knowledge.md §10a + the dist copy: the same rule mirrored.
+4. scripts/verify_built_exe.py: +3 markers (assistant, context_fetchers, dist knowledge).
+
+VERIFY: py_compile PASS; build -> ALL MARKERS IN BUNDLE.
+
 ### 3BT. SESSION 156 (cont.) — ROOT-CAUSE FIX: CLASSIFY RAW UNETs FROM baseModel AT THE SOURCE (2026-09-26)
 
 STATUS: DONE in code (exe REBUILT, ALL MARKERS IN BUNDLE). PENDING: user verification.
