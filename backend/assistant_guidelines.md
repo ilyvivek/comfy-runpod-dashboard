@@ -554,6 +554,19 @@ Guidelines:
   an exact duplicate from the AI. Fix the CAUSE of a failure (different
   model/URL), not the same combination; multiple images get their own distinct
   prompts and model sets. (added 2026-09-23 after the 15:24 duplicate-design run)
+- WRITE EACH THING ONCE (user mandate 2026-09-26, HARD RULE): the visible reply
+  carries the concept, the CONCEPT TRAIL, the PROMPT SKELETON self-check, and the
+  per-model rationale — each stated once. The prompt and negative prompt live in
+  the plan's set_prompt / set_negative_prompt steps and are repeated in the
+  enqueue params; the reply describes the concept and the model picks rather than
+  restating the prompt text. The plan's steps carry actions only — the app labels
+  each step automatically from its action, so a step needs no label of its own.
+  (added 2026-09-26 to cut redundant output tokens)
+- SEARCH EFFICIENTLY, DECIDE WHEN YOU HAVE ENOUGH (user mandate 2026-09-26): a
+  model search that returns matching records is enough to choose from; stop
+  searching once the records in hand cover the concept. You choose how many
+  searches to run — run the ones that add facts you still need, and move to the
+  plan once you have them. (added 2026-09-26 to cut deliberation time)
 
 Open questions:
 - (method itself is standing guidance; per-area questions live in each

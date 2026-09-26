@@ -289,6 +289,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-26 (user mandate): read the chosen models' full records before
         # finalizing a generation plan.
         ("read-chosen-models-records rule (2026-09-26)", "READ THE CHOSEN MODELS' RECORDS", "string"),
+        # 2026-09-26 (user mandate): cut redundant output tokens — write each
+        # thing once, the plan's steps carry actions only, and search efficiently.
+        ("write-each-thing-once rule (2026-09-26)", "WRITE EACH THING ONCE (HARD RULE)", "string"),
+        ("step needs no label rule (2026-09-26)", "The app labels each step automatically from its action", "string"),
+        ("search-efficiently rule (2026-09-26)", "SEARCH EFFICIENTLY AND DECIDE FOR YOURSELF WHEN YOU HAVE ENOUGH", "string"),
+        ("settings are a lookup rule (2026-09-26)", "settings are a lookup, not a deliberation", "string"),
+        ("think about the delta rule (2026-09-26)", "Think about the delta only", "string"),
         # 2026-09-25 (instruction fix, seen live runs ag_545a556d35ec + ag_c137823b512d):
         # the AI omitted the settings from the enqueue params (the queue rebuilt with
         # Flux-era defaults) and emitted add_model as separate cards beside a plan
@@ -529,6 +536,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("concept-first request map (2026-09-26)", "CONCEPT-FIRST, TWO ROUNDS", "string"),
         ("companion-fetch in request map (2026-09-26)", "COMPANION FETCH (HARD RULE)", "string"),
         ("models_library last-resort rule (2026-09-26)", "LAST-RESORT fallback", "string"),
+        # 2026-09-26 (user mandate): the Speed discipline section now reaches the
+        # AI during a generation, and the map emphasizes search efficiency.
+        ("speed-discipline in create-image map (2026-09-26)", "guidelines_section \"Speed discipline\"", "string"),
+        ("search-efficiently in request map (2026-09-26)", "Search efficiently and decide for yourself when you have enough", "string"),
         ("consent-gated fetchers (2026-09-25)", "CONSENT-GATED", "string"),
         # 2026-09-25 (user mandate: unified store + persisted dead flag): the
         # model-line renderer flags URLs found in the persisted never-again
@@ -772,6 +783,10 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "COMPANION FETCH (HARD"),
         # 2026-09-26 (user mandate): resolution is app-owned (backend + dist synced).
         ("dist/assistant_knowledge.md", "RESOLUTION IS NOT YOURS TO SET"),
+        # 2026-09-26 (user mandate): the write-once + search-efficiency rules in
+        # the dist copies (backend + dist synced).
+        ("dist/assistant_guidelines.md", "WRITE EACH THING ONCE"),
+        ("dist/assistant_guidelines.md", "SEARCH EFFICIENTLY, DECIDE WHEN YOU HAVE ENOUGH"),
     ]
     for path, marker in data_file_markers:
         try:
