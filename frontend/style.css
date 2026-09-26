@@ -3097,6 +3097,12 @@ body.resizing .topbar { transition: none; }
     padding-right: 4px;
 }
 .prompt-part {
+    /* flex: 0 0 auto is REQUIRED (fix 2026-09-26): .prompt-parts is a flex
+       column, so without this the sections are flex items with the default
+       flex-shrink:1 and they CONDENSE to fit when the content overflows —
+       the container never scrolls and opening one section squeezes the rest.
+       Keeping the natural height lets .prompt-parts' overflow-y:auto scroll. */
+    flex: 0 0 auto;
     border: 1px solid var(--border);
     border-left: 2px solid rgba(52, 211, 153, 0.4);
     border-radius: 10px;
