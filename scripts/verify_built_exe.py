@@ -442,7 +442,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("Tier 0 builder helper (2026-09-25)", "build_system_prompt", "name"),
         ("context-fetch parser (2026-09-25)", "_extract_context_fetches", "name"),
         ("context-fetch executor (2026-09-25)", "_run_context_fetches", "name"),
-        ("context-fetch results message (2026-09-25)", "Fetch more with another ```context-fetch block", "string"),
+        # 2026-09-26: the results message now RESTATES the exact block shape
+        # (the AI drifted to tool-call shapes on round 2); the old "Fetch more
+        # with another ..." wording was replaced — marker updated to match.
+        ("context-fetch results message (2026-09-25)", "each entry maps a fetcher NAME to a PLAIN STRING", "string"),
         ("context-fetch round guard (2026-09-25)", "round %d/8: executed %d fetch(es)", "string"),
         # 2026-09-26 (user mandate): repeats are NEVER blocked — the app DEDUPES
         # instead (a repeated fetch only returns items not already sent this turn,

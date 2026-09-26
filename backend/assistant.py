@@ -2121,13 +2121,20 @@ fetch costs a little; a missing fact produces a wrong answer or a hallucination.
 ]}
 ```
 
-THE BLOCK SHAPE IS EXACT (HARD RULE): the block is ONE JSON object whose ONLY key is
-"fetches" — a LIST of objects. Every list entry is a ONE-KEY object mapping the FETCHER NAME
-to its INPUT STRING (use "" when the fetcher takes no input). Correct: {"fetches":
-[{"models_search": "broad query"}, {"guidelines_section": "Model selection"}]}. WRONG and
-IGNORED: any other key ("queries", "fetchers", "search"), a bare string entry, or a combined
-"name: value" string. A malformed block is DROPPED by the app — your fetch never runs and the
-turn ends with no plan — so match this shape exactly.
+THE BLOCK SHAPE IS EXACT (HARD RULE). Get ALL of these right:
+- The block is EXACTLY ONE JSON object — NEVER two objects, and NEVER a bare list.
+- Its ONLY key is "fetches" — a LIST.
+- Every list entry is a ONE-KEY object mapping the FETCHER NAME to its INPUT, and the input is
+  ALWAYS A PLAIN STRING (the search query text itself, or "" when the fetcher takes no input).
+  NEVER a nested object: never {"query": "..."}, never {"tool": "...", "args": {...}}.
+- To use the SAME fetcher more than once, emit MULTIPLE SEPARATE list entries — NEVER numbered
+  keys like "models_search_1"/"models_search_2", and NEVER one entry holding a list.
+Correct: {"fetches": [{"models_search": "broad query"}, {"guidelines_section": "Model
+selection"}, {"models_search": "a second query"}]}.
+WRONG and IGNORED: any other top-level key ("queries", "tools", "fetchers", "search"), a
+tool-call shape ({"tool": ..., "args": ...}), a nested-object input, numbered keys, two objects
+in one block, or a bare string entry. A malformed block is DROPPED by the app — your fetch
+never runs and the turn may end with no plan — so match this shape exactly.
 
 Multiple fetches per block. The app executes them locally (free, instant) and appends the
 results. You may emit another block if you need more. Up to 8 fetch rounds per turn.
@@ -3666,12 +3673,23 @@ async def _run_context_fetches(
 
 
 def _fetch_results_message(results_text: str) -> str:
-    """The user-message wrapper appended after a context-fetch round."""
+    """The user-message wrapper appended after a context-fetch round.
+
+    RESTATES the exact fetch-block shape (user mandate 2026-09-26): models drift
+    to tool-call shapes on the SECOND round (after seeing tool-like results) — the
+    AI itself reported (via the harness diagnostic) "I conflated the context-fetch
+    format with other tool-calling formats ... numbered keys ... nested objects".
+    Re-stating the shape right where the next block is written stops the drift.
+    """
     return (
         "Context fetch results (read-only, already executed for you):\n\n"
         + (results_text or "(no results)")
-        + "\n\nFetch more with another ```context-fetch block, or give your final answer now "
-        "(with any app-actions or app-plan block if you propose changes)."
+        + "\n\nTo fetch more, emit ONE ```context-fetch block in EXACTLY this shape:\n"
+        '{"fetches": [{"<fetcher_name>": "<plain-string input>"}]}\n'
+        'The ONLY key is "fetches"; each entry maps a fetcher NAME to a PLAIN STRING — never a '
+        'nested object, never {"tool":...,"args":...}, never {"query":...}; repeat a fetcher as '
+        'SEPARATE entries (never "name_1"/"name_2"); exactly ONE object per block. Otherwise give '
+        "your final answer now (with the app-plan if you propose changes)."
     )
 
 

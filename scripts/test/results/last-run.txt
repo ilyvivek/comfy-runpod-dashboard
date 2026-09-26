@@ -1,11 +1,115 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-25 23:05:56 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-25 23:26:52 Central Daylight Time
 ========================================================================
-FAIL  ai_agent_generate.py -> 5/6 checks passed
+FAIL  ai_agent_generate.py -> 4/6 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
    OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash).
    OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min).
-   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_4a7308e38e35.
-   FAIL  Pod launched with the plain base image (pre-built image OFF) - THE USER CLOSED THE APP WINDOW (detected at 23:05:49, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
+   FAIL  AI proposes a plan and the agent run starts - The AI did not propose a plan within 150s: Page.wait_for_selector: Timeout 150000ms exceeded.
+Call log:
+  - waiting for locator(".action-card.agent-readonly") to be visible
+
+--- Improper-format diagnostic ---
+DIAGNOSTIC: the AI emitted an improper context-fetch format this run - asked it WHY.
+First malformed block (from the log): [Assistant] context-fetch block had no 'fetches' list - ignoring it: {"tools": ["models_search", "models_search", "settings_library"]}
+--- AI reply (assistant messages pane tail) ---
+on)" (1) - guidelines_section "LoRA usage" (1) - guidelines_section "Composition & camera" (1) - guidelines_section "Mood, lighting & atmosphere" (1) - guidelines_section "Subject & anatomy priorities" (1) - guidelines_section "Prompting notes" (1) - taste_profile (1) - pod_state (5) - queue_state (0)
+DIAGNOSTIC QUESTION (answer in PLAIN TEXT ONLY - do NOT fetch, do NOT propose a plan or any action, do NOT launch anything): earlier in this conversation the app reported that a ```context-fetch block you emitted was in an IMPROPER format and was dropped. Please answer three things: (1) quote the EXACT context-fetch block you emitted; (2) explain WHY you chose that shape instead of the documented {"fetches": [{"<fetcher>": "<input>"}]}; (3) what in your instructions led you to that choice, and what wording would have prevented it?
+Thinking
+?
+
+1) Exact block emitted:
+
+```json
+
+{"tools": ["models_search", "models_search", "settings_library"]}
+
+{"models_search_1": {"query": "photorealistic NSFW checkpoint"}, "models_search_2": {"query": "LoRA body thick glutes"}, "settings_library": {}}
+
+```
+
+Actually, more precisely, the intended content was two JSON objects: one mapping a key "tools" to a list of fetcher names, and another mapping numbered keys like "models_search_1" to nested objects containing a "query" field.
+
+2) Why I chose that shape: I conflated the context-fetch format with other tool-calling formats I've seen, where you supply a list of tool names plus a separate arguments map. I also wanted to issue multiple searches of the same fetcher, so I tried to disambiguate them with numbered keys ("models_search_1", "models_search_2") and wrap the query strings in nested objects. I did not follow the documented shape - one object, key "fetches", containing a list of one-key objects - and I also emitted two separate objects instead of one.
+
+3) What led to the choice / what would have prevented it: My instructions do specify the correct format explicitly ("the block is ONE JSON object whose ONLY key is 'fetches' - a LIST of objects. Every list entry is a ONE-KEY object mapping the FETCHER NAME to its INPUT STRING"), including the exact correct example {"fetches": [{"models_search": "broad query"}, ...]}. The failure was my own: I invented a "tools" key pattern from unrelated tool-calling conventions and allowed repeated fetchers only via the indexer-style keys, which the docs never sanctioned. The instructions also state plainly that "WRONG and IGNORED: any other key ('queries', 'fetchers', 'search'), a bare string entry, or a combined 'name: value' string." Wording that would have more reliably prevented it: an explicit rule like "the input value is ALWAYS a plain STRING (e.g. the search query itself), never a nested object; repeated fetchers must each be their own list entry, never numbered keys; the block must be exactly one JSON object, never two." That guards against both deviations I made: nested-object inputs and multi-object/multi-key wrappers.
+--- Harness progress ---
+23:22:50 Opening the AI Assistant panel...
+23:22:50 Assistant panel open (driver mode: webview2).
+23:22:52 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
+23:22:52 Setting the AI model to the env default: z-ai/glm-5.3-flash
+23:22:52 AI model confirmed: z-ai/glm-5.3-flash
+23:22:54 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+23:22:55 AI started replying with model z-ai/glm-5.3-flash.
+23:22:57 Waiting for the AI's plan card (up to 150s)...
+23:25:27 The AI emitted an IMPROPER context-fetch format - asking it WHY (diagnostic).
+--- Last 30 dashboard.log lines ---
+2026-09-25 23:25:15,151 CST [uvicorn.access] INFO: 127.0.0.1:52008 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 23:25:18,570 CST [uvicorn.access] INFO: 127.0.0.1:52008 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:25:23,566 CST [uvicorn.access] INFO: 127.0.0.1:52008 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:25:27,308 CST [uvicorn.access] INFO: 127.0.0.1:52008 - "POST /api/assistant/chat/stream HTTP/1.1" 200
+2026-09-25 23:25:27,315 CST [Assistant] INFO: [Assistant] Payload assembled: 21085 chars (~5271 approx tokens); Tier 0 system prompt = 20306 chars.
+2026-09-25 23:25:27,315 CST [Assistant] INFO: [Assistant] Streaming chat to OpenRouter (model=z-ai/glm-5.3-flash, 2 turns of history, user message: DIAGNOSTIC QUESTION (answer in PLAIN TEXT ONLY - do NOT fetch, do NOT propose a ).
+2026-09-25 23:25:28,561 CST [uvicorn.access] INFO: 127.0.0.1:56801 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:25:33,562 CST [uvicorn.access] INFO: 127.0.0.1:56801 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:25:38,560 CST [uvicorn.access] INFO: 127.0.0.1:56801 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:25:43,568 CST [uvicorn.access] INFO: 127.0.0.1:63539 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:25:44,026 CST [uvicorn.access] INFO: 127.0.0.1:63539 - "GET /api/account HTTP/1.1" 200
+2026-09-25 23:25:45,188 CST [PodManager] INFO: [PodManager] Pod scan: 0 pod(s) on the account, 0 RUNNING (mine: none).
+2026-09-25 23:25:45,188 CST [uvicorn.access] INFO: 127.0.0.1:63539 - "GET /api/runpod/pods HTTP/1.1" 200
+2026-09-25 23:25:45,193 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 0 pod(s) on the account, 0 running, 0 stray (not started by this session).
+2026-09-25 23:25:45,193 CST [uvicorn.access] INFO: 127.0.0.1:63539 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 23:25:48,559 CST [uvicorn.access] INFO: 127.0.0.1:63539 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:25:50,171 CST [Assistant] INFO: [Assistant] Streamed reply received (2145 characters, 0 proposed action(s), 0 plan step(s), 113 reasoning chars) on attempt 1.
+2026-09-25 23:25:50,171 CST [Assistant] INFO: [Assistant] ===== AI BEHAVIOR (turn) =====
+2026-09-25 23:25:50,171 CST [Assistant] INFO: [Assistant] AI THINKING (113 chars):
+The block I emitted used {"tools": [...]} with nested object fetchers - malformed. Answer honestly in plain text.
+2026-09-25 23:25:50,171 CST [Assistant] INFO: [Assistant] AI REPLY (2145 chars):
+1) Exact block emitted:
+```json
+{"tools": ["models_search", "models_search", "settings_library"]}
+{"models_search_1": {"query": "photorealistic NSFW checkpoint"}, "models_search_2": {"query": "LoRA body thick glutes"}, "settings_library": {}}
+```
+Actually, more precisely, the intended content was two JSON objects: one mapping a key "tools" to a list of fetcher names, and another mapping numbered keys like "models_search_1" to nested objects containing a "query" field.
+2) Why I chose that shape: I conflated the context-fetch format with other tool-calling formats I've seen, where you supply a list of tool names plus a separate arguments map. I also wanted to issue multiple searches of the same fetcher, so I tried to disambiguate them with numbered keys ("models_search_1", "models_search_2") and wrap the query strings in nested objects. I did not follow the documented shape - one object, key "fetches", containing a list of one-key objects - and I also emitted two separate objects instead of one.
+3) What led to the choice / what would have prevented it: My instructions do specify the correct format explicitly ("the block is ONE JSON object whose ONLY key is 'fetches' - a LIST of objects. Every list entry is a ONE-KEY object mapping the FETCHER NAME to its INPUT STRING"), including the exact correct example {"fetches": [{"models_search": "broad query"}, ...]}. The failure was my own: I invented a "tools" key pattern from unrelated tool-calling conventions and allowed repeated fetchers only via the indexer-style keys, which the docs never sanctioned. The instructions also state plainly that "WRONG and IGNORED: any other key ('queries', 'fetchers', 'search'), a bare string entry, or a combined 'name: value' string." Wording that would have more reliably prevented it: an explicit rule like "the input value is ALWAYS a plain STRING (e.g. the search query itself), never a nested object; repeated fetchers must each be their own list entry, never numbered keys; the block must be exactly one JSON object, never two." That guards against both deviations I made: nested-object inputs and multi-object/multi-key wrappers.
+2026-09-25 23:25:50,171 CST [Assistant] INFO: [Assistant] ===== END AI THINKING =====
+--- Pod status ---
+{'pod_id': None, 'status': 'offline', 'gpu_label': '', 'cost_per_hr': 0.0, 'estimated_cost': 0.0, 'runtime_minutes': 0, 'runtime_seconds': 0, 'idle_minutes': 0, 'error': '', 'comfy_url': '', 'comfy_ready': False}
+--- Assistant messages pane ---
+Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
+Create image
+Thinking
+?
+
+```context-fetch
+
+{"tools": ["models_search", "models_search", "settings_library"]}
+
+{"models_search_1": {"query": "photorealistic NSFW checkpoint"}, "models_search_2": {"query": "LoRA body thick glutes"}, "settings_library": {}}
+
+```
+
+? Fetched: guidelines_essential (4) - guidelines_section "Model selection" (1) - guidelines_section "Prompt design" (1) - guidelines_section "Negative prompt design" (1) - guidelines_section "Workflow settings (steps / CFG / sampler / resolution)" (1) - guidelines_section "LoRA usage" (1) - guidelines_section "Composition & camera" (1) - guidelines_section "Mood, lighting & atmosphere" (1) - guidelines_section "Subject & anatomy priorities" (1) - guidelines_section "Prompting notes" (1) - taste_profile (1) - pod_state (5) - queue_state (0)
+DIAGNOSTIC QUESTION (answer in PLAIN TEXT ONLY - do NOT fetch, do NOT propose a plan or any action, do NOT launch anything): earlier in this conversation the app reported that a ```context-fetch block you emitted was in an IMPROPER format and was dropped. Please answer three things: (1) quote the EXACT context-fetch block you emitted; (2) explain WHY you chose that shape instead of the documented {"fetches": [{"<fetcher>": "<input>"}]}; (3) what in your instructions led you to that choice, and what wording would have prevented it?
+Thinking
+?
+
+1) Exact block emitted:
+
+```json
+
+{"tools": ["models_search", "models_search", "settings_library"]}
+
+{"models_search_1": {"query": "photorealistic NSFW checkpoint"}, "models_search_2": {"query": "LoRA body thick glutes"}, "settings_library": {}}
+
+```
+
+Actually, more precisely, the intended content was two JSON objects: one mapping a key "tools" to a list of fetcher names, and another mapping numbered keys like "models_search_1" to nested objects containing a "query" field.
+
+2) Why I chose that shape: I conflated the context-fetch format with other tool-calling formats I've seen, where you supply a list of tool names plus a separate arguments map. I also wanted to issue multiple searches of the same fetcher, so I tried to disambiguate them with numbered keys ("models_search_1", "models_search_2") and wrap the query strings in nested objects. I did not follow the documented shape - one object, key "fetches", containing a list of one-key objects - and I also emitted two separate objects instead of one.
+
+3) What led to the choice / what would have prevented it: My instructions do specify the correct format explicitly ("the block is ONE JSON object whose ONLY key is 'fetches' - a LIST of objects. Every list entry is a ONE-KEY object mapping the FETCHER NAME to its INPUT STRING"), including the exact correct example {"fetches": [{"models_search": "broad query"}, ...]}. The failure was my own: I invented a "tools" key pattern from unrelated tool-calling conventions and allowed repeated fetchers only via the indexer-style keys, which the docs never sanctioned. The instructions also state plainly that "WRONG and IGNORED: any other key ('queries', 'fetchers', 'search'), a bare string entry, or a combined 'name: value' string." Wording that would have more reliably prevented it: an explicit rule like "the input value is ALWAYS a plain STRING (e.g. the search query itself), never a nested object; repeated fetchers must each be their own list entry, never numbered keys; the block must be exactly one JSON object, never two." That guards against both deviations I made: nested-object inputs and multi-object/multi-key wrappers.
+   FAIL  Pod launched with the plain base image (pre-built image OFF) - THE USER CLOSED THE APP WINDOW (detected at 23:26:49, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
 
 Overall: 0/1 passed, 1 failed. Exit code 1.
