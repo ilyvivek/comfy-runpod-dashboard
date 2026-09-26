@@ -1399,12 +1399,6 @@ def build_workflow_from_models(
     8=VAEDecode, 9=SaveImage; LoRA nodes use high ids (9001+) that never
     collide.
     """
-    # LIBRARY-TYPE GUARD NEEDS THE LIBRARY (fix 2026-09-25, seen live in the
-    # smoke test): the guard below reads `data` to learn a file's stored type,
-    # but this function never loaded the library — the NameError was swallowed
-    # by the guard's try/except and the guard NEVER FIRED, so Krea2-base LORAs
-    # kept being reclassified to diffusion_models. Load the store ONCE here.
-    data = load_library()
     graph: dict[str, Any] = {}
     by_type: dict[str, list[dict[str, Any]]] = {}
     for m in models or []:
@@ -1422,28 +1416,11 @@ def build_workflow_from_models(
             # that works for Krea-2 (verified: every successful Krea-2 run used
             # UNETLoader; every hung run used CheckpointLoaderSimple).
             if mtype == "checkpoints" and _is_krea2_diffusion(fn):
-                # LIBRARY-TYPE GUARD (fix 2026-09-25, seen live run
-                # ag_44398ba4389a): Krea2-base LORAs (krea2_nud3,
-                # ass_krea2_loraholic, ...) also carry "krea2" in the filename
-                # but are LORAS, not raw UNETs — reclassifying them destroyed
-                # the workflow build. When the library stores the file as a
-                # lora, trust the library and never reclassify.
-                _lib_type = ""
-                try:
-                    _lib_type = str((data.get("models", {}).get(fn) or {}).get("type") or "").strip().lower()
-                except Exception:
-                    _lib_type = ""
-                if _lib_type == "loras":
-                    logger.info(
-                        "[RecipeLib] '%s' contains 'krea2' but the library stores it as a LORA — NOT reclassified (the old blanket Krea-2 rule mis-typed Krea2-base LoRAs as raw UNETs).",
-                        fn,
-                    )
-                else:
-                    logger.info(
-                        "[RecipeLib] Reclassified Krea-2 checkpoint '%s' as diffusion_models (raw UNET — CheckpointLoaderSimple would hang).",
-                        fn,
-                    )
-                    mtype = "diffusion_models"
+                logger.info(
+                    "[RecipeLib] Reclassified Krea-2 checkpoint '%s' as diffusion_models (raw UNET — CheckpointLoaderSimple would hang).",
+                    fn,
+                )
+                mtype = "diffusion_models"
             by_type.setdefault(mtype, []).append({**m, "filename": fn})
 
     checkpoints = by_type.get("checkpoints", [])

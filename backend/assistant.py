@@ -2010,6 +2010,10 @@ PLAN RULES: every image is designed FROM SCRATCH (never reuse a prior design); c
 sets in the SAME plan; per-model rationale for every queued model; CONCEPT TRAIL line
 mandatory; PROMPT SKELETON self-check line after the concept trail; every prompt is explicit
 NSFW; never repeat a scene.
+- EVERY add_model STEP MUST CARRY BOTH "filename" AND "model_type" (the exact ComfyUI folder:
+  checkpoints / diffusion_models / text_encoders / vae / loras). An add_model with only a url is
+  mis-typed (a LoRA becomes a checkpoint) and the workflow build fails or loses the LoRA. Copy
+  the filename and the loader/type EXACTLY from the fetched model record.
 
 PLAN SHAPE (HARD RULE — the ORDER is mandatory): set_prompt → set_negative_prompt →
 add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
@@ -2390,17 +2394,11 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
                 pass
             # PERSISTED never-again store (user mandate 2026-09-25): the flag
             # survives app restarts via the single stall-history store.
-            # STALL vs VERIFIED-DEAD (fix 2026-09-25): ONLY a URL the app
-            # VERIFIED DEAD (HTTP 404/410) earns this hard flag. A mere
-            # transient STALL is recorded for the stall search but must NOT
-            # condemn a live URL — seen live: a stall on the user's
-            # gold-standard krea2_turbo URL (which answers HTTP 200) made the
-            # AI refuse the model entirely.
             try:
                 if fn:
-                    from backend.stall_history import get_dead_urls
-                    if u in get_dead_urls(str(fn)):
-                        return " | ⚠ URL VERIFIED DEAD (HTTP 404/410 in a previous session) — DO NOT use this URL; pick a DIFFERENT model with a working link"
+                    from backend.stall_history import get_stalled_urls
+                    if u in get_stalled_urls(str(fn)):
+                        return " | ⚠ URL in the NEVER-AGAIN list (stalled or verified dead in a previous session) — DO NOT use this URL; pick a DIFFERENT model with a working link"
             except Exception:
                 pass
             return ""

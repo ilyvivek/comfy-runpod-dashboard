@@ -2770,13 +2770,11 @@ persists even if the pod is later auto-terminated. The user can:
   a wrong name can no longer kill a generation — but always prefer the exact
   common names the pod reports.
   NEVER-AGAIN FLAG (2026-09-25): a model line whose URL carries the
-  "⚠ URL VERIFIED DEAD (HTTP 404/410 in a previous session)" flag has a link
-  the app PROVED dead in a previous session — never write an add_model step
-  with that URL. This flag fires ONLY for a VERIFIED-DEAD link (HTTP 404/410);
-  a mere download STALL is NOT a dead link and does NOT flag the URL (a
-  transient stall must never condemn a live model). The MODEL itself stays
-  fully usable: use the model's CURRENT library URL when it carries no flag,
-  or pick a different model. The app auto-repairs dead links in the background
+  "⚠ URL in the NEVER-AGAIN list" or "⚠ URL VERIFIED DEAD" flag has a link
+  the app already saw fail (stalled or HTTP 404) in a PREVIOUS session —
+  never write an add_model step with that URL. The MODEL itself stays fully
+  usable: either use the model's CURRENT library URL when it has no flag, or
+  pick a different model. The app auto-repairs dead links in the background
   and saves the working replacement to the library, so a flagged URL often
   heals itself between runs.
   VARIANT FIX (2026-09-23, seen live 15:53-15:55): the civitai.red twin of a

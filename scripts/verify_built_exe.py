@@ -211,35 +211,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # Tier 0 prompt and runs the same context-fetch loop.
         ("agent uses shared Tier 0 (2026-09-25)", "build_system_prompt", "name"),
         ("agent context-fetch loop (2026-09-25)", "agent round %d/8: executed %d fetch(es)", "string"),
-        # 2026-09-25 (bug fix, seen live run ag_44398ba4389a): the AI omitted
-        # model_type and URL inference guessed 'checkpoints' for Krea2-base
-        # LORAs (a civitai URL carries no type hint), so build_workflow failed
-        # with "Queued types: ['checkpoints', 'diffusion_models']". The
-        # recipe library's stored type is now consulted FIRST; URL inference is
-        # only the fallback.
-        ("add_model library-type lookup (2026-09-25)", "using the library's stored type", "string"),
-        # 2026-09-25 (bug fix, seen live 17:00 run): the AI sent the SINGULAR
-        # form ("lora"), which was rejected as missing/invalid and then
-        # URL-inferred to 'checkpoints'. A singular-alias map now normalizes
-        # the common singulars before validation.
-        ("add_model singular-type alias map (2026-09-25)", "normalized model_type alias", "string"),
-        # 2026-09-25 (bug fix, seen live run ag_68886e79ba86): the AI emitted
-        # add_model with ONLY a url (no filename); the by-filename lookup missed
-        # and the Krea2 LoRAs typed as 'checkpoints'. The library is now matched
-        # by URL to recover the filename AND the stored type.
-        ("add_model library URL lookup (2026-09-25)", "matched the library by URL to", "string"),
     ],
     "backend.stall_history": [
         # 2026-09-23 (Mods_to_make.md "Now"): per-model stalled-URL history —
         # the never-again list that keeps the stall search proposing NEW URLs.
         ("stall history module (2026-09-23)", "Recorded stalled URL for", "string"),
         ("stall history never-again list (2026-09-23)", "now in the never-again list", "string"),
-        # 2026-09-25 (regression fix, seen live): a transient STALL must NOT
-        # condemn a live URL. A stall is recorded for the stall search only;
-        # ONLY a URL VERIFIED DEAD (404/410) earns the hard "DO NOT use" flag.
-        ("verified-dead URL recorder (2026-09-25)", "Recorded VERIFIED-DEAD URL", "string"),
-        ("dead-only flag list accessor (2026-09-25)", "get_dead_urls", "name"),
-        ("stall-vs-dead docstring (2026-09-25)", "A mere STALL never condemns a live URL", "string"),
     ],
     "backend.main": [
         # 2026-09-25 (user-approved plan): visual-taste apply + log endpoints.
@@ -290,11 +267,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("gpu catalog annotation (2026-09-24)", "blacklisted_clouds", "string"),
     ],
     "backend.assistant": [
-        # 2026-09-25 (regression fix, seen live): the snapshot's dead-URL flag
-        # fires ONLY for a URL the app VERIFIED DEAD (404/410), never for a
-        # transient stall — a stall on the live gold-standard krea2_turbo URL
-        # had made the AI refuse the model.
-        ("snapshot dead-URL flag is verified-dead only (2026-09-25)", "URL VERIFIED DEAD (HTTP 404/410 in a previous session)", "string"),
+        # 2026-09-25 (regression fix, seen live run ag_68886e79ba86): the AI
+        # emitted add_model with only a url, so the LoRAs typed as checkpoints.
+        # The instruction now requires filename + model_type on every add_model.
+        ("add_model must carry filename+model_type (2026-09-25)", "EVERY add_model STEP MUST CARRY BOTH", "string"),
         # 2026-09-25 (regression fix, seen live): the plan's final step must be
         # enqueue_generation (the queue returns instantly); the legacy `generate`
         # blocks the whole run. Per-LoRA strengths must ride in the enqueue
@@ -484,10 +460,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("request_visual_log action doc (2026-09-25)", "request_visual_log", "string"),
     ],
     "backend.context_fetchers": [
-        # 2026-09-25 (regression fix, seen live): the fetcher's dead-URL flag
-        # fires ONLY for a URL the app VERIFIED DEAD (404/410), never for a
-        # transient stall.
-        ("fetcher dead-URL flag is verified-dead only (2026-09-25)", "URL VERIFIED DEAD (HTTP 404/410 in a previous session)", "string"),
         # 2026-09-25 (regression fix, seen live): a generation request must fetch
         # the settings/prompting/LoRA guidance too, not just the essentials —
         # yesterday's always-sent block carried it, the fetch map did not.
@@ -504,11 +476,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("consent-gated fetchers (2026-09-25)", "CONSENT-GATED", "string"),
         # 2026-09-25 (user mandate: unified store + persisted dead flag): the
         # model-line renderer flags URLs found in the persisted never-again
-        # store, not just the in-memory verified-dead set. REGRESSION FIX
-        # (2026-09-25): the flag now fires ONLY for a URL the app VERIFIED DEAD,
-        # never for a transient stall (the old text was "URL in the NEVER-AGAIN
-        # list", which condemned a live URL that had merely stalled).
-        ("persisted verified-dead flag (2026-09-25)", "URL VERIFIED DEAD (HTTP 404/410 in a previous session)", "string"),
+        # store, not just the in-memory verified-dead set.
+        ("persisted never-again dead flag (2026-09-25)", "URL in the NEVER-AGAIN list", "string"),
     ],
     # 2026-09-25 (user mandate): ONE data store — every data file lives in the
     # exe's folder; source mode resolves to dist/ too (no duplicate stores).
@@ -582,13 +551,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # known-name entry are the freshness proof.
         ("realismByStableYogi family rule (2026-09-24)", "FAMILY RULE (fix 2026-09-24", "string"),
         ("known krea2 v30 filename (2026-09-24)", "realismbystableyogi_v30int8fp8extended_3215326.safetensors", "string"),
-        # 2026-09-25 (bug fix, seen live run ag_44398ba4389a): Krea2-base LORAs
-        # (krea2_nud3, ass_krea2_loraholic, ...) also carry "krea2" in the
-        # filename but are LORAS, not raw UNETs — the blanket Krea-2 rule
-        # reclassified them to diffusion_models and destroyed the workflow
-        # build. When the library stores the file as a lora, trust the library
-        # and never reclassify.
-        ("library-type guard: krea2 lora not reclassified (2026-09-25)", "but the library stores it as a LORA", "string"),
     ],
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),

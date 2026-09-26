@@ -10,16 +10,7 @@ does not work.
 
 The file lives NEXT TO THE EXE (like recipe_library.json / model_tracking.json)
 so it survives restarts and is not wiped by PyInstaller's temp folder. It is a
-plain JSON dict:
-    { "<model filename>": { "urls": [ ... ], "dead_urls": [ ... ], "updated_ts": ... } }
-
-STALL vs VERIFIED-DEAD (fix 2026-09-25, seen live): `urls` holds every known-bad
-link (stalls AND verified-dead) so the stall SEARCH always proposes a NEW one.
-`dead_urls` holds ONLY links the app VERIFIED DEAD (HTTP 404/410) — the sole
-list that earns the hard "DO NOT use this URL" flag in the AI's model snapshot.
-A mere STALL never condemns a live URL: a transient stall on the user's
-gold-standard krea2_turbo URL (which answers HTTP 200) had made the AI refuse
-the model entirely. A stall is a speed blip; only a dead link is a fact.
+plain JSON dict: { "<model filename>": { "urls": [ ... ], "updated_ts": ... } }.
 
 All log messages are prefixed [StallHistory] and written in plain English.
 """
@@ -39,10 +30,6 @@ STALL_HISTORY_FILENAME = "stall_history.json"
 # Keep at most this many recorded URLs per model so the file stays small
 # (a model would need to stall 50 times to overflow this).
 MAX_URLS_PER_MODEL = 50
-
-# The per-model key holding ONLY the links the app VERIFIED DEAD (HTTP 404/410).
-# This is the only list that earns the hard "DO NOT use" flag in the snapshot.
-DEAD_URLS_KEY = "dead_urls"
 
 
 def _history_path() -> Path:
@@ -111,12 +98,7 @@ def record_stalled_url(filename: str, url: str) -> int:
 
 
 def get_stalled_urls(filename: str) -> list[str]:
-    """Return every known-bad URL for `filename` (stalls AND verified-dead).
-
-    Used by the STALL SEARCH to guarantee it only ever proposes a link we have
-    not already tried. This list must NOT be used to warn the AI away from a
-    model — a mere stall is not proof the URL is dead (see get_dead_urls).
-    """
+    """Return every URL recorded as stalled for `filename` (possibly empty)."""
     filename = str(filename or "").strip()
     if not filename:
         return []
@@ -127,55 +109,3 @@ def get_stalled_urls(filename: str) -> list[str]:
     if not isinstance(urls, list):
         return []
     return [str(u) for u in urls if u]
-
-
-def record_dead_url(filename: str, url: str) -> int:
-    """Record that `url` was VERIFIED DEAD (HTTP 404/410) for model `filename`.
-
-    Adds the URL to BOTH `urls` (the stall search must never re-propose it) and
-    `dead_urls` (the ONLY list that earns the hard "DO NOT use" flag in the AI's
-    model snapshot). Returns how many dead URLs are now recorded for the model.
-    """
-    filename = str(filename or "").strip()
-    url = str(url or "").strip()
-    if not filename or not url:
-        return 0
-    data = load_history()
-    entry = data.get(filename)
-    if not isinstance(entry, dict):
-        entry = {"urls": [], "updated_ts": 0}
-    urls = entry.get("urls") if isinstance(entry.get("urls"), list) else []
-    dead = entry.get(DEAD_URLS_KEY) if isinstance(entry.get(DEAD_URLS_KEY), list) else []
-    if url not in urls:
-        urls.append(url)
-    if url not in dead:
-        dead.append(url)
-    entry["urls"] = urls[-MAX_URLS_PER_MODEL:]
-    entry[DEAD_URLS_KEY] = dead[-MAX_URLS_PER_MODEL:]
-    entry["updated_ts"] = time.time()
-    data[filename] = entry
-    save_history(data)
-    logger.info(
-        "[StallHistory] Recorded VERIFIED-DEAD URL for '%s' (%.120s) — %d dead URL(s) now flagged DO-NOT-USE.",
-        filename, url, len(dead),
-    )
-    return len(dead)
-
-
-def get_dead_urls(filename: str) -> list[str]:
-    """Return ONLY the URLs VERIFIED DEAD (HTTP 404/410) for `filename`.
-
-    This is the hard-flag list: a URL here is a proven-dead link, so the AI is
-    told DO NOT use it. A merely-STALLED URL is deliberately NOT returned — a
-    transient stall must never hide or condemn a model (user mandate).
-    """
-    filename = str(filename or "").strip()
-    if not filename:
-        return []
-    entry = load_history().get(filename)
-    if not isinstance(entry, dict):
-        return []
-    dead = entry.get(DEAD_URLS_KEY)
-    if not isinstance(dead, list):
-        return []
-    return [str(u) for u in dead if u]

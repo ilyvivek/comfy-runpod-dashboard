@@ -1052,9 +1052,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             _filename = str(action.get("filename") or "").strip()
             if _filename:
                 try:
-                    from backend.stall_history import record_dead_url
-                    _n = record_dead_url(_filename, url)
-                    logger.info("[AgentLoop] VERIFIED-DEAD URL for '%s' recorded in the never-again store (%d dead URL(s) flagged DO-NOT-USE).", _filename, _n)
+                    from backend.stall_history import record_stalled_url
+                    _n = record_stalled_url(_filename, url)
+                    logger.info("[AgentLoop] Dead URL for '%s' recorded in the never-again store (%d URL(s) known-bad).", _filename, _n)
                 except Exception as _exc:
                     logger.warning("[AgentLoop] Could not record the dead URL for '%s' in the never-again store: %s", _filename, _exc)
             if _filename:
@@ -1106,65 +1106,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             "upscale_models", "controlnet", "clip", "clip_vision", "embeddings",
         )
         raw_type = str(action.get("model_type") or "").strip().lower()
-        # SINGULAR-ALIAS MAP (fix 2026-09-25, seen live 17:00 run): the AI
-        # sometimes sends the SINGULAR form ("lora", "checkpoint", "upscale",
-        # ...) which was rejected as missing/invalid and then URL-inferred to
-        # 'checkpoints' — wrong for a LoRA/text-encoder. Normalize the common
-        # singulars to their ComfyUI folder names BEFORE validation. The
-        # existing 'models' -> 'checkpoints' mapping is preserved.
-        _TYPE_ALIASES = {
-            "models": "checkpoints",
-            "checkpoint": "checkpoints",
-            "lora": "loras",
-            "text_encoder": "text_encoders",
-            "embedding": "embeddings",
-            "upscale": "upscale_models",
-        }
-        _aliased = _TYPE_ALIASES.get(raw_type)
-        if _aliased:
-            logger.info(
-                "[AgentLoop] add_model: normalized model_type alias %r -> %r.",
-                raw_type, _aliased,
-            )
-            raw_type = _aliased
-        # RESOLVE THE FILENAME (fix 2026-09-25, seen live run ag_68886e79ba86):
-        # the AI sometimes emits add_model with ONLY a url and no filename. The
-        # library stores each model's url too — match on it to recover the
-        # filename (so the pod names the file correctly) AND to feed the
-        # by-filename type lookup below. Without this, an omitted filename made
-        # the Krea2 LoRAs infer as 'checkpoints' and the workflow lost its LoRAs.
-        _fn_guess = str(action.get("filename") or "").strip()
-        if not _fn_guess and url:
-            try:
-                from backend.recipe_library import load_library as _load_lib_u
-                for _fn_i, _e_i in (_load_lib_u().get("models") or {}).items():
-                    if str((_e_i or {}).get("url") or "").strip() == url:
-                        _fn_guess = str(_fn_i).strip()
-                        logger.info("[AgentLoop] add_model had NO filename — matched the library by URL to '%s'.", _fn_guess)
-                        break
-            except Exception as _exc:
-                logger.warning("[AgentLoop] add_model library URL lookup failed (non-fatal): %s", _exc)
-        if raw_type not in _KNOWN_MODEL_TYPES:
-            # LIBRARY-TYPE LOOKUP (fix 2026-09-25, seen live run ag_44398ba4389a):
-            # the AI omitted model_type and the URL inference guessed
-            # 'checkpoints' for Krea2-base LORAs (a civitai download URL carries
-            # no type hint) — the Krea-2 reclassifier then flipped them to
-            # diffusion_models and build_workflow failed ("Queued types:
-            # ['checkpoints', 'diffusion_models']"). The library already KNOWS
-            # most of these files: use its stored type FIRST; URL inference is
-            # only the fallback.
-            if _fn_guess:
-                try:
-                    from backend.recipe_library import load_library as _load_lib
-                    _lib_type = str((_load_lib().get("models", {}).get(_fn_guess) or {}).get("type") or "").strip().lower()
-                    if _lib_type in _KNOWN_MODEL_TYPES:
-                        raw_type = _lib_type
-                        logger.info(
-                            "[AgentLoop] add_model: model_type was missing/invalid (%r) — using the library's stored type '%s' for '%s'.",
-                            str(action.get("model_type") or action.get("type") or ""), raw_type, _fn_guess,
-                        )
-                except Exception as _exc:
-                    logger.warning("[AgentLoop] add_model library-type lookup for '%s' failed (non-fatal): %s", _fn_guess, _exc)
+        if raw_type == "models":
+            raw_type = "checkpoints"
         if raw_type not in _KNOWN_MODEL_TYPES:
             _low = url.lower()
             if "diffusion_model" in _low or "/diffusion/" in _low or "unet" in _low:
@@ -1190,10 +1133,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         model = {
             "type": raw_type,
             "url": url,
-            # Prefer the library-resolved filename when the action omitted it
-            # (fix 2026-09-25): an empty filename made the pod guess the name and
-            # lost the library's stored type.
-            "filename": _fn_guess or str(action.get("filename") or "").strip(),
+            "filename": str(action.get("filename") or "").strip(),
             "size_mb": float(action.get("size_mb") or 0),
         }
         # BLACKLIST WARNING (user mandate 2026-09-01): the blacklist is ADVISORY
