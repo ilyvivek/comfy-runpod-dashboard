@@ -83,6 +83,10 @@ function toast(message, kind = "") {
     t.textContent = message;
     t.className = `toast show ${kind}`;
     setTimeout(() => { t.className = "toast"; }, 4000);
+    // NOTIFICATION CENTER (UI overhaul 2026-09-26): every toast is also kept
+    // in the bell's list so nothing important scrolls away. Never let a
+    // notification failure break a toast.
+    try { recordNotification(message, kind); } catch (e) { /* never break a toast */ }
 }
 
 /* Minimal markdown renderer for assistant replies (headers, bold, italics,
@@ -1096,6 +1100,11 @@ function handleProgressEvent(event) {
         $("progress-label").textContent = `Done — ${data.files.length} file(s) saved locally`;
         log(`Generation finished: ${data.files.length} file(s) downloaded.`, "ok");
         refreshGallery();
+        // INLINE IMAGE RESULTS (UI overhaul 2026-09-26): the finished image
+        // appears right in the conversation as a card. It is ALREADY saved to
+        // the gallery (every generation lands in the outputs folder) — the
+        // card is a live preview that opens the full viewer on click.
+        appendInlineImageCards(data.files);
         pollStatus();
         // VIEWER FOCUS GUARD (user mandate 2026-09-24, Mods_to_make.md line 5):
         // when an image generates while the viewer is ALREADY open (e.g. the
@@ -5351,6 +5360,371 @@ async function refreshGpuStats() {
     }
 }
 
+/* ============================================================
+   UI OVERHAUL (2026-09-26) — "AI-first cockpit" shell logic.
+   View switching, drawers, the diagnostics window, the notification
+   center, quick-action chips, and the Ctrl+K command palette.
+   ============================================================ */
+
+/* ---------- Notification center ---------- */
+const notifications = [];
+let unreadNotifications = 0;
+
+function recordNotification(message, kind = "") {
+    notifications.unshift({ message: String(message), kind: String(kind || ""), ts: new Date() });
+    if (notifications.length > 50) notifications.length = 50;
+    unreadNotifications += 1;
+    renderNotifications();
+}
+
+function renderNotifications() {
+    const list = $("notification-list");
+    const badge = $("notification-count");
+    if (list) {
+        list.replaceChildren();
+        if (!notifications.length) {
+            const empty = document.createElement("div");
+            empty.className = "notification-empty";
+            empty.textContent = "No notifications yet.";
+            list.appendChild(empty);
+        } else {
+            for (const n of notifications) {
+                const item = document.createElement("div");
+                item.className = `notification-item ${n.kind}`;
+                const time = document.createElement("span");
+                time.className = "notif-time";
+                time.textContent = n.ts.toLocaleTimeString();
+                item.appendChild(time);
+                item.appendChild(document.createTextNode(n.message));
+                list.appendChild(item);
+            }
+        }
+    }
+    if (badge) {
+        badge.hidden = unreadNotifications === 0;
+        badge.textContent = String(unreadNotifications);
+    }
+}
+
+function openNotifications() {
+    const panel = $("notification-panel");
+    if (!panel) return;
+    panel.hidden = false;
+    unreadNotifications = 0;
+    renderNotifications();
+}
+
+function closeNotifications() {
+    const panel = $("notification-panel");
+    if (panel) panel.hidden = true;
+}
+
+/* ---------- View switching (icon rail) ---------- */
+function switchView(name) {
+    const views = document.querySelectorAll(".views .view");
+    let found = false;
+    views.forEach((v) => {
+        const on = v.dataset.view === name;
+        v.classList.toggle("active", on);
+        if (on) found = true;
+    });
+    if (!found) return;
+    document.querySelectorAll(".rail-btn[data-view]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.view === name);
+    });
+    if (name === "chat") {
+        const railChat = $("rail-chat");
+        if (railChat) railChat.classList.remove("has-dot");
+    }
+    try { localStorage.setItem("lastView", name); } catch (e) { /* ignore */ }
+    log(`[Dashboard] Switched to the ${name} view.`);
+}
+
+/* ---------- Drawers (Launch settings left, Manual mode right) ---------- */
+let drawerBackdrop = null;
+
+function ensureDrawerBackdrop() {
+    if (drawerBackdrop) return drawerBackdrop;
+    drawerBackdrop = document.createElement("div");
+    drawerBackdrop.className = "drawer-backdrop";
+    drawerBackdrop.addEventListener("click", () => {
+        closeDrawer("launch-drawer");
+        closeDrawer("manual-drawer");
+    });
+    document.body.appendChild(drawerBackdrop);
+    return drawerBackdrop;
+}
+
+function openDrawer(id) {
+    const d = $(id);
+    if (!d) return;
+    d.hidden = false;
+    ensureDrawerBackdrop().classList.add("show");
+    // Next frame so the slide-in transition actually runs.
+    requestAnimationFrame(() => d.classList.add("open"));
+    log(`[Dashboard] Opened the ${id === "launch-drawer" ? "Launch settings" : "Manual mode"} drawer.`);
+}
+
+function closeDrawer(id) {
+    const d = $(id);
+    if (!d) return;
+    d.classList.remove("open");
+    const anyOpen = ["launch-drawer", "manual-drawer"].some((x) => {
+        const el = $(x);
+        return el && el.classList.contains("open");
+    });
+    if (!anyOpen && drawerBackdrop) drawerBackdrop.classList.remove("show");
+    // Hide after the slide-out finishes so the exit animation is visible.
+    setTimeout(() => { if (!d.classList.contains("open")) d.hidden = true; }, 340);
+}
+
+/* ---------- Diagnostics window (app log + pod log tabs) ---------- */
+function setDiagTab(tab) {
+    const app = $("diag-pane-app");
+    const pod = $("diag-pane-pod");
+    const appBtn = $("diag-tab-app");
+    const podBtn = $("diag-tab-pod");
+    if (!app || !pod) return;
+    const isPod = tab === "pod";
+    app.hidden = isPod;
+    pod.hidden = !isPod;
+    if (appBtn) appBtn.classList.toggle("active", !isPod);
+    if (podBtn) podBtn.classList.toggle("active", isPod);
+    if (isPod) { try { refreshPodLog(); } catch (e) { /* ignore */ } }
+}
+
+function openDiagnostics(tab = "app") {
+    const ov = $("diagnostics-overlay");
+    if (!ov) return;
+    ov.hidden = false;
+    setDiagTab(tab);
+    log(`[Dashboard] Diagnostics window opened (${tab === "pod" ? "pod log" : "app log"} tab).`);
+}
+
+function closeDiagnostics() {
+    const ov = $("diagnostics-overlay");
+    if (ov) ov.hidden = true;
+}
+
+/* ---------- Inline image result cards in the chat ---------- */
+async function openViewerByFilename(name) {
+    const base = String(name).replace(/\\/g, "/").split("/").pop();
+    if (!galleryItems.some((it) => it.name === base)) {
+        try { await refreshGallery(); } catch (e) { /* ignore */ }
+    }
+    const idx = galleryItems.findIndex((it) => it.name === base);
+    if (idx >= 0) openViewer(idx);
+    else toast("That image is not in the gallery yet — try Refresh.", "warn");
+}
+
+function appendInlineImageCards(files) {
+    const box = $("assistant-messages");
+    if (!box || !Array.isArray(files) || !files.length) return;
+    let added = 0;
+    for (const f of files) {
+        const path = String(f || "");
+        const name = path.replace(/\\/g, "/").split("/").pop() || "";
+        const url = outputUrlFromPath(path);
+        if (!name || !url) continue;
+        const card = document.createElement("div");
+        card.className = "msg msg-image";
+        const img = document.createElement("img");
+        img.src = url;
+        img.alt = name;
+        img.loading = "lazy";
+        img.addEventListener("click", () => { openViewerByFilename(name).catch(() => {}); });
+        const cap = document.createElement("div");
+        cap.className = "msg-image-caption";
+        const left = document.createElement("span");
+        left.textContent = name;
+        const right = document.createElement("span");
+        right.className = "saved-note";
+        right.textContent = "✓ saved to gallery";
+        cap.appendChild(left);
+        cap.appendChild(right);
+        card.appendChild(img);
+        card.appendChild(cap);
+        box.appendChild(card);
+        added += 1;
+    }
+    if (!added) return;
+    box.scrollTop = box.scrollHeight;
+    // If the user is looking at another view, flag the chat rail button.
+    const chatView = $("view-chat");
+    if (chatView && !chatView.classList.contains("active")) {
+        const railChat = $("rail-chat");
+        if (railChat) railChat.classList.add("has-dot");
+    }
+    log(`[Dashboard] ${added} inline image card(s) added to the conversation (already saved to the gallery).`, "ok");
+}
+
+/* ---------- Quick-action chips ---------- */
+const QUICK_ACTIONS = [
+    { label: "✦ Create image", text: "Create image" },
+    { label: "☰ What's in my queue?", text: "What is in my generation queue right now?" },
+    { label: "💵 What am I spending?", text: "What am I spending right now, and how long has the pod been running?" },
+    { label: "🩺 Diagnose the last failure", text: "Diagnose the most recent failure in the app log and tell me how to fix it." },
+];
+
+function initQuickChips() {
+    const box = $("quick-chips");
+    if (!box) return;
+    box.replaceChildren();
+    for (const qa of QUICK_ACTIONS) {
+        const b = document.createElement("button");
+        b.className = "chip-quick";
+        b.type = "button";
+        b.textContent = qa.label;
+        b.addEventListener("click", () => {
+            const input = $("assistant-input");
+            if (!input) return;
+            input.value = qa.text;
+            if (sendAssistantMessageBridge) sendAssistantMessageBridge();
+        });
+        box.appendChild(b);
+    }
+}
+
+/* ---------- Command palette (Ctrl+K) ---------- */
+const PALETTE_ACTIONS = [
+    { icon: "✦", label: "Go to AI Agent", run: () => switchView("chat") },
+    { icon: "🖼", label: "Go to Gallery", run: () => switchView("gallery") },
+    { icon: "☰", label: "Go to Queue", run: () => switchView("queue") },
+    { icon: "📚", label: "Go to Library", run: () => switchView("library") },
+    { icon: "⚙", label: "Go to System", run: () => switchView("system") },
+    { icon: "🚀", label: "Open Launch settings", run: () => openDrawer("launch-drawer") },
+    { icon: "⚙", label: "Open Manual mode", run: () => openDrawer("manual-drawer") },
+    { icon: "🧾", label: "Open Diagnostics — app log", run: () => openDiagnostics("app") },
+    { icon: "🧾", label: "Open Diagnostics — pod log", run: () => openDiagnostics("pod") },
+    { icon: "🔄", label: "Refresh gallery", run: () => refreshGallery() },
+    { icon: "🧪", label: "Run an experiment", run: () => { switchView("chat"); const b = $("assistant-experiment"); if (b) b.click(); } },
+];
+let paletteSel = 0;
+
+function renderPalette(filter = "") {
+    const list = $("palette-list");
+    if (!list) return;
+    const f = String(filter || "").toLowerCase();
+    const items = PALETTE_ACTIONS.filter((a) => a.label.toLowerCase().includes(f));
+    list.replaceChildren();
+    paletteSel = 0;
+    items.forEach((a, i) => {
+        const b = document.createElement("button");
+        b.className = `palette-item${i === 0 ? " sel" : ""}`;
+        b.type = "button";
+        const ic = document.createElement("span");
+        ic.className = "palette-icon";
+        ic.textContent = a.icon;
+        b.appendChild(ic);
+        b.appendChild(document.createTextNode(a.label));
+        b.addEventListener("click", () => { closePalette(); a.run(); });
+        list.appendChild(b);
+    });
+    if (!items.length) {
+        const empty = document.createElement("div");
+        empty.className = "notification-empty";
+        empty.textContent = "No matching command.";
+        list.appendChild(empty);
+    }
+}
+
+function openPalette() {
+    const ov = $("palette-overlay");
+    if (!ov) return;
+    ov.hidden = false;
+    const input = $("palette-input");
+    if (input) { input.value = ""; input.focus(); }
+    renderPalette("");
+}
+
+function closePalette() {
+    const ov = $("palette-overlay");
+    if (ov) ov.hidden = true;
+}
+
+/* ---------- Shell wiring (called once from init) ---------- */
+function initShell() {
+    // Rail view switching.
+    document.querySelectorAll(".rail-btn[data-view]").forEach((b) => {
+        b.addEventListener("click", () => switchView(b.dataset.view));
+    });
+    const railLaunch = $("rail-launch");
+    if (railLaunch) railLaunch.addEventListener("click", () => openDrawer("launch-drawer"));
+    // Drawers.
+    const launchClose = $("launch-drawer-close");
+    if (launchClose) launchClose.addEventListener("click", () => closeDrawer("launch-drawer"));
+    const manualClose = $("manual-drawer-close");
+    if (manualClose) manualClose.addEventListener("click", () => closeDrawer("manual-drawer"));
+    const manualBtn = $("btn-manual-drawer");
+    if (manualBtn) manualBtn.addEventListener("click", () => openDrawer("manual-drawer"));
+    // Diagnostics.
+    const logsBtn = $("btn-open-logs");
+    if (logsBtn) logsBtn.addEventListener("click", () => openDiagnostics("app"));
+    const diagClose = $("diagnostics-close");
+    if (diagClose) diagClose.addEventListener("click", closeDiagnostics);
+    const diagOv = $("diagnostics-overlay");
+    if (diagOv) diagOv.addEventListener("click", (e) => { if (e.target === diagOv) closeDiagnostics(); });
+    const tabApp = $("diag-tab-app");
+    if (tabApp) tabApp.addEventListener("click", () => setDiagTab("app"));
+    const tabPod = $("diag-tab-pod");
+    if (tabPod) tabPod.addEventListener("click", () => setDiagTab("pod"));
+    // Notifications.
+    const bell = $("btn-notifications");
+    if (bell) bell.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const panel = $("notification-panel");
+        if (!panel) return;
+        if (panel.hidden) openNotifications(); else closeNotifications();
+    });
+    const notifClear = $("notifications-clear");
+    if (notifClear) notifClear.addEventListener("click", () => {
+        notifications.length = 0;
+        unreadNotifications = 0;
+        renderNotifications();
+    });
+    document.addEventListener("click", (e) => {
+        const panel = $("notification-panel");
+        if (!panel || panel.hidden) return;
+        if (panel.contains(e.target) || (bell && bell.contains(e.target))) return;
+        closeNotifications();
+    });
+    // Command palette.
+    const palOv = $("palette-overlay");
+    if (palOv) palOv.addEventListener("click", (e) => { if (e.target === palOv) closePalette(); });
+    const palInput = $("palette-input");
+    if (palInput) {
+        palInput.addEventListener("input", () => renderPalette(palInput.value));
+        palInput.addEventListener("keydown", (e) => {
+            const items = [...document.querySelectorAll("#palette-list .palette-item")];
+            if (e.key === "Escape") { closePalette(); e.preventDefault(); return; }
+            if (e.key === "Enter") { if (items[paletteSel]) items[paletteSel].click(); e.preventDefault(); return; }
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                if (!items.length) return;
+                paletteSel = (paletteSel + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+                items.forEach((it, i) => it.classList.toggle("sel", i === paletteSel));
+                items[paletteSel].scrollIntoView({ block: "nearest" });
+                e.preventDefault();
+            }
+        });
+    }
+    document.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === "k") {
+            e.preventDefault();
+            const ov = $("palette-overlay");
+            if (ov && !ov.hidden) closePalette(); else openPalette();
+        }
+    });
+    // Quick chips + notification list.
+    initQuickChips();
+    renderNotifications();
+    // Remembered state: restore the last view.
+    try {
+        const last = localStorage.getItem("lastView");
+        if (last && document.querySelector(`.view[data-view="${last}"]`)) switchView(last);
+    } catch (e) { /* ignore */ }
+    log("[Dashboard] UI shell ready — rail, views, drawers, diagnostics, notifications, and the command palette (Ctrl+K) are wired.");
+}
+
 async function init() {
     log("Dashboard starting — loading GPU catalog, workflows, and gallery...");
     installKeyboardShortcuts();
@@ -8093,6 +8467,9 @@ async function addCustomNode() {
     }
 }
 
+    // UI SHELL (UI overhaul 2026-09-26): wire the rail, views, drawers,
+    // diagnostics window, notification center, quick chips, and Ctrl+K palette.
+    initShell();
     connectProgressWs();
     await pollStatus();
     setInterval(pollStatus, 5000);

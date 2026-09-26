@@ -28,6 +28,9 @@ Contract (all methods are async):
   wait_for_approve_step(timeout_s)          → wait for a visible "Approve Step" button
   click_approve_step()                      → click the visible "Approve Step" button
   read_messages()                           → dump the assistant messages text
+  switch_view(name)                         → switch the center view via the icon rail
+  open_drawer(id)                           → open launch-drawer | manual-drawer
+  screenshot(name)                          → save a full-window PNG (the AI coder's eyes)
   close()                                   → disconnect / close the browser
 """
 from __future__ import annotations
@@ -370,6 +373,59 @@ class AppDriver:
             ) or ""
         except Exception:
             return "(could not read the assistant messages pane)"
+
+    # -- UI-overhaul helpers (2026-09-26) ------------------------------------
+    async def switch_view(self, view: str, timeout_s: float = 10.0) -> bool:
+        """Switch the center view via the icon rail (chat|gallery|queue|library|system)."""
+        await self._js_click(f"switch_view:{view}", f'.rail-btn[data-view="{view}"]', timeout_s)
+        await asyncio.sleep(0.4)  # let the cross-fade finish before a screenshot
+        self.log(f"AppDriver: switched to the '{view}' view.")
+        return True
+
+    async def open_drawer(self, drawer_id: str, timeout_s: float = 10.0) -> bool:
+        """Open a drawer: 'launch-drawer' (rail 🚀) or 'manual-drawer' (⚙ by the input)."""
+        selector = "#rail-launch" if drawer_id == "launch-drawer" else "#btn-manual-drawer"
+        await self._js_click(f"open_drawer:{drawer_id}", selector, timeout_s)
+        await asyncio.sleep(0.5)  # let the slide-in finish before a screenshot
+        self.log(f"AppDriver: opened the '{drawer_id}' drawer.")
+        return True
+
+    async def close_drawer(self, drawer_id: str, timeout_s: float = 10.0) -> bool:
+        """Close a drawer via its ✕ button."""
+        selector = "#launch-drawer-close" if drawer_id == "launch-drawer" else "#manual-drawer-close"
+        await self._js_click(f"close_drawer:{drawer_id}", selector, timeout_s)
+        await asyncio.sleep(0.5)
+        return True
+
+    async def open_diagnostics(self, tab: str = "app", timeout_s: float = 10.0) -> bool:
+        """Open the Diagnostics window (app log or pod log tab)."""
+        await self._js_click("open_diagnostics", "#btn-open-logs", timeout_s)
+        await asyncio.sleep(0.4)
+        if tab == "pod":
+            await self._js_click("open_diagnostics.pod", "#diag-tab-pod", timeout_s)
+            await asyncio.sleep(0.3)
+        self.log(f"AppDriver: opened the Diagnostics window ({tab} tab).")
+        return True
+
+    async def screenshot(self, name: str, timeout_s: float = 20.0) -> str:
+        """Capture a full-window PNG of the app and return its path.
+
+        WHY THIS EXISTS (UI overhaul 2026-09-26): this is how the AI CODER can
+        SEE the app exactly as the user does. Playwright screenshots the real
+        page over the same CDP connection the driver already uses, so the
+        pixels are the actual app window. Files land in
+        scripts/test/results/screenshots/ and can be opened directly.
+        """
+        import os
+        out_dir = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "results", "screenshots"
+        )
+        os.makedirs(out_dir, exist_ok=True)
+        safe = "".join(c if (c.isalnum() or c in "-_") else "_" for c in str(name)) or "shot"
+        path = os.path.join(out_dir, f"{safe}.png")
+        await self._bounded("screenshot", self.page.screenshot(path=path, full_page=False), timeout_s)
+        self.log(f"AppDriver: screenshot saved — {path}")
+        return path
 
     async def close(self) -> None:
         try:

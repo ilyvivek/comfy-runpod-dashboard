@@ -12,8 +12,11 @@
     <div class="bg-glow bg-glow-2"></div>
     <div class="bg-glow bg-glow-3"></div>
 
-    <!-- ===================== TOP BAR ===================== -->
-    <header class="topbar glass">
+    <!-- ===================== TOP BAR (single merged bar, UI overhaul 2026-09-26) =====================
+         One slim glass bar holds EVERYTHING glanceable: brand, pod status, the four boot
+         lights (compact dots), the live progress bar, cost, Terminate, and the Logs button
+         (opens the Diagnostics window). Nothing lives at the bottom of the screen. -->
+    <header class="topbar glass" id="topbar">
         <div class="brand">
             <div class="brand-icon">◈</div>
             <div>
@@ -21,28 +24,265 @@
                 <p class="brand-sub">Ephemeral GPU Studio</p>
             </div>
         </div>
-        <div class="topbar-status">
-            <div class="status-pill" id="status-pill">
-                <span class="status-dot" id="status-dot"></span>
-                <span id="status-text">OFFLINE</span>
+        <div class="status-pill" id="status-pill">
+            <span class="status-dot" id="status-dot"></span>
+            <span id="status-text">OFFLINE</span>
+        </div>
+
+        <!-- Boot lights: the same four stages as before, restyled as compact dots.
+             The .boot-label spans MUST stay in the DOM (app.js reads their text at
+             startup for the stage names) — CSS hides them in the slim bar. -->
+        <div class="boot-stages" id="boot-stages" hidden>
+            <div class="boot-stage" data-stage="1" title="Preparing the launch template"><span class="boot-dot"></span><span class="boot-label">Preparing the launch template</span></div>
+            <div class="boot-stage" data-stage="2" title="Waiting for the pod to start"><span class="boot-dot"></span><span class="boot-label">Waiting for the pod to start</span></div>
+            <div class="boot-stage" data-stage="3" title="Waiting for ComfyUI to come online"><span class="boot-dot"></span><span class="boot-label">Waiting for ComfyUI to come online</span></div>
+            <div class="boot-stage" data-stage="4" title="Checking downloaded models"><span class="boot-dot"></span><span class="boot-label">Checking downloaded models</span></div>
+        </div>
+
+        <!-- Live progress: the same bar + label + percent, compact. -->
+        <div class="topbar-progress">
+            <div class="progress-track">
+                <div class="progress-fill" id="progress-fill"></div>
             </div>
-            <div class="cost-block">
-                <div class="cost-line"><span class="cost-label">Balance</span><span id="cost-balance">—</span></div>
-                <div class="cost-line"><span class="cost-label">Rate</span><span id="cost-rate">$0.00/hr</span></div>
-                <div class="cost-line"><span class="cost-label">Session</span><span id="cost-session">$0.0000</span></div>
-                <div class="cost-line"><span class="cost-label">Active time</span><span id="cost-idle">0 min</span></div>
-            </div>
+            <span class="progress-label" id="progress-label">Idle — no generation running</span>
+            <span class="progress-pct" id="progress-pct"></span>
+        </div>
+
+        <div class="cost-block">
+            <div class="cost-line"><span class="cost-label">Balance</span><span id="cost-balance">—</span></div>
+            <div class="cost-line"><span class="cost-label">Rate</span><span id="cost-rate">$0.00/hr</span></div>
+            <div class="cost-line"><span class="cost-label">Session</span><span id="cost-session">$0.0000</span></div>
+            <div class="cost-line"><span class="cost-label">Active</span><span id="cost-idle">0 min</span></div>
+        </div>
+
+        <div class="topbar-actions">
+            <button class="btn btn-ghost btn-small" id="btn-open-logs" title="Open the Diagnostics window (app log + pod log)">🧾 Logs</button>
+            <button class="btn btn-ghost btn-small topbar-bell" id="btn-notifications" title="Notifications">
+                🔔<span class="notif-badge" id="notification-count" hidden>0</span>
+            </button>
             <button class="btn btn-danger" id="btn-terminate" disabled>Terminate</button>
+        </div>
+
+        <!-- Alerts strip: floats BELOW the bar (absolute) so appearing detail text
+             or the stall banner never shifts the bar's layout. -->
+        <div class="topbar-alerts" id="topbar-alerts">
+            <div class="progress-detail" id="progress-detail" hidden></div>
+            <div class="boot-stall-banner" id="boot-stall-banner" hidden>
+                <span class="stall-icon">⚠</span>
+                <span id="boot-stall-text"></span>
+                <button class="btn btn-small stall-terminate" id="btn-stall-terminate">Terminate pod</button>
+            </div>
+            <div class="stall-reopen-row">
+                <!-- HIDDEN BY DEFAULT (user mandate 2026-09-22): the "Stall
+                     actions" button only appears once the stall threshold
+                     has actually triggered (showStallPopup reveals it) and
+                     stays visible afterwards. -->
+                <button class="btn btn-ghost btn-small" id="btn-stall-reopen" hidden title="Reopen the model-download stall popup (search a new URL, blacklist, upload to HuggingFace)">⚠ Stall actions</button>
+            </div>
         </div>
     </header>
 
-    <!-- ===================== MAIN LAYOUT ===================== -->
-    <main class="layout">
-        <!-- LEFT COLUMN -->
-        <section class="column">
-            <!-- Pod Control -->
-            <div class="glass card">
-                <h2 class="card-title"><span class="title-accent"></span>Pod Control</h2>
+    <!-- ===================== APP SHELL: icon rail + switching views ===================== -->
+    <div class="app-shell">
+        <!-- LEFT ICON RAIL: switches the center view. Nothing is deleted — every
+             card from the old two-column page lives in one of these views. -->
+        <nav class="rail glass" id="rail">
+            <button class="rail-btn active" id="rail-chat" data-view="chat" title="AI Agent — the main surface">✦</button>
+            <button class="rail-btn" id="rail-gallery" data-view="gallery" title="Gallery & experiments">🖼</button>
+            <button class="rail-btn" id="rail-queue" data-view="queue" title="Generation queue">☰</button>
+            <button class="rail-btn" id="rail-library" data-view="library" title="Library — recipes, custom nodes, baked image">📚</button>
+            <button class="rail-btn" id="rail-system" data-view="system" title="System — GPU reliability, stray pods, listeners">⚙</button>
+            <div class="rail-spacer"></div>
+            <button class="rail-btn rail-launch" id="rail-launch" title="Launch settings — GPU, disk, models">🚀</button>
+        </nav>
+
+        <main class="views" id="views">
+            <!-- ============ CHAT VIEW (default): the AI agent IS the app ============ -->
+            <section class="view view-chat active" id="view-chat" data-view="chat">
+                <div class="assistant-panel glass open" id="assistant-panel">
+                    <div class="assistant-resize" id="assistant-resize" title="Drag to resize" hidden></div>
+                    <div class="assistant-header">
+                        <h2 class="card-title" style="margin:0"><span class="title-accent"></span>AI Agent</h2>
+                        <div class="assistant-header-buttons">
+                            <button class="btn btn-ghost btn-small" id="assistant-experiment" title="Design a short batch of test generations that explore your preferences. You can attach a custom focus (lighting, posing...) or leave it blank. Each test costs GPU money while the pod runs.">🧪 Experiment</button>
+                            <button class="btn btn-ghost btn-small" id="assistant-copy" title="Copy the chat transcript to the clipboard">⧉ Copy</button>
+                            <button class="btn btn-ghost btn-small" id="assistant-clear" title="Clear the chat and start fresh">🗑 Clear</button>
+                            <button class="btn btn-ghost btn-small" id="assistant-settings" title="Choose the AI model">⚙</button>
+                            <button class="btn btn-ghost btn-small" id="assistant-close" title="Close" hidden>✕</button>
+                        </div>
+                    </div>
+                    <div class="assistant-model-row" id="assistant-model-row" style="display:none">
+                        <label class="assistant-model-label" for="assistant-model-select">AI model</label>
+                        <select class="input" id="assistant-model-select"></select>
+                    </div>
+                    <div class="assistant-experiment-box" id="assistant-experiment-box" style="display:none">
+                        <label class="assistant-experiment-label" for="assistant-experiment-focus">Experiment focus <span class="assistant-experiment-optional">(optional)</span></label>
+                        <textarea class="input" id="assistant-experiment-focus" rows="3" placeholder="What should this experiment focus on? e.g. lighting, posing, realism, LoRA combinations... Leave blank to let the AI pick from your open questions."></textarea>
+                        <div class="assistant-experiment-actions">
+                            <button class="btn btn-primary btn-small" id="assistant-experiment-run">Run experiment</button>
+                            <button class="btn btn-ghost btn-small" id="assistant-experiment-cancel">Cancel</button>
+                        </div>
+                    </div>
+                    <div class="assistant-messages" id="assistant-messages">
+                        <div class="msg msg-ai">Hi! I can see what the app is doing right now. Ask me anything — GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.</div>
+                    </div>
+                    <div class="assistant-actionbar" id="assistant-actionbar" style="display:none"></div>
+                    <!-- QUICK-ACTION CHIPS (UI overhaul 2026-09-26): one-tap common asks. -->
+                    <div class="quick-chips" id="quick-chips"></div>
+                    <div class="assistant-input-row">
+                        <button class="btn btn-ghost btn-small composer-btn" id="btn-manual-drawer" title="Manual mode — open the prompt & settings form">⚙</button>
+                        <textarea class="input" id="assistant-input" rows="1" placeholder="Ask the agent... (Enter to send, Shift+Enter for a new line)"></textarea>
+                        <button class="btn btn-primary" id="assistant-send">Send</button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ============ GALLERY VIEW ============ -->
+            <section class="view" id="view-gallery" data-view="gallery">
+                <div class="glass card">
+                    <div class="card-title-row">
+                        <h2 class="card-title"><span class="title-accent"></span>Gallery</h2>
+                        <button class="btn btn-ghost btn-small" id="btn-refresh-gallery">Refresh</button>
+                    </div>
+                    <div class="gallery" id="gallery"></div>
+                    <p class="hint" id="gallery-empty">No outputs yet — generated images and videos will appear here.</p>
+                </div>
+
+                <!-- EXPERIMENT HISTORY (user request 2026-09-24, Mods_to_make.md
+                     "Now"): every comparison experiment the AI ran — the tested
+                     variable, and the images (grouped per agent run) with their
+                     short IDs. Click an image to open it in the viewer. -->
+                <div class="glass card" id="experiments-card">
+                    <div class="card-title-row">
+                        <h2 class="card-title"><span class="title-accent"></span>Experiment history</h2>
+                        <button class="btn btn-ghost btn-small" id="experiments-refresh" title="Refresh the experiment list">Refresh</button>
+                    </div>
+                    <p class="hint">Comparison experiments the AI ran — each group shows the tested variable and its images. Click an image to open it in the viewer.</p>
+                    <div id="experiments-list"></div>
+                    <p class="hint" id="experiments-empty" hidden>No experiments yet — run one with the 🧪 Experiment button in the AI panel.</p>
+                </div>
+            </section>
+
+            <!-- ============ QUEUE VIEW ============ -->
+            <section class="view" id="view-queue" data-view="queue">
+                <div class="glass card">
+                    <div class="card-title-row">
+                        <h2 class="card-title"><span class="title-accent"></span>Generation Queue</h2>
+                        <button class="btn btn-ghost btn-small" id="btn-queue-clear" title="Remove finished jobs (done/failed/cancelled)">Clear finished</button>
+                    </div>
+                    <p class="hint" id="queue-hint">Queued images run one after another on the SAME pod. Each job carries its own models + settings. An AI-started pod auto-stops when the queue drains.</p>
+                    <div class="queue-tools">
+                        <label class="queue-reclaim" title="Between images, delete pod-side model files no pending image needs anymore (the finished image is already saved on your PC). Keeps a long mixed-model queue fitting in a small pod disk.">
+                            <input type="checkbox" id="queue-reclaim" checked> Reclaim pod disk between images
+                        </label>
+                        <span class="queue-gpu-note" id="queue-gpu-note" title="The GPU is sized for the LARGEST single image's model set — not the sum of every queued image (jobs run one at a time)."></span>
+                    </div>
+                    <div id="queue-list"></div>
+                    <p class="hint" id="queue-empty" hidden>Queue is empty — add images with the AI agent, the manual-mode form, or the batch box.</p>
+                </div>
+            </section>
+
+            <!-- ============ LIBRARY VIEW ============ -->
+            <section class="view" id="view-library" data-view="library">
+                <!-- Recipe Library -->
+                <div class="glass card">
+                    <div class="card-title-row">
+                        <h2 class="card-title"><span class="title-accent"></span>Recipe Library</h2>
+                        <button class="btn btn-ghost btn-small" id="btn-recipe-import" title="Drop a civitai-red PNG or MP4 and its embedded settings become a saved recipe">+ Import</button>
+                    </div>
+                    <div id="recipe-list"></div>
+                    <p class="hint" id="recipe-empty" hidden>No recipes yet — import a civitai-red image or video to start your library.</p>
+                </div>
+
+                <!-- Custom Nodes Registry -->
+                <div class="glass card">
+                    <div class="card-title-row">
+                        <h2 class="card-title"><span class="title-accent"></span>Custom Nodes Registry</h2>
+                        <button class="btn btn-ghost btn-small" id="btn-refresh-custom-nodes" title="Reload the registry from the server">↻ Refresh</button>
+                    </div>
+                    <p class="hint" id="custom-nodes-hint">Known ComfyUI-Registry packs → git clone URLs. Add missing packs here so recipes can auto-fill their custom node URLs.</p>
+                    <div id="custom-nodes-list"></div>
+                    <div class="custom-node-add-row" style="margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px;">
+                        <input id="custom-node-pack-input" class="input" placeholder="Pack name (e.g. rgthree-comfy)">
+                        <input id="custom-node-url-input" class="input" placeholder="Git clone URL (e.g. https://github.com/rgthree/rgthree-comfy)">
+                        <button class="btn btn-primary btn-small" id="btn-add-custom-node" style="align-self: end;">Add</button>
+                    </div>
+                </div>
+
+                <!-- Baked Image -->
+                <div class="glass card">
+                    <div class="card-title-row">
+                        <h2 class="card-title"><span class="title-accent"></span>Baked Image</h2>
+                        <button class="btn btn-ghost btn-small" id="btn-rebuild-image" title="Build the ComfyUI base image (if missing) + rebuild the stale per-family GHCR image(s) in the background">↻ Rebuild</button>
+                    </div>
+                    <p class="hint" id="baked-image-hint">The ComfyUI-only base image skips the ComfyUI install floor on every boot. Tier-2 models (1–10 GB) are baked per family; smaller and ≥10 GB models download at boot.</p>
+                    <div id="baked-image-base"></div>
+                    <div id="baked-image-list"></div>
+                </div>
+            </section>
+
+            <!-- ============ SYSTEM VIEW ============ -->
+            <section class="view" id="view-system" data-view="system">
+                <!-- Stray-pod scanner (user mandate 2026-09-24, Mods_to_make.md line 19):
+                     lists RUNNING pods on the RunPod account that this session does
+                     NOT own, each with a Terminate button, so stray billing can be
+                     stopped without opening the RunPod console. READ-ONLY scan. -->
+                <div class="glass card" id="stray-pods-card" hidden>
+                    <h2 class="card-title"><span class="title-accent"></span>Other running pods</h2>
+                    <p class="hint">Pods on your RunPod account this session did not start. Terminate any you don't recognize to stop billing.</p>
+                    <div id="stray-pod-rows"></div>
+                </div>
+                <div class="glass card" id="stray-pods-clear-card" hidden>
+                    <p class="hint" id="stray-pods-clear-hint">✓ No stray pods — everything on your account is either offline or this session's own pod.</p>
+                </div>
+
+                <!-- GPU RELIABILITY (user request 2026-09-24): per GPU+cloud numbers
+                     (launches, avg boot time, stalls, pass/fail) so the USER can
+                     decide which GPUs to favorite or blacklist. DIAGNOSTICS ONLY —
+                     the app never reads these numbers to make decisions. -->
+                <div class="glass card" id="gpu-stats-card" hidden>
+                    <h2 class="card-title"><span class="title-accent"></span>GPU reliability</h2>
+                    <p class="hint">How each GPU + cloud combo has behaved for you. Use this to decide favorites (★) and blacklist (🚫) picks in Launch settings.</p>
+                    <div class="gpu-pref-row">
+                        <select id="gpu-stats-sort" class="input input-inline" title="Sort the rows">
+                            <option value="ratio">Success / failure ratio</option>
+                            <option value="avg_boot">Avg boot time</option>
+                            <option value="name">Name</option>
+                            <option value="price">Price</option>
+                            <option value="vram">VRAM</option>
+                        </select>
+                        <button class="btn btn-ghost btn-small" id="gpu-stats-sort-dir" title="Toggle ascending / descending">↑ Asc</button>
+                    </div>
+                    <div id="gpu-stats-rows"></div>
+                </div>
+
+                <!-- Active Listeners (reactive agent, user mandate 2026-08-28) -->
+                <div class="glass card">
+                    <div class="card-title-row">
+                        <h2 class="card-title"><span class="title-accent"></span>Active Listeners</h2>
+                        <button class="btn btn-ghost btn-small" id="btn-refresh-listeners" title="Reload the reactive agent listeners">↻ Refresh</button>
+                    </div>
+                    <p class="hint" id="listeners-hint">The AI can watch the app and act when an approved condition fires (e.g. "when a generation fails, diagnose and fix it"). Ask the assistant to add a listener.</p>
+                    <div id="listeners-list"></div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- The old edge-notch tab: kept in the DOM (hidden) so existing click
+         wiring and harness helpers never crash — the chat is now always open. -->
+    <button class="assistant-tab" id="assistant-tab" title="AI Assistant" hidden>✦</button>
+
+    <!-- ===================== LAUNCH SETTINGS DRAWER (left) =====================
+         The old Pod Control card, re-homed. Opens from the rail's 🚀 button.
+         Every element ID is unchanged — the AI's form-fill actions keep working. -->
+    <aside class="drawer drawer-left glass" id="launch-drawer" hidden>
+        <div class="drawer-head">
+            <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Launch settings</h2>
+            <button class="btn btn-ghost btn-small" id="launch-drawer-close" title="Close">✕</button>
+        </div>
+        <div class="drawer-body">
+            <div class="drawer-card">
                 <label class="field-label" for="gpu-select">GPU tier</label>
                 <select id="gpu-select" class="input"></select>
 
@@ -100,43 +340,20 @@
                 <button class="btn btn-primary btn-block" id="btn-start">Launch Pod</button>
                 <p class="hint" id="pod-hint">Pods are 100% ephemeral — nothing persists, $0.00 when terminated.</p>
             </div>
+        </div>
+    </aside>
 
-            <!-- Stray-pod scanner (user mandate 2026-09-24, Mods_to_make.md line 19):
-                 lists RUNNING pods on the RunPod account that this session does
-                 NOT own, each with a Terminate button, so stray billing can be
-                 stopped without opening the RunPod console. READ-ONLY scan. -->
-            <div class="glass card" id="stray-pods-card" hidden>
-                <h2 class="card-title"><span class="title-accent"></span>Other running pods</h2>
-                <p class="hint">Pods on your RunPod account this session did not start. Terminate any you don't recognize to stop billing.</p>
-                <div id="stray-pod-rows"></div>
-            </div>
-            <div class="glass card" id="stray-pods-clear-card" hidden>
-                <p class="hint" id="stray-pods-clear-hint">✓ No stray pods — everything on your account is either offline or this session's own pod.</p>
-            </div>
-
-            <!-- GPU RELIABILITY (user request 2026-09-24): per GPU+cloud numbers
-                 (launches, avg boot time, stalls, pass/fail) so the USER can
-                 decide which GPUs to favorite or blacklist. DIAGNOSTICS ONLY —
-                 the app never reads these numbers to make decisions. -->
-            <div class="glass card" id="gpu-stats-card" hidden>
-                <h2 class="card-title"><span class="title-accent"></span>GPU reliability</h2>
-                <p class="hint">How each GPU + cloud combo has behaved for you. Use this to decide favorites (★) and blacklist (🚫) picks.</p>
-                <div class="gpu-pref-row">
-                    <select id="gpu-stats-sort" class="input input-inline" title="Sort the rows">
-                        <option value="ratio">Success / failure ratio</option>
-                        <option value="avg_boot">Avg boot time</option>
-                        <option value="name">Name</option>
-                        <option value="price">Price</option>
-                        <option value="vram">VRAM</option>
-                    </select>
-                    <button class="btn btn-ghost btn-small" id="gpu-stats-sort-dir" title="Toggle ascending / descending">↑ Asc</button>
-                </div>
-                <div id="gpu-stats-rows"></div>
-            </div>
-
-            <!-- Generation -->
-            <div class="glass card">
-                <h2 class="card-title"><span class="title-accent"></span>Generation</h2>
+    <!-- ===================== MANUAL MODE DRAWER (right) =====================
+         The old Generation card, re-homed. Opens from the ⚙ button next to the
+         chat input. Every element ID is unchanged — the AI's form-fill actions
+         and the plan executor keep working. -->
+    <aside class="drawer drawer-right glass" id="manual-drawer" hidden>
+        <div class="drawer-head">
+            <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Manual mode</h2>
+            <button class="btn btn-ghost btn-small" id="manual-drawer-close" title="Close">✕</button>
+        </div>
+        <div class="drawer-body">
+            <div class="drawer-card">
                 <label class="field-label" for="workflow-select">Workflow</label>
                 <select id="workflow-select" class="input"></select>
                 <p class="hint" id="recipe-source-hint" hidden></p>
@@ -177,138 +394,57 @@
                 <textarea id="batch-prompts-input" class="input" rows="2" placeholder="A cinematic shot of...&#10;A portrait of..."></textarea>
                 <button class="btn btn-ghost btn-block" id="btn-queue-batch" title="Queue one image per line using the current models and settings">Queue batch</button>
             </div>
+        </div>
+    </aside>
 
-            <!-- Generation Queue (user mandate 2026-09-21) -->
-            <div class="glass card">
-                <div class="card-title-row">
-                    <h2 class="card-title"><span class="title-accent"></span>Generation Queue</h2>
-                    <button class="btn btn-ghost btn-small" id="btn-queue-clear" title="Remove finished jobs (done/failed/cancelled)">Clear finished</button>
+    <!-- ===================== DIAGNOSTICS WINDOW =====================
+         The old Live Progress log panes, re-homed behind one click. Tabbed:
+         the app log and the pod log. Opened from the top bar's 🧾 Logs button. -->
+    <div class="feedback-overlay" id="diagnostics-overlay" hidden>
+        <div class="feedback-modal glass diagnostics-modal">
+            <div class="feedback-header">
+                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Diagnostics</h2>
+                <div class="diag-tabs">
+                    <button class="btn btn-ghost btn-small diag-tab active" id="diag-tab-app">App log</button>
+                    <button class="btn btn-ghost btn-small diag-tab" id="diag-tab-pod">Pod log</button>
                 </div>
-                <p class="hint" id="queue-hint">Queued images run one after another on the SAME pod. Each job carries its own models + settings. An AI-started pod auto-stops when the queue drains.</p>
-                <div class="queue-tools">
-                    <label class="queue-reclaim" title="Between images, delete pod-side model files no pending image needs anymore (the finished image is already saved on your PC). Keeps a long mixed-model queue fitting in a small pod disk.">
-                        <input type="checkbox" id="queue-reclaim" checked> Reclaim pod disk between images
-                    </label>
-                    <span class="queue-gpu-note" id="queue-gpu-note" title="The GPU is sized for the LARGEST single image's model set — not the sum of every queued image (jobs run one at a time)."></span>
-                </div>
-                <div id="queue-list"></div>
-                <p class="hint" id="queue-empty" hidden>Queue is empty — add images with the form above, the batch box, or the AI agent.</p>
+                <button class="btn btn-ghost btn-small" id="diagnostics-close" title="Close">✕</button>
             </div>
-
-            <!-- EXPERIMENT HISTORY (user request 2026-09-24, Mods_to_make.md
-                 "Now"): every comparison experiment the AI ran — the tested
-                 variable, and the images (grouped per agent run) with their
-                 short IDs. Click an image to open it in the viewer. -->
-            <div class="glass card" id="experiments-card">
-                <div class="card-title-row">
-                    <h2 class="card-title"><span class="title-accent"></span>Experiment history</h2>
-                    <button class="btn btn-ghost btn-small" id="experiments-refresh" title="Refresh the experiment list">Refresh</button>
+            <div class="feedback-main diagnostics-main">
+                <div class="diag-pane" id="diag-pane-app">
+                    <div class="log" id="log"></div>
                 </div>
-                <p class="hint">Comparison experiments the AI ran — each group shows the tested variable and its images. Click an image to open it in the viewer.</p>
-                <div id="experiments-list"></div>
-                <p class="hint" id="experiments-empty" hidden>No experiments yet — run one with the 🧪 Experiment button in the AI panel.</p>
-            </div>
-
-            <!-- Recipe Library -->
-            <div class="glass card">
-                <div class="card-title-row">
-                    <h2 class="card-title"><span class="title-accent"></span>Recipe Library</h2>
-                    <button class="btn btn-ghost btn-small" id="btn-recipe-import" title="Drop a civitai-red PNG or MP4 and its embedded settings become a saved recipe">+ Import</button>
-                </div>
-                <div id="recipe-list"></div>
-                <p class="hint" id="recipe-empty" hidden>No recipes yet — import a civitai-red image or video to start your library.</p>
-            </div>
-
-            <!-- Custom Nodes Registry -->
-            <div class="glass card">
-                <div class="card-title-row">
-                    <h2 class="card-title"><span class="title-accent"></span>Custom Nodes Registry</h2>
-                    <button class="btn btn-ghost btn-small" id="btn-refresh-custom-nodes" title="Reload the registry from the server">↻ Refresh</button>
-                </div>
-                <p class="hint" id="custom-nodes-hint">Known ComfyUI-Registry packs → git clone URLs. Add missing packs here so recipes can auto-fill their custom node URLs.</p>
-                <div id="custom-nodes-list"></div>
-                <div class="custom-node-add-row" style="margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px;">
-                    <input id="custom-node-pack-input" class="input" placeholder="Pack name (e.g. rgthree-comfy)">
-                    <input id="custom-node-url-input" class="input" placeholder="Git clone URL (e.g. https://github.com/rgthree/rgthree-comfy)">
-                    <button class="btn btn-primary btn-small" id="btn-add-custom-node" style="align-self: end;">Add</button>
-                </div>
-            </div>
-
-            <!-- Baked Image -->
-            <div class="glass card">
-                <div class="card-title-row">
-                    <h2 class="card-title"><span class="title-accent"></span>Baked Image</h2>
-                    <button class="btn btn-ghost btn-small" id="btn-rebuild-image" title="Build the ComfyUI base image (if missing) + rebuild the stale per-family GHCR image(s) in the background">↻ Rebuild</button>
-                </div>
-                <p class="hint" id="baked-image-hint">The ComfyUI-only base image skips the ComfyUI install floor on every boot. Tier-2 models (1–10 GB) are baked per family; smaller and ≥10 GB models download at boot.</p>
-                <div id="baked-image-base"></div>
-                <div id="baked-image-list"></div>
-            </div>
-        </section>
-
-        <!-- RIGHT COLUMN -->
-        <section class="column column-wide">
-            <!-- Live Progress -->
-            <div class="glass card">
-                <h2 class="card-title"><span class="title-accent"></span>Live Progress</h2>
-                <div class="boot-stages" id="boot-stages" hidden>
-                    <div class="boot-stage" data-stage="1"><span class="boot-dot"></span><span class="boot-label">Preparing the launch template</span></div>
-                    <div class="boot-stage" data-stage="2"><span class="boot-dot"></span><span class="boot-label">Waiting for the pod to start</span></div>
-                    <div class="boot-stage" data-stage="3"><span class="boot-dot"></span><span class="boot-label">Waiting for ComfyUI to come online</span></div>
-                    <div class="boot-stage" data-stage="4"><span class="boot-dot"></span><span class="boot-label">Checking downloaded models</span></div>
-                </div>
-                <div class="progress-track">
-                    <div class="progress-fill" id="progress-fill"></div>
-                </div>
-                <div class="progress-meta">
-                    <span id="progress-label">Idle — no generation running</span>
-                    <span id="progress-pct"></span>
-                </div>
-                <div class="progress-detail" id="progress-detail" hidden></div>
-                <div class="boot-stall-banner" id="boot-stall-banner" hidden>
-                    <span class="stall-icon">⚠</span>
-                    <span id="boot-stall-text"></span>
-                    <button class="btn btn-small stall-terminate" id="btn-stall-terminate">Terminate pod</button>
-                </div>
-                <div class="stall-reopen-row">
-                    <!-- HIDDEN BY DEFAULT (user mandate 2026-09-22): the "Stall
-                         actions" button only appears once the stall threshold
-                         has actually triggered (showStallPopup reveals it) and
-                         stays visible afterwards. -->
-                    <button class="btn btn-ghost btn-small" id="btn-stall-reopen" hidden title="Reopen the model-download stall popup (search a new URL, blacklist, upload to HuggingFace)">⚠ Stall actions</button>
-                </div>
-                <div class="log" id="log"></div>
-                <div class="pod-log-block">
-                    <div class="pod-log-header">
-                        <span class="pod-log-title">Pod logs (all)</span>
-                        <button class="btn btn-ghost btn-small" id="btn-refresh-pod-log" title="Refresh the pod log">Refresh</button>
+                <div class="diag-pane" id="diag-pane-pod" hidden>
+                    <div class="pod-log-block">
+                        <div class="pod-log-header">
+                            <span class="pod-log-title">Pod logs (all)</span>
+                            <button class="btn btn-ghost btn-small" id="btn-refresh-pod-log" title="Refresh the pod log">Refresh</button>
+                        </div>
+                        <p class="hint" id="pod-log-hint" hidden>No pod running — start a pod to see its live logs.</p>
+                        <pre class="pod-log" id="pod-log" hidden></pre>
                     </div>
-                    <p class="hint" id="pod-log-hint" hidden>No pod running — start a pod to see its live logs.</p>
-                    <pre class="pod-log" id="pod-log" hidden></pre>
                 </div>
             </div>
+        </div>
+    </div>
 
-            <!-- Gallery -->
-            <div class="glass card">
-                <div class="card-title-row">
-                    <h2 class="card-title"><span class="title-accent"></span>Gallery</h2>
-                    <button class="btn btn-ghost btn-small" id="btn-refresh-gallery">Refresh</button>
-                </div>
-                <div class="gallery" id="gallery"></div>
-                <p class="hint" id="gallery-empty">No outputs yet — generated images and videos will appear here.</p>
-            </div>
+    <!-- ===================== NOTIFICATION CENTER =====================
+     Collects every toast so nothing important scrolls away. -->
+    <div class="notification-panel glass" id="notification-panel" hidden>
+        <div class="notification-head">
+            <span class="viewer-details-head" style="margin:0">Notifications</span>
+            <button class="btn btn-ghost btn-small" id="notifications-clear" title="Clear all">Clear</button>
+        </div>
+        <div class="notification-list" id="notification-list"></div>
+    </div>
 
-            <!-- Active Listeners (reactive agent, user mandate 2026-08-28) -->
-            <div class="glass card">
-                <div class="card-title-row">
-                    <h2 class="card-title"><span class="title-accent"></span>Active Listeners</h2>
-                    <button class="btn btn-ghost btn-small" id="btn-refresh-listeners" title="Reload the reactive agent listeners">↻ Refresh</button>
-                </div>
-                <p class="hint" id="listeners-hint">The AI can watch the app and act when an approved condition fires (e.g. "when a generation fails, diagnose and fix it"). Ask the assistant to add a listener.</p>
-                <div id="listeners-list"></div>
-            </div>
-        </section>
-    </main>
+    <!-- ===================== COMMAND PALETTE (Ctrl+K) ===================== -->
+    <div class="feedback-overlay palette-overlay" id="palette-overlay" hidden>
+        <div class="palette glass">
+            <input class="input palette-input" id="palette-input" placeholder="Type a command or view name..." autocomplete="off">
+            <div class="palette-list" id="palette-list"></div>
+        </div>
+    </div>
 
     <!-- ===================== IMAGE VIEWER (2026-09-20) ===================== -->
     <div class="feedback-overlay viewer-overlay" id="viewer-overlay" hidden>
@@ -729,42 +865,6 @@
     </div>
 
     <div class="toast" id="toast"></div>
-
-    <!-- ===================== AI ASSISTANT PANEL ===================== -->
-    <button class="assistant-tab" id="assistant-tab" title="AI Assistant">✦</button>
-    <div class="assistant-panel glass" id="assistant-panel">
-        <div class="assistant-resize" id="assistant-resize" title="Drag to resize"></div>
-        <div class="assistant-header">
-            <h2 class="card-title" style="margin:0"><span class="title-accent"></span>AI Assistant</h2>
-            <div class="assistant-header-buttons">
-                <button class="btn btn-ghost btn-small" id="assistant-experiment" title="Design a short batch of test generations that explore your preferences. You can attach a custom focus (lighting, posing...) or leave it blank. Each test costs GPU money while the pod runs.">🧪 Experiment</button>
-                <button class="btn btn-ghost btn-small" id="assistant-copy" title="Copy the chat transcript to the clipboard">⧉ Copy</button>
-                <button class="btn btn-ghost btn-small" id="assistant-clear" title="Clear the chat and start fresh">🗑 Clear</button>
-                <button class="btn btn-ghost btn-small" id="assistant-settings" title="Choose the AI model">⚙</button>
-                <button class="btn btn-ghost btn-small" id="assistant-close">✕</button>
-            </div>
-        </div>
-        <div class="assistant-model-row" id="assistant-model-row" style="display:none">
-            <label class="assistant-model-label" for="assistant-model-select">AI model</label>
-            <select class="input" id="assistant-model-select"></select>
-        </div>
-        <div class="assistant-experiment-box" id="assistant-experiment-box" style="display:none">
-            <label class="assistant-experiment-label" for="assistant-experiment-focus">Experiment focus <span class="assistant-experiment-optional">(optional)</span></label>
-            <textarea class="input" id="assistant-experiment-focus" rows="3" placeholder="What should this experiment focus on? e.g. lighting, posing, realism, LoRA combinations... Leave blank to let the AI pick from your open questions."></textarea>
-            <div class="assistant-experiment-actions">
-                <button class="btn btn-primary btn-small" id="assistant-experiment-run">Run experiment</button>
-                <button class="btn btn-ghost btn-small" id="assistant-experiment-cancel">Cancel</button>
-            </div>
-        </div>
-        <div class="assistant-messages" id="assistant-messages">
-            <div class="msg msg-ai">Hi! I can see what the app is doing right now. Ask me anything — GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.</div>
-        </div>
-        <div class="assistant-actionbar" id="assistant-actionbar" style="display:none"></div>
-        <div class="assistant-input-row">
-            <textarea class="input" id="assistant-input" rows="1" placeholder="Ask the assistant... (Enter to send, Shift+Enter for a new line)"></textarea>
-            <button class="btn btn-primary" id="assistant-send">Send</button>
-        </div>
-    </div>
 
     <script src="/static/app.js"></script>
 </body>

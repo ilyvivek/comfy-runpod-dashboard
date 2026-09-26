@@ -353,9 +353,10 @@ desktop_app.py (pywebview window)
    - **Staged boot progress:** the whole launch is streamed to the dashboard
      over `/api/ws/progress` as `boot_stage` events: stage 1 template created,
      stage 2 pod RUNNING, stage 3 ComfyUI health check OK, stage 4 models
-     confirmed via `/api/object_info/checkpoints`. The Live Progress panel
-     shows these as a four-step checklist. RunPod's API has NO pod console-log
-     streaming, so staging (not raw logs) is the only possible progress view.
+     confirmed via `/api/object_info/checkpoints`. The merged top bar shows
+     these as four compact boot lights (the active stage's name appears in the
+     progress label). RunPod's API has NO pod console-log streaming, so staging
+     (not raw logs) is the only possible progress view.
 5. **Terminate** — `DELETE /v1/pods/{id}` (HTTP 204), then the ephemeral
    template is deleted too. Idempotent; retried once on failure; on double
    failure the log screams for a manual console check.
@@ -873,15 +874,36 @@ logs — only "configured: yes/no".
 
 ## 9. Frontend map (frontend/)
 
-- `index.html` — top bar (status pill, balance link, rate/session/idle),
-  Pod Control card, Generation card, Live Progress card (with the four-step
-  pod-boot checklist), Gallery card, right-edge AI notch + full-height
-  assistant panel.
+UI OVERHAUL (2026-09-26) — the app is now an "AI-first cockpit": the AI agent
+chat is the CENTER of the app, and everything else is re-homed into views,
+drawers, and windows. Nothing was removed.
+
+- `index.html` — ONE merged top bar (brand, pod status pill, the four compact
+  boot lights, the live progress bar + label, balance/rate/session/active
+  time, Terminate, a Logs button, and a notifications bell); a slim LEFT ICON
+  RAIL that switches the center view; and five views: **Chat** (default — the
+  AI agent conversation, quick-action chips, inline image result cards),
+  **Gallery** (gallery + experiment history), **Queue** (generation queue),
+  **Library** (recipe library, custom nodes registry, baked image), and
+  **System** (stray-pod scanner, GPU reliability, active listeners). Two
+  slide-in drawers: **Launch settings** (left — GPU tier, favorites/blacklist,
+  failure threshold, strict-GPU toggle, disk size, baked-image toggle, model
+  rows, Civitai resolve, custom nodes, Launch Pod) and **Manual mode** (right —
+  workflow, prompt, negative, seed, steps, CFG, LoRA trigger/strength, batch
+  box). A **Diagnostics** window (tabbed: app log / pod log) opens from the
+  top bar's Logs button. A **notification center** (bell) collects every toast.
+  A **Ctrl+K command palette** jumps to any view/window. The old right-edge AI
+  notch and the two-column card wall are GONE.
 - `app.js` — polls `/api/pod/status` every 5 s, balance every 30 s, WebSocket
   progress + boot-stage events, gallery refresh, assistant chat + autonomous
-  agent-run flow. Dragging the assistant panel's left handle resizes it
-  (400–900 px); DOUBLE-CLICKING the handle resets it to the default 510 px.
-- `style.css` — glassmorphic dark theme (frosted panels, ambient glows).
+  agent-run flow. The shell logic (view switching, drawers, diagnostics,
+  notifications, quick chips, Ctrl+K palette) lives in `initShell()`; the last
+  view is remembered in localStorage (`lastView`). Finished generations append
+  an inline image card to the conversation (the image is ALWAYS saved to the
+  gallery — the card is a live preview that opens the viewer).
+- `style.css` — glassmorphic dark theme (frosted panels, ambient glows) with
+  smooth entrance/transition animations on every view, drawer, window, card,
+  and message; `prefers-reduced-motion` is respected.
 
 ## 10. Assistant action protocol
 

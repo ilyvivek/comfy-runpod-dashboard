@@ -1,5 +1,8 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 159 (2026-09-26) — COMPLETE UI OVERHAUL: "AI-FIRST COCKPIT" (exe REBUILT + ALL MARKERS IN BUNDLE; committed with this handoff):**
+the user asked for a complete UI overhaul — minimal, modern, glassy, with the AI agent as the CENTER of the app, clutter (GPU settings, logs) hidden but still reachable, and smooth animations on every transition. BRAINSTORMED + PLAN APPROVED (plans/ui_overhaul_plan.md). IMPLEMENTED IN ONE PASS: (1) **ONE MERGED TOP BAR** (no bottom strip): brand, status pill, the four boot lights as compact dots, the live progress bar + label + percent, a 2x2 cost grid (balance/rate/session/active), Terminate, a 🧾 Logs button, and a 🔔 notifications bell; the progress-detail line + stall banner float BELOW the bar (absolute) so they never shift the layout. (2) **LEFT ICON RAIL** (5 buttons + 🚀) switching five views: **Chat** (default — the AI agent conversation, full height, quick-action chips, inline image result cards), **Gallery** (gallery + experiment history), **Queue**, **Library** (recipes + custom nodes + baked image), **System** (stray pods + GPU reliability + listeners). (3) **TWO DRAWERS**: Launch settings (left — the whole old Pod Control card) and Manual mode (right — the whole old Generation card). (4) **DIAGNOSTICS WINDOW** (tabbed app log / pod log) opened from the top bar. (5) **NOTIFICATION CENTER** (bell collects every toast). (6) **Ctrl+K COMMAND PALETTE**. (7) **INLINE IMAGE CARDS**: a finished generation appends an image card to the conversation (the image is ALWAYS saved to the gallery; the card is a live preview that opens the viewer; a dot appears on the chat rail button if another view is open). (8) **ANIMATIONS EVERYWHERE**: view cross-fade + lift, staggered card entrances, drawer slide-in/out, modal/pane/message/gallery entrance animations, rail active-bar + hover micro-interactions, `prefers-reduced-motion` respected. CRITICAL SAFETY: EVERY existing element ID was preserved (a temp cross-check proved 247/247 app.js-referenced IDs exist in the new HTML) so the AI's form-fill actions, the plan executor, and the harness wiring all keep working; the old `#assistant-tab`/`#assistant-close`/`#assistant-resize` elements stay in the DOM (hidden) so existing listeners never crash; `#assistant-panel` keeps its `.open` class (always applied) so the harness's panel check still passes. FILES: frontend/index.html (rewritten shell, all IDs kept), frontend/style.css (targeted edits + a large appended "UI OVERHAUL" section), frontend/app.js (toast→notification recording, inline image cards on generation_done, and a new module-level shell block: switchView/openDrawer/closeDrawer/openDiagnostics/setDiagTab/appendInlineImageCards/initQuickChips/renderPalette/initShell, called from init), backend/assistant_knowledge.md §9 + §4 boot-progress text updated (dist copy synced). HARNESS: NEW `screenshot(name)` + `switch_view` + `open_drawer`/`close_drawer` + `open_diagnostics` helpers in scripts/test/helpers/app_driver.py, and a NEW FREE case `scripts/test/cases/ui_look.py` that drives every view/drawer/window and SAVES PNGs to scripts/test/results/screenshots/ so the AI coder can SEE the app. VERIFY: node --check PASS; CSS braces balanced; HTML divs balanced; ID cross-check 247/247; build → ALL MARKERS IN BUNDLE. PENDING: user verification (test steps in chat) + a FREE `ui_look` harness run so the AI can look at the screenshots and polish the design. NOTE: `scripts/test/cases/compare_experiments_ui.py` still drives the REMOVED compare pane (broken since session 143) — it needs a rework before any full-suite run.
+
 **START HERE — SESSION 158 (2026-09-26) — MONEY CASE `context_fetch_agent_generate`: PLAN-JSON FIX VERIFIED (valid plan + image generated; user set the 5-min cap aside as a success):**
 ran the money case `context_fetch_agent_generate` on the exe built 02:54 (commit 6ea9ea9, the PLAN SELF-CHECK fix). RESULT: the fix WORKED — the AI produced a VALID 9-step plan in the IDEAL order (set_prompt → set_negative_prompt → add_model ×4 → build_workflow → launch_pod → enqueue_generation) with the enqueue_generation action carrying a TOP-LEVEL "models" list; the pod booted in 53 s; the image saved to dist/outputs/2026-09-26/030231_ComfyRunPod_00001_.png; the run finished 'done'; 0 orphan pods (verified live via REST: 0 pods). FETCH FLOW: round 1 = creative inputs (guidelines_essential + 9 guidelines sections + taste_profile + pod_state + queue_state), round 2 = models_search (2 concept-derived queries), round 3 = model_get krea2_turbo + models_search text encoder/vae + settings_library (companion fetch); the "🔍 Fetched:" receipt rendered. TIMING: prompt 02:56:12 → image 03:02:31 = 6m19s (over the 5-min cap) — the user explicitly set the cap aside ("forget about the time limit ... consider it a success for now"); the overage is AI deliberation latency (a 14k-char plan-thinking block + a 2m6s round-3 deliberation), NOT an app bug. ANOMALIES: no CONFUSION lines; only benign WARNINGs (Civitai knowledge-enrichment 404s for 3 dead model-version URLs in the library — a DATA issue unrelated to the run; GPU-type filter; VRAM floor; disk-sizing fallbacks; deploy-ladder rejections; pod-log 404 before the reporter was up). NO instruction fix was needed this session. NOTE: the harness process was interrupted mid-run (the app was left running idle until it was closed), so scripts/test/results/last-run.txt was NOT written for this run — the evidence above is from dist/dashboard.log. PENDING: none for this case (user accepted it as a success); the 5-min-cap timing remains a known AI-latency watch item.
 
@@ -3024,6 +3027,23 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3BV. SESSION 159 — UI OVERHAUL: USER VERIFICATION + A FREE `ui_look` SCREENSHOT RUN (2026-09-26)
+
+STATUS: implemented, exe REBUILT, ALL MARKERS IN BUNDLE, committed. PENDING: user verification + a free harness run.
+
+WHAT TO DO NEXT (in order):
+1. **User verification in the app** (the exe is rebuilt): open the app and check the new shell —
+   - One top bar holds status + boot lights + progress + cost + Terminate + Logs + bell.
+   - The left rail switches Chat / Gallery / Queue / Library / System; the chat is the default.
+   - 🚀 (rail) opens Launch settings; ⚙ (next to the chat input) opens Manual mode; both slide in smoothly.
+   - 🧾 Logs opens the Diagnostics window (App log / Pod log tabs).
+   - 🔔 shows the notification list; Ctrl+K opens the command palette.
+   - Ask the agent to "Create image" and confirm the finished image appears INLINE in the chat (and in the gallery).
+2. **FREE `ui_look` harness run** (no pod, no money) so the AI coder can SEE the app:
+   `.\venv\Scripts\python.exe scripts\test\run.py ui_look`
+   Screenshots land in `scripts/test/results/screenshots/` (01_chat, 02_view_*, 03/04 drawers, 05/06 diagnostics, 07 palette, 08 notifications). The AI then opens those PNGs and polishes spacing/contrast/animation timing.
+3. **Known issue to fix before any FULL-suite run:** `scripts/test/cases/compare_experiments_ui.py` drives the REMOVED compare pane (`#viewer-compare`, `#viewer-compare-pane`, `#viewer-splitstage`) — broken since session 143; rework it to drive the Experiment Viewer (`#experiment-overlay`).
+
 ### 3BU. SESSION 156 (cont.) — COMPANION-FETCH INSTRUCTION FIX (2026-09-26)
 
 STATUS: DONE in code (exe REBUILT, ALL MARKERS IN BUNDLE). PENDING: user verification.
@@ -5715,15 +5735,13 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 ## 5. Transfer sentence (for the user)
 
-**SESSION 147 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
+**SESSION 159 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
 `.roo/rules/AGENTS.md`) in the project root, then continue with the pending work
-in HANDOFF.md section 3 — **START with section 3BO** (re-run ONLY the money case
-`.\venv\Scripts\python.exe scripts\test\run.py context_fetch_agent_generate` —
-the chat and edit_guidelines cases already PASS 8/8 and 5/5 and need no re-run;
-the generate case previously FAILED because the AI's plan was mis-ordered
-(launch_pod before add_model) and ended at build_workflow with no generate, which
-is now FIXED in the rebuilt exe — then compare the AI's output quality vs the
-2026-09-24 successful runs), then continue down the section list.
+in HANDOFF.md section 3 — **START with section 3BV** (the UI overhaul is
+implemented and the exe is rebuilt: verify the new AI-first cockpit shell in the
+app, then run the FREE `.\venv\Scripts\python.exe scripts\test\run.py ui_look`
+so the AI can look at the saved screenshots and polish the design), then
+continue down the section list.
 
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.
