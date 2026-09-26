@@ -79,6 +79,71 @@ def _log(harness: dict, msg: str) -> None:
     harness.setdefault("_progress", []).append(f"{time.strftime('%H:%M:%S')} {msg}")
 
 
+# IMPROPER-FORMAT DIAGNOSTIC (user mandate 2026-09-26): when the AI emits a
+# ```context-fetch block the app cannot parse (seen live runs 22:58 + 23:03), the
+# harness must ASK the AI WHY it chose that shape, so its reasoning is captured
+# and we can fix the instruction that led it astray. These are the app's log
+# signatures for a dropped/ignored context-fetch block.
+IMPROPER_FORMAT_SIGNATURES = (
+    "context-fetch block had no 'fetches' list",
+    "context-fetch block was invalid JSON",
+)
+
+DIAGNOSTIC_QUESTION = (
+    "DIAGNOSTIC QUESTION (answer in PLAIN TEXT ONLY — do NOT fetch, do NOT propose a plan or "
+    "any action, do NOT launch anything): earlier in this conversation the app reported that a "
+    "```context-fetch block you emitted was in an IMPROPER format and was dropped. Please answer "
+    "three things: (1) quote the EXACT context-fetch block you emitted; (2) explain WHY you chose "
+    "that shape instead of the documented {\"fetches\": [{\"<fetcher>\": \"<input>\"}]}; (3) what "
+    "in your instructions led you to that choice, and what wording would have prevented it?"
+)
+
+
+async def _interrogate_improper_format(harness: dict) -> str | None:
+    """Ask the AI WHY it emitted an improper context-fetch block (once per run).
+
+    Returns an evidence string, or None when there was nothing improper to ask
+    about (or it was already asked). Never raises — a diagnostic must not break
+    a run.
+    """
+    if harness.get("_improper_asked"):
+        return None
+    watcher = harness.get("log_watcher")
+    driver = harness.get("driver")
+    if not watcher:
+        return None
+    bad = [e["message"] for e in watcher.events
+           if any(sig in e["message"] for sig in IMPROPER_FORMAT_SIGNATURES)]
+    if not bad:
+        return None
+    harness["_improper_asked"] = True
+    first = bad[0][:300]
+    _log(harness, "The AI emitted an IMPROPER context-fetch format — asking it WHY (diagnostic).")
+    if not driver:
+        return f"DIAGNOSTIC: improper format seen, but the driver is gone — cannot interrogate. Log: {first}"
+    before = len(watcher.events)
+    try:
+        await driver.send_prompt(DIAGNOSTIC_QUESTION, timeout_s=20.0)
+    except Exception as e:  # noqa: BLE001
+        return f"DIAGNOSTIC: could not send the follow-up question ({e}). Improper-format log: {first}"
+    # Wait for a NEW streamed reply to land (bounded).
+    deadline = time.time() + 45.0
+    while time.time() < deadline:
+        if any("Streamed reply received" in e["message"] for e in watcher.events[before:]):
+            break
+        await asyncio.sleep(1.0)
+    try:
+        msgs = await driver.read_messages()
+    except Exception:  # noqa: BLE001
+        msgs = "(unreadable)"
+    return (
+        "DIAGNOSTIC: the AI emitted an improper context-fetch format this run — asked it WHY.\n"
+        f"First malformed block (from the log): {first}\n"
+        "--- AI reply (assistant messages pane tail) ---\n"
+        + (msgs[-3000:] if msgs else "(unreadable)")
+    )
+
+
 def _read_default_model(harness: dict) -> str:
     """Read OPENROUTER_MODEL from the SAME env file the app reads.
 
@@ -325,6 +390,7 @@ checks = [
     {"name": "Agent runs the plan autonomously (no approval cards)", "fn": (lambda harness: _check_run_autonomous(harness))},
     {"name": "Image generated and saved to outputs/", "fn": (lambda harness: _check_image(harness))},
     {"name": "Agent run finished with status 'done'", "fn": (lambda harness: _check_run_done(harness))},
+    {"name": "Diagnostic: the AI explains any improper context-fetch format", "fn": (lambda harness: _check_improper_format_diagnostic(harness))},
 ]
 
 
@@ -455,7 +521,11 @@ async def _check_plan(harness: dict) -> dict:
     try:
         await driver.wait_for_plan_card(timeout_s=plan_wait)
     except Exception as e:
-        return {"ok": False, "evidence": f"The AI did not propose a plan within {plan_wait:.0f}s: {e}\n{await _evidence(harness, harness.get('run_id'))}"}
+        # If the AI emitted an improper context-fetch block, ask it WHY before
+        # failing (user mandate 2026-09-26) so its reasoning is captured.
+        diag = await _interrogate_improper_format(harness)
+        diag_note = f"\n--- Improper-format diagnostic ---\n{diag}" if diag else ""
+        return {"ok": False, "evidence": f"The AI did not propose a plan within {plan_wait:.0f}s: {e}{diag_note}\n{await _evidence(harness, harness.get('run_id'))}"}
     _log(harness, "AI plan card appeared.")
     # The run must have started server-side (capture the run id). Scan the log
     # events directly for the exact "[AgentLoop] Run <id> started" pattern.
@@ -607,3 +677,16 @@ async def _check_run_done(harness: dict) -> dict:
     if status == "done":
         return {"ok": True, "evidence": f"Run {run_id} finished with status 'done'."}
     return {"ok": False, "evidence": f"Run {run_id} finished with status '{status}' (expected 'done').\n{await _evidence(harness, run_id)}"}
+
+
+async def _check_improper_format_diagnostic(harness: dict) -> dict:
+    """DIAGNOSTIC (user mandate 2026-09-26): if the AI emitted an improper
+    context-fetch block this run, ask it WHY (once). This check NEVER fails — it
+    is a thought-process probe, not a pass/fail gate."""
+    try:
+        diag = await _interrogate_improper_format(harness)
+    except Exception as e:  # noqa: BLE001
+        diag = f"DIAGNOSTIC failed (non-fatal): {e}"
+    if not diag:
+        return {"ok": True, "evidence": "DIAGNOSTIC: no improper context-fetch format was emitted this run."}
+    return {"ok": True, "evidence": diag}

@@ -288,6 +288,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # so the app dropped it and the turn ended with no plan. The fetch-block
         # format now states the exact shape as a HARD RULE.
         ("context-fetch block shape is exact (2026-09-26)", "THE BLOCK SHAPE IS EXACT (HARD RULE)", "string"),
+        # 2026-09-26 (instruction fixes after the 23:03 run where the AI planned
+        # from MEMORY with a dead model URL): grounding, concerning-result, and a
+        # pre-plan readiness checklist were added to the Tier 0 prompt.
+        ("grounded plans hard rule (2026-09-26)", "EVERY ACTION MUST BE GROUNDED IN FETCHED DATA", "string"),
+        ("concerning result -> fetch again (2026-09-26)", "A CONCERNING RESULT IS A SIGNAL TO FETCH AGAIN", "string"),
+        ("generation readiness checklist (2026-09-26)", "GENERATION READINESS CHECKLIST (HARD RULE", "string"),
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
         # 2026-09-25 (bug fix, seen live run ag_4eb6d9b4f8b1): the model emitted
         # set_prompt with the text under "prompt" instead of "value", so the
@@ -706,6 +712,11 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "Context-fetch protocol (user-approved plan 2026-09-25)"),
         ("dist/assistant_knowledge.md", "MODEL SELECTION — SEARCH FIRST, FULL LIST AS LAST RESORT"),
         ("dist/assistant_knowledge.md", "REPEATS + DEDUPE"),
+        # 2026-09-26: the same grounding / concerning-result / readiness rules
+        # mirrored into the knowledge manual + the guidelines model-selection rule.
+        ("dist/assistant_knowledge.md", "CONCERNING RESULT = FETCH AGAIN, NOT PROCEED"),
+        ("dist/assistant_knowledge.md", "GENERATION READINESS CHECKLIST (HARD RULE"),
+        ("dist/assistant_guidelines.md", "A RECORDED COMPARISON IS BINDING EVIDENCE"),
         # 2026-09-25 (bug fix): the fetch-discipline rule added after the
         # degenerate-loop regression (never re-fetch; always finish phase 2).
         ("dist/assistant_knowledge.md", "FETCH DISCIPLINE (HARD RULES)"),

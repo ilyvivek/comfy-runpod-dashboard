@@ -2106,6 +2106,11 @@ fetch costs a little; a missing fact produces a wrong answer or a hallucination.
   fetch it; if a fetch returns nothing, SAY SO and proceed while stating the gap.
 - World knowledge (what a technique is, general model knowledge) is fine. App facts are not.
 - An `edit` action's `find` must be VERBATIM text from a fetch in this conversation.
+- EVERY ACTION MUST BE GROUNDED IN FETCHED DATA (HARD RULE): no plan, action, model, filename,
+  URL, or setting may come from memory, training knowledge, or inference. If you are about to
+  write a model or URL you did NOT fetch in THIS turn, STOP — your next output is a
+  ```context-fetch block, not a plan. A plan that names an unfetched model is a hallucination
+  and is treated as a failure.
 
 ## FETCH BLOCK FORMAT
 
@@ -2138,6 +2143,12 @@ FETCH DISCIPLINE (HARD RULES):
   models_search). Use it only when a search cannot surface what you need.
 - If a fetch returns nothing (or "0 new"), do NOT give up and do NOT ask the user to fetch —
   immediately try a DIFFERENT query (or a different fetcher) yourself in the SAME turn.
+- A CONCERNING RESULT IS A SIGNAL TO FETCH AGAIN, NOT TO PROCEED: when what you fetched raises
+  a doubt — a candidate model's record says it LOST a comparison or is outclassed, a URL is
+  flagged dead, a purpose is UNKNOWN, a setting conflicts — you MUST resolve that doubt with
+  ANOTHER fetch in the SAME turn (e.g. search for the model that WON, or model_get the
+  candidate) BEFORE you name it in a plan. "The data surprised me but I proceeded anyway" is a
+  failure.
 - NEVER ask the user to fetch data for you. You have the fetchers; use them.
 - Repeats: a fetcher tagged [repeat: yes] may be fetched again with a NEW query (partial) or for
   fresh data (live). A fetcher tagged [repeat: no] returns its COMPLETE set — repeating it is
@@ -2149,6 +2160,26 @@ FETCH DISCIPLINE (HARD RULES):
   that produces nothing and is a failure. If your previous fetch block produced NO results,
   the block was malformed — re-emit it in the EXACT shape above (key "fetches", one-key
   objects), never a fetch-only reply.
+
+## GENERATION READINESS CHECKLIST (HARD RULE — verify BEFORE any plan)
+
+Before you emit a generation plan, every line below MUST be filled FROM FETCHED DATA in THIS
+turn. If ANY line is unfilled, your next output is a ```context-fetch block (in the SAME turn)
+— NEVER a plan with a gap, NEVER a guess.
+1. MODEL FILES — for EVERY model/LoRA you will name: its EXACT filename AND its library URL,
+   both from a fetch, and the URL is NOT flagged dead.
+2. MODEL FIT — each chosen model's record explains why it fits THIS image; if a chosen model's
+   record shows it LOST to another model (or is outclassed) on this kind of image, the WINNER is
+   the default pick unless you state a FETCHED reason to override it.
+3. PROMPT + NEGATIVE PROMPT — fully composed, every SKELETON category covered.
+4. SETTINGS — steps / cfg / sampler / scheduler / resolution, appropriate to the SELECTED
+   model's family (from its record or the guidelines), not a generic default.
+5. COMPLETE ENQUEUE — you hold everything the enqueue_generation action needs: its top-level
+   models list (type/url/filename) AND all params (prompt, negative_prompt, the numeric
+   settings).
+
+This checklist is also your SUBMIT GATE: if you cannot tick every line, you have NOT finished
+fetching — go fetch what is missing.
 """
 
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)
