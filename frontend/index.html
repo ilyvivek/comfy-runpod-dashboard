@@ -57,9 +57,10 @@
 
         <div class="topbar-actions">
             <button class="btn btn-ghost btn-small" id="btn-open-logs" title="Open the Diagnostics window (app log + pod log)">🧾 Logs</button>
-            <button class="btn btn-ghost btn-small topbar-bell" id="btn-notifications" title="Notifications">
-                🔔<span class="notif-badge" id="notification-count" hidden>0</span>
-            </button>
+            <!-- Notification bell REMOVED (user request 2026-09-26): toasts already
+                 appear at the bottom of the screen, so the bell was redundant. The
+                 notification-center panel + its JS are intentionally KEPT (per the
+                 user) but are no longer reachable from the top bar. -->
             <button class="btn btn-danger" id="btn-terminate" disabled>Terminate</button>
         </div>
 

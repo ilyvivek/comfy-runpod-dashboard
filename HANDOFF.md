@@ -1,5 +1,8 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**START HERE — SESSION 160 (2026-09-26) — UI CLICK-BLOCKER FIXED + NOTIFICATION BELL REMOVED (exe REBUILT + ALL MARKERS IN BUNDLE; committed with this handoff):**
+the user reported that after the session-159 UI overhaul the app became UNCLICKABLE — they opened the Launch settings drawer and then nothing responded, including the drawer button itself. ROOT CAUSE (confirmed in source): the `.drawer-backdrop` in frontend/style.css was a full-screen fixed layer (`position: fixed; inset: 0; z-index: 190; opacity: 0`) with NO `pointer-events: none`. It is created lazily the first time any drawer opens (app.js `ensureDrawerBackdrop`) and appended to `<body>` permanently; when the drawer closes only the `.show` class is removed, so the element stayed in the DOM at opacity 0 and kept swallowing EVERY click across the whole window. FIX: `pointer-events: none` on the base `.drawer-backdrop` + `pointer-events: auto` on `.drawer-backdrop.show` (so it still closes the drawer when the dimmed area is clicked). ALSO (user request): the top-bar notification BELL button (`#btn-notifications` + `#notification-count`) was REMOVED from frontend/index.html — toasts already appear at the bottom, so the bell was redundant. Per the user, the notification-center PANEL markup, its CSS, and its JS are KEPT (unreachable from the UI now); `initShell` already guards the missing button (`if (bell)` / `bell && ...`), so nothing crashes. The 🧾 Logs button was KEPT (the user reversed the earlier "remove it" request). The test-only `scripts/test/cases/ui_look.py` notification screenshot check was removed (it clicked the deleted button). VERIFY: `node --check frontend/app.js` PASS; `py_compile ui_look.py` PASS; build → ALL MARKERS IN BUNDLE. PENDING: user verification (open the Launch settings drawer, close it, confirm the whole app is clickable again; confirm the bell is gone and toasts still appear).
+
 **START HERE — SESSION 159 (2026-09-26) — COMPLETE UI OVERHAUL: "AI-FIRST COCKPIT" (exe REBUILT + ALL MARKERS IN BUNDLE; committed with this handoff):**
 the user asked for a complete UI overhaul — minimal, modern, glassy, with the AI agent as the CENTER of the app, clutter (GPU settings, logs) hidden but still reachable, and smooth animations on every transition. BRAINSTORMED + PLAN APPROVED (plans/ui_overhaul_plan.md). IMPLEMENTED IN ONE PASS: (1) **ONE MERGED TOP BAR** (no bottom strip): brand, status pill, the four boot lights as compact dots, the live progress bar + label + percent, a 2x2 cost grid (balance/rate/session/active), Terminate, a 🧾 Logs button, and a 🔔 notifications bell; the progress-detail line + stall banner float BELOW the bar (absolute) so they never shift the layout. (2) **LEFT ICON RAIL** (5 buttons + 🚀) switching five views: **Chat** (default — the AI agent conversation, full height, quick-action chips, inline image result cards), **Gallery** (gallery + experiment history), **Queue**, **Library** (recipes + custom nodes + baked image), **System** (stray pods + GPU reliability + listeners). (3) **TWO DRAWERS**: Launch settings (left — the whole old Pod Control card) and Manual mode (right — the whole old Generation card). (4) **DIAGNOSTICS WINDOW** (tabbed app log / pod log) opened from the top bar. (5) **NOTIFICATION CENTER** (bell collects every toast). (6) **Ctrl+K COMMAND PALETTE**. (7) **INLINE IMAGE CARDS**: a finished generation appends an image card to the conversation (the image is ALWAYS saved to the gallery; the card is a live preview that opens the viewer; a dot appears on the chat rail button if another view is open). (8) **ANIMATIONS EVERYWHERE**: view cross-fade + lift, staggered card entrances, drawer slide-in/out, modal/pane/message/gallery entrance animations, rail active-bar + hover micro-interactions, `prefers-reduced-motion` respected. CRITICAL SAFETY: EVERY existing element ID was preserved (a temp cross-check proved 247/247 app.js-referenced IDs exist in the new HTML) so the AI's form-fill actions, the plan executor, and the harness wiring all keep working; the old `#assistant-tab`/`#assistant-close`/`#assistant-resize` elements stay in the DOM (hidden) so existing listeners never crash; `#assistant-panel` keeps its `.open` class (always applied) so the harness's panel check still passes. FILES: frontend/index.html (rewritten shell, all IDs kept), frontend/style.css (targeted edits + a large appended "UI OVERHAUL" section), frontend/app.js (toast→notification recording, inline image cards on generation_done, and a new module-level shell block: switchView/openDrawer/closeDrawer/openDiagnostics/setDiagTab/appendInlineImageCards/initQuickChips/renderPalette/initShell, called from init), backend/assistant_knowledge.md §9 + §4 boot-progress text updated (dist copy synced). HARNESS: NEW `screenshot(name)` + `switch_view` + `open_drawer`/`close_drawer` + `open_diagnostics` helpers in scripts/test/helpers/app_driver.py, and a NEW FREE case `scripts/test/cases/ui_look.py` that drives every view/drawer/window and SAVES PNGs to scripts/test/results/screenshots/ so the AI coder can SEE the app. VERIFY: node --check PASS; CSS braces balanced; HTML divs balanced; ID cross-check 247/247; build → ALL MARKERS IN BUNDLE. PENDING: user verification (test steps in chat) + a FREE `ui_look` harness run so the AI can look at the screenshots and polish the design. NOTE: `scripts/test/cases/compare_experiments_ui.py` still drives the REMOVED compare pane (broken since session 143) — it needs a rework before any full-suite run.
 
@@ -3027,6 +3030,20 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3BW. SESSION 160 — UI CLICK-BLOCKER FIX + NOTIFICATION BELL REMOVAL: USER VERIFICATION (2026-09-26)
+
+STATUS: implemented, exe REBUILT, ALL MARKERS IN BUNDLE, committed. PENDING: user verification.
+
+WHAT CHANGED:
+1. **CLICK-BLOCKER FIXED (the reported bug):** `.drawer-backdrop` (frontend/style.css) was a full-screen fixed layer with no `pointer-events: none`; it is created on the first drawer open and never removed, so at opacity 0 it swallowed every click and made the whole app unclickable. Now `pointer-events: none` on the base rule + `pointer-events: auto` on `.drawer-backdrop.show`.
+2. **Notification BELL removed** from the top bar (frontend/index.html) — toasts already show at the bottom. The notification-center panel + CSS + JS are KEPT (per the user) but are no longer reachable from the UI; `initShell` guards the missing button so nothing crashes.
+3. **Logs button KEPT** (the user reversed the earlier removal request).
+4. `scripts/test/cases/ui_look.py` notification screenshot check removed (it clicked the deleted button).
+
+WHAT TO DO NEXT:
+1. **User verification in the app** (exe rebuilt): open the app → click the rail's ▲ (Launch settings) → the drawer slides in → click the ✕ or the dimmed area to close → confirm EVERYTHING is clickable again (rail, top bar, chat). Confirm the 🔔 bell is GONE from the top bar and that toasts still appear at the bottom.
+2. Then continue with 3BV (the session-159 UI-overhaul verification + the FREE `ui_look` run).
+
 ### 3BV. SESSION 159 — UI OVERHAUL: USER VERIFICATION + A FREE `ui_look` SCREENSHOT RUN (2026-09-26)
 
 STATUS: implemented, exe REBUILT, ALL MARKERS IN BUNDLE, committed. PENDING: user verification.
@@ -5737,13 +5754,15 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 ## 5. Transfer sentence (for the user)
 
-**SESSION 159 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
+**SESSION 160 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
 `.roo/rules/AGENTS.md`) in the project root, then continue with the pending work
-in HANDOFF.md section 3 — **START with section 3BV** (the UI overhaul is
-implemented and the exe is rebuilt: verify the new AI-first cockpit shell in the
-app, then run the FREE `.\venv\Scripts\python.exe scripts\test\run.py ui_look`
-so the AI can look at the saved screenshots and polish the design), then
-continue down the section list.
+in HANDOFF.md section 3 — **START with section 3BW** (the UI click-blocker is
+fixed and the notification bell removed; the exe is rebuilt: verify in the app
+that opening and closing the Launch settings drawer leaves the whole app
+clickable and that the bell is gone), then continue with section 3BV (the
+session-159 UI-overhaul verification + the FREE
+`.\venv\Scripts\python.exe scripts\test\run.py ui_look` run), then down the
+section list.
 
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.

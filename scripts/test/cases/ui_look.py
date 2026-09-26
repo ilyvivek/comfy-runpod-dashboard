@@ -173,17 +173,10 @@ async def _check_palette(harness: dict) -> dict:
         return {"ok": False, "evidence": f"Command palette failed: {e}"}
 
 
-async def _check_notifications(harness: dict) -> dict:
-    """Open the notification center and screenshot it."""
-    try:
-        await harness["driver"]._js_click("notif.open", "#btn-notifications")
-        await asyncio.sleep(0.5)
-        path = await _shot(harness, "08_notifications")
-        await harness["driver"]._js_click("notif.close", "#btn-notifications")
-        await asyncio.sleep(0.3)
-        return {"ok": True, "evidence": f"Notification center screenshot saved: {path}"}
-    except Exception as e:
-        return {"ok": False, "evidence": f"Notification center failed: {e}"}
+# NOTE (2026-09-26): the notification-center screenshot check was REMOVED — the
+# top-bar bell button (#btn-notifications) was deleted at the user's request, so
+# the panel is no longer reachable from the UI. The panel + its JS are kept in
+# the app, but this harness case can no longer open it.
 
 
 async def _check_summary(harness: dict) -> dict:
@@ -200,6 +193,5 @@ checks = [
     {"name": "drawer screenshots", "fn": _check_drawers},
     {"name": "diagnostics screenshots", "fn": _check_diagnostics},
     {"name": "command palette", "fn": _check_palette},
-    {"name": "notification center", "fn": _check_notifications},
     {"name": "screenshot summary", "fn": _check_summary},
 ]

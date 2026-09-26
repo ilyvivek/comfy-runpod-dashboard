@@ -2444,9 +2444,15 @@ body.resizing .topbar { transition: none; }
     backdrop-filter: blur(3px);
     z-index: 190;
     opacity: 0;
+    /* CRITICAL (fix 2026-09-26): this backdrop is created once and stays in the
+       DOM forever. Without pointer-events:none it kept swallowing EVERY click
+       across the whole window even at opacity 0, which made the entire app
+       unclickable after the first drawer open. It only captures clicks while
+       .show is applied. */
+    pointer-events: none;
     transition: opacity 0.3s ease;
 }
-.drawer-backdrop.show { opacity: 1; }
+.drawer-backdrop.show { opacity: 1; pointer-events: auto; }
 
 /* ---------- Diagnostics window ---------- */
 .diagnostics-modal {
