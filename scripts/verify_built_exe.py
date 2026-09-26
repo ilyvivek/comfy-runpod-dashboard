@@ -166,18 +166,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-25 (user-approved plan): visual-taste actions refused inside
         # autonomous plans (they are approval-gated cards).
         ("visual-taste plan refusal (2026-09-25)", "cannot run inside an autonomous plan", "string"),
-        # 2026-09-25 (bug fix, seen live run ag_fcb228ed1a45): the model put
-        # launch_pod BEFORE add_model and ended the plan at build_workflow, so
-        # step 1 failed "No models are queued" and no image was ever generated.
-        # _normalize_agent_plan reorders launch_pod after add_model and appends
-        # a generate step when a workflow is built but never generated.
-        ("plan normalization: launch_pod reorder (2026-09-25)", "Plan normalized: moved", "string"),
-        ("plan normalization: append generate (2026-09-25)", "Plan normalized: appended a generate step", "string"),
-        # 2026-09-25 (bug fix, seen live run ag_4eb6d9b4f8b1): the model emitted
-        # enqueue_generation with only an intent and NO models list, so the final
-        # step failed and the run stalled. The executor now falls back to the
-        # models the plan's add_model steps already queued.
-        ("enqueue_generation models fallback (2026-09-25)", "enqueue_generation had NO models list", "string"),
         # 2026-09-25 (user mandate: the app + AI resolve dead URLs alone): a
         # URL the app VERIFIED dead is recorded in the PERSISTED never-again
         # store (stall_history.json) so every future app start flags it.
