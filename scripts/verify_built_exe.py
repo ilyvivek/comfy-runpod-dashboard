@@ -277,23 +277,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # and the queue built an EMPTY-prompt graph (a random image). The job
         # must be self-contained.
         ("enqueue job must carry the prompt (2026-09-25)", "THE ENQUEUE JOB MUST BE SELF-CONTAINED", "string"),
-        # 2026-09-26 (instruction fix, seen live run ag_de80d6bb1ded): the AI put
-        # everything in `params` and omitted the TOP-LEVEL `models` list from the
-        # enqueue_generation action; with the app-side models fallback removed
-        # (session 151) the honest "needs a models list" error fired. The
-        # instruction now states the models list is a REQUIRED sibling of params.
-        ("enqueue action must carry its top-level models list (2026-09-26)", "models from your add_model steps or from build_workflow", "string"),
-        # 2026-09-26 (instruction fix, seen live run 22:58 ag_de80d6bb1ded... run 2):
-        # the model emitted a context-fetch block with the WRONG key ("queries"),
-        # so the app dropped it and the turn ended with no plan. The fetch-block
-        # format now states the exact shape as a HARD RULE.
-        ("context-fetch block shape is exact (2026-09-26)", "THE BLOCK SHAPE IS EXACT (HARD RULE)", "string"),
-        # 2026-09-26 (instruction fixes after the 23:03 run where the AI planned
-        # from MEMORY with a dead model URL): grounding, concerning-result, and a
-        # pre-plan readiness checklist were added to the Tier 0 prompt.
-        ("grounded plans hard rule (2026-09-26)", "EVERY ACTION MUST BE GROUNDED IN FETCHED DATA", "string"),
-        ("concerning result -> fetch again (2026-09-26)", "A CONCERNING RESULT IS A SIGNAL TO FETCH AGAIN", "string"),
-        ("generation readiness checklist (2026-09-26)", "GENERATION READINESS CHECKLIST (HARD RULE", "string"),
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
         # 2026-09-25 (bug fix, seen live run ag_4eb6d9b4f8b1): the model emitted
         # set_prompt with the text under "prompt" instead of "value", so the
@@ -442,10 +425,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("Tier 0 builder helper (2026-09-25)", "build_system_prompt", "name"),
         ("context-fetch parser (2026-09-25)", "_extract_context_fetches", "name"),
         ("context-fetch executor (2026-09-25)", "_run_context_fetches", "name"),
-        # 2026-09-26: the results message now RESTATES the exact block shape
-        # (the AI drifted to tool-call shapes on round 2); the old "Fetch more
-        # with another ..." wording was replaced — marker updated to match.
-        ("context-fetch results message (2026-09-25)", "each entry maps a fetcher NAME to a PLAIN STRING", "string"),
+        ("context-fetch results message (2026-09-25)", "Fetch more with another ```context-fetch block", "string"),
         ("context-fetch round guard (2026-09-25)", "round %d/8: executed %d fetch(es)", "string"),
         # 2026-09-26 (user mandate): repeats are NEVER blocked — the app DEDUPES
         # instead (a repeated fetch only returns items not already sent this turn,
@@ -715,11 +695,6 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "Context-fetch protocol (user-approved plan 2026-09-25)"),
         ("dist/assistant_knowledge.md", "MODEL SELECTION — SEARCH FIRST, FULL LIST AS LAST RESORT"),
         ("dist/assistant_knowledge.md", "REPEATS + DEDUPE"),
-        # 2026-09-26: the same grounding / concerning-result / readiness rules
-        # mirrored into the knowledge manual + the guidelines model-selection rule.
-        ("dist/assistant_knowledge.md", "CONCERNING RESULT = FETCH AGAIN, NOT PROCEED"),
-        ("dist/assistant_knowledge.md", "GENERATION READINESS CHECKLIST (HARD RULE"),
-        ("dist/assistant_guidelines.md", "A RECORDED COMPARISON IS BINDING EVIDENCE"),
         # 2026-09-25 (bug fix): the fetch-discipline rule added after the
         # degenerate-loop regression (never re-fetch; always finish phase 2).
         ("dist/assistant_knowledge.md", "FETCH DISCIPLINE (HARD RULES)"),

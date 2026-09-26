@@ -374,10 +374,8 @@ Available action types:
 - {"type": "enqueue_generation", "models": [{"type": "...", "url": "...", "filename": "..."}], "params": {"prompt": "...", "steps": 28, "cfg": 7.0, "seed": 0, "sampler": "...", "scheduler": "...", "width": 0, "height": 0, "lora_strength": 0.8, "lora_strengths": {"optional-filename.safetensors": 1.5}}, "intent": "..."}
                                                     — GENERATION QUEUE (user mandate 2026-09-21): add ONE image
                                                     generation to the queue. Each job is FULLY SELF-CONTAINED:
-                                                    its OWN REQUIRED top-level "models" list (a sibling of
-                                                    "params"; type/url/filename — the app does NOT infer the
-                                                    models from add_model, so an action with no models list FAILS;
-                                                    may differ from other jobs), its OWN params (prompt/settings), and an
+                                                    its OWN models list (type/url/filename — may differ from
+                                                    other jobs), its OWN params (prompt/settings), and an
                                                     optional "intent" (experiment tests MUST carry one). The
                                                     queue worker runs jobs one after another on the SAME pod;
                                                     models not yet on the pod are live-downloaded (and the
@@ -1990,13 +1988,15 @@ You ACT — you do not propose. Every action you emit is executed immediately by
 with NO approval cards — EXCEPT `edit` actions (guidelines / knowledge / taste_profile /
 model notes), which await explicit USER approval via red/green diff cards.
 
-Output blocks:
-- ```app-actions  {"actions": [ ... ]}   — one or more single actions, executed immediately
-- ```app-plan     {"plan": [ {"step": 1, "action": {"type": "...", ...}, "note": "..."} ]}
-                  ONE JSON object; every step carries an action object with a type; the plan
-                  block MUST be the LAST thing in your reply (nothing after it).
-- ONE reply MAY carry edit ```app-actions blocks AND a ```app-plan block: edits FIRST, then
-  prose, then the plan LAST. Never put an edit INSIDE a plan step.
+Output blocks (fenced, identified by their fence label):
+- app-actions — a fenced block whose content is ONE JSON object with a single key, "actions",
+  whose value is a list of action objects. Executed immediately.
+- app-plan — a fenced block whose content is ONE JSON object with a single key, "plan", whose
+  value is a list of step objects; each step object carries a "step" number, an "action" object
+  (which carries a "type"), and a "note". The plan block MUST be the LAST thing in your reply
+  (nothing after it).
+- ONE reply MAY carry edit app-actions blocks AND an app-plan block: edits FIRST, then prose,
+  then the plan LAST. Never put an edit INSIDE a plan step.
 
 Action types (one line each): set_prompt, set_negative_prompt, set_seed, set_steps, set_cfg,
 set_sampler, set_scheduler, set_resolution, set_lora_trigger, set_lora_strength, add_model
@@ -2026,10 +2026,10 @@ add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
   Use the legacy `generate` action ONLY when there is genuinely no queue: `generate` BLOCKS the
   whole run until the image is saved (minutes), which stalls the plan. build_workflow only BUILDS
   the graph; it does NOT generate. A plan that stops at build_workflow produces NO image.
-- Put the per-LoRA strengths in the FINAL enqueue_generation step's params as
-  "lora_strengths": {"<filename>": <number>} — a strength written ONLY into build_workflow.params
-  is DROPPED (the LoRAs then run at the shared default). Keep steps/cfg in build_workflow.params
-  too so the graph is built with them.
+- Put the per-LoRA strengths in the FINAL enqueue_generation step's params under the key
+  "lora_strengths" (an object mapping each LoRA filename to its numeric strength) — a strength
+  written ONLY into build_workflow.params is DROPPED (the LoRAs then run at the shared default).
+  Keep steps/cfg in build_workflow.params too so the graph is built with them.
 - USE THE MODEL'S OWN DOCUMENTED SETTINGS (from its knowledge note). For a SINGLE FINAL image
   prefer the model's BEST/quality preset over its draft/batch preset: at a very low CFG the model
   barely follows the prompt AND the negative prompt is effectively ignored, which is how an
@@ -2046,25 +2046,16 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   STEPS. EVERY numeric setting (steps, cfg, sampler, scheduler, seed, resolution, lora_strength)
   rides inside the build_workflow / enqueue_generation params. NEVER emit set_steps / set_cfg /
   set_sampler / set_scheduler / set_seed / set_resolution as plan steps.
-- THE ENQUEUE JOB MUST BE SELF-CONTAINED (HARD RULE): an enqueue_generation action needs BOTH of
-  the following, and BOTH are MANDATORY —
-  (1) a TOP-LEVEL "models" list — a SIBLING of "params", NEVER nested inside it — with one entry
-      per model the image needs, each carrying its exact "filename", its "type" (checkpoints /
-      loras / diffusion_models / text_encoders / vae) and its "url". The app does NOT inherit the
-      models from your add_model steps or from build_workflow — an enqueue_generation with no
-      "models" list FAILS outright ("needs a models list"), so ALWAYS repeat the exact same models
-      you queued with add_model.
-  (2) a "params" object carrying "prompt", "negative_prompt", AND every numeric setting you chose —
-      "steps", "cfg", "sampler", "scheduler", "resolution" (and "seed" if you set one).
-  The queue worker builds the graph from the JOB's models + params ALONE: a job whose action omits
-  "models" cannot run at all, a job whose params omit the prompt generates an EMPTY prompt (a
-  random image with no subject), and a job whose params omit steps/cfg falls back to generic
-  defaults (a slow, wrong-looking render that can miss the time budget). set_prompt /
-  build_workflow alone are NOT enough — always repeat the models, the prompt, the negative_prompt,
-  and the settings inside the enqueue_generation action.
-- KEEP PER-LORA STRENGTHS MODEST: a slider LoRA at an extreme value (e.g. -4) can wreck the whole
-  image. Prefer small nudges (roughly -1.5..1.5) unless the model's own note documents a wider
-  working range.
+- THE ENQUEUE JOB MUST BE SELF-CONTAINED (HARD RULE): the enqueue_generation params MUST ALSO
+  carry "prompt", "negative_prompt", AND every numeric setting you chose — "steps", "cfg",
+  "sampler", "scheduler", "resolution" (and "seed" if you set one). The queue worker builds the
+  graph from the JOB's params ALONE, so a job whose params omit the prompt generates an EMPTY
+  prompt (a random image with no subject), and a job whose params omit steps/cfg falls back to
+  generic defaults (a slow, wrong-looking render that can miss the time budget). set_prompt /
+  build_workflow alone are NOT enough — always repeat the prompt, negative_prompt, and the
+  settings inside the enqueue params.
+- KEEP PER-LORA STRENGTHS MODEST: a slider LoRA at an extreme value can wreck the whole image.
+  Prefer small nudges unless the model's own note documents a wider working range.
 - PLAN, NOT SINGLE ACTIONS: for a create/generate request ALWAYS reply with an app-plan — NEVER
   a bare launch_pod or generate action (a bare generate fires while ComfyUI is still booting).
   The add_model steps MUST be INSIDE the plan too — NEVER emit add_model as separate approval
@@ -2074,7 +2065,7 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   models + params.
 - JSON-ESCAPING: every string value in the plan JSON (prompt, negative_prompt, note, url,
   filename) MUST contain NO literal double-quote characters — a stray " drops the WHOLE plan.
-- NEVER a placeholder value ("<from step 3>", "TBD", "auto") in any url/filename/value field.
+- NEVER a placeholder value in any url/filename/value field.
 - MODEL SELECTION: compose ONE best combination yourself from the fetched model library — never
   ask the user to pick, never present 3 combos. Justify every pick by the model's OWN knowledge
   record and what it does for THIS prompt. NO combination is ever "proven". A model whose
@@ -2106,35 +2097,14 @@ fetch costs a little; a missing fact produces a wrong answer or a hallucination.
   fetch it; if a fetch returns nothing, SAY SO and proceed while stating the gap.
 - World knowledge (what a technique is, general model knowledge) is fine. App facts are not.
 - An `edit` action's `find` must be VERBATIM text from a fetch in this conversation.
-- EVERY ACTION MUST BE GROUNDED IN FETCHED DATA (HARD RULE): no plan, action, model, filename,
-  URL, or setting may come from memory, training knowledge, or inference. If you are about to
-  write a model or URL you did NOT fetch in THIS turn, STOP — your next output is a
-  ```context-fetch block, not a plan. A plan that names an unfetched model is a hallucination
-  and is treated as a failure.
 
 ## FETCH BLOCK FORMAT
 
-```context-fetch
-{"fetches": [
-  {"<fetcher>": "<input or empty string>"},
-  ...
-]}
-```
-
-THE BLOCK SHAPE IS EXACT (HARD RULE). Get ALL of these right:
-- The block is EXACTLY ONE JSON object — NEVER two objects, and NEVER a bare list.
-- Its ONLY key is "fetches" — a LIST.
-- Every list entry is a ONE-KEY object mapping the FETCHER NAME to its INPUT, and the input is
-  ALWAYS A PLAIN STRING (the search query text itself, or "" when the fetcher takes no input).
-  NEVER a nested object: never {"query": "..."}, never {"tool": "...", "args": {...}}.
-- To use the SAME fetcher more than once, emit MULTIPLE SEPARATE list entries — NEVER numbered
-  keys like "models_search_1"/"models_search_2", and NEVER one entry holding a list.
-Correct: {"fetches": [{"models_search": "broad query"}, {"guidelines_section": "Model
-selection"}, {"models_search": "a second query"}]}.
-WRONG and IGNORED: any other top-level key ("queries", "tools", "fetchers", "search"), a
-tool-call shape ({"tool": ..., "args": ...}), a nested-object input, numbered keys, two objects
-in one block, or a bare string entry. A malformed block is DROPPED by the app — your fetch
-never runs and the turn may end with no plan — so match this shape exactly.
+A context-fetch block is a fenced block labelled context-fetch whose content is ONE JSON object.
+That object has exactly ONE key, "fetches", whose value is a LIST. Each list entry is an object
+with exactly ONE key — the fetcher name — whose value is a PLAIN STRING (the fetcher's input, or
+an empty string when the fetcher takes no input). To use the same fetcher more than once, add
+SEPARATE list entries. The block must contain exactly one JSON object and nothing else.
 
 Multiple fetches per block. The app executes them locally (free, instant) and appends the
 results. You may emit another block if you need more. Up to 8 fetch rounds per turn.
@@ -2150,12 +2120,6 @@ FETCH DISCIPLINE (HARD RULES):
   models_search). Use it only when a search cannot surface what you need.
 - If a fetch returns nothing (or "0 new"), do NOT give up and do NOT ask the user to fetch —
   immediately try a DIFFERENT query (or a different fetcher) yourself in the SAME turn.
-- A CONCERNING RESULT IS A SIGNAL TO FETCH AGAIN, NOT TO PROCEED: when what you fetched raises
-  a doubt — a candidate model's record says it LOST a comparison or is outclassed, a URL is
-  flagged dead, a purpose is UNKNOWN, a setting conflicts — you MUST resolve that doubt with
-  ANOTHER fetch in the SAME turn (e.g. search for the model that WON, or model_get the
-  candidate) BEFORE you name it in a plan. "The data surprised me but I proceeded anyway" is a
-  failure.
 - NEVER ask the user to fetch data for you. You have the fetchers; use them.
 - Repeats: a fetcher tagged [repeat: yes] may be fetched again with a NEW query (partial) or for
   fresh data (live). A fetcher tagged [repeat: no] returns its COMPLETE set — repeating it is
@@ -2164,29 +2128,7 @@ FETCH DISCIPLINE (HARD RULES):
   query, not to stop.
 - You MUST complete phase 2 in the SAME turn: after your fetch results return, produce your
   reply WITH the app-plan (or app-actions) block. NEVER end a turn with only a fetch block —
-  that produces nothing and is a failure. If your previous fetch block produced NO results,
-  the block was malformed — re-emit it in the EXACT shape above (key "fetches", one-key
-  objects), never a fetch-only reply.
-
-## GENERATION READINESS CHECKLIST (HARD RULE — verify BEFORE any plan)
-
-Before you emit a generation plan, every line below MUST be filled FROM FETCHED DATA in THIS
-turn. If ANY line is unfilled, your next output is a ```context-fetch block (in the SAME turn)
-— NEVER a plan with a gap, NEVER a guess.
-1. MODEL FILES — for EVERY model/LoRA you will name: its EXACT filename AND its library URL,
-   both from a fetch, and the URL is NOT flagged dead.
-2. MODEL FIT — each chosen model's record explains why it fits THIS image; if a chosen model's
-   record shows it LOST to another model (or is outclassed) on this kind of image, the WINNER is
-   the default pick unless you state a FETCHED reason to override it.
-3. PROMPT + NEGATIVE PROMPT — fully composed, every SKELETON category covered.
-4. SETTINGS — steps / cfg / sampler / scheduler / resolution, appropriate to the SELECTED
-   model's family (from its record or the guidelines), not a generic default.
-5. COMPLETE ENQUEUE — you hold everything the enqueue_generation action needs: its top-level
-   models list (type/url/filename) AND all params (prompt, negative_prompt, the numeric
-   settings).
-
-This checklist is also your SUBMIT GATE: if you cannot tick every line, you have NOT finished
-fetching — go fetch what is missing.
+  that produces nothing and is a failure.
 """
 
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)
@@ -3673,23 +3615,12 @@ async def _run_context_fetches(
 
 
 def _fetch_results_message(results_text: str) -> str:
-    """The user-message wrapper appended after a context-fetch round.
-
-    RESTATES the exact fetch-block shape (user mandate 2026-09-26): models drift
-    to tool-call shapes on the SECOND round (after seeing tool-like results) — the
-    AI itself reported (via the harness diagnostic) "I conflated the context-fetch
-    format with other tool-calling formats ... numbered keys ... nested objects".
-    Re-stating the shape right where the next block is written stops the drift.
-    """
+    """The user-message wrapper appended after a context-fetch round."""
     return (
         "Context fetch results (read-only, already executed for you):\n\n"
         + (results_text or "(no results)")
-        + "\n\nTo fetch more, emit ONE ```context-fetch block in EXACTLY this shape:\n"
-        '{"fetches": [{"<fetcher_name>": "<plain-string input>"}]}\n'
-        'The ONLY key is "fetches"; each entry maps a fetcher NAME to a PLAIN STRING — never a '
-        'nested object, never {"tool":...,"args":...}, never {"query":...}; repeat a fetcher as '
-        'SEPARATE entries (never "name_1"/"name_2"); exactly ONE object per block. Otherwise give '
-        "your final answer now (with the app-plan if you propose changes)."
+        + "\n\nFetch more with another ```context-fetch block, or give your final answer now "
+        "(with any app-actions or app-plan block if you propose changes)."
     )
 
 

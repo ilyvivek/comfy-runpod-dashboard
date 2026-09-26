@@ -322,8 +322,8 @@ Guidelines:
   edit (target: model:<filename>) (user-approved) so the lesson follows the MODEL across
   recipes. (standing method rule, 2026-09-23)
 - SIMILAR MODELS ARE SETTLED BY RECORDED COMPARISONS (user-approved plan
-  2026-09-23): when several models advertise the same quality (e.g. multiple
-  "realism" checkpoints) and no recorded comparison or guideline settles the
+  2026-09-23): when several models advertise the same quality and no recorded
+  comparison or guideline settles the
   choice, pick one for today's image (always decide — no hedging), say the
   other candidate exists, and propose a showdown test (same prompt + seed +
   settings, one generation per candidate). Record the verdict as a
@@ -338,17 +338,6 @@ Guidelines:
   knowledge instead. A model with purpose UNKNOWN is a legitimate candidate —
   research it or pick it saying its purpose is unverified; never skip it just
   because its record is empty. (standing method rule, 2026-09-24)
-- A RECORDED COMPARISON IS BINDING EVIDENCE (user mandate 2026-09-26): when a
-  model's record shows it LOST to another model on this kind of image, that is a
-  CONCERNING result — the loser is NOT the default pick. Fetch the WINNER by
-  name (models_search / model_get) and prefer it, unless you can state a FETCHED
-  reason the loser is better for THIS image. Never pick a documented loser, and
-  never proceed past a comparison that contradicts your pick. (standing method
-  rule, 2026-09-26)
-- GROUND EVERY PICK IN A FETCH (user mandate 2026-09-26): never name a model,
-  filename, or URL you did not fetch THIS turn — a plan built from memory is a
-  hallucination. If any required detail is missing (a URL, a filename, a
-  setting), fetch it before planning. (standing method rule, 2026-09-26)
 - NO COMBINATION IS PROVEN: never justify a pick by past success — every image
   is a fresh judgment from the model knowledge records. (standing method rule,
   2026-09-24)
@@ -432,7 +421,7 @@ Open questions:
 Guidelines:
 
 - [OCCASIONAL] Intimate storytelling in a medium-wide frame — a framing this user has responded strongly to; one framing option in the seasoning rack, not a mandate. (supported)
-- [OCCASIONAL] Tight closeups the user has enjoyed (e.g. explicit anatomy closeups) — revisit them by rotation with fresh composition. (user seed, 2026-09-23)
+- [OCCASIONAL] Tight closeups the user has enjoyed — revisit them by rotation with fresh composition. (user seed, 2026-09-23)
 
 Open questions:
 - Framing preference: tight close-ups, balanced medium shots, or wider
