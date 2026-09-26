@@ -1,4 +1,4 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-25 23:35:27 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-25 23:48:52 Central Daylight Time
 ========================================================================
 FAIL  ai_agent_generate.py -> 4/6 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
@@ -9,134 +9,59 @@ FAIL  ai_agent_generate.py -> 4/6 checks passed
 Call log:
   - waiting for locator(".action-card.agent-readonly") to be visible
 
---- Improper-format diagnostic ---
-DIAGNOSTIC: the AI emitted an improper context-fetch format this run - asked it WHY.
-First malformed block (from the log): [Assistant] context-fetch block had no 'fetches' list - ignoring it: {"recipe_get": "last"}
---- AI reply (assistant messages pane tail) ---
-hings: (1) quote the EXACT context-fetch block you emitted; (2) explain WHY you chose that shape instead of the documented {"fetches": [{"<fetcher>": "<input>"}]}; (3) what in your instructions led you to that choice, and what wording would have prevented it?
-Thinking
-?
-
-Plain text answers:
-
-(1) The exact block I emitted:
-
-```context-fetch
-
-{"recipe_get": "last"}
-
-{"models_search": "photorealistic checkpoint NSFW"}
-
-{"settings_library": "sampler cfg steps"}
-
-{"taste_profile": "full"}
-
-```
-
-(That is, a multi-object block - four separate top-level JSON objects, only the first of which had any fetches key at all.)
-
-(2) Why I chose that shape: I did not deliberately choose an alternate shape - I degraded into it. The intent of that message was per-fetcher data gathering, but I serialized it as four independent json code blocks in my reply rather than the mandated single envelope. Once I framed each fetch as its own snippet, the envelope constraint (exactly ONE json object whose ONLY key is "fetches", containing a LIST of one-key string-input entries) was violated on nearly every axis. Additionally, the prose accompanying the block ("I'll design a fresh image. First, let me ground model picks...") came BEFORE any required pre-block declaration, and I also used "last" as a recipe_get input, which is an ungrounded value - recipe_get takes a concrete recipe id/name from recipes_list, and "last" is a placeholder-style value my own rules forbid ("NEVER a placeholder value ... in any value field").
-
-(3) What led to that choice / what wording would have prevented it: The failure was caused by under-weighting two hard rules relative to the narrative habit of "announcing intent first." The rule that got lost is the BLOCK SHAPE IS EXACT rule - that the block must be EXACTLY ONE JSON object, never two objects in one block - and I violated it by emitting four. In fairness to the instructions, they state this rule in the FETCH BLOCK FORMAT section, but I latched onto the example at the top ("```context-fetch\n{"fetches": ...}") and then, when the time came, I wrote the reply as prose-plus-fragments instead of enforcing the structural rule. Wording that would have prevented it:
-
-An explicit reminder in the section header itself, e.g. "THE EXACT SHAPE BELOW IS THE ONLY PERMITTED CONTEXT-FETCH FORMAT - any other block (two objects, a bare list, prose + fragments) is silently dropped," placed immediately above the format spec rather than further down the checklist.
-A line tying the shape rule to the moment of writing: "when you are about to emit a fetch block, check: is there exactly ONE json code fence, does it start with the literal text "fetches" as its only key, and is the value a list of one-key plain-string objects?" - a self-check, since the failure was a lapse at composition time, not a misunderstanding of the spec.
-A note that any prose accompanying a fetch block must come after the block (or be very brief), so the block isn't split by or buried in narrative.
 --- Harness progress ---
-23:30:02 Opening the AI Assistant panel...
-23:30:02 Assistant panel open (driver mode: webview2).
-23:30:04 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
-23:30:04 Setting the AI model to the env default: z-ai/glm-5.3-flash
-23:30:05 AI model confirmed: z-ai/glm-5.3-flash
-23:30:07 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
-23:30:07 AI started replying with model z-ai/glm-5.3-flash.
-23:30:09 Waiting for the AI's plan card (up to 150s)...
-23:32:39 The AI emitted an IMPROPER context-fetch format - asking it WHY (diagnostic).
+23:45:40 Opening the AI Assistant panel...
+23:45:40 Assistant panel open (driver mode: webview2).
+23:45:42 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
+23:45:42 Setting the AI model to the env default: z-ai/glm-5.3-flash
+23:45:43 AI model confirmed: z-ai/glm-5.3-flash
+23:45:45 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+23:45:45 AI started replying with model z-ai/glm-5.3-flash.
+23:45:47 Waiting for the AI's plan card (up to 150s)...
 --- Last 30 dashboard.log lines ---
-2026-09-25 23:32:57,472 CST [uvicorn.access] INFO: 127.0.0.1:62149 - "GET /api/account HTTP/1.1" 200
-2026-09-25 23:32:58,478 CST [PodManager] INFO: [PodManager] Pod scan: 0 pod(s) on the account, 0 RUNNING (mine: none).
-2026-09-25 23:32:58,478 CST [uvicorn.access] INFO: 127.0.0.1:62149 - "GET /api/runpod/pods HTTP/1.1" 200
-2026-09-25 23:32:58,483 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 0 pod(s) on the account, 0 running, 0 stray (not started by this session).
-2026-09-25 23:32:58,483 CST [uvicorn.access] INFO: 127.0.0.1:62149 - "POST /api/log/frontend HTTP/1.1" 200
-2026-09-25 23:33:01,820 CST [uvicorn.access] INFO: 127.0.0.1:62149 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:33:06,822 CST [uvicorn.access] INFO: 127.0.0.1:62149 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:33:11,822 CST [uvicorn.access] INFO: 127.0.0.1:62149 - "GET /api/pod/status HTTP/1.1" 200
-2026-09-25 23:33:12,483 CST [Assistant] INFO: [Assistant] Streamed reply received (2747 characters, 0 proposed action(s), 0 plan step(s), 1496 reasoning chars) on attempt 1.
-2026-09-25 23:33:12,484 CST [Assistant] WARNING: [Assistant] context-fetch block had no 'fetches' list - ignoring it: {"recipe_get": "last"}
-2026-09-25 23:33:12,484 CST [Assistant] INFO: [Assistant] Reply contains 0 context-fetch request(s): []
-2026-09-25 23:33:12,484 CST [Assistant] INFO: [Assistant] ===== AI BEHAVIOR (turn) =====
-2026-09-25 23:33:12,484 CST [Assistant] INFO: [Assistant] AI THINKING (1496 chars):
-Answer in plain text, quote the block. The block I emitted actually looked correct in form... but the diagnosis says it was improper. Let me check: I emitted {"fetches": [{"recipe_get": "last"}, ...]}. That looks correct. Hmm - but inputs: "last" for recipe_get - recipe_get takes a recipe id/name; "last" is not a valid fetched id. But shape-wise it's fine. Actually possibly the issue: my message contained a quote character issue? No, JSON fine. Honest answer: I believed I followed the documented shape; the likely flaw was the block being emitted... I should answer truthfully. Possibly the actual dropped reason was that the previous turn's block was emitted without explanation? The diagnostic assumes it was dropped. I must answer honestly: quote the block, explain that I chose {"fetches": [...]} precisely because the spec required it - so why would it be dropped? Maybe the real cause: I emitted the block as the only content with no REQUEST TYPE first line? Yes! The rules require the first line "REQUEST TYPE: ... FETCHING: ..." - I omitted it. So the block may have been dropped or flagged because the required first line was missing. That's plausible. Answer: quote block, say I used the documented shape, but omitted the required "REQUEST TYPE:" first line, and note recipe_get input "last" wasn't grounded. Also I claimed actions (design picks) in prose before results - premature. Wording that would have prevented it: rules stating the first line is mandatory before any fetch.
-2026-09-25 23:33:12,484 CST [Assistant] INFO: [Assistant] AI REPLY (2747 chars):
-Plain text answers:
-**(1) The exact block I emitted:**
-```context-fetch
-{"recipe_get": "last"}
-{"models_search": "photorealistic checkpoint NSFW"}
-{"settings_library": "sampler cfg steps"}
-{"taste_profile": "full"}
-```
-(That is, a multi-object block - four separate top-level JSON objects, only the first of which had any fetches key at all.)
-**(2) Why I chose that shape:** I did not deliberately choose an alternate shape - I degraded into it. The intent of that message was per-fetcher data gathering, but I serialized it as four independent json code blocks in my reply rather than the mandated single envelope. Once I framed each fetch as its own snippet, the envelope constraint (exactly ONE json object whose ONLY key is `"fetches"`, containing a LIST of one-key string-input entries) was violated on nearly every axis. Additionally, the prose accompanying the block ("I'll design a fresh image. First, let me ground model picks...") came BEFORE any required pre-block declaration, and I also used `"last"` as a recipe_get input, which is an ungrounded value - recipe_get takes a concrete recipe id/name from recipes_list, and "last" is a placeholder-style value my own rules forbid ("NEVER a placeholder value ... in any value field").
-**(3) What led to that choice / what wording would have prevented it:** The failure was caused by under-weighting two hard rules relative to the narrative habit of "announcing intent first." The rule that got lost is the BLOCK SHAPE IS EXACT rule - that the block must be EXACTLY ONE JSON object, never two objects in one block - and I violated it by emitting four. In fairness to the instructions, they state this rule in the FETCH BLOCK FORMAT section, but I latched onto the example at the top ("```context-fetch\n{"fetches": ...}") and then, when the time came, I wrote the reply as prose-plus-fragments instead of enforcing the structural rule. Wording that would have prevented it:
-- An explicit reminder in the section header itself, e.g. "THE EXACT SHAPE BELOW IS THE ONLY PERMITTED CONTEXT-FETCH FORMAT - any other block (two objects, a bare list, prose + fragments) is silently dropped," placed immediately above the format spec rather than further down the checklist.
-- A line tying the shape rule to the moment of writing: "when you are about to emit a fetch block, check: is there exactly ONE json code fence, does it start with the literal text `"fetches"` as its only key, and is the value a list of one-key plain-string objects?" - a self-check, since the failure was a lapse at composition time, not a misunderstanding of the spec.
-- A note that any prose accompanying a fetch block must come after the block (or be very brief), so the block isn't split by or buried in narrative.
-2026-09-25 23:33:12,484 CST [Assistant] INFO: [Assistant] ===== END AI THINKING =====
+2026-09-25 23:47:04,180 CST [uvicorn.access] INFO: 127.0.0.1:58265 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:47:04,683 CST [uvicorn.access] INFO: 127.0.0.1:58265 - "GET /api/account HTTP/1.1" 200
+2026-09-25 23:47:06,017 CST [PodManager] INFO: [PodManager] Pod scan: 0 pod(s) on the account, 0 RUNNING (mine: none).
+2026-09-25 23:47:06,018 CST [uvicorn.access] INFO: 127.0.0.1:58265 - "GET /api/runpod/pods HTTP/1.1" 200
+2026-09-25 23:47:06,027 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 0 pod(s) on the account, 0 running, 0 stray (not started by this session).
+2026-09-25 23:47:06,028 CST [uvicorn.access] INFO: 127.0.0.1:58265 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 23:47:09,174 CST [uvicorn.access] INFO: 127.0.0.1:58265 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:47:14,184 CST [uvicorn.access] INFO: 127.0.0.1:62506 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:47:19,187 CST [uvicorn.access] INFO: 127.0.0.1:62506 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:47:24,189 CST [uvicorn.access] INFO: 127.0.0.1:62506 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:47:29,179 CST [uvicorn.access] INFO: 127.0.0.1:62506 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:47:34,193 CST [uvicorn.access] INFO: 127.0.0.1:52613 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:47:34,673 CST [uvicorn.access] INFO: 127.0.0.1:52613 - "GET /api/account HTTP/1.1" 200
+2026-09-25 23:47:35,955 CST [PodManager] INFO: [PodManager] Pod scan: 0 pod(s) on the account, 0 RUNNING (mine: none).
+2026-09-25 23:47:35,955 CST [uvicorn.access] INFO: 127.0.0.1:52613 - "GET /api/runpod/pods HTTP/1.1" 200
+2026-09-25 23:47:35,962 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 0 pod(s) on the account, 0 running, 0 stray (not started by this session).
+2026-09-25 23:47:35,962 CST [uvicorn.access] INFO: 127.0.0.1:52613 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 23:47:39,184 CST [uvicorn.access] INFO: 127.0.0.1:52613 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:47:44,173 CST [uvicorn.access] INFO: 127.0.0.1:52613 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:47:49,191 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:47:54,186 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:47:59,187 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:48:04,178 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:48:04,673 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/account HTTP/1.1" 200
+2026-09-25 23:48:05,935 CST [PodManager] INFO: [PodManager] Pod scan: 0 pod(s) on the account, 0 RUNNING (mine: none).
+2026-09-25 23:48:05,935 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/runpod/pods HTTP/1.1" 200
+2026-09-25 23:48:05,940 CST [Server] INFO: [Frontend] [Dashboard] Pod scan: 0 pod(s) on the account, 0 running, 0 stray (not started by this session).
+2026-09-25 23:48:05,940 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-25 23:48:09,178 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-25 23:48:14,179 CST [uvicorn.access] INFO: 127.0.0.1:63130 - "GET /api/pod/status HTTP/1.1" 200
 --- Pod status ---
 {'pod_id': None, 'status': 'offline', 'gpu_label': '', 'cost_per_hr': 0.0, 'estimated_cost': 0.0, 'runtime_minutes': 0, 'runtime_seconds': 0, 'idle_minutes': 0, 'error': '', 'comfy_url': '', 'comfy_ready': False}
 --- Assistant messages pane ---
 Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
 Create image
-Thinking
-?
 
-I'll design a fresh image. First, let me ground model picks and check recipes/settings.
+REQUEST TYPE: create image. FETCHING: creative inputs (guidelines, taste, pod/queue state).
 
 ```context-fetch
 
-{"recipe_get": "last"}
-
-{"models_search": "photorealistic checkpoint NSFW"}
-
-{"settings_library": "sampler cfg steps"}
-
-{"taste_profile": "full"}
+{"fetches": ["guidelines_essential", "guidelines_section:Model selection", "guidelines_section:Prompt design", "guidelines_section:Negative prompt design", "guidelines_section:Workflow settings (steps / CFG / sampler / resolution)", "guidelines_section:LoRA usage", "guidelines_section:Composition & camera", "guidelines_section:Mood, lighting & atmosphere", "guidelines_section:Subject & anatomy priorities", "guidelines_section:Prompting notes", "taste_profile", "pod_state", "queue_state"]}
 
 ```
-
-Please run these fetches and I'll design the combination.
-
-? Fetched: guidelines_essential (4) - guidelines_section "Model selection" (1) - guidelines_section "Prompt design" (1) - guidelines_section "Negative prompt design" (1) - guidelines_section "Workflow settings (steps / CFG / sampler / resolution)" (1) - guidelines_section "LoRA usage" (1) - guidelines_section "Composition & camera" (1) - guidelines_section "Mood, lighting & atmosphere" (1) - guidelines_section "Subject & anatomy priorities" (1) - guidelines_section "Prompting notes" (1) - taste_profile (1) - pod_state (5) - queue_state (0)
-DIAGNOSTIC QUESTION (answer in PLAIN TEXT ONLY - do NOT fetch, do NOT propose a plan or any action, do NOT launch anything): earlier in this conversation the app reported that a ```context-fetch block you emitted was in an IMPROPER format and was dropped. Please answer three things: (1) quote the EXACT context-fetch block you emitted; (2) explain WHY you chose that shape instead of the documented {"fetches": [{"<fetcher>": "<input>"}]}; (3) what in your instructions led you to that choice, and what wording would have prevented it?
-Thinking
-?
-
-Plain text answers:
-
-(1) The exact block I emitted:
-
-```context-fetch
-
-{"recipe_get": "last"}
-
-{"models_search": "photorealistic checkpoint NSFW"}
-
-{"settings_library": "sampler cfg steps"}
-
-{"taste_profile": "full"}
-
-```
-
-(That is, a multi-object block - four separate top-level JSON objects, only the first of which had any fetches key at all.)
-
-(2) Why I chose that shape: I did not deliberately choose an alternate shape - I degraded into it. The intent of that message was per-fetcher data gathering, but I serialized it as four independent json code blocks in my reply rather than the mandated single envelope. Once I framed each fetch as its own snippet, the envelope constraint (exactly ONE json object whose ONLY key is "fetches", containing a LIST of one-key string-input entries) was violated on nearly every axis. Additionally, the prose accompanying the block ("I'll design a fresh image. First, let me ground model picks...") came BEFORE any required pre-block declaration, and I also used "last" as a recipe_get input, which is an ungrounded value - recipe_get takes a concrete recipe id/name from recipes_list, and "last" is a placeholder-style value my own rules forbid ("NEVER a placeholder value ... in any value field").
-
-(3) What led to that choice / what wording would have prevented it: The failure was caused by under-weighting two hard rules relative to the narrative habit of "announcing intent first." The rule that got lost is the BLOCK SHAPE IS EXACT rule - that the block must be EXACTLY ONE JSON object, never two objects in one block - and I violated it by emitting four. In fairness to the instructions, they state this rule in the FETCH BLOCK FORMAT section, but I latched onto the example at the top ("```context-fetch\n{"fetches": ...}") and then, when the time came, I wrote the reply as prose-plus-fragments instead of enforcing the structural rule. Wording that would have prevented it:
-
-An explicit reminder in the section header itself, e.g. "THE EXACT SHAPE BELOW IS THE ONLY PERMITTED CONTEXT-FETCH FORMAT - any other block (two objects, a bare list, prose + fragments) is silently dropped," placed immediately above the format spec rather than further down the checklist.
-A line tying the shape rule to the moment of writing: "when you are about to emit a fetch block, check: is there exactly ONE json code fence, does it start with the literal text "fetches" as its only key, and is the value a list of one-key plain-string objects?" - a self-check, since the failure was a lapse at composition time, not a misunderstanding of the spec.
-A note that any prose accompanying a fetch block must come after the block (or be very brief), so the block isn't split by or buried in narrative.
-   FAIL  Pod launched with the plain base image (pre-built image OFF) - THE USER CLOSED THE APP WINDOW (detected at 23:35:23, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
+   FAIL  Pod launched with the plain base image (pre-built image OFF) - THE USER CLOSED THE APP WINDOW (detected at 23:48:46, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
 
 Overall: 0/1 passed, 1 failed. Exit code 1.
