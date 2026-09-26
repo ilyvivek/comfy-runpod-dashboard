@@ -3055,3 +3055,114 @@ body.resizing .topbar { transition: none; }
 }
 .assistant-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .assistant-header-buttons { display: flex; align-items: center; gap: 6px; }
+
+/* ---------- Prompt viewer (2026-09-26) ----------
+   Every user message is a button; clicking it opens the exact prompt sent to
+   the AI for that turn, as collapsible, named pieces. */
+.msg-user.msg-user-clickable {
+    cursor: pointer;
+    transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+.msg-user.msg-user-clickable:hover {
+    border-color: rgba(52, 211, 153, 0.6);
+    background: rgba(52, 211, 153, 0.2);
+    transform: translateY(-1px);
+}
+.msg-user.msg-user-clickable:focus-visible {
+    outline: 2px solid rgba(52, 211, 153, 0.6);
+    outline-offset: 2px;
+}
+/* The hint is a PSEUDO-ELEMENT so it never pollutes the copied transcript
+   (the transcript builder reads textContent, which excludes ::after). */
+.msg-user.msg-user-clickable::after {
+    content: "🔍 view prompt";
+    display: block;
+    margin-top: 6px;
+    font-size: 10.5px;
+    letter-spacing: 0.3px;
+    color: var(--text-2);
+    opacity: 0.7;
+}
+.msg-user.msg-user-clickable:hover::after { color: var(--accent); opacity: 1; }
+
+.prompt-modal {
+    width: min(1000px, 96vw);
+    height: min(820px, 92vh);
+    max-width: 96vw;
+    max-height: 92vh;
+}
+.prompt-header-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.prompt-subtitle {
+    padding: 0 20px 12px;
+    font-size: 12px;
+    color: var(--text-2);
+    line-height: 1.5;
+}
+.prompt-main { flex-direction: column; padding: 0 18px 18px; overflow: hidden; }
+.prompt-parts {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-right: 4px;
+}
+.prompt-part {
+    border: 1px solid var(--border);
+    border-left: 2px solid rgba(52, 211, 153, 0.4);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.035);
+    overflow: hidden;
+}
+.prompt-part summary {
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-1);
+    user-select: none;
+}
+.prompt-part summary::-webkit-details-marker { display: none; }
+.prompt-part summary::before {
+    content: "▸";
+    color: var(--accent);
+    transition: transform 0.15s ease;
+}
+.prompt-part[open] summary::before { transform: rotate(90deg); }
+.prompt-part summary:hover { color: var(--text-0); }
+.prompt-part-role {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    background: rgba(255, 255, 255, 0.04);
+}
+.prompt-part-role.system { color: var(--accent); border-color: rgba(52, 211, 153, 0.35); background: var(--accent-dim); }
+.prompt-part-role.user { color: #7dd3fc; border-color: rgba(125, 211, 252, 0.35); background: rgba(125, 211, 252, 0.12); }
+.prompt-part-role.assistant { color: var(--text-1); }
+.prompt-part-count { margin-left: auto; font-size: 10.5px; color: var(--text-2); font-weight: 500; }
+.prompt-part-pre {
+    margin: 0;
+    padding: 12px 14px;
+    border-top: 1px solid var(--border);
+    background: rgba(0, 0, 0, 0.22);
+    color: var(--text-1);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 46vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}

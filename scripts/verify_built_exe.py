@@ -286,6 +286,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # must be self-contained.
         ("enqueue job must carry the prompt (2026-09-25)", "THE ENQUEUE JOB MUST BE SELF-CONTAINED", "string"),
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
+        # 2026-09-26 (user request): the PROMPT VIEWER — every user message is a
+        # button that shows the exact prompt sent to the AI, as collapsible named
+        # pieces. The system prompt is now built as four labeled parts (joined
+        # byte-identically), and the done event carries prompt_parts + model.
+        ("prompt viewer: system prompt parts helper (2026-09-26)", "build_system_prompt_parts", "name"),
+        ("prompt viewer: base-rules part label (2026-09-26)", "System prompt ", "string"),
+        ("prompt viewer: fetch-round label (2026-09-26)", "Context-fetch results (round ", "string"),
+        ("prompt viewer: attached-image note (2026-09-26)", "image data omitted from this view", "string"),
+        ("prompt viewer: prompt_parts payload key (2026-09-26)", "prompt_parts", "string"),
         # 2026-09-25 (bug fix, seen live run ag_4eb6d9b4f8b1): the model emitted
         # set_prompt with the text under "prompt" instead of "value", so the
         # frontend CLEARED the prompt box. _normalize_plan_steps now maps the

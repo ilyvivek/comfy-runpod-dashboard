@@ -3168,6 +3168,8 @@ async function expAnalyzeTurn(text) {
         userText.textContent = clean;
     }
     convo.appendChild(userMsg);
+    // PROMPT VIEWER (user request 2026-09-26): the user's message is a button.
+    makeUserMessageClickable(userMsg);
 
     const statusEl = document.createElement("div");
     statusEl.className = "msg viewer-analyze-status";
@@ -3272,6 +3274,10 @@ async function expAnalyzeTurn(text) {
                     reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
                     actions = Array.isArray(evt.actions) ? evt.actions : [];
                     plan = Array.isArray(evt.plan) ? evt.plan : [];
+                    // PROMPT VIEWER (user request 2026-09-26): stash the exact
+                    // prompt parts on this user message's button.
+                    if (Array.isArray(evt.prompt_parts)) userMsg._promptParts = evt.prompt_parts;
+                    if (typeof evt.model === "string") userMsg._promptModel = evt.model;
                     done = true;
                     break;
                 } else if (evt.type === "error") {
@@ -3644,6 +3650,8 @@ async function sendViewerAnalyze(text) {
         userText.textContent = clean;
     }
     convo.appendChild(userMsg);
+    // PROMPT VIEWER (user request 2026-09-26): the user's message is a button.
+    makeUserMessageClickable(userMsg);
 
     const statusEl = document.createElement("div");
     statusEl.className = "msg viewer-analyze-status";
@@ -3756,6 +3764,10 @@ async function sendViewerAnalyze(text) {
                     reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
                     actions = Array.isArray(evt.actions) ? evt.actions : [];
                     plan = Array.isArray(evt.plan) ? evt.plan : [];
+                    // PROMPT VIEWER (user request 2026-09-26): stash the exact
+                    // prompt parts on this user message's button.
+                    if (Array.isArray(evt.prompt_parts)) userMsg._promptParts = evt.prompt_parts;
+                    if (typeof evt.model === "string") userMsg._promptModel = evt.model;
                     done = true;
                     break;
                 } else if (evt.type === "error") {
@@ -5699,6 +5711,111 @@ async function openViewerByFilename(name) {
     const idx = galleryItems.findIndex((it) => it.name === base);
     if (idx >= 0) openViewer(idx);
     else toast("That image is not in the gallery yet — try Refresh.", "warn");
+}
+
+/* ---------- Prompt viewer (2026-09-26) ----------
+   Every user message is a button. Clicking it opens the EXACT prompt sent to
+   the AI for that turn, as collapsible, named pieces. The parts arrive on the
+   SSE "done" event (prompt_parts) and are stashed on the message element. */
+let promptViewerParts = [];
+
+function makeUserMessageClickable(el) {
+    if (!el) return;
+    el.classList.add("msg-user-clickable");
+    el.setAttribute("role", "button");
+    el.setAttribute("tabindex", "0");
+    el.title = "Click to see the exact prompt sent to the AI for this message";
+    const open = () => {
+        const parts = el._promptParts;
+        if (!Array.isArray(parts) || !parts.length) {
+            toast("The prompt is available once the AI finishes replying.", "warn");
+            return;
+        }
+        openPromptViewer(parts, el._promptModel || "");
+    };
+    el.addEventListener("click", open);
+    el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+    });
+}
+
+function openPromptViewer(parts, model) {
+    const ov = $("prompt-overlay");
+    if (!ov) return;
+    promptViewerParts = Array.isArray(parts) ? parts : [];
+    const sub = $("prompt-subtitle");
+    if (sub) {
+        const total = promptViewerParts.reduce((n, p) => n + String(p.content || "").length, 0);
+        sub.textContent =
+            `${promptViewerParts.length} part(s) · ${total.toLocaleString()} characters` +
+            (model ? ` · model: ${model}` : "") +
+            " — the full conversation sent to the model on the final call of this turn " +
+            "(system prompt + history + your message + every fetch round).";
+    }
+    renderPromptParts();
+    ov.hidden = false;
+    log(`[Dashboard] Prompt viewer opened (${promptViewerParts.length} part(s), model=${model || "unknown"}).`);
+}
+
+function closePromptViewer() {
+    const ov = $("prompt-overlay");
+    if (ov) ov.hidden = true;
+}
+
+function renderPromptParts() {
+    const box = $("prompt-parts");
+    if (!box) return;
+    box.innerHTML = "";
+    promptViewerParts.forEach((p, i) => {
+        const det = document.createElement("details");
+        det.className = "prompt-part";
+        // Open the first (system base) and the user's own message by default so
+        // the most relevant pieces are visible immediately.
+        if (i === 0 || p.label === "Your message") det.open = true;
+        const sum = document.createElement("summary");
+        const role = document.createElement("span");
+        role.className = "prompt-part-role " + String(p.role || "").toLowerCase();
+        role.textContent = p.role || "?";
+        const label = document.createElement("span");
+        label.textContent = p.label || `Part ${i + 1}`;
+        const count = document.createElement("span");
+        count.className = "prompt-part-count";
+        count.textContent = `${String(p.content || "").length.toLocaleString()} chars`;
+        sum.appendChild(role);
+        sum.appendChild(label);
+        sum.appendChild(count);
+        const pre = document.createElement("pre");
+        pre.className = "prompt-part-pre";
+        pre.textContent = String(p.content || "");
+        det.appendChild(sum);
+        det.appendChild(pre);
+        box.appendChild(det);
+    });
+}
+
+function setAllPromptParts(open) {
+    const box = $("prompt-parts");
+    if (!box) return;
+    box.querySelectorAll("details.prompt-part").forEach((d) => { d.open = open; });
+}
+
+async function copyFullPrompt() {
+    if (!promptViewerParts.length) return;
+    const text = promptViewerParts
+        .map((p) => `===== ${p.label || "part"} [${p.role || "?"}] =====\n${p.content || ""}`)
+        .join("\n\n");
+    const ok = await copyToClipboard(text);
+    toast(ok ? "Full prompt copied to the clipboard." : "Copy failed — the clipboard is unavailable.", ok ? "success" : "error");
+}
+
+function initPromptViewer() {
+    $("prompt-close")?.addEventListener("click", closePromptViewer);
+    $("prompt-expand-all")?.addEventListener("click", () => setAllPromptParts(true));
+    $("prompt-collapse-all")?.addEventListener("click", () => setAllPromptParts(false));
+    $("prompt-copy")?.addEventListener("click", () => { copyFullPrompt().catch(() => {}); });
+    // Click the dimmed backdrop to close (but not clicks inside the modal).
+    const ov = $("prompt-overlay");
+    if (ov) ov.addEventListener("click", (e) => { if (e.target === ov) closePromptViewer(); });
 }
 
 function appendInlineImageCards(files) {
@@ -7978,6 +8095,9 @@ async function init() {
         userMsg.className = "msg msg-user";
         userMsg.textContent = text;
         box.appendChild(userMsg);
+        // PROMPT VIEWER (user request 2026-09-26): the user's message is a
+        // button — clicking it shows the exact prompt sent to the AI.
+        makeUserMessageClickable(userMsg);
         box.scrollTop = box.scrollHeight;
 
         // Status line: "API Request..." while the connection is being made.
@@ -8150,6 +8270,10 @@ async function init() {
                         reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
                         planDropped = !!evt.plan_dropped;
                         rawPlan = typeof evt.raw_plan === "string" ? evt.raw_plan : "";
+                        // PROMPT VIEWER (user request 2026-09-26): stash the exact
+                        // prompt parts on this user message's button.
+                        if (Array.isArray(evt.prompt_parts)) userMsg._promptParts = evt.prompt_parts;
+                        if (typeof evt.model === "string") userMsg._promptModel = evt.model;
                         if (Array.isArray(evt.fetch_receipts) && evt.fetch_receipts.length) fetchReceipts = evt.fetch_receipts;
                         done = true;
                         break;
@@ -8737,5 +8861,9 @@ async function addCustomNode() {
     $("btn-refresh-listeners").addEventListener("click", refreshListeners);
     log("Dashboard ready.", "ok");
 }
+
+// PROMPT VIEWER (user request 2026-09-26): wire the modal's buttons once at
+// startup (top-level, so it works regardless of which pane opened it).
+initPromptViewer();
 
 init();

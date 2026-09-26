@@ -2210,6 +2210,32 @@ def _log_payload_size(system: str, messages: list[dict[str, Any]]) -> None:
     )
 
 
+def build_system_prompt_parts() -> list[tuple[str, str]]:
+    """The Tier 0 system prompt as its NAMED pieces, in send order.
+
+    PROMPT VIEWER (user request 2026-09-26): the dashboard shows the exact
+    prompt sent to the AI, with each piece collapsible. The system message is
+    itself assembled from four pieces, so it is returned as four labeled parts
+    instead of one opaque blob. build_system_prompt() joins these in order, so
+    the bytes actually sent are IDENTICAL to the previous single concatenation.
+    """
+    from backend import context_fetchers
+    return [
+        ("System prompt — base rules", TIER0_SYSTEM_PROMPT),
+        (
+            "System prompt — request-type map",
+            "\n\n## REQUEST-TYPE MAP (required fetches — a floor, never a ceiling; fetch anything anytime)\n\n"
+            + context_fetchers.request_type_map_text(),
+        ),
+        (
+            "System prompt — fetcher catalog",
+            "\n\n## FETCHER CATALOG (everything you can fetch — complete list)\n\n"
+            + context_fetchers.catalog_text(),
+        ),
+        ("System prompt — creative process (tail)", "\n\n" + TIER0_SYSTEM_PROMPT_TAIL),
+    ]
+
+
 def build_system_prompt() -> str:
     """Assemble the Tier 0 system prompt (always sent, byte-identical per turn).
 
@@ -2218,15 +2244,7 @@ def build_system_prompt() -> str:
     the ONE shared assembly used by chat(), chat_stream() and the agent loop, so
     they can never drift (context-fetch redesign, plan section 13).
     """
-    from backend import context_fetchers
-    return (
-        TIER0_SYSTEM_PROMPT
-        + "\n\n## REQUEST-TYPE MAP (required fetches — a floor, never a ceiling; fetch anything anytime)\n\n"
-        + context_fetchers.request_type_map_text()
-        + "\n\n## FETCHER CATALOG (everything you can fetch — complete list)\n\n"
-        + context_fetchers.catalog_text()
-        + "\n\n" + TIER0_SYSTEM_PROMPT_TAIL
-    )
+    return "".join(text for _label, text in build_system_prompt_parts())
 
 
 # AI-BEHAVIOR LOG FILTER (fix 2026-09-21, seen live): the snapshot embeds the
@@ -3811,6 +3829,35 @@ def _build_user_content(message: str, image_data: str | list | None) -> Any:
     return content
 
 
+def _prompt_content_text(content: Any) -> str:
+    """Render one message's content as plain text for the Prompt Viewer.
+
+    PROMPT VIEWER (user request 2026-09-26): a message's content is normally a
+    string, but a multimodal user message (Ask-AI / comparison feedback) is a
+    LIST of {"type": "text"|"image_url"} parts. The viewer shows the text and a
+    short note for each attached image — the base64 data URL itself is never
+    dumped (it would be unreadable and enormous).
+    """
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        chunks: list[str] = []
+        images = 0
+        for part in content:
+            if not isinstance(part, dict):
+                chunks.append(str(part))
+                continue
+            if part.get("type") == "text":
+                chunks.append(str(part.get("text") or ""))
+            elif part.get("type") == "image_url":
+                images += 1
+        text = "\n".join(c for c in chunks if c)
+        if images:
+            text += f"\n\n[{images} attached image(s) — image data omitted from this view]"
+        return text
+    return str(content)
+
+
 async def chat(
     message: str,
     history: list[dict[str, str]],
@@ -3830,7 +3877,11 @@ async def chat(
     # rules ONLY. All app data (knowledge manual, guidelines, model library, pod
     # state, queue, logs, taste profile) is FETCHED by the model via
     # ```context-fetch blocks — see the fetch loop below.
-    system = build_system_prompt()
+    # PROMPT VIEWER (user request 2026-09-26): build the system prompt as its
+    # NAMED pieces so the dashboard can show each one collapsibly. Joining them
+    # is byte-identical to the old single build_system_prompt() call.
+    _sys_parts = build_system_prompt_parts()
+    system = "".join(text for _label, text in _sys_parts)
     # LOG-TAIL POLICY: record the user's message (kept for the logs_tail fetcher
     # and diagnostics; the snapshot is no longer auto-attached to the prompt).
     global _snapshot_user_message
@@ -3841,11 +3892,19 @@ async def chat(
     user_text = message
     if image_data:
         user_text = message + "\n\n" + _visual_analysis_protocol()
+    _hist = history[-12:]  # keep the last 12 turns so costs stay low
     messages = [
         {"role": "system", "content": system},
-        *history[-12:],  # keep the last 12 turns so costs stay low
+        *_hist,
         {"role": "user", "content": _build_user_content(user_text, image_data)},
     ]
+    # PROMPT VIEWER (user request 2026-09-26): a human label for EVERY message,
+    # aligned 1:1 with `messages`, so the dashboard can show the exact prompt as
+    # collapsible, named pieces. Kept in lockstep with every append below.
+    _prompt_labels: list[str] = ["System prompt"]
+    for _i, _h in enumerate(_hist):
+        _prompt_labels.append(f"History — {_h.get('role', '?')} (turn {_i + 1})")
+    _prompt_labels.append("Your message" + (" + attached image(s)" if image_data else ""))
     if image_data:
         _attach_count = len(image_data) if isinstance(image_data, list) else 1
         _attach_chars = sum(len(u) for u in image_data) if isinstance(image_data, list) else len(image_data)
@@ -3944,7 +4003,9 @@ async def chat(
                     _all_receipts.extend(receipts)
                     logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
                     messages.append({"role": "assistant", "content": reply})
+                    _prompt_labels.append(f"AI reply — before fetch (round {_fetch_rounds})")
                     messages.append({"role": "user", "content": _fetch_results_message(results)})
+                    _prompt_labels.append(f"Context-fetch results (round {_fetch_rounds})")
                     attempt -= 1
                     continue
                 # Cap reached: strip the fetch block; keep any plan/actions the
@@ -3957,11 +4018,13 @@ async def chat(
                     _why = "you have used all 8 fetch rounds"
                     logger.warning("[ContextFetch] forcing a final answer (%s) — the reply had no plan/actions.", _why)
                     messages.append({"role": "assistant", "content": _reply_wo_fetch})
+                    _prompt_labels.append("AI reply — fetch cap reached")
                     messages.append({"role": "user", "content": (
                         f"You may NOT fetch again ({_why}). Give your FINAL answer NOW — include "
                         "the app-plan (or app-actions) block if you propose changes. Do NOT emit "
                         "another ```context-fetch block."
                     )})
+                    _prompt_labels.append("Instruction — final answer, no more fetches")
                     attempt -= 1
                     continue
             # READ-ONLY WEB-TOOL LOOP (2026-08-27): if the model emitted a
@@ -3976,6 +4039,7 @@ async def chat(
                     results = await _run_web_tools(tools)
                     logger.info("[Assistant] Executed %d read-only web-tool call(s) (turn total %d/3); feeding results back to the model.", len(tools), _web_tool_calls)
                     messages.append({"role": "assistant", "content": reply})
+                    _prompt_labels.append("AI reply — before web lookup")
                     messages.append({"role": "user", "content": (
                         "Web tool results (read-only, already executed for you):\n\n"
                         + (results or "(no results)")
@@ -3983,6 +4047,7 @@ async def chat(
                         "```web-tool block if you need one more lookup, or give your final "
                         "answer now (with any app-actions block if you propose changes)."
                     )})
+                    _prompt_labels.append("Web-tool results")
                     attempt -= 1
                     continue
             if invalid_block and not retried_invalid_json:
@@ -3991,6 +4056,7 @@ async def chat(
                 retried_invalid_json = True
                 logger.warning("[Assistant] Asking the model to resend its actions block (previous one was invalid JSON: %s).", json_error)
                 messages.append({"role": "assistant", "content": reply})
+                _prompt_labels.append("AI reply — invalid block")
                 messages.append({"role": "user", "content": (
                     "Your previous reply ended with an app-actions or app-plan block that could not be used"
                     + (f" — it was NOT valid JSON (the parser said: {json_error})" if json_error else " — it was valid JSON but did NOT follow the required shape (ONE JSON object whose top-level key is \"actions\" or \"plan\" and whose value is a LIST of step objects; never invented top-level keys like app_plan / launch_pod / model_queue_downloads / comfyui_workflow_build)")
@@ -4011,6 +4077,7 @@ async def chat(
                     'it contains NO double-quote characters at all — use single quotes or '
                     'parentheses for emphasis, never wrap words in "quotes".'
                 )})
+                _prompt_labels.append("Retry instruction — fix the JSON block")
                 attempt -= 1
                 continue
             if invalid_block:
@@ -4030,16 +4097,42 @@ async def chat(
                 retried_empty = True
                 logger.warning("[Assistant] Reply was EMPTY (%d reasoning chars, no text/actions) — asking the model to send its actual answer.", len(reasoning))
                 messages.append({"role": "assistant", "content": reply})
+                _prompt_labels.append("AI reply — empty")
                 messages.append({"role": "user", "content": (
                     "Your previous reply contained only hidden reasoning and NO visible answer. "
                     "Send your full reply again as normal visible text the user can read "
                     "(plus the app-actions or app-plan block if you are proposing changes)."
                 )})
+                _prompt_labels.append("Retry instruction — send a visible answer")
                 attempt -= 1
                 continue
             _log_ai_behavior(clean_reply, reasoning, actions, plan)
             _scan_reply_for_confusion(clean_reply)
-            result: dict[str, Any] = {"reply": clean_reply, "actions": actions, "plan": plan, "reasoning": reasoning, "fetch_receipts": _all_receipts}
+            result: dict[str, Any] = {
+                "reply": clean_reply,
+                "actions": actions,
+                "plan": plan,
+                "reasoning": reasoning,
+                "fetch_receipts": _all_receipts,
+                # PROMPT VIEWER (user request 2026-09-26): the exact prompt sent
+                # to the model on the FINAL call of this turn, as labeled,
+                # collapsible pieces. `model` names the model used.
+                "model": _active_model,
+                "prompt_parts": (
+                    [
+                        {"label": _lbl, "role": "system", "content": _txt}
+                        for _lbl, _txt in _sys_parts
+                    ]
+                    + [
+                        {
+                            "label": _lbl,
+                            "role": _m.get("role", ""),
+                            "content": _prompt_content_text(_m.get("content")),
+                        }
+                        for _lbl, _m in zip(_prompt_labels[1:], messages[1:])
+                    ]
+                ),
+            }
             # 2026-09-08: NEVER drop a plan silently. If a plan block was present
             # but still unparseable after the repair + retry, pass the raw block
             # text through so the dashboard can show a visible error card instead
@@ -4080,7 +4173,11 @@ async def chat_stream(
     # TIER 0 (context-fetch redesign, user-approved plan 2026-09-25): behavioral
     # rules ONLY. All app data is FETCHED by the model via ```context-fetch
     # blocks — see the fetch loop below.
-    system = build_system_prompt()
+    # PROMPT VIEWER (user request 2026-09-26): build the system prompt as its
+    # NAMED pieces so the dashboard can show each one collapsibly. Joining them
+    # is byte-identical to the old single build_system_prompt() call.
+    _sys_parts = build_system_prompt_parts()
+    system = "".join(text for _label, text in _sys_parts)
     # LOG-TAIL POLICY: record the user's message (kept for the logs_tail fetcher
     # and diagnostics; the snapshot is no longer auto-attached to the prompt).
     global _snapshot_user_message
@@ -4091,11 +4188,19 @@ async def chat_stream(
     user_text = message
     if image_data:
         user_text = message + "\n\n" + _visual_analysis_protocol()
+    _hist = history[-12:]
     messages = [
         {"role": "system", "content": system},
-        *history[-12:],
+        *_hist,
         {"role": "user", "content": _build_user_content(user_text, image_data)},
     ]
+    # PROMPT VIEWER (user request 2026-09-26): a human label for EVERY message,
+    # aligned 1:1 with `messages`, so the dashboard can show the exact prompt as
+    # collapsible, named pieces. Kept in lockstep with every append below.
+    _prompt_labels: list[str] = ["System prompt"]
+    for _i, _h in enumerate(_hist):
+        _prompt_labels.append(f"History — {_h.get('role', '?')} (turn {_i + 1})")
+    _prompt_labels.append("Your message" + (" + attached image(s)" if image_data else ""))
     if image_data:
         _attach_count = len(image_data) if isinstance(image_data, list) else 1
         _attach_chars = sum(len(u) for u in image_data) if isinstance(image_data, list) else len(image_data)
@@ -4216,7 +4321,9 @@ async def chat_stream(
                             logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
                             yield {"type": "fetch", "receipts": receipts}
                             messages.append({"role": "assistant", "content": reply})
+                            _prompt_labels.append(f"AI reply — before fetch (round {_fetch_rounds})")
                             messages.append({"role": "user", "content": _fetch_results_message(results)})
+                            _prompt_labels.append(f"Context-fetch results (round {_fetch_rounds})")
                             attempt -= 1
                             continue
                         # Cap reached: strip the fetch block; keep any plan/actions
@@ -4229,11 +4336,13 @@ async def chat_stream(
                             _why = "you have used all 8 fetch rounds"
                             logger.warning("[ContextFetch] forcing a final answer (%s) — the reply had no plan/actions.", _why)
                             messages.append({"role": "assistant", "content": _reply_wo_fetch})
+                            _prompt_labels.append("AI reply — fetch cap reached")
                             messages.append({"role": "user", "content": (
                                 f"You may NOT fetch again ({_why}). Give your FINAL answer NOW — include "
                                 "the app-plan (or app-actions) block if you propose changes. Do NOT emit "
                                 "another ```context-fetch block."
                             )})
+                            _prompt_labels.append("Instruction — final answer, no more fetches")
                             attempt -= 1
                             continue
                     # READ-ONLY WEB-TOOL LOOP (2026-08-27): same as chat() — if
@@ -4246,6 +4355,7 @@ async def chat_stream(
                             results = await _run_web_tools(tools)
                             logger.info("[Assistant] Executed %d read-only web-tool call(s) (turn total %d/3); feeding results back to the model.", len(tools), _web_tool_calls)
                             messages.append({"role": "assistant", "content": reply})
+                            _prompt_labels.append("AI reply — before web lookup")
                             messages.append({"role": "user", "content": (
                                 "Web tool results (read-only, already executed for you):\n\n"
                                 + (results or "(no results)")
@@ -4253,12 +4363,14 @@ async def chat_stream(
                                 "```web-tool block if you need one more lookup, or give your final "
                                 "answer now (with any app-actions block if you propose changes)."
                             )})
+                            _prompt_labels.append("Web-tool results")
                             attempt -= 1
                             continue
                     if invalid_block and not retried_invalid_json:
                         retried_invalid_json = True
                         logger.warning("[Assistant] Asking the model to resend its actions/plan block (previous one was invalid JSON: %s).", json_error)
                         messages.append({"role": "assistant", "content": reply})
+                        _prompt_labels.append("AI reply — invalid block")
                         messages.append({"role": "user", "content": (
                             "Your previous reply ended with an app-actions or app-plan block that could not be used"
                             + (f" — it was NOT valid JSON (the parser said: {json_error})" if json_error else " — it was valid JSON but did NOT follow the required shape (ONE JSON object whose top-level key is \"actions\" or \"plan\" and whose value is a LIST of step objects; never invented top-level keys like app_plan / launch_pod / model_queue_downloads / comfyui_workflow_build)")
@@ -4280,6 +4392,7 @@ async def chat_stream(
                             'it contains NO double-quote characters at all — use single quotes or '
                             'parentheses for emphasis, never wrap words in "quotes".'
                         )})
+                        _prompt_labels.append("Retry instruction — fix the JSON block")
                         attempt -= 1
                         continue
                     if invalid_block:
@@ -4296,11 +4409,13 @@ async def chat_stream(
                         retried_empty = True
                         logger.warning("[Assistant] Streamed reply was EMPTY (%d reasoning chars, no text/actions) — asking the model to send its actual answer.", len(reasoning))
                         messages.append({"role": "assistant", "content": reply})
+                        _prompt_labels.append("AI reply — empty")
                         messages.append({"role": "user", "content": (
                             "Your previous reply contained only hidden reasoning and NO visible answer. "
                             "Send your full reply again as normal visible text the user can read "
                             "(plus the app-actions or app-plan block if you are proposing changes)."
                         )})
+                        _prompt_labels.append("Retry instruction — send a visible answer")
                         attempt -= 1
                         continue
                     _log_ai_behavior(clean_reply, reasoning, actions, plan)
@@ -4312,6 +4427,26 @@ async def chat_stream(
                         "plan": plan,
                         "reasoning": reasoning,
                         "fetch_receipts": _all_receipts,
+                        # PROMPT VIEWER (user request 2026-09-26): the exact prompt
+                        # sent to the model on the FINAL call of this turn, as
+                        # labeled, collapsible pieces (system prompt split into its
+                        # four named parts + history + the user message + every
+                        # fetch/web-tool/retry round). `model` names the model used.
+                        "model": _active_model,
+                        "prompt_parts": (
+                            [
+                                {"label": _lbl, "role": "system", "content": _txt}
+                                for _lbl, _txt in _sys_parts
+                            ]
+                            + [
+                                {
+                                    "label": _lbl,
+                                    "role": _m.get("role", ""),
+                                    "content": _prompt_content_text(_m.get("content")),
+                                }
+                                for _lbl, _m in zip(_prompt_labels[1:], messages[1:])
+                            ]
+                        ),
                     }
                     # NEVER drop a plan silently (2026-09-08): if the AI emitted
                     # an ```app-plan block but it could not be parsed even after

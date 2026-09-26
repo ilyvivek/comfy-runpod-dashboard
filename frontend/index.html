@@ -452,6 +452,29 @@
         </div>
     </div>
 
+    <!-- ===================== PROMPT VIEWER (2026-09-26) =====================
+         Clicking any user message opens this: the EXACT prompt sent to the AI
+         for that turn, shown as collapsible, named pieces (the system prompt
+         split into its parts, the history, your message, and every fetch /
+         web-tool / retry round). -->
+    <div class="feedback-overlay prompt-overlay" id="prompt-overlay" hidden>
+        <div class="feedback-modal glass prompt-modal">
+            <div class="feedback-header">
+                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Prompt sent to the AI</h2>
+                <div class="prompt-header-actions">
+                    <button class="btn btn-ghost btn-small" id="prompt-expand-all" title="Expand every section">Expand all</button>
+                    <button class="btn btn-ghost btn-small" id="prompt-collapse-all" title="Collapse every section">Collapse all</button>
+                    <button class="btn btn-ghost btn-small" id="prompt-copy" title="Copy the full prompt to the clipboard">⧉ Copy full prompt</button>
+                    <button class="btn btn-ghost btn-small" id="prompt-close" title="Close">✕</button>
+                </div>
+            </div>
+            <div class="prompt-subtitle" id="prompt-subtitle"></div>
+            <div class="feedback-main prompt-main">
+                <div class="prompt-parts" id="prompt-parts"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- ===================== NOTIFICATION CENTER =====================
      Collects every toast so nothing important scrolls away. -->
     <div class="notification-panel glass" id="notification-panel" hidden>
