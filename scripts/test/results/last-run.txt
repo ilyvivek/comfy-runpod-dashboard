@@ -1,12 +1,358 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-26 02:42:26 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-26 02:48:55 Central Daylight Time
 ========================================================================
-PASS  context_fetch_image_metadata.py -> 7/7 checks passed
+FAIL  context_fetch_agent_generate.py -> 6/8 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
-   OK   AI model set to the env-file default - AI model set to the env default: z-ai/glm-5.3-flash.
-   OK   Two-phase fetch: the AI fetched the required data (image_metadata) - Required fetches ran: {'image_metadata': True}. Fetches: ['[ContextFetch] images_recent query="" -> 10 new result(s), 485 chars', '[ContextFetch] round 1/8: executed 1 fetch(es); feeding results back to the model.', '[ContextFetch] image_metadata query="010432_ComfyRunPod_00001_.png" -> 1 new result(s), 1856 chars', '[ContextFetch] round 2/8: executed 1 fetch(es); feeding results back to the model.']
-   OK   The AI produced its phase-2 reply (the turn completed) - The AI produced its phase-2 reply after the fetch round(s).
-   OK   The visible '? Fetched:' receipt line rendered - The visible '? Fetched:' receipt line rendered in the chat.
-   OK   No generation plan for a non-generation request - No agent run started - the AI answered without a generation plan.
+   OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash).
+   OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min).
+   OK   Phase-1 fetch: the AI fetched local data before planning - Phase-1 fetch ran: models=True, guidelines=True, taste=True. Fetches: ['[ContextFetch] guidelines_essential query="" -> 4 new result(s), 1180 chars', '[ContextFetch] guidelines_section query="Model selection" -> 1 new result(s), 4338 chars', '[ContextFetch] guidelines_section query="Prompt design" -> 1 new result(s), 421 chars', '[ContextFetch] guidelines_section query="Negative prompt design" -> 1 new result(s), 287 chars', '[ContextFetch] guidelines_section query="Workflow settings (steps / CFG / sampler / resolution)" -> 1 new result(s), 472 chars', '[ContextFetch] guidelines_section query="LoRA usage" -> 1 new result(s), 364 chars', '[ContextFetch] guidelines_section query="Composition & camera" -> 1 new result(s), 665 chars', '[ContextFetch] guidelines_section query="Mood, lighting & atmosphere" -> 1 new result(s), 806 chars', '[ContextFetch] guidelines_section query="Subject & anatomy priorities" -> 1 new result(s), 2128 chars', '[ContextFetch] guidelines_section query="Prompting notes" -> 1 new result(s), 1131 chars', '[ContextFetch] taste_profile query="" -> 1 new result(s), 2300 chars', '[ContextFetch] pod_state query="" -> 5 new result(s), 219 chars', '[ContextFetch] queue_state query="" -> 0 new result(s), 52 chars', '[ContextFetch] round 1/8: executed 13 fetch(es); feeding results back to the model.', '[ContextFetch] models_search query="photorealistic nude woman curvy body checkpoint" -> 25 new result(s), 22067 chars', '[ContextFetch] models_search query="thick thighs big ass curvy body shape lora" -> 16 new result(s), 12819 chars', '[ContextFetch] models_search query="realistic skin texture pores sheen" -> 14 new result(s), 11174 chars', '[ContextFetch] models_search query="text encoder vae companion" -> 13 new result(s), 8045 chars', '[ContextFetch] round 2/8: executed 4 fetch(es); feeding results back to the model.']
+   FAIL  AI proposes a plan and the agent run starts - The AI did not propose a plan within 150s: Page.wait_for_selector: Timeout 150000ms exceeded.
+Call log:
+  - waiting for locator(".action-card.agent-readonly") to be visible
 
-Overall: 1/1 passed, 0 failed. Exit code 0.
+--- Harness progress ---
+02:45:20 Opening the AI Assistant panel...
+02:45:20 Assistant panel open (driver mode: webview2).
+02:45:22 Reading the env default model from: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\.env (exists: True)
+02:45:22 Setting the AI model to the env default: z-ai/glm-5.3-flash
+02:45:23 AI model confirmed: z-ai/glm-5.3-flash
+02:45:25 Sending the prompt to the AI agent - 5:00 timer starts NOW (5 min).
+02:45:25 AI started replying with model z-ai/glm-5.3-flash.
+02:45:27 Waiting for the AI's phase-1 context-fetch (models + guidelines/taste)...
+02:46:01 Fetches seen: ['[ContextFetch] guidelines_essential query="" -> 4 new result(s), 1180 chars', '[ContextFetch] guidelines_section query="Model selection" -> 1 new result(s), 4338 chars', '[ContextFetch] guidelines_section query="Prompt design" -> 1 new result(s), 421 chars', '[ContextFetch] guidelines_section query="Negative prompt design" -> 1 new result(s), 287 chars', '[ContextFetch] guidelines_section query="Workflow settings (steps / CFG / sampler / resolution)" -> 1 new result(s), 472 chars', '[ContextFetch] guidelines_section query="LoRA usage" -> 1 new result(s), 364 chars', '[ContextFetch] guidelines_section query="Composition & camera" -> 1 new result(s), 665 chars', '[ContextFetch] guidelines_section query="Mood, lighting & atmosphere" -> 1 new result(s), 806 chars', '[ContextFetch] guidelines_section query="Subject & anatomy priorities" -> 1 new result(s), 2128 chars', '[ContextFetch] guidelines_section query="Prompting notes" -> 1 new result(s), 1131 chars', '[ContextFetch] taste_profile query="" -> 1 new result(s), 2300 chars', '[ContextFetch] pod_state query="" -> 5 new result(s), 219 chars', '[ContextFetch] queue_state query="" -> 0 new result(s), 52 chars', '[ContextFetch] round 1/8: executed 13 fetch(es); feeding results back to the model.', '[ContextFetch] models_search query="photorealistic nude woman curvy body checkpoint" -> 25 new result(s), 22067 chars', '[ContextFetch] models_search query="thick thighs big ass curvy body shape lora" -> 16 new result(s), 12819 chars', '[ContextFetch] models_search query="realistic skin texture pores sheen" -> 14 new result(s), 11174 chars', '[ContextFetch] models_search query="text encoder vae companion" -> 13 new result(s), 8045 chars', '[ContextFetch] round 2/8: executed 4 fetch(es); feeding results back to the model.']
+02:46:03 Waiting for the AI's plan card (up to 150s)...
+--- Last 30 dashboard.log lines ---
+2026-09-26 02:48:18,636 CST [Assistant] INFO: [Assistant] AI THINKING (1720 chars):
+The previous plan failed JSON parsing - the parser said the app-plan block contained Markdown/YAML text. I need to re-emit the same plan as clean JSON. Let me check my previous plan... it looked like JSON to me, but the error says it wasn't. Perhaps something got mangled. I'll rewrite it carefully, ensuring:
+1. One JSON object with key "plan"
+2. Every string value contains NO literal double-quote characters - my prompts don't contain double quotes, good. But let me double check notes - "rggl" was written without quotes in the note... Actually in my previous plan step 8 note I wrote 'trigger word already in prompt' - no quotes. Let me just rewrite everything carefully with no double-quote chars inside string values.
+The issue could have been something else - maybe the fence wasn't recognized. I'll rewrite cleanly, keeping the same structure and content, being extremely careful with JSON validity.
+Plan steps (same as before):
+1. set_prompt
+2. set_negative_prompt
+3. add_model gonzaLomoKrea2_v20_bf16.safetensors (diffusion_models)
+4. add_model Huihui-Qwen3-VL-4B-Instruct-abliterated-fp8_scaled.safetensors (text_encoders)
+5. add_model qwen_image_vae.safetensors (vae)
+6. add_model snofs_krea_v1_nostrip.safetensors (loras)
+7. add_model Krea2-realism-V2.safetensors (loras)
+8. add_model RealisticGoodGirlKrea2_krea2_3276695_epoch_10.safetensors (loras)
+9. add_model Breast_Nipple.safetensors (loras)
+10. build_workflow with params
+11. launch_pod
+12. enqueue_generation with models + params
+Ensure no double quotes inside any string value. My prompt has no double quotes. Notes have none. URLs none. Filenames none.
+I'll write the JSON compactly but validly. No text after the closing brace of the fence.
+2026-09-26 02:48:18,636 CST [Assistant] INFO: [Assistant] AI REPLY (880 chars):
+Concept unchanged (blue-hour window undress, survivor of the 6-domain brainstorm), combination unchanged - re-sending the identical plan as clean JSON: **gonzaLomoKrea2_v20_bf16** (Krea 2 finetune, NSFW-strong per its record) + abliterated Qwen3-VL text encoder + official qwen_image_vae; LoRAs snofs_krea_v1_nostrip 0.9, Krea2-realism-V2 0.8, RealisticGoodGirl (rggl trigger) 1.0, Breast_Nipple 0.8; Krea 2 quality preset 24 steps / CFG 4 / res_multistep / beta at 1152?2048.
+**Concept trail:** blue-hour window undress - discarded gym, beach, boudoir, golden-hour as predictable.
+**Skeleton self-check:** subject OK body OK breasts (ski-slope, small pale areolae) OK explicit genitals OK oil-sheen skin + pores OK setting OK cool dusk lighting OK medium-wide framing, face in frame OK calm sensual mood OK explicit NSFW OK negatives (no saggy, no large areolae, no semen-read droplets) OK.
+2026-09-26 02:48:18,636 CST [Assistant] INFO: [Assistant] ===== END AI THINKING =====
+2026-09-26 02:48:18,719 CST [Server] INFO: [Frontend] [Dashboard] The AI's plan could not be decoded - showing a visible error card.
+2026-09-26 02:48:18,720 CST [uvicorn.access] INFO: 127.0.0.1:62131 - "POST /api/log/frontend HTTP/1.1" 200
+2026-09-26 02:48:19,029 CST [uvicorn.access] INFO: 127.0.0.1:62131 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-26 02:48:24,022 CST [uvicorn.access] INFO: 127.0.0.1:62131 - "GET /api/pod/status HTTP/1.1" 200
+2026-09-26 02:48:29,018 CST [uvicorn.access] INFO: 127.0.0.1:62131 - "GET /api/pod/status HTTP/1.1" 200
+--- Pod status ---
+{'pod_id': None, 'status': 'offline', 'gpu_label': '', 'cost_per_hr': 0.0, 'estimated_cost': 0.0, 'runtime_minutes': 0, 'runtime_seconds': 0, 'idle_minutes': 0, 'error': '', 'comfy_url': '', 'comfy_ready': False}
+--- Assistant messages pane ---
+Hi! I can see what the app is doing right now. Ask me anything - GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.
+Create image
+Thinking
+?
+The user says "Create image" - no subject given. Per the content policy, this app generates adult NSFW content by design, and when the user's message is short, the guidelines define the content - I design a full explicit prompt from them.
+
+This is a "create image(s)" request type, which requires the CONCEPT-FIRST, TWO ROUNDS fetch protocol.
+
+ROUND 1 (creative inputs): I need to fetch:
+- guidelines_essential
+- guidelines_section "Model selection"
+- guidelines_section "Prompt design"
+- guidelines_section "Negative prompt design"
+- guidelines_section "Workflow settings (steps / CFG / sampler / resolution)"
+- guidelines_section "LoRA usage"
+- guidelines_section "Composition & camera"
+- guidelines_section "Mood, lighting & atmosphere"
+- guidelines_section "Subject & anatomy priorities"
+- guidelines_section "Prompting notes"
+- taste_profile
+- pod_state
+- queue_state
+
+That's a lot of fetches, but the request-type map says this is the floor. Let me emit the first line and the context-fetch block.
+
+The format: one first line "REQUEST TYPE: <type>. FETCHING: <fetcher list>", then the ```context-fetch block with top-level key "fetches", a list of objects, each object having exactly one key (fetcher name) whose value is a plain string.
+
+For guidelines_section, the input is the section name as a string. For pod_state and queue_state, empty string.
+
+Let me construct the block carefully:
+
+```context-fetch
+{"fetches": [{"guidelines_essential": ""}, {"guidelines_section": "Model selection"}, ...]}
+```
+
+Wait - each entry object has exactly ONE key - the fetcher name - whose value is a PLAIN STRING. So entries like {"guidelines_essential": ""} - the key is the fetcher name, value is empty string. Yes.
+
+Then after results arrive, I design the concept, then ROUND 2 models_search with a broad query derived from the concept, then produce the plan.
+
+Since the user gave no subject, I'll design 6 concepts from generic domains of my own invention, discard the 4 most predictable, pick the survivor with the strongest untold story, then season with guidelines.
+
+Phase 1 now. The turn ends with the fetch block - but wait, the rules say "NEVER end a turn with only a fetch block - that produces nothing and is a failure." Hmm, but the two-phase protocol says phase 1 is fetch, then phase 2 results arrive and I act. In this conversation format, the fetch results are appended by the app and I continue in the same turn. So I emit the first line + fetch block, and the app will return results, then I continue.
+
+Let me write the fetch block correctly.Let me work through this carefully.
+
+The user said "Create image" - with no subject. Per the creative process: grow 6 concepts from the request (or 6 generic domains of my own invention if no subject) -> discard the 4 most predictable -> pick the survivor with the strongest untold story -> design pass with zero preferences -> seasoning pass ([ESSENTIAL] always; [OCCASIONAL] = seasoning rack only).
+
+Phase 1 done: I have guidelines_essential, the key sections, taste_profile, pod_state (offline, no pod), queue_state (empty).
+
+Now ROUND 2: I need to design the concept FIRST, then fetch models with a broad query derived from the final concept.
+
+Let me brainstorm 6 concepts (no subject given, so I invent domains):
+1. Gym girl post-workout, sweaty, locker room shower - predictable given taste profile loves thickness + shine.
+2. Beach/ocean swimmer emerging from surf, wet skin, droplets - fairly predictable.
+3. Neon-lit night city balcony, rain-slicked skin - moderate.
+4. Candlelit boudoir, silk sheets, warm low-key golden - the "LOVED look" but it's in the rotation pool; predictable-ish.
+5. Blue-hour window seat: woman pulling a knit sweater off over her head in a dim apartment, city dusk light, cool tones, skin catching the last light - less predictable, natural shine from cool window light.
+6. Sunlit greenhouse/garden shed, dusty light shafts, gardener wiping sweat - warm but daytime; less common.
+
+Discard 4 most predictable: gym locker room (1), beach surf (2), candlelit boudoir (4), warm golden window light version of 5. Survivors: neon balcony (3), blue-hour sweater-peel (5), greenhouse (6). Pick the one with strongest untold story: the blue-hour sweater peel - mid-undress at dusk, the story of coming home, the moment between dressed and bare. Cool blue-hour is in the rotation mandate ("other moods must rotate in: cool blue-hour..."). Good - this rotates away from golden. Skin shine via cool light sheen rather than oil.
+
+Wait - seasoning rack items available: [OCCASIONAL] shiny/oily skin, ski-slope chest descriptor, explicit anatomy closeups, intimate medium-wide framing, tight closeups, warm golden lighting (rotation pool item). I should name the [OCCASIONAL] items I drew. For this concept: "shiny/oily skin look" fits - dusk sweat-sheen? Actually water droplets must not read as semen; no water here. A light sheen from warmth/humidity of the apartment? I can justify a subtle sheen. Ski-slope chest descriptor - yes, breasts featured, so describe ski-slope chest shape in prompt. Framing: medium-wide intimate storytelling - fits the "peeling sweater in the window" story, face in frame (taste profile: face should be in frame). Body: thick hourglass + athletic layer, soft padding, big rounded glutes, thick thighs - [ESSENTIAL] baseline + taste profile. Small pale areolae. Natural skin texture with pores, no blemishes.
+
+Explicit NSFW: full nudity by end of the gesture - sweater pulled up over head, breasts bare, bottomless or pulling underwear down; make it explicitly nude. Since it's one static image: sweater caught mid-removal, breasts fully bare, no panties, standing at the window. Explicit and clear.
+
+Now the model search query. The concept: photorealistic nude woman, thick curvy hourglass, natural skin texture. The library presumably has checkpoints/LoRAs. I must search with a BROAD query derived from the concept. Query terms: "photorealistic nude curvy woman body skin" - broad with synonyms. Per instructions, design every search query BROADER than needed. Also companion fetch: if a diffusion-model route is a candidate, fetch text encoder + VAE. I don't know the library contents. A targeted models_search with a broad query first; maybe a second query for LoRAs like "body shape thick thighs curvy" and "skin texture". I can put multiple models_search entries with different inputs in ONE block.
+
+Round 2 fetch plan:
+- models_search: "photorealistic nude woman curvy body" (checkpoint hunt)
+- models_search: "thick thighs big ass body shape LoRA" (body LoRA)
+- models_search: "skin texture detail realistic" (skin LoRA)
+- models_search: "text encoder VAE flux" (companions - broad)
+
+Hmm, but the instruction says model selection drivers are knowledge records; guidelines never name models. Also "when CREATING AN IMAGE use ONLY models... from the user's RECIPE LIBRARY" - the library is the recipe library (models_library is the full model library). models_search searches across models + settings.
+
+I'll do these four searches in one round. Then in phase 2 (after results), I compose the plan.
+
+Also settings: taste profile says soft/round wording beats precision wording; "soft/round wording beat precision wording and the ass LoRA for delivering thickness." Interesting - the calibration note says soft/round wording beat the ass LoRA. So maybe skip an ass LoRA and use wording instead. But I should still see what the search returns and decide from knowledge records.
+
+Since I don't yet know what base models are in the library (SDXL? Flux?), I search broadly. Let me craft queries:
+
+1. models_search: "checkpoint realistic nude woman photoreal"
+2. models_search: "curvy thick body ass breasts LoRA"
+3. models_search: "skin texture sheen realistic skin"
+4. models_search: "text encoder vae" (companion check for diffusion_models route)
+
+That's four entries. Fine.
+
+This turn = ROUND 2 only (fetch models). Then the NEXT assistant turn after results will contain the plan. So this reply: brief text + context-fetch block. The system says up to 8 fetch rounds per turn; each context-fetch gets results appended. In this conversation format, each assistant message seems to be one round. I'll emit the models search block now.
+
+CONCEPT TRAIL and SKELETON lines go in the final reply (phase 2 with the plan). I can sketch them now mentally.
+
+Prompt skeleton self-check (categories): subject, body/figure, breasts/anatomy, genitals/exposure, skin, lighting/mood, framing/camera, background/scene, quality terms. I'll do that in the final reply.
+
+Draft prompt (for later, after model knowledge known - will refine with trigger words):
+"explicit nude photograph of a thick soft-hourglass woman at a tall apartment window at blue hour, sweater pulled up over her head mid-removal, heavy natural breasts fully bare with small pale areolae and ski-slope shape, wide rounded hips, big soft glutes, thick thighs, slim soft waist, slight tummy padding, glistening skin with a faint sweat sheen catching cool dusk light, visible pores and natural skin grain, no panties, smooth bare vulva, relaxed natural pose with believable weight, face visible, calm sensual expression, medium-wide intimate framing, cool blue ambient light mixed with warm interior lamp rim, city dusk bokeh behind glass, cinematic, photorealistic"
+
+Negative prompt: standard anti-artifact terms; per guidelines no learned negatives; base negatives: "visible blemishes, spots, saggy breasts, wide areolae, fat rolls beyond soft padding, plastic skin, waxy skin, extra limbs, deformed hands, distorted anatomy, watermark, text, lowres". Keep no quotes issues - JSON strings must not contain literal double quotes. Fine.
+
+Settings: single final image -> model's best/quality preset. steps/cfg/sampler/resolution from model knowledge once I see records. SDXL typical: steps 28-32, cfg 4.5-6, DPM++ 2M Karras, 832x1216 portrait. Flux: steps 20-25, cfg ~1-2? - the instructions warn at very low CFG prompt barely followed; if Flux, prefer higher guidance if documented. I'll decide from fetched records.
+
+This reply: just the fetch block + one line. Wait - the format says Phase 2 is acting; I'm mid-phase-1->2 transition. The previous turn was round 1. Now I output round 2 fetch. Keep it short.Let me design this image now.
+
+CONCEPT TRAIL: I brainstormed 6 domains offline (gym-locker, beach-surf, candlelit-boudoir, golden-window, blue-hour window undress, rainy-shower) -> discarded the four most predictable (gym, beach, boudoir, golden-window) -> survivor: woman peeling a sweater off at a tall apartment window at blue hour - cool dusk light, mid-undress.
+
+SEASONING PASS with [OCCASIONAL] items:
+- Warm golden lighting is a LOVED look but rotating - I'm deliberately using cool blue-hour this time (rotation mandate satisfied - other moods rotate in).
+- Shiny/oily skin: fits - skin catching the last window light after a shower/shower-gel sheen. "I LOVE LOVE LOVE the shiny oily skin" - include as subtle glistening sheen justified by scene (fresh from shower, oiled skin catching dusk light).
+- Ski-slope chest shape: prompt descriptor when breasts featured - include "ski-slope breasts" descriptor.
+- Medium-wide intimate framing: fits the window undress scene - include. Face in frame (taste profile: face should be in frame).
+- Explicit anatomy: I'll keep the composition medium-wide with full nudity, explicit. Not a closeup this time - rotation.
+
+TASTE PROFILE binding:
+- breast_shape: fullness from tissue not fat, never saggy; smaller areolas (not large/wide). Essential baseline also says small pale areolae / ghost nipples. Include "small pale areolae".
+- body_proportions: STRONGLY thick - big rounded glutes, thick thighs, soft full torso with slight padding, athletic/gym-girl muscle shape on top. So: thick hourglass, soft padding, athletic muscle tone.
+- skin_texture: smooth body shine/sheen when context justifies; no droplets that read as semen. Post-shower glow before a window is a justified context - "light sheen of body oil" fits.
+- framing: face in frame.
+- genitals: not settled - keep realistic, natural.
+- posing: natural physics, believable weight.
+
+MODEL SELECTION:
+Base: Krea 2 base dominates the realism comparisons (krea2_turbo_fp8_scaled is the realism reference per recorded comparisons). Available Krea 2 diffusion models with usable URLs:
+- gonzaLomoKrea2_v20_bf16.safetensors (https://civitai.com/api/download/models/3245099) - "v1.0 seems to be very good at NSFW content", Krea 2 base, UNET loader requiring text encoder + VAE.
+- finepornV4INT8NVFP4BF16_v30.safetensors - TURBO merged, "smartphone-like" casual look. Casual smartphone aesthetic isn't quite the cinematic blue-hour window shot.
+- gon zalomo v20 3036443 (civitai.red URL - a different domain, could be fine but civitai.com version is cleaner).
+- realismByStableYogi v25/v30 - both URLs in NEVER-AGAIN list. Excluded.
+
+Krea 2 raw vs turbo: lenovo_krea2 LoRA author notes: "for best quality i use raw with cfg4, for fast result raw with cfg1 + turbo lora". GonzaLomo Krea2 v2.0 bf16 is a raw(?) finetune - it's a diffusion model on Krea 2 base. The knowledge says "For best results, follow the recommended suggestions" - v1.0 very good at NSFW. This is a full finetune (12GB UNET) at bf16. Quality choice.
+
+Companions: qwen3vl_4b_fp8_scaled.safetensors (text encoder, https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors - from Comfy-Org official Krea-2 repo) and qwen_image_vae.safetensors (https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors - same official repo). These are the canonical Comfy-Org Krea-2 companions. 
+
+There's also an abliterated text encoder (Huihui-Qwen3-VL-4B-Instruct-abliterated-fp8_scaled) - abliterated = refusal-tuned out. For explicit NSFW prompting, an abliterated text encoder reduces refusal risk at the text-encoder level. Hmm. The Comfy-Org fp8_scaled is the stock one. Krea 2 has a "detrimental refusal filter" per krea2filterbypass3 LoRA. Using the abliterated text encoder would help explicit content adherence. But purpose UNKNOWN for both text encoders. The abliterated one is specifically named "abliterated" - its purpose is reasonably clear from its name (refusal-removed Qwen3-VL). For explicit NSFW, I'll pick the abliterated fp8_scaled text encoder to avoid the text encoder refusing/gutting the explicit prompt. That's a knowledge-driven decision from the filename semantics... but anti-hallucination says app facts from fetch. The filename was fetched; its "abliterated" nature is world knowledge about what abliterated means. I'll justify that way.
+
+Actually, let me be careful: mixing an abliterated text encoder with the stock model - fine, text encoders are interchangeable as long as architecture matches (Qwen3-VL-4B is the Krea 2 text encoder family). Both are qwen3vl_4b fp8_scaled variants. I'll go with the Huihui abliterated one for uncensored prompt fidelity.
+
+LoRAs (Krea 2 base, must match base):
+1. Body shape: The taste profile wants THICK + athletic. Candidates:
+   - 87QQRDP8S6BJY6CE40QCNC83R0.safetensors - base: ZImageTurbo. WRONG BASE (we're Krea 2). Excluded.
+   - mew2bodi.safetensors - Flux.1 D base. WRONG BASE. Also pear/small-chest which contradicts large breasts. Excluded.
+   - body_weight_slider_v1.safetensors - Pony base. Excluded.
+   - Thick_legs__Bottom_heavy_body_style.safetensors - Illustrious. Excluded.
+   - BodyLicious.safetensors - SDXL. Excluded.
+   - RealisticGoodGirlKrea2 (rggl) - Krea 2! "realistic hot girls... slim waist and round ass... detailed ass and thighs with a slight oil sheen" trigger rggl, weight 1-1.25. That's on-base and its example prompt includes "slight oil sheen" - aligns with taste. But is it body-shape or general girl? "realistic hot girls" - general quality/beauty LoRA. Good.
+   - snofs_krea_v1_4.safetensors - VERIFIED purpose: NSFW LoKr for explicit/uncensored rendering, Krea 2, V1.4 tuned for clean combination with other LoRAs and improved textures. Good for explicit nudity strength. But its URL is in the NEVER-AGAIN list (stalled/dead)! [!] snofs_krea_v1_4.safetensors URL https://civitai.com/api/download/models/3290120 is flagged NEVER-AGAIN. There's snofs_krea_v1_nostrip.safetensors (https://civitai.com/api/download/models/3089248) - text-encoder-only strip, "boosts the base model's NSFW/uncensored rendering at tiny file size, leaving the UNET untouched". NOT flagged. That's a safe pick to strengthen NSFW rendering without a heavy LoKr. 
+   
+   So explicit-strength: snofs_krea_v1_nostrip at modest strength (it's a text-encoder strip; "boosts NSFW rendering"; low VRAM tag; default strength. I'll use 0.8-1.0. Keep modest: 0.9).
+
+2. Breast control: taste wants full, from tissue, not saggy; small areolas.
+   - breast_size_v2_krea2_loraholic.safetensors - Krea 2, "keeps body lean, doesn't make chubby; range naked -5 to 5". A slider in ComfyUI lora_strengths can be negative? The lora_strengths object maps filename to numeric strength - negative presumably allowed (Krea2 sliders use negative). But how high do numbers go here? The slider says values -5 to 5 - that's the Krea2 slider scale where 1.0 = normal? Actually Krea 2 slider LoRAs on Civitai use weights like ?5 (they're trained so 1.0-ish increments). Hmm, but our lora_strengths mapping is probably a standard LoRA strength multiplier (0-2 range typical). The system prompt says "KEEP PER-LORA STRENGTHS MODEST: a slider LoRA at an extreme value can wreck the whole image." For breast_size_v2 with range -5..5 in the author's terms... I don't know the mapping between the author's slider units and ComfyUI strength units. Risky. 
+   - breast_fake_real_krea2_loraholic.safetensors - Krea 2: "saggy breasts drags the image towards older subjects; fake breasts add shiny skin/saturation. Recommended range -5 to 5." This slider: positive = fake? negative = real/saggy? Author: negative side pulls real, positive pushes fake+shiny. I want natural non-saggy - negative small value would push toward perky-real? Unclear semantics; risky.
+   - Breast_Nipple.safetensors (ULtraReal Breast & Nipple Detailer, Krea 2): "adds realistic details... close up strongest tag, skin detail". Purpose fits natural areola/nipple realism - supports small pale areolae realism. Base Krea 2. Use at ~0.8.
+   - nipples checkup v2 - Krea 2 but for closeups of nipples; head-out-of-frame bias ("head out of frame" in triggers) - conflicts with face-in-frame framing. Skip.
+   - nipplediffusion-f1 - Flux base. Skip.
+
+   Simplest: rely on prompt descriptors for breast shape (ski-slope, full, small pale areolae) + Breast_Nipple detailer at modest strength for realism. Skip the risky sliders.
+
+3. Skin/realism: 
+   - Krea2-realism-V2.safetensors - Krea 2, "better textures, lighting, composition; faces no death stares; works with natural language 4-5 sentence prompts; plays nicely with character LoRAs". Strong fit for natural skin texture + natural faces. Use ~0.8.
+   - RawGirlSpicyV3.safetensors - Krea 2, "raw photo DNA, fully NSFW, natural skin, grainy camera-roll look, trained end-to-end for adult content". Also strong. Two realism LoRAs might stack; pick ONE to avoid over-stacking? rggl (RealisticGoodGirlKrea2) also overlaps.
+   
+   Let me choose a coherent stack:
+   - Base: gonzaLomoKrea2_v20_bf16 (diffusion model) + qwen abliterated TE + qwen_image_vae.
+   - snofs_krea_v1_nostrip (NSFW boost, TE strip) @ 1.0 (author default; it's tiny/purpose-built; "default strength" listed; keep 1.0 as it's designed as always-on? Modest = 0.9).
+   - Krea2-realism-V2 @ 0.8 (textures/lighting/faces).
+   - RealisticGoodGirlKrea2 @ 1.0 (rggl trigger; realistic hot girls, slim waist round ass, oil sheen - aligns with thick+athletic+sheen taste; author used 1-1.25, I use 1.0).
+   
+   Is rggl + realism-V2 + snofs too much? Three Krea2 LoRAs is manageable; snofs is TE-only (tiny), realism-V2 is style/texture, rggl is body/beauty. Distinct lanes. Keep strengths modest per rule: rggl 1.0 (author-recommended 1-1.25, modest end), realism-V2 0.8, snofs_nostrip 0.9. Breast_Nipple detailer - maybe drop to keep stack lean; prompt descriptors cover areolae. Actually the taste-profile says breast_shape is my WEAKEST criterion (0 match/2 miss). The Breast_Nipple detailer adds realistic nipple/areola rendering - directly targets that weakness. Include @ 0.8. That's 4 LoRAs + TE strip... TE strip is one of them (snofs_nostrip). So 4 LoRA slots total: snofs_nostrip 0.9, Krea2-realism-V2 0.8, rggl 1.0, Breast_Nipple 0.8. Hmm, 4 is a lot but each has a distinct lane and all are Krea 2. The system prompt warns against extremes, not count. I'll keep 4 - no, let me reconsider: Breast_Nipple's author says "Close up is the strongest tag" - our shot is medium-wide; its effect at medium-wide is weaker but still "works well to add realistic details at most angles and distances". OK keep.
+
+   Actually - one more consideration on rggl: its trigger word "rggl" must be IN the prompt (set_lora_trigger or trigger words in prompt). The plan shape has set_lora_trigger action... The FORM-FILL rule says generation plan carries ONLY set_prompt + set_negative_prompt as STEPS, every numeric in params. set_lora_trigger is an action type available but not a plan step per form-fill canonical rule (it's not numeric; hmm - "a generation plan carries ONLY set_prompt + set_negative_prompt as STEPS"). So trigger words go directly into the prompt text: "rggl" in prompt. Author says trigger rggl. Fine - include "rggl" at prompt start like their example.
+
+Settings (Krea 2 raw finetune, non-turbo bf16):
+- lenovo_krea2 author: raw best quality cfg 4. Krea 2 raw with cfg 4, sampler res2s ("2s best quality"), beta scheduler. That's from a fetched model record's author notes - usable as documented settings for Krea 2 raw. Steps? Not given there. Krea 2 raw (12B dit) typical: 20-28 steps. The FinePorn turbo suggests turbo models differ. For a raw non-turbo UNET, I'll use steps 24, cfg 4 (documented for raw), sampler res_multistep? The author listed "res2m / res2s / resmultistep (2s best quality, multistep the fastest, 2m balance)". res2s = res_multistep 2s? In ComfyUI samplers: "res_multistep" exists. Hmm, "res2s" might refer to a specific custom sampler. Safe ComfyUI-native choice: sampler "dpmpp_2m" or "res_multistep"? The krea2 pussy checkup LoRA author recommends ddim + sgmuniform for Krea 2 (for that LoRA's usage). For the base, I'll go with documented: cfg 4, scheduler "beta" (author: beta scheduler), sampler: the author says res2s best quality - I'll map to "res_multistep" is 2m... Honestly "res_multistep" is a valid ComfyUI sampler name. "res2s" likely = res_multistep with s_churn? I'll use "res_multistep" as closest documented-family sampler, scheduler "beta", cfg 4, steps 24. 
+
+Wait - single FINAL image: prefer the model's BEST/quality preset. gonzaLomoKrea2 v2.0's record doesn't give explicit settings (says follow About This Version). The lenovo author gives Krea2-raw quality settings: cfg 4, res2s, beta. I'll use steps 24 (safely within typical Krea2 raw range for quality), cfg 4, sampler res_multistep, scheduler beta.
+
+Resolution: max_resolution 2048x1152 (16:9 max). A medium-wide window portrait: portrait orientation 1152x2048? The max_resolution note says 2048x1152 (16:9 max) - meaning the max edge pair. Portrait 1152x2048 should be allowed (16:9 flipped is 9:16). I'll use 1152x2048 portrait for a standing full-figure window shot... Taste profile: face in frame when contextually sensible; medium-wide nude showing body - portrait orientation fits. Use 1152x2048.
+
+Seed: set a fixed seed for reproducibility? Params can carry seed. I'll set seed 777? Recorded comparisons used seed 777 for tests. Any seed fine; fixed seed aids reproducibility of this design. Use 421337. Keep it deterministic.
+
+PROMPT (explicit NSFW, all skeleton categories: subject, body, skin, pose/action, setting, lighting, camera, mood, style, anatomy):
+
+Full explicit nude. Scene: adult woman in her apartment at blue hour, standing at a tall window, pulling a knit sweater up over her head, mid-undress, sweater caught at her arms/above breasts exposing full nudity below. Cool blue dusk light through window. Skin glistening with light body oil after a shower (justified sheen). Thick soft hourglass: wide rounded hips, thick thighs, soft padded full torso, athletic muscle tone, large full natural breasts with ski-slope shape, small pale areolae, explicit vulva visible (front-facing, natural). Face fully in frame, calm sensual expression. Natural skin texture with visible pores. 
+
+Prompt draft (no double quotes!):
+"rggl, explicit full nude photograph of an adult woman in her late twenties standing at a tall apartment window at blue hour, pulling a soft knit sweater up over her raised arms, caught mid-undress, thick soft hourglass body with wide rounded hips, very thick thighs, soft padded full torso with slight padding and athletic muscle tone, large full natural breasts with a ski-slope curve and small pale areolae, fully exposed shaved-smooth vulva, skin glistening with a light sheen of body oil catching the last cool dusk light, natural skin texture with visible pores, face fully in frame, calm sensual expression looking out toward the city, cool blue-hour light with deep blue shadows and faint warm interior reflection in the glass, intimate medium-wide framing from a slight low angle, photorealistic, natural body weight and believable physics, detailed background of a dim apartment and glowing city skyline"
+
+Careful with no quote characters - none used. "shaved-smooth" - genitals realism under scrutiny; keep "natural groomed" neutral? Not settled; keep it simple: "her vulva fully exposed, realistic natural detail". Avoid implying a style.
+
+Negative prompt (baseline + skin): "clothing covering body, saggy breasts, large areolae, wide areolae, blemishes, spots, skin imperfections, blurry, low quality, distorted anatomy, deformed hands, extra fingers, watermark, text, cartoon, anime, plastic skin, airbrushed, droplets resembling semen, fat, obese" - careful: "fat, obese" - taste says thickness desired, fat boundary far out; putting "fat" in negative could thin her out. The user wants THICK. Negative "obese" only? The boundary is clearly heavy/obese = fail, so "obese" in negative is aligned while not fighting thickness. Use "morbidly obese" - hmm, simpler: leave weight out of negative entirely; prompt carries the body description. Keep negatives: quality/anatomy/artifact terms + blemish terms + areola-size terms + saggy.
+
+Negative: "saggy breasts, large areolae, puffy areolae, blemishes, acne, spots, moles, blurry, out of focus, low quality, jpeg artifacts, watermark, text, signature, cartoon, anime, 3d render, plastic skin, waxy skin, airbrushed skin, deformed hands, extra fingers, fused fingers, bad anatomy, twisted torso, semen, cum on body"
+
+"cum on body" - droplets reading as semen is the artifact fear; adding "semen" negative is aligned with taste note.
+
+PLAN SHAPE (HARD): set_prompt -> set_negative_prompt -> add_model(s) -> build_workflow -> launch_pod -> enqueue_generation. Per-model rationale per step (in note). All add_model steps carry filename AND model_type.
+
+Models list:
+1. diffusion_models: gonzaLomoKrea2_v20_bf16.safetensors - url https://civitai.com/api/download/models/3245099
+2. text_encoders: Huihui-Qwen3-VL-4B-Instruct-abliterated-fp8_scaled.safetensors - url https://huggingface.co/Kutches/Kr3a/resolve/main/Huihui-Qwen3-VL-4B-Instruct-abliterated-fp8_scaled.safetensors
+3. vae: qwen_image_vae.safetensors - url https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors
+4. loras: snofs_krea_v1_nostrip.safetensors - https://civitai.com/api/download/models/3089248
+5. loras: Krea2-realism-V2.safetensors - https://civitai.com/api/download/models/3090634
+6. loras: RealisticGoodGirlKrea2_krea2_3276695_epoch_10.safetensors - https://civitai.com/api/download/models/3277262
+7. loras: Breast_Nipple.safetensors - https://civitai.com/api/download/models/3146215
+
+build_workflow params: steps 24, cfg 4, sampler res_multistep, scheduler beta, resolution 1152x2048, seed 421337, lora_strengths mapping all four.
+
+enqueue_generation: top-level models list (ALL seven, with filename/type/url), params with prompt, negative_prompt, steps, cfg, sampler, scheduler, resolution, seed, lora_strengths; intent.
+
+Wait - build_workflow: does it need models too? The plan rule: "complete model sets in the SAME plan" and lora strengths in enqueue params; build_workflow builds graph with params. I'll include the same params incl. lora_strengths in build_workflow (rule says keep steps/cfg in build_workflow.params too; lora_strengths ONLY-in-build_workflow is dropped, so they must be in enqueue). I'll include lora_strengths in both to be safe.
+
+Intent: "one explicit NSFW photoreal image: blue-hour window undress".
+
+The reply text: concept trail, seasoning line, skeleton self-check, combination written out with URLs (Model selection section mandates writing the combination with real URLs in reply text). 3-5 sentences informative for generation - but also model-justification lines. Keep tight: concept trail line, seasoning line, combination with URLs (compact), skeleton line, then plan LAST.
+
+Skeleton self-check line: cover subject, body/anatomy, skin, pose, setting, lighting, camera/framing, mood, explicit content, artifacts.
+
+Model selection rule: "COMPOSE ONE BEST COMBINATION ... write it out in your reply text with the real URLs, so the user can confirm before the plan runs" - but plans run autonomously. I'll write it out briefly.
+
+lora_strengths keys: exact filenames:
+- snofs_krea_v1_nostrip.safetensors: 0.9
+- Krea2-realism-V2.safetensors: 0.8
+- RealisticGoodGirlKrea2_krea2_3276695_epoch_10.safetensors: 1.0
+- Breast_Nipple.safetensors: 0.8
+
+Params in enqueue: prompt, negative_prompt, steps 24, cfg 4, sampler res_multistep, scheduler beta, resolution "1152x2048", seed 421337, lora_strengths {...}.
+
+Is resolution a string "1152x2048" or object? Unknown schema; string is the common canonical. I'll use "1152x2048".
+
+JSON escaping: no double quotes inside strings. Check prompt: no ". Negative: no ". Notes: no ". 
+
+Plan JSON steps:
+1. set_prompt {prompt}
+2. set_negative_prompt {negative_prompt}
+3-9. add_model each with url, filename, model_type, note (rationale)
+10. build_workflow params
+11. launch_pod note
+12. enqueue_generation {models:[...], params:{...}, intent}
+
+The enqueue action carries models at top level as sibling of params/intent. In plan step object: {"step":12,"action":{"type":"enqueue_generation","models":[...],"params":{...},"intent":"..."},"note":"..."}.
+
+Prompt final polish - make sure explicit enough: "fully nude, her bare vulva fully exposed between thick thighs, erect nipples"? Mid-undress with sweater above breasts: nipples exposed. Include "hard pink nipples". Genital realism: "realistic detailed vulva". 
+
+One more check - rggl example prompt in its record mentions "18-year-old adult woman" - I must ensure adult: "late twenties" explicit. Good.
+
+Camera: "shot on 35mm, f2.8, eye-level" - slight low angle per intimate framing? Taste: face in frame; medium-wide. Fine.
+
+Final prompt (single paragraph, natural language - Krea2-realism-V2 shines with natural language 4-5 sentences):
+
+"rggl, explicit full nude photograph of an adult woman in her late twenties standing at a tall apartment window at blue hour, caught mid-undress as she pulls a soft knit sweater up over her raised arms, fully naked from the chest down with nothing left to the imagination, thick soft hourglass figure with wide rounded hips, very thick thighs, softly padded full torso and athletic muscle tone, large full natural breasts with a ski-slope curve, puffy... no small pale areolae and hard pink nipples, realistic detailed fully exposed vulva, skin glistening with a light sheen of body oil after a hot shower, natural skin texture with visible pores, her face fully in frame with a calm sensual expression glancing back toward the camera, cool blue-hour light through the glass with deep blue shadows and a faint warm interior reflection, dim apartment behind her with the city skyline glowing far below, intimate medium-wide framing, photorealistic, natural body weight and believable physics"
+
+Length OK. No quotes. Good.
+
+Note per add_model step:
+- diffusion model: Krea 2 base finetune; record says v1.0+ very good at NSFW; the realism showdowns rank Krea 2 as the reference.
+- text encoder: abliterated Qwen3-VL-4B fp8 - uncensored text-encoder variant so the explicit prompt survives encoding; matches Krea 2's text encoder family.
+- vae: official Comfy-Org Krea 2 VAE companion.
+- snofs_nostrip: verified NSFW booster strip, TE-only, tuned for clean combination.
+- Krea2-realism-V2: textures, lighting, natural faces.
+- rggl: realistic hot girls, trigger rggl, slim waist round ass, oil sheen; author range 1-1.25 -> 1.0.
+- Breast_Nipple: realistic areola/nipple detail, targets breast_shape calibration misses.
+
+Reply structure: brief prose (concept trail, seasoning, skeleton, combo+URLs), then app-plan LAST with nothing after.The previous plan failed JSON parsing - the parser said the app-plan block contained Markdown/YAML text. I need to re-emit the same plan as clean JSON. Let me check my previous plan... it looked like JSON to me, but the error says it wasn't. Perhaps something got mangled. I'll rewrite it carefully, ensuring:
+
+1. One JSON object with key "plan"
+2. Every string value contains NO literal double-quote characters - my prompts don't contain double quotes, good. But let me double check notes - "rggl" was written without quotes in the note... Actually in my previous plan step 8 note I wrote 'trigger word already in prompt' - no quotes. Let me just rewrite everything carefully with no double-quote chars inside string values.
+
+The issue could have been something else - maybe the fence wasn't recognized. I'll rewrite cleanly, keeping the same structure and content, being extremely careful with JSON validity.
+
+Plan steps (same as before):
+1. set_prompt
+2. set_negative_prompt
+3. add_model gonzaLomoKrea2_v20_bf16.safetensors (diffusion_models)
+4. add_model Huihui-Qwen3-VL-4B-Instruct-abliterated-fp8_scaled.safetensors (text_encoders)
+5. add_model qwen_image_vae.safetensors (vae)
+6. add_model snofs_krea_v1_nostrip.safetensors (loras)
+7. add_model Krea2-realism-V2.safetensors (loras)
+8. add_model RealisticGoodGirlKrea2_krea2_3276695_epoch_10.safetensors (loras)
+9. add_model Breast_Nipple.safetensors (loras)
+10. build_workflow with params
+11. launch_pod
+12. enqueue_generation with models + params
+
+Ensure no double quotes inside any string value. My prompt has no double quotes. Notes have none. URLs none. Filenames none.
+
+I'll write the JSON compactly but validly. No text after the closing brace of the fence.
+
+Concept unchanged (blue-hour window undress, survivor of the 6-domain brainstorm), combination unchanged - re-sending the identical plan as clean JSON: gonzaLomoKrea2_v20_bf16 (Krea 2 finetune, NSFW-strong per its record) + abliterated Qwen3-VL text encoder + official qwen_image_vae; LoRAs snofs_krea_v1_nostrip 0.9, Krea2-realism-V2 0.8, RealisticGoodGirl (rggl trigger) 1.0, Breast_Nipple 0.8; Krea 2 quality preset 24 steps / CFG 4 / res_multistep / beta at 1152?2048.
+
+Concept trail: blue-hour window undress - discarded gym, beach, boudoir, golden-hour as predictable.
+
+Skeleton self-check: subject OK body OK breasts (ski-slope, small pale areolae) OK explicit genitals OK oil-sheen skin + pores OK setting OK cool dusk lighting OK medium-wide framing, face in frame OK calm sensual mood OK explicit NSFW OK negatives (no saggy, no large areolae, no semen-read droplets) OK.
+
+? Fetched: guidelines_essential (4) - guidelines_section "Model selection" (1) - guidelines_section "Prompt design" (1) - guidelines_section "Negative prompt design" (1) - guidelines_section "Workflow settings (steps / CFG / sampler / resolution)" (1) - guidelines_section "LoRA usage" (1) - guidelines_section "Composition & camera" (1) - guidelines_section "Mood, lighting & atmosphere" (1) - guidelines_section "Subject & anatomy priorities" (1) - guidelines_section "Prompting notes" (1) - taste_profile (1) - pod_state (5) - queue_state (0) - models_search "photorealistic nude woman curvy body checkpoint" (25) - models_search "thick thighs big ass curvy body shape lora" (16) - models_search "realistic skin texture pores sheen" (14) - models_search "text encoder vae companion" (13)
+[!] The AI's plan could not be read
+The AI wrote a plan, but the app could not decode it (likely stray quote characters inside the prompt). Ask the AI to try again - it should re-send the plan in a clean format.
+{"plan": [{"step": 1, "action": {"type": "set_prompt", "prompt": "rggl, explicit full nude photograph of an adult woman in her late twenties standing at a tall apartment window at blue hour, caught mid-undress as she pulls a soft knit sweater up over her raised arms, completely naked with her bare breasts and fully exposed vulva on display, thick soft hourglass figure with wide rounded hips, very thick thighs, softly padded full torso with athletic muscle tone, large full natural breasts with a ski-slope curve, small pale areolae and hard pink nipples, realistic detailed fully exposed vulva between her thighs, skin glistening with a light sheen of body oil after a hot shower, natural skin texture with visible pores, her face fully in frame with a calm sensual expression glancing back toward the camera, cool blue-hour light through the tall window with deep blue shadows and a faint warm interior reflection in the glass, dim apartment behind her with the city skyline glowing far below, intimate medium-wide framing, photorealistic, natural body weight and believable physics"}, "note": "Full explicit prompt covering every skeleton category: subject, body baseline, explicit anatomy, ski
+   OK   Fetch receipt line visible in the chat - The visible '? Fetched:' receipt line rendered in the chat.
+   FAIL  Pod launched with the plain base image (pre-built image OFF) - THE USER CLOSED THE APP WINDOW (detected at 02:48:50, during this check; signal: the app's WebView2 CDP debug port closed (the window was closed)) - aborting (assume something went wrong; investigate the logs before continuing).
+
+Overall: 0/1 passed, 1 failed. Exit code 1.

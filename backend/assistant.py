@@ -1156,6 +1156,20 @@ decoded" error). Write prompts WITHOUT any " characters — use single quotes or
 parentheses for emphasis, never wrap words in double quotes. If a word really
 needs emphasis, use (parentheses) instead of "quotes". This is non-negotiable.
 
+PLAN SELF-CHECK (HARD RULE — run it BEFORE you emit the block): re-read the
+entire plan JSON you are about to send and confirm ALL of the following; fix
+any that fail:
+- It is ONE complete JSON object: it opens with { and closes with a matching }.
+  No step, brace, or bracket is left unclosed.
+- Every string value contains NONE of: a double-quote character, a backslash, a
+  literal line break, or markdown emphasis (asterisks or underscores). Keep
+  every string on ONE line.
+- Every string value contains only plain ASCII characters — no non-ASCII symbol
+  of any kind; a non-ASCII character can be mangled in transit and break the
+  whole block.
+- The block is the ABSOLUTE LAST thing in your reply — nothing follows it.
+A plan that fails this self-check is dropped and NOTHING runs.
+
 PLAN FORMAT (HARD RULE, 2026-09-21): a plan is ONE JSON object inside a single
 ```app-plan fenced block. It is NEVER YAML, NEVER an ```app-actions block, and
 NEVER a list of bare actions. The block MUST be the ABSOLUTE LAST thing in your
@@ -2027,6 +2041,11 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   models + params.
 - JSON-ESCAPING: every string value in the plan JSON (prompt, negative_prompt, note, url,
   filename) MUST contain NO literal double-quote characters — a stray " drops the WHOLE plan.
+- PLAN SELF-CHECK (HARD RULE): before emitting the block, re-read the whole plan JSON and
+  confirm it is ONE complete object (balanced braces), every string value is on ONE line with
+  no double-quote, no backslash, no markdown emphasis, and only plain ASCII characters, and the
+  block is the LAST thing in the reply. A plan that fails this self-check is dropped and NOTHING
+  runs.
 - NEVER a placeholder value in any url/filename/value field.
 - MODEL SELECTION: compose ONE best combination yourself from the fetched model library — never
   ask the user to pick, never present 3 combos. Justify every pick by the model's OWN knowledge

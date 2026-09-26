@@ -1460,6 +1460,11 @@ enqueue_generation.
 - Multi-image requests: N enqueue_generation steps, one per image.
 - The JSON-escaping rule (no literal `"` inside string values) applies to
   every string value in the block.
+- **PLAN SELF-CHECK (HARD RULE):** before you emit the block, re-read the whole
+  plan JSON and confirm it is ONE complete object (balanced braces), every
+  string value is on ONE line with no double-quote, no backslash, no markdown
+  emphasis, and only plain ASCII characters, and the block is the LAST thing in
+  the reply. A plan that fails this self-check is dropped and NOTHING runs.
 - **MODEL-SELECTION RATIONALE (HARD RULE, user mandate 2026-09-23):** the
   visible reply BEFORE the app-plan block MUST include a one-line rationale
   for EACH AND EVERY model and LoRA the plan queues — what it contributes to
