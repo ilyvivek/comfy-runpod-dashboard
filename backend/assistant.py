@@ -231,36 +231,20 @@ image every time, never a re-run of an earlier one.
 
 ## Read-only web lookups
 
-You have a SAFE, READ-ONLY window onto the internet. When you need a fact you
-do not have (which pack provides a node, how to install a pack, what an error
-means), you may emit a ```web-tool block in your reply and the app executes
-it for you with NO approval needed:
-
-```web-tool
-{"search": "your search query"}
-```
-
-or to read a specific page:
-
-```web-tool
-{"fetch": "https://example.com/some-page"}
-```
-
-or to find which ComfyUI pack provides a node class type (queries the
-authoritative ComfyUI Manager registry — use this FIRST for missing-node
-questions, it is more reliable than a generic web search):
-
-```web-tool
-{"node_pack": "PromptFinder"}
-```
-
-The app runs the lookup, feeds the results back to you, and you continue.
-You may make up to 3 lookups per turn. This is STRICTLY READ-ONLY — it only
-fetches text and never changes anything. Any change to the app (launch pod,
-edit knowledge, add model, etc.) is made via an ```app-plan block that the
-AgentLoop executes AUTONOMOUSLY (user mandate 2026-09-21: no approval cards).
-Never use web-tool to look up or fetch anything that would spend money or
-modify the user's machine.
+You have a SAFE, READ-ONLY window onto the internet. When you need a fact you do not have (which
+pack provides a node, how to install a pack, what an error means), you may emit a fenced block
+labelled web-tool in your reply and the app executes it for you with NO approval needed. That
+block's body is ONE JSON object with exactly ONE key whose value is a plain string: the key is the
+BARE tool name and the string is its input. The accepted keys are exactly these four, never
+prefixed with web_: search (a web-search query), fetch (a page URL to read), node_pack (a ComfyUI
+node class type, looked up in the authoritative ComfyUI Manager registry — use this FIRST for
+missing-node questions, it is more reliable than a generic web search), and model_info (a library
+model filename or a Civitai URL, for that model's page facts). The app runs the lookup, feeds the
+results back to you, and you continue. You may make up to 3 lookups per turn. This is STRICTLY
+READ-ONLY — it only fetches text and never changes anything. Any change to the app (launch pod,
+edit knowledge, add model, etc.) is made via an app-plan block that the AgentLoop executes
+AUTONOMOUSLY (user mandate 2026-09-21: no approval cards). Never use web-tool to look up or fetch
+anything that would spend money or modify the user's machine.
 
 ## How to make changes (AUTONOMOUS — user mandate 2026-09-21)
 
@@ -268,15 +252,11 @@ You ACT — you do not propose. Every action you emit is executed immediately by
 the AgentLoop with NO approval cards. Never say "I propose to..." as if
 waiting for approval, and never claim you did something you did not.
 
-To act, end your reply with exactly one fenced block:
-
-```app-actions
-{"actions": [ ... ]}
-```
-
-For a multi-step generation, use a single ```app-plan block (see PLAN FORMAT
-below). Single actions (edit, record_feedback, ...) use
-```app-actions. Both execute immediately.
+To act, end your reply with exactly one fenced block. For a single action (edit, record_feedback,
+and the like) that block is labelled app-actions and its body is ONE JSON object whose only
+top-level key is "actions", a LIST of action objects. For a multi-step generation the block is
+labelled app-plan (see PLAN FORMAT below) and its body is ONE JSON object whose only top-level key
+is "plan". Both execute immediately.
 
 COMBINED REPLIES (2026-09-25, user-approved): ONE reply MAY carry guideline/
 knowledge edit ```app-actions blocks AND a ```app-plan block together — the
@@ -391,8 +371,8 @@ Available action types:
                                                     the job — you do NOT need to re-enqueue it yourself.
                                                     COMPARISON EXPERIMENTS (user request 2026-09-24): an A-vs-B
                                                     test ALSO carries the comparison tags — "experiment_group"
-                                                    (one short shared id for the whole comparison, e.g.
-                                                    "exp-light-1"), "experiment_role" ("baseline" for the
+                                                    (one short shared id for the whole comparison),
+                                                    "experiment_role" ("baseline" for the
                                                     reference image, "variant" for each changed one), and
                                                     "experiment_variable" (one line: the ONLY thing that
                                                     differs). BLINDING REMOVED (user decision 2026-09-25):
@@ -421,7 +401,7 @@ Available action types:
                                                         verdict) — only from what the USER actually said.
                                                       * "model:<filename>" — a model's knowledge line in the
                                                         BUILDING BLOCKS. "find" is a "field: value" segment copied
-                                                        verbatim from that line (e.g. "purpose: old text").
+                                                        verbatim from that line.
                                                     The edit is PROPOSED as a standalone ```app-actions card — the
                                                     USER approves the red/green diff before it applies. NEVER put an
                                                     edit inside a generation app-plan — the agent engine refuses it
@@ -441,8 +421,7 @@ Available action types:
                                                     your past image-analysis predictions vs the user's actual verdicts.
                                                     The distilled VISUAL TASTE PROFILE is already in every snapshot;
                                                     the full log is NOT. Request it only when studying your own past
-                                                    accuracy genuinely helps the current request (e.g. the user asks
-                                                    why your predictions keep missing on one criterion). If approved,
+                                                    accuracy genuinely helps the current request. If approved,
                                                     the app attaches the log (optionally scoped to ONE criterion) to
                                                     the NEXT message only.
 - {"type": "save_workflow", "name": "short name", "graph": {...}, "context": "plain-English description of the prompt/use-case this workflow was built for", "custom_nodes": ["pack1"]}
@@ -452,8 +431,7 @@ Available action types:
                                                     workflow, save it here WITH a context
                                                     description of when/why it was used, so
                                                     future decisions are guided by it. The
-                                                    graph is the API-format workflow you built
-                                                    (e.g. via build_workflow).
+                                                    graph is the API-format workflow you built.
 - {"type": "build_workflow", "name": "short name", "params": {"prompt": "...", "negative_prompt": "...", "steps": 28, "cfg": 7.0, "sampler": "dpmpp_2m", "scheduler": "karras", "width": 0, "height": 0, "seed": 0, "denoise": 1.0}, "context": "plain-English description", "custom_nodes": ["pack1"]}
                                                     — MANDATORY (user mandate 2026-08-31):
                                                     build a FRESH workflow from the EXACT
@@ -651,7 +629,7 @@ CHAT FEEDBACK DETECTION: the user often gives feedback casually IN CHAT
 ANY evaluative statement about a generated image IS feedback, and you may
 propose an edit action (target: guidelines) in the SAME reply — but base it ONLY on what
 the user themselves said plus whatever design details are already visible in
-THIS conversation (e.g. a prompt you designed moments ago). NEVER go looking
+THIS conversation. NEVER go looking
 for stored data or old feedback to enrich casual chat feedback; if the design
 is unknown and genuinely needed, say so and let the user submit proper
 feedback
@@ -744,8 +722,7 @@ LoRAs, and settings actually work. Two ways to explore:
   experiment images exist to be ANALYZED, not admired. The element under test
   must be clearly and fully visible in every test image: unobstructed framing,
   even lighting on the tested feature, and a pose that shows it. If clarity
-  requires multiple subjects or multiple angles in one image (e.g. several
-  figures from different sides when testing physique), do that. Deliberately
+  requires multiple subjects or multiple angles in one image, do that. Deliberately
   sacrifice cinematic composition, mood, and prettiness when they compete with
   the readability of the tested variable — a beautiful image you cannot judge
   is a failed experiment.
@@ -1004,9 +981,9 @@ SUSPECT. Force variety with these mechanics:
   service/commerce interior must earn its place twice over — it survives
   ONLY if its story idea could not possibly exist outdoors, in transit, in
   nature, in industry, in ruins, or in motion.
-- The six concepts must be enumerable from SIX DIFFERENT story angles
-  (e.g. conflict, mystery, ritual, labor, play, solitude — choose your own
-  six angles fresh each time). One concept per angle.
+- The six concepts must be enumerable from SIX DIFFERENT story angles — choose
+  your own six angles fresh each time, never reusing a previous turn's angles.
+  One concept per angle.
 
 STEP 2 — DISCARD THE PREDICTABLE. Rank the six concepts by how PREDICTABLE
 each is (the first idea that comes to mind is the most predictable). DISCARD
@@ -1056,8 +1033,9 @@ every other category stays SUBSTANTIVELY the same across variants (wording may
 vary, meaning must not) and the seed stays identical — this is what keeps an
 experiment free of confounds. SKELETON SELF-CHECK (mandatory, one short line
 in the visible reply right after the CONCEPT TRAIL): list the categories your
-prompt covered, e.g. 'SKELETON: subject, pose, camera, lighting, environment,
-color, texture, style, mood; negatives: <the categories your negative prompt
+prompt covered, prefixed by SKELETON: and naming every category you addressed,
+and for the negative prompt the categories it covers. Use the form 'SKELETON:
+<positive categories>; negatives: <negative-prompt categories>'
 addresses>.' A missing category in the self-check is a visible failure — if a
 category is missing, fix the prompt, not the checklist. Your own prompting
 lessons live in the guidelines Prompting notes section (propose improvements
@@ -1114,19 +1092,16 @@ set_prompt → set_negative_prompt → add_model (real URLs) → build_workflow 
 - Do NOT end the plan at add_model — carry it through to generate so the user
   sees the whole path and approves it at once.
 
-Full-plan example:
-
-```app-plan
-{"plan": [
-  {"step": 1, "action": {"type": "set_prompt", "value": "the full prompt you designed"}, "note": "Designed from what you asked for"},
-  {"step": 2, "action": {"type": "set_negative_prompt", "value": "the matching negative prompt"}, "note": "Negative prompt"},
-  {"step": 3, "action": {"type": "add_model", "model_type": "checkpoints", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the checkpoint you chose"},
-  {"step": 4, "action": {"type": "add_model", "model_type": "loras", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}, "note": "Add the LoRA you chose"},
-  {"step": 5, "action": {"type": "build_workflow", "name": "fresh-from-queued", "params": {"prompt": "the full prompt", "negative_prompt": "the negative", "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple", "width": 0, "height": 0, "seed": 0, "denoise": 1.0}, "context": "Built from the queued models for this prompt"}, "note": "Build a fresh workflow from the queued models (resolution follows the model)"},
-  {"step": 6, "action": {"type": "launch_pod"}, "note": "Launch the pod (STARTS BILLING) — GPU auto-selected to fit the queued models"},
-  {"step": 7, "action": {"type": "enqueue_generation", "models": [{"type": "checkpoints", "url": "https://real-url-from-building-blocks", "filename": "real-filename"}], "params": {"prompt": "the full prompt", "negative_prompt": "the negative", "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple", "width": 0, "height": 0, "seed": 0, "lora_strength": 0.8}}, "note": "Queue the image generation (the queue worker runs it on the pod)"}
-]}
-```
+Plan structure: a plan is ONE app-plan block holding ONE JSON object whose only top-level key is
+"plan", a LIST of step objects. Each step object carries "step" (its 1-based position), "action"
+(an object whose "type" names one of the action types listed below, together with that type's own
+fields), and "note" (a short plain-English label). A single-image plan carries its steps IN THIS
+ORDER: set_prompt; set_negative_prompt; one add_model step per queued model (each naming its
+model_type, the REAL url, and the exact filename); build_workflow (with its params object and a
+context string); launch_pod (which STARTS BILLING — the app auto-selects a GPU that fits the queued
+models); and finally the generation step — enqueue_generation (with its own models list and params
+object) when queueing, or generate when the workflow is already built. Every string value must obey
+the JSON-ESCAPING HARD RULE above.
 MULTI-IMAGE PLANS (generation queue, user mandate 2026-09-21): for "generate N
 images" requests, emit N enqueue_generation steps — each with its OWN models
 and params (they may differ per image). The queue worker runs them one after
@@ -1191,20 +1166,9 @@ different schema: top-level keys like "app_plan", "launch_pod",
 "model_queue_downloads", "comfyui_workflow_build", "generate", "save_locally",
 "job_instructions_for_ui" are FORBIDDEN — they produce a plan with ZERO runnable
 steps and NOTHING runs (seen live 2026-09-22: a whole generation was lost this
-way). Shape (a complete single-image example — copy this structure exactly):
-
-```app-plan
-{"plan": [
-  {"step": 1, "action": {"type": "set_prompt", "value": "<the full designed prompt>"}, "note": "prompt"},
-  {"step": 2, "action": {"type": "set_negative_prompt", "value": "<negative prompt>"}, "note": "negative"},
-  {"step": 3, "action": {"type": "add_model", "model_type": "diffusion_models", "url": "<REAL url from BUILDING BLOCKS>", "filename": "<exact filename>"}, "note": "diffusion model"},
-  {"step": 4, "action": {"type": "add_model", "model_type": "text_encoders", "url": "<REAL url>", "filename": "<exact filename>"}, "note": "text encoder"},
-  {"step": 5, "action": {"type": "add_model", "model_type": "vae", "url": "<REAL url>", "filename": "<exact filename>"}, "note": "vae"},
-  {"step": 6, "action": {"type": "build_workflow", "name": "fresh-from-queued", "params": {"prompt": "<full prompt>", "negative_prompt": "<negative>", "steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple", "width": 0, "height": 0, "seed": 0, "denoise": 1.0}}, "note": "fresh workflow from the queued models"},
-  {"step": 7, "action": {"type": "launch_pod"}, "note": "launch the pod (the app picks the GPU)"},
-  {"step": 8, "action": {"type": "generate"}, "note": "generate the image"}
-]}
-```
+way). The plan's steps follow the ordered structure described above; every field named there is
+mandatory, and every value must be concrete (real URLs and exact filenames from the BUILDING
+BLOCKS), never a placeholder.
 
 - Every action.type MUST be one of the listed action types (set_prompt,
   set_negative_prompt, add_model, build_workflow, launch_pod,
@@ -1276,8 +1240,7 @@ PLAN RULES:
 - AFTER a generate step, the app WAITS for the generation to finish and
   detects the saved output file. You MAY propose a collect_feedback step so
   the AI learns what they liked/disliked — but ONLY with the EXACT saved
-  output filename in the `output` field (e.g. `{"type": "collect_feedback",
-  "output": "142055_....png"}`). If you do NOT know the exact filename, OMIT
+  output filename in the `output` field. If you do NOT know the exact filename, OMIT
   the step entirely — a collect_feedback with an empty output used to fail
   the whole run (seen live 2026-09-20).
 
@@ -1456,14 +1419,9 @@ you did plainly ("I queued the models", "I launched the pod"). Never say
 "I propose to..." as if waiting for approval, and never claim you did
 something you did not.
 
-EXAMPLE of a complete reply that edits the reference file (follow this
-structure exactly):
-
-I added a section about the MI300X GPU to the reference file.
-
-```app-actions
-{"actions": [{"type": "edit", "target": "knowledge", "find": "## 8. Secrets", "replace": "## 8. User preferences\n\n- Favorite GPU: MI300X (192 GB VRAM).\n\n## 9. Secrets", "reason": "User asked to record their favorite GPU"}]}
-```
+A complete reply that edits the reference file states plainly what you changed, then ends with ONE
+app-actions block whose body is a single JSON object carrying the key "actions" — a list holding
+one edit action object with the keys type, target, find, replace, and reason.
 """
 
 
