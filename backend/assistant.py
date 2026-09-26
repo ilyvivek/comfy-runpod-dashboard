@@ -2371,11 +2371,17 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
                 pass
             # PERSISTED never-again store (user mandate 2026-09-25): the flag
             # survives app restarts via the single stall-history store.
+            # STALL vs VERIFIED-DEAD (fix 2026-09-25): ONLY a URL the app
+            # VERIFIED DEAD (HTTP 404/410) earns this hard flag. A mere
+            # transient STALL is recorded for the stall search but must NOT
+            # condemn a live URL — seen live: a stall on the user's
+            # gold-standard krea2_turbo URL (which answers HTTP 200) made the
+            # AI refuse the model entirely.
             try:
                 if fn:
-                    from backend.stall_history import get_stalled_urls
-                    if u in get_stalled_urls(str(fn)):
-                        return " | ⚠ URL in the NEVER-AGAIN list (stalled or verified dead in a previous session) — DO NOT use this URL; pick a DIFFERENT model with a working link"
+                    from backend.stall_history import get_dead_urls
+                    if u in get_dead_urls(str(fn)):
+                        return " | ⚠ URL VERIFIED DEAD (HTTP 404/410 in a previous session) — DO NOT use this URL; pick a DIFFERENT model with a working link"
             except Exception:
                 pass
             return ""

@@ -229,6 +229,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the never-again list that keeps the stall search proposing NEW URLs.
         ("stall history module (2026-09-23)", "Recorded stalled URL for", "string"),
         ("stall history never-again list (2026-09-23)", "now in the never-again list", "string"),
+        # 2026-09-25 (regression fix, seen live): a transient STALL must NOT
+        # condemn a live URL. A stall is recorded for the stall search only;
+        # ONLY a URL VERIFIED DEAD (404/410) earns the hard "DO NOT use" flag.
+        ("verified-dead URL recorder (2026-09-25)", "Recorded VERIFIED-DEAD URL", "string"),
+        ("dead-only flag list accessor (2026-09-25)", "get_dead_urls", "name"),
+        ("stall-vs-dead docstring (2026-09-25)", "A mere STALL never condemns a live URL", "string"),
     ],
     "backend.main": [
         # 2026-09-25 (user-approved plan): visual-taste apply + log endpoints.
@@ -279,6 +285,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("gpu catalog annotation (2026-09-24)", "blacklisted_clouds", "string"),
     ],
     "backend.assistant": [
+        # 2026-09-25 (regression fix, seen live): the snapshot's dead-URL flag
+        # fires ONLY for a URL the app VERIFIED DEAD (404/410), never for a
+        # transient stall — a stall on the live gold-standard krea2_turbo URL
+        # had made the AI refuse the model.
+        ("snapshot dead-URL flag is verified-dead only (2026-09-25)", "URL VERIFIED DEAD (HTTP 404/410 in a previous session)", "string"),
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
         # 2026-09-25 (bug fix, seen live run ag_4eb6d9b4f8b1): the model emitted
         # set_prompt with the text under "prompt" instead of "value", so the
@@ -456,6 +467,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("request_visual_log action doc (2026-09-25)", "request_visual_log", "string"),
     ],
     "backend.context_fetchers": [
+        # 2026-09-25 (regression fix, seen live): the fetcher's dead-URL flag
+        # fires ONLY for a URL the app VERIFIED DEAD (404/410), never for a
+        # transient stall.
+        ("fetcher dead-URL flag is verified-dead only (2026-09-25)", "URL VERIFIED DEAD (HTTP 404/410 in a previous session)", "string"),
         # 2026-09-25 (user-approved plan): the context-fetch layer — the local
         # data catalog the assistant fetches on demand.
         ("context fetchers module (2026-09-25)", "Context-fetch layer", "string"),
@@ -468,8 +483,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("consent-gated fetchers (2026-09-25)", "CONSENT-GATED", "string"),
         # 2026-09-25 (user mandate: unified store + persisted dead flag): the
         # model-line renderer flags URLs found in the persisted never-again
-        # store, not just the in-memory verified-dead set.
-        ("persisted never-again dead flag (2026-09-25)", "URL in the NEVER-AGAIN list", "string"),
+        # store, not just the in-memory verified-dead set. REGRESSION FIX
+        # (2026-09-25): the flag now fires ONLY for a URL the app VERIFIED DEAD,
+        # never for a transient stall (the old text was "URL in the NEVER-AGAIN
+        # list", which condemned a live URL that had merely stalled).
+        ("persisted verified-dead flag (2026-09-25)", "URL VERIFIED DEAD (HTTP 404/410 in a previous session)", "string"),
     ],
     # 2026-09-25 (user mandate): ONE data store — every data file lives in the
     # exe's folder; source mode resolves to dist/ too (no duplicate stores).

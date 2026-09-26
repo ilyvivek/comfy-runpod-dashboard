@@ -135,13 +135,17 @@ def _dead_flag(url: Any, filename: Any = None) -> str:
     except Exception:
         pass
     # PERSISTED never-again store (user mandate 2026-09-25): survives app
-    # restarts, so a URL the app already verified dead (or that stalled) is
-    # flagged in EVERY session, not just the one that verified it.
+    # restarts, so a URL the app already verified dead is flagged in EVERY
+    # session, not just the one that verified it.
+    # STALL vs VERIFIED-DEAD (fix 2026-09-25): ONLY a URL VERIFIED DEAD
+    # (HTTP 404/410) earns this hard flag — a transient STALL must NOT condemn
+    # a live URL (seen live: a stall on the live gold-standard krea2_turbo URL
+    # made the AI refuse the model).
     try:
         if filename:
-            from backend.stall_history import get_stalled_urls
-            if u in get_stalled_urls(str(filename)):
-                return " | ⚠ URL in the NEVER-AGAIN list (stalled or verified dead in a previous session) — DO NOT use this URL; pick a DIFFERENT model with a working link"
+            from backend.stall_history import get_dead_urls
+            if u in get_dead_urls(str(filename)):
+                return " | ⚠ URL VERIFIED DEAD (HTTP 404/410 in a previous session) — DO NOT use this URL; pick a DIFFERENT model with a working link"
     except Exception:
         pass
     return ""
