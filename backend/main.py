@@ -150,6 +150,29 @@ async def broadcast(event: dict[str, Any]) -> None:
     _fire_listeners_for_event(event)
 
 
+def _record_download_observation(filename: Any, stalled: bool) -> None:
+    """Record a per-URL download observation (stall or success) for the
+    stall-history consecutive rule (redesign 2026-09-26). Never raises.
+
+    A stall is a SPEED event — usually the node, not the URL — so it is only an
+    OBSERVATION. The URL is branded never-again only after 2 consecutive stalls
+    on 2 DIFFERENT trusted GPU+cloud pairs (backend/stall_history.py).
+    """
+    try:
+        fn = str(filename or "").strip()
+        if not fn or fn == "-":
+            return
+        queued = runpod_manager.state.queued_models or []
+        match = next((m for m in queued if (m.get("filename") or "") == fn), None)
+        url = (match or {}).get("url") or ""
+        if not url:
+            return
+        from backend.stall_history import record_observation
+        record_observation(fn, url, runpod_manager.state.gpu_id, runpod_manager.state.cloud_type, stalled)
+    except Exception as exc:
+        logger.info("[Server] Stall-history observation skipped for '%s': %s", filename, exc)
+
+
 async def _relay_boot_progress(data: dict[str, Any]) -> None:
     """Relay LIVE setup progress (download percent/speed/ETA/stall) from the pod.
 
@@ -175,6 +198,9 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
     # NOT captured in the dashboard log, so this is the only per-file record.
     if data.get("stage") == "Downloading models" and data.get("overall_percent") == 100:
         logger.info("[Server] Model download COMPLETE: %s (%s MB).", data.get("current_file") or "-", data.get("downloaded_mb"))
+        # SUCCESS OBSERVATION (redesign 2026-09-26): a completed download breaks
+        # the consecutive-stall chain for this URL.
+        _record_download_observation(data.get("current_file"), False)
     if data.get("failed_files"):
         logger.error(
             "[Server] Boot progress reports FAILED download(s): %s (expected all queued models to succeed). "
@@ -226,14 +252,12 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
                     "type": match.get("type", ""),
                     "size_mb": match.get("size_mb", 0),
                 }
-                # STALL HISTORY (user mandate 2026-09-23, Mods_to_make.md "Now"):
-                # remember this URL as KNOWN-BAD for the model so no future
-                # search ever proposes it again.
-                try:
-                    from backend.stall_history import record_stalled_url
-                    record_stalled_url(name, match.get("url", ""))
-                except Exception as exc:
-                    logger.warning("[Server] Could not record stall history for '%s': %s", name, exc)
+                # STALL OBSERVATION (redesign 2026-09-26): a stall is a SPEED
+                # event, usually caused by the NODE, not the URL. Record it as
+                # an observation (with the GPU+cloud pair) — the URL is only
+                # branded never-again after 2 consecutive stalls on 2 DIFFERENT
+                # trusted GPUs (see backend/stall_history.py).
+                _record_download_observation(name, True)
                 # GPU STATS (2026-09-24): count the stall against the GPU+cloud
                 # pair this pod runs on (diagnostics only — nothing decides from it).
                 try:
@@ -325,6 +349,10 @@ async def _relay_live_download(data: dict[str, Any]) -> None:
             )
     if done:
         logger.info("[Server] Live download COMPLETE: %s (%s MB).", ", ".join(d.get("name") for d in done), ", ".join(str(d.get("downloaded_mb")) for d in done))
+        # SUCCESS OBSERVATIONS (redesign 2026-09-26): completed downloads break
+        # the consecutive-stall chain for their URLs.
+        for _d in done:
+            _record_download_observation(_d.get("name"), False)
     if failed:
         logger.error("[Server] Live download FAILED: %s — these files will be MISSING on the pod.", ", ".join(f.get("name") for f in failed))
         # AUTO-URL-REPAIR (2026-09-21, user mandate): same as boot failures —
@@ -368,13 +396,9 @@ async def _relay_live_download(data: dict[str, Any]) -> None:
                     "type": match.get("type", ""),
                     "size_mb": match.get("size_mb", 0),
                 }
-                # STALL HISTORY (user mandate 2026-09-23): record the live
-                # stall too — boot and live stalls share the same never-again list.
-                try:
-                    from backend.stall_history import record_stalled_url
-                    record_stalled_url(name, match.get("url", ""))
-                except Exception as exc:
-                    logger.warning("[Server] Could not record live stall history for '%s': %s", name, exc)
+                # STALL OBSERVATION (redesign 2026-09-26): same as the boot
+                # relay — a live stall is an observation, not a verdict.
+                _record_download_observation(name, True)
                 logger.warning(
                     "[Server] LIVE download stalled for model '%s' (url=%.120s, type=%s) — relaying to frontend popup.",
                     name, match.get("url", ""), match.get("type", ""),
@@ -2579,12 +2603,11 @@ async def pod_models_search_url(req: ModelSearchUrlRequest) -> dict[str, Any]:
     # already recorded as stalled for this model is EXCLUDED too — the search
     # must never propose a link we already know stalls. The CURRENT stalled URL
     # is recorded first so even a search reopening the popup excludes it.
-    try:
-        from backend.stall_history import record_stalled_url
-        if req.current_url:
-            record_stalled_url(req.filename, req.current_url)
-    except Exception as exc:
-        logger.warning("[Server] Stall search could not record the current URL for '%s': %s", req.filename, exc)
+    # NOTE (redesign 2026-09-26): the stall search no longer records the current
+    # URL as never-again. A stall is a SPEED event (usually the node), and the
+    # stall relay already recorded it as an OBSERVATION. Only a verified-dead
+    # URL (404/410) or 2 consecutive stalls on 2 different trusted GPUs brand a
+    # URL never-again (backend/stall_history.py).
     history_urls = get_stalled_urls(req.filename)
     # VARIANT-AWARE EXCLUSION (fix 2026-09-23, user mandate): every known-bad
     # URL excludes its civitai.red AND civitai.com spellings too — the red twin

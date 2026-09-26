@@ -190,7 +190,7 @@ def _dead_flag(url: Any, filename: Any = None) -> str:
         if filename:
             from backend.stall_history import get_stalled_urls
             if u in get_stalled_urls(str(filename)):
-                return " | ⚠ URL in the NEVER-AGAIN list (stalled or verified dead in a previous session) — DO NOT use this URL; pick a DIFFERENT model with a working link"
+                return " | ⚠ URL in the NEVER-AGAIN list (verified dead, or stalled on 2 different trusted GPUs) — DO NOT use this URL; pick a DIFFERENT model with a working link"
     except Exception:
         pass
     return ""
@@ -762,13 +762,15 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "guidelines_section \"Mood, lighting & atmosphere\", "
     "guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Prompting notes\", "
     "taste_profile, pod_state, queue_state. Then design the 6-concept brainstorm and pick the final "
-    "concept. ROUND 2 (models): ONLY NOW fetch models_search with a BROAD query derived from the final "
-    "concept (models_library is a LAST-RESORT fallback). If a needed guidelines section is not listed, "
-    "fetch guidelines_toc first to see the full list. COMPANION FETCH (HARD RULE): a diffusion-model "
+    "concept. ROUND 2 (models + settings): ONLY NOW fetch models_search with a BROAD query derived from "
+    "the final concept (models_library is a LAST-RESORT fallback), and fetch settings_library if the "
+    "chosen model documents no settings. If a needed guidelines section is not listed, fetch "
+    "guidelines_toc first to see the full list. COMPANION FETCH (HARD RULE): a diffusion-model "
     "(raw UNET) route REQUIRES a text encoder + a VAE queued alongside it — when a diffusion-model route "
     "is a candidate, fetch the companion text encoder + VAE (models_library, model_get, or a targeted "
     "models_search) BEFORE concluding the route is unavailable; never abandon a diffusion route for lack "
-    "of companion URLs without first checking the library.",
+    "of companion URLs without first checking the library, and never choose a self-contained checkpoint "
+    "route MERELY to avoid the companion fetch.",
     "- analyze image(s): taste_profile, image_metadata (if a generated image) — NEVER the model library",
     "- edit guidelines/knowledge/taste/model notes: the EXACT target section first (fetch-before-edit)",
     "- research a model/fact: model_get (if a library model) + web tools",

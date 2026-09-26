@@ -1957,8 +1957,10 @@ The user maintains a LOCAL model library (the BUILDING BLOCKS in your
 snapshot). **SELECTION IS KNOWLEDGE-DRIVEN (user decision 2026-09-24):** judge
 every model ONLY by its OWN knowledge record — purpose, base model, trigger
 words, strengths/weaknesses, works_with/conflicts_with — gathered from online
-lookups, plus what it does for THIS prompt. NO combination is "proven" or
-"known-good"; every image is a fresh judgment.
+lookups, plus what it does for THIS prompt. A model's OWN recorded evidence
+(including a user-verified "gold standard" note or a recorded comparison) IS
+valid justification; the only thing you must not do is copy a whole imported
+recipe's model combination wholesale (you never see recipes anyway).
 
 - **THE MODEL LIBRARY (BUILDING BLOCKS) IS THE ONLY SOURCE of models, LoRAs,
   and settings.** The AI must NEVER browse Civitai/HuggingFace for model
@@ -2781,29 +2783,32 @@ persists even if the pod is later auto-terminated. The user can:
   civarchive-first order applies EVERYWHERE a URL is searched: the stall
   popup, the import autocomplete (_resolve_model_url), the automatic
   dead-URL repair (url_repair), and the pre-launch validation.
-- **STALL HISTORY — never retry a known-bad URL (user mandate 2026-09-23):**
-  every URL that STALLED for a model is recorded permanently (next to the exe,
-  `stall_history.json`) — boot stalls AND live stalls. The stall search
-  EXCLUDES the whole per-model history (not just the current URL), so the AI
-  search and every candidate list can only ever propose NEW links that have
-  never been tried. When you help a user with a stalling model, do not
-  suggest any URL they have already tried — if your search returns only
-  known-bad links, say so honestly and suggest re-hosting (Upload to
-  <provider>) instead.
+- **STALL HISTORY — never retry a known-bad URL (REDESIGNED 2026-09-26):**
+  a URL becomes NEVER-AGAIN in `stall_history.json` (next to the exe) in only
+  TWO ways: (a) the app VERIFIED it dead (HTTP 404/410), or (b) it STALLED on
+  TWO CONSECUTIVE uses on TWO DIFFERENT TRUSTED (high-performing) GPU+cloud
+  pairs. A single slow download is NOT the URL's fault — download speed is
+  dominated by the pod's node/network, so a lone stall is only an OBSERVATION
+  (a successful download between two stalls breaks the chain, and two stalls on
+  the SAME pair never count). The stall search EXCLUDES the whole per-model
+  never-again list, so it can only propose NEW links. When you help a user with
+  a stalling model, do not suggest any URL already in the never-again list — if
+  your search returns only known-bad links, say so honestly and suggest
+  re-hosting (Upload to <provider>) instead.
   SAMPLER/SCHEDULER NAMES (2026-09-25): ComfyUI validates sampler_name and
   scheduler against fixed enums and rejects the WHOLE workflow on a wrong
   value. The app now auto-corrects misspellings against the pod's real enum
   list before every submission (e.g. a missing underscore is normalized), so
   a wrong name can no longer kill a generation — but always prefer the exact
   common names the pod reports.
-  NEVER-AGAIN FLAG (2026-09-25): a model line whose URL carries the
-  "⚠ URL in the NEVER-AGAIN list" or "⚠ URL VERIFIED DEAD" flag has a link
-  the app already saw fail (stalled or HTTP 404) in a PREVIOUS session —
-  never write an add_model step with that URL. The MODEL itself stays fully
-  usable: either use the model's CURRENT library URL when it has no flag, or
-  pick a different model. The app auto-repairs dead links in the background
-  and saves the working replacement to the library, so a flagged URL often
-  heals itself between runs.
+  NEVER-AGAIN FLAG (2026-09-26): a model line whose URL carries the
+  "⚠ URL in the NEVER-AGAIN list" or "⚠ URL VERIFIED DEAD" flag has a link the
+  app VERIFIED dead (HTTP 404/410) or that stalled on 2 consecutive uses on 2
+  different trusted GPUs — never write an add_model step with that URL. The
+  MODEL itself stays fully usable: either use the model's CURRENT library URL
+  when it has no flag, or pick a different model. The app auto-repairs dead
+  links in the background and saves the working replacement to the library, so
+  a flagged URL often heals itself between runs.
   VARIANT FIX (2026-09-23, seen live 15:53-15:55): the civitai.red twin of a
   stalled civitai.com URL serves the BYTE-IDENTICAL file (same version id)
   and redirects to the SAME delivery CDN — both stalled models were offered

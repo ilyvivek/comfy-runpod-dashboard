@@ -1053,8 +1053,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             _filename = str(action.get("filename") or "").strip()
             if _filename:
                 try:
-                    from backend.stall_history import record_stalled_url
-                    _n = record_stalled_url(_filename, url)
+                    from backend.stall_history import record_dead_url
+                    _n = record_dead_url(_filename, url)
                     logger.info("[AgentLoop] Dead URL for '%s' recorded in the never-again store (%d URL(s) known-bad).", _filename, _n)
                 except Exception as _exc:
                     logger.warning("[AgentLoop] Could not record the dead URL for '%s' in the never-again store: %s", _filename, _exc)

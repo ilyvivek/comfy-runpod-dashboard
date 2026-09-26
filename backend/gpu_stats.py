@@ -169,6 +169,27 @@ def record_generation(gpu_id: str, cloud: str, ok: bool) -> None:
     save(data)
 
 
+def is_trusted_pair(gpu_id: str, cloud: str) -> bool:
+    """A pair is TRUSTED (high-performing) when it has >= 5 successful boots
+    AND a success:failure ratio >= 2 (zero failures counts as infinite).
+
+    USER DEFINITION (2026-09-26): used ONLY to decide whether a download stall
+    should be blamed on the URL (see backend/stall_history.py). This is NOT a
+    stall threshold and it never kills or throttles anything (AGENTS.md 5a).
+    """
+    key = _key(gpu_id, cloud)
+    p = load().get("pairs", {}).get(key)
+    if not isinstance(p, dict):
+        return False
+    successes = len(p.get("boot_seconds") or [])
+    failures = int(p.get("boot_failures") or 0)
+    if successes < 5:
+        return False
+    if failures == 0:
+        return True
+    return (successes / failures) >= 2.0
+
+
 def summary() -> list[dict[str, Any]]:
     """Plain-English rows for the GPU Reliability card (the frontend renders these)."""
     data = load()

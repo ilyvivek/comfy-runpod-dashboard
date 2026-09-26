@@ -1125,16 +1125,13 @@ app-plan block, a one-line rationale for EACH AND EVERY model and LoRA you
 queued — what that specific model contributes to THIS image and why it fits
 THIS prompt better than the alternatives you weighed. One bullet per
 model/LoRA, plain text, no worked examples.
-NO COMBINATION IS PROVEN (user mandate 2026-09-24): no combination of models is
-ever "proven", "known-good", or "battle-tested" — every image is a fresh
-judgment. You see NO design history at all, so there is NO past-success
-evidence to justify a pick from. Justify every pick ONLY by the model's OWN
-knowledge record (purpose,
-base family, triggers, strengths/weaknesses, works_with/conflicts_with) and
-what the model DOES for THIS prompt. A rationale citing past success
-("proven stack", "worked before") instead of present fit is an
-INVALID rationale — and a sign you are pattern-matching a bundle instead of
-reading the model knowledge.
+RECORDED EVIDENCE IS VALID JUSTIFICATION (user clarification 2026-09-26): a
+model's OWN knowledge record — its purpose, base family, triggers,
+strengths/weaknesses, works_with/conflicts_with, any recorded comparisons, and
+a user-verified "gold standard" note — IS legitimate evidence for picking it.
+Cite it. The one thing you must NOT do is copy a whole imported recipe's model
+combination wholesale (you never see recipes anyway); every pick must still be
+justified by what the model DOES for THIS prompt.
 UNKNOWN PURPOSE IS NOT A DISQUALIFIER (user decision 2026-09-24): a model whose
 purpose is UNKNOWN is a legitimate candidate. If it plausibly fits the prompt,
 either research it first (model_info / web search) or pick it and SAY its
@@ -2006,6 +2003,10 @@ add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
   prefer the model's BEST/quality preset over its draft/batch preset: at a very low CFG the model
   barely follows the prompt AND the negative prompt is effectively ignored, which is how an
   explicit request can come back clothed.
+- NEVER INVENT NUMERIC SETTINGS (user clarification 2026-09-26): steps, cfg, sampler, scheduler,
+  and resolution must come from the model's OWN knowledge note OR from a settings_library fetch —
+  never from a guess. If the chosen model documents no settings, fetch settings_library before
+  choosing; if it still yields nothing, say so and use the app's quality-first defaults.
 
 AGENT PLAN EXECUTION (how the app runs your plan):
 - A SERVER-SIDE AgentLoop runs your plan step by step, OBSERVES each result, and on a failure
@@ -2122,11 +2123,15 @@ FETCH DISCIPLINE (HARD RULES):
   inputs (guidelines + taste + pod/queue); you then design the concept; ROUND 2 searches for
   models with a query derived from that concept. NEVER search for models before the concept is
   designed — a search with no concept has no query and returns nothing.
-- COMPANION FETCH (HARD RULE): a diffusion-model (raw UNET) route REQUIRES a text encoder + a
-  VAE queued alongside it. When a diffusion-model route is a candidate, you MUST fetch the
+- COMPANION FETCH (HARD RULE): a diffusion-model (raw UNET) route REQUIRES a text encoder +
+  a VAE queued alongside it. When a diffusion-model route is a candidate, you MUST fetch the
   companion text encoder + VAE (via models_library, model_get, or a targeted models_search)
   BEFORE concluding the route is unavailable. NEVER abandon a diffusion-model route for lack of
   companion URLs without first checking the library — the companions are usually already there.
+  DO NOT DODGE THE FETCH (user clarification 2026-09-26): never choose a self-contained
+  checkpoint route MERELY to avoid the companion fetch. Evaluate the best-matching models on
+  their knowledge records; if a diffusion model is the best match for the prompt, fetch its
+  companions and use it. Convenience is not a selection criterion.
 - model_get is NOT a search: it returns the FULL record for the ONE filename you named, and that
   record's first line names that exact file together with its URL. If you named a file and a
   record came back, you HAVE that model — never report it as missing, unfound, or unconfirmed.
@@ -2460,7 +2465,7 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
                 if fn:
                     from backend.stall_history import get_stalled_urls
                     if u in get_stalled_urls(str(fn)):
-                        return " | ⚠ URL in the NEVER-AGAIN list (stalled or verified dead in a previous session) — DO NOT use this URL; pick a DIFFERENT model with a working link"
+                        return " | ⚠ URL in the NEVER-AGAIN list (verified dead, or stalled on 2 different trusted GPUs) — DO NOT use this URL; pick a DIFFERENT model with a working link"
             except Exception:
                 pass
             return ""

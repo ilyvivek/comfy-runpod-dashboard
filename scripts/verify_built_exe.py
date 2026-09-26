@@ -209,10 +209,16 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("agent context-fetch loop (2026-09-25)", "agent round %d/8: executed %d fetch(es)", "string"),
     ],
     "backend.stall_history": [
-        # 2026-09-23 (Mods_to_make.md "Now"): per-model stalled-URL history —
-        # the never-again list that keeps the stall search proposing NEW URLs.
-        ("stall history module (2026-09-23)", "Recorded stalled URL for", "string"),
-        ("stall history never-again list (2026-09-23)", "now in the never-again list", "string"),
+        # 2026-09-26 (user mandate): the stall history was REDESIGNED — a URL is
+        # never-again only when VERIFIED dead (404/410) OR it stalled on 2
+        # consecutive uses on 2 DIFFERENT trusted GPU+cloud pairs. A lone slow
+        # download is only an observation (speed is a node property, not a URL
+        # property). These markers prove the new logic is in the bundle.
+        ("stall history dead-URL record (2026-09-26)", "Recorded VERIFIED-DEAD URL for", "string"),
+        ("stall history never-again list (2026-09-26)", "now in the never-again list", "string"),
+        ("stall history observation record (2026-09-26)", "Stall observed for", "string"),
+        ("stall history 2-trusted-GPU promotion (2026-09-26)", "PROMOTED to never-again", "string"),
+        ("stall history success resets chain (2026-09-26)", "consecutive-stall chain is reset", "string"),
     ],
     "backend.main": [
         # 2026-09-25 (user-approved plan): visual-taste apply + log endpoints.
@@ -274,6 +280,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("plan ends with enqueue_generation (2026-09-25)", "MUST END with enqueue_generation", "string"),
         ("per-LoRA strengths in enqueue params (2026-09-25)", "is DROPPED (the LoRAs then run at the shared default)", "string"),
         ("use the model's documented settings rule (2026-09-25)", "USE THE MODEL'S OWN DOCUMENTED SETTINGS", "string"),
+        # 2026-09-26 (user clarification): never invent numeric settings — fetch
+        # settings_library or use the model's documented settings.
+        ("never-invent-numeric-settings rule (2026-09-26)", "NEVER INVENT NUMERIC SETTINGS", "string"),
         # 2026-09-25 (instruction fix, seen live runs ag_545a556d35ec + ag_c137823b512d):
         # the AI omitted the settings from the enqueue params (the queue rebuilt with
         # Flux-era defaults) and emitted add_model as separate cards beside a plan
@@ -366,7 +375,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the no-combination-is-proven rule + the checklist contradiction fixes.
         ("diverge-then-season process (2026-09-24)", "DIVERGE-THEN-SEASON", "string"),
         ("concept trail requirement (2026-09-24)", "CONCEPT TRAIL", "string"),
-        ("no-combination-is-proven rule (2026-09-24)", "NO COMBINATION IS PROVEN", "string"),
+        ("recorded-evidence-is-valid rule (2026-09-26)", "RECORDED EVIDENCE IS VALID JUSTIFICATION", "string"),
         ("always add_model rule (2026-09-24)", "add_model for an already-present file is FREE", "string"),
         ("model-library snapshot line (2026-09-24)", "MODEL LIBRARY: ", "string"),
         ("unknown-purpose-is-legitimate rule (2026-09-24)", "UNKNOWN PURPOSE IS NOT A DISQUALIFIER", "string"),
@@ -457,6 +466,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # diffusion-model route because it never fetched the companion text
         # encoder + VAE. The rule now requires the companion fetch first.
         ("companion-fetch rule (2026-09-26)", "COMPANION FETCH (HARD RULE)", "string"),
+        # 2026-09-26 (user clarification): close the loophole — never pick a
+        # self-contained checkpoint route merely to avoid the companion fetch.
+        ("companion-fetch no-dodge rule (2026-09-26)", "DO NOT DODGE THE FETCH", "string"),
         ("anti-hallucination hard rules (2026-09-25)", "ANTI-HALLUCINATION (HARD RULES)", "string"),
         # 2026-09-26 (instruction-only fix, seen live run 23:45): the model emitted
         # the fetch block as a LIST OF BARE STRINGS ("fetcher: input") instead of a
@@ -614,6 +626,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-24 (user request): boot-failure counter (a FAILURE = the pod's
         # whole startup over the user's threshold, or never ready).
         ("gpu stats boot-failure record", "BOOT FAILURE recorded", "string"),
+        # 2026-09-26 (user mandate): the trusted-pair helper used by the stall
+        # history to decide whether a stall should be blamed on the URL.
+        ("gpu stats trusted-pair helper (2026-09-26)", "A pair is TRUSTED (high-performing)", "string"),
     ],
     # 2026-09-24 (user request): automatic boot-failure cooldowns.
     "backend.gpu_cooldowns": [
@@ -721,7 +736,7 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "PROMPT SKELETON (user mandate 2026-09-25"),
         # 2026-09-25 (never-again flag): the AI-facing rule for the persisted
         # dead-URL flag on model lines.
-        ("dist/assistant_knowledge.md", "NEVER-AGAIN FLAG (2026-09-25)"),
+        ("dist/assistant_knowledge.md", "NEVER-AGAIN FLAG (2026-09-26)"),
         ("dist/assistant_knowledge.md", "SAMPLER/SCHEDULER NAMES (2026-09-25)"),
         ("dist/assistant_knowledge.md", "BLINDING REMOVED (user decision 2026-09-25)"),
         ("dist/assistant_guidelines.md", "Prompting notes (user mandate 2026-09-25"),

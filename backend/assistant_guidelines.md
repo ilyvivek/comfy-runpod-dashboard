@@ -338,9 +338,12 @@ Guidelines:
   knowledge instead. A model with purpose UNKNOWN is a legitimate candidate —
   research it or pick it saying its purpose is unverified; never skip it just
   because its record is empty. (standing method rule, 2026-09-24)
-- NO COMBINATION IS PROVEN: never justify a pick by past success — every image
-  is a fresh judgment from the model knowledge records. (standing method rule,
-  2026-09-24)
+- RECORDED EVIDENCE IS VALID JUSTIFICATION (user clarification 2026-09-26): a
+  model's OWN knowledge record — purpose, base, triggers, strengths/weaknesses,
+  works_with/conflicts_with, recorded comparisons, a user-verified "gold
+  standard" note — IS legitimate evidence for picking it; cite it. The one
+  thing you must NOT do is copy a whole imported recipe's model combination
+  wholesale (you never see recipes anyway). (standing method rule, 2026-09-26)
 - COMPOSE ONE BEST COMBINATION from the building blocks (checkpoint, LoRAs, and
   each setting value chosen SEPARATELY) and write it out in your reply text with
   the real URLs, so the user can confirm it before the plan runs. Never use a
