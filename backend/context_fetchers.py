@@ -718,7 +718,7 @@ CATALOG_LINES: list[str] = [
 # The request-type map (Tier 0). "Required" = fetch (or explicitly reason why not)
 # before acting. The AI may ALWAYS fetch more than the map lists.
 REQUEST_TYPE_MAP_LINES: list[str] = [
-    "- create image(s): models_search (PREFER this; use models_library only as a FALLBACK if search does not surface what you need), guidelines_essential, taste_profile, pod_state, queue_state",
+    "- create image(s): models_search (PREFER this; use models_library only as a FALLBACK if search does not surface what you need), guidelines_essential, guidelines_section \"Prompt design\", guidelines_section \"LoRA usage\", guidelines_section \"Workflow settings (steps / CFG / sampler / resolution)\", taste_profile, pod_state, queue_state",
     "- analyze image(s): taste_profile, image_metadata (if a generated image) — NEVER the model library",
     "- edit guidelines/knowledge/taste/model notes: the EXACT target section first (fetch-before-edit)",
     "- research a model/fact: model_get (if a library model) + web tools",

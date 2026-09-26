@@ -290,6 +290,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # transient stall — a stall on the live gold-standard krea2_turbo URL
         # had made the AI refuse the model.
         ("snapshot dead-URL flag is verified-dead only (2026-09-25)", "URL VERIFIED DEAD (HTTP 404/410 in a previous session)", "string"),
+        # 2026-09-25 (regression fix, seen live): the plan's final step must be
+        # enqueue_generation (the queue returns instantly); the legacy `generate`
+        # blocks the whole run. Per-LoRA strengths must ride in the enqueue
+        # params; and a single final image should use the model's BEST preset.
+        ("plan ends with enqueue_generation (2026-09-25)", "MUST END with enqueue_generation", "string"),
+        ("per-LoRA strengths in enqueue params (2026-09-25)", "is DROPPED (the LoRAs then run at the shared default)", "string"),
+        ("use the model's documented settings rule (2026-09-25)", "USE THE MODEL'S OWN DOCUMENTED SETTINGS", "string"),
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
         # 2026-09-25 (bug fix, seen live run ag_4eb6d9b4f8b1): the model emitted
         # set_prompt with the text under "prompt" instead of "value", so the
@@ -471,6 +478,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # fires ONLY for a URL the app VERIFIED DEAD (404/410), never for a
         # transient stall.
         ("fetcher dead-URL flag is verified-dead only (2026-09-25)", "URL VERIFIED DEAD (HTTP 404/410 in a previous session)", "string"),
+        # 2026-09-25 (regression fix, seen live): a generation request must fetch
+        # the settings/prompting/LoRA guidance too, not just the essentials —
+        # yesterday's always-sent block carried it, the fetch map did not.
+        ("create-image map requires settings guidelines (2026-09-25)", "guidelines_section \"Workflow settings (steps / CFG / sampler / resolution)\"", "string"),
         # 2026-09-25 (user-approved plan): the context-fetch layer — the local
         # data catalog the assistant fetches on demand.
         ("context fetchers module (2026-09-25)", "Context-fetch layer", "string"),

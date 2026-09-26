@@ -2012,11 +2012,22 @@ mandatory; PROMPT SKELETON self-check line after the concept trail; every prompt
 NSFW; never repeat a scene.
 
 PLAN SHAPE (HARD RULE — the ORDER is mandatory): set_prompt → set_negative_prompt →
-add_model (real URLs) → build_workflow → launch_pod → generate (or enqueue_generation).
+add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
 - add_model MUST come BEFORE launch_pod: models are queued WITHOUT a pod; launch_pod boots the
   pod WITH the queued models. A pod launched while the queue is empty is REFUSED.
-- The plan MUST END with generate or enqueue_generation. build_workflow only BUILDS the graph;
-  it does NOT generate. A plan that stops at build_workflow produces NO image.
+- The plan MUST END with enqueue_generation — the GENERATION QUEUE. The app returns INSTANTLY and
+  the pod generates in the background (exactly the manual flow), so the run completes in seconds.
+  Use the legacy `generate` action ONLY when there is genuinely no queue: `generate` BLOCKS the
+  whole run until the image is saved (minutes), which stalls the plan. build_workflow only BUILDS
+  the graph; it does NOT generate. A plan that stops at build_workflow produces NO image.
+- Put the per-LoRA strengths in the FINAL enqueue_generation step's params as
+  "lora_strengths": {"<filename>": <number>} — a strength written ONLY into build_workflow.params
+  is DROPPED (the LoRAs then run at the shared default). Keep steps/cfg in build_workflow.params
+  too so the graph is built with them.
+- USE THE MODEL'S OWN DOCUMENTED SETTINGS (from its knowledge note). For a SINGLE FINAL image
+  prefer the model's BEST/quality preset over its draft/batch preset: at a very low CFG the model
+  barely follows the prompt AND the negative prompt is effectively ignored, which is how an
+  explicit request can come back clothed.
 
 AGENT PLAN EXECUTION (how the app runs your plan):
 - A SERVER-SIDE AgentLoop runs your plan step by step, OBSERVES each result, and on a failure
