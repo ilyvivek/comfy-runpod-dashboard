@@ -524,15 +524,15 @@ NOT acceptable for this quality bar unless the user explicitly demands a
 legacy workflow. Use these as a rough guide only — the exact requirement
 depends on the selected model and resolution.
 
-**RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20):** the app's
-workflow builder defaults to the SELECTED model's max resolution at 16:9 —
-Krea-2 → **2048×1152 (2K)** — CHANGED from 4K UHD (3840×2160) on 2026-09-20
-after the 18:06 run produced a blurry, overexposed, doll-like face: Krea-2
-turbo is trained around 1K and cannot invent 4K detail directly; 2K is the
-largest it renders cleanly. Flux → 2048×1152, SDXL → 1536×864, SD 1.5 →
-1024×576, unknown → 2048×1152. The BUILDING BLOCKS show each model's
-`max_resolution`. NEVER pick a model because of its resolution, and only set a
-specific width/height when the user asked for a specific size. The GPU ladder
+**RESOLUTION IS NOT YOURS TO SET (user mandate 2026-09-26):** NEVER set a
+resolution, width, or height — omit them entirely, and never deliberate about
+resolution. The app's workflow builder ALWAYS uses the SELECTED model's max
+resolution at 16:9 — Krea-2 → **2048×1152 (2K)** — CHANGED from 4K UHD
+(3840×2160) on 2026-09-20 after the 18:06 run produced a blurry, overexposed,
+doll-like face: Krea-2 turbo is trained around 1K and cannot invent 4K detail
+directly; 2K is the largest it renders cleanly. Flux → 2048×1152, SDXL →
+1536×864, SD 1.5 → 1024×576, unknown → 2048×1152. The BUILDING BLOCKS show each
+model's `max_resolution`. NEVER pick a model because of its resolution. The GPU ladder
 is RESOLUTION-AWARE: a 2K Krea-2 set fits a 24 GB card (RTX 3090/4090, ~$0.22–
 0.69/hr) — the 4K-era 48 GB+ requirement (A6000/A40/L40) no longer applies.
 
@@ -927,7 +927,7 @@ bridge):
 - `set_cfg` — set CFG
 - `set_sampler` — set the sampler
 - `set_scheduler` — set the scheduler
-- `set_resolution` — set the resolution
+- `set_resolution` — set the resolution (do NOT use — the app derives resolution from the model)
 - `set_lora_trigger` — set LoRA trigger words
 - `set_lora_strength` — set LoRA strength
 - `set_workflow` — FORBIDDEN (user mandate 2026-08-31). You NEVER select a
@@ -1296,13 +1296,14 @@ can DIAGNOSE and emit the fix. So:
   FORBIDDEN — you have NO GPU control; the user or the app decides the GPU.
 - FORM-FILL CANONICAL RULE (user mandate 2026-09-23): a generation plan carries
   ONLY TWO form-fill steps — set_prompt and set_negative_prompt. ALL settings
-  (steps, cfg, sampler, scheduler, seed, resolution, lora_strength) ride inside
+  you choose (steps, cfg, sampler, scheduler, seed, lora_strength) ride inside
   build_workflow params and enqueue_generation params, where the app applies
   them. Pick the values ONCE — appropriate to the SELECTED model's family and
   its knowledge record — and put them in those params. NEVER emit set_steps /
   set_cfg / set_sampler /
   set_scheduler / set_seed / set_resolution as plan steps — they are redundant
-  duplicates that cost planning time.
+  duplicates that cost planning time. Resolution is NOT a setting you choose —
+  omit it (the app derives it from the model).
 - SELECT MODELS AUTONOMOUSLY — NEVER ask the user to pick. You are the agent;
   the user only gives the prompt; the run executes automatically. Compose ONE best
   combination from the library's building blocks yourself, then emit concrete
@@ -1401,11 +1402,11 @@ minutes from the user's prompt. Keep your reply SHORT so the plan streams fast:
 - Queue as many LoRAs as the image needs — there is NO limit (user mandate
   2026-09-21). The diffusion model + text encoder + vae are required; LoRAs
   are optional flavor — use the ones that best serve the image.
-- Do NOT add optional steps like set_resolution unless the user asked for a
-  specific size — the workflow builder defaults to the SELECTED model's max
-  resolution at 16:9. RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate
-  2026-09-20): never pick a model because of its resolution; use the selected
-  model's max (shown in the BUILDING BLOCKS as `max_resolution`).
+- NEVER set a resolution, width, or height — omit them entirely, and never
+  deliberate about resolution. The workflow builder ALWAYS uses the SELECTED
+  model's max resolution at 16:9. RESOLUTION ALWAYS FOLLOWS THE MODEL (user
+  mandate 2026-09-20): never pick a model because of its resolution; use the
+  selected model's max (shown in the BUILDING BLOCKS as `max_resolution`).
 - Keep every step note to a few words.
 
 ### FULL PLAN, ALL THE WAY TO GENERATION (MANDATORY)
@@ -1441,9 +1442,10 @@ set_prompt → set_negative_prompt → add_model (real URLs) → build_workflow 
   approval), so a plan whose models are separate cards finds an EMPTY queue at
   build_workflow and fails.
 - THE ENQUEUE JOB IS SELF-CONTAINED: the enqueue_generation params MUST repeat
-  the prompt, the negative_prompt, AND the numeric settings (steps / cfg /
-  sampler / scheduler / resolution) — the queue worker builds the graph from the
-  JOB's params ALONE, so anything omitted falls back to generic defaults.
+  the prompt, the negative_prompt, AND the numeric settings you chose (steps /
+  cfg / sampler / scheduler) — the queue worker builds the graph from the JOB's
+  params ALONE, so anything omitted falls back to generic defaults. Do NOT
+  include resolution — the app derives it from the model.
 
 ### PLAN FORMAT (HARD RULE, 2026-09-21)
 
@@ -2072,10 +2074,11 @@ recipe's model combination wholesale (you never see recipes anyway).
   debug from them immediately.
 - **FORM-FILL CANONICAL RULE (user mandate 2026-09-23):** a generation plan
   carries ONLY set_prompt + set_negative_prompt as form-fill steps. ALL
-  settings (steps, cfg, sampler, scheduler, seed, resolution, lora_strength)
+  settings you choose (steps, cfg, sampler, scheduler, seed, lora_strength)
   ride inside build_workflow params and enqueue_generation params. NEVER emit
   set_steps / set_cfg / set_sampler / set_scheduler / set_seed / set_resolution
-  as plan steps.
+  as plan steps. Resolution is NOT a setting you choose — omit it (the app
+  derives it from the model).
 - **"Use" button (user-side only):** when the USER clicks "Use" on a saved
   item in the dashboard, the app submits that stored graph, queues its models,
   and pre-fills its custom-node git URLs. That graph contains its own

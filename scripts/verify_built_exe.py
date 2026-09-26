@@ -283,6 +283,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-26 (user clarification): never invent numeric settings — fetch
         # settings_library or use the model's documented settings.
         ("never-invent-numeric-settings rule (2026-09-26)", "NEVER INVENT NUMERIC SETTINGS", "string"),
+        # 2026-09-26 (user mandate): resolution is app-owned — the AI must never
+        # set it or deliberate about it.
+        ("resolution-is-not-yours-to-set rule (2026-09-26)", "RESOLUTION IS NOT YOURS TO SET", "string"),
+        # 2026-09-26 (user mandate): read the chosen models' full records before
+        # finalizing a generation plan.
+        ("read-chosen-models-records rule (2026-09-26)", "READ THE CHOSEN MODELS' RECORDS", "string"),
         # 2026-09-25 (instruction fix, seen live runs ag_545a556d35ec + ag_c137823b512d):
         # the AI omitted the settings from the enqueue params (the queue rebuilt with
         # Flux-era defaults) and emitted add_model as separate cards beside a plan
@@ -764,6 +770,8 @@ def main() -> int:
         # 2026-09-26 (instruction fix): the companion-fetch rule in the
         # knowledge manual's context-fetch protocol section.
         ("dist/assistant_knowledge.md", "COMPANION FETCH (HARD"),
+        # 2026-09-26 (user mandate): resolution is app-owned (backend + dist synced).
+        ("dist/assistant_knowledge.md", "RESOLUTION IS NOT YOURS TO SET"),
     ]
     for path, marker in data_file_markers:
         try:
