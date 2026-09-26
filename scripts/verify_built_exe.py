@@ -161,6 +161,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-23 (user-approved plan): model-page description fetch.
         ("model description fetch (2026-09-23)", "fetch_model_description", "name"),
         ("description cleaner (2026-09-23)", "_clean_description", "name"),
+        # 2026-09-26 (root-cause fix): Civitai's `type` is a COARSE category
+        # ("Checkpoint" for ANY full model, including raw UNETs). The `baseModel`
+        # is the precise signal — a raw-UNET base (Krea 2, ZImageTurbo) is
+        # classified as diffusion_models AT THE SOURCE so the library stores the
+        # correct type from the moment the model is added.
+        ("raw-UNET base classifier (2026-09-26)", "_is_raw_unet_base", "name"),
+        ("raw-UNET base set (2026-09-26)", "_RAW_UNET_BASE_MODELS", "name"),
+        ("raw-UNET source reclassification (2026-09-26)", "classifying it as diffusion_models", "string"),
     ],
     "backend.agent_loop": [
         # 2026-09-25 (user-approved plan): visual-taste actions refused inside

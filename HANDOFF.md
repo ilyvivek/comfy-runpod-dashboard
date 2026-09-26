@@ -3018,6 +3018,19 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3BT. SESSION 156 (cont.) — ROOT-CAUSE FIX: CLASSIFY RAW UNETs FROM baseModel AT THE SOURCE (2026-09-26)
+
+STATUS: DONE in code (exe REBUILT, ALL MARKERS IN BUNDLE). PENDING: user verification.
+
+WHAT CHANGED (root-cause fix — correct classification the FIRST time, NOT a safety net):
+1. backend/civitai.py: new `_RAW_UNET_BASE_MODELS` set + `_is_raw_unet_base()` helper; `_describe()` now reclassifies a Civitai "Checkpoint" whose `baseModel` is a raw-UNET architecture (Krea 2, ZImageTurbo) as `diffusion_models` AT THE SOURCE — so the library stores the correct type from the moment the model is added.
+2. ONE-TIME DATA MIGRATION (ran + deleted): corrected 7 existing model entries + 12 recipe model-list references from `checkpoints` to `diffusion_models` (the krea2-named raw-UNET files). Idempotent (re-run reports "nothing to change"). The 3 files fixed manually earlier (finepornV4 v30/v3FIX, zImageTurbo) were already correct.
+3. scripts/verify_built_exe.py: +3 markers (the classifier, the base set, the reclassification log line).
+
+WHY: Civitai's `type` is a COARSE category — verified live: model-versions 3154483/3150054/2442439 all return `type='Checkpoint'` but `baseModel='Krea 2'`/`'ZImageTurbo'`. The `baseModel` is the precise signal. The pre-existing runtime reclassifier (`_is_krea2_diffusion`, added 2026-09-01 — BEFORE the fetch upgrades) is LEFT WORKING (user directive).
+
+VERIFY: py_compile PASS; migration idempotent; build → ALL MARKERS IN BUNDLE.
+
 ### 3BS. SESSION 156 (cont.) — ROOT CAUSE OF THE MIS-TYPED MODELS + MANUAL DATA FIX (2026-09-26)
 
 ROOT CAUSE (verified): the app maps Civitai's `type` field to a ComfyUI folder via `TYPE_TO_FOLDER` (backend/civitai.py:59): `"Checkpoint" -> "checkpoints"`. Civitai's taxonomy labels ANY full image-generation model as "Checkpoint" — including RAW UNETs (Krea 2, ZImageTurbo) that ship WITHOUT a bundled CLIP/VAE. So the app stores them as `checkpoints`, the graph uses CheckpointLoaderSimple, and ComfyUI fails with "clip input is invalid: None". The app IS getting the info accurately from Civitai — but Civitai's `type` is a COARSE category that does not distinguish a full checkpoint from a raw UNET. The distinguishing signal is the `base_model` field ("Krea 2", "ZImageTurbo"). The app already has a runtime reclassifier (`_is_krea2_diffusion`, backend/recipe_library.py:1275) but it matches by FILENAME (contains "krea2" / starts with "realismbystableyogi"), so files whose names lack "krea2" slip through.

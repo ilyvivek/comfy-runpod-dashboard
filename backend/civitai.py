@@ -67,6 +67,37 @@ TYPE_TO_FOLDER: dict[str, str] = {
     "TextualInversion": "embeddings",
 }
 
+# RAW-UNET BASE MODELS (root-cause fix 2026-09-26): Civitai's `type` field is a
+# COARSE category — it labels ANY full image-generation model "Checkpoint",
+# including RAW UNETs that ship WITHOUT a bundled CLIP/VAE. Loading such a file
+# via CheckpointLoaderSimple fails with "clip input is invalid: None" (seen
+# live 2026-09-26: finepornV4 v3FIX + zImageTurbo_turbo). The `baseModel` field
+# IS the precise signal: these architectures' Civitai "checkpoints" are raw
+# UNETs and MUST load via UNETLoader + CLIPLoader + VAELoader. Classify them as
+# diffusion_models AT THE SOURCE so the library stores the correct type from the
+# moment the model is added (no mis-typing ever occurs).
+_RAW_UNET_BASE_MODELS: set[str] = {
+    "krea 2",
+    "zimageturbo",
+    "z-image",
+    "z image",
+}
+
+
+def _is_raw_unet_base(base_model: str) -> bool:
+    """True when a Civitai `baseModel` is a raw-UNET architecture.
+
+    These architectures' Civitai "Checkpoint" models are raw UNETs (no bundled
+    CLIP/VAE), so they must be stored as diffusion_models. Matches the exact
+    names plus family prefixes so future releases are covered.
+    """
+    b = (base_model or "").strip().lower()
+    if not b:
+        return False
+    if b in _RAW_UNET_BASE_MODELS:
+        return True
+    return b.startswith("krea 2") or b.startswith("zimage")
+
 # Human-readable NSFW labels. VERIFIED LIVE (2026-08-25): `nsfwLevel` is a
 # BITMASK (real values 3 = SFW+Mild-ish, 7 = up-to-Mature were observed), so
 # the label is decoded from the highest set bit, not an exact match.
@@ -235,6 +266,18 @@ def _describe(model_name: str, model_type: str, version: dict[str, Any],
     """Build the uniform resolve/search result shape from verified fields."""
     file = _pick_file(version)
     folder = TYPE_TO_FOLDER.get(model_type or "")
+    # RAW-UNET RECLASSIFICATION (root-cause fix 2026-09-26): a Civitai
+    # "Checkpoint" whose baseModel is a raw-UNET architecture is NOT a full
+    # checkpoint — store it as diffusion_models so the graph uses UNETLoader
+    # (CheckpointLoaderSimple would fail with "clip input is invalid: None").
+    _base = str(version.get("baseModel") or "")
+    if folder == "checkpoints" and _is_raw_unet_base(_base):
+        logger.info(
+            "[Civitai] '%s' is a Civitai 'Checkpoint' on baseModel '%s' — a RAW UNET "
+            "(no bundled CLIP/VAE); classifying it as diffusion_models.",
+            model_name, _base,
+        )
+        folder = "diffusion_models"
     size_kb = file.get("sizeKB") if file else None
     raw_download_url = version.get("downloadUrl") or (file or {}).get("downloadUrl", "")
     return {
