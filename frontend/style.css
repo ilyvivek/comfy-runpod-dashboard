@@ -3072,19 +3072,6 @@ body.resizing .topbar { transition: none; }
     outline: 2px solid rgba(52, 211, 153, 0.6);
     outline-offset: 2px;
 }
-/* The hint is a PSEUDO-ELEMENT so it never pollutes the copied transcript
-   (the transcript builder reads textContent, which excludes ::after). */
-.msg-user.msg-user-clickable::after {
-    content: "🔍 view prompt";
-    display: block;
-    margin-top: 6px;
-    font-size: 10.5px;
-    letter-spacing: 0.3px;
-    color: var(--text-2);
-    opacity: 0.7;
-}
-.msg-user.msg-user-clickable:hover::after { color: var(--accent); opacity: 1; }
-
 .prompt-modal {
     width: min(1000px, 96vw);
     height: min(820px, 92vh);
