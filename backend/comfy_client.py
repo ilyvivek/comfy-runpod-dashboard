@@ -34,6 +34,10 @@ class ComfyClient:
         self.base_url = base_url.rstrip("/")
         self.client_id = str(uuid.uuid4())
         self._http = httpx.AsyncClient(timeout=60.0)
+        # NODE CLASS NAMES (user request 2026-09-26): the last submitted graph,
+        # kept so the progress stream can label each executing node with its
+        # class_type (e.g. "KSampler") for the dashboard's node indicator.
+        self._last_workflow: dict[str, Any] = {}
         logger.info("[ComfyClient] Created client for %s (browser session id %s).", self.base_url, self.client_id)
 
     # ------------------------------------------------------------------ Workflow injection
@@ -768,6 +772,9 @@ class ComfyClient:
         # process died mid-load". This logs the EXACT graph so the next
         # failure of this shape is diagnosable from dashboard.log alone.
         ComfyClient.fingerprint(workflow)
+        # Remember the graph so listen_progress can label executing nodes with
+        # their class_type (user request 2026-09-26).
+        self._last_workflow = workflow
         payload = {"prompt": workflow, "client_id": self.client_id}
         resp = await self._http.post(f"{self.base_url}/prompt", json=payload)
         if resp.status_code != 200:
@@ -1039,6 +1046,16 @@ class ComfyClient:
                             if on_event:
                                 on_event(event)
                             break
+                        # NODE CLASS NAME (user request 2026-09-26): attach the
+                        # node's class_type (e.g. "KSampler") so the dashboard can
+                        # show "Running node 3 (KSampler)" instead of a bare id.
+                        try:
+                            _node_def = (self._last_workflow or {}).get(str(node)) or {}
+                            _cls = _node_def.get("class_type")
+                            if _cls:
+                                data["node_class"] = str(_cls)
+                        except Exception:
+                            pass
                         logger.info("[ComfyClient] Executing node %s ...", node)
                     elif mtype == "execution_error" and data.get("prompt_id") == prompt_id:
                         logger.error("[ComfyClient] EXECUTION ERROR on node %s: %s — %s", data.get("node_id"), data.get("exception_type"), data.get("exception_message"))

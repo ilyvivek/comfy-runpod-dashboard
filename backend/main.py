@@ -1687,6 +1687,10 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             set_last_generation_error("")
         except Exception:
             pass
+        # WORKFLOW ACCEPTED (user request 2026-09-26): ComfyUI accepted the
+        # graph and returned a prompt_id — tell the dashboard so the per-job
+        # "Workflow accepted" light turns green.
+        await broadcast({"type": "workflow_accepted", "data": {"prompt_id": prompt_id}})
     except Exception as exc:
         await _active_client.close()
         _active_client = None
@@ -1709,6 +1713,9 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         _outcome: dict[str, Any] = {"ok": False, "error": "generation ended without a result"}
         try:
             await _active_client.listen_progress(prompt_id, on_event=lambda e: asyncio.create_task(broadcast(e)))
+            # GALLERY DOWNLOAD STARTED (user request 2026-09-26): the image is
+            # about to be fetched from the pod to the local gallery.
+            await broadcast({"type": "gallery_download_started", "data": {"prompt_id": prompt_id}})
             saved = await _active_client.download_outputs(prompt_id)
             # EXPERIMENT INTENT (user mandate 2026-09-20): when the AI's
             # experiment plan put an "intent" on this generate step (what THIS

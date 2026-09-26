@@ -85,27 +85,61 @@
                          verifier depend on them). -->
                     <div class="glass card status-card status-card-template" id="status-card" hidden>
                         <div class="gen-progress-head">
-                            <span class="gen-progress-title"><span class="gen-progress-dot"></span>Generation</span>
+                            <span class="gen-progress-title">Generation</span>
                             <span class="gen-progress-meta"></span>
                         </div>
-                        <div class="status-card-top">
-                            <!-- Boot lights: the four stages with their text labels.
-                                 The .boot-label spans MUST stay in the DOM (app.js
-                                 reads their text at startup). -->
-                            <div class="boot-stages" id="boot-stages" hidden>
-                                <div class="boot-stage" data-stage="1" title="Preparing the launch template"><span class="boot-dot"></span><span class="boot-label">Preparing the launch template</span></div>
-                                <div class="boot-stage" data-stage="2" title="Waiting for the pod to start"><span class="boot-dot"></span><span class="boot-label">Waiting for the pod to start</span></div>
-                                <div class="boot-stage" data-stage="3" title="Waiting for ComfyUI to come online"><span class="boot-dot"></span><span class="boot-label">Waiting for ComfyUI to come online</span></div>
-                                <div class="boot-stage" data-stage="4" title="Checking downloaded models"><span class="boot-dot"></span><span class="boot-label">Checking downloaded models</span></div>
+                        <!-- TWO-COLUMN TRACKER (user request 2026-09-26):
+                             LEFT  = one-time pod setup (3 lights + a download bar)
+                             RIGHT = the current job (4 lights + 2 node indicators
+                                     + a step bar), which RESETS per queued job. -->
+                        <div class="gen-columns">
+                            <div class="gen-col gen-col-setup">
+                                <div class="gen-col-head">Pod setup</div>
+                                <div class="setup-light" data-light="1">
+                                    <span class="light-dot"></span>
+                                    <span class="light-label">Creating launch template...</span>
+                                </div>
+                                <div class="setup-light" data-light="2">
+                                    <span class="light-dot"></span>
+                                    <span class="light-label">Waiting to download models</span>
+                                </div>
+                                <div class="setup-download">
+                                    <div class="setup-dl-count"></div>
+                                    <div class="progress-track"><div class="progress-fill setup-dl-fill"></div></div>
+                                    <div class="setup-dl-detail"></div>
+                                </div>
+                                <div class="setup-light" data-light="3">
+                                    <span class="light-dot"></span>
+                                    <span class="light-label">Waiting to launch ComfyUI...</span>
+                                </div>
                             </div>
-                            <button class="btn btn-ghost btn-small open-logs-btn" id="btn-open-logs" title="Open the Diagnostics window (app log + pod log)">🧾 Logs</button>
+                            <div class="gen-col gen-col-job">
+                                <div class="gen-col-head">Current job</div>
+                                <div class="job-light" data-light="1">
+                                    <span class="light-dot"></span>
+                                    <span class="light-label">Waiting for ComfyUI</span>
+                                </div>
+                                <div class="node-indicator job-node-1" hidden></div>
+                                <div class="job-light" data-light="2">
+                                    <span class="light-dot"></span>
+                                    <span class="light-label">Waiting to generate...</span>
+                                </div>
+                                <div class="job-progress">
+                                    <div class="progress-track"><div class="progress-fill job-step-fill"></div></div>
+                                </div>
+                                <div class="node-indicator job-node-2" hidden></div>
+                                <div class="job-light" data-light="3">
+                                    <span class="light-dot"></span>
+                                    <span class="light-label">Waiting to download...</span>
+                                </div>
+                                <div class="job-light" data-light="4">
+                                    <span class="light-dot"></span>
+                                    <span class="light-label">Waiting for download...</span>
+                                </div>
+                            </div>
                         </div>
-                        <div class="topbar-progress">
-                            <div class="progress-track">
-                                <div class="progress-fill" id="progress-fill"></div>
-                            </div>
-                            <span class="progress-label" id="progress-label">Idle — no generation running</span>
-                            <span class="progress-pct" id="progress-pct"></span>
+                        <div class="status-card-top">
+                            <button class="btn btn-ghost btn-small open-logs-btn" id="btn-open-logs" title="Open the Diagnostics window (app log + pod log)">🧾 Logs</button>
                         </div>
                         <div class="topbar-alerts" id="topbar-alerts">
                             <div class="progress-detail" id="progress-detail" hidden></div>

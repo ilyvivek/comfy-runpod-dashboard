@@ -53,6 +53,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("pre-connect /history failure check (2026-09-24)", "ALREADY FAILED on the pod before the progress stream connected", "string"),
         ("real-error guard in stall watchdog (2026-09-24)", "ComfyUI execution error (from /history)", "string"),
         ("_prompt_history_status helper (2026-09-24)", "_prompt_history_status", "name"),
+        # 2026-09-26 (user request): the executing event carries the node's
+        # class_type so the dashboard shows "Running node 3 (KSampler)".
+        ("node class name on executing (2026-09-26)", "node_class", "string"),
     ],
     "backend.runpod_manager": [
         # 2026-09-24 (Mods_to_make.md line 19): stray-pod scanner — READ-ONLY
@@ -60,6 +63,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # own (seen live need: the user had to open the RunPod console to
         # check for stray billing).
         ("stray-pod scanner list (2026-09-24)", "Pod scan: %d pod(s) on the account", "string"),
+        # 2026-09-26 (user request): the boot-progress event carries the model
+        # count so the dashboard can show "3 of 5 models".
+        ("boot model count in progress (2026-09-26)", "files_total", "string"),
         ("stray-pod terminate guard (2026-09-24)", "That is this session's own pod", "string"),
         ("deploy ladder walks past transient RunPod errors (2026-09-13)", "hit a TRANSIENT RunPod error", "string"),
         ("per-job VRAM floor (2026-09-21)", "Per-job VRAM floor", "string"),
@@ -230,6 +236,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # module-level pod-ready relay shared by the manual, agent, and
         # queue-worker launch paths.
         ("shared pod-ready relay (2026-09-24)", "Pod-ready already announced for this launch", "string"),
+        # 2026-09-26 (user request): two new per-job progress events for the
+        # two-column generation tracker.
+        ("workflow accepted event (2026-09-26)", "workflow_accepted", "string"),
+        ("gallery download started event (2026-09-26)", "gallery_download_started", "string"),
         # 2026-09-25 (user-approved blind-spot fix): per-LoRA strengths read
         # from params.lora_strengths (negative values allowed for sliders).
         # 2026-09-25 (no-interference mandate): the log text now says VERBATIM

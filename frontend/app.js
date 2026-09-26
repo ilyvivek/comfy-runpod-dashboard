@@ -324,14 +324,10 @@ function updatePodUi(status) {
     $("btn-generate").disabled = status.status !== "running" || state.generating;
     updatePodLogVisibility(status.status);
 
-    // Hide the boot-stage checklist once the session is over (nothing to show).
-    // UI refinement (2026-09-26): also FREEZE the active generation card in
-    // place as a record when the pod stops. Freeze FIRST so the frozen card
-    // keeps its boot lights; the hide below then targets the hidden template.
+    // UI refinement (2026-09-26): FREEZE the active generation card in place as
+    // a record when the pod stops (the two-column tracker keeps its final state).
     if (status.status === "offline") {
         if (activeProgressCard) freezeProgressCard("ended");
-        const bs = getProgressEl(".boot-stages");
-        if (bs) bs.hidden = true;
     }
 
     // SYNC THE GPU DROPDOWN TO THE ACTUAL RUNNING GPU (user report 2026-08-25):
@@ -526,22 +522,23 @@ function connectProgressWs() {
     };
 }
 
-/* Pod boot staged progress (events come from the backend over the websocket).
-   Stages before the reported one are done; later ones go back to pending. */
-const bootStageEls = [...document.querySelectorAll("#boot-stages .boot-stage")];
-const bootDefaultLabels = Object.fromEntries(
-    bootStageEls.map((el) => [el.dataset.stage, el.querySelector(".boot-label").textContent])
-);
-
 /* ---------- Per-generation progress card (UI refinement 2026-09-26) ----------
    The old always-visible status card is now a HIDDEN TEMPLATE (#status-card).
    Each generation gets its OWN card, cloned from the template and inserted
    INLINE below that generation's plan card. The clone's IDs are STRIPPED so
    getElementById can never resolve to the hidden template (which would make
    every update silently go nowhere). All progress functions below target the
-   ACTIVE card through getProgressEl(). */
-let activeProgressCard = null;   // { root, startedAt, timer }
+   ACTIVE card through getProgressEl().
+
+   TWO-COLUMN TRACKER (user request 2026-09-26):
+     LEFT  = one-time pod setup (3 lights + a model-download bar)
+     RIGHT = the current job (4 lights + 2 node indicators + a step bar),
+             which RESETS for each queued job. */
+let activeProgressCard = null;   // { root, startedAt, timer, runId, jobId }
 let activeGenBlock = null;       // the .gen-block wrapper for the current generation
+// AGENT ACTIONS DROPDOWN (user request 2026-09-26): the body of the plan
+// card's collapsed "Agent actions" <details>. Agent step lines append here.
+let activeAgentActionsBody = null;
 
 function _stripIds(root) {
     if (root.removeAttribute) root.removeAttribute("id");
@@ -559,9 +556,134 @@ function getProgressEl(sel) {
     return tmpl ? tmpl.querySelector(sel) : null;
 }
 
-function _progressStageEls() {
-    const container = getProgressEl(".boot-stages");
-    return container ? [...container.querySelectorAll(".boot-stage")] : [];
+/* ---------- Light helpers (two-column tracker) ---------- */
+function _setupLight(root, n) {
+    return root ? root.querySelector(`.gen-col-setup .setup-light[data-light="${n}"]`) : null;
+}
+function _jobLight(root, n) {
+    return root ? root.querySelector(`.gen-col-job .job-light[data-light="${n}"]`) : null;
+}
+/* Set a light's state (off|active|done|failed) and optionally its label. */
+function _setLight(el, state, label) {
+    if (!el) return;
+    el.classList.remove("off", "active", "done", "failed");
+    el.classList.add(state);
+    if (label != null) {
+        const lbl = el.querySelector(".light-label");
+        if (lbl) lbl.textContent = label;
+    }
+}
+function _setSetupLight(n, state, label) {
+    _setLight(_setupLight(activeProgressCard && activeProgressCard.root, n), state, label);
+}
+function _setJobLight(n, state, label) {
+    _setLight(_jobLight(activeProgressCard && activeProgressCard.root, n), state, label);
+}
+/* Show/hide a node indicator line (e.g. "Running node 3 (KSampler)"). */
+function _setNodeIndicator(which, text) {
+    const root = activeProgressCard && activeProgressCard.root;
+    if (!root) return;
+    const el = root.querySelector(`.job-node-${which}`);
+    if (!el) return;
+    if (text) { el.textContent = text; el.hidden = false; }
+    else { el.textContent = ""; el.hidden = true; }
+}
+
+/* Reset the LEFT (setup) column to its initial grey state. */
+function _resetSetupColumn() {
+    _setSetupLight(1, "off", "Creating launch template...");
+    _setSetupLight(2, "off", "Waiting to download models");
+    _setSetupLight(3, "off", "Waiting to launch ComfyUI...");
+    const root = activeProgressCard && activeProgressCard.root;
+    if (root) {
+        const fill = root.querySelector(".setup-dl-fill");
+        if (fill) fill.style.width = "0%";
+        const count = root.querySelector(".setup-dl-count");
+        if (count) count.textContent = "";
+        const detail = root.querySelector(".setup-dl-detail");
+        if (detail) detail.textContent = "";
+    }
+}
+/* Snap the LEFT column to all-green (pod already running / setup done). */
+function _snapSetupGreen() {
+    _setSetupLight(1, "done", "Pod is running");
+    _setSetupLight(2, "done", "All models downloaded");
+    _setSetupLight(3, "done", "ComfyUI is online");
+    const root = activeProgressCard && activeProgressCard.root;
+    if (root) {
+        const fill = root.querySelector(".setup-dl-fill");
+        if (fill) fill.style.width = "100%";
+    }
+}
+/* Reset the RIGHT (job) column to its initial grey state. */
+function _resetJobColumn() {
+    _setJobLight(1, "off", "Waiting for ComfyUI");
+    _setJobLight(2, "off", "Waiting to generate...");
+    _setJobLight(3, "off", "Waiting to download...");
+    _setJobLight(4, "off", "Waiting for download...");
+    _setNodeIndicator(1, "");
+    _setNodeIndicator(2, "");
+    const root = activeProgressCard && activeProgressCard.root;
+    if (root) {
+        // A new job un-collapses the RIGHT column (user request 2026-09-26).
+        const jobCol = root.querySelector(".gen-col-job");
+        if (jobCol) jobCol.classList.remove("collapsed");
+        const fill = root.querySelector(".job-step-fill");
+        if (fill) fill.style.width = "0%";
+    }
+}
+
+/* Which queue jobs belong to the ACTIVE card's run (user request 2026-09-26:
+   the card must only track ITS OWN run's jobs, so a second plan's card can
+   never show the first plan's jobs). */
+function _jobsForActiveCard() {
+    const jobs = Array.isArray(state.queue) ? state.queue : [];
+    const runId = activeProgressCard && activeProgressCard.runId;
+    if (!runId) return jobs;
+    return jobs.filter((j) => !j.run_id || j.run_id === runId);
+}
+/* True when the active card's run still has queued work (optionally excluding
+   one prompt — the job that just finished). */
+function _hasPendingJobsForActiveCard(excludePromptId) {
+    return _jobsForActiveCard().some((j) =>
+        ["pending", "preparing", "generating"].includes(j.status) &&
+        (!excludePromptId || j.prompt_id !== excludePromptId));
+}
+/* Track the queue for the active card: when a NEW job starts generating, reset
+   the RIGHT column and light the "Submitting workflow..." step. */
+function _trackQueueForActiveCard() {
+    if (!activeProgressCard) {
+        // A job is running but no card exists (a REUSED pod with no launch) —
+        // create one and snap the setup column green (user request 2026-09-26).
+        const anyRunning = (Array.isArray(state.queue) ? state.queue : []).find((j) => j.status === "generating");
+        if (!anyRunning) return;
+        createProgressCard(window.__lastPlanCard || null);
+        if (activeProgressCard) {
+            activeProgressCard.runId = (window.__lastPlanCard && window.__lastPlanCard._runId) || "";
+        }
+        _snapSetupGreen();
+    }
+    const running = _jobsForActiveCard().find((j) => j.status === "generating");
+    if (!running) return;
+    if (activeProgressCard.jobId !== running.job_id) {
+        activeProgressCard.jobId = running.job_id;
+        activeProgressCard.jobPromptId = running.prompt_id || "";
+        _resetJobColumn();
+        _setJobLight(1, "active", "Submitting workflow...");
+    }
+}
+/* Mark the current job's active light as failed (red). */
+function _markActiveJobFailed() {
+    const root = activeProgressCard && activeProgressCard.root;
+    if (!root) return;
+    for (const n of [1, 2, 3, 4]) {
+        const el = _jobLight(root, n);
+        if (el && el.classList.contains("active")) {
+            const lbl = el.querySelector(".light-label");
+            _setLight(el, "failed", lbl ? lbl.textContent : "Failed");
+            return;
+        }
+    }
 }
 
 /* Wire the buttons inside a progress card (used for each clone). */
@@ -572,6 +694,13 @@ function wireProgressCard(root) {
     if (stallTerm) stallTerm.addEventListener("click", terminatePod);
     const reopen = root.querySelector(".stall-reopen-btn");
     if (reopen) reopen.addEventListener("click", reopenStallPopup);
+    // Column headers toggle their column's collapse (user request 2026-09-26).
+    root.querySelectorAll(".gen-col-head").forEach((head) => {
+        head.addEventListener("click", () => {
+            const col = head.closest(".gen-col");
+            if (col) col.classList.toggle("collapsed");
+        });
+    });
 }
 
 /* Create a fresh progress card for a new generation, inserted below the plan
@@ -585,20 +714,12 @@ function createProgressCard(anchorEl) {
     card.classList.remove("status-card-template");
     card.classList.add("gen-progress-card");
     // Reset the visual state for a fresh generation.
-    const fill = card.querySelector(".progress-fill");
-    if (fill) fill.style.width = "0%";
-    const pct = card.querySelector(".progress-pct");
-    if (pct) pct.textContent = "";
-    const label = card.querySelector(".progress-label");
-    if (label) label.textContent = "Starting up…";
     const detail = card.querySelector(".progress-detail");
     if (detail) { detail.hidden = true; detail.textContent = ""; }
     const banner = card.querySelector(".boot-stall-banner");
     if (banner) banner.hidden = true;
     const reopen = card.querySelector(".stall-reopen-btn");
     if (reopen) reopen.hidden = true;
-    const stages = card.querySelector(".boot-stages");
-    if (stages) stages.hidden = false;
     const meta = card.querySelector(".gen-progress-meta");
     if (meta) meta.textContent = "";
     wireProgressCard(card);
@@ -609,7 +730,9 @@ function createProgressCard(anchorEl) {
         const box = $("assistant-messages");
         if (box) box.appendChild(card);
     }
-    activeProgressCard = { root: card, startedAt: Date.now(), timer: null };
+    activeProgressCard = { root: card, startedAt: Date.now(), timer: null, runId: "", jobId: "" };
+    _resetSetupColumn();
+    _resetJobColumn();
     _startProgressTimer();
     return card;
 }
@@ -637,8 +760,9 @@ function freezeProgressCard(outcome = "done") {
     const card = activeProgressCard.root;
     if (activeProgressCard.timer) clearInterval(activeProgressCard.timer);
     card.classList.add("frozen", `frozen-${outcome}`);
-    const dot = card.querySelector(".gen-progress-dot");
-    if (dot) dot.classList.add(outcome === "done" ? "ok" : "no");
+    // AUTO-COLLAPSE both columns once the card is a finished record (user
+    // request 2026-09-26) — the headers stay so the user can expand them.
+    card.querySelectorAll(".gen-col").forEach((col) => col.classList.add("collapsed"));
     const title = card.querySelector(".gen-progress-title");
     if (title) {
         const label = outcome === "done" ? "Generation complete"
@@ -649,37 +773,29 @@ function freezeProgressCard(outcome = "done") {
     activeProgressCard = null;
 }
 
+/* Boot-stage events (stage 1-4) drive the LEFT setup column. */
 function setBootStage(stage, status, label) {
-    const stages = getProgressEl(".boot-stages");
-    if (stages) stages.hidden = false;
-    for (const el of _progressStageEls()) {
-        const n = parseInt(el.dataset.stage, 10);
-        const labelEl = el.querySelector(".boot-label");
-        if (n < stage) el.className = "boot-stage done";
-        else if (n === stage) {
-            el.className = `boot-stage ${status}`;
-            labelEl.textContent = label || bootDefaultLabels[el.dataset.stage];
-        } else {
-            el.className = "boot-stage";
-            labelEl.textContent = bootDefaultLabels[el.dataset.stage];
-        }
+    if (stage <= 1) {
+        _setSetupLight(1, status === "failed" ? "failed" : "active", label || "Launching pod...");
+    } else if (stage === 2) {
+        _setSetupLight(1, status === "failed" ? "failed" : "done", "Pod is running");
+    } else if (stage === 3) {
+        _setSetupLight(3, status === "failed" ? "failed" : "done",
+            status === "failed" ? (label || "ComfyUI did not come online") : "ComfyUI is online");
+    } else if (stage === 4) {
+        _setSetupLight(2, status === "failed" ? "failed" : "done",
+            status === "failed" ? (label || "Models missing") : "All models downloaded");
     }
 }
 
 function resetBootStages() {
-    const stages = getProgressEl(".boot-stages");
-    if (stages) stages.hidden = false;
-    const els = _progressStageEls();
-    for (const el of els) {
-        el.className = "boot-stage";
-        el.querySelector(".boot-label").textContent = bootDefaultLabels[el.dataset.stage];
-    }
+    _resetSetupColumn();
     // SLOW-BOOT flag (user request 2026-09-24): each new launch starts with a
     // clean failure banner state.
     window.__slowBootCounted = false;
-    // Stage 1 starts working the moment Launch Pod is pressed.
-    if (els[0]) els[0].className = "boot-stage active";
-    log("Pod launch started — tracking boot progress (template → pod running → ComfyUI online → models ready).");
+    // Light 1 starts working the moment the launch begins.
+    _setSetupLight(1, "active", "Creating launch template...");
+    log("Pod launch started — tracking boot progress (template → pod running → ComfyUI online → models downloaded).");
 }
 
 /* Live pod SETUP progress (model downloads etc.) streamed from the backend.
@@ -688,26 +804,46 @@ let lastBootLogSig = "";
 let lastProgressStep = -1;   // dedupe "Generating — step X of Y" log lines (fix 2026-09-20)
 function handleBootProgress(data) {
     const pct = Math.max(0, Math.min(100, Math.round(data.overall_percent || 0)));
-    const fillEl = getProgressEl(".progress-fill");
-    if (fillEl) fillEl.style.width = `${pct}%`;
-    const pctEl = getProgressEl(".progress-pct");
-    if (pctEl) pctEl.textContent = `${pct}%`;
-    let label = `Setting up pod — ${data.stage || "working"}`;
-    if (data.current_file) {
-        const bits = [];
-        if (data.total_mb) {
-            const fmt = (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${Math.round(mb)} MB`);
-            bits.push(`${fmt(data.downloaded_mb || 0)} / ${fmt(data.total_mb)}`);
+    const stage = String(data.stage || "");
+    const root = activeProgressCard && activeProgressCard.root;
+    // MODEL DOWNLOAD LIGHT + BAR (user request 2026-09-26): the LEFT setup
+    // column's second light + its download bar. The model count is right-aligned
+    // ABOVE the bar; the file name / size / speed sit BELOW it.
+    if (/downloading models/i.test(stage)) {
+        _setSetupLight(2, "active", "Downloading models...");
+        const fill = root ? root.querySelector(".setup-dl-fill") : null;
+        if (fill) fill.style.width = `${pct}%`;
+        const count = root ? root.querySelector(".setup-dl-count") : null;
+        if (count) {
+            const total = Number(data.files_total) || 0;
+            const doneN = Number(data.files_done) || 0;
+            count.textContent = total ? `${doneN} of ${total} models` : "";
         }
-        if (data.speed_mbs) bits.push(`${Math.round(data.speed_mbs)} MB/s`);
-        if (data.eta_seconds) {
-            const s = Math.round(data.eta_seconds);
-            bits.push(`ETA ${s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`}`);
+        const dlDetail = root ? root.querySelector(".setup-dl-detail") : null;
+        if (dlDetail) {
+            const bits = [];
+            if (data.current_file) bits.push(`Downloading ${data.current_file}`);
+            if (data.total_mb) {
+                const fmt = (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${Math.round(mb)} MB`);
+                bits.push(`${fmt(data.downloaded_mb || 0)} / ${fmt(data.total_mb)}`);
+            }
+            if (data.speed_mbs) bits.push(`${Math.round(data.speed_mbs)} MB/s`);
+            dlDetail.textContent = bits.join(" · ");
         }
-        label = `Downloading ${data.current_file}` + (bits.length ? ` — ${bits.join(" · ")}` : "");
+    } else if (/installing custom nodes|launching comfyui/i.test(stage)) {
+        // Models are done once the pod moves past the download stage.
+        _setSetupLight(2, "done", "All models downloaded");
+        const fill = root ? root.querySelector(".setup-dl-fill") : null;
+        if (fill) fill.style.width = "100%";
     }
-    const labelEl = getProgressEl(".progress-label");
-    if (labelEl) labelEl.textContent = label;
+    if (/launching comfyui/i.test(stage)) {
+        _setSetupLight(3, "active", "Launching ComfyUI...");
+    }
+    // FAILED MODELS (user request 2026-09-26): the bootstrap SKIPS a failed
+    // download and continues, so a plain green would be a lie — surface it.
+    if (Array.isArray(data.failed_files) && data.failed_files.length) {
+        _setSetupLight(2, "failed", `All models downloaded (${data.failed_files.length} failed)`);
+    }
 
     // SUB-STAGE DETAIL (fix 2026-08-27): show the current sub-step (e.g.
     // "Cloning ComfyUI", "Installing deps for custom node X") so a slow boot
@@ -1160,12 +1296,12 @@ function handleProgressEvent(event) {
         const step = data.step ?? data.value ?? 0;
         const max = data.max_step ?? data.max ?? 0;
         const pct = max ? Math.round(100 * step / max) : 0;
-        const fillEl = getProgressEl(".progress-fill");
+        // RIGHT column: the "Generating — step X of Y" light + its step bar
+        // (user request 2026-09-26 — these are the SAMPLER steps).
+        _setJobLight(2, "active", `Generating — step ${step} of ${max}`);
+        const root = activeProgressCard && activeProgressCard.root;
+        const fillEl = root ? root.querySelector(".job-step-fill") : null;
         if (fillEl) fillEl.style.width = `${pct}%`;
-        const pctEl = getProgressEl(".progress-pct");
-        if (pctEl) pctEl.textContent = `${pct}%`;
-        const labelEl = getProgressEl(".progress-label");
-        if (labelEl) labelEl.textContent = `Generating — step ${step} of ${max}`;
         // LOG ON CHANGE (fix 2026-09-20): the Live Progress log box must show
         // the generation steps, not just the bar — the user had no way to tell
         // if the pod was actually working. Log only when the step number
@@ -1180,16 +1316,23 @@ function handleProgressEvent(event) {
     } else if (type === "pod_launch_started") {
         // UI MERGE (user mandate 2026-09-24, Mods_to_make.md "Now" line 3): an
         // AI-agent pod launch has no button press, so the backend tells us to
-        // run the SAME reset the Launch Pod button does — the four boot lights
-        // above the logs now track agent launches identically.
+        // run the SAME reset the Launch Pod button does.
         // UI refinement (2026-09-26): a NEW generation gets its OWN progress
         // card, inserted INLINE below that generation's plan card. Freeze any
         // still-active card first (a re-launch) so it stays as a record.
         if (activeProgressCard) freezeProgressCard("ended");
         createProgressCard(window.__lastPlanCard || null);
+        // Scope the card to its run so it only tracks ITS OWN jobs.
+        if (activeProgressCard) {
+            activeProgressCard.runId = (window.__lastPlanCard && window.__lastPlanCard._runId) || "";
+        }
         resetBootStages();
+        // POD ALREADY RUNNING (user request 2026-09-26): if the card first
+        // appears with a pod already up, snap the LEFT column to all green.
+        const st = state.podStatus || {};
+        if (st.status === "running" && st.comfy_ready) _snapSetupGreen();
         const src = (data && data.source) || "app";
-        log(`Pod launch started (${src === "ai-agent" ? "AI agent" : src}) — the boot checklist above now tracks it (template → pod running → ComfyUI online → models ready).`, "ok");
+        log(`Pod launch started (${src === "ai-agent" ? "AI agent" : src}) — the setup column now tracks it (template → pod running → ComfyUI online → models downloaded).`, "ok");
     } else if (type === "boot_progress") {
         handleBootProgress(data || {});
     } else if (type === "hosting_progress") {
@@ -1218,33 +1361,44 @@ function handleProgressEvent(event) {
             showStallPopup(d.stalled_model);
         }
     } else if (type === "executing" && data.node) {
-        const labelEl = getProgressEl(".progress-label");
-        if (labelEl) labelEl.textContent = `Running node ${data.node}...`;
-        // LOG NODE EXECUTION (fix 2026-09-20): the Live Progress log box must
-        // show which workflow node is running so the user can see the graph is
-        // actually executing (previously only the label changed, never the log).
-        log(`Running node ${data.node}...`);
+        // RIGHT column: the node indicator under the workflow-accepted light.
+        // Show BOTH the id and the class name (user request 2026-09-26).
+        const cls = data.node_class ? ` (${data.node_class})` : "";
+        _setNodeIndicator(1, `Running node ${data.node}${cls}`);
+        log(`Running node ${data.node}${cls}...`);
+    } else if (type === "executing" && data.node === null) {
+        // All nodes finished — the generation light goes green.
+        _setJobLight(2, "done", "Generated — all steps complete");
+        _setNodeIndicator(1, "");
+        _setNodeIndicator(2, "");
     } else if (type === "pod_ready") {
         if (data.ready) {
-            setBootStage(4, "done");  // everything finished — mark the last stage too
+            _snapSetupGreen();
+            // AUTO-COLLAPSE the LEFT column once setup is done (user request).
+            const root = activeProgressCard && activeProgressCard.root;
+            const setupCol = root ? root.querySelector(".gen-col-setup") : null;
+            if (setupCol) setupCol.classList.add("collapsed");
             log("ComfyUI is ready on the pod.", "ok");
             toast("Pod is ready — you can generate now.", "success");
             // Wake any plan executor waiting for the pod (user report 2026-08-25:
             // it caused a long pause after "ready" because of the 10s poll gap).
             if (window.__resolvePodReady) window.__resolvePodReady(true);
         } else {
-            setBootStage(3, "failed", "ComfyUI did not respond in time");
+            _setSetupLight(3, "failed", "ComfyUI did not respond in time");
             log("Pod started but ComfyUI did not become ready in time.", "err");
             toast("Pod started, but ComfyUI did not respond in time.", "error");
         }
     } else if (type === "generation_done") {
         state.generating = false;
-        const fillEl = getProgressEl(".progress-fill");
-        if (fillEl) fillEl.style.width = "100%";
-        const labelEl = getProgressEl(".progress-label");
-        if (labelEl) labelEl.textContent = `Done — ${data.files.length} file(s) saved locally`;
-        // Freeze this generation's card in place as a record (UI refinement 2026-09-26).
-        freezeProgressCard("done");
+        // RIGHT column: download complete, then search the queue (user request).
+        _setJobLight(3, "done", "Download complete");
+        _setJobLight(4, "active", "Searching queue for remaining jobs...");
+        // FREEZE only when no more jobs remain for this card's run (the right
+        // column RESETS per job, so the card stays live while work remains).
+        if (!_hasPendingJobsForActiveCard(data.prompt_id)) {
+            _setJobLight(4, "done", "Queue exhausted. All generations complete.");
+            freezeProgressCard("done");
+        }
         log(`Generation finished: ${data.files.length} file(s) downloaded.`, "ok");
         refreshGallery();
         // INLINE IMAGE RESULTS (UI overhaul 2026-09-26): the finished image
@@ -1275,11 +1429,8 @@ function handleProgressEvent(event) {
         }
     } else if (type === "generation_error") {
         state.generating = false;
-        const fillEl = getProgressEl(".progress-fill");
-        if (fillEl) fillEl.style.width = "0%";
-        const labelEl = getProgressEl(".progress-label");
-        if (labelEl) labelEl.textContent = "Generation failed";
-        // Freeze this generation's card in place as a failed record.
+        // Mark the current job's active light failed (red) — user request.
+        _markActiveJobFailed();
         freezeProgressCard("failed");
         log(`Generation failed: ${data.error}`, "err");
         toast(`Generation failed: ${data.error}`, "error");
@@ -1292,13 +1443,24 @@ function handleProgressEvent(event) {
         // full job list on every change — re-render the panel.
         state.queue = Array.isArray(data && data.jobs) ? data.jobs : [];
         renderQueuePanel();
+        // RIGHT column: reset + light "Submitting workflow..." for a new job.
+        _trackQueueForActiveCard();
     } else if (type === "queue_drained") {
         // The queue is empty — the pod may auto-stop (AI-started pods).
         state.queue = Array.isArray(data && data.jobs) ? data.jobs : [];
         renderQueuePanel();
+        // RIGHT column: the last light goes green and the card freezes.
+        _setJobLight(4, "done", "Queue exhausted. All generations complete.");
+        freezeProgressCard("done");
         log("Generation queue drained — all queued images are done.", "ok");
         toast("Queue drained — all queued images are done.", "success");
         pollStatus();
+    } else if (type === "workflow_accepted") {
+        // RIGHT column: ComfyUI accepted the graph (user request 2026-09-26).
+        _setJobLight(1, "done", "Workflow accepted");
+    } else if (type === "gallery_download_started") {
+        // RIGHT column: the image is being fetched to the local gallery.
+        _setJobLight(3, "active", "Downloading to gallery...");
     } else if (type === "generation_warning") {
         // IDENTICAL-GRAPH WATCHDOG (user mandate 2026-09-25): the backend warns
         // when an experiment generation's submitted graph is identical to the
@@ -1485,8 +1647,11 @@ function appendAgentLine(text, kind = "") {
         txt.className = "agent-text";
         txt.textContent = text;
         line.appendChild(txt);
-        // Group into the current generation block when one is active.
-        const target = activeGenBlock || box;
+        // AGENT ACTIONS DROPDOWN (user request 2026-09-26): the agent's live
+        // step lines live inside the plan card's collapsed "Agent actions"
+        // <details>; fall back to the generation block / chat box when no
+        // plan card is active.
+        const target = activeAgentActionsBody || activeGenBlock || box;
         target.appendChild(line);
         box.scrollTop = box.scrollHeight;
     } catch (err) { /* panel may not be mounted */ }
@@ -7866,10 +8031,12 @@ async function init() {
         card.appendChild(title);
 
         // COLLAPSIBLE STEP LIST (UI refinement 2026-09-26): the steps live in a
-        // <details> so a long plan can be folded away; open by default.
+        // <details> so a long plan can be folded away. COLLAPSED BY DEFAULT
+        // (user request 2026-09-26): the plan is folded away until the user
+        // expands it manually.
         const steps = document.createElement("details");
         steps.className = "plan-steps";
-        steps.open = true;
+        steps.open = false;
         const stepsSummary = document.createElement("summary");
         stepsSummary.textContent = "Steps";
         steps.appendChild(stepsSummary);
@@ -8383,6 +8550,9 @@ async function init() {
                 genBlock.appendChild(planCard);
                 box.appendChild(genBlock);
                 activeGenBlock = genBlock;
+                // A new generation block starts with no agent-actions target;
+                // it is set when this plan's run starts (see below).
+                activeAgentActionsBody = null;
                 window.__lastPlanCard = planCard;
                 transcriptLines.push(`   [Proposed plan: ${plan.length} step(s) — sent to the agent engine]`);
                 // Register so agent_run_started / agent_run_done can reach it.
@@ -8438,7 +8608,23 @@ async function init() {
                         // approval cards — the agent runs the whole plan on its
                         // own (launch_pod → generate → image), and any pod it
                         // starts is auto-terminated when the plan completes.
-                        planCard._markStatus("ok", `✓ Agent run ${res.run_id} started — running autonomously (no approvals needed).`);
+                        planCard._markStatus("ok", `✓ Agent run ${res.run_id} started`);
+                        // AGENT ACTIONS DROPDOWN (user request 2026-09-26): the
+                        // agent's live step lines live in a COLLAPSED <details>
+                        // INSIDE the plan card, between the "started" and
+                        // "finished" status cards. appendAgentLine() targets
+                        // activeAgentActionsBody so the lines land here.
+                        const actionsDetails = document.createElement("details");
+                        actionsDetails.className = "agent-actions";
+                        const actionsSummary = document.createElement("summary");
+                        actionsSummary.textContent = "Agent actions";
+                        actionsDetails.appendChild(actionsSummary);
+                        const actionsBody = document.createElement("div");
+                        actionsBody.className = "agent-actions-body";
+                        actionsDetails.appendChild(actionsBody);
+                        planCard.appendChild(actionsDetails);
+                        planCard._agentActionsBody = actionsBody;
+                        activeAgentActionsBody = actionsBody;
                         log(`[Dashboard] Agent run started: ${res.run_id} (${plan.length} step(s)).`, "ok");
                     } else {
                         planCard._markStatus("fail", `⚠ Could not start the agent run: ${(res && res.error) || "unknown error"}`);

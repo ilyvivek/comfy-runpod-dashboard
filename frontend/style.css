@@ -2819,6 +2819,98 @@ body.resizing .topbar { transition: none; }
 .gen-progress-card.frozen-ended { border-color: var(--border); }
 .gen-progress-card .status-card-top { justify-content: space-between; }
 
+/* ---------- Two-column generation tracker (user request 2026-09-26) ----------
+   LEFT  = one-time pod setup (3 lights + a model-download bar)
+   RIGHT = the current job (4 lights + 2 node indicators + a step bar). */
+.gen-columns {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+}
+.gen-col {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.gen-col-head {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.7px;
+    text-transform: uppercase;
+    color: var(--text-2);
+    margin-bottom: 1px;
+    cursor: pointer;
+    user-select: none;
+}
+.gen-col-head::before {
+    content: "▾";
+    color: var(--accent);
+    margin-right: 5px;
+    display: inline-block;
+    transition: transform 0.15s ease;
+}
+.gen-col.collapsed .gen-col-head::before { transform: rotate(-90deg); }
+/* A light row: dot + label. */
+.setup-light, .job-light {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 12.5px;
+    color: var(--text-2);
+    transition: color 0.3s ease;
+}
+.light-dot {
+    width: 9px; height: 9px;
+    border-radius: 50%;
+    border: 1px solid var(--border-bright);
+    background: transparent;
+    flex-shrink: 0;
+    transition: all 0.3s ease;
+}
+.setup-light.active, .job-light.active { color: var(--warn); }
+.setup-light.active .light-dot, .job-light.active .light-dot {
+    background: var(--warn); border-color: var(--warn); animation: pulse 1.2s infinite;
+}
+.setup-light.done, .job-light.done { color: var(--text-1); }
+.setup-light.done .light-dot, .job-light.done .light-dot {
+    background: var(--accent); border-color: rgba(52, 211, 153, 0.45); box-shadow: 0 0 8px rgba(52, 211, 153, 0.4);
+}
+.setup-light.failed, .job-light.failed { color: var(--danger); }
+.setup-light.failed .light-dot, .job-light.failed .light-dot {
+    background: var(--danger); border-color: rgba(248, 113, 113, 0.45);
+}
+/* Model-download block: count (right-aligned) ABOVE the bar, detail BELOW. */
+.setup-download { display: flex; flex-direction: column; gap: 4px; margin: 1px 0 2px 18px; }
+.setup-dl-count {
+    font-size: 10.5px;
+    color: var(--text-2);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.setup-dl-detail {
+    font-size: 11px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+    word-break: break-word;
+}
+/* Node indicator: a single line, no light. */
+.node-indicator {
+    font-size: 11px;
+    color: var(--text-2);
+    font-family: "Cascadia Code", Consolas, monospace;
+    margin-left: 18px;
+    word-break: break-word;
+}
+.job-progress { margin: 1px 0 2px 18px; }
+/* Auto-collapse: a completed column folds its rows away (header stays). */
+.gen-col.collapsed .setup-light,
+.gen-col.collapsed .job-light,
+.gen-col.collapsed .setup-download,
+.gen-col.collapsed .job-progress,
+.gen-col.collapsed .node-indicator { display: none; }
+
 /* ---------- Agent step timeline ---------- */
 .msg-agent {
     display: flex;
@@ -2959,6 +3051,36 @@ body.resizing .topbar { transition: none; }
 .plan-list { margin: 6px 0 6px 18px; padding: 0; font-size: 12.5px; line-height: 1.6; }
 .plan-list li { margin-bottom: 7px; }
 .plan-list li .step-icon { margin-right: 6px; }
+
+/* Agent actions dropdown (user request 2026-09-26): the agent's live step
+   lines live in a collapsed <details> INSIDE the plan card, between the
+   "started" and "finished" status cards. */
+.plan-card .agent-actions { margin: 4px 0 2px; }
+.plan-card .agent-actions > summary {
+    cursor: pointer;
+    list-style: none;
+    font-size: 11.5px;
+    color: var(--text-2);
+    padding: 2px 0 6px;
+    user-select: none;
+}
+.plan-card .agent-actions > summary::-webkit-details-marker { display: none; }
+.plan-card .agent-actions > summary::before {
+    content: "▸";
+    color: var(--accent);
+    margin-right: 6px;
+    display: inline-block;
+    transition: transform 0.15s ease;
+}
+.plan-card .agent-actions[open] > summary::before { transform: rotate(90deg); }
+.agent-actions-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 2px 0 4px 4px;
+    max-height: 320px;
+    overflow-y: auto;
+}
 /* Edit card: red/green diff header with a target label. */
 .edit-target {
     display: inline-block;

@@ -2271,6 +2271,10 @@ class RunPodManager:
             "stalled_files": [
                 f.get("name") for f in files if f.get("stalled")
             ] + ([progress.get("current_file") or ""] if stalled and (progress.get("current_file") or "") and not any(f.get("stalled") for f in files) else []),
+            # MODEL COUNT (user request 2026-09-26): how many of the boot model
+            # files are done, so the dashboard can show "3 of 5 models".
+            "files_total": len(files),
+            "files_done": len([f for f in files if f.get("status") == "done"]),
         }
         sig = (event["stage"], event["detail"], event["current_file"], pct, stalled, terminating, tuple(event["failed_files"]), tuple(event["stalled_files"]))
         if sig == self._boot_last_sig:
