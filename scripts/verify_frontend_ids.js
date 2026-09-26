@@ -57,6 +57,11 @@ const dynamic = new Set([
     "custom-node-pack-input", "custom-node-url-input", "btn-rebuild-image",
     "btn-refresh-pod-log", "btn-stall-terminate", "btn-add-model",
     "btn-resolve-civitai", "civitai-url-input", "btn-refresh-listeners",
+    // Intentionally-removed UI (sessions 160-161): the notification bell, the
+    // launch-settings drawer, the rail launch button, and the manual-mode
+    // button. Their JS wiring is guarded (if (el)) and harmless.
+    "notification-count", "btn-notifications", "rail-launch",
+    "launch-drawer-close", "btn-manual-drawer",
 ]);
 
 const missing = [...jsIds].filter((id) => !htmlIds.has(id) && !dynamic.has(id));

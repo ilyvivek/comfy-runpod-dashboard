@@ -81,6 +81,8 @@ async def _check_shell(harness: dict) -> dict:
                 headerBtns: document.querySelectorAll('.assistant-header-buttons button:not([hidden])').length,
                 topbar: !!document.querySelector('#topbar'),
                 logsBtn: !!document.querySelector('#btn-open-logs'),
+                statusTemplate: !!document.querySelector('#status-card.status-card-template[hidden]'),
+                emptyState: !!document.querySelector('#chat-empty'),
             })"""
         )
     except Exception as e:
@@ -98,6 +100,10 @@ async def _check_shell(harness: dict) -> dict:
         problems.append("the top bar or its Logs button is missing")
     if info["headerBtns"] < 4:
         problems.append(f"expected the 4 AI-panel header buttons, found {info['headerBtns']}")
+    if not info["statusTemplate"]:
+        problems.append("the status card is not a hidden template (#status-card.status-card-template[hidden])")
+    if not info["emptyState"]:
+        problems.append("the fresh-chat empty state (#chat-empty) is missing")
     if problems:
         return {"ok": False, "evidence": "Shell problems: " + "; ".join(problems)}
     return {"ok": True, "evidence": (

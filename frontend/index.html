@@ -40,15 +40,19 @@
                         <p class="brand-sub">Ephemeral GPU Studio</p>
                     </div>
                 </div>
-                <div class="status-pill" id="status-pill">
-                    <span class="status-dot" id="status-dot"></span>
-                    <span id="status-text">OFFLINE</span>
-                </div>
+                <!-- UI refinement (2026-09-26): the metrics block now comes FIRST,
+                     then the pod status pill, then Terminate (the user asked for
+                     the Offline indicator to sit to the right of the four
+                     metrics, immediately left of the Terminate button). -->
                 <div class="cost-block">
                     <div class="cost-line"><span class="cost-label">Balance</span><span id="cost-balance">—</span></div>
                     <div class="cost-line"><span class="cost-label">Rate</span><span id="cost-rate">$0.00/hr</span></div>
                     <div class="cost-line"><span class="cost-label">Session</span><span id="cost-session">$0.0000</span></div>
                     <div class="cost-line"><span class="cost-label">Active</span><span id="cost-idle">0 min</span></div>
+                </div>
+                <div class="status-pill" id="status-pill">
+                    <span class="status-dot" id="status-dot"></span>
+                    <span id="status-text">OFFLINE</span>
                 </div>
                 <div class="topbar-actions">
                     <button class="btn btn-danger" id="btn-terminate" disabled>Terminate</button>
@@ -71,23 +75,30 @@
                         </div>
                     </div>
 
-                    <!-- ===================== POD STATUS CARD (UI refinement 2026-09-26) =====================
-                         Holds ONLY the boot lights (with their text labels), the live
-                         progress bar (+ detail + stall banner), and the Logs button.
-                         The status pill and cost block stay in the top bar. -->
-                    <div class="glass card status-card" id="status-card">
+                    <!-- ===================== POD STATUS CARD — HIDDEN TEMPLATE (UI refinement 2026-09-26) =====================
+                         This is NO LONGER shown directly. It is a TEMPLATE that app.js
+                         CLONES once per generation; each clone is inserted INLINE below
+                         that generation's plan card and freezes in place as a record
+                         when the generation finishes. The clone's IDs are STRIPPED so
+                         getElementById can never resolve to this hidden template.
+                         The IDs here MUST stay (app.js $("...") refs + the frontend ID
+                         verifier depend on them). -->
+                    <div class="glass card status-card status-card-template" id="status-card" hidden>
+                        <div class="gen-progress-head">
+                            <span class="gen-progress-title"><span class="gen-progress-dot"></span>Generation</span>
+                            <span class="gen-progress-meta"></span>
+                        </div>
                         <div class="status-card-top">
-                            <!-- Boot lights: the four stages with their text labels
-                                 (the labels were hidden in the slim top bar; they are
-                                 shown again here). The .boot-label spans MUST stay in
-                                 the DOM (app.js reads their text at startup). -->
+                            <!-- Boot lights: the four stages with their text labels.
+                                 The .boot-label spans MUST stay in the DOM (app.js
+                                 reads their text at startup). -->
                             <div class="boot-stages" id="boot-stages" hidden>
                                 <div class="boot-stage" data-stage="1" title="Preparing the launch template"><span class="boot-dot"></span><span class="boot-label">Preparing the launch template</span></div>
                                 <div class="boot-stage" data-stage="2" title="Waiting for the pod to start"><span class="boot-dot"></span><span class="boot-label">Waiting for the pod to start</span></div>
                                 <div class="boot-stage" data-stage="3" title="Waiting for ComfyUI to come online"><span class="boot-dot"></span><span class="boot-label">Waiting for ComfyUI to come online</span></div>
                                 <div class="boot-stage" data-stage="4" title="Checking downloaded models"><span class="boot-dot"></span><span class="boot-label">Checking downloaded models</span></div>
                             </div>
-                            <button class="btn btn-ghost btn-small" id="btn-open-logs" title="Open the Diagnostics window (app log + pod log)">🧾 Logs</button>
+                            <button class="btn btn-ghost btn-small open-logs-btn" id="btn-open-logs" title="Open the Diagnostics window (app log + pod log)">🧾 Logs</button>
                         </div>
                         <div class="topbar-progress">
                             <div class="progress-track">
@@ -100,11 +111,11 @@
                             <div class="progress-detail" id="progress-detail" hidden></div>
                             <div class="boot-stall-banner" id="boot-stall-banner" hidden>
                                 <span class="stall-icon">⚠</span>
-                                <span id="boot-stall-text"></span>
+                                <span class="boot-stall-text" id="boot-stall-text"></span>
                                 <button class="btn btn-small stall-terminate" id="btn-stall-terminate">Terminate pod</button>
                             </div>
                             <div class="stall-reopen-row">
-                                <button class="btn btn-ghost btn-small" id="btn-stall-reopen" hidden title="Reopen the model-download stall popup (search a new URL, blacklist, upload to HuggingFace)">⚠ Stall actions</button>
+                                <button class="btn btn-ghost btn-small stall-reopen-btn" id="btn-stall-reopen" hidden title="Reopen the model-download stall popup (search a new URL, blacklist, upload to HuggingFace)">⚠ Stall actions</button>
                             </div>
                         </div>
                     </div>
@@ -122,7 +133,13 @@
                         </div>
                     </div>
                     <div class="assistant-messages" id="assistant-messages">
-                        <div class="msg msg-ai">Hi! I can see what the app is doing right now. Ask me anything — GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.</div>
+                        <!-- FRESH-CHAT EMPTY STATE (UI refinement 2026-09-26): a styled
+                             intro card; removed as soon as the first message is sent. -->
+                        <div class="chat-empty" id="chat-empty">
+                            <span class="chat-empty-icon">✦</span>
+                            <h3>Your AI agent is ready</h3>
+                            <p>Ask about GPUs, models, prompts, settings, or costs — or just say what image you want and the agent will plan it, launch a pod, and generate it for you.</p>
+                        </div>
                     </div>
                     <div class="assistant-actionbar" id="assistant-actionbar" style="display:none"></div>
                     <!-- QUICK-ACTION CHIPS REMOVED (user request 2026-09-26): the

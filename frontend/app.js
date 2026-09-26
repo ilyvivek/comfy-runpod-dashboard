@@ -325,7 +325,14 @@ function updatePodUi(status) {
     updatePodLogVisibility(status.status);
 
     // Hide the boot-stage checklist once the session is over (nothing to show).
-    if (status.status === "offline") $("boot-stages").hidden = true;
+    // UI refinement (2026-09-26): also FREEZE the active generation card in
+    // place as a record when the pod stops. Freeze FIRST so the frozen card
+    // keeps its boot lights; the hide below then targets the hidden template.
+    if (status.status === "offline") {
+        if (activeProgressCard) freezeProgressCard("ended");
+        const bs = getProgressEl(".boot-stages");
+        if (bs) bs.hidden = true;
+    }
 
     // SYNC THE GPU DROPDOWN TO THE ACTUAL RUNNING GPU (user report 2026-08-25):
     // the backend's ladder can start a CHEAPER GPU than the one the plan
@@ -526,9 +533,126 @@ const bootDefaultLabels = Object.fromEntries(
     bootStageEls.map((el) => [el.dataset.stage, el.querySelector(".boot-label").textContent])
 );
 
+/* ---------- Per-generation progress card (UI refinement 2026-09-26) ----------
+   The old always-visible status card is now a HIDDEN TEMPLATE (#status-card).
+   Each generation gets its OWN card, cloned from the template and inserted
+   INLINE below that generation's plan card. The clone's IDs are STRIPPED so
+   getElementById can never resolve to the hidden template (which would make
+   every update silently go nowhere). All progress functions below target the
+   ACTIVE card through getProgressEl(). */
+let activeProgressCard = null;   // { root, startedAt, timer }
+let activeGenBlock = null;       // the .gen-block wrapper for the current generation
+
+function _stripIds(root) {
+    if (root.removeAttribute) root.removeAttribute("id");
+    root.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
+}
+
+/* Return an element inside the ACTIVE progress card (by class selector), or the
+   hidden template as a safe fallback so a stray event never throws. */
+function getProgressEl(sel) {
+    if (activeProgressCard && activeProgressCard.root) {
+        const el = activeProgressCard.root.querySelector(sel);
+        if (el) return el;
+    }
+    const tmpl = document.getElementById("status-card");
+    return tmpl ? tmpl.querySelector(sel) : null;
+}
+
+function _progressStageEls() {
+    const container = getProgressEl(".boot-stages");
+    return container ? [...container.querySelectorAll(".boot-stage")] : [];
+}
+
+/* Wire the buttons inside a progress card (used for each clone). */
+function wireProgressCard(root) {
+    const logsBtn = root.querySelector(".open-logs-btn");
+    if (logsBtn) logsBtn.addEventListener("click", () => openDiagnostics("app"));
+    const stallTerm = root.querySelector(".stall-terminate");
+    if (stallTerm) stallTerm.addEventListener("click", terminatePod);
+    const reopen = root.querySelector(".stall-reopen-btn");
+    if (reopen) reopen.addEventListener("click", reopenStallPopup);
+}
+
+/* Create a fresh progress card for a new generation, inserted below the plan
+   card (anchorEl) or appended to the conversation when there is no anchor. */
+function createProgressCard(anchorEl) {
+    const template = document.getElementById("status-card");
+    if (!template) return null;
+    const card = template.cloneNode(true);
+    _stripIds(card);
+    card.hidden = false;
+    card.classList.remove("status-card-template");
+    card.classList.add("gen-progress-card");
+    // Reset the visual state for a fresh generation.
+    const fill = card.querySelector(".progress-fill");
+    if (fill) fill.style.width = "0%";
+    const pct = card.querySelector(".progress-pct");
+    if (pct) pct.textContent = "";
+    const label = card.querySelector(".progress-label");
+    if (label) label.textContent = "Starting up…";
+    const detail = card.querySelector(".progress-detail");
+    if (detail) { detail.hidden = true; detail.textContent = ""; }
+    const banner = card.querySelector(".boot-stall-banner");
+    if (banner) banner.hidden = true;
+    const reopen = card.querySelector(".stall-reopen-btn");
+    if (reopen) reopen.hidden = true;
+    const stages = card.querySelector(".boot-stages");
+    if (stages) stages.hidden = false;
+    const meta = card.querySelector(".gen-progress-meta");
+    if (meta) meta.textContent = "";
+    wireProgressCard(card);
+    // Insert below the anchor (the plan card) or at the end of the chat.
+    if (anchorEl && anchorEl.parentNode) {
+        anchorEl.parentNode.insertBefore(card, anchorEl.nextSibling);
+    } else {
+        const box = $("assistant-messages");
+        if (box) box.appendChild(card);
+    }
+    activeProgressCard = { root: card, startedAt: Date.now(), timer: null };
+    _startProgressTimer();
+    return card;
+}
+
+/* Live elapsed-time + cost line on the active card. */
+function _startProgressTimer() {
+    if (!activeProgressCard) return;
+    const tick = () => {
+        if (!activeProgressCard) return;
+        const meta = activeProgressCard.root.querySelector(".gen-progress-meta");
+        if (!meta) return;
+        const secs = Math.floor((Date.now() - activeProgressCard.startedAt) / 1000);
+        const mm = String(Math.floor(secs / 60)).padStart(2, "0");
+        const ss = String(secs % 60).padStart(2, "0");
+        const cost = (state.podStatus && state.podStatus.estimated_cost) || 0;
+        meta.textContent = `${mm}:${ss} · $${cost.toFixed(4)}`;
+    };
+    tick();
+    activeProgressCard.timer = setInterval(tick, 1000);
+}
+
+/* Freeze the active card in place as a record and stop tracking it. */
+function freezeProgressCard(outcome = "done") {
+    if (!activeProgressCard) return;
+    const card = activeProgressCard.root;
+    if (activeProgressCard.timer) clearInterval(activeProgressCard.timer);
+    card.classList.add("frozen", `frozen-${outcome}`);
+    const dot = card.querySelector(".gen-progress-dot");
+    if (dot) dot.classList.add(outcome === "done" ? "ok" : "no");
+    const title = card.querySelector(".gen-progress-title");
+    if (title) {
+        const label = outcome === "done" ? "Generation complete"
+            : outcome === "failed" ? "Generation failed"
+            : "Generation ended";
+        title.textContent = label;
+    }
+    activeProgressCard = null;
+}
+
 function setBootStage(stage, status, label) {
-    $("boot-stages").hidden = false;
-    for (const el of bootStageEls) {
+    const stages = getProgressEl(".boot-stages");
+    if (stages) stages.hidden = false;
+    for (const el of _progressStageEls()) {
         const n = parseInt(el.dataset.stage, 10);
         const labelEl = el.querySelector(".boot-label");
         if (n < stage) el.className = "boot-stage done";
@@ -543,8 +667,10 @@ function setBootStage(stage, status, label) {
 }
 
 function resetBootStages() {
-    $("boot-stages").hidden = false;
-    for (const el of bootStageEls) {
+    const stages = getProgressEl(".boot-stages");
+    if (stages) stages.hidden = false;
+    const els = _progressStageEls();
+    for (const el of els) {
         el.className = "boot-stage";
         el.querySelector(".boot-label").textContent = bootDefaultLabels[el.dataset.stage];
     }
@@ -552,7 +678,7 @@ function resetBootStages() {
     // clean failure banner state.
     window.__slowBootCounted = false;
     // Stage 1 starts working the moment Launch Pod is pressed.
-    bootStageEls[0].className = "boot-stage active";
+    if (els[0]) els[0].className = "boot-stage active";
     log("Pod launch started — tracking boot progress (template → pod running → ComfyUI online → models ready).");
 }
 
@@ -562,8 +688,10 @@ let lastBootLogSig = "";
 let lastProgressStep = -1;   // dedupe "Generating — step X of Y" log lines (fix 2026-09-20)
 function handleBootProgress(data) {
     const pct = Math.max(0, Math.min(100, Math.round(data.overall_percent || 0)));
-    $("progress-fill").style.width = `${pct}%`;
-    $("progress-pct").textContent = `${pct}%`;
+    const fillEl = getProgressEl(".progress-fill");
+    if (fillEl) fillEl.style.width = `${pct}%`;
+    const pctEl = getProgressEl(".progress-pct");
+    if (pctEl) pctEl.textContent = `${pct}%`;
     let label = `Setting up pod — ${data.stage || "working"}`;
     if (data.current_file) {
         const bits = [];
@@ -578,17 +706,20 @@ function handleBootProgress(data) {
         }
         label = `Downloading ${data.current_file}` + (bits.length ? ` — ${bits.join(" · ")}` : "");
     }
-    $("progress-label").textContent = label;
+    const labelEl = getProgressEl(".progress-label");
+    if (labelEl) labelEl.textContent = label;
 
     // SUB-STAGE DETAIL (fix 2026-08-27): show the current sub-step (e.g.
     // "Cloning ComfyUI", "Installing deps for custom node X") so a slow boot
     // reads clearly instead of looking stuck. Hidden when there's no detail.
-    const detailEl = $("progress-detail");
-    if (data.detail) {
-        detailEl.textContent = data.detail;
-        detailEl.hidden = false;
-    } else {
-        detailEl.hidden = true;
+    const detailEl = getProgressEl(".progress-detail");
+    if (detailEl) {
+        if (data.detail) {
+            detailEl.textContent = data.detail;
+            detailEl.hidden = false;
+        } else {
+            detailEl.hidden = true;
+        }
     }
 
     // Stall warning banner (user mandate 2026-08-25): warn at ~1 min of zero
@@ -597,19 +728,22 @@ function handleBootProgress(data) {
     // crossed (window.__slowBootCounted), the SAME yellow banner shows the
     // boot-failure note persistently — even while downloads keep moving — so
     // the counted failure is visible the whole time the pod is starting.
-    const banner = $("boot-stall-banner");
-    if (window.__slowBootCounted) {
-        const mins = Math.round((data.threshold_s || 180) / 60);
-        $("boot-stall-text").textContent =
-            `⏱ Boot failure counted — ComfyUI was not ready within ${mins} min. The pod is still starting; this failure is saved for the current GPU + cloud pair no matter what happens next.`;
-        banner.hidden = false;
-    } else if (data.stalled || data.terminating) {
-        $("boot-stall-text").textContent = data.terminating
-            ? "The download made no progress for 5 minutes — the pod was auto-terminated to stop billing."
-            : `No download progress for ${Math.round(data.stall_minutes || 0)} minute(s) — it may be stuck. You can terminate the pod to stop billing.`;
-        banner.hidden = false;
-    } else {
-        banner.hidden = true;
+    const banner = getProgressEl(".boot-stall-banner");
+    const bannerText = getProgressEl(".boot-stall-text");
+    if (banner) {
+        if (window.__slowBootCounted) {
+            const mins = Math.round((data.threshold_s || 180) / 60);
+            if (bannerText) bannerText.textContent =
+                `⏱ Boot failure counted — ComfyUI was not ready within ${mins} min. The pod is still starting; this failure is saved for the current GPU + cloud pair no matter what happens next.`;
+            banner.hidden = false;
+        } else if (data.stalled || data.terminating) {
+            if (bannerText) bannerText.textContent = data.terminating
+                ? "The download made no progress for 5 minutes — the pod was auto-terminated to stop billing."
+                : `No download progress for ${Math.round(data.stall_minutes || 0)} minute(s) — it may be stuck. You can terminate the pod to stop billing.`;
+            banner.hidden = false;
+        } else {
+            banner.hidden = true;
+        }
     }
 
     // STALL POPUP (2026-09-01): when the backend relays a stalled model (with
@@ -1026,9 +1160,12 @@ function handleProgressEvent(event) {
         const step = data.step ?? data.value ?? 0;
         const max = data.max_step ?? data.max ?? 0;
         const pct = max ? Math.round(100 * step / max) : 0;
-        $("progress-fill").style.width = `${pct}%`;
-        $("progress-pct").textContent = `${pct}%`;
-        $("progress-label").textContent = `Generating — step ${step} of ${max}`;
+        const fillEl = getProgressEl(".progress-fill");
+        if (fillEl) fillEl.style.width = `${pct}%`;
+        const pctEl = getProgressEl(".progress-pct");
+        if (pctEl) pctEl.textContent = `${pct}%`;
+        const labelEl = getProgressEl(".progress-label");
+        if (labelEl) labelEl.textContent = `Generating — step ${step} of ${max}`;
         // LOG ON CHANGE (fix 2026-09-20): the Live Progress log box must show
         // the generation steps, not just the bar — the user had no way to tell
         // if the pod was actually working. Log only when the step number
@@ -1045,6 +1182,11 @@ function handleProgressEvent(event) {
         // AI-agent pod launch has no button press, so the backend tells us to
         // run the SAME reset the Launch Pod button does — the four boot lights
         // above the logs now track agent launches identically.
+        // UI refinement (2026-09-26): a NEW generation gets its OWN progress
+        // card, inserted INLINE below that generation's plan card. Freeze any
+        // still-active card first (a re-launch) so it stays as a record.
+        if (activeProgressCard) freezeProgressCard("ended");
+        createProgressCard(window.__lastPlanCard || null);
         resetBootStages();
         const src = (data && data.source) || "app";
         log(`Pod launch started (${src === "ai-agent" ? "AI agent" : src}) — the boot checklist above now tracks it (template → pod running → ComfyUI online → models ready).`, "ok");
@@ -1076,7 +1218,8 @@ function handleProgressEvent(event) {
             showStallPopup(d.stalled_model);
         }
     } else if (type === "executing" && data.node) {
-        $("progress-label").textContent = `Running node ${data.node}...`;
+        const labelEl = getProgressEl(".progress-label");
+        if (labelEl) labelEl.textContent = `Running node ${data.node}...`;
         // LOG NODE EXECUTION (fix 2026-09-20): the Live Progress log box must
         // show which workflow node is running so the user can see the graph is
         // actually executing (previously only the label changed, never the log).
@@ -1096,8 +1239,12 @@ function handleProgressEvent(event) {
         }
     } else if (type === "generation_done") {
         state.generating = false;
-        $("progress-fill").style.width = "100%";
-        $("progress-label").textContent = `Done — ${data.files.length} file(s) saved locally`;
+        const fillEl = getProgressEl(".progress-fill");
+        if (fillEl) fillEl.style.width = "100%";
+        const labelEl = getProgressEl(".progress-label");
+        if (labelEl) labelEl.textContent = `Done — ${data.files.length} file(s) saved locally`;
+        // Freeze this generation's card in place as a record (UI refinement 2026-09-26).
+        freezeProgressCard("done");
         log(`Generation finished: ${data.files.length} file(s) downloaded.`, "ok");
         refreshGallery();
         // INLINE IMAGE RESULTS (UI overhaul 2026-09-26): the finished image
@@ -1128,8 +1275,12 @@ function handleProgressEvent(event) {
         }
     } else if (type === "generation_error") {
         state.generating = false;
-        $("progress-fill").style.width = "0%";
-        $("progress-label").textContent = "Generation failed";
+        const fillEl = getProgressEl(".progress-fill");
+        if (fillEl) fillEl.style.width = "0%";
+        const labelEl = getProgressEl(".progress-label");
+        if (labelEl) labelEl.textContent = "Generation failed";
+        // Freeze this generation's card in place as a failed record.
+        freezeProgressCard("failed");
         log(`Generation failed: ${data.error}`, "err");
         toast(`Generation failed: ${data.error}`, "error");
         pollStatus();
@@ -1325,10 +1476,39 @@ function appendAgentLine(text, kind = "") {
         const box = $("assistant-messages");
         const line = document.createElement("div");
         line.className = "msg msg-agent" + (kind === "err" ? " msg-err" : "");
-        line.textContent = text;
-        box.appendChild(line);
+        // TIMELINE DOT (UI refinement 2026-09-26): a small status dot so the
+        // agent's steps read as a timeline instead of plain monospace lines.
+        const dot = document.createElement("span");
+        dot.className = "agent-dot" + (kind === "err" ? " err" : kind === "ok" ? " ok" : "");
+        line.appendChild(dot);
+        const txt = document.createElement("span");
+        txt.className = "agent-text";
+        txt.textContent = text;
+        line.appendChild(txt);
+        // Group into the current generation block when one is active.
+        const target = activeGenBlock || box;
+        target.appendChild(line);
         box.scrollTop = box.scrollHeight;
     } catch (err) { /* panel may not be mounted */ }
+}
+
+/* Fresh-chat empty state (UI refinement 2026-09-26): a styled intro card shown
+   when the conversation is empty. Removed as soon as the first message is sent. */
+function chatEmptyEl() {
+    const wrap = document.createElement("div");
+    wrap.className = "chat-empty";
+    wrap.id = "chat-empty";
+    const icon = document.createElement("span");
+    icon.className = "chat-empty-icon";
+    icon.textContent = "✦";
+    const h = document.createElement("h3");
+    h.textContent = "Your AI agent is ready";
+    const p = document.createElement("p");
+    p.textContent = "Ask about GPUs, models, prompts, settings, or costs — or just say what image you want and the agent will plan it, launch a pod, and generate it for you.";
+    wrap.appendChild(icon);
+    wrap.appendChild(h);
+    wrap.appendChild(p);
+    return wrap;
 }
 
 /* Render one approval card (plan approval or a guarded step approval) that
@@ -3002,7 +3182,7 @@ async function expAnalyzeTurn(text) {
     thinkingToggle.className = "assistant-thinking";
     thinkingToggle.hidden = true;
     const thinkingSummary = document.createElement("summary");
-    thinkingSummary.textContent = "Thinking";
+    thinkingSummary.textContent = "🧠 Thinking";
     const thinkingCopyBtn = document.createElement("button");
     thinkingCopyBtn.className = "thinking-copy-btn";
     thinkingCopyBtn.type = "button";
@@ -3075,6 +3255,7 @@ async function expAnalyzeTurn(text) {
                     statusEl.textContent = evt.message || "Analyzing…";
                 } else if (evt.type === "reasoning") {
                     thinkingToggle.hidden = false;
+                    thinkingToggle.classList.add("streaming");
                     reasoningText += evt.delta || "";
                     thinkingBody.textContent = reasoningText;
                     if (thinkingLocked) thinkingBody.scrollTop = thinkingBody.scrollHeight;
@@ -3100,6 +3281,7 @@ async function expAnalyzeTurn(text) {
             if (done) break;
         }
         statusEl.remove();
+        thinkingToggle.classList.remove("streaming");
         if (!reasoningText) thinkingToggle.remove();
         replyEl.innerHTML = renderMarkdown(replyText || "(no analysis returned)");
         expAnalyzeHistory.push({ role: "user", content: clean });
@@ -3477,7 +3659,7 @@ async function sendViewerAnalyze(text) {
     thinkingToggle.className = "assistant-thinking";
     thinkingToggle.hidden = true;
     const thinkingSummary = document.createElement("summary");
-    thinkingSummary.textContent = "Thinking";
+    thinkingSummary.textContent = "🧠 Thinking";
     const thinkingCopyBtn = document.createElement("button");
     thinkingCopyBtn.className = "thinking-copy-btn";
     thinkingCopyBtn.type = "button";
@@ -3557,6 +3739,7 @@ async function sendViewerAnalyze(text) {
                     // reasoning live into the same collapsible toggle the AI
                     // panel uses — identical behavior, pane-local scroll.
                     thinkingToggle.hidden = false;
+                    thinkingToggle.classList.add("streaming");
                     reasoningText += evt.delta || "";
                     thinkingBody.textContent = reasoningText;
                     if (thinkingLocked) thinkingBody.scrollTop = thinkingBody.scrollHeight;
@@ -3584,6 +3767,7 @@ async function sendViewerAnalyze(text) {
         statusEl.remove();
         // If no reasoning was streamed, remove the empty toggle (same as the
         // AI panel); otherwise it stays populated and collapsible.
+        thinkingToggle.classList.remove("streaming");
         if (!reasoningText) thinkingToggle.remove();
         replyEl.innerHTML = renderMarkdown(replyText || "(no analysis returned)");
         viewerAnalyzeHistory.push({ role: "user", content: clean });
@@ -5544,7 +5728,10 @@ function appendInlineImageCards(files) {
         cap.appendChild(right);
         card.appendChild(img);
         card.appendChild(cap);
-        box.appendChild(card);
+        // Group the result image into the current generation block when one is
+        // active (UI refinement 2026-09-26) so plan → progress → image read as
+        // ONE discrete generation.
+        (activeGenBlock || box).appendChild(card);
         added += 1;
     }
     if (!added) return;
@@ -6358,11 +6545,8 @@ async function init() {
         transcriptLines.length = 0;    // Copy-transcript buffer
         const box = $("assistant-messages");
         box.innerHTML = "";
-        // Restore the greeting (kept in sync with the index.html default).
-        const greeting = document.createElement("div");
-        greeting.className = "msg msg-ai";
-        greeting.textContent = "Hi! I can see what the app is doing right now. Ask me anything — GPUs, models, prompts, settings, or costs. I can also fill in forms for you and run the full generation plan autonomously.";
-        box.appendChild(greeting);
+        // Restore the fresh-chat empty state (kept in sync with index.html).
+        box.appendChild(chatEmptyEl());
         // Clear any pending action cards so the panel starts truly fresh.
         const actionbar = $("assistant-actionbar");
         if (actionbar) actionbar.innerHTML = "";
@@ -6477,6 +6661,21 @@ async function init() {
 
     /* Render one proposed action as an approval card. EVERY value is shown as
        an editable red/green pair — Approve applies the edited values. */
+    /* Per-action-type icon for proposal cards (UI refinement 2026-09-26). */
+    function _actionIcon(type) {
+        switch (type) {
+            case "edit": return "✎";
+            case "add_model": return "📦";
+            case "add_custom_node": return "🧩";
+            case "search_civitai": return "🔍";
+            case "set_prompt": return "✎";
+            case "set_negative_prompt": return "🚫";
+            case "set_workflow": return "🧩";
+            case "request_visual_log": return "👁";
+            default: return "•";
+        }
+    }
+
     function renderActionCard(action) {
         // TYPELESS-ACTION GUARD (fix 2026-09-25, seen live 11:51): the AI split
         // one update_visual_taste into {updates} + a typeless {reason, round};
@@ -6517,8 +6716,22 @@ async function init() {
         card._remaining = 0;
         const title = document.createElement("div");
         title.className = "action-title";
-        title.textContent = `Proposed: ${action.type}`;
+        const titleIcon = document.createElement("span");
+        titleIcon.className = "action-icon";
+        titleIcon.textContent = _actionIcon(action.type);
+        title.appendChild(titleIcon);
+        const titleText = document.createElement("span");
+        titleText.textContent = `Proposed: ${action.type}`;
+        title.appendChild(titleText);
         card.appendChild(title);
+        // TARGET LABEL (UI refinement 2026-09-26): for an `edit` action, show
+        // which file/section it targets so the card is self-describing.
+        if (action.type === "edit" && action.target) {
+            const tgt = document.createElement("div");
+            tgt.className = "edit-target";
+            tgt.textContent = `Target: ${action.target}`;
+            card.appendChild(tgt);
+        }
 
         const edits = {};  // key -> getter for the edited "new" value
 
@@ -7504,22 +7717,56 @@ async function init() {
        whole. Approving executes each step in sequence via applyAction. Steps
        that need a decision (e.g. picking a model from browse results) are
        marked and pause for the user. */
+    /* Per-step type icon for the plan card (UI refinement 2026-09-26). */
+    function _stepIcon(type) {
+        switch (type) {
+            case "set_prompt": return "✎";
+            case "set_negative_prompt": return "🚫";
+            case "add_model": return "📦";
+            case "build_workflow": return "🧩";
+            case "launch_pod": return "🚀";
+            case "enqueue_generation": return "🖼";
+            case "generate": return "🖼";
+            case "use_recipe": return "📖";
+            case "browse_models": return "🔍";
+            default: return "•";
+        }
+    }
+
     function renderPlanCard(plan, opts = {}) {
         const serverDriven = !!opts.serverDriven;
         const card = document.createElement("div");
-        card.className = "action-card";
+        card.className = "action-card plan-card";
         const title = document.createElement("div");
         title.className = "action-title";
-        title.textContent = `Proposed plan (${plan.length} step${plan.length === 1 ? "" : "s"})` + (serverDriven ? " — agent mode" : "");
+        const titleIcon = document.createElement("span");
+        titleIcon.className = "action-icon";
+        titleIcon.textContent = "🗺";
+        title.appendChild(titleIcon);
+        const titleText = document.createElement("span");
+        titleText.textContent = `Proposed plan (${plan.length} step${plan.length === 1 ? "" : "s"})` + (serverDriven ? " — agent mode" : "");
+        title.appendChild(titleText);
         card.appendChild(title);
 
+        // COLLAPSIBLE STEP LIST (UI refinement 2026-09-26): the steps live in a
+        // <details> so a long plan can be folded away; open by default.
+        const steps = document.createElement("details");
+        steps.className = "plan-steps";
+        steps.open = true;
+        const stepsSummary = document.createElement("summary");
+        stepsSummary.textContent = "Steps";
+        steps.appendChild(stepsSummary);
         const list = document.createElement("ol");
         list.className = "plan-list";
         plan.forEach((step, i) => {
             const li = document.createElement("li");
             const action = step.action || {};
             const note = step.note || describeAction(action);
-            li.textContent = `${note}`;
+            const icon = document.createElement("span");
+            icon.className = "step-icon";
+            icon.textContent = _stepIcon(action.type);
+            li.appendChild(icon);
+            li.appendChild(document.createTextNode(note));
             const sub = document.createElement("div");
             sub.className = "action-note";
             // Show the concrete model/settings chosen so the user can confirm
@@ -7532,7 +7779,8 @@ async function init() {
             li.appendChild(sub);
             list.appendChild(li);
         });
-        card.appendChild(list);
+        steps.appendChild(list);
+        card.appendChild(steps);
 
         const buttons = document.createElement("div");
         buttons.className = "action-buttons";
@@ -7720,6 +7968,12 @@ async function init() {
         transcriptLines.push(`You: ${text}`);
 
         const box = $("assistant-messages");
+        // Remove the fresh-chat empty state on the first message (UI refinement).
+        const empty = $("chat-empty");
+        if (empty) empty.remove();
+        // A new message starts a new generation context; the plan card (if any)
+        // sets activeGenBlock again below.
+        activeGenBlock = null;
         const userMsg = document.createElement("div");
         userMsg.className = "msg msg-user";
         userMsg.textContent = text;
@@ -7739,7 +7993,7 @@ async function init() {
         thinkingToggle.className = "assistant-thinking";
         thinkingToggle.hidden = true;
         const thinkingSummary = document.createElement("summary");
-        thinkingSummary.textContent = "Thinking";
+        thinkingSummary.textContent = "🧠 Thinking";
         // PER-THINKING-BLOCK COPY BUTTON (Mods_to_make.md "Now", 2026-09-23):
         // copies ONLY this thinking block, in REAL TIME — it reads the LIVE
         // textContent, so it works even while the thoughts are still streaming.
@@ -7867,6 +8121,7 @@ async function init() {
                     } else if (evt.type === "reasoning") {
                         // Show the thinking toggle and stream the reasoning live.
                         thinkingToggle.hidden = false;
+                        thinkingToggle.classList.add("streaming");
                         reasoningText += evt.delta || "";
                         thinkingBody.textContent = reasoningText;
                         // Keep the NEWEST thought visible: pin the thinking
@@ -7919,6 +8174,7 @@ async function init() {
             }
             statusEl.remove();
             // If reasoning was streamed, keep the toggle (already populated).
+            thinkingToggle.classList.remove("streaming");
             if (!reasoningText) thinkingToggle.remove();
 
             // NEVER drop a plan silently (2026-09-08): if the AI wrote an
@@ -7994,7 +8250,16 @@ async function init() {
                 }
                 planCard.classList.add("agent-readonly");
                 planCard._markStatus("ok", "⏳ Sending this plan to the agent engine…");
-                box.appendChild(planCard);
+                // GENERATION BLOCK (UI refinement 2026-09-26): wrap this plan in a
+                // .gen-block so the progress card, the agent step timeline, and the
+                // result image all group under it as ONE discrete generation. This
+                // is what makes MULTIPLE generations in one chat read cleanly.
+                const genBlock = document.createElement("div");
+                genBlock.className = "gen-block";
+                genBlock.appendChild(planCard);
+                box.appendChild(genBlock);
+                activeGenBlock = genBlock;
+                window.__lastPlanCard = planCard;
                 transcriptLines.push(`   [Proposed plan: ${plan.length} step(s) — sent to the agent engine]`);
                 // Register so agent_run_started / agent_run_done can reach it.
                 window.__agentPlanCards = window.__agentPlanCards || new Map();
