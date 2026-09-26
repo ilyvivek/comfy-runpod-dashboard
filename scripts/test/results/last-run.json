@@ -2,8 +2,8 @@
   "cases": [
     {
       "name": "ai_agent_generate",
-      "ok": true,
-      "status": "PASS",
+      "ok": false,
+      "status": "FAIL",
       "results": [
         {
           "name": "App boots and the frontend loads",
@@ -18,17 +18,17 @@
         {
           "name": "AI model set to the env-file default (OPENROUTER_MODEL)",
           "ok": true,
-          "evidence": "AI model set to the env default: z-ai/glm-5.3-flash (server active=z-ai/glm-5.3-flash)."
+          "evidence": "AI model set to the env default: deepseek/deepseek-v4.1-flash (server active=deepseek/deepseek-v4.1-flash)."
         },
         {
           "name": "Prompt sent to the AI agent (5-minute timer starts here)",
           "ok": true,
-          "evidence": "Prompt sent; AI replying with model z-ai/glm-5.3-flash (5:00 timer running, 5 min)."
+          "evidence": "Prompt sent; AI replying with model deepseek/deepseek-v4.1-flash (5:00 timer running, 5 min)."
         },
         {
           "name": "AI proposes a plan and the agent run starts",
           "ok": true,
-          "evidence": "Plan card appeared; agent run id: ag_69de5a3d4805."
+          "evidence": "Plan card appeared; agent run id: ag_6d589c8cc0a4."
         },
         {
           "name": "Pod launched with the plain base image (pre-built image OFF)",
@@ -38,30 +38,20 @@
         {
           "name": "Pod booted quickly (ComfyUI ready)",
           "ok": true,
-          "evidence": "ComfyUI booted in 103 s (target: under 240 s)."
+          "evidence": "ComfyUI booted in 61 s (target: under 240 s)."
         },
         {
           "name": "Agent runs the plan autonomously (no approval cards)",
           "ok": true,
-          "evidence": "Run ag_69de5a3d4805 finished autonomously: [AgentLoop] Run ag_69de5a3d4805 finished but the generation queue still has 1 job(s) \u2014 pod stays up until the queue drains."
+          "evidence": "Run ag_6d589c8cc0a4 finished autonomously: [AgentLoop] Run ag_6d589c8cc0a4 finished but the generation queue still has 3 job(s) \u2014 pod stays up until the queue drains."
         },
         {
           "name": "Image generated and saved to outputs/",
-          "ok": true,
-          "evidence": "Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\dist\\outputs\\2026-09-26\\133755_ComfyRunPod_00001_.png | Image landed within the 5-min cap."
-        },
-        {
-          "name": "Agent run finished with status 'done'",
-          "ok": true,
-          "evidence": "Run ag_69de5a3d4805 finished with status 'done'."
-        },
-        {
-          "name": "Diagnostic: the AI explains any improper context-fetch format",
-          "ok": true,
-          "evidence": "DIAGNOSTIC: no improper context-fetch format was emitted this run."
+          "ok": false,
+          "evidence": "Image saved 1.3 s AFTER the 5-minute cap \u2014 FAIL per the hard cap (user mandate 2026-09-24). File: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\dist\\outputs\\2026-09-26\\183938_ComfyRunPod_00001_.png"
         }
       ]
     }
   ],
-  "generated": "2026-09-26 13:38:17 Central Daylight Time"
+  "generated": "2026-09-26 18:41:58 Central Daylight Time"
 }

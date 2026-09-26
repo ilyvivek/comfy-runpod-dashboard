@@ -34,7 +34,7 @@ const dynamic = new Set([
     "edit-recipe-name", "edit-recipe-prompt", "edit-recipe-negative",
     "edit-recipe-workflow", "recipe-source-hint", "civitai-hint",
     "pod-log", "pod-log-hint", "boot-stages", "boot-stall-banner",
-    "boot-stall-text", "progress-detail", "progress-label", "progress-pct",
+    "boot-stall-text", "progress-label", "progress-pct",
     "progress-fill", "status-pill", "status-dot", "status-text",
     "cost-balance", "cost-rate", "cost-session", "cost-idle",
     "gpu-select", "disk-input", "use-baked-image", "nodes-input",

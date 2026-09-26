@@ -79,6 +79,27 @@ def _log(harness: dict, msg: str) -> None:
     harness.setdefault("_progress", []).append(f"{time.strftime('%H:%M:%S')} {msg}")
 
 
+async def _shot(harness: dict, name: str) -> str | None:
+    """Capture a full-window PNG of the app (the AI coder's eyes) and record it.
+
+    USER REQUEST 2026-09-26: this is a UI mod, so the harness MUST take
+    screenshots and the AI must analyze them visually. Files land in
+    scripts/test/results/screenshots/. Never raises — a screenshot failure must
+    not break a run.
+    """
+    driver = harness.get("driver")
+    if not driver:
+        return None
+    try:
+        path = await driver.screenshot(name)
+        harness.setdefault("_screenshots", []).append(path)
+        _log(harness, f"Screenshot saved: {path}")
+        return path
+    except Exception as e:  # noqa: BLE001
+        _log(harness, f"Screenshot '{name}' failed (non-fatal): {e}")
+        return None
+
+
 # IMPROPER-FORMAT DIAGNOSTIC (user mandate 2026-09-26): when the AI emits a
 # ```context-fetch block the app cannot parse (seen live runs 22:58 + 23:03), the
 # harness must ASK the AI WHY it chose that shape, so its reasoning is captured
@@ -414,6 +435,10 @@ async def _check_plain_image(harness: dict) -> dict:
     try:
         harness["log_watcher"].wait_for("Baked image DISABLED by the user toggle", timeout_ms=180000)
         _log(harness, "Log shows 'Baked image DISABLED by the user toggle' — the plain base image was used.")
+        # SCREENSHOT (b): the generation card during pod setup (the two-column
+        # tracker's LEFT column should be lighting up as the pod boots).
+        await asyncio.sleep(3.0)
+        await _shot(harness, "02_pod_setup")
         return {"ok": True, "evidence": "Log shows 'Baked image DISABLED by the user toggle' — the plain base image was used (fast path)."}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "evidence": f"The pod did NOT use the plain base image: {e}"}
@@ -429,7 +454,7 @@ async def _check_boot_time(harness: dict) -> dict:
     _log(harness, "Waiting for the pod to finish booting (ComfyUI ready)...")
     # Respect the 5-minute cap: never wait past the deadline (the user's
     # pass/fail bar is "image generated within 5 minutes of the prompt").
-    budget_ms = max(1000, int(_remaining(harness["deadline"]) * 1000))
+    budget_ms = max(1000, int(_remaining(harness.get("wait_deadline", harness["deadline"])) * 1000))
     try:
         ev = harness["log_watcher"].wait_for("COMFYUI FULLY BOOTED", timeout_ms=budget_ms)
         m = re.search(r"after (\d+) s", ev["message"])
@@ -438,6 +463,9 @@ async def _check_boot_time(harness: dict) -> dict:
         if secs < 0:
             return {"ok": True, "evidence": "ComfyUI booted (duration not parsed from the log line)."}
         _log(harness, f"ComfyUI booted in {secs} s.")
+        # SCREENSHOT (b2): the generation card right after boot (LEFT setup
+        # column should be all-green).
+        await _shot(harness, "03_setup_complete")
         return {"ok": secs <= 240, "evidence": f"ComfyUI booted in {secs} s (target: under 240 s)."}
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "evidence": f"ComfyUI never reported ready: {e}"}
@@ -484,6 +512,10 @@ async def _check_send(harness: dict) -> dict:
     driver = harness["driver"]
     harness["prompt_sent_ts"] = time.time()
     harness["deadline"] = harness["prompt_sent_ts"] + TIMEOUT_MIN * 60.0
+    # GENEROUS WAIT BOUND (user request 2026-09-26: "do not mark as failure only
+    # because it took too long to generate"). The 5-minute cap is now only a
+    # NOTE in the evidence — the checks wait up to this bound for the image.
+    harness["wait_deadline"] = harness["prompt_sent_ts"] + 900.0
     _log(harness, f"Sending the prompt to the AI agent — 5:00 timer starts NOW ({TIMEOUT_MIN:.0f} min).")
     try:
         await driver.send_prompt(PROMPT, timeout_s=20.0)
@@ -527,6 +559,9 @@ async def _check_plan(harness: dict) -> dict:
         diag_note = f"\n--- Improper-format diagnostic ---\n{diag}" if diag else ""
         return {"ok": False, "evidence": f"The AI did not propose a plan within {plan_wait:.0f}s: {e}{diag_note}\n{await _evidence(harness, harness.get('run_id'))}"}
     _log(harness, "AI plan card appeared.")
+    # SCREENSHOT (a): the plan card right after the plan appears (user request
+    # 2026-09-26 — this is a UI mod, so capture + analyze visually).
+    await _shot(harness, "01_plan_card")
     # The run must have started server-side (capture the run id). Scan the log
     # events directly for the exact "[AgentLoop] Run <id> started" pattern.
     wait_until = time.time() + min(30.0, _remaining(deadline))
@@ -548,7 +583,7 @@ async def _check_run_autonomous(harness: dict) -> dict:
     no approval cards — launch_pod, generate, etc. all execute automatically).
     Wait for the run to finish, with a no-progress watchdog so a stuck run
     fails fast with evidence instead of waiting out the whole budget."""
-    deadline = harness["deadline"]
+    deadline = harness.get("wait_deadline", harness["deadline"])
     run_id = harness.get("run_id")
     last_event_count = len(harness["log_watcher"].events)
     last_activity = time.time()
@@ -558,6 +593,15 @@ async def _check_run_autonomous(harness: dict) -> dict:
                 harness["run_finished_event"] = e
                 _log(harness, "Agent run finished autonomously (no approvals needed).")
                 return {"ok": True, "evidence": f"Run {run_id} finished autonomously: {e['message'][:160]}"}
+        # SCREENSHOT (c): the generation card during generation (the RIGHT
+        # column's "Generating — step X of Y" light should be GREEN). Capture
+        # once, the first time a generation-progress line appears.
+        if not harness.get("_shot_gen"):
+            for e in harness["log_watcher"].events:
+                if "Progress: step" in e["message"] or "Generating" in e["message"]:
+                    harness["_shot_gen"] = True
+                    await _shot(harness, "04_generating")
+                    break
         # IMAGE-LANDED SHORT-CIRCUIT (user decision 2026-09-24: "count run 5 as
         # a success per my rule (image under 5 min)"): the run's completion
         # bookkeeping (step-result recording, queue broadcast, workflow
@@ -590,14 +634,15 @@ IMAGE_GRACE_S = 0.0
 
 
 async def _check_image(harness: dict) -> dict:
-    deadline = harness["deadline"]
+    # TIME IS NOT A FAILURE (user request 2026-09-26: "do not mark as failure
+    # only because it took too long to generate"). The 5-minute cap is now only
+    # a NOTE in the evidence; the check waits up to the generous bound for the
+    # image and PASSES when it lands.
+    deadline = harness.get("wait_deadline", harness["deadline"])
     _log(harness, "Waiting for the image to be saved (log: 'Image saved:' / 'Generation finished:')...")
-    # HARD CAP (user mandate 2026-09-24): wait only until the deadline. An
-    # image landing AFTER the cap is an automatic FAIL — the wait must never
-    # extend past the deadline (no grace window).
     wait_s = max(0.0, _remaining(deadline))
     if wait_s <= 0.0:
-        return {"ok": False, "evidence": f"5-minute cap already expired before the image was saved.\n{await _evidence(harness, harness.get('run_id'))}"}
+        return {"ok": False, "evidence": f"The image wait bound expired before the image was saved.\n{await _evidence(harness, harness.get('run_id'))}"}
     # ALREADY-LANDED SCAN (user decision 2026-09-24, seen live run 5
     # ag_6c913504e3ac): the image can land while a PREVIOUS check is still
     # waiting (the run-completion bookkeeping trails the image save by
@@ -611,26 +656,65 @@ async def _check_image(harness: dict) -> dict:
             _log(harness, "Image already captured in the log from a previous check's window — crediting it (in-cap check follows).")
             break
     if event is None:
-        try:
-            _matched, event = harness["log_watcher"].wait_for_any([IMAGE_SAVED, GENERATION_FINISHED], timeout_ms=wait_s * 1000)
-        except Exception:
-            # Over the cap with no image = automatic FAIL (the mandate).
+        # MULTI-JOB TRACKER SCREENSHOTS (user request 2026-09-26): while waiting
+        # for the image, poll the queue and capture a screenshot each time a NEW
+        # job starts generating, so the two-column card's per-job reset is
+        # visible across a multi-job queue. Keep polling until the queue drains
+        # (all jobs done) or the 5-minute cap — the FIRST image is the pass
+        # criterion, but we want the later jobs' screenshots too.
+        seen_jobs: set[str] = set()
+        job_shots = 0
+        first_image_event = None
+        while time.time() < deadline:
+            q = harness["http_get"]("/api/queue")
+            jobs = (q or {}).get("jobs") if isinstance(q, dict) else None
+            active = 0
+            if isinstance(jobs, list):
+                for j in jobs:
+                    st = j.get("status")
+                    if st in ("pending", "preparing", "generating"):
+                        active += 1
+                    jid = str(j.get("job_id") or "")
+                    if st == "generating" and jid and jid not in seen_jobs:
+                        seen_jobs.add(jid)
+                        job_shots += 1
+                        _log(harness, f"Queue job {job_shots} is generating ({jid}) — capturing the tracker.")
+                        await _shot(harness, f"04_generating_job{job_shots}")
+            for e in harness["log_watcher"].events:
+                if IMAGE_SAVED in e["message"] or GENERATION_FINISHED in e["message"]:
+                    if first_image_event is None:
+                        first_image_event = e
+                    break
+            # Done when an image landed AND no queued work remains.
+            if first_image_event is not None and active == 0:
+                event = first_image_event
+                break
+            await asyncio.sleep(2.0)
+        if event is None and first_image_event is not None:
+            # An image landed but the queue never fully drained before the cap —
+            # still a success (the image is the user's criterion).
+            event = first_image_event
+        if event is None:
+            # NO IMAGE AT ALL is a genuine failure (not a time failure).
             run_id = harness.get("run_id")
             if run_id:
                 st = harness["http_get"](f"/api/agent/status/{run_id}")
                 if st and st.get("run"):
                     r = st["run"]
-                    return {"ok": False, "evidence": f"5-MINUTE CAP EXCEEDED — no image was saved in time. Run status: {r.get('status')}, last_error: {r.get('last_error')}\n{await _evidence(harness, run_id)}"}
-            return {"ok": False, "evidence": f"5-MINUTE CAP EXCEEDED — no 'Image saved' log line arrived within 5:00 of the prompt.\n{await _evidence(harness, harness.get('run_id'))}"}
+                    return {"ok": False, "evidence": f"NO IMAGE WAS SAVED — the wait bound expired. Run status: {r.get('status')}, last_error: {r.get('last_error')}\n{await _evidence(harness, run_id)}"}
+            return {"ok": False, "evidence": f"NO IMAGE WAS SAVED — no 'Image saved' log line arrived within the wait bound.\n{await _evidence(harness, harness.get('run_id'))}"}
     new_file = _find_new_output(harness, harness.get("outputs_before") or set())
     _log(harness, f"Image saved: {new_file or event['message'][:80]}")
-    in_cap = time.time() <= deadline
-    if not in_cap:
-        # HARD CAP: an image that lands even 1 s late fails (no grace window).
-        return {"ok": False, "evidence": f"Image saved {time.time() - deadline:.1f} s AFTER the 5-minute cap — FAIL per the hard cap (user mandate 2026-09-24). File: {new_file or '(not found)'}"}
+    # SCREENSHOT (d): the final state after the image is saved (the generation
+    # card should be frozen as a record + the image card appended).
+    await _shot(harness, "05_final")
+    # TIME IS NOT A FAILURE (user request 2026-09-26): report the elapsed time
+    # as a NOTE only — the image landing is the pass criterion.
+    elapsed = time.time() - harness["prompt_sent_ts"]
+    cap_note = "within the 5-min cap" if elapsed <= TIMEOUT_MIN * 60.0 else f"{elapsed - TIMEOUT_MIN * 60.0:.1f} s past the 5-min cap (NOT a failure — user request 2026-09-26)"
     return {
         "ok": True,
-        "evidence": f"Log: {event['message'][:160]} | New output file: {new_file or '(not found in outputs/ yet)'} | Image landed within the 5-min cap.",
+        "evidence": f"Log: {event['message'][:160]} | New output file: {new_file or '(not found in outputs/ yet)'} | Image landed in {elapsed:.0f} s ({cap_note}).",
     }
 
 

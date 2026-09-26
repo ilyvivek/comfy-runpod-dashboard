@@ -704,8 +704,6 @@ function createProgressCard(anchorEl) {
     card.classList.remove("status-card-template");
     card.classList.add("gen-progress-card");
     // Reset the visual state for a fresh generation.
-    const detail = card.querySelector(".progress-detail");
-    if (detail) { detail.hidden = true; detail.textContent = ""; }
     const banner = card.querySelector(".boot-stall-banner");
     if (banner) banner.hidden = true;
     const reopen = card.querySelector(".stall-reopen-btn");
@@ -793,6 +791,24 @@ function handleBootProgress(data) {
     const pct = Math.max(0, Math.min(100, Math.round(data.overall_percent || 0)));
     const stage = String(data.stage || "");
     const root = activeProgressCard && activeProgressCard.root;
+    // HUMAN-READABLE STAGE LABEL (restored 2026-09-26): the "Pod setup: ..."
+    // log line uses this. It was accidentally dropped when the two-column
+    // tracker replaced the old progress bar, leaving `label` undefined (a
+    // ReferenceError on every boot-progress tick).
+    let label = `Setting up pod — ${data.stage || "working"}`;
+    if (data.current_file) {
+        const bits = [];
+        if (data.total_mb) {
+            const fmt = (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${Math.round(mb)} MB`);
+            bits.push(`${fmt(data.downloaded_mb || 0)} / ${fmt(data.total_mb)}`);
+        }
+        if (data.speed_mbs) bits.push(`${Math.round(data.speed_mbs)} MB/s`);
+        if (data.eta_seconds) {
+            const s = Math.round(data.eta_seconds);
+            bits.push(`ETA ${s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`}`);
+        }
+        label = `Downloading ${data.current_file}` + (bits.length ? ` — ${bits.join(" · ")}` : "");
+    }
     // MODEL DOWNLOAD LIGHT + BAR (user request 2026-09-26): the LEFT setup
     // column's second light + its download bar. The model count is right-aligned
     // ABOVE the bar; the file name / size / speed sit BELOW it.
@@ -822,6 +838,12 @@ function handleBootProgress(data) {
         _setSetupLight(2, "done", "All models downloaded");
         const fill = root ? root.querySelector(".setup-dl-fill") : null;
         if (fill) fill.style.width = "100%";
+    } else if (/preparing pod|downloading comfyui/i.test(stage)) {
+        // PRE-DOWNLOAD STAGES (user report 2026-09-26: the UI looked stuck
+        // before the model download). The pod is installing download tools or
+        // fetching ComfyUI itself — show that on the model light so it never
+        // reads as frozen while the models have not started yet.
+        _setSetupLight(2, "active", /downloading comfyui/i.test(stage) ? "Downloading ComfyUI..." : "Preparing pod...");
     }
     if (/launching comfyui/i.test(stage)) {
         _setSetupLight(3, "active", "Launching ComfyUI...");
@@ -832,18 +854,10 @@ function handleBootProgress(data) {
         _setSetupLight(2, "failed", `All models downloaded (${data.failed_files.length} failed)`);
     }
 
-    // SUB-STAGE DETAIL (fix 2026-08-27): show the current sub-step (e.g.
-    // "Cloning ComfyUI", "Installing deps for custom node X") so a slow boot
-    // reads clearly instead of looking stuck. Hidden when there's no detail.
-    const detailEl = getProgressEl(".progress-detail");
-    if (detailEl) {
-        if (data.detail) {
-            detailEl.textContent = data.detail;
-            detailEl.hidden = false;
-        } else {
-            detailEl.hidden = true;
-        }
-    }
+    // SUB-STAGE DETAIL BAR REMOVED (user request 2026-09-26): the bar under the
+    // Logs button showed the current sub-step (e.g. "Starting ComfyUI (loading
+    // models, up to ~1 min)"). The user found it unnecessary — the two-column
+    // tracker's lights now carry the stage information instead.
 
     // Stall warning banner (user mandate 2026-08-25): warn at ~1 min of zero
     // growth; the backend auto-terminates at 5 minutes to stop billing.
@@ -1362,7 +1376,9 @@ function handleProgressEvent(event) {
         if (data.ready) {
             _snapSetupGreen();
             log("ComfyUI is ready on the pod.", "ok");
-            toast("Pod is ready — you can generate now.", "success");
+            // POD-READY TOAST REMOVED (user request 2026-09-26): the green
+            // "Pod is ready — you can generate now." notification at the bottom
+            // is gone; the setup column's green lights already show readiness.
             // Wake any plan executor waiting for the pod (user report 2026-08-25:
             // it caused a long pause after "ready" because of the 10s poll gap).
             if (window.__resolvePodReady) window.__resolvePodReady(true);
@@ -1405,14 +1421,9 @@ function handleProgressEvent(event) {
             toast("Another image finished — it is in the gallery. The viewer was left untouched.", "success");
         } else {
             toast(`Done — ${data.files.length} file(s) saved to your outputs folder.`, "success");
-            // Auto-open the structured feedback form so the user can rate the new
-            // image right away (user request 2026-08-25).
-            if (Array.isArray(data.files) && data.files.length) {
-                const first = String(data.files[0]);
-                const name = first.split(/[\\/]/).pop() || "";
-                const url = outputUrlFromPath(first);
-                if (name && url) openFeedbackModal(name, url);
-            }
+            // AUTO-OPEN REMOVED (user request 2026-09-26): the finished image now
+            // shows INLINE in the conversation only — it no longer pops the
+            // viewer/feedback form open on its own.
         }
     } else if (type === "generation_error") {
         state.generating = false;
