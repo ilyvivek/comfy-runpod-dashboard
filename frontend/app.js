@@ -625,9 +625,6 @@ function _resetJobColumn() {
     _setNodeIndicator(2, "");
     const root = activeProgressCard && activeProgressCard.root;
     if (root) {
-        // A new job un-collapses the RIGHT column (user request 2026-09-26).
-        const jobCol = root.querySelector(".gen-col-job");
-        if (jobCol) jobCol.classList.remove("collapsed");
         const fill = root.querySelector(".job-step-fill");
         if (fill) fill.style.width = "0%";
     }
@@ -694,13 +691,6 @@ function wireProgressCard(root) {
     if (stallTerm) stallTerm.addEventListener("click", terminatePod);
     const reopen = root.querySelector(".stall-reopen-btn");
     if (reopen) reopen.addEventListener("click", reopenStallPopup);
-    // Column headers toggle their column's collapse (user request 2026-09-26).
-    root.querySelectorAll(".gen-col-head").forEach((head) => {
-        head.addEventListener("click", () => {
-            const col = head.closest(".gen-col");
-            if (col) col.classList.toggle("collapsed");
-        });
-    });
 }
 
 /* Create a fresh progress card for a new generation, inserted below the plan
@@ -760,9 +750,6 @@ function freezeProgressCard(outcome = "done") {
     const card = activeProgressCard.root;
     if (activeProgressCard.timer) clearInterval(activeProgressCard.timer);
     card.classList.add("frozen", `frozen-${outcome}`);
-    // AUTO-COLLAPSE both columns once the card is a finished record (user
-    // request 2026-09-26) — the headers stay so the user can expand them.
-    card.querySelectorAll(".gen-col").forEach((col) => col.classList.add("collapsed"));
     const title = card.querySelector(".gen-progress-title");
     if (title) {
         const label = outcome === "done" ? "Generation complete"
@@ -1374,10 +1361,6 @@ function handleProgressEvent(event) {
     } else if (type === "pod_ready") {
         if (data.ready) {
             _snapSetupGreen();
-            // AUTO-COLLAPSE the LEFT column once setup is done (user request).
-            const root = activeProgressCard && activeProgressCard.root;
-            const setupCol = root ? root.querySelector(".gen-col-setup") : null;
-            if (setupCol) setupCol.classList.add("collapsed");
             log("ComfyUI is ready on the pod.", "ok");
             toast("Pod is ready — you can generate now.", "success");
             // Wake any plan executor waiting for the pod (user report 2026-08-25:
@@ -1390,6 +1373,10 @@ function handleProgressEvent(event) {
         }
     } else if (type === "generation_done") {
         state.generating = false;
+        // SAFETY NET (user report 2026-09-26): the "Generated — all steps
+        // complete" light could stay yellow if the final executing event was
+        // missed — mark it done here too.
+        _setJobLight(2, "done", "Generated — all steps complete");
         // RIGHT column: download complete, then search the queue (user request).
         _setJobLight(3, "done", "Download complete");
         _setJobLight(4, "active", "Searching queue for remaining jobs...");
@@ -1460,7 +1447,13 @@ function handleProgressEvent(event) {
         _setJobLight(1, "done", "Workflow accepted");
     } else if (type === "gallery_download_started") {
         // RIGHT column: the image is being fetched to the local gallery.
+        _setJobLight(2, "done", "Generated — all steps complete");
         _setJobLight(3, "active", "Downloading to gallery...");
+    } else if (type === "execution_success") {
+        // ComfyUI finished the graph — the generation light goes green.
+        _setJobLight(2, "done", "Generated — all steps complete");
+        _setNodeIndicator(1, "");
+        _setNodeIndicator(2, "");
     } else if (type === "generation_warning") {
         // IDENTICAL-GRAPH WATCHDOG (user mandate 2026-09-25): the backend warns
         // when an experiment generation's submitted graph is identical to the
@@ -1652,8 +1645,12 @@ function appendAgentLine(text, kind = "") {
         // <details>; fall back to the generation block / chat box when no
         // plan card is active.
         const target = activeAgentActionsBody || activeGenBlock || box;
+        // AUTO-SCROLL ONLY WHEN ALREADY AT THE BOTTOM (user request 2026-09-26):
+        // forcing the panel to the bottom on every agent line prevented the
+        // user from scrolling up to read earlier output.
+        const nearBottom = target.scrollHeight - target.scrollTop - target.clientHeight < 60;
         target.appendChild(line);
-        box.scrollTop = box.scrollHeight;
+        if (nearBottom) target.scrollTop = target.scrollHeight;
     } catch (err) { /* panel may not be mounted */ }
 }
 
@@ -8550,9 +8547,24 @@ async function init() {
                 genBlock.appendChild(planCard);
                 box.appendChild(genBlock);
                 activeGenBlock = genBlock;
-                // A new generation block starts with no agent-actions target;
-                // it is set when this plan's run starts (see below).
+                // AGENT ACTIONS DROPDOWN (user request 2026-09-26): created NOW
+                // (before the run starts) so the FIRST agent step line lands in
+                // it — the run's step events can arrive before the
+                // /api/agent/start response is processed. The "started" status
+                // is inserted BEFORE this dropdown when the run starts, so the
+                // order reads: sending → started → Agent actions → finished.
                 activeAgentActionsBody = null;
+                const actionsDetails = document.createElement("details");
+                actionsDetails.className = "agent-actions";
+                const actionsSummary = document.createElement("summary");
+                actionsSummary.textContent = "Agent actions";
+                actionsDetails.appendChild(actionsSummary);
+                const actionsBody = document.createElement("div");
+                actionsBody.className = "agent-actions-body";
+                actionsDetails.appendChild(actionsBody);
+                planCard.appendChild(actionsDetails);
+                planCard._agentActionsBody = actionsBody;
+                activeAgentActionsBody = actionsBody;
                 window.__lastPlanCard = planCard;
                 transcriptLines.push(`   [Proposed plan: ${plan.length} step(s) — sent to the agent engine]`);
                 // Register so agent_run_started / agent_run_done can reach it.
@@ -8608,23 +8620,15 @@ async function init() {
                         // approval cards — the agent runs the whole plan on its
                         // own (launch_pod → generate → image), and any pod it
                         // starts is auto-terminated when the plan completes.
-                        planCard._markStatus("ok", `✓ Agent run ${res.run_id} started`);
-                        // AGENT ACTIONS DROPDOWN (user request 2026-09-26): the
-                        // agent's live step lines live in a COLLAPSED <details>
-                        // INSIDE the plan card, between the "started" and
-                        // "finished" status cards. appendAgentLine() targets
-                        // activeAgentActionsBody so the lines land here.
-                        const actionsDetails = document.createElement("details");
-                        actionsDetails.className = "agent-actions";
-                        const actionsSummary = document.createElement("summary");
-                        actionsSummary.textContent = "Agent actions";
-                        actionsDetails.appendChild(actionsSummary);
-                        const actionsBody = document.createElement("div");
-                        actionsBody.className = "agent-actions-body";
-                        actionsDetails.appendChild(actionsBody);
-                        planCard.appendChild(actionsDetails);
-                        planCard._agentActionsBody = actionsBody;
-                        activeAgentActionsBody = actionsBody;
+                        // Insert the "started" status BEFORE the Agent actions
+                        // dropdown so the order reads: sending → started →
+                        // Agent actions → finished.
+                        const startedStatus = document.createElement("div");
+                        startedStatus.className = "action-status ok";
+                        startedStatus.textContent = `✓ Agent run ${res.run_id} started`;
+                        const actionsEl = planCard._agentActionsBody && planCard._agentActionsBody.parentNode;
+                        if (actionsEl) planCard.insertBefore(startedStatus, actionsEl);
+                        else planCard.appendChild(startedStatus);
                         log(`[Dashboard] Agent run started: ${res.run_id} (${plan.length} step(s)).`, "ok");
                     } else {
                         planCard._markStatus("fail", `⚠ Could not start the agent run: ${(res && res.error) || "unknown error"}`);

@@ -2827,6 +2827,10 @@ body.resizing .topbar { transition: none; }
     gap: 14px;
     align-items: flex-start;
 }
+/* Both bars must be the SAME compact size (user request 2026-09-26): the
+   .progress-track's flex-basis would otherwise stretch the LEFT bar to 180px
+   inside the setup column's flex layout. */
+.gen-columns .progress-track { flex: 0 0 auto; height: 6px; }
 .gen-col {
     flex: 1 1 0;
     min-width: 0;
@@ -2841,17 +2845,7 @@ body.resizing .topbar { transition: none; }
     text-transform: uppercase;
     color: var(--text-2);
     margin-bottom: 1px;
-    cursor: pointer;
-    user-select: none;
 }
-.gen-col-head::before {
-    content: "▾";
-    color: var(--accent);
-    margin-right: 5px;
-    display: inline-block;
-    transition: transform 0.15s ease;
-}
-.gen-col.collapsed .gen-col-head::before { transform: rotate(-90deg); }
 /* A light row: dot + label. */
 .setup-light, .job-light {
     display: flex;
@@ -2904,12 +2898,6 @@ body.resizing .topbar { transition: none; }
     word-break: break-word;
 }
 .job-progress { margin: 1px 0 2px 18px; }
-/* Auto-collapse: a completed column folds its rows away (header stays). */
-.gen-col.collapsed .setup-light,
-.gen-col.collapsed .job-light,
-.gen-col.collapsed .setup-download,
-.gen-col.collapsed .job-progress,
-.gen-col.collapsed .node-indicator { display: none; }
 
 /* ---------- Agent step timeline ---------- */
 .msg-agent {
