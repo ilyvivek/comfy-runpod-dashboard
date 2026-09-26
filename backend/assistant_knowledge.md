@@ -97,8 +97,7 @@ desktop_app.py (pywebview window)
 - FastAPI shutdown also terminates any live pod (second failsafe).
 - All activity is logged to `dashboard.log` next to the exe.
 - **Logging format:** every `dashboard.log` line carries a fixed `CST`
-  timezone label (e.g. `2026-08-31 08:53:25,741 CST [Server] INFO: ...`) —
-  never CDT, even during daylight-saving months. The frontend's in-app log box
+  timezone label — never CDT, even during daylight-saving months. The frontend's in-app log box
   uses the same `CST` label. The agent loop logs every plan step
   (`[AgentLoop] Run <id> STEP n/N: <type> <payload>`), the full plan at run
   start, queue mutations (`add_model`/`use_recipe`/`clear_models` log the
@@ -321,8 +320,8 @@ desktop_app.py (pywebview window)
    - **PER-NODE CUSTOM-NODE INSTALL:** each custom node is cloned and its
      `requirements.txt` installed SEPARATELY with a timeout and VISIBLE
      output. The old single `pip install -r */requirements.txt 2>/dev/null ||
-     true` silently swallowed every error — when one pack's deps failed (e.g.
-     the WAS node suite's heavy opencv/scipy), pip aborted the whole glob and
+     true` silently swallowed every error — when one pack's deps failed,
+     pip aborted the whole glob and
      NONE of the nodes loaded, so ComfyUI rejected the workflow with
      "Node 'X' not found" (seen live: 'Text Multiline', 'Patch Sage
      Attention'). A failure in one pack can no longer block the others, and
@@ -331,7 +330,7 @@ desktop_app.py (pywebview window)
      model's destination file is missing or still has a `.aria2` control file
      after aria2c exits, the bootstrap prints the last 20 log lines and
      CONTINUES with a loud WARNING — the pod still boots without that model.
-     A single dead URL (e.g. a removed Civitai model) used to `exit 1` and
+     A single dead URL used to `exit 1` and
      abort the WHOLE boot even when every other model downloaded fine (seen
      live 2026-09-20: the dead `TeeKaysTittyTime...` LoRA killed the pod).
      The generate step's pre-submission model check + the AI self-correct loop
@@ -390,14 +389,14 @@ desktop_app.py (pywebview window)
    workflow (looked up by workflow_id), so editing that workflow DOES change
    what the recipe runs.
    **DEEP PATH NORMALIZATION:** model names inside NESTED widget objects are
-   normalized too — e.g. the rgthree "Power Lora Loader" stores each entry as
+   normalized too — the rgthree "Power Lora Loader" stores each entry as
    {"on": ..., "lora": "Krea2\\<file>.safetensors", "strength": ...}. Every
    model-file string at any nesting depth is stripped to its basename, so a
    subfolder-prefixed name matches the pod's root-of-type-folder layout.
    **GRAPH-DRIVEN MODEL QUEUE:** "Use" on a recipe queues ONLY the models the
    graph actually references (`graph_model_filenames` from GET /api/recipes,
-   collected at any nesting depth) — unused models (e.g. an AI-resolved
-   checkpoint the graph never loads) are no longer downloaded on every boot.
+   collected at any nesting depth) — unused models
+   are no longer downloaded on every boot.
    The baked-image toggle is PERSISTED (2026-09-22, user request — saved in
    localStorage and restored on every app start), and a stale pod-readiness
    waiter is cancelled on terminate/restart.
@@ -415,7 +414,7 @@ desktop_app.py (pywebview window)
    which silently overwrote older images).
    **NO SUBFOLDER, EVER:** a recipe's `SaveImage` node can set a
    `filename_prefix` like `Krea2/...`, so ComfyUI's history `filename` field
-   itself carries a subfolder path (e.g. `Krea2\26-08-10_...png`). Joining
+   itself carries a subfolder path. Joining
    that raw value to the date folder created a `Krea2` subfolder that didn't
    exist → the local save crashed with `[Errno 2] No such file or directory`.
    `download_outputs` now strips every directory component from the pod-side
