@@ -315,3 +315,16 @@ More detailed per-item information (evidence excerpts, test steps, explanations)
 - This does NOT forbid app changes that are pure DATA/plumbing fixes (a dead URL, a broken fetcher, a dedupe mechanism) — it forbids NEW behavioral guards/safety nets that second-guess the AI.
 - When an app change IS needed, prefer a REMOVAL of a false-positive guard over adding a smarter guard.
 - **SCOPE (user clarification 2026-09-26):** this file governs the AI CODER's (Roo's) behavior. The built-in AI AGENT's behavior is governed by the app's OWN instructions — the Tier 0 prompt in [`backend/assistant.py`](../backend/assistant.py), the fetcher catalog + request-type map in [`backend/context_fetchers.py`](../backend/context_fetchers.py), [`backend/assistant_knowledge.md`](../backend/assistant_knowledge.md), and [`backend/assistant_guidelines.md`](../backend/assistant_guidelines.md). Put AGENT-behavior rules THERE, never here.
+
+---
+
+## 22. Harness verification runs in a FRESH SUBTASK (user mandate 2026-09-26)
+
+- **After ANY task that modifies the app, END the task by SUGGESTING a harness run and ASKING the user whether to run it.** Never run the harness on your own initiative (see §8a). The suggestion must name the exact case(s) and whether they spend money.
+- **If the user accepts, run the harness in a NEW SUBTASK (a fresh context window)** — NOT in the current conversation. RATIONALE: the harness produces large output and the current conversation is already large; a fresh subtask keeps the parent cheap and gives the fixer the harness output in context.
+- **The parent MUST hand the subtask a COMPLETE brief:** the user's original request; the brainstorming/design intent; exactly what was changed (files + a summary); the exact test command(s); the ideal behavior (what PASS looks like); and the rules (money authorization, instruction-first fixes per §21, rebuild the exe if bundled files change, commit/push, no questions, concise report).
+- **The subtask runs the harness, FIXES any issues it reveals, and RE-RUNS until the issues are resolved** (or until it hits a wall it must report). Fixes are INSTRUCTION-FIRST (§21).
+- **The subtask returns a CONCISE report** (NOT raw logs): what it tested, per-check results, what it fixed, what remains unresolved, and any considerations for the parent.
+- **The parent re-evaluates the report**, makes any adjustments, and — if needed — spawns ANOTHER fresh harness subtask. The two tasks must communicate tightly.
+- **NEVER condense the AI instructions to satisfy a test** (§19.6). If a test asserts a size, the test is wrong.
+- **A subtask CANNOT ask the user questions** — the brief must be complete enough that it does not need to.
