@@ -329,6 +329,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("gallery download started event (2026-09-26)", "gallery_download_started", "string"),
         # 2026-09-27 (user mandate): the GPU performance reset endpoint.
         ("gpu stats reset endpoint (2026-09-27)", "/api/gpu/stats/reset", "string"),
+        # 2026-09-27 (Mods_to_make.md line 11): the queue panel's "Cancel all".
+        ("queue cancel-all endpoint (2026-09-27)", "/api/queue/cancel-all", "string"),
         # 2026-09-25 (user-approved blind-spot fix): per-LoRA strengths read
         # from params.lora_strengths (negative values allowed for sliders).
         # 2026-09-25 (no-interference mandate): the log text now says VERBATIM
@@ -420,6 +422,20 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("create action shape rule (2026-09-27)", "CREATE ACTION SHAPE (HARD RULE", "string"),
         ("name fits attributes rule (2026-09-27)", "NAME FITS THE ATTRIBUTES (HARD RULE", "string"),
         ("gold-standard base family rule (2026-09-27)", "PIN THE GOLD-STANDARD BASE FAMILY", "string"),
+        # 2026-09-27 (Mods_to_make.md line 9 + the Approve-All failure): model
+        # knowledge edits must use a RECOGNIZED field label (never an invented
+        # one like USER-VERIFIED/NOTES), and the author-vs-AI separation is
+        # spelled out.
+        ("recognized model-knowledge field labels (2026-09-27)", "MODEL-KNOWLEDGE EDITS USE A RECOGNIZED FIELD LABEL", "string"),
+        ("author vs your notes (2026-09-27)", "AUTHOR NOTES vs YOUR NOTES", "string"),
+        # 2026-09-27 (Mods_to_make.md line 5): no open-question/guideline changes
+        # while an experiment is still running.
+        ("no open-question changes while running (2026-09-27)", "NO OPEN-QUESTION OR GUIDELINE CHANGES WHILE AN EXPERIMENT IS RUNNING", "string"),
+        # 2026-09-27 (Mods_to_make.md line 3): the done event carries the AI's
+        # FULL raw output so the frontend can store it in the chat history.
+        ("raw reply in done event (2026-09-27)", "raw_reply", "string"),
+        # 2026-09-27 (Approve-All failure): record_feedback requires the output.
+        ("record_feedback output required (2026-09-27)", "The \"output\" field is REQUIRED", "string"),
         # 2026-09-27 (user mandate): an answered open question is removed from
         # the guidelines once the experiment results are back; open questions
         # are experiment-only and never steer a normal generation.
@@ -824,6 +840,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # The UNKNOWN knowledge block moved here from assistant.py (the
         # canonical renderer now lives in this module).
         ("snapshot UNKNOWN routing line (2026-09-23)", "look it up ROUTED BY URL TYPE", "string"),
+        # 2026-09-27 (Approve-All failure): the "no change" error now names the
+        # valid field labels so the AI can self-correct.
+        ("no-change error names valid labels (2026-09-27)", "valid labels:", "string"),
     ],
     "backend.model_tracking": [
         # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.
@@ -1025,6 +1044,12 @@ def main() -> int:
         # 2026-09-25 (Mods_to_make.md "Now" line 15): the no-plan rule is also
         # in the knowledge file (backend + dist copies kept in sync).
         ("dist/assistant_knowledge.md", "NO GENERATION PLANS FROM AN ANALYSIS"),
+        # 2026-09-27 (Mods_to_make.md line 9 + the Approve-All failure): the
+        # recognized-field-label rule + the author-vs-AI separation.
+        ("dist/assistant_knowledge.md", "RECOGNIZED FIELD LABELS ONLY"),
+        ("dist/assistant_knowledge.md", "AUTHOR vs YOUR NOTES"),
+        # 2026-09-27 (Mods_to_make.md line 5): no changes while a batch runs.
+        ("dist/assistant_knowledge.md", "NO OPEN-QUESTION OR GUIDELINE CHANGES WHILE AN EXPERIMENT IS RUNNING"),
         # 2026-09-25 (Mods_to_make.md "Now" lines 3+5): the prompt skeleton in
         # the knowledge file + the blinding-removal wording; the guidelines
         # Prompting notes section (the AI's own notes layer).

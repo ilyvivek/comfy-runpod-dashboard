@@ -1993,6 +1993,20 @@ async def queue_clear() -> dict[str, Any]:
     return {"ok": True, "removed": removed}
 
 
+@app.post("/api/queue/cancel-all")
+async def queue_cancel_all() -> dict[str, Any]:
+    """Cancel EVERY pending/preparing/generating job (Mods_to_make.md line 11).
+
+    The queue panel's "Cancel all" button. Cancels the running job's ComfyUI
+    prompt (best-effort) and marks every queued job cancelled. The pod is NOT
+    terminated here — the user can still terminate it, or the queue-drain
+    auto-terminate fires once nothing is left.
+    """
+    from backend.generation_queue import generation_queue
+    cancelled = await generation_queue.cancel_all_pending(reason="user pressed Cancel all")
+    return {"ok": True, "cancelled": cancelled}
+
+
 class QueueReorderRequest(BaseModel):
     job_ids: list[str] = []
 

@@ -172,7 +172,12 @@ def _apply_model_knowledge(filename: str, find: str, replace: str) -> dict[str, 
             if res.get("ok"):
                 applied.append(f"cleared {field}")
     if not applied:
-        return {"ok": False, "error": "The edit produced no change to the model's knowledge."}
+        return {"ok": False, "error": (
+            "The edit produced no change to the model's knowledge. The `replace` must keep a "
+            "RECOGNIZED field label and change its value — valid labels: "
+            + ", ".join(label for label, _ in _KNOWLEDGE_LABELS)
+            + ". An invented label (e.g. USER-VERIFIED, NOTES) is dropped, so the line is unchanged."
+        )}
     logger.info("[MemoryEdit] Model knowledge edit on '%s' applied: %s", filename, ", ".join(applied))
     return {"ok": True, "message": f"Model knowledge updated ({', '.join(applied)}).", "applied": applied}
 

@@ -1,10 +1,14 @@
 Now: 
 
-Now, the stray pods panel is kinda hidden away in settings. Instead, whenever there are stray pods, I want the panel to appear on the homescreen. It should be in the bottom right of the homescreen and it should only appear when there are stray pods.  Then, remove that panel from settings. This panel should look and behave just like the queue panel with the exact same open and close animations. It should be sized to comfortably fit all the info. 
+You mentioned that the agent plan is not stored as chat history, but I think this is problematic. Instead, anything that the AI outputs should be considered part of the chat history and any subsequent requests should also send that along. This includes the text for fetches that the app parses out, agent plans, edits, etc. This is so that the AI has access to all of its previous outputs for context. 
 
-Sometimes, I have noticed that the download progress in the generation status card is not updating properly. When the pod is downloading models AND I can see it in the logs, sometimes it does not update the progress bar. Why does that happen? Clearly the app is getting the download info because it is in the logs. 
+When updating the open questions for experiments, it should only do so AFTER the experiment results are back. It should not try to update the open notes or remove/change any guidelines while the experiment is still running. The ONLY exception to this that the AI is allowed is designing more experiments for the future. While the AI is planning out the current experiments, questions might arise that the AI decides not to test in the current experiment. In that case, it should write open questions and edits to track that for future experiments as long as it does not modify the existing data. 
 
-When I am in the image viewer and I open the details panel and switch images, it closes the details. Instead, the details panel should stay open and update with the new image info without closing. THis is so that I can quickly and easily compare the metadata for different images. 
+In the generation status card in the AI panel, the top right GPU info should have the same font and style as the time/cost info under it. Also, let's split it into separate lines with the GPU on the first line, VRAM and price on second, current time and spent cost on third line. The first line with GPU should be a little bigger. 
+
+Does the current structure of the project allow the ability for the AI agent to write and identify which info in the fetched context was a user's preference or written by the AI (notes) in the past? I realized that we made a change that states that the AI agent should consider its past notes and user preferences as priority over the model author's notes, but this implies that there is a structure to separate them. Does this work as intended? The reason I ask this is because I have been doing experiments with loras and I realized that if the AI agent updates a model's notes, it needs to do so in a way that distinguishes those notes from the author's notes so that in future generations, it can identify that info as part of the user's preferences and experiment results and place a higher emphasis on that info. 
+
+Add a "Cancel all" button in the queue panel. 
 
 To verify: 
 

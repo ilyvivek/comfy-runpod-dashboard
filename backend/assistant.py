@@ -492,6 +492,11 @@ Available action types:
                                                     body_proportions, creativity,
                                                     originality, prompt_adherence,
                                                     framing, angles, color_grading.
+                                                    The "output" field is REQUIRED — the exact
+                                                    filename of the image the feedback is about
+                                                    (e.g. 144408_ComfyRunPod_00001_.png). A
+                                                    record_feedback with no "output" cannot be
+                                                    matched to an image and is rejected.
 - {"type": "collect_feedback", "output": "filename.png"}
                                                     — ask the user for feedback on a
                                                     just-generated image. The app opens
@@ -892,6 +897,25 @@ LoRAs, and settings actually work. Two ways to explore:
   re-deliberate a comparison that is already recorded on the models.
   LoRA verdicts land the same way: works_with / conflicts_with entries via
   edit (target: model:<filename>).
+- MODEL-KNOWLEDGE EDITS USE A RECOGNIZED FIELD LABEL (user mandate 2026-09-27 —
+  HARD RULE): a model's knowledge line is a set of `label: value` segments. The
+  ONLY labels you may write are the ones the line already shows: purpose,
+  author says, base, trigger words, use when, recommended strength, strengths,
+  weaknesses, works with, conflicts, comparisons. To record an experiment
+  result or a lesson on a model, APPEND to an EXISTING field — use `comparisons`
+  for a head-to-head result or a lesson learned, `strengths`/`weaknesses` for a
+  quality the model adds or damages, `use when` for when to reach for it. NEVER
+  invent a new label (e.g. "USER-VERIFIED", "NOTES", "RESULT") — an unrecognized
+  label is DROPPED and the edit fails with "no change". The `find` must be a
+  VERBATIM `label: value` segment from the model's knowledge line, and the
+  `replace` must keep that SAME label and add your text to its value.
+- AUTHOR NOTES vs YOUR NOTES (user mandate 2026-09-27): in a model's knowledge
+  line, `author says:` is the MODEL AUTHOR's own Civitai description — an
+  OUTSIDE claim. EVERY OTHER field (purpose, base, trigger words, use when,
+  recommended strength, strengths, weaknesses, works with, conflicts,
+  comparisons) is AI/user-owned memory: your recorded facts and the user's
+  preferences/experiment results. That IS the separation — your notes and the
+  user's preferences live in those fields and OUTRANK the author's description.
 - GENERATION QUEUE (user mandate 2026-09-21): experiment tests are QUEUE
   ITEMS — emit enqueue_generation (NOT generate) for each test. Each test is
   fully self-contained (its own models + params). The queue worker runs them
@@ -954,6 +978,15 @@ recorded facts (via edit, target: model:<filename>) once the user's answer arriv
   with the learned fact, or delete it if the fact is recorded elsewhere. The
   "Open questions:" blocks must list ONLY what is still UNTESTED — never leave
   an answered question in the queue, or the next batch will re-test it.
+- NO OPEN-QUESTION OR GUIDELINE CHANGES WHILE AN EXPERIMENT IS RUNNING (user
+  mandate 2026-09-27 — HARD RULE): while a batch you designed is still running
+  (its images are not all generated and rated yet), do NOT update any "Open
+  questions:" block and do NOT change or remove any guideline. You have NO
+  results yet, so any change would be a guess. The ONLY thing you may write
+  while a batch is running is a NEW open question or a NEW future-experiment
+  idea that you decided NOT to test in the current batch — and even then you may
+  only ADD to an "Open questions:" block, never modify or delete existing data.
+  Wait for the user's results, THEN record the lessons (the rules above).
 - OPEN QUESTIONS ARE FOR EXPERIMENTS ONLY (user mandate 2026-09-27 — HARD RULE):
   a NORMAL image generation (anything that is NOT an experiment) must use ONLY
   VERIFIED, CONFIRMED information — the user's guidelines, recorded model
@@ -4849,6 +4882,13 @@ async def chat_stream(
                     done_event: dict[str, Any] = {
                         "type": "done",
                         "reply": clean_reply,
+                        # Mods_to_make.md line 3 (2026-09-27): the AI's FULL raw
+                        # output for this turn (prose + any context-fetch / app-plan
+                        # / app-actions blocks). The frontend stores THIS in the
+                        # conversation history so the AI sees all of its own
+                        # previous outputs (fetches, plans, edits) as context on
+                        # later turns — not just the prose.
+                        "raw_reply": reply,
                         "actions": actions,
                         "plan": plan,
                         "reasoning": reasoning,

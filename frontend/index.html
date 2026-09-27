@@ -104,10 +104,12 @@
                         <div class="gen-progress-head">
                             <span class="gen-progress-title">Generation</span>
                             <div class="gen-progress-head-right">
-                                <!-- Mods_to_make.md line 5 (2026-09-27): the selected
-                                     GPU + VRAM + cost, moved to the card's top-right,
-                                     ABOVE the time/cost line. -->
-                                <div class="node-indicator setup-gpu-line" hidden></div>
+                                <!-- Mods_to_make.md line 7 (2026-09-27): the GPU info is
+                                     now THREE lines — GPU name (a little bigger), then
+                                     VRAM · price, then time · cost — all in the same
+                                     font/style as the time/cost meta. -->
+                                <div class="gen-gpu-name" hidden></div>
+                                <div class="gen-gpu-specs" hidden></div>
                                 <span class="gen-progress-meta"></span>
                             </div>
                         </div>
@@ -227,7 +229,12 @@
                     <div class="glass card chat-queue-card">
                         <div class="card-title-row">
                             <h2 class="card-title"><span class="title-accent"></span>Queue</h2>
-                            <button class="btn btn-ghost btn-small" id="btn-queue-clear" title="Remove finished jobs (done/failed/cancelled)">Clear finished</button>
+                            <div class="queue-head-actions">
+                                <!-- Mods_to_make.md line 11 (2026-09-27): cancel every
+                                     queued/running job in one click. -->
+                                <button class="btn btn-ghost btn-small" id="btn-queue-cancel-all" title="Cancel every queued and running job (the pod is left running)">Cancel all</button>
+                                <button class="btn btn-ghost btn-small" id="btn-queue-clear" title="Remove finished jobs (done/failed/cancelled)">Clear finished</button>
+                            </div>
                         </div>
                         <p class="hint" id="queue-hint">Queued images run one after another on the SAME pod. Each job carries its own models + settings. An AI-started pod auto-stops when the queue drains.</p>
                         <div class="queue-tools">

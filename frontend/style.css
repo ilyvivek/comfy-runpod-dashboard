@@ -171,6 +171,9 @@ body {
 }
 .card-title-row { display: flex; align-items: center; justify-content: space-between; }
 .card-title-row .card-title { margin-bottom: 18px; }
+/* Mods_to_make.md line 11 (2026-09-27): the queue header's action buttons
+   (Cancel all + Clear finished) sit together on the right. */
+.queue-head-actions { display: flex; align-items: center; gap: 6px; }
 
 /* ---------- Form elements ---------- */
 .field-label {
@@ -2877,8 +2880,9 @@ body.resizing .topbar { transition: none; }
     justify-content: space-between;
     gap: 10px;
 }
-/* Mods_to_make.md line 5 (2026-09-27): the card's top-right column holds the
-   GPU line ABOVE the time/cost meta. */
+/* Mods_to_make.md line 7 (2026-09-27): the card's top-right column holds THREE
+   lines — GPU name (a little bigger), then VRAM · price, then the time/cost
+   meta — all in the same font/style as the time/cost line. */
 .gen-progress-head-right {
     display: flex;
     flex-direction: column;
@@ -2886,7 +2890,18 @@ body.resizing .topbar { transition: none; }
     gap: 2px;
     text-align: right;
 }
-.gen-progress-head-right .setup-gpu-line { margin-left: 0; }
+.gen-gpu-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-1);
+    white-space: nowrap;
+}
+.gen-gpu-specs {
+    font-size: 11px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
 .gen-progress-title {
     display: flex;
     align-items: center;

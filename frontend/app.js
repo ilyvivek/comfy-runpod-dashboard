@@ -788,24 +788,38 @@ function createProgressCard(anchorEl) {
     return card;
 }
 
-/* Mods_to_make.md line 5 (2026-09-27): the selected GPU + VRAM + cost, shown
-   at the card's top-right ABOVE the time/cost line, in the same style as the
-   "Running node" indicator. */
+/* Mods_to_make.md line 7 (2026-09-27): the GPU info is THREE lines at the
+   card's top-right — GPU name (a little bigger), then VRAM · price, then the
+   time · cost meta — all in the same font/style as the time/cost line. */
 function _updateProgressGpuLine(status) {
     const root = activeProgressCard && activeProgressCard.root;
     if (!root) return;
-    const el = root.querySelector(".setup-gpu-line");
-    if (!el) return;
+    const nameEl = root.querySelector(".gen-gpu-name");
+    const specsEl = root.querySelector(".gen-gpu-specs");
+    if (!nameEl || !specsEl) return;
     const label = (status && status.gpu_label) || "";
-    if (!label) { el.hidden = true; el.textContent = ""; return; }
-    let name = label;
-    if (!/GB/i.test(name)) {
+    if (!label) {
+        nameEl.hidden = true; nameEl.textContent = "";
+        specsEl.hidden = true; specsEl.textContent = "";
+        return;
+    }
+    // Line 1: the GPU name only (strip any " · N GB VRAM" suffix the label may carry).
+    const name = label.split(" · ")[0].trim() || label;
+    nameEl.textContent = name;
+    nameEl.hidden = false;
+    // Line 2: VRAM · price.
+    const specs = [];
+    const vramMatch = label.match(/(\d+(?:\.\d+)?)\s*GB/i);
+    if (vramMatch) {
+        specs.push(`${vramMatch[1]} GB VRAM`);
+    } else {
         const g = (Array.isArray(state.gpus) ? state.gpus : []).find((x) => x.id === (status.gpu_id || ""));
-        if (g && g.vram_gb) name = `${name} · ${g.vram_gb} GB VRAM`;
+        if (g && g.vram_gb) specs.push(`${g.vram_gb} GB VRAM`);
     }
     const cost = Number(status.cost_per_hr) || 0;
-    el.textContent = cost > 0 ? `${name} · $${cost.toFixed(2)}/hr` : name;
-    el.hidden = false;
+    if (cost > 0) specs.push(`$${cost.toFixed(2)}/hr`);
+    specsEl.textContent = specs.join(" · ");
+    specsEl.hidden = specs.length === 0;
 }
 
 /* Live elapsed-time + cost line on the active card. */
@@ -3114,6 +3128,20 @@ async function clearFinishedQueue() {
         else { toast(`Clear failed: ${(res && res.error) || "unknown"}`, "error"); }
     } catch (err) {
         toast(`Clear failed: ${err?.message || err}`, "error");
+    }
+    refreshQueue();
+}
+
+/* Mods_to_make.md line 11 (2026-09-27): cancel EVERY queued/running job in one
+   click. The pod is left running (the user can terminate it, or the queue-drain
+   auto-terminate fires once nothing is left). */
+async function cancelAllQueue() {
+    try {
+        const res = await api("/api/queue/cancel-all", { method: "POST" });
+        if (res && res.ok) { toast(`Cancelled ${res.cancelled || 0} queued job(s).`, "ok"); }
+        else { toast(`Cancel all failed: ${(res && res.error) || "unknown"}`, "error"); }
+    } catch (err) {
+        toast(`Cancel all failed: ${err?.message || err}`, "error");
     }
     refreshQueue();
 }
@@ -7018,6 +7046,7 @@ async function init() {
     // GENERATION QUEUE (user mandate 2026-09-21): batch box + panel controls.
     $("btn-queue-batch").addEventListener("click", queueBatchPrompts);
     $("btn-queue-clear").addEventListener("click", clearFinishedQueue);
+    $("btn-queue-cancel-all")?.addEventListener("click", cancelAllQueue);
     const reclaimBox = $("queue-reclaim");
     if (reclaimBox) reclaimBox.addEventListener("change", toggleQueueReclaim);
     const autoTermBox = $("queue-auto-terminate");
@@ -9330,6 +9359,7 @@ async function init() {
             const decoder = new TextDecoder();
             let buffer = "";
             let replyText = "";
+            let rawReply = "";
             let reasoningText = "";
             let actions = [];
             let plan = [];
@@ -9393,6 +9423,9 @@ async function init() {
                         followScroll();
                     } else if (evt.type === "done") {
                         replyText = typeof evt.reply === "string" ? evt.reply : (replyText || "");
+                        // Mods_to_make.md line 3 (2026-09-27): keep the AI's FULL
+                        // raw output (prose + fetch/plan/action blocks) for history.
+                        rawReply = typeof evt.raw_reply === "string" ? evt.raw_reply : "";
                         actions = Array.isArray(evt.actions) ? evt.actions : [];
                         plan = Array.isArray(evt.plan) ? evt.plan : [];
                         reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
@@ -9467,7 +9500,10 @@ async function init() {
             }
 
             assistantHistory.push({ role: "user", content: text });
-            assistantHistory.push({ role: "assistant", content: replyText });
+            // Mods_to_make.md line 3 (2026-09-27): store the AI's FULL raw output
+            // (prose + any context-fetch / app-plan / app-actions blocks) so the
+            // AI sees all of its own previous outputs as context on later turns.
+            assistantHistory.push({ role: "assistant", content: rawReply || replyText });
             console.log(`[Dashboard] Assistant replied (${replyText.length} chars, ${actions.length} proposed action(s), ${plan.length} plan step(s), ${reasoningText.length} reasoning chars).`);
             // Include the thinking block in the transcript copy (user request).
             if (reasoningText) {
