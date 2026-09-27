@@ -915,12 +915,25 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 )
 
             try:
-                from backend.gpu_stats import type_sort_key as _type_sort_key, type_score as _type_score
+                from backend.gpu_stats import (
+                    type_sort_key as _type_sort_key, type_score as _type_score,
+                    type_avg_boot_seconds as _type_boot, effective_price as _eff_price,
+                )
                 eligible = sorted(eligible, key=lambda g: _type_sort_key(g.get("id", ""), _type_price(g)))
+
+                def _fmt_type(g):
+                    b = _type_boot(g.get("id", ""))
+                    pr = _type_price(g)
+                    sc = _type_score(g.get("id", ""))
+                    if b:
+                        return (f"{g.get('label')} (score {sc:.2f}, ${pr:.2f}/hr, "
+                                f"boot {b:.0f}s, eff ${_eff_price(pr, b):.2f}/hr)")
+                    return (f"{g.get('label')} (score {sc:.2f}, ${pr:.2f}/hr, "
+                            f"boot n/a, eff ${pr:.2f}/hr)")
+
                 logger.info(
                     "[AgentLoop] App auto-pick GPU performance order: %s.",
-                    [f"{g.get('label')} (score {_type_score(g.get('id', '')):.2f}, ${_type_price(g):.2f})"
-                     for g in eligible[:4]],
+                    [_fmt_type(g) for g in eligible[:4]],
                 )
             except Exception as _gs_exc:  # never let the score break a launch
                 logger.warning("[AgentLoop] GPU performance score unavailable (%s) — using the plain candidate order.", _gs_exc)

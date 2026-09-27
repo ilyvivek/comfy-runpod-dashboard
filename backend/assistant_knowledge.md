@@ -1270,6 +1270,15 @@ Open questions block (see the FUTURE-EXPERIMENT IDEAS rule in your instructions)
 Without this fetch you cannot see the current open questions and will not propose
 new ones.
 
+EXPERIMENTS ARE INDEPENDENT (HARD RULE, user mandate 2026-09-27): design every
+batch from the CURRENT request + the "Open questions:" blocks ONLY. NEVER fetch
+or reuse a PAST experiment's subject, character, model, seed, prompt, baseline,
+or variable — a past experiment must not sway the new one. Comparability lives
+WITHIN a batch (its tests share one baseline, prompt, and seed); it is NEVER
+carried across experiment sessions. Fetch `experiments_history` /
+`experiment_get` ONLY when the user EXPLICITLY asks to compare with a past
+experiment — never to design a new one.
+
 HONEST EMPTY: every fetcher reports "0 of N" loudly when nothing matches. An
 empty result is NOT hidden data — say so and either refine the query or proceed
 while stating the gap.
@@ -1541,6 +1550,15 @@ enqueue_generation.
   and expected; add_model for a file already on the pod is free — the app skips
   re-downloading). The snapshot's "Models queued for download" list is LEFTOVER
   context for fixes/diagnostics ONLY — never a template for a new image.
+- **NEW CREATIONS ARE INDEPENDENT (HARD RULE, user mandate 2026-09-27):** every
+  new creation — an image, an experiment batch, a character, a body type, a
+  prompt, a model/LoRA choice — is designed from the CURRENT request + the
+  user's guidelines/preferences ONLY. NEVER let a PAST creation sway it (a
+  previous experiment's subject/variable/baseline/seed/model stack, a previous
+  character's or body type's attributes, a previous image's content or model
+  set). A past creation may be consulted ONLY for a specific mechanical need
+  (e.g. a unique name) or when the user EXPLICITLY refers to it — never for
+  inspiration.
 - **NO DUPLICATE GENERATIONS (HARD RULE, user mandate 2026-09-23):** never
   re-queue the same prompt + same model set as an existing pending job "to try
   again" — the app REJECTS an exact duplicate (same normalized prompt + same
@@ -2964,7 +2982,11 @@ plan completes.
 ## 20. Characters & body types (2026-09-27)
 
 The app has a Characters view (left rail) holding two kinds of saved, reusable
-definitions, both stored LOCALLY next to the exe and NEVER sent to the pod:
+definitions, both stored LOCALLY next to the exe and NEVER sent to the pod.
+When the AI CREATES a new character or body type, it fetches the existing list
+ONLY to ensure the new name is unique — it NEVER copies an attribute,
+appearance, physique, or LoRA from an existing creation (see NEW CREATIONS ARE
+INDEPENDENT).
 
 - A CHARACTER is a LOCKED person — a fixed appearance block and a LOCKED seed,
   so every image shows the same face and body. The model/LoRA stack and settings

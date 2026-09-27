@@ -709,6 +709,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (user mandate): the character LoRA stack must be PROVEN +
         # user-PREFERRED only — never a LoRA chosen from the author's notes.
         ("character LoRA proven-and-preferred gate (2026-09-27)", "PROVEN-AND-PREFERRED ONLY", "string"),
+        # 2026-09-27 (user mandate): new creations are INDEPENDENT of past
+        # creations, and an experiment is designed from the current request +
+        # the open questions only (comparability is within-batch).
+        ("new creations are independent (2026-09-27)", "NEW CREATIONS ARE INDEPENDENT", "string"),
+        ("experiment is independent (2026-09-27)", "AN EXPERIMENT IS INDEPENDENT", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-09-25 (regression fix, seen live): a generation request must fetch
@@ -720,6 +725,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("context fetchers module (2026-09-25)", "Context-fetch layer", "string"),
         # 2026-09-27 (Mods_to_make.md line 11): the character / body-type fetchers.
         ("characters fetcher (2026-09-27)", "characters_and_body_types", "string"),
+        # 2026-09-27 (user mandate): the experiment-design map no longer fetches
+        # past experiment groups — design from the current request + open
+        # questions only (an experiment is independent).
+        ("experiment design independence (2026-09-27)", "an experiment is INDEPENDENT; comparability lives WITHIN a batch", "string"),
         ("character_get fetcher (2026-09-27)", "character_get needs a character id or name", "string"),
         # 2026-09-27 (physique-LoRA feature): the base-family + physique-LoRA
         # renderers in character_get / body_type_get.
@@ -760,11 +769,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("experiment tags in request map (2026-09-27)", "MUST carry the structured experiment_group", "string"),
         # 2026-09-27 (user decision): the combined prompt_blueprint fetcher
         # (skeleton + grading criteria in two sections) + the image-ID
-        # resolution in image_metadata + experiment_get in the design map.
+        # resolution in image_metadata. experiment_get is now EXPLICIT-ONLY
+        # (removed from the design map — see the independence marker above).
         ("prompt_blueprint fetcher (2026-09-27)", "PROMPT SKELETON — the categories EVERY prompt must address", "string"),
         ("prompt_blueprint grading criteria section (2026-09-27)", "GRADING CRITERIA — the per-criterion list", "string"),
         ("prompt_blueprint in create-image map (2026-09-27)", "ROUND 1 (creative inputs): prompt_blueprint", "string"),
-        ("experiment_get in design map (2026-09-27)", "experiment_get (for the most relevant past groups)", "string"),
+        ("experiment_get explicit-only (2026-09-27)", "fetch ONLY when the user EXPLICITLY asks to compare with a past experiment", "string"),
         ("image_metadata image-ID resolution (2026-09-27)", "resolved image ID", "string"),
         # 2026-09-27 (user report: the AI stopped proposing future-experiment
         # ideas after the fetch upgrade): a new fetcher returns every section's
@@ -888,6 +898,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # be beaten before a tested GPU can outrank it) and the cost-aware rank.
         ("gpu stats neutral baseline (2026-09-27)", "The ranking score: NEUTRAL_SCORE when there is not enough evidence", "string"),
         ("gpu stats cost-aware ranking (2026-09-27)", "Cost-aware ranking", "string"),
+        # 2026-09-27 (user mandate): the cost term is now TIME-AWARE — the listed
+        # $/hr is scaled by the pair's average BOOT time relative to a fixed 90 s
+        # reference, and the average is cumulative over all recorded boots.
+        ("gpu stats boot-time cost (2026-09-27)", "REFERENCE_BOOT_S (90 s)", "string"),
+        ("gpu stats effective price (2026-09-27)", "The time-aware hourly price used for ranking", "string"),
+        ("gpu stats cumulative boot total (2026-09-27)", "boot_seconds_total", "string"),
     ],
     # 2026-09-24 (user request): automatic boot-failure cooldowns.
     "backend.gpu_cooldowns": [

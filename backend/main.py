@@ -674,7 +674,7 @@ async def get_gpus() -> list[dict[str, Any]]:
     # that ratio (proven first, untested cheapest-first, poor last).
     try:
         from backend.gpu_preferences import blacklisted_pairs, prune_unknown
-        from backend.gpu_stats import type_score, score_label
+        from backend.gpu_stats import type_score, score_label, type_avg_boot_seconds
         prune_unknown([g.get("id", "") for g in gpus])
         blacks = blacklisted_pairs()
         for g in gpus:
@@ -683,6 +683,10 @@ async def get_gpus() -> list[dict[str, Any]]:
             _r = type_score(gid)
             g["success_ratio"] = round(_r, 3)
             g["score_label"] = score_label(_r)
+            # BOOT-TIME COST (2026-09-27): the cumulative average boot time the
+            # frontend uses to mirror the time-aware ranking (effective price).
+            _b = type_avg_boot_seconds(gid)
+            g["avg_boot_s"] = round(_b, 1) if _b else None
     except Exception as exc:
         logger.warning("[Server] Could not annotate the GPU catalog with preferences (%s) — serving the plain catalog.", exc)
     # COOLDOWN ANNOTATION (user request 2026-09-24): attach each pair's

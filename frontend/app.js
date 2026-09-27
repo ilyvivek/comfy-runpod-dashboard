@@ -6156,15 +6156,25 @@ function wireRecipeImport() {
 
 // GPU PERFORMANCE ORDER (2026-09-27): mirrors backend/gpu_stats.py. The catalog
 // carries success_ratio (the neutral-baseline score: untested = 0.5, tested =
-// Wilson boot-success lower bound) and score_label per GPU type. COST-AWARE:
-// rank by (score - COST_WEIGHT * price), cheapest as the tie-break — so the
-// cheapest GPU wins at equal reliability, and untested GPUs (all at 0.5) are
-// explored cheapest-first.
+// Wilson boot-success lower bound), score_label, and avg_boot_s per GPU type.
+// COST-AWARE + TIME-AWARE: rank by (score - COST_WEIGHT * effective_price),
+// cheapest as the tie-break, where effective_price scales the listed $/hr by
+// the average BOOT time relative to GPU_REFERENCE_BOOT_S (90 s) — so the
+// cheapest GPU wins at equal reliability, a slow-booting GPU is charged more,
+// and untested GPUs (score 0.5, factor 1.0) are explored cheapest-first.
 const GPU_COST_WEIGHT = 0.1;
+const GPU_REFERENCE_BOOT_S = 90;
+function gpuEffectivePrice(price, avgBootS) {
+    const p = Number(price) || 0;
+    const b = Number(avgBootS);
+    if (!Number.isFinite(b) || b <= 0) return p;
+    return p * (b / GPU_REFERENCE_BOOT_S);
+}
 function gpuPerfKey(g) {
     const score = Number.isFinite(g.success_ratio) ? Number(g.success_ratio) : 0.5;
     const price = Math.min(g.community_price || g.cost_per_hr || 0, g.secure_price || g.cost_per_hr || 0);
-    return [-(score - GPU_COST_WEIGHT * price), price];
+    const eff = gpuEffectivePrice(price, g.avg_boot_s);
+    return [-(score - GPU_COST_WEIGHT * eff), price];
 }
 function gpuPerfCompare(a, b) {
     const ka = gpuPerfKey(a), kb = gpuPerfKey(b);

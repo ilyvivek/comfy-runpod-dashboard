@@ -1351,15 +1351,28 @@ class RunPodManager:
             # boot-success score), then untested pairs cheapest-first, then poor
             # pairs last; price breaks ties. The user's manual pick stays first.
             try:
-                from backend.gpu_stats import pair_sort_key as _pair_sort_key, pair_score as _pair_score
+                from backend.gpu_stats import (
+                    pair_sort_key as _pair_sort_key, pair_score as _pair_score,
+                    avg_boot_seconds as _avg_boot, effective_price as _eff_price,
+                )
                 rest_options = sorted(
                     rest_options,
                     key=lambda p: _pair_sort_key(p[0].get("id", ""), p[1], _pair_price(*p)),
                 )
+
+                def _fmt_option(g, c):
+                    b = _avg_boot(g.get("id", ""), c)
+                    pr = _pair_price(g, c)
+                    sc = _pair_score(g.get("id", ""), c)
+                    if b:
+                        return (f"{g['label']} @{c} (score {sc:.2f}, ${pr:.2f}/hr, "
+                                f"boot {b:.0f}s, eff ${_eff_price(pr, b):.2f}/hr)")
+                    return (f"{g['label']} @{c} (score {sc:.2f}, ${pr:.2f}/hr, "
+                            f"boot n/a, eff ${pr:.2f}/hr)")
+
                 logger.info(
                     "[PodManager] GPU performance order (after your manual pick): %s — then the rest.",
-                    [f"{g['label']} @{c} (score {_pair_score(g.get('id', ''), c):.2f}, ${_pair_price(g, c):.2f})"
-                     for g, c in rest_options[:6]] + (["..."] if len(rest_options) > 6 else []),
+                    [_fmt_option(g, c) for g, c in rest_options[:6]] + (["..."] if len(rest_options) > 6 else []),
                 )
             except Exception as _gs_exc:  # never let the score break a launch
                 logger.warning("[PodManager] GPU performance score unavailable (%s) — using the plain price ladder.", _gs_exc)

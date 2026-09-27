@@ -120,3 +120,41 @@ treated it as a MANUAL pick and skipped the ranking entirely.
 
 **Verified:** the untested $0.27 A5000 now sorts BEFORE the 2-boots/1-failure
 $0.72 PRO 4500 — the lock-in is gone.
+
+## REVISION 3 (2026-09-27) — the cost term is now TIME-AWARE (boot time)
+
+The cost term used the listed $/hr only, so a GPU that boots slowly (but under
+the failure threshold) was never penalized for the extra minutes it bills. The
+user's framing: total cost = price per hour × time in use, and a GPU that takes
+longer to boot costs more.
+
+**The fix (user-approved):**
+
+1. **Effective price.** `effective_price = price_per_hour × (avg_boot_seconds ÷
+   REFERENCE_BOOT_S)`, with `REFERENCE_BOOT_S = 90 s (1.5 min)` FIXED (not the
+   fleet average — undertesting could skew a fleet average toward slow GPUs).
+   A pair that boots in 90 s is charged its listed price; a pair that boots
+   twice as long is charged twice as much. An untested pair (no boot samples)
+   is charged its listed price (factor 1.0) so cheap unknown GPUs are still
+   explored.
+2. **Rank.** `rank = score − COST_WEIGHT(0.1) × effective_price`, cheapest as
+   the tie-break.
+3. **BOOT-ONLY.** Nothing after boot (generation, gallery download) enters the
+   score. The score answers one question: how reliably, cheaply, and quickly
+   does this GPU boot?
+4. **Cumulative boot average.** A new `boot_seconds_total` accumulates every
+   recorded boot; the average is `boot_seconds_total / boots_ok` (over ALL
+   runs, not the rolling 20 kept for display). Backfilled from the rolling
+   samples on first read; fully accurate going forward.
+5. **The average is over SUCCESSFUL boots.** Failed boots already count against
+   reliability in `score`; including their time would double-penalize the same
+   event.
+
+**Callers updated:** `pair_sort_key` / `type_sort_key` (deploy ladder + agent
+auto-pick), `/api/gpus` (exposes `avg_boot_s`), the frontend `gpuPerfCompare`
+(mirrors `effective_price`), and the ranking log lines (print score, $/hr, boot
+time, and effective $/hr).
+
+**Data reset (user request):** `gpu_stats.json` and `gpu_cooldowns.json` were
+reset (backups: `gpu_stats.json.bak-20260927-130427`,
+`gpu_cooldowns.json.bak-20260927-130427`) so the new logic starts fresh.
