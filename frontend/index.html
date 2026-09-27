@@ -21,7 +21,9 @@
         <nav class="rail glass" id="rail">
             <button class="rail-btn active" id="rail-chat" data-view="chat" title="AI Agent — the main surface">✦</button>
             <button class="rail-btn" id="rail-gallery" data-view="gallery" title="Gallery & experiments">▦</button>
-            <button class="rail-btn" id="rail-queue" data-view="queue" title="Generation queue">☰</button>
+            <!-- Mods_to_make.md line 25 (2026-09-27): the queue rail button was
+                 REMOVED — the queue panel now lives to the right of the AI panel
+                 on the chat view and shows only when jobs are queued. -->
             <button class="rail-btn" id="rail-library" data-view="library" title="Library — recipes, custom nodes, baked image">▤</button>
             <button class="rail-btn" id="rail-system" data-view="system" title="System — GPU reliability, stray pods, listeners">⚙</button>
         </nav>
@@ -40,16 +42,10 @@
                         <p class="brand-sub">Ephemeral GPU Studio</p>
                     </div>
                 </div>
-                <!-- UI refinement (2026-09-26): the metrics block now comes FIRST,
-                     then the pod status pill, then Terminate (the user asked for
-                     the Offline indicator to sit to the right of the four
-                     metrics, immediately left of the Terminate button). -->
-                <div class="cost-block">
-                    <div class="cost-line"><span class="cost-label">Balance</span><span id="cost-balance">—</span></div>
-                    <div class="cost-line"><span class="cost-label">Rate</span><span id="cost-rate">$0.00/hr</span></div>
-                    <div class="cost-line"><span class="cost-label">Session</span><span id="cost-session">$0.0000</span></div>
-                    <div class="cost-line"><span class="cost-label">Active</span><span id="cost-idle">0 min</span></div>
-                </div>
+                <!-- Mods_to_make.md line 13 (2026-09-27): the four top-bar metrics
+                     (Balance / Rate / Session / Active) were REMOVED at the user's
+                     request. The per-generation time/cost still shows in the
+                     generation status card. -->
                 <div class="status-pill" id="status-pill">
                     <span class="status-dot" id="status-dot"></span>
                     <span id="status-text">OFFLINE</span>
@@ -75,16 +71,19 @@
                                  now inside the menu). The IDs are unchanged so
                                  the existing app.js listeners keep working. -->
                             <div class="assistant-menu" id="assistant-menu">
-                                <button class="btn btn-ghost btn-small assistant-menu-btn" id="assistant-menu-btn" title="Menu" aria-haspopup="true" aria-expanded="false">☰</button>
+                                <!-- Mods_to_make.md line 21 (2026-09-27): the hover tooltips
+                                     (title=) on the menu buttons were REMOVED at the
+                                     user's request — hovering shows no message. -->
+                                <button class="btn btn-ghost btn-small assistant-menu-btn" id="assistant-menu-btn" aria-haspopup="true" aria-expanded="false">☰</button>
                                 <div class="assistant-menu-dropdown" id="assistant-menu-dropdown">
                                     <div class="assistant-model-row" id="assistant-model-row">
                                         <label class="assistant-model-label" for="assistant-model-select">AI model</label>
                                         <select class="input" id="assistant-model-select"></select>
                                     </div>
-                                    <button class="assistant-menu-item" id="assistant-experiment" title="Design a short batch of test generations that explore your preferences. You can attach a custom focus (lighting, posing...) or leave it blank. Each test costs GPU money while the pod runs.">🧪 Experiment</button>
-                                    <button class="assistant-menu-item" id="assistant-copy" title="Copy the chat transcript to the clipboard">⧉ Copy</button>
-                                    <button class="assistant-menu-item" id="assistant-clear" title="Clear the chat and start fresh">🗑 Clear</button>
-                                    <label class="assistant-menu-item assistant-menu-check" id="assistant-include-images-label" for="assistant-include-images" title="Attach the images generated in this conversation to every message you send, so the AI can look at them (vision analysis / experiment analysis). Only works with a vision-capable model.">
+                                    <button class="assistant-menu-item" id="assistant-experiment">🧪 Experiment</button>
+                                    <button class="assistant-menu-item" id="assistant-copy">⧉ Copy</button>
+                                    <button class="assistant-menu-item" id="assistant-clear">🗑 Clear</button>
+                                    <label class="assistant-menu-item assistant-menu-check" id="assistant-include-images-label" for="assistant-include-images">
                                         <input type="checkbox" id="assistant-include-images" />
                                         <span>Include images in messages</span>
                                     </label>
@@ -107,6 +106,13 @@
                             <span class="gen-progress-title">Generation</span>
                             <span class="gen-progress-meta"></span>
                         </div>
+                        <!-- Mods_to_make.md line 11 (2026-09-27): the Logs button moved
+                             to the card's top-right, just below the time/cost line;
+                             emoji + border removed, renamed "Open Logs", styled to
+                             match the time/cost meta text. -->
+                        <div class="gen-logs-row">
+                            <button class="open-logs-btn" id="btn-open-logs" title="Open the Diagnostics window (app log + pod log)">Open Logs</button>
+                        </div>
                         <!-- TWO-COLUMN TRACKER (user request 2026-09-26):
                              LEFT  = one-time pod setup (3 lights + a download bar)
                              RIGHT = the current job (4 lights + 2 node indicators
@@ -118,12 +124,20 @@
                                     <span class="light-dot"></span>
                                     <span class="light-label">Creating launch template...</span>
                                 </div>
+                                <!-- Mods_to_make.md line 15 (2026-09-27): the selected
+                                     GPU + VRAM + cost, shown under the "Pod is running"
+                                     light in the node-indicator style. -->
+                                <div class="node-indicator setup-gpu-line" hidden></div>
                                 <div class="setup-light" data-light="2">
                                     <span class="light-dot"></span>
                                     <span class="light-label">Waiting to download models</span>
+                                    <!-- Mods_to_make.md line 9 (2026-09-27): the "N of M
+                                         models" count now sits on the SAME line as the
+                                         light (right-aligned) so it no longer pushes the
+                                         progress bar down. -->
+                                    <span class="setup-dl-count"></span>
                                 </div>
                                 <div class="setup-download">
-                                    <div class="setup-dl-count"></div>
                                     <div class="progress-track"><div class="progress-fill setup-dl-fill"></div></div>
                                     <div class="setup-dl-detail"></div>
                                 </div>
@@ -156,9 +170,6 @@
                                     <span class="light-label">Waiting for download...</span>
                                 </div>
                             </div>
-                        </div>
-                        <div class="status-card-top">
-                            <button class="btn btn-ghost btn-small open-logs-btn" id="btn-open-logs" title="Open the Diagnostics window (app log + pod log)">🧾 Logs</button>
                         </div>
                         <div class="topbar-alerts" id="topbar-alerts">
                             <div class="boot-stall-banner" id="boot-stall-banner" hidden>
@@ -202,6 +213,25 @@
                         <button class="btn btn-primary" id="assistant-send">Send</button>
                     </div>
                 </div>
+
+                <!-- Mods_to_make.md line 25 (2026-09-27): the Generation Queue panel
+                     moved here, to the RIGHT of the AI panel on the chat view. It is
+                     hidden by default and shown only while jobs are queued. -->
+                <aside class="chat-queue-panel glass card" id="chat-queue-panel" hidden>
+                    <div class="card-title-row">
+                        <h2 class="card-title"><span class="title-accent"></span>Generation Queue</h2>
+                        <button class="btn btn-ghost btn-small" id="btn-queue-clear" title="Remove finished jobs (done/failed/cancelled)">Clear finished</button>
+                    </div>
+                    <p class="hint" id="queue-hint">Queued images run one after another on the SAME pod. Each job carries its own models + settings. An AI-started pod auto-stops when the queue drains.</p>
+                    <div class="queue-tools">
+                        <label class="queue-reclaim" title="Between images, delete pod-side model files no pending image needs anymore (the finished image is already saved on your PC). Keeps a long mixed-model queue fitting in a small pod disk.">
+                            <input type="checkbox" id="queue-reclaim" checked> Reclaim pod disk between images
+                        </label>
+                        <span class="queue-gpu-note" id="queue-gpu-note" title="The GPU is sized for the LARGEST single image's model set — not the sum of every queued image (jobs run one at a time)."></span>
+                    </div>
+                    <div id="queue-list"></div>
+                    <p class="hint" id="queue-empty" hidden>Queue is empty — add images with the AI agent, the manual-mode form, or the batch box.</p>
+                </aside>
             </section>
 
             <!-- ============ GALLERY VIEW ============ -->
@@ -227,25 +257,6 @@
                     <p class="hint">Comparison experiments the AI ran — each group shows the tested variable and its images. Click an image to open it in the viewer.</p>
                     <div id="experiments-list"></div>
                     <p class="hint" id="experiments-empty" hidden>No experiments yet — run one with the 🧪 Experiment button in the AI panel.</p>
-                </div>
-            </section>
-
-            <!-- ============ QUEUE VIEW ============ -->
-            <section class="view" id="view-queue" data-view="queue">
-                <div class="glass card">
-                    <div class="card-title-row">
-                        <h2 class="card-title"><span class="title-accent"></span>Generation Queue</h2>
-                        <button class="btn btn-ghost btn-small" id="btn-queue-clear" title="Remove finished jobs (done/failed/cancelled)">Clear finished</button>
-                    </div>
-                    <p class="hint" id="queue-hint">Queued images run one after another on the SAME pod. Each job carries its own models + settings. An AI-started pod auto-stops when the queue drains.</p>
-                    <div class="queue-tools">
-                        <label class="queue-reclaim" title="Between images, delete pod-side model files no pending image needs anymore (the finished image is already saved on your PC). Keeps a long mixed-model queue fitting in a small pod disk.">
-                            <input type="checkbox" id="queue-reclaim" checked> Reclaim pod disk between images
-                        </label>
-                        <span class="queue-gpu-note" id="queue-gpu-note" title="The GPU is sized for the LARGEST single image's model set — not the sum of every queued image (jobs run one at a time)."></span>
-                    </div>
-                    <div id="queue-list"></div>
-                    <p class="hint" id="queue-empty" hidden>Queue is empty — add images with the AI agent, the manual-mode form, or the batch box.</p>
                 </div>
             </section>
 

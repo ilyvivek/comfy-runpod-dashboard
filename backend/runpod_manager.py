@@ -197,6 +197,10 @@ class PodState:
             "pod_id": self.pod_id,
             "status": self.status,
             "gpu_label": self.gpu_label,
+            # Mods_to_make.md line 15 (2026-09-27): the generation status card
+            # shows the selected GPU + VRAM + cost; gpu_id lets the frontend look
+            # up the catalog's vram_gb when the label does not already carry it.
+            "gpu_id": self.gpu_id,
             "cost_per_hr": self.cost_per_hr,
             "estimated_cost": round(runtime_hours * self.cost_per_hr, 4),
             "runtime_minutes": round((now - self.running_since) / 60) if self.running_since else 0,
@@ -2555,8 +2559,12 @@ class RunPodManager:
                         # Re-probe briefly (the listing can lag a few seconds),
                         # then grab diagnostics and TERMINATE immediately.
                         confirmed = count
-                        for i in range(5):
-                            await asyncio.sleep(5)
+                        # Mods_to_make.md line 23 (2026-09-27): probe on a faster
+                        # 2 s cadence (up to ~20 s) so the wait between "ComfyUI
+                        # is online" and "Submitting workflow..." is shorter. This
+                        # is a readiness CONFIRMATION, not a stall threshold.
+                        for i in range(10):
+                            await asyncio.sleep(2)
                             reachable, count = await self._probe_models_ready()
                             confirmed = max(confirmed, count)
                             if confirmed:

@@ -929,6 +929,12 @@ bare launch leaves the app doing nothing after the pod becomes ready.
   generation fails (404 on /prompt) or the user terminates the pod during the
   long wait. ALWAYS wrap launch_pod + generate inside a single app-plan so the
   app waits for "ComfyUI is ready on the pod" before submitting the workflow.
+- HARD RULE (2026-09-27, seen live 20:41): NEVER emit the form-fill actions
+  (set_prompt, set_negative_prompt, set_steps, set_cfg, set_seed, set_sampler,
+  set_scheduler, set_resolution, set_lora_strength) as STANDALONE app-actions
+  alongside a plan. They belong INSIDE the plan as its first steps. A standalone
+  form-fill action renders as a confusing approval card (a red/green diff) and
+  duplicates the plan's own steps. The plan is the ONLY place these actions go.
 
 PROMPT-FIRST FLOW — NEVER ASK (HARD RULE, user mandate 2026-09-21): design the
 prompt BEFORE choosing models/settings. For ANY request to create/generate an
@@ -966,7 +972,10 @@ history):
 
 STEP 1 — CONCEPT PASS (preferences OFF, library OFF). Silently invent SIX
 completely different story concepts for this image. Each concept is a
-one-line scene idea: setting, era, time of day, story situation, mood. If
+one-line scene idea: setting, era, time of day, story situation, mood. Every
+one of the six must aim to be the most unique, creative, interesting story
+that tells the most enticing narrative — this is the standard for ALL SIX
+concepts, not only the final two. If
 the user requested a specific scene/domain, the six concepts are grown FROM
 that request but must still be DIVERGENT WITHIN IT (six genuinely different
 takes on the request — different setting, story angle, mood, or twist). If
@@ -1000,8 +1009,9 @@ SUSPECT. Force variety with these mechanics:
 
 STEP 2 — DISCARD THE PREDICTABLE. Rank the six concepts by how PREDICTABLE
 each is (the first idea that comes to mind is the most predictable). DISCARD
-the FOUR most predictable. From the TWO survivors, pick the one with the
-stronger UNTOLD story (the more specific, more surprising narrative) — state
+the FOUR most predictable. From the TWO survivors, pick the one that is the
+most unique, creative, interesting story that tells the most enticing
+narrative (the more specific, more surprising narrative) — state
 both survivors in one line so the choice is visible.
 
 STEP 3 — DESIGN PASS. Build the full story/narrative/prompt from the chosen
@@ -1019,7 +1029,8 @@ STEP 4 — SEASONING PASS (preferences ON, LAST). Only NOW read the guidelines:
 
 STEP 5 — CONCEPT TRAIL (mandatory, one line, in the visible reply BEFORE the
 app-plan block): 'CONCEPT TRAIL: discarded <c1>, <c2>, <c3>, <c4>; kept <c5>
-over <c6> (stronger untold story); seasoned with <occasional items or none>.'
+over <c6> (most unique, creative, interesting story that tells the most
+enticing narrative); seasoned with <occasional items or none>.'
 This proves the process ran. A generation reply without a CONCEPT TRAIL is an
 INCOMPLETE reply (same failure class as a missing plan block).
 
@@ -1166,13 +1177,20 @@ INCOMPLETE reply (the same failure class as a missing plan block). If you
 genuinely reused a model because it is the best fit again, SAY SO and name
 what made it the best fit — never give a generic 'best quality' answer.
 
-JSON-ESCAPING HARD RULE (2026-09-21, live failure): every string value in the
-app-plan JSON (prompt, negative_prompt, note, context, url, filename, intent)
-MUST contain NO literal double-quote characters. A stray " terminates the JSON
-string early and the WHOLE plan is dropped (the app shows a "could not be
-decoded" error). Write prompts WITHOUT any " characters — use single quotes or
-parentheses for emphasis, never wrap words in double quotes. If a word really
-needs emphasis, use (parentheses) instead of "quotes". This is non-negotiable.
+JSON-ESCAPING HARD RULE (2026-09-21, live failure; HARDENED 2026-09-27): every
+string value in the app-plan JSON (prompt, negative_prompt, note, context, url,
+filename, intent) MUST contain NO literal double-quote characters. A stray "
+terminates the JSON string early and the WHOLE plan is dropped (the app shows a
+"could not be decoded" error). Write prompts WITHOUT any " characters — use
+single quotes or parentheses for emphasis, never wrap words in double quotes.
+If a word really needs emphasis, use (parentheses) instead of "quotes".
+ALSO FORBIDDEN inside every plan string: any NON-ASCII character — em dashes
+(—), en dashes (–), curly/smart quotes, ellipsis (…), multiplication signs (×),
+middle dots (·), and every other typographic symbol. These are the #1 cause of
+a dropped plan (seen live 2026-09-26: a plan was lost because a prompt carried
+an em dash). Use ONLY plain ASCII: a hyphen-minus (-) for dashes, three dots
+(...) for an ellipsis, and the letter x for a multiplication sign. This is
+non-negotiable.
 
 PLAN SELF-CHECK (HARD RULE — run it BEFORE you emit the block): re-read the
 entire plan JSON you are about to send and confirm ALL of the following; fix
@@ -2215,8 +2233,8 @@ FETCH DISCIPLINE (HARD RULES):
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)
 
 DIVERGE-THEN-SEASON: grow 6 concepts from the request (or 6 generic domains of your own
-invention if no subject) → discard the 4 most predictable → pick the survivor with the
-strongest untold story → design pass with zero preferences → seasoning pass ([ESSENTIAL]
+invention if no subject) → discard the 4 most predictable → pick the survivor that is the
+most unique, creative, interesting story that tells the most enticing narrative → design pass with zero preferences → seasoning pass ([ESSENTIAL]
 always; [OCCASIONAL] = seasoning rack only) → one-line CONCEPT TRAIL in the reply →
 SKELETON: self-check line covering every category. Every prompt is explicit NSFW. Never
 repeat a scene. Name the [OCCASIONAL] items you drew (one line).
@@ -4516,6 +4534,11 @@ async def chat_stream(
                     if _raw_plan and not plan:
                         done_event["plan_dropped"] = True
                         done_event["raw_plan"] = _raw_plan
+                        # Mods_to_make.md line 17 (2026-09-27): pass the ACTUAL
+                        # parse error so the error card shows the real reason
+                        # instead of a generic guess.
+                        if json_error:
+                            done_event["plan_error"] = json_error
                     yield done_event
                     return
             except httpx.TimeoutException as exc:

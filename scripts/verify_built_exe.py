@@ -423,6 +423,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("use_recipe-forbidden rule (2026-09-24)", "Never emit use_recipe", "string"),
         ("recipes-hidden snapshot how-to line (2026-09-24)", "HOW TO SELECT", "string"),
         ("originality feedback criterion (2026-09-24)", "originality", "string"),
+        # 2026-09-27 (Mods_to_make.md "Now" lines 19 + 27): concept-selection
+        # wording, the plan non-ASCII ban, and the form-fill-actions-in-plan rule.
+        ("concept-selection wording (2026-09-27)", "most unique, creative, interesting story", "string"),
+        ("plan non-ASCII ban (2026-09-27)", "ALSO FORBIDDEN inside every plan string", "string"),
+        ("form-fill-actions-in-plan rule (2026-09-27)", "NEVER emit the form-fill actions", "string"),
         # 2026-09-23 (user-approved plan): model knowledge in the snapshot +
         # the model_info web tool + comparison-verdict instructions.
         # NOTE: _knowledge_lines is a NESTED function (referenced via LOAD_FAST),

@@ -365,19 +365,29 @@ function updatePodUi(status) {
         $("gpu-select").disabled = false;
     }
 
-    $("cost-rate").textContent = `$${(status.cost_per_hr || 0).toFixed(2)}/hr`;
+    // Mods_to_make.md line 13 (2026-09-27): the four top-bar metrics were
+    // REMOVED, so these elements no longer exist — guard every write.
+    const rateEl = $("cost-rate");
+    if (rateEl) rateEl.textContent = `$${(status.cost_per_hr || 0).toFixed(2)}/hr`;
     const session = $("cost-session");
-    session.textContent = `$${(status.estimated_cost || 0).toFixed(4)}`;
-    session.classList.toggle("billing", status.status === "running");
+    if (session) {
+        session.textContent = `$${(status.estimated_cost || 0).toFixed(4)}`;
+        session.classList.toggle("billing", status.status === "running");
+    }
     // ACTIVE TIME (user request 2026-09-20): show how long the pod has been
     // ACTIVE TIME in mm:ss (Mods_to_make.md "Now", 2026-09-23): the backend now
     // sends second-precision runtime_seconds; fall back to whole minutes when
     // an older backend does not. Minutes run past 59 for long sessions (e.g.
     // 75:05) — mm:ss literally, as requested.
     const rtSec = Number(status.runtime_seconds);
-    $("cost-idle").textContent = (Number.isFinite(rtSec) && rtSec > 0)
+    const idleEl = $("cost-idle");
+    if (idleEl) idleEl.textContent = (Number.isFinite(rtSec) && rtSec > 0)
         ? `${String(Math.floor(rtSec / 60)).padStart(2, "0")}:${String(Math.floor(rtSec) % 60).padStart(2, "0")}`
         : `${String(status.runtime_minutes || 0).padStart(2, "0")}:00`;
+    // Mods_to_make.md line 15 (2026-09-27): keep the active generation card's
+    // GPU line in sync with the pod status.
+    window.__lastPodStatus = status;
+    _updateProgressGpuLine(status);
 
     if (status.error) log(`Pod error: ${status.error}`, "err");
 
@@ -416,6 +426,9 @@ async function refreshBalance() {
     try {
         const acct = await api("/api/account");
         const el = $("cost-balance");
+        // Mods_to_make.md line 13 (2026-09-27): the balance metric was removed
+        // from the top bar — skip the DOM writes when it is absent.
+        if (!el) return;
         if (acct.balance !== null && acct.balance !== undefined) {
             el.textContent = `$${acct.balance.toFixed(2)}`;
             el.classList.toggle("billing", acct.balance < 1);
@@ -734,7 +747,30 @@ function createProgressCard(anchorEl) {
     _resetSetupColumn();
     _resetJobColumn();
     _startProgressTimer();
+    // Mods_to_make.md line 15 (2026-09-27): populate the GPU line from the last
+    // known pod status immediately (updatePodUi refreshes it every poll).
+    _updateProgressGpuLine(window.__lastPodStatus || {});
     return card;
+}
+
+/* Mods_to_make.md line 15 (2026-09-27): the selected GPU + VRAM + cost, shown
+   under the "Pod is running" light of the active generation card, in the same
+   style as the "Running node" indicator. */
+function _updateProgressGpuLine(status) {
+    const root = activeProgressCard && activeProgressCard.root;
+    if (!root) return;
+    const el = root.querySelector(".setup-gpu-line");
+    if (!el) return;
+    const label = (status && status.gpu_label) || "";
+    if (!label) { el.hidden = true; el.textContent = ""; return; }
+    let name = label;
+    if (!/GB/i.test(name)) {
+        const g = (Array.isArray(state.gpus) ? state.gpus : []).find((x) => x.id === (status.gpu_id || ""));
+        if (g && g.vram_gb) name = `${name} · ${g.vram_gb} GB VRAM`;
+    }
+    const cost = Number(status.cost_per_hr) || 0;
+    el.textContent = cost > 0 ? `${name} · $${cost.toFixed(2)}/hr` : name;
+    el.hidden = false;
 }
 
 /* Live elapsed-time + cost line on the active card. */
@@ -836,14 +872,17 @@ function handleBootProgress(data) {
         }
         const dlDetail = root ? root.querySelector(".setup-dl-detail") : null;
         if (dlDetail) {
-            const bits = [];
-            if (data.current_file) bits.push(`Downloading ${data.current_file}`);
+            // Mods_to_make.md line 7 (2026-09-27): the narrower card cannot fit
+            // the model name + size + speed on one line, so split into TWO lines:
+            // line 1 = the model being downloaded, line 2 = GB + speed.
+            const line1 = data.current_file ? `Downloading ${data.current_file}` : "";
+            const bits2 = [];
             if (data.total_mb) {
                 const fmt = (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${Math.round(mb)} MB`);
-                bits.push(`${fmt(data.downloaded_mb || 0)} / ${fmt(data.total_mb)}`);
+                bits2.push(`${fmt(data.downloaded_mb || 0)} / ${fmt(data.total_mb)}`);
             }
-            if (data.speed_mbs) bits.push(`${Math.round(data.speed_mbs)} MB/s`);
-            dlDetail.textContent = bits.join(" · ");
+            if (data.speed_mbs) bits2.push(`${Math.round(data.speed_mbs)} MB/s`);
+            dlDetail.textContent = [line1, bits2.join(" · ")].filter(Boolean).join("\n");
         }
     } else if (/installing custom nodes|launching comfyui/i.test(stage)) {
         // Models are done once the pod moves past the download stage.
@@ -2254,6 +2293,10 @@ function renderQueuePanel() {
     const list = $("queue-list");
     const empty = $("queue-empty");
     if (!list) return;
+    // Mods_to_make.md line 25 (2026-09-27): the queue panel lives on the chat
+    // view (right of the AI panel) and is shown ONLY while jobs are queued.
+    const panel = $("chat-queue-panel");
+    if (panel) panel.hidden = state.queue.length === 0;
     if (!state.queue.length) {
         list.innerHTML = "";
         if (empty) empty.hidden = false;
@@ -6061,7 +6104,8 @@ function appendInlineImageCards(files) {
 const PALETTE_ACTIONS = [
     { icon: "✦", label: "Go to AI Agent", run: () => switchView("chat") },
     { icon: "▦", label: "Go to Gallery", run: () => switchView("gallery") },
-    { icon: "☰", label: "Go to Queue", run: () => switchView("queue") },
+    // Mods_to_make.md line 25 (2026-09-27): the Queue view was removed (the
+    // queue panel now lives on the chat view) — no palette entry.
     { icon: "▤", label: "Go to Library", run: () => switchView("library") },
     { icon: "⚙", label: "Go to System", run: () => switchView("system") },
     { icon: "⚙", label: "Go to Launch settings", run: () => switchView("system") },
@@ -6633,8 +6677,11 @@ async function init() {
         startPod("cheapest_fit");
     });
 
-    $("cost-balance").addEventListener("click", () => {
-        if ($("cost-balance").textContent.includes("runpod.io")) {
+    // Mods_to_make.md line 13 (2026-09-27): the balance metric was removed from
+    // the top bar — only wire the click handler when the element exists.
+    const balanceEl = $("cost-balance");
+    if (balanceEl) balanceEl.addEventListener("click", () => {
+        if (balanceEl.textContent.includes("runpod.io")) {
             console.log("[Dashboard] Balance slot clicked — opening RunPod console (https://console.runpod.io/) in a new tab.");
             window.open("https://console.runpod.io/", "_blank");
         }
@@ -8381,6 +8428,7 @@ async function init() {
             let plan = [];
             let planDropped = false;
             let rawPlan = "";
+            let planError = "";
             let fetchReceipts = [];
             let done = false;
 
@@ -8443,6 +8491,7 @@ async function init() {
                         reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
                         planDropped = !!evt.plan_dropped;
                         rawPlan = typeof evt.raw_plan === "string" ? evt.raw_plan : "";
+                        planError = typeof evt.plan_error === "string" ? evt.plan_error : "";
                         // PROMPT VIEWER (user request 2026-09-26): stash the exact
                         // prompt parts on this user message's button.
                         if (Array.isArray(evt.prompt_parts)) userMsg._promptParts = evt.prompt_parts;
@@ -8488,11 +8537,18 @@ async function init() {
                 dropCard.appendChild(dropTitle);
                 const dropBody = document.createElement("div");
                 dropBody.className = "action-note";
-                dropBody.textContent =
-                    "The AI wrote a plan, but the app could not decode it (likely stray quote characters inside the prompt). " +
-                    "Ask the AI to try again — it should re-send the plan in a clean format.";
+                // Mods_to_make.md line 17 (2026-09-27): show the ACTUAL parse
+                // error (from the backend) so the real reason is visible, not a
+                // generic guess.
+                dropBody.textContent = planError
+                    ? `The AI wrote a plan, but the app could not decode it. Reason: ${planError}. Ask the AI to try again — it should re-send the plan in a clean format.`
+                    : "The AI wrote a plan, but the app could not decode it (likely stray quote characters inside the prompt). Ask the AI to try again — it should re-send the plan in a clean format.";
                 dropCard.appendChild(dropBody);
                 if (rawPlan) {
+                    const dropLabel = document.createElement("div");
+                    dropLabel.className = "plan-dropped-label";
+                    dropLabel.textContent = "Raw plan the AI sent (for reference):";
+                    dropCard.appendChild(dropLabel);
                     const dropPre = document.createElement("pre");
                     dropPre.className = "plan-dropped-raw";
                     dropPre.textContent = rawPlan.slice(0, 1200);

@@ -472,7 +472,11 @@ class GenerationQueue:
         # mixed-model queue fitting in a small pod disk. Runs only on SUCCESS
         # (a failed job's models may be needed for a retry) and only between
         # jobs (never during generation).
-        await self._reclaim_pod_disk()
+        # Mods_to_make.md line 23 (2026-09-27): reclaim runs in the BACKGROUND so
+        # it never delays the next queued job. It only deletes files NO pending
+        # job needs (the next job's models are in the keep-set), so overlapping
+        # it with the next job's setup is safe.
+        asyncio.create_task(self._reclaim_pod_disk())
         await self._broadcast_queue()
 
     async def _pending_jobs_except(self, job: GenerationJob) -> list[GenerationJob]:

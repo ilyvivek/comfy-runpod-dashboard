@@ -673,11 +673,11 @@ body.resizing .topbar { transition: none; }
     transition: all 0.3s ease;
 }
 .boot-stage.active { color: var(--warn); }
-.boot-stage.active .boot-dot { background: var(--warn); border-color: var(--warn); animation: pulse 1.2s infinite; }
+.boot-stage.active .boot-dot { background: var(--warn); border-color: var(--warn); box-shadow: 0 0 8px rgba(251, 191, 36, 0.45); animation: pulse 1.2s infinite; }
 .boot-stage.done { color: var(--text-1); }
 .boot-stage.done .boot-dot { background: var(--accent); border-color: rgba(52, 211, 153, 0.45); box-shadow: 0 0 8px rgba(52, 211, 153, 0.4); }
 .boot-stage.failed { color: var(--danger); }
-.boot-stage.failed .boot-dot { background: var(--danger); border-color: rgba(248, 113, 113, 0.45); }
+.boot-stage.failed .boot-dot { background: var(--danger); border-color: rgba(248, 113, 113, 0.45); box-shadow: 0 0 8px rgba(248, 113, 113, 0.45); }
 .assistant-header-buttons { display: flex; align-items: center; gap: 6px; }
 .assistant-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 
@@ -947,6 +947,14 @@ body.resizing .topbar { transition: none; }
    block the app could not decode — so a plan NEVER silently disappears. */
 .plan-dropped-card { border-color: var(--danger); }
 .plan-dropped-card .action-title { color: var(--danger); }
+/* Mods_to_make.md line 17 (2026-09-27): make the error detail clearly visible. */
+.plan-dropped-card .action-note { color: var(--text-1); }
+.plan-dropped-label {
+    font-size: 11px;
+    color: var(--text-1);
+    margin-top: 8px;
+    font-weight: 600;
+}
 .plan-dropped-raw {
     font-family: "Cascadia Code", Consolas, monospace;
     font-size: 11px;
@@ -2258,9 +2266,11 @@ body.resizing .topbar { transition: none; }
     display: flex;
     flex-direction: column;
     align-items: center;
-    /* UI refinement (2026-09-26): center the rail buttons vertically as a group
-       (the user asked for the left column buttons to be centered). */
-    justify-content: center;
+    /* UI refinement (2026-09-27, Mods_to_make.md line 5): the rail now HUGS its
+       buttons instead of stretching the full window height with the buttons
+       centered — the user asked to remove the empty space in the left column. */
+    align-self: flex-start;
+    height: fit-content;
     gap: 8px;
     padding: 12px 8px;
     border-radius: 20px;
@@ -2365,7 +2375,26 @@ body.resizing .topbar { transition: none; }
     from { opacity: 0; transform: translateY(12px); }
     to { opacity: 1; transform: none; }
 }
-.view-chat { overflow: hidden; }
+.view-chat {
+    overflow: hidden;
+    /* Mods_to_make.md line 25 (2026-09-27): the chat view is now a ROW — the AI
+       panel on the left, the Generation Queue panel on the right (shown only
+       while jobs are queued). */
+    flex-direction: row;
+    gap: 14px;
+    align-items: stretch;
+}
+.view-chat .assistant-panel { max-width: none; margin: 0; }
+.chat-queue-panel {
+    flex: 0 0 320px;
+    max-width: 320px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.chat-queue-panel[hidden] { display: none; }
 
 /* ---------- Top bar: progress + actions + alerts ---------- */
 .topbar-progress {
@@ -2735,7 +2764,10 @@ body.resizing .topbar { transition: none; }
     display: flex;
     flex-direction: column;
     gap: 10px;
-    align-self: stretch;
+    /* Mods_to_make.md line 7 (2026-09-27): match the AI message-bubble width
+       (88%) instead of stretching the full panel width. */
+    align-self: flex-start;
+    max-width: 88%;
     padding: 12px;
     border-radius: 16px;
     background: rgba(255, 255, 255, 0.022);
@@ -2801,6 +2833,25 @@ body.resizing .topbar { transition: none; }
 .gen-progress-card.frozen-failed { border-color: rgba(248, 113, 113, 0.4); }
 .gen-progress-card.frozen-ended { border-color: var(--border); }
 .gen-progress-card .status-card-top { justify-content: space-between; }
+/* Mods_to_make.md line 11 (2026-09-27): the Logs button now sits at the card's
+   top-right, just below the time/cost meta — borderless, emoji-free, and
+   styled to match the meta text. */
+.gen-logs-row {
+    display: flex;
+    justify-content: flex-end;
+    margin: -4px 0 0;
+}
+.open-logs-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    font-size: 11px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: color 0.18s ease;
+}
+.open-logs-btn:hover { color: var(--accent); text-decoration: underline; }
 
 /* ---------- Two-column generation tracker (user request 2026-09-26) ----------
    LEFT  = one-time pod setup (3 lights + a model-download bar)
@@ -2848,7 +2899,7 @@ body.resizing .topbar { transition: none; }
 }
 .setup-light.active, .job-light.active { color: var(--warn); }
 .setup-light.active .light-dot, .job-light.active .light-dot {
-    background: var(--warn); border-color: var(--warn); animation: pulse 1.2s infinite;
+    background: var(--warn); border-color: var(--warn); box-shadow: 0 0 8px rgba(251, 191, 36, 0.45); animation: pulse 1.2s infinite;
 }
 .setup-light.done, .job-light.done { color: var(--text-1); }
 .setup-light.done .light-dot, .job-light.done .light-dot {
@@ -2856,22 +2907,34 @@ body.resizing .topbar { transition: none; }
 }
 .setup-light.failed, .job-light.failed { color: var(--danger); }
 .setup-light.failed .light-dot, .job-light.failed .light-dot {
-    background: var(--danger); border-color: rgba(248, 113, 113, 0.45);
+    background: var(--danger); border-color: rgba(248, 113, 113, 0.45); box-shadow: 0 0 8px rgba(248, 113, 113, 0.45);
 }
-/* Model-download block: count (right-aligned) ABOVE the bar, detail BELOW. */
+/* Model-download block: count (right-aligned) ABOVE the bar, detail BELOW.
+   Mods_to_make.md line 9 (2026-09-27): an EMPTY count/detail line must NOT
+   reserve space — otherwise the progress bar is pushed down before the
+   "N of M models" text appears. :empty collapses the line entirely. */
 .setup-download { display: flex; flex-direction: column; gap: 4px; margin: 1px 0 2px 18px; }
 .setup-dl-count {
     font-size: 10.5px;
     color: var(--text-2);
     text-align: right;
     font-variant-numeric: tabular-nums;
+    /* Mods_to_make.md line 9 (2026-09-27): the count now lives on the light row
+       (right-aligned) so it never pushes the progress bar down. */
+    margin-left: auto;
+    white-space: nowrap;
 }
+.setup-dl-count:empty { display: none; }
 .setup-dl-detail {
     font-size: 11px;
     color: var(--text-2);
     font-variant-numeric: tabular-nums;
     word-break: break-word;
+    /* Mods_to_make.md line 7 (2026-09-27): the detail is now TWO lines
+       (model name / GB + speed) — honour the newline. */
+    white-space: pre-line;
 }
+.setup-dl-detail:empty { display: none; }
 /* Node indicator: a single line, no light. */
 .node-indicator {
     font-size: 11px;
@@ -2969,8 +3032,10 @@ body.resizing .topbar { transition: none; }
 
 /* ---------- Action / plan / edit cards: one consistent shell ---------- */
 .action-card {
-    align-self: stretch;
-    max-width: 100%;
+    /* Mods_to_make.md line 7 (2026-09-27): match the AI message-bubble width
+       (88%) instead of stretching the full panel width. */
+    align-self: flex-start;
+    max-width: 88%;
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid var(--border-bright);
     border-radius: 14px;
@@ -2979,6 +3044,10 @@ body.resizing .topbar { transition: none; }
     position: relative;
     overflow: hidden;
 }
+/* Cards that live INSIDE a group (gen-block / action-group) fill the group's
+   already-narrowed width instead of shrinking again. */
+.gen-block .action-card,
+.action-group .action-card { max-width: 100%; }
 .action-card::before {
     content: "";
     position: absolute;
@@ -3071,7 +3140,9 @@ body.resizing .topbar { transition: none; }
    by ONE assistant reply are wrapped in this container, with its OWN Approve
    All / Deny All bar, so the batch buttons apply ONLY to that reply's edits. */
 .action-group {
-    align-self: stretch;
+    /* Mods_to_make.md line 7 (2026-09-27): match the AI message-bubble width. */
+    align-self: flex-start;
+    max-width: 88%;
     display: flex;
     flex-direction: column;
     gap: 10px;

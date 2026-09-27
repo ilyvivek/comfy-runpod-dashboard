@@ -1340,6 +1340,12 @@ the app doing nothing after the pod becomes ready.
   during the long wait. ALWAYS wrap `launch_pod` + `generate` inside a single
   app-plan so the app waits for "ComfyUI is ready on the pod" before
   submitting the workflow.
+- **HARD RULE (2026-09-27, seen live 20:41):** NEVER emit the form-fill actions
+  (`set_prompt`, `set_negative_prompt`, `set_steps`, `set_cfg`, `set_seed`,
+  `set_sampler`, `set_scheduler`, `set_resolution`, `set_lora_strength`) as
+  STANDALONE app-actions alongside a plan. They belong INSIDE the plan as its
+  first steps. A standalone form-fill action renders as a confusing approval
+  card (a red/green diff) and duplicates the plan's own steps.
 
 ### PROMPT-FIRST FLOW
 
@@ -1371,11 +1377,15 @@ request.
 Every image runs this 5-step process (full text in the system prompt; this is
 the reference summary):
 1. CONCEPT PASS (preferences OFF, library OFF): silently invent SIX completely
-   different story concepts. If the user requested a scene/domain, the six
-   grow FROM the request but diverge WITHIN it. If no subject was given, six
-   different generic scene domains. Past app data is NOT a starting pool.
+   different story concepts. Every one of the six must aim to be the most
+   unique, creative, interesting story that tells the most enticing narrative
+   (the standard for ALL SIX, not only the final two). If the user requested a
+   scene/domain, the six grow FROM the request but diverge WITHIN it. If no
+   subject was given, six different generic scene domains. Past app data is NOT
+   a starting pool.
 2. DISCARD THE PREDICTABLE: discard the FOUR most predictable concepts; pick
-   the survivor with the stronger UNTOLD story; state both survivors.
+   the survivor that is the most unique, creative, interesting story that tells
+   the most enticing narrative; state both survivors.
 3. DESIGN PASS: build the full story/prompt from the survivor — zero
    preference influence.
 4. SEASONING PASS (preferences ON, LAST): ESSENTIAL items always apply
@@ -1383,7 +1393,8 @@ the reference summary):
    seasoning rack — pick only what the developed concept needs; they may
    adjust appearance/style/lighting/mood but NEVER the story's spine.
 5. CONCEPT TRAIL (mandatory one line in the reply): 'CONCEPT TRAIL:
-   discarded <c1..c4>; kept <c5> over <c6> (stronger untold story); seasoned
+   discarded <c1..c4>; kept <c5> over <c6> (most unique, creative, interesting
+   story that tells the most enticing narrative); seasoned
    with <items or none>.' A generation reply without it is INCOMPLETE.
 Multi-image batches: each image runs the FULL process independently and the
 surviving concepts in one reply come from DIFFERENT concept families.
@@ -2298,10 +2309,13 @@ an expert. Read it before proposing any plan that generates an image.
 - **MULTI-IMAGE REQUESTS:** for "generate N images", emit N
   enqueue_generation steps in ONE plan — each with its own models + params.
   You can also enqueue jobs while a pod is already generating (the user can
-  add jobs from the queue panel at any time). WARNING (2026-09-21): long
-  multi-image plans are the #1 place a stray `"` in a prompt breaks the whole
-  plan JSON — write every prompt with NO double-quote characters (use single
-  quotes or parentheses).
+  add jobs from the queue panel at any time). WARNING (2026-09-21; HARDENED
+  2026-09-27): long multi-image plans are the #1 place a stray `"` OR a
+  non-ASCII character (em dash, curly quote, ellipsis, multiplication sign,
+  middle dot) in a prompt breaks the whole plan JSON — write every prompt with
+  NO double-quote characters (use single quotes or parentheses) and ONLY plain
+  ASCII (a hyphen-minus for dashes, three dots for an ellipsis, the letter x
+  for a multiplication sign).
 - **MULTI-IMAGE PLAN TEMPLATE — USE VERBATIM (fix 2026-09-21, seen live 17:59
   run):** do NOT re-derive the plan shape every time (the model once burned
   31,000 reasoning chars deliberating "should I use add_model + build_workflow
