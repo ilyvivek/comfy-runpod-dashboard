@@ -2398,10 +2398,10 @@ body.resizing .topbar { transition: none; }
     display: flex;
     flex-direction: column;
     opacity: 0;
-    transform: translateX(-14px);
+    transform: translateX(-6px);
     pointer-events: none;
     /* Matches the app's side-pane entrance (paneIn): 0.26s with the shared
-       cubic-bezier(0.2, 0.9, 0.3, 1) curve — opposite direction. */
+       cubic-bezier(0.2, 0.9, 0.3, 1) curve — opposite direction, very subtle. */
     transition: opacity 0.26s ease,
                 transform 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
