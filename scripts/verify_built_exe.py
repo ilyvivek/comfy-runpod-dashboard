@@ -50,6 +50,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # old field from stored records + history snapshots.
         ("prompt_template migration (2026-09-27)", "_migrate_drop_prompt_template", "name"),
         ("prompt_template migration log (2026-09-27)", "appearance is now the single locked block", "string"),
+        # 2026-09-27 (fix, seen live): the AI sent physique_loras as ONE
+        # comma-separated STRING and the normalizer returned [] for any non-list,
+        # silently wiping the stored LoRAs (Sienna lost hers). A string is now
+        # split on commas into entries.
+        ("physique_loras comma-string split (2026-09-27)", "Split a comma-separated physique_loras string", "string"),
+        # 2026-09-27 (fix, seen live): a NEGATIVE strength ("@-2") was misread as
+        # a range and dropped; a single float is now tried first.
+        ("physique_loras negative strength (2026-09-27)", "Could not parse physique-LoRA strength", "string"),
     ],
     "backend.logging_utils": [
         # 2026-09-27 (fix, seen live): a non-ASCII char in a log line crashed a

@@ -178,17 +178,19 @@ def _parse_physique_lora_entry(entry: Any) -> dict[str, Any] | None:
     out: dict[str, Any] = {"filename": fn}
     strength = strength.strip()
     if strength:
-        if "-" in strength:
-            lo, _, hi = strength.partition("-")
-            try:
-                out["strength_range"] = [float(lo), float(hi)]
-            except ValueError:
-                pass
-        else:
-            try:
-                out["strength"] = float(strength)
-            except ValueError:
-                pass
+        # FIX 2026-09-27 (seen live): a NEGATIVE strength ("@-2") contains a
+        # "-", so the old code tried to read it as a RANGE, float("") failed and
+        # the strength was silently DROPPED. Try a single float FIRST; only fall
+        # back to a min-max range when that fails.
+        try:
+            out["strength"] = float(strength)
+        except ValueError:
+            if "-" in strength:
+                lo, _, hi = strength.partition("-")
+                try:
+                    out["strength_range"] = [float(lo), float(hi)]
+                except ValueError:
+                    logger.warning("[Characters] Could not parse physique-LoRA strength '%s' for %s.", strength, fn)
     return out
 
 
@@ -202,6 +204,14 @@ def normalize_physique_loras(raw: Any, existing: Any = None) -> list[dict[str, A
     that entry's url/model_type — so a strength-only refinement never drops the
     download URL. Pure data/plumbing normalization (no behavior guard).
     """
+    # FIX 2026-09-27 (seen live): the AI also sends the compact form as ONE
+    # comma-separated STRING ("fileA@1.0, fileB@2.0") — the old code returned []
+    # for ANY non-list, silently WIPING the stored physique LoRAs (Sienna lost
+    # her breast/ass/areola/ski-slope entries this way). Split a string on
+    # commas into entries first.
+    if isinstance(raw, str):
+        raw = [part.strip() for part in raw.split(",") if part.strip()]
+        logger.info("[Characters] Split a comma-separated physique_loras string into %d entr(ies).", len(raw))
     if not isinstance(raw, list):
         return []
     existing_by_fn: dict[str, dict[str, Any]] = {}
