@@ -6878,7 +6878,7 @@ async function init() {
     try {
         state.gpus = await api("/api/gpus");
         renderGpuSelect();
-        log(`Loaded ${state.gpus.length} GPU option(s) — performance order (proven first, untested cheapest-first), none pre-selected.`);
+        log(`Loaded ${state.gpus.length} GPU option(s) — cost-aware performance order (score minus price; an untested GPU scores 50%), none pre-selected.`);
     } catch (err) {
         log(`Could not load GPU catalog: ${err.message}`, "err");
     }
