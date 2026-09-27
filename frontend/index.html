@@ -367,8 +367,9 @@
             <!-- ============ SYSTEM VIEW ============ -->
             <section class="view" id="view-system" data-view="system">
                 <!-- GPU RELIABILITY (user request 2026-09-24; score 2026-09-27): per
-                     GPU+cloud numbers (score, launches, avg boot, stalls, pass/fail).
-                     The SCORE is the Wilson boot-success lower bound the app now uses
+                     GPU+cloud numbers (score, launches, successful boots, boot
+                     failures, avg boot, stalls, generations, errors).
+                     The SCORE is the add-one smoothed boot-success rate the app uses
                      to rank GPUs (proven first, untested cheapest-first, poor last). -->
                 <div class="glass card" id="gpu-stats-card" hidden>
                     <h2 class="card-title"><span class="title-accent"></span>GPU reliability</h2>

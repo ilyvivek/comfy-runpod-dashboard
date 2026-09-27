@@ -158,3 +158,28 @@ time, and effective $/hr).
 **Data reset (user request):** `gpu_stats.json` and `gpu_cooldowns.json` were
 reset (backups: `gpu_stats.json.bak-20260927-130427`,
 `gpu_cooldowns.json.bak-20260927-130427`) so the new logic starts fresh.
+
+## REVISION 4 (2026-09-27) — Wilson was too harsh; replaced by an add-one smoothed boot-success rate (user-approved)
+
+Wilson punished small samples far too hard: L4 (4 boots, 1 failure) showed 38% and the break-even RTX 3090 (1/1) showed 9-10%, so reliably-booting GPUs looked bad. The MIN_BOOTS=3 gate also contradicted the "beat 0.50" intent (3/0 scored 0.44, below neutral).
+
+1. ONE score — the add-one smoothed boot-success rate: score = (boots_ok + 1) / (boots_ok + boot_failures + 2). 0 boots = 0.50; successes == failures = 0.50; successes > failures is ALWAYS > 0.50; failures leading is < 0.50. More successes raise it, more failures lower it, and it converges to the true rate as data grows.
+2. NO MIN_BOOTS gate — every boot counts immediately.
+3. Boot-only — generations and errors never enter the score.
+4. Reference boot time -> 120 s (was 90 s): effective_price = price_per_hour × (avg_boot_s ÷ 120).
+5. Cost weight -> 0.2 (was 0.1): rank = score − 0.2 × effective_price, cheapest as the tie-break. 0.2 reorders close calls without dragging reliable GPUs below 0.50 (0.5 did).
+6. A boot ready AFTER the 3-minute threshold counts as a FAILURE ONLY — never also a success, and its time never enters the average boot time (fixes a real double-count seen live).
+7. Definitions: "success" = a successful BOOT (ComfyUI ready within 3 minutes); "generation" = one produced image. The reliability panel shows them as two separate metrics.
+
+Sample (live pairs, 120 s reference, weight 0.2):
+
+| Pair | boots OK | fails | avg boot | $/hr | eff $/hr | score | cost penalty | rank |
+|---|---|---|---|---|---|---|---|---|
+| A40 SECURE | 2 | 0 | 67.9 s | 0.49 | 0.28 | 0.75 | 0.06 | 0.69 |
+| L4 SECURE | 4 | 1 | 150.2 s | 0.49 | 0.61 | 0.71 | 0.12 | 0.59 |
+| RTX 3090 SECURE | 1 | 0 | 91.4 s | 0.50 | 0.38 | 0.67 | 0.08 | 0.59 |
+| RTX PRO 4000 SECURE | 1 | 0 | 99.1 s | 0.57 | 0.47 | 0.67 | 0.09 | 0.57 |
+| RTX A5000 SECURE | 2 | 1 | 129.9 s | 0.27 | 0.29 | 0.60 | 0.06 | 0.54 |
+| RTX 3090 COMMUNITY | 1 | 1 | 65.5 s | 0.22 | 0.12 | 0.50 | 0.02 | 0.48 |
+
+Callers to update: pair_sort_key / type_sort_key, the /api/gpus annotation, the frontend gpuPerfCompare + gpuEffectivePrice (REFERENCE 120) + the reliability panel labels, the ranking log lines, and the AI knowledge.

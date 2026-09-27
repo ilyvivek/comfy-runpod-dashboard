@@ -1308,8 +1308,8 @@ class RunPodManager:
         # cloud) pairs are REMOVED entirely (never attempted — the user marked
         # them repeatedly problematic). The rest are ordered by the measured GPU
         # performance score (backend/gpu_stats.py): PROVEN pairs first (highest
-        # Wilson boot-success score), then UNTESTED pairs cheapest-first, then
-        # POOR pairs last — price breaks ties. The user's manual pick still goes
+        # boot-success score), then UNTESTED pairs cheapest-first, then POOR
+        # pairs last — price breaks ties. The user's manual pick still goes
         # first. The VRAM floor and the REST-enum filter above are UNCHANGED.
         try:
             from backend.gpu_preferences import blacklisted_pairs, pair_key as _pair_key
@@ -1347,7 +1347,7 @@ class RunPodManager:
             rest = attempts[1:]
             user_options = sorted(((user_gpu, c) for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
             rest_options = sorted(((g, c) for g in rest for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
-            # PERFORMANCE ORDER (2026-09-27): proven pairs first (highest Wilson
+            # PERFORMANCE ORDER (2026-09-27): proven pairs first (highest
             # boot-success score), then untested pairs cheapest-first, then poor
             # pairs last; price breaks ties. The user's manual pick stays first.
             try:
@@ -2499,14 +2499,24 @@ class RunPodManager:
                         "[PodManager] *** COMFYUI FULLY BOOTED *** at %s after %.0f s (health check HTTP 200). Ready to generate.",
                         self.state.proxy_base_url, timeout - (deadline - time.time()),
                     )
-                    # GPU STATS BOOT RECORD (2026-09-24): attribute the boot
-                    # time to the winning GPU+cloud pair (diagnostics only).
-                    try:
-                        from backend.gpu_stats import record_boot
-                        record_boot(self.state.gpu_id, self.state.cloud_type,
-                                    timeout - (deadline - time.time()))
-                    except Exception as _gs_exc:
-                        logger.info("[PodManager] GPU stats boot record failed (%s) — stats only.", _gs_exc)
+                    # GPU STATS BOOT RECORD (2026-09-24; BOOT-ONLY FIX 2026-09-27):
+                    # attribute the boot time to the winning GPU+cloud pair. A boot
+                    # that became ready AFTER the failure threshold is a FAILURE
+                    # ONLY (user mandate) — the threshold-crossing watchdog above
+                    # already counted it, so it must NOT also be recorded as a
+                    # successful boot, and its late time must NOT enter the
+                    # average boot time.
+                    if not _failure_recorded:
+                        try:
+                            from backend.gpu_stats import record_boot
+                            record_boot(self.state.gpu_id, self.state.cloud_type,
+                                        timeout - (deadline - time.time()))
+                        except Exception as _gs_exc:
+                            logger.info("[PodManager] GPU stats boot record failed (%s) — stats only.", _gs_exc)
+                    else:
+                        logger.info(
+                            "[PodManager] ComfyUI became ready AFTER the failure threshold — NOT recorded as a successful boot (the failure already stands).",
+                        )
                     # BOOT OUTCOME (user decision 2026-09-24, revised): the
                     # FAILURE was ALREADY recorded by the threshold-crossing
                     # watchdog in the loop above (at the 3-min mark, while the

@@ -553,8 +553,9 @@ The user keeps ONE GPU list in the dashboard, and it is USER-ONLY:
   pairs automatically) — never mention or reason about cooldown state unless
   the user brings it up.
 
-The app's auto-pick ranks GPUs by their MEASURED BOOT RELIABILITY (a Wilson
-lower bound of the boot success rate): proven GPUs first, then untested GPUs
+The app's auto-pick ranks GPUs by their MEASURED BOOT RELIABILITY (the add-one
+smoothed boot success rate: 0 boots = 0.5, and more successful boots than
+failures is always above 0.5): proven GPUs first, then untested GPUs
 cheapest-first, then poor performers last. The user's favorites list was
 REMOVED — the measured score replaces it.
 

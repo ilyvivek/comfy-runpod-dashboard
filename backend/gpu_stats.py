@@ -11,21 +11,25 @@ Tracks, per (GPU type + cloud) pair, how pods actually behaved:
   boot_failures   startups slower than the user's threshold, or never ready
   last_used_ts    when this pair was last deployed
 
-GPU PERFORMANCE SCORE (2026-09-27, user mandate): the app ranks every pair by
-ONE score — the WILSON LOWER BOUND of its BOOT success rate (successes =
-boots_ok, failures = boot_failures), with a NEUTRAL BASELINE: a pair with no
-data (or fewer than MIN_BOOTS good boots and no failures) scores 0.5, so a GPU
-must BEAT the unknown baseline before it can outrank an untested (cheap) GPU.
-The metric is deliberately BOOT-ONLY: a good bootup is what the GPU/node
-controls, and a failure AFTER bootup is an app-side issue to fix, not a GPU
-probability. The deploy ladder, the agent auto-pick, the frontend dropdown, and
-the stall-history trust gate all read the SAME helpers below, so they can never
+GPU PERFORMANCE SCORE (2026-09-27, user mandate; REVISED 2026-09-27): the app
+ranks every pair by ONE score — the ADD-ONE SMOOTHED BOOT SUCCESS RATE
+(successes = boots_ok, failures = boot_failures):
+    score = (boots_ok + 1) / (boots_ok + boot_failures + 2)
+0 boots = 0.50 (the neutral "unknown" baseline); successes == failures = 0.50;
+successes > failures is ALWAYS > 0.50; failures leading is < 0.50. Every boot
+counts immediately (no minimum sample). The metric is deliberately BOOT-ONLY: a
+good bootup is what the GPU/node controls, and a failure AFTER bootup is an
+app-side issue to fix, not a GPU probability. DEFINITIONS: a "success" is a
+successful BOOT (ComfyUI ready within the user's 3-minute threshold); a
+"generation" is one produced image (tracked separately, never in the score).
+The deploy ladder, the agent auto-pick, the frontend dropdown, and the
+stall-history trust gate all read the SAME helpers below, so they can never
 drift apart. The user's favorites list was REMOVED.
 
 ORDERING (cost-aware + time-aware, passive exploration): highest
 (score - COST_WEIGHT * effective_price) first, cheapest as the tie-break, where
 effective_price scales the listed $/hr by the pair's average BOOT time relative
-to REFERENCE_BOOT_S (90 s). So the cheapest GPU wins at equal reliability, a
+to REFERENCE_BOOT_S (120 s). So the cheapest GPU wins at equal reliability, a
 pricier GPU must be measurably MORE reliable to justify its cost, and a
 slow-booting GPU is charged more for the extra minutes it bills. Untested GPUs
 sit at the neutral 0.5 with factor 1.0 and are therefore explored
@@ -224,45 +228,47 @@ def is_trusted_pair(gpu_id: str, cloud: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# GPU PERFORMANCE SCORE (2026-09-27, user mandate) — the ONE shared definition
-# the whole app uses to rank GPUs. See the module docstring.
+# GPU PERFORMANCE SCORE (2026-09-27, user mandate; REVISED 2026-09-27) — the ONE
+# shared definition the whole app uses to rank GPUs. See the module docstring.
 #
-#   score = Wilson lower bound of the BOOT success rate, with a NEUTRAL BASELINE
-#     successes = boots_ok       (pods that reached ComfyUI-ready)
+#   score = ADD-ONE SMOOTHED BOOT SUCCESS RATE
+#     successes = boots_ok       (pods that reached ComfyUI-ready in time)
 #     failures  = boot_failures  (startup over the user's threshold, or never ready)
+#     score = (successes + 1) / (successes + failures + 2)
 #
-# NEUTRAL BASELINE (2026-09-27, user mandate): a pair with NO data — or with
-# fewer than MIN_BOOTS good boots and no failures — scores NEUTRAL_SCORE (0.5),
-# the "unknown" baseline. A GPU must BEAT that baseline with real evidence
-# before it can outrank an untested (cheap) GPU. This is what stops the first
-# GPU to record one lucky boot from locking in forever.
+# NEUTRAL BASELINE (2026-09-27, user mandate): 0 boots = 0.50 (the "unknown"
+# baseline). successes == failures = 0.50; successes > failures is ALWAYS
+# > 0.50; failures leading is < 0.50. Every boot counts immediately — there is
+# NO minimum sample. This stops a single lucky boot from dominating while still
+# letting a reliably-booting GPU rise above the baseline.
 #
 # COST-AWARE (2026-09-27, user mandate): the ranking value is
-#   score - COST_WEIGHT * price_per_hour
+#   score - COST_WEIGHT * effective_price
 # so a cheaper GPU wins at equal reliability, and a pricier GPU must be
 # measurably MORE reliable to justify its cost. Price also breaks exact ties.
 #
-# WHY WILSON: the goal is "highest probability the next generation succeeds".
-# The Wilson lower bound is a conservative, bounded (0..1) estimate of the true
-# success rate given the sample size, so it will not crown a GPU on one lucky
-# boot and will not ignore a strong GPU that has fewer boots.
+# WHY THIS FORMULA (replaced the Wilson lower bound 2026-09-27): Wilson is a
+# conservative confidence bound, so it punished small samples far too hard
+# (4 good boots + 1 failure displayed 38%; a break-even 1/1 displayed 9-10%),
+# making reliably-booting GPUs look bad. The add-one smoothed rate is bounded
+# 0..1, rises with every success, falls with every failure, and converges to
+# the true rate as data grows — intuitive and never harsh.
 #
 # WHY BOOT-ONLY: a good bootup is what the GPU/node controls. A failure AFTER
 # bootup is an app-side issue to fix, not a GPU probability — so generation
 # errors are deliberately NOT counted here.
 # ---------------------------------------------------------------------------
 
-WILSON_Z = 1.96        # 95% confidence
+WILSON_Z = 1.96        # 95% confidence (used ONLY by the stall-history trust gate)
 NEUTRAL_SCORE = 0.5    # an untested pair's score (the "unknown" baseline)
-MIN_BOOTS = 3          # good boots needed before a measured score counts
-COST_WEIGHT = 0.1      # reliability points subtracted per $/hr (cost-aware)
+COST_WEIGHT = 0.2      # reliability points subtracted per $/hr (cost-aware)
 # BOOT-TIME COST (2026-09-27, user mandate): the cost term is time-aware. A
 # pair's listed $/hr is scaled by its average boot time relative to this FIXED
-# reference (1.5 min). A pair that boots in REFERENCE_BOOT_S is charged its
+# reference (2 min). A pair that boots in REFERENCE_BOOT_S is charged its
 # listed price; a pair that boots twice as long is charged twice as much. The
 # reference is FIXED (not the fleet average) so undertesting cannot skew it
 # toward slow GPUs. BOOT-ONLY: nothing after boot is included.
-REFERENCE_BOOT_S = 90.0
+REFERENCE_BOOT_S = 120.0
 
 
 def wilson_lower(successes: int, failures: int) -> float:
@@ -306,13 +312,13 @@ def _type_counts(gpu_id: str) -> tuple[int, int]:
 
 
 def _score_for(successes: int, failures: int) -> float:
-    """The ranking score: NEUTRAL_SCORE when there is not enough evidence,
-    otherwise the Wilson lower bound of the boot success rate."""
-    if successes + failures <= 0:
-        return NEUTRAL_SCORE
-    if successes < MIN_BOOTS and failures == 0:
-        return NEUTRAL_SCORE
-    return wilson_lower(successes, failures)
+    """The ranking score: the ADD-ONE SMOOTHED BOOT SUCCESS RATE
+    (successes + 1) / (successes + failures + 2). 0 boots = 0.50 (neutral);
+    successes == failures = 0.50; successes > failures is ALWAYS > 0.50;
+    failures leading is < 0.50. Every boot counts (no minimum sample)."""
+    s = max(0, int(successes))
+    f = max(0, int(failures))
+    return (s + 1.0) / (s + f + 2.0)
 
 
 def pair_score(gpu_id: str, cloud: str) -> float:

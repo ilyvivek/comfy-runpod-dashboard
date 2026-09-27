@@ -6256,16 +6256,17 @@ function wireRecipeImport() {
 // auto-pick ranks GPUs by their measured boot reliability (backend/gpu_stats.py)
 // and NEVER attempts blacklisted pairs.
 
-// GPU PERFORMANCE ORDER (2026-09-27): mirrors backend/gpu_stats.py. The catalog
-// carries success_ratio (the neutral-baseline score: untested = 0.5, tested =
-// Wilson boot-success lower bound), score_label, and avg_boot_s per GPU type.
+// GPU PERFORMANCE ORDER (2026-09-27; REVISED 2026-09-27): mirrors
+// backend/gpu_stats.py. The catalog carries success_ratio (the add-one smoothed
+// boot-success rate: 0 boots = 0.5, successes > failures is always > 0.5),
+// score_label, and avg_boot_s per GPU type.
 // COST-AWARE + TIME-AWARE: rank by (score - COST_WEIGHT * effective_price),
 // cheapest as the tie-break, where effective_price scales the listed $/hr by
-// the average BOOT time relative to GPU_REFERENCE_BOOT_S (90 s) — so the
+// the average BOOT time relative to GPU_REFERENCE_BOOT_S (120 s) — so the
 // cheapest GPU wins at equal reliability, a slow-booting GPU is charged more,
 // and untested GPUs (score 0.5, factor 1.0) are explored cheapest-first.
-const GPU_COST_WEIGHT = 0.1;
-const GPU_REFERENCE_BOOT_S = 90;
+const GPU_COST_WEIGHT = 0.2;
+const GPU_REFERENCE_BOOT_S = 120;
 function gpuEffectivePrice(price, avgBootS) {
     const p = Number(price) || 0;
     const b = Number(avgBootS);
@@ -6393,8 +6394,8 @@ function gpuStatsSortPairs(pairs) {
             : (g.community_price || g.cost_per_hr || 0);
     };
     const vramOf = (p) => ((Array.isArray(state.gpus) ? state.gpus : []).find((x) => x.id === p.gpu_id)?.vram_gb) || 0;
-    // GPU PERFORMANCE SCORE (2026-09-27): the Wilson boot-success lower bound
-    // the app uses to rank GPUs (backend/gpu_stats.py). Untested pairs score 0.
+    // GPU PERFORMANCE SCORE (2026-09-27): the add-one smoothed boot-success
+    // rate the app uses to rank GPUs (backend/gpu_stats.py). Untested = 0.5.
     const ratioOf = (p) => (p.score == null ? 0 : Number(p.score));
     const val = (p) => {
         switch (key) {
@@ -6465,21 +6466,24 @@ async function refreshGpuStats() {
         const nums = document.createElement("div");
         nums.className = "gpu-stat-nums";
         const boot = p.avg_boot_s != null ? `${p.avg_boot_s}s avg boot` : "no boot time yet";
-        // ERROR vs FAILURE (user request 2026-09-24): "error(s)" = generations
-        // that threw and saved no image (workflow/models problem). "failure(s)"
-        // = pods whose ENTIRE startup was slower than the user's threshold (or
-        // never ready) — the GPU-pair quality signal that feeds the cooldown.
-        // SCORE (2026-09-27): the Wilson boot-success lower bound the app ranks
-        // GPUs by (proven first, untested cheapest-first, poor last).
+        // DEFINITIONS (2026-09-27): a "success" is a successful BOOT (ComfyUI
+        // ready within the 3-minute threshold); a "generation" is one produced
+        // image. "error(s)" = generations that threw and saved no image
+        // (workflow/models problem). "boot failure(s)" = pods whose ENTIRE
+        // startup was slower than the user's threshold (or never ready) — the
+        // GPU-pair quality signal that feeds the cooldown.
+        // SCORE (2026-09-27): the add-one smoothed boot-success rate the app
+        // ranks GPUs by (proven first, untested cheapest-first, poor last).
         const scoreTxt = p.score != null ? `${(Number(p.score) * 100).toFixed(0)}% score` : "no data";
         nums.innerHTML =
             `<span class="ok">${scoreTxt}</span>` +
             `<span>${p.launches} launch(es)</span>` +
+            `<span class="ok">${p.boots_ok || 0} successful boot(s)</span>` +
+            `<span class="bad">${p.boot_failures || 0} boot failure(s)</span>` +
             `<span>${boot}</span>` +
             `<span>${p.stalls} stall(s)</span>` +
-            `<span class="ok">${p.generations_ok} success(es)</span>` +
-            `<span class="bad">${p.errors || 0} error(s)</span>` +
-            `<span class="bad">${p.boot_failures || 0} failure(s)</span>`;
+            `<span>${p.generations_ok} generation(s)</span>` +
+            `<span class="bad">${p.errors || 0} error(s)</span>`;
         const actions = document.createElement("div");
         actions.className = "gpu-stat-actions";
         // COOLDOWN CHIP (user request 2026-09-24): show the remaining

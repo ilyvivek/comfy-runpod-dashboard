@@ -956,14 +956,16 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # drives GPU auto-selection, plus the performance reset.
         ("gpu stats wilson score (2026-09-27)", "The Wilson score-interval LOWER bound", "string"),
         ("gpu stats performance reset (2026-09-27)", "GPU performance data RESET by the user", "string"),
-        # 2026-09-27 (user mandate): the neutral baseline (an untested GPU must
-        # be beaten before a tested GPU can outrank it) and the cost-aware rank.
-        ("gpu stats neutral baseline (2026-09-27)", "The ranking score: NEUTRAL_SCORE when there is not enough evidence", "string"),
+        # 2026-09-27 (user mandate; REVISED 2026-09-27): the add-one smoothed
+        # boot-success rate (0 boots = 0.5; successes > failures is always
+        # > 0.5) and the cost-aware rank.
+        ("gpu stats smoothed boot rate (2026-09-27)", "The ranking score: the ADD-ONE SMOOTHED BOOT SUCCESS RATE", "string"),
+        ("gpu stats smoothed boot formula (2026-09-27)", "(successes + 1) / (successes + failures + 2)", "string"),
         ("gpu stats cost-aware ranking (2026-09-27)", "Cost-aware ranking", "string"),
         # 2026-09-27 (user mandate): the cost term is now TIME-AWARE — the listed
-        # $/hr is scaled by the pair's average BOOT time relative to a fixed 90 s
+        # $/hr is scaled by the pair's average BOOT time relative to a fixed 120 s
         # reference, and the average is cumulative over all recorded boots.
-        ("gpu stats boot-time cost (2026-09-27)", "REFERENCE_BOOT_S (90 s)", "string"),
+        ("gpu stats boot-time cost (2026-09-27)", "REFERENCE_BOOT_S (120 s)", "string"),
         ("gpu stats effective price (2026-09-27)", "The time-aware hourly price used for ranking", "string"),
         ("gpu stats cumulative boot total (2026-09-27)", "boot_seconds_total", "string"),
     ],

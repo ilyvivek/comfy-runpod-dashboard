@@ -903,8 +903,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             # can run the queued models (fix 2026-08-29 — never the bare
             # cheapest; a Krea-2/Flux set must not land on a 6 GB card).
             # PERFORMANCE ORDER (2026-09-27): among the eligible GPUs, order by
-            # the measured Wilson boot-success score — proven pairs first,
-            # untested pairs cheapest-first, poor pairs last; price breaks ties.
+            # the measured boot-success score — proven pairs first, untested
+            # pairs cheapest-first, poor pairs last; price breaks ties.
             min_vram = _min_vram_for_job_sets(per_job_sets) if per_job_sets else _min_vram_for_models(models)
             eligible = [g for g in candidates if (g.get("vram_gb") or 0) >= min_vram] if min_vram > 0 else list(candidates)
 
