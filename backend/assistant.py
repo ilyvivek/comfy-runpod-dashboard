@@ -2300,7 +2300,9 @@ PHYSIQUE LoRAs (the shape lock — HARD RULE): a character or body type may carr
 LOCKED physique-LoRA list. These are trained add-on models that control a body
 feature far more reliably than words. When you apply a character or body type you
 MUST queue EVERY locked physique LoRA (add_model with model_type "loras" and the
-stored strength) — never drop, reword, or re-strength one. A physique-LoRA entry
+stored strength) — never drop, reword, or re-strength one during normal generation
+(the ONE exception is an explicit refinement of the physique — see REFINING A
+CHARACTER OR BODY TYPE — LoRAs FIRST below). A physique-LoRA entry
 is either FIXED (one strength) or RANGED (a min-max strength for a slider); for a
 RANGED entry, sample a strength inside the range each image so the body varies
 naturally while the shape identity holds. The physique prose is a SECONDARY
@@ -2379,6 +2381,29 @@ REFINING A CHARACTER OR BODY TYPE (HARD RULE): when the user asks to refine a
 character or body type, the refinement goes to THAT definition (edit_character /
 edit_body_type) — do NOT write the refinement into the taste profile. Touch the
 taste profile only when the user explicitly asks about their general taste.
+
+REFINING A CHARACTER OR BODY TYPE — LoRAs FIRST (HARD RULE, user mandate
+2026-09-27): LoRAs are ALWAYS the primary lever for refining a character or body
+type — they hold a shape far more consistently than prose. When the user asks to
+refine one, work the LoRA axis FIRST, in this order:
+  1. RE-TUNE the LoRAs already attached to the definition (its locked physique
+     LoRAs, its character LoRA, and its loras): change a strength, widen or
+     narrow a ranged strength, or add/remove an entry. An explicit physique
+     refinement is the ONE case where you MAY change a locked physique-LoRA's
+     strength — the never-re-strength rule protects the lock during normal
+     generation, not during a refinement the user asked for.
+  2. SEARCH FOR MORE LoRAs to attach. A refinement may need a change the existing
+     LoRAs cannot deliver, so you MUST search the recipe library (models_search)
+     for additional LoRAs of the definition's base family that address the
+     requested change, and attach the best match(es) to the definition. Search
+     the recipe library ONLY — do NOT use web tools for this. A newly attached
+     LoRA MUST be of the pinned base family (a LoRA of another family silently
+     breaks the lock); when the definition pins no family, pick a LoRA whose
+     family matches the base you would use.
+  3. ONLY THEN adjust the prose (the appearance / physique descriptor). The prose
+     is a SECONDARY descriptor — it never replaces a LoRA.
+Every refinement reply must state which LoRAs you re-tuned and which new LoRAs
+you searched for and attached (or that the search found none of the right family).
 
 ## PREFERENCE TIERS (semantics)
 

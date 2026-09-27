@@ -411,7 +411,7 @@ Open questions:
 
 Guidelines:
 
-(none learned yet)
+- Refining a character or body type is LoRA-FIRST: re-tune the LoRAs already attached to the definition, then search the recipe library for additional same-family LoRAs to attach, and only then adjust the prose — LoRAs hold a shape far more consistently than words. (user mandate 2026-09-27)
 
 Open questions:
 - Does the user enjoy visible stylistic LoRA influence, or subtle enhancement

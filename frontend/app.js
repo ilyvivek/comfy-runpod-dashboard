@@ -2899,7 +2899,7 @@ function generateWithCharacter(c) {
 function refineCharacter(c) {
     switchView("chat");
     if (assistantPanelBridge) assistantPanelBridge(true);
-    $("assistant-input").value = `Design a refinement experiment for my character "${c.name}". Vary ONE attribute at a time (same seed, same stack) so I can rate the variants, then propose the winning value as an edit to the character.`;
+    $("assistant-input").value = `Refine my character "${c.name}". Lead with LoRAs: first re-tune the LoRAs already attached to her, then search the recipe library for additional same-family LoRAs to attach, and only then adjust the prose. Propose the changes as an edit to the character.`;
     $("assistant-input").focus();
 }
 
@@ -2969,7 +2969,7 @@ function generateWithBodyType(b) {
 function refineBodyType(b) {
     switchView("chat");
     if (assistantPanelBridge) assistantPanelBridge(true);
-    $("assistant-input").value = `Design a refinement experiment for my body type "${b.name}". Vary ONE physique attribute at a time so I can rate the variants, then propose the winning value as an edit to the body type.`;
+    $("assistant-input").value = `Refine my body type "${b.name}". Lead with LoRAs: first re-tune the LoRAs already attached to it, then search the recipe library for additional same-family LoRAs to attach, and only then adjust the prose. Propose the changes as an edit to the body type.`;
     $("assistant-input").focus();
 }
 

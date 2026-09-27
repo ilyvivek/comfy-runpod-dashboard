@@ -30,6 +30,12 @@ import time
 from pathlib import Path
 from typing import Any
 
+# Shared physique-LoRA normalizer (fix 2026-09-27): converts the AI's compact
+# string form ("file@strength") to the canonical object form and preserves the
+# existing entry's url/model_type. characters.py has no dependency on this
+# module, so this import is safe (no circular import).
+from backend.characters import normalize_physique_loras
+
 logger = logging.getLogger("BodyTypes")
 
 BODY_TYPES_FILENAME = "body_types.json"
@@ -141,7 +147,7 @@ def create_body_type(payload: dict[str, Any]) -> dict[str, Any]:
         "attributes": payload.get("attributes") or {},
         "ranges": payload.get("ranges") or {},
         "free_attributes": payload.get("free_attributes") or list(DEFAULT_FREE_ATTRIBUTES),
-        "physique_loras": payload.get("physique_loras") or [],
+        "physique_loras": normalize_physique_loras(payload.get("physique_loras")),
         "models": payload.get("models") or [],
         "settings": payload.get("settings") or {},
         "negative_prompt": str(payload.get("negative_prompt") or "").strip(),
@@ -169,13 +175,22 @@ def update_body_type(body_id: str, payload: dict[str, Any]) -> dict[str, Any] | 
         {"version": rec.get("version", 1), "ts": time.time(), "definition": snapshot}
     )
     rec["history"] = rec["history"][-20:]
+    # NORMALIZE physique_loras (fix 2026-09-27): the AI may send the compact
+    # string form ("file@strength"); convert it to the canonical object form and
+    # keep the existing entry's url/model_type so a strength-only refinement
+    # never drops the download URL.
+    if "physique_loras" in payload:
+        payload = dict(payload)
+        payload["physique_loras"] = normalize_physique_loras(
+            payload.get("physique_loras"), rec.get("physique_loras")
+        )
     for key in _FIELDS:
         if key in payload:
             rec[key] = payload[key]
     rec["version"] = int(rec.get("version", 1)) + 1
     rec["updated_ts"] = time.time()
     save_body_types(data)
-    logger.info("[BodyTypes] Updated body type '%s' (id=%s) → version %s.", rec.get("name"), body_id, rec["version"])
+    logger.info("[BodyTypes] Updated body type '%s' (id=%s) -> version %s.", rec.get("name"), body_id, rec["version"])
     return rec
 
 
@@ -228,5 +243,5 @@ def revert_body_type(body_id: str, version: int | None = None) -> dict[str, Any]
     rec["version"] = int(rec.get("version", 1)) + 1
     rec["updated_ts"] = time.time()
     save_body_types(data)
-    logger.info("[BodyTypes] Reverted body type '%s' (id=%s) to version %s → new version %s.", rec.get("name"), body_id, target.get("version"), rec["version"])
+    logger.info("[BodyTypes] Reverted body type '%s' (id=%s) to version %s -> new version %s.", rec.get("name"), body_id, target.get("version"), rec["version"])
     return rec

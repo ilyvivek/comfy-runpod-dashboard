@@ -40,6 +40,17 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("character revert (2026-09-27)", "Reverted character", "string"),
         # 2026-09-27 (physique-LoRA feature): the pinned base-model family field.
         ("character base family (2026-09-27)", "base_family", "string"),
+        # 2026-09-27 (fix, seen live): the AI's compact string physique-LoRA form
+        # is normalized to the object form (url preserved) — and the log lines no
+        # longer contain a non-ASCII arrow that crashed the update with HTTP 500.
+        ("physique lora normalization (2026-09-27)", "Normalize a physique_loras list to the canonical object form", "string"),
+    ],
+    "backend.logging_utils": [
+        # 2026-09-27 (fix, seen live): a non-ASCII char in a log line crashed a
+        # request with HTTP 500 — the console streams are now UTF-8 and a handler
+        # failure can never propagate into application code.
+        ("stream encoding hardening (2026-09-27)", "harden_stream_encoding", "name"),
+        ("stream encoding hardening doc (2026-09-27)", "Make logging bulletproof against non-ASCII characters", "string"),
     ],
     "backend.body_types": [
         # 2026-09-27 (Mods_to_make.md line 11): saved "locked physique, free person" body types.
@@ -47,6 +58,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("body type revert (2026-09-27)", "Reverted body type", "string"),
         # 2026-09-27 (physique-LoRA feature): the pinned base-model family field.
         ("body type base family (2026-09-27)", "base_family", "string"),
+        # 2026-09-27 (fix, seen live): the shared physique-LoRA normalizer.
+        ("body type physique lora normalization (2026-09-27)", "normalize_physique_loras", "name"),
     ],
     "backend.comfy_client": [
         # 2026-09-25 (bug fix, seen live run ag_49b75d7b711d): the AI wrote
@@ -358,6 +371,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("create action shape rule (2026-09-27)", "CREATE ACTION SHAPE (HARD RULE", "string"),
         ("name fits attributes rule (2026-09-27)", "NAME FITS THE ATTRIBUTES (HARD RULE", "string"),
         ("gold-standard base family rule (2026-09-27)", "PIN THE GOLD-STANDARD BASE FAMILY", "string"),
+        # 2026-09-27 (user mandate): refining a character/body type is LoRA-FIRST
+        # (re-tune attached LoRAs, then search the library for more, then prose).
+        ("lora-first refinement rule (2026-09-27)", "REFINING A CHARACTER OR BODY TYPE — LoRAs FIRST", "string"),
         # 2026-09-25 (regression fix, seen live): the plan's final step must be
         # enqueue_generation (the queue returns instantly); the legacy `generate`
         # blocks the whole run. Per-LoRA strengths must ride in the enqueue
@@ -650,6 +666,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("base family renderer (2026-09-27)", "base family (PINNED)", "string"),
         # 2026-09-27 (user mandate): the create-a-character request-type map entry.
         ("create character request-type map (2026-09-27)", "create a character / body type: characters_and_body_types", "string"),
+        # 2026-09-27 (user mandate): the refine-a-character request-type map entry
+        # (LoRA-first: re-tune attached LoRAs, then search the library for more).
+        ("refine character request-type map (2026-09-27)", "refine a character / body type: characters_and_body_types", "string"),
         ("fetcher registry (2026-09-25)", "FETCHERS", "name"),
         ("section indexer (2026-09-25)", "_split_sections", "name"),
         ("receipt logging (2026-09-25)", "[ContextFetch] %s query=", "string"),
@@ -955,6 +974,10 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "CREATE ACTION SHAPE (HARD RULE"),
         ("dist/assistant_knowledge.md", "NAME FITS THE ATTRIBUTES (HARD RULE"),
         ("dist/assistant_knowledge.md", "PIN THE GOLD-STANDARD BASE FAMILY"),
+        # 2026-09-27 (user mandate): the LoRA-first refinement rule in the dist
+        # knowledge + guidelines copies.
+        ("dist/assistant_knowledge.md", "REFINING A CHARACTER OR BODY TYPE — LoRAs FIRST"),
+        ("dist/assistant_guidelines.md", "Refining a character or body type is LoRA-FIRST"),
     ]
     for path, marker in data_file_markers:
         try:

@@ -47,3 +47,35 @@ def apply_tz_formatter(fmt: str = "%(asctime)s [%(name)s] %(levelname)s: %(messa
             _h.setFormatter(TzFormatter(fmt))
         except Exception:
             pass
+
+
+def harden_stream_encoding() -> None:
+    """Make logging bulletproof against non-ASCII characters (fix 2026-09-27).
+
+    SEEN LIVE (2026-09-27 03:01): a log line containing the arrow character
+    "->" (U+2192) crashed a request with HTTP 500. The Windows console stream
+    handler uses the cp1252 codec, which cannot encode that character; Python's
+    logging error recovery (Handler.handleError) only catches OSError, so the
+    UnicodeEncodeError escaped out of logger.info() and propagated out of the
+    route handler. The character was saved but the app reported failure.
+
+    Two layers of protection so this can NEVER happen again:
+      1. Reconfigure stdout/stderr to UTF-8 with errors="replace" so the console
+         handler can encode any character (a stray glyph becomes "?" instead of
+         raising). Guarded — a frozen windowed app may have no console stream.
+      2. Set logging.raiseExceptions = False so a handler failure is swallowed
+         (printed best-effort) instead of propagating into application code.
+
+    Called by BOTH entry points (desktop_app.py and backend/main.py) right after
+    apply_tz_formatter().
+    """
+    import sys
+
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            if _stream is not None and hasattr(_stream, "reconfigure"):
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+    # A handler that still fails must never break the caller.
+    logging.raiseExceptions = False

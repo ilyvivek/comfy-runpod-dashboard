@@ -39,8 +39,14 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
 )
-from backend.logging_utils import apply_tz_formatter  # noqa: E402
+from backend.logging_utils import apply_tz_formatter, harden_stream_encoding  # noqa: E402
 apply_tz_formatter()
+# Make logging bulletproof against non-ASCII characters (fix 2026-09-27): a
+# log line containing a character the Windows console codec cannot encode used
+# to raise UnicodeEncodeError out of logger.info() and crash the request (HTTP
+# 500). This reconfigures the console streams to UTF-8 and stops a handler
+# failure from ever propagating into application code.
+harden_stream_encoding()
 # Silence httpx/httpcore's raw "HTTP Request: POST https://rest.runpod.io/..."
 # lines (they mention "mozilla" and look like browser navigation — they are
 # not; they are machine-to-machine API calls). Our own code logs every RunPod

@@ -117,6 +117,78 @@ def _unique_name(name: str, existing: set[str]) -> str:
     return f"{base} {secrets.token_hex(2)}"
 
 
+def _parse_physique_lora_entry(entry: Any) -> dict[str, Any] | None:
+    """Parse ONE physique-LoRA entry into the canonical object form.
+
+    Accepts the canonical object form ({"filename": ..., "strength": ...} or
+    {"filename": ..., "strength_range": [min, max]}) AND the AI's COMPACT STRING
+    form ("filename@strength", "filename@min-max", or just "filename"). Returns
+    None when the entry carries no filename.
+    """
+    if isinstance(entry, dict):
+        fn = str(entry.get("filename") or entry.get("name") or "").strip()
+        if not fn:
+            return None
+        out = dict(entry)
+        out["filename"] = fn
+        return out
+    text = str(entry or "").strip()
+    if not text:
+        return None
+    fn, _, strength = text.partition("@")
+    fn = fn.strip()
+    if not fn:
+        return None
+    out: dict[str, Any] = {"filename": fn}
+    strength = strength.strip()
+    if strength:
+        if "-" in strength:
+            lo, _, hi = strength.partition("-")
+            try:
+                out["strength_range"] = [float(lo), float(hi)]
+            except ValueError:
+                pass
+        else:
+            try:
+                out["strength"] = float(strength)
+            except ValueError:
+                pass
+    return out
+
+
+def normalize_physique_loras(raw: Any, existing: Any = None) -> list[dict[str, Any]]:
+    """Normalize a physique_loras list to the canonical object form.
+
+    FIX 2026-09-27 (seen live): the AI sometimes sends the COMPACT STRING form
+    ("ass_krea2_loraholic.safetensors@1.0"), which overwrote the stored object
+    form and LOST the LoRA's url/model_type. This converts every entry to the
+    object form and, when an entry matches an EXISTING entry by filename, keeps
+    that entry's url/model_type — so a strength-only refinement never drops the
+    download URL. Pure data/plumbing normalization (no behavior guard).
+    """
+    if not isinstance(raw, list):
+        return []
+    existing_by_fn: dict[str, dict[str, Any]] = {}
+    if isinstance(existing, list):
+        for e in existing:
+            if isinstance(e, dict):
+                fn = str(e.get("filename") or e.get("name") or "").strip().lower()
+                if fn:
+                    existing_by_fn[fn] = e
+    out: list[dict[str, Any]] = []
+    for entry in raw:
+        parsed = _parse_physique_lora_entry(entry)
+        if parsed is None:
+            continue
+        prev = existing_by_fn.get(parsed["filename"].lower())
+        if prev:
+            for key in ("url", "model_type", "type", "base_family", "name"):
+                if key not in parsed and prev.get(key):
+                    parsed[key] = prev[key]
+        out.append(parsed)
+    return out
+
+
 def create_character(payload: dict[str, Any]) -> dict[str, Any]:
     """Create a character from a payload. Returns the stored record.
 
@@ -145,7 +217,7 @@ def create_character(payload: dict[str, Any]) -> dict[str, Any]:
         "negative_prompt": str(payload.get("negative_prompt") or "").strip(),
         "models": payload.get("models") or [],
         "loras": payload.get("loras") or [],
-        "physique_loras": payload.get("physique_loras") or [],
+        "physique_loras": normalize_physique_loras(payload.get("physique_loras")),
         "character_lora": payload.get("character_lora") or None,
         "body_type_id": str(payload.get("body_type_id") or "").strip(),
         "settings": payload.get("settings") or {},
@@ -176,13 +248,22 @@ def update_character(char_id: str, payload: dict[str, Any]) -> dict[str, Any] | 
         {"version": rec.get("version", 1), "ts": time.time(), "definition": snapshot}
     )
     rec["history"] = rec["history"][-20:]
+    # NORMALIZE physique_loras (fix 2026-09-27): the AI may send the compact
+    # string form ("file@strength"); convert it to the canonical object form and
+    # keep the existing entry's url/model_type so a strength-only refinement
+    # never drops the download URL.
+    if "physique_loras" in payload:
+        payload = dict(payload)
+        payload["physique_loras"] = normalize_physique_loras(
+            payload.get("physique_loras"), rec.get("physique_loras")
+        )
     for key in _FIELDS:
         if key in payload:
             rec[key] = payload[key]
     rec["version"] = int(rec.get("version", 1)) + 1
     rec["updated_ts"] = time.time()
     save_characters(data)
-    logger.info("[Characters] Updated character '%s' (id=%s) → version %s.", rec.get("name"), char_id, rec["version"])
+    logger.info("[Characters] Updated character '%s' (id=%s) -> version %s.", rec.get("name"), char_id, rec["version"])
     return rec
 
 
@@ -240,7 +321,7 @@ def revert_character(char_id: str, version: int | None = None) -> dict[str, Any]
     rec["version"] = int(rec.get("version", 1)) + 1
     rec["updated_ts"] = time.time()
     save_characters(data)
-    logger.info("[Characters] Reverted character '%s' (id=%s) to version %s → new version %s.", rec.get("name"), char_id, target.get("version"), rec["version"])
+    logger.info("[Characters] Reverted character '%s' (id=%s) to version %s -> new version %s.", rec.get("name"), char_id, target.get("version"), rec["version"])
     return rec
 
 
