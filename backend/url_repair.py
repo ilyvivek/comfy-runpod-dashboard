@@ -170,11 +170,24 @@ async def repair_model_url(filename: str, model_type: str, old_url: str = "") ->
 
 
 async def auto_repair_failed_models(failed_names: list[str], queued_models: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Auto-repair every model that failed to download on the pod.
+    """Auto-repair every model whose URL is PROVEN DEAD (HTTP 404/410).
 
-    For each failed filename, find its queued entry (url/type), repair it, and
-    if the pod is still running, kick off a LIVE re-download with the new URL so
-    the current session can still use the model. Returns the per-model results.
+    VERIFY-BEFORE-REPAIR (user mandate 2026-09-27): a model is repaired ONLY
+    when its CURRENT url is verified dead. "The file never appeared on the pod"
+    is NOT evidence about the URL — the pod may have been terminated mid-job, or
+    the visibility wait may simply have timed out — and the old code rewrote
+    perfectly good links on that basis. Seen live 2026-09-27 10:06: the user
+    terminated the pod while a job was waiting, the queue reported all 9 models
+    as "never appeared", and the app silently replaced the gold standard's URL,
+    BOTH companion URLs and four working civitai.com LoRA links with mirrors
+    (one model was even "repaired" to the exact URL it already had). A URL that
+    verifies ALIVE is now left completely untouched.
+
+    For each genuinely-dead filename, find its queued entry (url/type), repair
+    it, and if the pod is still running, kick off a LIVE re-download with the
+    new URL so the current session can still use the model. Returns the
+    per-model results — untouched models come back as
+    {"ok": False, "skipped": True, ...} so the caller can report them honestly.
     """
     repairs: list[dict[str, Any]] = []
     for name in failed_names or []:
@@ -182,7 +195,29 @@ async def auto_repair_failed_models(failed_names: list[str], queued_models: list
         if not match:
             logger.warning("[URLRepair] Failed model '%s' is not in the queued list — nothing to repair.", name)
             continue
-        result = await repair_model_url(name, match.get("type") or "checkpoints", match.get("url", ""))
+        old_url = str(match.get("url") or "").strip()
+        # VERIFY the CURRENT url before touching it. Only a DEFINITELY-dead link
+        # (404/410) is repaired; anything else is left exactly as it is.
+        if old_url:
+            check = await verify_download_url(old_url, match.get("type") or "")
+            if check.get("ok"):
+                logger.info(
+                    "[URLRepair] '%s' did NOT download, but its URL is ALIVE (%s) — NOT repairing it "
+                    "(the download failure was the pod/node, not the link).",
+                    name, check.get("detail"),
+                )
+                repairs.append({
+                    "ok": False, "skipped": True, "filename": name, "url": old_url,
+                    "error": f"URL verified alive ({check.get('detail')}) — left unchanged",
+                })
+                continue
+            logger.warning(
+                "[URLRepair] '%s' URL is VERIFIED DEAD (%s) — searching for a replacement.",
+                name, check.get("detail"),
+            )
+        else:
+            logger.warning("[URLRepair] '%s' has NO url at all — searching for one.", name)
+        result = await repair_model_url(name, match.get("type") or "checkpoints", old_url)
         repairs.append(result)
         if result.get("ok"):
             # Re-download the repaired model onto the RUNNING pod (live).

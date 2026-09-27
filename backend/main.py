@@ -250,8 +250,12 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
     if stalled_names:
         queued = runpod_manager.state.queued_models or []
         for name in stalled_names:
+            if name in _relayed_stall_files:
+                logger.info("[Server] Stall for '%s' already relayed this session — not repeating the popup.", name)
+                continue
             match = next((m for m in queued if (m.get("filename") or "") == name), None)
             if match:
+                _relayed_stall_files.add(name)
                 data["stalled_model"] = {
                     "filename": name,
                     "url": match.get("url", ""),
@@ -291,13 +295,24 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
 
 _pod_ready_announced: bool = False
 
+# STALL RELAY DEDUPE (fix 2026-09-27): the pod's boot_status.json keeps the
+# "stalled" flag set for a file, so EVERY poll re-relayed the same stall — the
+# user saw the same popup 3-7 times for one file and the GPU stall counter was
+# inflated (seen live 2026-09-27 11:25-11:29: one 19 GB file downloading at
+# 40-54 MB/s produced 7 "stall" events on the RTX A5000 pair). Each stalled
+# file is now relayed ONCE per pod session. The stall THRESHOLDS themselves are
+# untouched (AGENTS.md 5a) — this only stops the duplicate relays.
+_relayed_stall_files: set[str] = set()
+
 
 async def _relay_boot_stage(stage: int, label: str, status: str) -> None:
     """Relay staged boot progress (template → running → ComfyUI → models)."""
     global _pod_ready_announced
     if stage <= 1:
-        # A new launch is starting — re-arm the one-shot ready announcement.
+        # A new launch is starting — re-arm the one-shot ready announcement
+        # and forget the previous session's already-relayed stalls.
         _pod_ready_announced = False
+        _relayed_stall_files.clear()
     await broadcast({"type": "boot_stage", "data": {"stage": stage, "total": 4, "label": label, "status": status}})
 
 
@@ -311,6 +326,7 @@ async def _relay_pod_launch_started(source: str) -> None:
     """
     global _pod_ready_announced
     _pod_ready_announced = False
+    _relayed_stall_files.clear()
     await broadcast({"type": "pod_launch_started", "data": {"source": source}})
 
 
@@ -394,8 +410,12 @@ async def _relay_live_download(data: dict[str, Any]) -> None:
     if stalled:
         queued = runpod_manager.state.queued_models or []
         for name in stalled:
+            if name in _relayed_stall_files:
+                logger.info("[Server] Stall for '%s' already relayed this session — not repeating the popup.", name)
+                continue
             match = next((m for m in queued if (m.get("filename") or "") == name), None)
             if match:
+                _relayed_stall_files.add(name)
                 data["stalled_model"] = {
                     "filename": name,
                     "url": match.get("url", ""),

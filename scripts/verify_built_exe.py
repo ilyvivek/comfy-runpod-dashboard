@@ -22,6 +22,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     # new agent_loop/assistant markers were added to the FIRST entry and the
     # build gate never ran them). Each module key now appears EXACTLY ONCE.
     "backend.generation_queue": [
+        # 2026-09-27 (fix, seen live): the queue no longer treats "the file never
+        # appeared on a pod that is gone" as a dead URL — it skips the repair
+        # entirely when no pod is running.
+        ("no-pod guard before URL repair (2026-09-27)", "NOT repairing any URL (a missing file on a gone pod is not a dead link)", "string"),
         # 2026-09-24 (Mods_to_make.md "Now" line 5, user mandate): the
         # duplicate-generation guard was REMOVED — a duplicate when there
         # should not be one is a failure of the AI agent and its instructions,
@@ -199,6 +203,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("civarchive mirror host filter (2026-09-27)", "is_allowed_model_host", "name"),
     ],
     "backend.url_repair": [
+        # 2026-09-27 (user mandate): VERIFY-BEFORE-REPAIR — a model is only
+        # repaired when its CURRENT url is proven dead (404/410); a URL that
+        # verifies alive is left completely untouched.
+        ("verify-before-repair guard (2026-09-27)", "but its URL is ALIVE", "string"),
         # 2026-09-27 (fix, seen live): the SINGLE SOURCE OF TRUTH for which
         # hosts a model may be pulled from — shared by the agent's add_model
         # guard AND the civarchive mirror resolver, so the repair tool can never
@@ -302,6 +310,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall history success resets chain (2026-09-26)", "consecutive-stall chain is reset", "string"),
     ],
     "backend.main": [
+        # 2026-09-27 (fix, seen live): the stall relay is deduped per pod session
+        # (the pod keeps the stalled flag set, so every poll re-relayed it and
+        # inflated the GPU stall counter).
+        ("stall relay dedupe (2026-09-27)", "already relayed this session", "string"),
         # 2026-09-25 (user-approved plan): visual-taste apply + log endpoints.
         ("visual-taste apply endpoint (2026-09-25)", "/api/assistant/visual-taste/apply", "string"),
         ("visual-taste log endpoint (2026-09-25)", "/api/assistant/visual-taste/log", "string"),
@@ -807,6 +819,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("experiment PNG chunk reader (2026-09-24)", "read_experiment_metadata", "name"),
     ],
     "backend.recipe_library": [
+        # 2026-09-27 (fix, seen live): the CLIPLoader type test is now
+        # punctuation-insensitive (a "Qwen3-VL" variant fell through to sd3 and
+        # Krea-2 rejected the conditioning), the builder prefers a Krea-2
+        # encoder when several are queued, and a mismatch warns pre-spend.
+        ("krea2 encoder family test (2026-09-27)", "Qwen3-VL / Krea-2 family encoder", "string"),
+        ("text encoder choice log (2026-09-27)", "Text encoder choice: using", "string"),
+        ("pre-spend encoder mismatch warning (2026-09-27)", "is NOT recognised as a Krea-2 (Qwen3-VL) encoder", "string"),
         # 2026-09-23 (user-approved plan): per-model knowledge record helpers.
         ("model knowledge text fields (2026-09-23)", "MODEL_NOTE_TEXT_FIELDS", "name"),
         ("update_model_notes helper (2026-09-23)", "update_model_notes", "name"),
@@ -1032,6 +1051,10 @@ def main() -> int:
         # knowledge + guidelines copies.
         ("dist/assistant_knowledge.md", "REFINING A CHARACTER OR BODY TYPE — LoRAs FIRST"),
         ("dist/assistant_guidelines.md", "Refining a character or body type is LoRA-FIRST"),
+        # 2026-09-27 (fix, seen live): the Krea-2 encoder type rule is now
+        # punctuation-insensitive and encoder variants are explicitly allowed.
+        ("dist/assistant_knowledge.md", "A GRAPH LOADS ONE TEXT ENCODER"),
+        ("dist/assistant_knowledge.md", "CASE- AND PUNCTUATION-INSENSITIVE"),
     ]
     for path, marker in data_file_markers:
         try:

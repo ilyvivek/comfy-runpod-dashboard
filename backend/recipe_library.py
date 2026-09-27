@@ -1303,6 +1303,19 @@ def _is_krea2_diffusion(filename: str) -> bool:
     return fn in _KNOWN_KREA2_DIFFUSION
 
 
+def _is_krea2_encoder(text_encoder_filename: str) -> bool:
+    """True when a text-encoder filename belongs to the Qwen3-VL / Krea-2 family.
+
+    MATCHING IS PUNCTUATION-INSENSITIVE (fix 2026-09-27): the filename is
+    lowercased and every non-alphanumeric character is stripped, so EVERY
+    spelling of the same family matches — qwen3vl, Qwen3-VL, qwen3_vl,
+    qwen3 vl, Qwen3VL. The AI is free to use ANY Qwen3-VL variant (abliterated,
+    bf16, fp8, ...) and it will still be recognised as a Krea-2 encoder.
+    """
+    fn = "".join(ch for ch in str(text_encoder_filename or "").lower() if ch.isalnum())
+    return "qwen3vl" in fn or "krea2" in fn
+
+
 def _clip_loader_type(text_encoder_filename: str) -> str:
     """Return the CLIPLoader `type` value for a text encoder file.
 
@@ -1311,11 +1324,26 @@ def _clip_loader_type(text_encoder_filename: str) -> str:
     produces a 2560-feature conditioning vector and Krea-2's UNET rejects it
     with "Krea2 expects conditioning with 12x2560=30720 features ... Load the
     text encoder with CLIPLoader type 'krea2'" (seen live 2026-09-07 21:12 run,
-    pod itt1ppi4tfm5or). Everything else keeps the SD3 default.
+    pod itt1ppi4tfm5or).
+
+    SEEN AGAIN 2026-09-27 11:26 and 11:30: the queued encoder was named
+    "Huihui-Qwen3-VL-4B-Instruct-abliterated-fp8_scaled.safetensors" — the
+    HYPHEN in "Qwen3-VL" did not match the old plain "qwen3vl" substring test,
+    so a perfectly good Krea-2 encoder silently fell back to 'sd3' and every
+    generation died at the sampler. The family test is now punctuation-
+    insensitive (see _is_krea2_encoder), so any Qwen3-VL variant loads with the
+    correct type. Everything else keeps the SD3 default.
     """
-    fn = (text_encoder_filename or "").lower()
-    if "qwen3vl" in fn or "krea2" in fn:
+    if _is_krea2_encoder(text_encoder_filename):
+        logger.info(
+            "[RecipeLib] CLIPLoader type for '%s' -> 'krea2' (Qwen3-VL / Krea-2 family encoder).",
+            text_encoder_filename or "(unnamed)",
+        )
         return "krea2"
+    logger.info(
+        "[RecipeLib] CLIPLoader type for '%s' -> 'sd3' (not a Qwen3-VL / Krea-2 encoder).",
+        text_encoder_filename or "(unnamed)",
+    )
     return "sd3"
 
 
@@ -1459,12 +1487,43 @@ def build_workflow_from_models(
     # field MUST match the encoder family: Krea-2's Qwen3-VL encoder needs
     # 'krea2' (loading it as 'sd3' crashes the run — seen live 2026-09-07),
     # everything else keeps the SD3 default.
+    #
+    # CHOOSE THE RIGHT ENCODER (fix 2026-09-27): the graph can only use ONE text
+    # encoder, and the old code always took the FIRST queued one. When the AI
+    # queued a second, correct encoder to fix a bad one, the stale first entry
+    # kept winning and the run failed again (seen live 2026-09-27 11:30/11:31:
+    # the AI added qwen3vl_4b_fp8_scaled, but the graph still loaded the earlier
+    # Huihui variant and died at the sampler). Now: when a Krea-2 diffusion
+    # model is in the set, prefer a text encoder that maps to the Krea-2 type;
+    # otherwise keep the first queued encoder.
     if text_encoders and clip_ref is None:
+        chosen = text_encoders[0]
+        if diffusion and _is_krea2_diffusion(diffusion[0].get("filename")):
+            for _enc in text_encoders:
+                if _is_krea2_encoder(_enc.get("filename")):
+                    chosen = _enc
+                    break
+            if chosen is not text_encoders[0]:
+                logger.info(
+                    "[RecipeLib] Text encoder choice: using '%s' (a Krea-2 / Qwen3-VL encoder) instead of the first queued '%s'.",
+                    chosen.get("filename"), text_encoders[0].get("filename"),
+                )
+        _enc_type = _clip_loader_type(chosen["filename"])
+        # PRE-SPEND WARNING (fix 2026-09-27): a Krea-2 diffusion model with a
+        # non-Krea-2 encoder is a guaranteed pod-side failure — say so loudly
+        # BEFORE any pod money is spent.
+        if diffusion and _is_krea2_diffusion(diffusion[0].get("filename")) and _enc_type != "krea2":
+            logger.warning(
+                "[RecipeLib] WARNING: the queued text encoder '%s' is NOT recognised as a Krea-2 (Qwen3-VL) encoder, "
+                "but the diffusion model '%s' needs one — the pod will reject the conditioning "
+                "(Krea2 expects 12x2560=30720 features). Queue a Qwen3-VL encoder (e.g. qwen3vl_4b_fp8_scaled.safetensors).",
+                chosen["filename"], diffusion[0]["filename"],
+            )
         graph["10"] = {
             "class_type": "CLIPLoader",
             "inputs": {
-                "clip_name": text_encoders[0]["filename"],
-                "type": _clip_loader_type(text_encoders[0]["filename"]),
+                "clip_name": chosen["filename"],
+                "type": _enc_type,
             },
         }
         clip_ref = ["10", 0]

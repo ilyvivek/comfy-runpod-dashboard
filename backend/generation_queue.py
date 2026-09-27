@@ -676,27 +676,49 @@ class GenerationQueue:
                     # The live-download failure event does not always reach the
                     # boot/live repair hooks, so the queue itself must try to
                     # repair + re-download before failing the job.
-                    try:
-                        from backend.url_repair import auto_repair_failed_models
-                        repairs = await auto_repair_failed_models(
-                            [m["filename"] for m in missing],
-                            [{"filename": m["filename"], "url": m["url"], "type": m["type"]} for m in missing],
+                    #
+                    # NO-POD GUARD (fix 2026-09-27): "the file never appeared"
+                    # only means something while a pod is actually running. If
+                    # the pod is gone (terminated mid-wait, or the wait timed out
+                    # after a termination) the missing files say NOTHING about
+                    # the URLs — repairing here silently rewrote the whole model
+                    # library (seen live 2026-09-27 10:06: the user terminated
+                    # the pod and the app replaced the gold standard's URL, BOTH
+                    # companion URLs and four working civitai.com LoRA links).
+                    if runpod_manager.state.status not in ("running", "starting", "creating"):
+                        logger.warning(
+                            "[GenQueue] Job %s: %d model(s) never appeared, but no pod is running (status=%s) — "
+                            "NOT repairing any URL (a missing file on a gone pod is not a dead link).",
+                            job.job_id, len(missing), runpod_manager.state.status,
                         )
-                        ok = [r for r in repairs if r.get("ok")]
-                        if ok:
-                            logger.info(
-                                "[GenQueue] Job %s auto-repaired %d dead model URL(s): %s — re-checking visibility.",
-                                job.job_id, len(ok), ", ".join(r.get("filename", "?") for r in ok),
+                    else:
+                        try:
+                            from backend.url_repair import auto_repair_failed_models
+                            repairs = await auto_repair_failed_models(
+                                [m["filename"] for m in missing],
+                                [{"filename": m["filename"], "url": m["url"], "type": m["type"]} for m in missing],
                             )
-                            await asyncio.sleep(15)  # let the re-download land
-                            still_missing: list[dict[str, Any]] = []
-                            for m in missing:
-                                visible = await client.list_models_by_type(m["type"])
-                                if m["filename"].lower() not in {f.lower() for f in visible}:
-                                    still_missing.append(m)
-                            missing = still_missing
-                    except Exception as exc:
-                        logger.warning("[GenQueue] Job %s auto-repair attempt failed: %s", job.job_id, exc)
+                            ok = [r for r in repairs if r.get("ok")]
+                            skipped = [r for r in repairs if r.get("skipped")]
+                            if skipped:
+                                logger.info(
+                                    "[GenQueue] Job %s: %d model URL(s) left UNCHANGED (verified alive — the download failure was the pod/node): %s",
+                                    job.job_id, len(skipped), ", ".join(r.get("filename", "?") for r in skipped),
+                                )
+                            if ok:
+                                logger.info(
+                                    "[GenQueue] Job %s auto-repaired %d dead model URL(s): %s — re-checking visibility.",
+                                    job.job_id, len(ok), ", ".join(r.get("filename", "?") for r in ok),
+                                )
+                                await asyncio.sleep(15)  # let the re-download land
+                                still_missing: list[dict[str, Any]] = []
+                                for m in missing:
+                                    visible = await client.list_models_by_type(m["type"])
+                                    if m["filename"].lower() not in {f.lower() for f in visible}:
+                                        still_missing.append(m)
+                                missing = still_missing
+                        except Exception as exc:
+                            logger.warning("[GenQueue] Job %s auto-repair attempt failed: %s", job.job_id, exc)
                 if missing:
                     raise RuntimeError(
                         "The pod is missing model(s) the job needs: "
