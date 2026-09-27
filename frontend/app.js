@@ -7755,7 +7755,10 @@ async function init() {
         if (pending.length === 0) {
             group._bar.approveAll.disabled = true;
             group._bar.denyAll.disabled = true;
-            group._bar.label.textContent = "All proposals in this reply resolved.";
+            // Mods_to_make.md line 9 (2026-09-27): once EVERY proposal in this
+            // reply is resolved, the batch bar DISAPPEARS entirely. It used to
+            // only grey out, which the user read as "nothing happened".
+            if (group._bar.bar) group._bar.bar.style.display = "none";
         } else {
             group._bar.label.textContent = `${pending.length} proposal(s) pending in this reply:`;
         }
@@ -7821,6 +7824,11 @@ async function init() {
             delBox.style.opacity = "0.5";
             addArea.disabled = true;
             markStatus(approved ? "ok" : "no", approved ? "✓ Approved and applied" : "✕ Denied by you");
+            // Mods_to_make.md line 9 (2026-09-27): the buttons DISAPPEAR and a
+            // toast confirms the outcome, so an approved edit never looks like
+            // "the button just dimmed and nothing happened".
+            btns.style.display = "none";
+            if (approved) { toast("✓ Edit approved and saved.", "success"); } else { toast("Edit denied."); }
             // APPROVED STATE (user request 2026-09-27): a green border + glow
             // makes it obvious the individual edit landed.
             if (approved) card.classList.add("approved");
@@ -7830,7 +7838,7 @@ async function init() {
                 pendingCards.delete(card);
                 updateActionBar();
             }
-            // Disable the reply's Approve All / Deny All once every card is resolved.
+            // Hide the reply's Approve All / Deny All once every card is resolved.
             updateGroupBar(card._group);
         };
 
@@ -8215,12 +8223,17 @@ async function init() {
                     return;
                 }
                 markCardStatus(approved ? "ok" : "no", approved ? "✓ Approved and applied" : "✕ Denied by you");
+                // Mods_to_make.md line 9 (2026-09-27): the buttons DISAPPEAR and a
+                // toast confirms the outcome (the old dim-only look read as
+                // "nothing happened").
+                buttons.style.display = "none";
+                if (approved) { toast("✓ Approved and saved.", "success"); } else { toast("Denied."); }
                 // APPROVED STATE (user request 2026-09-27): green border + glow.
                 if (approved) card.classList.add("approved");
                 transcriptLines.push(`   [${approved ? "APPROVED" : "DENIED"}: ${card._summary || describeAction(action)}]`);
                 pendingCards.delete(card);
                 updateActionBar();
-                // Disable the reply's Approve All / Deny All once every card is resolved.
+                // Hide the reply's Approve All / Deny All once every card is resolved.
                 updateGroupBar(card._group);
             };
             approve.addEventListener("click", async () => {
@@ -8259,6 +8272,9 @@ async function init() {
             status.offsetHeight;
             console.log(`[Dashboard] _applyAll status: ✓ Approved and applied`);
             for (const b of card.querySelectorAll("button")) b.disabled = true;
+            // Mods_to_make.md line 9 (2026-09-27): hide the resolved card's button
+            // rows so a completed proposal never shows live-looking buttons.
+            for (const row of card.querySelectorAll(".action-buttons")) row.style.display = "none";
             transcriptLines.push(`   [APPROVED: ${card._summary || describeAction(action)}]`);
             updateActionBar();
             return result;
@@ -9383,6 +9399,10 @@ async function init() {
             let replyText = "";
             let rawReply = "";
             let reasoningText = "";
+            // Mods_to_make.md line 5 (2026-09-27): the raw TEXT of every fetch
+            // round this turn — persisted into the conversation history below so
+            // the AI can see results it already received and stop re-fetching.
+            let fetchResultsText = "";
             let actions = [];
             let plan = [];
             let planDropped = false;
@@ -9459,6 +9479,9 @@ async function init() {
                         if (Array.isArray(evt.prompt_parts)) userMsg._promptParts = evt.prompt_parts;
                         if (typeof evt.model === "string") userMsg._promptModel = evt.model;
                         if (Array.isArray(evt.fetch_receipts) && evt.fetch_receipts.length) fetchReceipts = evt.fetch_receipts;
+                        if (Array.isArray(evt.fetch_results) && evt.fetch_results.length) {
+                            fetchResultsText = evt.fetch_results.filter((t) => typeof t === "string" && t.trim()).join("\n\n");
+                        }
                         done = true;
                         break;
                     } else if (evt.type === "error") {
@@ -9525,7 +9548,14 @@ async function init() {
             // Mods_to_make.md line 3 (2026-09-27): store the AI's FULL raw output
             // (prose + any context-fetch / app-plan / app-actions blocks) so the
             // AI sees all of its own previous outputs as context on later turns.
-            assistantHistory.push({ role: "assistant", content: rawReply || replyText });
+            // Mods_to_make.md line 5 (2026-09-27): ALSO append the raw fetch
+            // RESULTS this turn so the AI keeps access to data it already
+            // fetched and stops re-fetching the same info on later turns.
+            const historyContent = (rawReply || replyText)
+                + (fetchResultsText
+                    ? "\n\n[FETCH RESULTS ALREADY RECEIVED THIS CONVERSATION — reuse these, do not fetch them again]\n" + fetchResultsText
+                    : "");
+            assistantHistory.push({ role: "assistant", content: historyContent });
             console.log(`[Dashboard] Assistant replied (${replyText.length} chars, ${actions.length} proposed action(s), ${plan.length} plan step(s), ${reasoningText.length} reasoning chars).`);
             // Include the thinking block in the transcript copy (user request).
             if (reasoningText) {
@@ -9758,7 +9788,7 @@ async function init() {
                 actionGroup.appendChild(groupBar);
                 // Store the bar so updateGroupBar can disable it once every
                 // card in this reply is resolved (user request 2026-09-27).
-                actionGroup._bar = { approveAll: groupApproveAll, denyAll: groupDenyAll, label: groupLabel };
+                actionGroup._bar = { bar: groupBar, approveAll: groupApproveAll, denyAll: groupDenyAll, label: groupLabel };
                 box.appendChild(actionGroup);
             }
         } catch (err) {

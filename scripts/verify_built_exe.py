@@ -759,6 +759,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # block, it now logs a plain-English diagnosis (quote/brace balance) plus
         # the FULL raw block, so the exact break is visible in dashboard.log.
         ("rejected plan block diagnosis (2026-09-27)", "REJECTED PLAN BLOCK — diagnosis:", "string"),
+        # 2026-09-27 (Mods_to_make.md lines 3/5/7/11): the experiment-announcement
+        # ban, the running-average guidance refinement, one-batch-at-a-time, and
+        # the check-history-before-fetching rule (backend + dist copies synced).
+        ("never announce a running experiment (2026-09-27)", "NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT", "string"),
+        ("confirmed results refine the guidance (2026-09-27)", "CONFIRMED RESULTS REFINE THE GUIDANCE", "string"),
+        ("one batch at a time rule (2026-09-27)", "ONE BATCH AT A TIME", "string"),
+        ("check history before fetching (2026-09-27)", "CHECK THE CONVERSATION HISTORY BEFORE YOU FETCH", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-09-25 (regression fix, seen live): a generation request must fetch
@@ -1163,6 +1170,15 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "A TEST IS A TWO-PART CHECK"),
         ("dist/assistant_guidelines.md", "An experiment's BASELINE must be an image the user actually LIKES"),
         ("dist/assistant_guidelines.md", "An experiment is a TWO-PART test"),
+        # 2026-09-27 (Mods_to_make.md lines 3/5/7/11): the same rules in the dist
+        # knowledge manual + the live guidelines file (backend + dist synced).
+        ("dist/assistant_knowledge.md", "NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT"),
+        ("dist/assistant_knowledge.md", "CONFIRMED RESULTS REFINE THE GUIDANCE"),
+        ("dist/assistant_knowledge.md", "ONE BATCH AT A TIME — NEVER START THE NEXT ON YOUR OWN"),
+        ("dist/assistant_knowledge.md", "CHECK THE CONVERSATION HISTORY BEFORE YOU FETCH"),
+        ("dist/assistant_guidelines.md", "REFINE, DO NOT ERASE"),
+        ("dist/assistant_guidelines.md", "NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT"),
+        ("dist/assistant_guidelines.md", "ONE BATCH AT A TIME"),
     ]
     for path, marker in data_file_markers:
         try:

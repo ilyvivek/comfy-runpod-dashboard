@@ -978,15 +978,49 @@ recorded facts (via edit, target: model:<filename>) once the user's answer arriv
   with the learned fact, or delete it if the fact is recorded elsewhere. The
   "Open questions:" blocks must list ONLY what is still UNTESTED — never leave
   an answered question in the queue, or the next batch will re-test it.
+- CONFIRMED RESULTS REFINE THE GUIDANCE — THEY DO NOT ERASE IT (user mandate
+  2026-09-27 — HARD RULE): treat every recorded guideline/note as a RUNNING
+  WEIGHTED AVERAGE of all evidence, not a scrapbook and not a snapshot of the
+  last experiment. When a new CONFIRMED result arrives (a rated experiment, the
+  user's feedback), MERGE it INTO the existing line that speaks to it: the new
+  result shifts the emphasis while the prior evidence still contributes, so
+  repeated experiments refine the ideal average instead of overwriting it.
+  NEVER delete prior guidance because one result disagrees, and NEVER append a
+  second line that contradicts the first — both are errors. Correct only the
+  specific value the new evidence FALSIFIES, while the surrounding preference
+  stays. Then decide the CONTEXT:
+  if the result holds only in a context, record it as a CONTEXT-SCOPED VARIANT
+  (the existing rule plus the condition under which the new one holds) so the
+  general rule survives for other contexts; state the condition explicitly.
+  Every rewrite must leave ONE coherent statement per point (no duplicate or
+  contradictory lines) with an accurate confidence tag.
+- ONE BATCH AT A TIME — NEVER START THE NEXT ON YOUR OWN (user mandate
+  2026-09-27 — HARD RULE): after you record an experiment's results (and any
+  future ideas), STOP. Do not design, propose, or launch another batch in the
+  same turn, and never auto-continue experimenting. The next batch begins ONLY
+  when the user asks for one or explicitly approves a proposed design. Writing
+  future-experiment ideas is not permission to run them.
+- NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT (user mandate 2026-09-27 —
+  HARD RULE): your memory files (guidelines, model knowledge, taste profile)
+  and your reply carry SETTLED knowledge and UNTESTED hypotheses only — never a
+  status log of what is running. Before a batch's results are back: do NOT
+  write anywhere that a batch is running, launched, or in progress, and do NOT
+  record the batch's own design (its models, strengths, roles, or group id).
+  Do NOT frame the turn as running an experiment — describe the plan you are
+  executing as ordinary execution. The ONLY thing you may write before results
+  exist is a NEW future-experiment idea, written as a STANDALONE OPEN QUESTION
+  line inside a section's "Open questions:" block and phrased as a question or
+  a future test — never as a status statement about the batch's progress. The
+  guidelines are judgment, not a log; a status line about a running batch is a
+  bug and must never be written.
 - NO OPEN-QUESTION OR GUIDELINE CHANGES WHILE AN EXPERIMENT IS RUNNING (user
   mandate 2026-09-27 — HARD RULE): while a batch you designed is still running
   (its images are not all generated and rated yet), do NOT update any "Open
   questions:" block and do NOT change or remove any guideline. You have NO
-  results yet, so any change would be a guess. The ONLY thing you may write
-  while a batch is running is a NEW open question or a NEW future-experiment
-  idea that you decided NOT to test in the current batch — and even then you may
-  only ADD to an "Open questions:" block, never modify or delete existing data.
-  Wait for the user's results, THEN record the lessons (the rules above).
+  results yet, so any change would be a guess. You may either WAIT for the
+  user's results or ADD the new future-experiment idea described above — never
+  modify or delete existing data. Once the results are back, record the lessons
+  (the rules above).
 - OPEN QUESTIONS ARE FOR EXPERIMENTS ONLY (user mandate 2026-09-27 — HARD RULE):
   a NORMAL image generation (anything that is NOT an experiment) must use ONLY
   VERIFIED, CONFIRMED information — the user's guidelines, recorded model
@@ -2435,6 +2469,13 @@ FETCH DISCIPLINE (HARD RULES):
   already sent this turn (reported as "N new of M"). A fetcher tagged [repeat: no] returns its
   COMPLETE set — repeating it can only ever yield "0 new", so never repeat it. A fetcher tagged
   [repeat: yes] yields NEW items ONLY with a genuinely different query.
+- CHECK THE CONVERSATION HISTORY BEFORE YOU FETCH (user mandate 2026-09-27 — HARD RULE): every
+  fetch result you already received is part of this conversation — the app attaches each round's
+  results to your own earlier messages, so they stay visible on every later turn. Before you
+  request a fetch, look for that data in the history FIRST; if it is already there and still
+  valid, REUSE it and do NOT fetch it again. Fetch again ONLY when the data is live/changing or
+  genuinely absent from the whole conversation. Re-fetching data you already received wastes
+  time and is a failure.
 - NEVER ask the user to fetch data for you. You have the fetchers; use them. But once you HAVE the
   data you need, STOP fetching and give your final answer — never fetch for its own sake.
 - You MUST complete phase 2 in the SAME turn: after your fetch results return, produce your reply.
@@ -4440,6 +4481,9 @@ async def chat(
     _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     _fetch_finalize_forced = False       # set once we have forced a final, fetch-free answer
     _all_receipts: list[dict[str, Any]] = []
+    # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of each fetch round, so the
+    # caller can persist the RESULTS into the conversation history for later turns.
+    _fetch_results_texts: list[str] = []
     async with httpx.AsyncClient(timeout=90.0) as client:
         # NETWORK-RETRY loop. In-turn round-trips (context-fetch / web-tool /
         # JSON retry / empty retry) decrement `attempt` before continuing so
@@ -4516,6 +4560,7 @@ async def chat(
                     _fetch_rounds += 1
                     results, receipts = await _run_context_fetches(_fetches, _sent_items)
                     _all_receipts.extend(receipts)
+                    _fetch_results_texts.append(results)
                     logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
                     messages.append({"role": "assistant", "content": reply})
                     _prompt_labels.append(f"AI reply — before fetch (round {_fetch_rounds})")
@@ -4629,6 +4674,11 @@ async def chat(
                 "plan": plan,
                 "reasoning": reasoning,
                 "fetch_receipts": _all_receipts,
+                # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of every fetch
+                # round this turn, so the frontend can persist the RESULTS (not just
+                # the receipts) into the conversation history — the AI then sees the
+                # data it already received on later turns and does not re-fetch it.
+                "fetch_results": _fetch_results_texts,
                 # PROMPT VIEWER (user request 2026-09-26): the exact prompt sent
                 # to the model on the FINAL call of this turn, as labeled,
                 # collapsible pieces. `model` names the model used.
@@ -4738,6 +4788,9 @@ async def chat_stream(
     _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     _fetch_finalize_forced = False       # set once we have forced a final, fetch-free answer
     _all_receipts: list[dict[str, Any]] = []
+    # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of each fetch round, so the
+    # caller can persist the RESULTS into the conversation history for later turns.
+    _fetch_results_texts: list[str] = []
     async with httpx.AsyncClient(timeout=120.0) as client:
         # NETWORK-RETRY loop. In-turn round-trips (context-fetch / web-tool /
         # JSON retry / empty retry) decrement `attempt` before continuing so
@@ -4833,6 +4886,7 @@ async def chat_stream(
                             _fetch_rounds += 1
                             results, receipts = await _run_context_fetches(_fetches, _sent_items)
                             _all_receipts.extend(receipts)
+                            _fetch_results_texts.append(results)
                             logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
                             yield {"type": "fetch", "receipts": receipts}
                             messages.append({"role": "assistant", "content": reply})
@@ -4949,6 +5003,11 @@ async def chat_stream(
                         "plan": plan,
                         "reasoning": reasoning,
                         "fetch_receipts": _all_receipts,
+                        # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of every
+                        # fetch round this turn, so the frontend can persist the
+                        # RESULTS (not just the receipts) into the conversation
+                        # history — the AI then sees that data on later turns.
+                        "fetch_results": _fetch_results_texts,
                         # PROMPT VIEWER (user request 2026-09-26): the exact prompt
                         # sent to the model on the FINAL call of this turn, as
                         # labeled, collapsible pieces (system prompt split into its

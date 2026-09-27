@@ -11,7 +11,9 @@ conversation. It is FETCHED on demand — `guidelines_toc` lists the sections,
 `guidelines_section <name>` returns one section verbatim, and
 `guidelines_essential` returns the [ESSENTIAL] lines. Fetch the sections a
 request needs (generation, feedback, edits) before acting; fetch a section
-VERBATIM before proposing an `edit` to it.
+VERBATIM before proposing an `edit` to it. Fetch results you already received
+STAY in the conversation — check the history before fetching again and reuse
+what is already there (user mandate 2026-09-27).
 
 Raw data (per-image notes, generation records) is deliberately NOT shown to
 the assistant. The only raw material it ever sees is a small number of
@@ -126,6 +128,15 @@ intimate scene and terrible for a sunny outdoor scene. Therefore:
 - When writing ANY new guideline, check the section for existing rules it
   might be context-bound to, and prefer UPDATING an existing rule with the
   context condition over appending a near-duplicate.
+- REFINE, DO NOT ERASE (user mandate 2026-09-27): treat each stored guideline
+  as a RUNNING WEIGHTED AVERAGE of all evidence. A new confirmed result SHIFTS
+  the existing line toward the new evidence while the prior evidence still
+  contributes, so repeated experiments converge on the ideal average rather
+  than the last experiment alone. Never delete prior guidance because one
+  result disagrees, and never append a second line that contradicts the first —
+  merge them into ONE coherent statement with an accurate tag. Correct only a
+  specific value the new evidence FALSIFIES; if the result holds only in a
+  context, record a context-scoped variant so the general rule survives.
 
 ## 6. Confidence tags — every guideline carries exactly one
 
@@ -192,6 +203,16 @@ it. Maintain it actively:
   so no area of taste stays unexplored.
 - After each normal generation, if some guideline is tentative or contested,
   you may suggest ONE small targeted follow-up test (semi-auto mode).
+- NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT (user mandate 2026-09-27):
+  before a batch's results are back, do NOT write that a batch is running,
+  launched, or in progress, and do NOT record the batch's own design; a status
+  line about a running batch is never part of this file — this file is
+  judgment, not a log. The only thing you may add before results exist is a
+  NEW future-experiment idea, written as a standalone OPEN QUESTION line in the
+  matching section and phrased as a question or future test.
+- ONE BATCH AT A TIME (user mandate 2026-09-27): after recording a batch's
+  results, STOP — do not design, propose, or start another batch until the user
+  asks for one or approves a proposed design.
 
 TAG every open question with one KIND in brackets at the start of its line
 (user mandate 2026-09-23), and give [visual] questions priority in every
