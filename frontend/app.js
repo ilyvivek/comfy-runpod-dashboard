@@ -2016,24 +2016,26 @@ async function startPod(fallbackStrategy = null) {
     let gpuId = gpuSel.value || "";
     let chosen = state.gpus.find((g) => g.id === gpuId) || {};
     // AUTO-SELECT (user mandate 2026-08-27): when no GPU is chosen, pick the
-    // cheapest GPU that can run the queued models. FAVORITES FIRST (user
-    // request 2026-09-24): among usable GPUs, the user's favorites win over
-    // the general pool; blacklisted pairs are excluded. The backend's own
-    // ladder applies the VRAM floor and skips anything too small.
+    // best GPU that can run the queued models. PERFORMANCE ORDER (2026-09-27):
+    // proven GPUs first (highest measured boot reliability), then untested
+    // cheapest-first, then poor last; price breaks ties. Blacklisted pairs are
+    // excluded. The backend's own ladder applies the VRAM floor.
     const priceOf = (g) => Math.min(g.community_price || g.cost_per_hr, g.secure_price || g.cost_per_hr);
     const usableGpus = () => state.gpus
         .filter((g) => g.cost_per_hr > 0 && !gpuFullyBlacklisted(g))
-        .sort((a, b) => priceOf(a) - priceOf(b));
+        .sort(gpuPerfCompare);
     const autoSelected = !gpuId || !chosen.id;
     if (autoSelected) {
         const pool = usableGpus();
-        const favPool = pool.filter((g) => g.favorite);
-        const pick = favPool[0] || pool[0];
+        const pick = pool[0];
         if (pick) {
             gpuId = pick.id;
             chosen = pick;
             gpuSel.value = pick.id;
-            log(`Auto-selected GPU: ${pick.label}${pick.favorite ? " (your ★ favorite)" : " (cheapest available)"}; the backend enforces the VRAM floor and skips blacklisted clouds.`, "ok");
+            const why = pick.ratio_tier === 0 ? "proven reliable"
+                : pick.ratio_tier === 2 ? "poor record — last resort"
+                : "untested — cheapest first";
+            log(`Auto-selected GPU: ${pick.label} (${why}); the backend enforces the VRAM floor and skips blacklisted clouds.`, "ok");
         }
     }
     if (!gpuId || !chosen.id) {
@@ -2054,12 +2056,12 @@ async function startPod(fallbackStrategy = null) {
     // pick still shows the confirmation popup (never silently downgrade).
     if (autoSelected && fallbackStrategy === null) fallbackStrategy = "cheapest_fit";
     // Fallback candidates: every USABLE GPU (both-clouds-blacklisted removed),
-    // favorites first, cheapest first. Per-cloud prices are passed through so
-    // the backend ranks every GPU+cloud pair on ONE global cheapest-first
-    // ladder; the backend drops individual blacklisted pairs with loud logs.
+    // in the SAME performance order (proven first, untested cheapest-first,
+    // poor last). Per-cloud prices are passed through so the backend ranks
+    // every GPU+cloud pair on ONE ladder; the backend drops individual
+    // blacklisted pairs with loud logs.
     const pool = usableGpus();
-    const favPool = pool.filter((g) => g.favorite);
-    const candidates = [...favPool, ...pool.filter((g) => !g.favorite)]
+    const candidates = pool
         .map((g) => ({
             id: g.id,
             label: g.label,
@@ -6123,9 +6125,27 @@ function wireRecipeImport() {
 }
 
 
-// ---------- GPU favorites / blacklist / reliability (user request 2026-09-24) ----------
-// The USER owns these lists. The AI can never see or change them; the app's
-// auto-pick merely PREFERS favorites and NEVER attempts blacklisted pairs.
+// ---------- GPU performance order / blacklist / reliability (2026-09-27) ----------
+// The USER owns the blacklist. The AI can never see or change it; the app's
+// auto-pick ranks GPUs by their measured boot reliability (backend/gpu_stats.py)
+// and NEVER attempts blacklisted pairs.
+
+// GPU PERFORMANCE ORDER (2026-09-27): mirrors backend/gpu_stats.py. The catalog
+// carries success_ratio (the Wilson boot-success lower bound) and ratio_tier per
+// GPU type. Tier 0 = proven (highest score first), tier 1 = untested/neutral
+// (cheapest first — the exploration engine), tier 2 = poor (last resort).
+// Price breaks ties.
+function gpuPerfKey(g) {
+    const tier = Number.isFinite(g.ratio_tier) ? g.ratio_tier : 1;
+    const score = tier === 1 ? 0 : -(Number(g.success_ratio) || 0);
+    const price = Math.min(g.community_price || g.cost_per_hr || 0, g.secure_price || g.cost_per_hr || 0);
+    return [tier, score, price];
+}
+function gpuPerfCompare(a, b) {
+    const ka = gpuPerfKey(a), kb = gpuPerfKey(b);
+    for (let i = 0; i < 3; i++) { if (ka[i] !== kb[i]) return ka[i] - kb[i]; }
+    return 0;
+}
 
 function gpuFullyBlacklisted(g) {
     const clouds = Array.isArray(g.blacklisted_clouds) ? g.blacklisted_clouds : [];
@@ -6151,15 +6171,13 @@ function renderGpuSelect() {
     ph.disabled = true;
     ph.selected = true;
     sel.appendChild(ph);
-    const priceOf = (g) => Math.min(g.community_price || g.cost_per_hr, g.secure_price || g.cost_per_hr);
     // GPU types blacklisted on BOTH clouds are hidden from the dropdown
     // entirely; partially-blacklisted types stay (the ladder skips the blocked
-    // cloud only).
+    // cloud only). PERFORMANCE ORDER (2026-09-27): proven GPUs first (highest
+    // measured boot reliability), then untested cheapest-first, then poor last.
     const usable = state.gpus.filter((g) => g.cost_per_hr > 0 && !gpuFullyBlacklisted(g));
-    const priceSorted = [...usable].sort((a, b) => priceOf(a) - priceOf(b));
-    const favs = priceSorted.filter((g) => g.favorite);
-    const rest = priceSorted.filter((g) => !g.favorite);
-    const addOpt = (gpu, group) => {
+    const ordered = [...usable].sort(gpuPerfCompare);
+    const addOpt = (gpu) => {
         const opt = document.createElement("option");
         opt.value = gpu.id;
         const blocked = gpuAllowedClouds(gpu).length === 1 ? ` (only ${gpuAllowedClouds(gpu)[0].toLowerCase()} allowed)` : "";
@@ -6167,27 +6185,18 @@ function renderGpuSelect() {
         // pick still bypasses the automatic boot-failure cooldown.
         const cooling = (gpu.cooldowns && Object.keys(gpu.cooldowns).length) ? " (cooling)" : "";
         opt.textContent = `${gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr` : gpu.label}${blocked}${cooling}`;
-        if (group) opt.setAttribute("data-group", group);
+        opt.title = gpu.ratio_tier === 0 ? "Proven reliable (ranked by measured boot reliability)"
+            : gpu.ratio_tier === 2 ? "Poor record — used only as a last resort"
+            : "Untested — explored cheapest-first";
         sel.appendChild(opt);
     };
-    if (favs.length) {
-        const og = document.createElement("optgroup");
-        og.label = "★ Favorites";
-        sel.appendChild(og);
-        for (const gpu of favs) addOpt(gpu, "fav");
-        const ogRest = document.createElement("optgroup");
-        ogRest.label = "All GPUs";
-        sel.appendChild(ogRest);
-        for (const gpu of rest) addOpt(gpu, "rest");
-    } else {
-        for (const gpu of rest) addOpt(gpu, null);
-    }
+    for (const gpu of ordered) addOpt(gpu);
     renderGpuPrefChips();
 }
 
 async function gpuPrefAction(action, gpuId, cloud, label) {
     if (!gpuId) {
-        toast("Select a GPU first, then use ★ Favorite or 🚫 Blacklist.", "error");
+        toast("Select a GPU first, then use 🚫 Blacklist.", "error");
         return;
     }
     try {
@@ -6216,18 +6225,6 @@ function renderGpuPrefChips() {
     if (!box) return;
     box.replaceChildren();
     for (const g of state.gpus) {
-        if (g.favorite) {
-            const chip = document.createElement("span");
-            chip.className = "gpu-chip chip-fav";
-            chip.textContent = `★ ${g.label}`;
-            const x = document.createElement("button");
-            x.className = "chip-x";
-            x.textContent = "✕";
-            x.title = "Remove from favorites";
-            x.addEventListener("click", () => gpuPrefAction("unfavorite", g.id, "", g.label));
-            chip.appendChild(x);
-            box.appendChild(chip);
-        }
         for (const cloud of (g.blacklisted_clouds || [])) {
             const chip = document.createElement("span");
             chip.className = "gpu-chip chip-blacklist";
@@ -6259,14 +6256,9 @@ function gpuStatsSortPairs(pairs) {
             : (g.community_price || g.cost_per_hr || 0);
     };
     const vramOf = (p) => ((Array.isArray(state.gpus) ? state.gpus : []).find((x) => x.id === p.gpu_id)?.vram_gb) || 0;
-    // Success/failure ratio: successes / (successes + failures). Boot failures
-    // only (errors are a workflow signal, not a GPU one); a pair with no
-    // failures sorts above one with failures at equal successes.
-    const ratioOf = (p) => {
-        const s = Number(p.generations_ok || 0);
-        const f = Number(p.boot_failures || 0);
-        return (s + f) === 0 ? -1 : s / (s + f);
-    };
+    // GPU PERFORMANCE SCORE (2026-09-27): the Wilson boot-success lower bound
+    // the app uses to rank GPUs (backend/gpu_stats.py). Untested pairs score 0.
+    const ratioOf = (p) => (p.wilson == null ? 0 : Number(p.wilson));
     const val = (p) => {
         switch (key) {
             case "avg_boot": return (p.avg_boot_s == null ? Infinity : Number(p.avg_boot_s));
@@ -6340,7 +6332,11 @@ async function refreshGpuStats() {
         // that threw and saved no image (workflow/models problem). "failure(s)"
         // = pods whose ENTIRE startup was slower than the user's threshold (or
         // never ready) — the GPU-pair quality signal that feeds the cooldown.
+        // SCORE (2026-09-27): the Wilson boot-success lower bound the app ranks
+        // GPUs by (proven first, untested cheapest-first, poor last).
+        const scoreTxt = p.wilson != null ? `${(Number(p.wilson) * 100).toFixed(0)}% score` : "no data";
         nums.innerHTML =
+            `<span class="ok">${scoreTxt}</span>` +
             `<span>${p.launches} launch(es)</span>` +
             `<span>${boot}</span>` +
             `<span>${p.stalls} stall(s)</span>` +
@@ -6378,11 +6374,6 @@ async function refreshGpuStats() {
             cdChip.appendChild(cdX);
             actions.appendChild(cdChip);
         }
-        const favBtn = document.createElement("button");
-        favBtn.className = "btn btn-ghost";
-        favBtn.textContent = "★";
-        favBtn.title = "Favorite this GPU type";
-        favBtn.addEventListener("click", () => gpuPrefAction("favorite", p.gpu_id, "", p.label));
         const banSel = document.createElement("select");
         banSel.className = "input input-inline";
         banSel.title = "Which cloud to blacklist";
@@ -6396,7 +6387,7 @@ async function refreshGpuStats() {
         banBtn.textContent = "🚫";
         banBtn.title = "Blacklist this GPU on the chosen cloud";
         banBtn.addEventListener("click", () => gpuPrefAction("blacklist", p.gpu_id, banSel.value, p.label));
-        actions.append(favBtn, banSel, banBtn);
+        actions.append(banSel, banBtn);
         row.append(name, nums, actions);
         rowsBox.appendChild(row);
     }
@@ -6871,7 +6862,7 @@ async function init() {
     try {
         state.gpus = await api("/api/gpus");
         renderGpuSelect();
-        log(`Loaded ${state.gpus.length} GPU option(s) — cheapest first, favorites grouped on top, none pre-selected.`);
+        log(`Loaded ${state.gpus.length} GPU option(s) — performance order (proven first, untested cheapest-first), none pre-selected.`);
     } catch (err) {
         log(`Could not load GPU catalog: ${err.message}`, "err");
     }
@@ -7204,17 +7195,8 @@ async function init() {
         });
     }
 
-    // GPU FAVORITES / BLACKLIST buttons (user request 2026-09-24): act on the
-    // currently selected GPU in the dropdown. USER-ONLY — the AI can never
-    // reach these.
-    const favBtn = $("btn-gpu-favorite");
-    if (favBtn) {
-        favBtn.addEventListener("click", () => {
-            const id = $("gpu-select").value;
-            const g = state.gpus.find((x) => x.id === id);
-            gpuPrefAction("favorite", id, "", g?.label || id);
-        });
-    }
+    // GPU BLACKLIST button (user request 2026-09-24): acts on the currently
+    // selected GPU in the dropdown. USER-ONLY — the AI can never reach it.
     const banBtn = $("btn-gpu-blacklist");
     if (banBtn) {
         banBtn.addEventListener("click", () => {
@@ -7259,6 +7241,30 @@ async function init() {
                 toast("Failure threshold saved.", "success");
             } catch (err) {
                 toast(`Threshold not saved: ${err?.message || String(err)}`, "error");
+            }
+        });
+    }
+
+    // GPU PERFORMANCE RESET (user request 2026-09-27): wipe the reliability
+    // stats + cooldowns so the app starts fresh. USER-ONLY; both files are
+    // backed up first. Every GPU then becomes untested (cheapest-first).
+    const resetBtn = $("btn-gpu-reset");
+    if (resetBtn) {
+        resetBtn.addEventListener("click", async () => {
+            if (!window.confirm("Reset ALL GPU performance data? This clears every GPU's reliability stats and cooldowns (both are backed up first). Auto-selection will start fresh, exploring cheapest-first.")) return;
+            try {
+                const res = await api("/api/gpu/stats/reset", { method: "POST" });
+                if (!res || res.ok === false) {
+                    toast(`GPU reset failed: ${res?.error || "unknown error"}`, "error");
+                    return;
+                }
+                log(`GPU performance data reset (stats backup: ${res.stats_backup || "none"}; cooldowns backup: ${res.cooldowns_backup || "none"}).`, "ok");
+                toast("GPU performance data reset — starting fresh.", "success");
+                state.gpus = await api("/api/gpus");
+                renderGpuSelect();
+                refreshGpuStats();
+            } catch (err) {
+                toast(`GPU reset failed: ${err?.message || String(err)}`, "error");
             }
         });
     }

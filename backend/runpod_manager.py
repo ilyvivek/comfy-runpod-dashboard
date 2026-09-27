@@ -1303,20 +1303,20 @@ class RunPodManager:
                 return gpu.get("community_price") or gpu.get("cost_per_hr") or 0.0
             return gpu.get("secure_price") or gpu.get("cost_per_hr") or 0.0
 
-        # GPU PREFERENCES (user request 2026-09-24): the user's favorites and
-        # blacklist re-shape the ladder. Blacklisted (GPU type, cloud) pairs
-        # are REMOVED entirely (never attempted — the user marked them
-        # repeatedly problematic). Favorites reorder the rest: the user's
-        # manual pick still goes first, then favorite GPU types (cheapest
-        # first), then the general pool (cheapest first). The VRAM floor and
-        # the REST-enum filter above are UNCHANGED and still apply.
+        # GPU PREFERENCES (user request 2026-09-24; favorites removed 2026-09-27):
+        # the user's blacklist re-shapes the ladder. Blacklisted (GPU type,
+        # cloud) pairs are REMOVED entirely (never attempted — the user marked
+        # them repeatedly problematic). The rest are ordered by the measured GPU
+        # performance score (backend/gpu_stats.py): PROVEN pairs first (highest
+        # Wilson boot-success score), then UNTESTED pairs cheapest-first, then
+        # POOR pairs last — price breaks ties. The user's manual pick still goes
+        # first. The VRAM floor and the REST-enum filter above are UNCHANGED.
         try:
-            from backend.gpu_preferences import blacklisted_pairs, favorite_ids, pair_key as _pair_key
-            _fav_ids = set(favorite_ids())
+            from backend.gpu_preferences import blacklisted_pairs, pair_key as _pair_key
             _black_keys = blacklisted_pairs()
         except Exception as _gp_exc:  # never let prefs break a launch
             logger.warning("[PodManager] GPU preferences unavailable (%s) — launching with the plain price ladder.", _gp_exc)
-            _fav_ids, _black_keys = set(), set()
+            _black_keys = set()
         try:
             # WEDGE GUARD (fix 2026-09-24, seen live 13:18 run): an unexpected
             # error in this prefs/ladder-prep code used to escape WITHOUT
@@ -1347,14 +1347,22 @@ class RunPodManager:
             rest = attempts[1:]
             user_options = sorted(((user_gpu, c) for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
             rest_options = sorted(((g, c) for g in rest for c in CLOUD_ORDER), key=lambda p: _pair_price(*p))
-            _fav_opts = [(g, c) for (g, c) in rest_options if g.get("id") in _fav_ids]
-            _rest_opts = [(g, c) for (g, c) in rest_options if g.get("id") not in _fav_ids]
-            options = user_options + _fav_opts + _rest_opts
-            if _fav_opts:
-                logger.info(
-                    "[PodManager] GPU favorites first (after your manual pick): %s — then the general pool.",
-                    [f"{g['label']} @{c}" for g, c in _fav_opts[:6]] + (["..."] if len(_fav_opts) > 6 else []),
+            # PERFORMANCE ORDER (2026-09-27): proven pairs first (highest Wilson
+            # boot-success score), then untested pairs cheapest-first, then poor
+            # pairs last; price breaks ties. The user's manual pick stays first.
+            try:
+                from backend.gpu_stats import pair_sort_key as _pair_sort_key
+                rest_options = sorted(
+                    rest_options,
+                    key=lambda p: _pair_sort_key(p[0].get("id", ""), p[1], _pair_price(*p)),
                 )
+                logger.info(
+                    "[PodManager] GPU performance order (after your manual pick): %s — then the rest.",
+                    [f"{g['label']} @{c}" for g, c in rest_options[:6]] + (["..."] if len(rest_options) > 6 else []),
+                )
+            except Exception as _gs_exc:  # never let the score break a launch
+                logger.warning("[PodManager] GPU performance score unavailable (%s) — using the plain price ladder.", _gs_exc)
+            options = user_options + rest_options
             # BLACKLISTED PAIR FILTER: each blacklisted (GPU, cloud) attempt is
             # dropped with a loud, countable log line.
             _kept: list[tuple[dict[str, Any], str]] = []
@@ -1579,7 +1587,7 @@ class RunPodManager:
             )
 
         total_attempts = len(options)
-        logger.info("[PodManager] Option ladder (cheapest first, VRAM floor applied): %s",
+        logger.info("[PodManager] Option ladder (performance order, VRAM floor applied): %s",
                     [f"{g['label']} @{c}=${_pair_price(g, c):.2f}" for g, c in options[:8]] + (["..."] if len(options) > 8 else []))
         last_error = "unknown error"
         for attempt_idx, (gpu, cloud_type) in enumerate(options, start=1):

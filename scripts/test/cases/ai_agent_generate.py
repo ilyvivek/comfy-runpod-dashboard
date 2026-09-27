@@ -51,14 +51,11 @@ HEADLESS = os.getenv("CRD_TEST_HEADLESS", "1") in ("1", "true", "yes")
 # harness sets the #gpu-select dropdown like a user would — the frontend sends
 # the selected id with every agent run as user_gpu_id.
 GPU_PIN = os.getenv("CRD_TEST_GPU", "")
-# GPU PREFERENCES (user request 2026-09-24: "have the harness add the working
-# GPU to favorites and the failed GPU to blacklist"): the harness sets the
-# USER-OWNED GPU preferences through the same API the UI buttons use, BEFORE
-# the run, so the auto-pick exercises the favorites/blacklist ladder.
-#   CRD_TEST_FAVORITE_GPU      label substring to FAVORITE (e.g. "RTX A5000")
+# GPU BLACKLIST (user request 2026-09-24; favorites removed 2026-09-27): the
+# harness sets the USER-OWNED GPU blacklist through the same API the UI button
+# uses, BEFORE the run, so the auto-pick exercises the blacklist filter.
 #   CRD_TEST_BLACKLIST_GPU     label substring to BLACKLIST (e.g. "RTX 3090")
 #   CRD_TEST_BLACKLIST_CLOUDS  comma list of clouds (default "COMMUNITY,SECURE")
-FAVORITE_GPU = os.getenv("CRD_TEST_FAVORITE_GPU", "")
 BLACKLIST_GPU = os.getenv("CRD_TEST_BLACKLIST_GPU", "")
 BLACKLIST_CLOUDS = [c.strip().upper() for c in os.getenv("CRD_TEST_BLACKLIST_CLOUDS", "COMMUNITY,SECURE").split(",") if c.strip()]
 
@@ -253,17 +250,10 @@ def _find_gpu_by_label(harness: dict, label_sub: str) -> tuple[str, str] | None:
 
 
 def _apply_gpu_preferences(harness: dict) -> None:
-    """Set the USER-OWNED GPU favorites / blacklist through the same API the
-    UI buttons use (POST /api/gpu/preferences), so the auto-pick ladder
-    exercises the favorites-first / blacklist-filtered order (user request
-    2026-09-24). Loud log lines so the setup is visible in the run output."""
-    if FAVORITE_GPU:
-        hit = _find_gpu_by_label(harness, FAVORITE_GPU)
-        if hit:
-            res = harness["http_post"]("/api/gpu/preferences", {"action": "favorite", "gpu_id": hit[0], "label": hit[1]})
-            _log(harness, f"FAVORITE set: {hit[1]} -> {res}")
-        else:
-            _log(harness, f"WARNING: no GPU matching '{FAVORITE_GPU}' in the catalog — favorite NOT set.")
+    """Set the USER-OWNED GPU blacklist through the same API the UI button uses
+    (POST /api/gpu/preferences), so the auto-pick exercises the blacklist
+    filter (user request 2026-09-24; favorites removed 2026-09-27). Loud log
+    lines so the setup is visible in the run output."""
     if BLACKLIST_GPU:
         hit = _find_gpu_by_label(harness, BLACKLIST_GPU)
         if hit:
@@ -314,8 +304,8 @@ async def _setup(harness: dict) -> None:
             await driver.set_gpu(GPU_PIN, timeout_s=10.0)
         except Exception as e:  # noqa: BLE001
             print(f"[harness ai_agent_generate] GPU pin to '{GPU_PIN}' failed (app will auto-pick): {e}", flush=True)
-    # GPU PREFERENCES (user request 2026-09-24): set favorites / blacklist
-    # BEFORE the run so the auto-pick ladder exercises them.
+    # GPU BLACKLIST (user request 2026-09-24): set it BEFORE the run so the
+    # auto-pick exercises the blacklist filter.
     _apply_gpu_preferences(harness)
 
 

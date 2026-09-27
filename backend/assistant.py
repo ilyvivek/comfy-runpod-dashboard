@@ -2582,17 +2582,18 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
         gpu_lines = [f"    {g['label']} — ${g['cost_per_hr']}/hr" for g in cheapest]
         lines.append(f"- Available GPUs (8 cheapest of {len(gpus)}) — INFORMATIONAL ONLY. You have NO GPU control (user mandate 2026-08-31): the GPU is the user's dropdown selection or the app's auto-pick. Never emit set_gpu.")
         lines.extend(gpu_lines)
-        # GPU PREFERENCES (user request 2026-09-24): one informational line only.
-        # The user's favorites/blacklist are USER-OWNED; the AI can NEVER add,
-        # remove, or suggest changes to them and never sees reliability stats.
+        # GPU PREFERENCES (user request 2026-09-24; favorites removed 2026-09-27):
+        # one informational line only. The user's blacklist is USER-OWNED; the AI
+        # can NEVER add, remove, or suggest changes to it and never sees the
+        # reliability stats. The app's auto-pick ranks GPUs by their measured
+        # boot reliability (proven first, untested cheapest-first, poor last).
         try:
-            from backend.gpu_preferences import favorite_ids, blacklisted_pairs
-            _favs, _blacks = favorite_ids(), sorted(blacklisted_pairs())
-            _fav_labels = [next((g["label"] for g in gpus if g.get("id") == f), f) for f in _favs]
+            from backend.gpu_preferences import blacklisted_pairs
+            _blacks = sorted(blacklisted_pairs())
             lines.append(
-                f"- GPU preferences (USER-OWNED, context only): favorites = {_fav_labels or 'none'}; "
-                f"blacklisted GPU+cloud pairs = {_blacks or 'none'}. The app's auto-pick prefers favorites and "
-                "never attempts blacklisted pairs. You have NO control over either list and no action can change them."
+                f"- GPU preferences (USER-OWNED, context only): blacklisted GPU+cloud pairs = {_blacks or 'none'}. "
+                "The app's auto-pick ranks GPUs by their measured boot reliability and never attempts blacklisted "
+                "pairs. You have NO control over the blacklist and no action can change it."
             )
         except Exception as _gp_exc:
             logger.info("[Assistant] GPU preferences line skipped (%s).", _gp_exc)

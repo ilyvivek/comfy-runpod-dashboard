@@ -11,8 +11,8 @@ plan/pod/boot-time/autonomous/image/done checks) and inserts three fetch checks:
   * (The generation itself must still succeed inside the 5-minute cap.)
 
 Run:  .\\venv\\Scripts\\python.exe scripts\\test\\run.py context_fetch_agent_generate
-Env:  CRD_TEST_PROMPT, CRD_TEST_TIMEOUT_MIN, CRD_TEST_GPU, CRD_TEST_FAVORITE_GPU,
-      CRD_TEST_BLACKLIST_GPU (all inherited from ai_agent_generate).
+Env:  CRD_TEST_PROMPT, CRD_TEST_TIMEOUT_MIN, CRD_TEST_GPU, CRD_TEST_BLACKLIST_GPU
+      (all inherited from ai_agent_generate).
 """
 from __future__ import annotations
 

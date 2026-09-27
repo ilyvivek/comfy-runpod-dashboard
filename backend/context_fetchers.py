@@ -302,21 +302,13 @@ async def _f_gpu_catalog(query: str, seen: set[str]) -> FetcherResult:
 
 
 async def _f_gpu_preferences(query: str, seen: set[str]) -> FetcherResult:
-    from backend.gpu_preferences import favorite_ids, blacklisted_pairs
-    from backend.runpod_manager import runpod_manager
-    try:
-        gpus = await runpod_manager.list_gpu_types()
-    except Exception:
-        gpus = []
-    favs = favorite_ids()
+    from backend.gpu_preferences import blacklisted_pairs
     blacks = sorted(blacklisted_pairs())
-    fav_labels = [next((g["label"] for g in gpus if g.get("id") == f), f) for f in favs]
     lines = [
-        f"- GPU favorites (USER-OWNED, context only): {fav_labels or 'none'}",
         f"- Blacklisted GPU+cloud pairs (USER-OWNED, context only): {blacks or 'none'}",
-        "- The app's auto-pick prefers favorites and never attempts blacklisted pairs. You have NO control over either list and no action can change them.",
+        "- The app's auto-pick ranks GPUs by their measured boot reliability (proven first, untested cheapest-first, poor last) and never attempts blacklisted pairs. You have NO control over the blacklist and no action can change it.",
     ]
-    return "\n".join(lines), len(favs) + len(blacks), []
+    return "\n".join(lines), len(blacks), []
 
 
 async def _f_models_library(query: str, seen: set[str]) -> FetcherResult:
@@ -1008,7 +1000,7 @@ FETCHERS: dict[str, Fetcher] = {
 CATALOG_LINES: list[str] = [
     "pod_state — pod status, GPU, cost, runtime, ComfyUI URL, last generation error [repeat: yes — live data]",
     "gpu_catalog — GPU list + prices (informational; you have NO GPU control) [repeat: yes — new query]",
-    "gpu_preferences — favorites + blacklisted pairs (USER-OWNED, informational) [repeat: no — complete set]",
+    "gpu_preferences — blacklisted GPU+cloud pairs (USER-OWNED, informational) [repeat: no — complete set]",
     "models_library — the FULL model library, all types, shuffled, with URLs + knowledge lines (LAST-RESORT fallback — prefer models_search) [repeat: no — complete set]",
     "models_search — fuzzy ranked search across models + settings; REQUIRES a query; returns up to 25 matches [repeat: yes — new query]",
     "model_get — one model's full record by filename [repeat: yes — new filename]",

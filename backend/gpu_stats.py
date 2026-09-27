@@ -1,18 +1,33 @@
-"""GPU reliability stats — DIAGNOSTICS ONLY (2026-09-24, user-approved).
+"""GPU reliability stats — the numbers that DRIVE GPU auto-selection (2026-09-27).
 
 Tracks, per (GPU type + cloud) pair, how pods actually behaved:
   launches        pods deployed on this pair
+  boots_ok        cumulative count of pods that reached ComfyUI-ready
   boot_seconds    the ComfyUI-ready boot time of the last pod (rolling list, max 20)
   stalls          stall-popup relay events seen while a pod ran on this pair
   generations_ok  generations that produced an image
   generations_bad generations that failed
+  boot_failures   startups slower than the user's threshold, or never ready
   last_used_ts    when this pair was last deployed
 
+GPU PERFORMANCE SCORE (2026-09-27, user mandate): the app ranks every pair by
+the WILSON LOWER BOUND of its BOOT success rate — successes = boots_ok,
+failures = boot_failures. The metric is deliberately BOOT-ONLY: a good bootup is
+what the GPU/node controls, and a failure AFTER bootup is an app-side issue to
+fix, not a GPU probability. The deploy ladder, the agent auto-pick, the frontend
+dropdown, and the stall-history trust gate all read the SAME helpers below, so
+they can never drift apart. The user's favorites list was REMOVED.
+
+ORDERING (tiered, passive exploration):
+  Tier 0 PROVEN   (more successful boots than failures): highest Wilson score
+                  first, price tie-break.
+  Tier 1 NEUTRAL  (equal counts — includes a brand-new pair with no data):
+                  cheapest first — the exploration engine.
+  Tier 2 POOR     (more failures than successes): last resort.
+
 HARD RULES (AGENTS.md 5a): this module NEVER kills, terminates, or throttles
-anything and NO code reads these numbers to make decisions. The numbers exist
-so the USER can decide which GPU types to favorite or blacklist. The AI agent
-never sees raw stats (blindfold rule) — only the snapshot's one informational
-line about the user's favorites/blacklist mentions they exist.
+anything. The score only REORDERS deploy attempts — it is NOT a stall threshold
+and it never terminates a pod. The AI agent never sees raw stats (blindfold).
 
 Storage: ONE JSON file next to the exe (same pattern as stall_history.json).
 All log messages are prefixed [GpuStats] and written in plain English.
@@ -79,6 +94,7 @@ def _pair(data: dict[str, Any], key: str) -> dict[str, Any]:
             "gpu_id": key.split("|", 1)[0],
             "cloud": key.split("|", 1)[1] if "|" in key else "",
             "launches": 0,
+            "boots_ok": 0,
             "boot_seconds": [],
             "stalls": 0,
             "generations_ok": 0,
@@ -89,6 +105,10 @@ def _pair(data: dict[str, Any], key: str) -> dict[str, Any]:
     p = pairs[key]
     p.setdefault("boot_seconds", [])
     p.setdefault("boot_failures", 0)
+    # BACKFILL (2026-09-27): older rows have no cumulative boots_ok counter —
+    # seed it from the boot-time samples so the Wilson score works immediately.
+    if "boots_ok" not in p:
+        p["boots_ok"] = len(p.get("boot_seconds") or [])
     return p
 
 
@@ -137,10 +157,11 @@ def record_boot(gpu_id: str, cloud: str, boot_seconds: float) -> None:
     boots = p["boot_seconds"]
     boots.append(round(float(boot_seconds), 1))
     del boots[:-MAX_BOOT_SAMPLES]
+    p["boots_ok"] = int(p.get("boots_ok") or 0) + 1
     p["last_used_ts"] = time.time()
     save(data)
-    logger.info("[GpuStats] Boot time recorded: %s (%s) ready in %.1f s (last %d boot sample(s), avg %.1f s).",
-                p.get("label") or key, cloud, boot_seconds, len(boots),
+    logger.info("[GpuStats] Boot time recorded: %s (%s) ready in %.1f s (%d successful boot(s) total, last %d sample(s), avg %.1f s).",
+                p.get("label") or key, cloud, boot_seconds, p["boots_ok"], len(boots),
                 sum(boots) / len(boots) if boots else 0.0)
 
 
@@ -171,23 +192,127 @@ def record_generation(gpu_id: str, cloud: str, ok: bool) -> None:
 
 def is_trusted_pair(gpu_id: str, cloud: str) -> bool:
     """A pair is TRUSTED (high-performing) when it has >= 5 successful boots
-    AND a success:failure ratio >= 2 (zero failures counts as infinite).
+    AND a Wilson boot-success lower bound >= 0.5 (see wilson_lower below).
 
-    USER DEFINITION (2026-09-26): used ONLY to decide whether a download stall
-    should be blamed on the URL (see backend/stall_history.py). This is NOT a
-    stall threshold and it never kills or throttles anything (AGENTS.md 5a).
+    USER DEFINITION (2026-09-26; ALIGNED to the Wilson boot score 2026-09-27):
+    used ONLY to decide whether a download stall should be blamed on the URL
+    (see backend/stall_history.py). This is NOT a stall threshold and it never
+    kills or throttles anything (AGENTS.md 5a).
     """
+    successes, failures = _pair_counts(gpu_id, cloud)
+    if successes < 5:
+        return False
+    return wilson_lower(successes, failures) >= 0.5
+
+
+# ---------------------------------------------------------------------------
+# GPU PERFORMANCE SCORE (2026-09-27, user mandate) — the ONE shared definition
+# the whole app uses to rank GPUs. See the module docstring.
+#
+#   score = Wilson lower bound of the BOOT success rate
+#     successes = boots_ok       (pods that reached ComfyUI-ready)
+#     failures  = boot_failures  (startup over the user's threshold, or never ready)
+#
+# WHY WILSON: the goal is "highest probability the next generation succeeds".
+# The Wilson lower bound is a conservative, bounded (0..1) estimate of the true
+# success rate given the sample size, so it will not crown a GPU on one lucky
+# boot and will not ignore a strong GPU that has fewer boots. It is the standard
+# way to rank items by success rate with unequal sample sizes.
+#
+# WHY BOOT-ONLY: a good bootup is what the GPU/node controls. A failure AFTER
+# bootup is an app-side issue to fix, not a GPU probability — so generation
+# errors are deliberately NOT counted here.
+# ---------------------------------------------------------------------------
+
+WILSON_Z = 1.96  # 95% confidence
+
+
+def wilson_lower(successes: int, failures: int) -> float:
+    """The Wilson score-interval LOWER bound of successes/(successes+failures)
+    at 95% confidence. Returns 0.0 when there are no trials (untested)."""
+    n = int(successes) + int(failures)
+    if n <= 0:
+        return 0.0
+    p = int(successes) / n
+    z2 = WILSON_Z * WILSON_Z
+    denom = 1.0 + z2 / n
+    centre = p + z2 / (2.0 * n)
+    margin = WILSON_Z * ((p * (1.0 - p) / n + z2 / (4.0 * n * n)) ** 0.5)
+    return max(0.0, (centre - margin) / denom)
+
+
+def _pair_counts(gpu_id: str, cloud: str) -> tuple[int, int]:
+    """(successful boots, boot failures) for one pair — (0, 0) when unknown."""
     key = _key(gpu_id, cloud)
     p = load().get("pairs", {}).get(key)
     if not isinstance(p, dict):
-        return False
-    successes = len(p.get("boot_seconds") or [])
-    failures = int(p.get("boot_failures") or 0)
-    if successes < 5:
-        return False
-    if failures == 0:
-        return True
-    return (successes / failures) >= 2.0
+        return (0, 0)
+    s = int(p.get("boots_ok") or len(p.get("boot_seconds") or []))
+    f = int(p.get("boot_failures") or 0)
+    return (s, f)
+
+
+def _type_counts(gpu_id: str) -> tuple[int, int]:
+    """(successful boots, boot failures) summed over BOTH clouds of a type."""
+    gid = str(gpu_id or "").strip()
+    s = 0
+    f = 0
+    for key, p in load().get("pairs", {}).items():
+        if not isinstance(p, dict):
+            continue
+        if key.split("|", 1)[0] != gid:
+            continue
+        s += int(p.get("boots_ok") or len(p.get("boot_seconds") or []))
+        f += int(p.get("boot_failures") or 0)
+    return (s, f)
+
+
+def _tier_for(successes: int, failures: int) -> int:
+    """0 = PROVEN (more successful boots than failures), 1 = NEUTRAL (equal
+    counts — includes a brand-new pair with no data), 2 = POOR (more failures
+    than successes)."""
+    if successes > failures:
+        return 0
+    if successes == failures:
+        return 1
+    return 2
+
+
+def pair_score(gpu_id: str, cloud: str) -> float:
+    """The (GPU type + cloud) pair's Wilson boot-success lower bound."""
+    return wilson_lower(*_pair_counts(gpu_id, cloud))
+
+
+def type_score(gpu_id: str) -> float:
+    """The GPU TYPE's Wilson boot-success lower bound, aggregating BOTH clouds."""
+    return wilson_lower(*_type_counts(gpu_id))
+
+
+def pair_tier(gpu_id: str, cloud: str) -> int:
+    """The pair's tier (see _tier_for)."""
+    return _tier_for(*_pair_counts(gpu_id, cloud))
+
+
+def type_tier(gpu_id: str) -> int:
+    """The GPU TYPE's tier (see _tier_for), aggregating BOTH clouds."""
+    return _tier_for(*_type_counts(gpu_id))
+
+
+def pair_sort_key(gpu_id: str, cloud: str, price: float) -> tuple:
+    """Deploy-ladder ordering key: PROVEN pairs first (highest Wilson score),
+    then NEUTRAL/UNTESTED pairs (cheapest first — the exploration engine), then
+    POOR pairs last. Ties break by price (cheapest first)."""
+    tier = pair_tier(gpu_id, cloud)
+    score = 0.0 if tier == 1 else -pair_score(gpu_id, cloud)
+    return (tier, score, float(price or 0.0))
+
+
+def type_sort_key(gpu_id: str, price: float) -> tuple:
+    """GPU-TYPE ordering key (dropdown + auto-pick): the same tiering as
+    pair_sort_key, but on the type's aggregated Wilson score."""
+    tier = type_tier(gpu_id)
+    score = 0.0 if tier == 1 else -type_score(gpu_id)
+    return (tier, score, float(price or 0.0))
 
 
 def summary() -> list[dict[str, Any]]:
@@ -213,8 +338,40 @@ def summary() -> list[dict[str, Any]]:
             # image); "boot_failures" counts pods whose ENTIRE startup was
             # slower than the user's threshold (or never ready).
             "errors": p.get("generations_bad", 0),
+            "boots_ok": int(p.get("boots_ok") or len(boots)),
             "boot_failures": p.get("boot_failures", 0),
+            # GPU PERFORMANCE SCORE (2026-09-27): the Wilson boot-success lower
+            # bound the app now uses to rank GPUs (see pair_score). Shown in the
+            # reliability panel.
+            "wilson": round(wilson_lower(int(p.get("boots_ok") or len(boots)), int(p.get("boot_failures", 0))), 3),
+            "tier": _tier_for(int(p.get("boots_ok") or len(boots)), int(p.get("boot_failures", 0))),
             "last_used_ts": p.get("last_used_ts", 0.0),
         })
     rows.sort(key=lambda r: r["last_used_ts"], reverse=True)
     return rows
+
+
+def reset() -> dict[str, Any]:
+    """Wipe ALL per-pair reliability stats (user action — start fresh).
+
+    The old file is backed up first (gpu_stats.json.bak-<timestamp>) so nothing
+    is lost irrecoverably. After a reset every pair is UNTESTED (no data), so
+    auto-selection falls back to cheapest-first exploration until new data
+    accumulates. USER-ONLY — the AI can never call this.
+    """
+    path = _stats_path()
+    backup_name = ""
+    try:
+        if path.exists():
+            backup = path.with_name(path.name + f".bak-{time.strftime('%Y%m%d-%H%M%S')}")
+            path.replace(backup)
+            backup_name = backup.name
+    except OSError as exc:
+        logger.warning("[GpuStats] Could not back up %s before reset (%s) — continuing.", path, exc)
+    save(_empty_store())
+    logger.warning(
+        "[GpuStats] GPU performance data RESET by the user — all per-pair stats cleared%s. "
+        "Every GPU is now UNTESTED (no data), so auto-selection explores cheapest-first until new data arrives.",
+        f" (backup: {backup_name})" if backup_name else "",
+    )
+    return {"ok": True, "backup": backup_name}

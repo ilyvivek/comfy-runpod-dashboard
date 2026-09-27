@@ -134,9 +134,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the 5-minute budget).
         ("pip install overlapped with downloads (2026-09-22)", "ComfyUI deps install STARTED in the background", "string"),
         ("pip install awaited before ComfyUI (2026-09-22)", "pip install of ComfyUI requirements failed", "string"),
-        # 2026-09-24 (user request): GPU favorites + blacklist + stats hooks.
+        # 2026-09-24 (user request): GPU blacklist + stats hooks.
         ("deploy ladder blacklist filter (2026-09-24)", "user-blacklisted GPU+cloud pairs, never attempted", "string"),
-        ("deploy ladder favorites first (2026-09-24)", "GPU favorites first (after your manual pick)", "string"),
+        # 2026-09-27 (user mandate): the ladder is ordered by the measured GPU
+        # performance score (the favorites list was removed).
+        ("deploy ladder performance order (2026-09-27)", "GPU performance order (after your manual pick)", "string"),
         # The wedge-guard string sits in the SAME edited block as the
         # pair_key-as-_pair_key import fix, so its presence proves the fresh
         # module (whole-file compile) is bundled. The import statement itself
@@ -250,9 +252,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # — it only "passed" before because the duplicate-key bug meant this
         # entry was overridden and never checked. The real constant is plain.
         ("add_model civarchive host allowed (2026-09-24)", "civarchive.com", "string"),
-        # 2026-09-24 (user request): GPU favorites/blacklist in the launch path.
+        # 2026-09-24 (user request): GPU blacklist in the launch path.
         ("launch blacklist filter (2026-09-24)", "blacklisted on both clouds) from the launch candidates", "string"),
-        ("launch favorites-first auto-pick (2026-09-24)", "prefers the user's GPU favorites", "string"),
+        # 2026-09-27 (user mandate): the auto-pick is ordered by the measured
+        # GPU performance score (the favorites list was removed).
+        ("launch performance-order auto-pick (2026-09-27)", "App auto-pick GPU performance order", "string"),
         ("strict GPU mode (2026-09-24)", "STRICT GPU MODE: only", "string"),
         # Merged from the former duplicate entry (session-116 lesson: each
         # module key must appear EXACTLY ONCE).
@@ -294,6 +298,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # two-column generation tracker.
         ("workflow accepted event (2026-09-26)", "workflow_accepted", "string"),
         ("gallery download started event (2026-09-26)", "gallery_download_started", "string"),
+        # 2026-09-27 (user mandate): the GPU performance reset endpoint.
+        ("gpu stats reset endpoint (2026-09-27)", "/api/gpu/stats/reset", "string"),
         # 2026-09-25 (user-approved blind-spot fix): per-LoRA strengths read
         # from params.lora_strengths (negative values allowed for sliders).
         # 2026-09-25 (no-interference mandate): the log text now says VERBATIM
@@ -812,12 +818,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # dead one falls through to the next source.
         ("resolver verify-and-continue (2026-09-25)", "continuing to HuggingFace/Civitai", "string"),
     ],
-    # 2026-09-24 (user request): GPU favorites + blacklist + reliability stats.
+    # 2026-09-24 (user request): GPU blacklist + boot-failure threshold.
+    # 2026-09-27 (user mandate): the favorites list was REMOVED.
     "backend.gpu_preferences": [
         ("gpu prefs store filename", "gpu_preferences.json", "string"),
         ("gpu prefs blacklist add", "The deploy ladder will never attempt it.", "string"),
-        ("gpu prefs fully-blacklisted helper", "is now blacklisted on BOTH clouds", "string"),
-        ("gpu prefs prune", "stale pref(s) for GPU ids no longer in the catalog", "string"),
+        ("gpu prefs favorites removed migration (2026-09-27)", "Removed the retired GPU favorites list", "string"),
+        ("gpu prefs prune", "stale blacklist entr(y/ies) for GPU ids no longer in the catalog", "string"),
     ],
     "backend.gpu_stats": [
         ("gpu stats store filename", "gpu_stats.json", "string"),
@@ -829,12 +836,17 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-26 (user mandate): the trusted-pair helper used by the stall
         # history to decide whether a stall should be blamed on the URL.
         ("gpu stats trusted-pair helper (2026-09-26)", "A pair is TRUSTED (high-performing)", "string"),
+        # 2026-09-27 (user mandate): the Wilson boot-success score that now
+        # drives GPU auto-selection, plus the performance reset.
+        ("gpu stats wilson score (2026-09-27)", "The Wilson score-interval LOWER bound", "string"),
+        ("gpu stats performance reset (2026-09-27)", "GPU performance data RESET by the user", "string"),
     ],
     # 2026-09-24 (user request): automatic boot-failure cooldowns.
     "backend.gpu_cooldowns": [
         ("gpu cooldowns store filename", "gpu_cooldowns.json", "string"),
         ("gpu cooldowns started", "COOLDOWN STARTED", "string"),
         ("gpu cooldowns success reset", "streak reset to 0, escalation level reset to base", "string"),
+        ("gpu cooldowns full reset (2026-09-27)", "GPU cooldowns RESET by the user", "string"),
     ],
 }
 

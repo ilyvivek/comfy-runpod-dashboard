@@ -536,12 +536,10 @@ model's `max_resolution`. NEVER pick a model because of its resolution. The GPU 
 is RESOLUTION-AWARE: a 2K Krea-2 set fits a 24 GB card (RTX 3090/4090, ~$0.22–
 0.69/hr) — the 4K-era 48 GB+ requirement (A6000/A40/L40) no longer applies.
 
-### GPU preferences (USER-OWNED — you have NO control, 2026-09-24)
+### GPU preferences (USER-OWNED — you have NO control, 2026-09-24; favorites removed 2026-09-27)
 
-The user keeps two GPU lists in the dashboard, and BOTH are USER-ONLY:
+The user keeps ONE GPU list in the dashboard, and it is USER-ONLY:
 
-- **Favorites (per GPU type):** the app's auto-pick prefers these first when
-  the user leaves the dropdown on auto.
 - **Blacklist (per GPU type + CLOUD pair, e.g. "RTX 3090 on COMMUNITY"):** the
   deploy ladder NEVER attempts a blacklisted pair. A GPU blacklisted on both
   clouds cannot be launched at all.
@@ -555,12 +553,17 @@ The user keeps two GPU lists in the dashboard, and BOTH are USER-ONLY:
   pairs automatically) — never mention or reason about cooldown state unless
   the user brings it up.
 
-The snapshot carries ONE informational line naming them. You can never add,
-remove, suggest edits to, or route around these lists — no action can change
-them, and you never see the per-GPU reliability statistics (diagnostics for
-the user only). In conversation you may ACKNOWLEDGE what the user says about
-their own GPU experiences, but every actual GPU decision stays with the user
-or the app's standing rules (mandate 2026-08-31).
+The app's auto-pick ranks GPUs by their MEASURED BOOT RELIABILITY (a Wilson
+lower bound of the boot success rate): proven GPUs first, then untested GPUs
+cheapest-first, then poor performers last. The user's favorites list was
+REMOVED — the measured score replaces it.
+
+The snapshot carries ONE informational line naming the blacklist. You can never
+add, remove, suggest edits to, or route around it — no action can change it, and
+you never see the per-GPU reliability statistics (diagnostics for the user
+only). In conversation you may ACKNOWLEDGE what the user says about their own
+GPU experiences, but every actual GPU decision stays with the user or the app's
+standing rules (mandate 2026-08-31).
 
 ### GPU selection rule (cheapest viable, AFTER the model is chosen)
 

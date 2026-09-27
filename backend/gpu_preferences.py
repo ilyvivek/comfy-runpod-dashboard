@@ -1,18 +1,24 @@
-"""GPU favorites + blacklist — USER-OWNED GPU selection preferences (2026-09-24).
+"""GPU blacklist + boot-failure threshold — USER-OWNED GPU selection preferences.
 
 The user reports some GPU types / clouds give unstable pods (slow ComfyUI or
-model downloads). This module stores the user's own lists:
+model downloads). This module stores the user's own settings:
 
-- FAVORITES: per GPU TYPE (e.g. "NVIDIA GeForce RTX 4090"). A favorite GPU type
-  is trusted on ANY cloud. Auto-selection prefers favorites (cheapest first)
-  and only falls back to the general GPU pool when no favorite is available.
 - BLACKLIST: per (GPU TYPE + CLOUD) PAIR (e.g. "NVIDIA GeForce RTX 3090" on
   "COMMUNITY"). The deploy ladder NEVER attempts a blacklisted pair. The same
   GPU type on the other cloud stays allowed (user decision 2026-09-24).
+- BOOT-FAILURE THRESHOLD: a pod session is a BOOT FAILURE when its whole
+  startup (deploy -> ComfyUI ready) took longer than this. USER-OWNED, editable
+  in the UI. Two consecutive boot failures put a pair on an automatic cooldown
+  (backend/gpu_cooldowns.py).
 
-Both lists are USER-ONLY: the AI agent can never add/remove entries and never
-picks GPUs at all (user mandate 2026-08-31). Nothing here kills or terminates
-pods — this only reorders/skips deploy ATTEMPTS (AGENTS.md 5a untouched).
+FAVORITES WERE REMOVED (2026-09-27, user mandate): GPU auto-selection is now
+driven entirely by the measured performance ratio in backend/gpu_stats.py
+(proven pairs first, untested pairs cheapest-first, poor pairs last). A stored
+"favorites" key from an older version is dropped on load.
+
+Both remaining settings are USER-ONLY: the AI agent can never add/remove entries
+and never picks GPUs at all (user mandate 2026-08-31). Nothing here kills or
+terminates pods — this only reorders/skips deploy ATTEMPTS (AGENTS.md 5a).
 
 Storage: ONE JSON file next to the exe (same pattern as model_blacklist.json).
 All log messages are prefixed [GpuPrefs] and written in plain English.
@@ -37,13 +43,12 @@ def _prefs_path() -> Path:
 
 
 def _empty_store() -> dict[str, Any]:
-    # favorites: list of GPU ids (types). blacklist: dict keyed
-    # "<gpu id>|<CLOUD>" -> entry. added_ts kept for the UI tooltip.
-    # boot_failure_threshold_s (user request 2026-09-24): a pod session is a
-    # BOOT FAILURE when its whole startup (deploy -> ComfyUI ready) took
-    # longer than this. USER-OWNED, editable in the UI. Two consecutive boot
-    # failures put a pair on an automatic cooldown (backend/gpu_cooldowns.py).
-    return {"favorites": [], "blacklist": {}, "boot_failure_threshold_s": 180.0}
+    # blacklist: dict keyed "<gpu id>|<CLOUD>" -> entry. added_ts kept for the
+    # UI tooltip. boot_failure_threshold_s (user request 2026-09-24): a pod
+    # session is a BOOT FAILURE when its whole startup (deploy -> ComfyUI ready)
+    # took longer than this. USER-OWNED, editable in the UI. Two consecutive
+    # boot failures put a pair on an automatic cooldown (backend/gpu_cooldowns.py).
+    return {"blacklist": {}, "boot_failure_threshold_s": 180.0}
 
 
 def load() -> dict[str, Any]:
@@ -57,10 +62,18 @@ def load() -> dict[str, Any]:
             return _empty_store()
         base = _empty_store()
         base.update(data)
-        if not isinstance(base.get("favorites"), list):
-            base["favorites"] = []
         if not isinstance(base.get("blacklist"), dict):
             base["blacklist"] = {}
+        # MIGRATION (2026-09-27): the favorites list was removed — drop the
+        # stored key once and persist the cleanup so it never comes back.
+        if "favorites" in base:
+            dropped = base.pop("favorites")
+            logger.info(
+                "[GpuPrefs] Removed the retired GPU favorites list (%d entr(y/ies)) — "
+                "auto-selection now uses the measured performance ratio.",
+                len(dropped) if isinstance(dropped, list) else 0,
+            )
+            save(base)
         return base
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("[GpuPrefs] Could not read %s (%s) — starting empty.", path, exc)
@@ -75,8 +88,8 @@ def save(data: dict[str, Any]) -> None:
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         tmp.replace(path)
         logger.info(
-            "[GpuPrefs] Saved: %d favorite GPU type(s), %d blacklisted GPU/cloud pair(s) -> %s",
-            len(data.get("favorites", [])), len(data.get("blacklist", {})), path,
+            "[GpuPrefs] Saved: %d blacklisted GPU/cloud pair(s) -> %s",
+            len(data.get("blacklist", {})), path,
         )
     except OSError as exc:
         logger.error("[GpuPrefs] Could not write %s: %s", path, exc)
@@ -124,11 +137,6 @@ def set_boot_failure_threshold_s(seconds: float) -> dict[str, Any]:
     return {"ok": True, "boot_failure_threshold_s": seconds}
 
 
-def favorite_ids() -> list[str]:
-    """Return the favorite GPU type ids (order preserved)."""
-    return [g for g in load().get("favorites", []) if isinstance(g, str) and g.strip()]
-
-
 def blacklisted_pairs() -> set[str]:
     """Return the set of blacklisted '<gpu id>|<CLOUD>' pair keys."""
     return set(load().get("blacklist", {}).keys())
@@ -145,38 +153,8 @@ def gpu_fully_blacklisted(gpu_id: str) -> bool:
     return all(_pair_key(gpu_id, c) in keys for c in CLOUDS)
 
 
-def add_favorite(gpu_id: str, label: str = "") -> dict[str, Any]:
-    """Add a GPU type to favorites (removes it from the blacklist defensively)."""
-    gpu_id = _norm(gpu_id)
-    if not gpu_id:
-        return {"ok": False, "error": "No GPU id given."}
-    data = load()
-    if gpu_id not in data["favorites"]:
-        data["favorites"].append(gpu_id)
-    # Defensive: a favorite type must never stay blacklisted anywhere.
-    removed = [k for k in data["blacklist"] if k.split("|", 1)[0] == gpu_id]
-    for k in removed:
-        del data["blacklist"][k]
-        logger.info("[GpuPrefs] Favorite added — removed stale blacklist pair '%s'.", k)
-    save(data)
-    logger.info("[GpuPrefs] GPU type favorited: %s (%s). Auto-select now prefers it.", gpu_id, label or "?")
-    return {"ok": True, "favorites": data["favorites"], "blacklist": data["blacklist"]}
-
-
-def remove_favorite(gpu_id: str) -> dict[str, Any]:
-    """Remove a GPU type from favorites."""
-    gpu_id = _norm(gpu_id)
-    data = load()
-    if gpu_id not in data["favorites"]:
-        return {"ok": False, "error": f"'{gpu_id}' is not a favorite."}
-    data["favorites"].remove(gpu_id)
-    save(data)
-    logger.info("[GpuPrefs] Favorite removed: %s.", gpu_id)
-    return {"ok": True, "favorites": data["favorites"], "blacklist": data["blacklist"]}
-
-
 def add_blacklist(gpu_id: str, cloud: str, label: str = "", reason: str = "") -> dict[str, Any]:
-    """Blacklist one GPU type + cloud pair (removes favorite status defensively)."""
+    """Blacklist one GPU type + cloud pair (the deploy ladder never attempts it)."""
     gpu_id = _norm(gpu_id)
     cloud = str(cloud or "").strip().upper()
     if not gpu_id or cloud not in CLOUDS:
@@ -191,13 +169,9 @@ def add_blacklist(gpu_id: str, cloud: str, label: str = "", reason: str = "") ->
         "added_ts": time.time(),
     }
     data["blacklist"][key] = entry
-    # Defensive: a fully-blacklisted type can no longer be a favorite.
-    if gpu_id in data["favorites"] and gpu_fully_blacklisted(gpu_id):
-        data["favorites"].remove(gpu_id)
-        logger.info("[GpuPrefs] GPU %s is now blacklisted on BOTH clouds — removed from favorites.", gpu_id)
     save(data)
     logger.info("[GpuPrefs] Blacklisted pair: %s on %s (%s). The deploy ladder will never attempt it.", gpu_id, cloud, entry["reason"])
-    return {"ok": True, "favorites": data["favorites"], "blacklist": data["blacklist"]}
+    return {"ok": True, "blacklist": data["blacklist"]}
 
 
 def remove_blacklist(gpu_id: str, cloud: str) -> dict[str, Any]:
@@ -211,21 +185,19 @@ def remove_blacklist(gpu_id: str, cloud: str) -> dict[str, Any]:
     del data["blacklist"][key]
     save(data)
     logger.info("[GpuPrefs] Blacklist removed: %s on %s.", gpu_id, cloud)
-    return {"ok": True, "favorites": data["favorites"], "blacklist": data["blacklist"]}
+    return {"ok": True, "blacklist": data["blacklist"]}
 
 
 def prune_unknown(valid_ids: list[str]) -> int:
-    """Drop prefs for GPU ids no longer in the live catalog. Returns pruned count."""
+    """Drop blacklist entries for GPU ids no longer in the live catalog."""
     valid = {_norm(v) for v in (valid_ids or []) if _norm(v)}
     if not valid:
         return 0
     data = load()
-    before_f = len(data["favorites"])
     before_b = len(data["blacklist"])
-    data["favorites"] = [g for g in data["favorites"] if _norm(g) in valid]
     data["blacklist"] = {k: v for k, v in data["blacklist"].items() if _norm(k.split("|", 1)[0]) in valid}
-    pruned = (before_f - len(data["favorites"])) + (before_b - len(data["blacklist"]))
+    pruned = before_b - len(data["blacklist"])
     if pruned:
         save(data)
-        logger.info("[GpuPrefs] Pruned %d stale pref(s) for GPU ids no longer in the catalog.", pruned)
+        logger.info("[GpuPrefs] Pruned %d stale blacklist entr(y/ies) for GPU ids no longer in the catalog.", pruned)
     return pruned

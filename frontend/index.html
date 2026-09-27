@@ -353,22 +353,23 @@
                     <p class="hint" id="stray-pods-clear-hint">✓ No stray pods — everything on your account is either offline or this session's own pod.</p>
                 </div>
 
-                <!-- GPU RELIABILITY (user request 2026-09-24): per GPU+cloud numbers
-                     (launches, avg boot time, stalls, pass/fail) so the USER can
-                     decide which GPUs to favorite or blacklist. DIAGNOSTICS ONLY —
-                     the app never reads these numbers to make decisions. -->
+                <!-- GPU RELIABILITY (user request 2026-09-24; score 2026-09-27): per
+                     GPU+cloud numbers (score, launches, avg boot, stalls, pass/fail).
+                     The SCORE is the Wilson boot-success lower bound the app now uses
+                     to rank GPUs (proven first, untested cheapest-first, poor last). -->
                 <div class="glass card" id="gpu-stats-card" hidden>
                     <h2 class="card-title"><span class="title-accent"></span>GPU reliability</h2>
-                    <p class="hint">How each GPU + cloud combo has behaved for you. Use this to decide favorites (★) and blacklist (🚫) picks in Launch settings.</p>
+                    <p class="hint">How each GPU + cloud combo has behaved for you. The app auto-picks by the score (proven first, untested cheapest-first, poor last); use 🚫 to blacklist a pair it must never attempt.</p>
                     <div class="gpu-pref-row">
                         <select id="gpu-stats-sort" class="input input-inline" title="Sort the rows">
-                            <option value="ratio">Success / failure ratio</option>
+                            <option value="ratio">Performance score</option>
                             <option value="avg_boot">Avg boot time</option>
                             <option value="name">Name</option>
                             <option value="price">Price</option>
                             <option value="vram">VRAM</option>
                         </select>
                         <button class="btn btn-ghost btn-small" id="gpu-stats-sort-dir" title="Toggle ascending / descending">↑ Asc</button>
+                        <button class="btn btn-ghost btn-small" id="btn-gpu-reset" title="Wipe every GPU's reliability stats and cooldowns so auto-selection starts fresh (both files are backed up first).">↺ Reset performance</button>
                     </div>
                     <div id="gpu-stats-rows"></div>
                 </div>
@@ -384,11 +385,10 @@
                         <label class="field-label" for="gpu-select">GPU tier</label>
                         <select id="gpu-select" class="input"></select>
 
-                        <!-- GPU FAVORITES / BLACKLIST (user request 2026-09-24): act on
-                             the currently selected GPU. Favorite = auto-select prefers
-                             it. Blacklist picks a cloud pair the ladder never attempts. -->
+                        <!-- GPU BLACKLIST (user request 2026-09-24; favorites removed
+                             2026-09-27): acts on the currently selected GPU. The
+                             blacklist picks a cloud pair the ladder never attempts. -->
                         <div class="gpu-pref-row">
-                            <button class="btn btn-ghost btn-small" id="btn-gpu-favorite" title="Auto-select will prefer this GPU type (any cloud)">★ Favorite</button>
                             <select id="gpu-blacklist-cloud" class="input input-inline" title="Which cloud to block">
                                 <option value="COMMUNITY">Community</option>
                                 <option value="SECURE">Secure</option>

@@ -178,6 +178,30 @@ def clear(gpu_id: str, cloud: str) -> dict[str, Any]:
     return {"ok": False, "error": f"'{key}' has no cooldown entry."}
 
 
+def reset() -> dict[str, Any]:
+    """Wipe ALL cooldowns + streaks (user action — start fresh).
+
+    Called together with the GPU performance reset so a fresh start is truly
+    fresh: no pair is skipped for a cooldown that was earned from the old data.
+    The old file is backed up first. USER-ONLY — the AI can never call this.
+    """
+    path = _cooldowns_path()
+    backup_name = ""
+    try:
+        if path.exists():
+            backup = path.with_name(path.name + f".bak-{time.strftime('%Y%m%d-%H%M%S')}")
+            path.replace(backup)
+            backup_name = backup.name
+    except OSError as exc:
+        logger.warning("[GpuCooldown] Could not back up %s before reset (%s) — continuing.", path, exc)
+    save(_empty_store())
+    logger.warning(
+        "[GpuCooldown] GPU cooldowns RESET by the user — all cooldowns and streaks cleared%s.",
+        f" (backup: {backup_name})" if backup_name else "",
+    )
+    return {"ok": True, "backup": backup_name}
+
+
 def prune_unknown(valid_ids: list[str]) -> int:
     """Drop cooldown entries for GPU ids no longer in the live catalog."""
     valid = {str(v).strip() for v in (valid_ids or []) if str(v).strip()}

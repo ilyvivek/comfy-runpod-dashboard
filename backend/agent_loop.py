@@ -834,9 +834,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         #   STRICT MODE (user toggle "Use ONLY my picked GPU"): only the user's
         #   own pick is tried; a sold-out pick fails honestly instead of
         #   substituting another GPU.
-        #   Normal mode: the ladder walks the user's pick, then the user's
-        #   FAVORITES (cheapest first), then the general pool. Blacklisted
-        #   GPU+cloud pairs are never attempted.
+        #   Normal mode: the ladder walks the user's pick, then the measured
+        #   GPU performance order (proven pairs first, untested cheapest-first,
+        #   poor last). Blacklisted GPU+cloud pairs are never attempted.
         gpu_id = str(_server_user_gpu_id or "").strip()
         chosen = None
         candidates = await _build_launch_candidates()
@@ -845,9 +845,8 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # is removed from the candidate list; a partially blacklisted type
         # stays (create_pod drops just the blocked cloud pair).
         try:
-            from backend.gpu_preferences import blacklisted_pairs, favorite_ids, pair_key
+            from backend.gpu_preferences import blacklisted_pairs, pair_key
             _black_keys = blacklisted_pairs()
-            _fav_ids = set(favorite_ids())
             if _black_keys:
                 _before = len(candidates)
                 candidates = [
@@ -867,7 +866,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     )
         except Exception as _gp_exc:
             logger.warning("[AgentLoop] GPU preferences unavailable (%s) — launching without blacklist filtering.", _gp_exc)
-            _black_keys, _fav_ids = set(), set()
+            _black_keys = set()
         # COOLDOWN FILTER (user request 2026-09-24): pairs on an AUTOMATIC
         # boot-failure cooldown are removed from the AUTO-PICK candidates so
         # the next GPU in line gets tried (more data about more GPUs). A GPU
@@ -900,20 +899,30 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     chosen.get("label") or gpu_id,
                 )
         if not chosen:
-            # APP AUTO-PICK (the app decides, not the AI): VRAM-aware cheapest
-            # GPU that can run the queued models (fix 2026-08-29 — never the
-            # bare cheapest; a Krea-2/Flux set must not land on a 6 GB card).
-            # FAVORITES FIRST (user request 2026-09-24): among the eligible
-            # GPUs, the user's favorites are ordered before the general pool.
+            # APP AUTO-PICK (the app decides, not the AI): VRAM-aware GPU that
+            # can run the queued models (fix 2026-08-29 — never the bare
+            # cheapest; a Krea-2/Flux set must not land on a 6 GB card).
+            # PERFORMANCE ORDER (2026-09-27): among the eligible GPUs, order by
+            # the measured Wilson boot-success score — proven pairs first,
+            # untested pairs cheapest-first, poor pairs last; price breaks ties.
             min_vram = _min_vram_for_job_sets(per_job_sets) if per_job_sets else _min_vram_for_models(models)
             eligible = [g for g in candidates if (g.get("vram_gb") or 0) >= min_vram] if min_vram > 0 else list(candidates)
-            _fav_eligible = [g for g in eligible if g.get("id") in _fav_ids]
-            if _fav_eligible:
-                logger.info(
-                    "[AgentLoop] App auto-pick prefers the user's GPU favorites: %s.",
-                    [g.get("label") for g in _fav_eligible[:4]],
+
+            def _type_price(g: dict[str, Any]) -> float:
+                return min(
+                    g.get("community_price") or g.get("cost_per_hr") or 0.0,
+                    g.get("secure_price") or g.get("cost_per_hr") or 0.0,
                 )
-                eligible = _fav_eligible + [g for g in eligible if g.get("id") not in _fav_ids]
+
+            try:
+                from backend.gpu_stats import type_sort_key as _type_sort_key
+                eligible = sorted(eligible, key=lambda g: _type_sort_key(g.get("id", ""), _type_price(g)))
+                logger.info(
+                    "[AgentLoop] App auto-pick GPU performance order: %s.",
+                    [g.get("label") for g in eligible[:4]],
+                )
+            except Exception as _gs_exc:  # never let the score break a launch
+                logger.warning("[AgentLoop] GPU performance score unavailable (%s) — using the plain candidate order.", _gs_exc)
             chosen = eligible[0] if eligible else None
             if not chosen and min_vram > 0:
                 # No catalog GPU meets the floor — log clearly and fall back to
