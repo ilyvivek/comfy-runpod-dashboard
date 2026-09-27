@@ -3613,6 +3613,39 @@ def _normalize_plan_steps(plan: list[Any]) -> tuple[bool, str]:
     return True, ""
 
 
+def _diagnose_plan_block(raw: str) -> str:
+    """Plain-English diagnosis of WHY an app-plan block could not be scanned.
+
+    DIAGNOSTIC ONLY (2026-09-27, user request): the plan parser accepts a block
+    only when a string-aware, brace-balanced JSON object can be scanned from its
+    first '{'. When that scan fails the whole block is dropped and the user sees
+    "the plan could not be decoded". This helper counts the structural
+    characters so the exact break is obvious in the log:
+      - an ODD number of double quotes means an unescaped quote inside a value
+        (e.g. an inch-mark like 5'5") flipped the scanner's string state, so the
+        closing brace was never seen;
+      - balanced quotes but UNBALANCED braces/brackets means the block was cut
+        off mid-object (truncated output).
+    """
+    quotes = raw.count('"')
+    opens = raw.count("{") + raw.count("[")
+    closes = raw.count("}") + raw.count("]")
+    quote_note = (
+        "ODD — an unescaped quote inside a value is the likely cause"
+        if quotes % 2
+        else "even"
+    )
+    brace_note = (
+        "UNBALANCED — the block looks truncated mid-object"
+        if opens != closes
+        else "balanced"
+    )
+    return (
+        f"length={len(raw)} chars, double-quotes={quotes} ({quote_note}), "
+        f"open-braces/brackets={opens}, close-braces/brackets={closes} ({brace_note})"
+    )
+
+
 def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, list[dict[str, Any]], str]:
     """Split proposed ```app-actions and ```app-plan blocks out of the reply.
 
@@ -3650,6 +3683,10 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
             logger.warning(
                 "[Assistant] An app-plan fence is present but its content is NOT JSON (starts with: %.120r) — flagging for an honest retry.",
                 raw_fence,
+            )
+            logger.warning(
+                "[Assistant] REJECTED PLAN BLOCK — diagnosis: %s. Full raw block follows so the exact break is visible:\n%s",
+                _diagnose_plan_block(raw_fence), raw_fence,
             )
             cleaned = _PLAN_FENCE_RE.sub("", reply).strip()
             return cleaned, [], True, (
@@ -3710,6 +3747,10 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
                 logger.warning(
                     "[Assistant] Plan block was invalid JSON (%s) — flagging for a retry. Raw: %.300s",
                     error_text or "not a JSON object with a plan list", json_text,
+                )
+                logger.warning(
+                    "[Assistant] REJECTED PLAN BLOCK — diagnosis: %s. Full raw block follows so the exact break is visible:\n%s",
+                    _diagnose_plan_block(json_text), json_text,
                 )
     if len(plan_blocks) > 1:
         logger.info("[Assistant] The reply contained %d app-plan block(s) — merged into one %d-step plan.", len(plan_blocks), len(plan))

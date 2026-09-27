@@ -745,6 +745,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("experiment two-part check (2026-09-27)", "A TEST IS A TWO-PART CHECK", "string"),
         ("held-constant-this-batch line (2026-09-27)", "Held constant this batch:", "string"),
         ("preference-regression lesson (2026-09-27)", "PREFERENCE-REGRESSION LESSON", "string"),
+        # 2026-09-27 (user request): when the plan parser rejects an app-plan
+        # block, it now logs a plain-English diagnosis (quote/brace balance) plus
+        # the FULL raw block, so the exact break is visible in dashboard.log.
+        ("rejected plan block diagnosis (2026-09-27)", "REJECTED PLAN BLOCK — diagnosis:", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-09-25 (regression fix, seen live): a generation request must fetch
