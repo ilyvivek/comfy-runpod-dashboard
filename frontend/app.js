@@ -2814,12 +2814,31 @@ function renderCharacterCard(c) {
 }
 
 /* ---------- Body types ---------- */
+// The EIGHT physique attributes a body type describes (user decision 2026-09-27):
+// a body type is the BODY only — a descriptive label/name + gender + these eight
+// free-text body-part descriptions. No person attributes (race, skin tone, hair,
+// eyes, age, height) belong to a body type.
+const BODY_TYPE_ATTRS = ["arms", "breasts", "waist", "back", "glutes", "thighs", "hamstrings", "calves"];
+
+function collectBodyTypeAttrs() {
+    const out = {};
+    for (const k of BODY_TYPE_ATTRS) {
+        const el = $(`body-type-attr-${k}`);
+        if (el) out[k] = el.value.trim();
+    }
+    return out;
+}
+
 function openBodyTypeModal(rec) {
     bodyTypeEditingId = rec ? rec.id : null;
     $("body-type-modal-title").textContent = rec ? `Edit body type — ${rec.name}` : "New body type";
     $("body-type-name").value = rec ? (rec.name || "") : "";
     $("body-type-gender").value = rec ? (rec.gender || "") : "";
-    $("body-type-physique").value = rec ? (rec.physique || "") : "";
+    const attrs = (rec && rec.attributes) || {};
+    for (const k of BODY_TYPE_ATTRS) {
+        const el = $(`body-type-attr-${k}`);
+        if (el) el.value = attrs[k] || "";
+    }
     $("body-type-base-family").value = rec ? (rec.base_family || "") : "";
     renderPhysiqueLoraRows("body-type-physique-loras", rec ? rec.physique_loras : []);
     $("body-type-ranges").value = rec && rec.ranges ? Object.entries(rec.ranges).map(([k, v]) => `${k}: ${v}`).join("\n") : "";
@@ -2846,7 +2865,7 @@ async function saveBodyType() {
     const payload = {
         name: $("body-type-name").value.trim(),
         gender: $("body-type-gender").value,
-        physique: $("body-type-physique").value.trim(),
+        attributes: collectBodyTypeAttrs(),
         base_family: $("body-type-base-family").value.trim(),
         physique_loras: collectPhysiqueLoras("body-type-physique-loras"),
         ranges: parseRanges($("body-type-ranges").value),
@@ -2871,9 +2890,9 @@ async function saveBodyType() {
 }
 
 async function randomizeBodyTypeName() {
-    const attrs = { gender: $("body-type-gender").value, build: $("body-type-physique").value.trim() };
+    const attrs = Object.assign({ gender: $("body-type-gender").value }, collectBodyTypeAttrs());
     try {
-        const res = await api("/api/characters/suggest-name", { method: "POST", body: JSON.stringify({ attributes: attrs }) });
+        const res = await api("/api/characters/suggest-name", { method: "POST", body: JSON.stringify({ attributes: attrs, kind: "body_type" }) });
         if (res && res.ok && res.name) {
             $("body-type-name").value = res.name;
             log(`AI suggested name: ${res.name}`, "ok");
@@ -2916,7 +2935,10 @@ function renderBodyTypeCard(b) {
     if (b.gender) bits.push(b.gender);
     if (b.base_family) bits.push(b.base_family);
     if (b.physique_loras && b.physique_loras.length) bits.push(`${b.physique_loras.length} physique LoRA(s)`);
-    if (b.physique) bits.push(b.physique.slice(0, 80));
+    const _attrs = b.attributes || {};
+    const _attrKeys = Object.keys(_attrs).filter((k) => _attrs[k]);
+    if (_attrKeys.length) bits.push(_attrKeys.join(", "));
+    else if (b.physique) bits.push(b.physique.slice(0, 80));
     sub.textContent = bits.join(" · ") || "no physique yet";
     info.appendChild(nm);
     info.appendChild(sub);

@@ -6,9 +6,13 @@ looks like a DIFFERENT person with the same body. This is the INVERSE of a
 character (which locks the person).
 
 A body type stores:
-- a LOCKED physique descriptor (hips, waist, thighs, glutes, breast size/shape,
-  areolae, muscle tone, skin texture);
-- optional per-attribute RANGES for novelty (e.g. breast size 3-5) — the app/AI
+- a descriptive LABEL/NAME (the body type's label in the library);
+- a GENDER;
+- a LOCKED physique described by EIGHT body-part attributes — arms, breasts,
+  waist, back, glutes, thighs, hamstrings, calves — each a FREE-TEXT description
+  the AI writes on creation and refinement (user decision 2026-09-27: no fixed
+  subattributes, no per-attribute negatives);
+- optional per-attribute RANGES for novelty (e.g. breasts 3-5) — the app/AI
   samples within the range each generation;
 - the FREE attributes that MUST vary every generation (face, hair, eye color,
   exact skin tone, seed) — this is what makes each image a different person.
@@ -43,10 +47,15 @@ BODY_TYPES_FILENAME = "body_types.json"
 _ID_RE = re.compile(r"[^a-z0-9_]+")
 _ID_MAX = 40
 
-# The physique attributes a body type locks (custom attributes are allowed).
+# The physique attributes a body type locks (user decision 2026-09-27): the
+# body type describes the BODY only — a descriptive label/name + gender + these
+# EIGHT body-part attributes. Each attribute is a FREE-TEXT description the AI
+# writes on creation and refinement (no fixed subattributes, no per-attribute
+# negatives). A body type is the INVERSE of a character: the physique is locked
+# while the person (face, hair, eye color, exact skin tone, seed) varies.
 DEFAULT_PHYSIQUE_ATTRIBUTES = (
-    "hips", "waist", "thighs", "glutes", "breast_size", "breast_shape",
-    "areolae", "muscle_tone", "skin_texture",
+    "arms", "breasts", "waist", "back", "glutes", "thighs", "hamstrings",
+    "calves",
 )
 
 # The attributes that MUST vary every generation (the "different person" part).

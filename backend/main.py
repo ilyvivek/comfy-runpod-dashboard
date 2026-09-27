@@ -2075,7 +2075,10 @@ async def characters_create(payload: dict[str, Any]) -> dict[str, Any]:
 @app.post("/api/characters/suggest-name")
 async def characters_suggest_name(payload: dict[str, Any]) -> dict[str, Any]:
     from backend.characters import suggest_name
-    return await suggest_name((payload or {}).get("attributes") or {})
+    _p = payload or {}
+    # kind="body_type" asks for a short descriptive physique LABEL instead of a
+    # person first name (user decision 2026-09-27).
+    return await suggest_name(_p.get("attributes") or {}, kind=str(_p.get("kind") or "character"))
 
 
 @app.post("/api/characters/{char_id}")

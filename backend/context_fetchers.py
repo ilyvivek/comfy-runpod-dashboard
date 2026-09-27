@@ -821,12 +821,20 @@ def _character_summary_line(c: dict[str, Any]) -> str:
 
 
 def _body_type_summary_line(b: dict[str, Any]) -> str:
-    """One token-efficient line for a body type."""
+    """One token-efficient line for a body type.
+
+    A body type's physique is the EIGHT body-part attributes (arms, breasts,
+    waist, back, glutes, thighs, hamstrings, calves) — the summary lists which
+    are described; fetch body_type_get for the full text.
+    """
     bits = [str(b.get("id") or "?")]
     bits.append(str(b.get("name") or "(unnamed)"))
     if b.get("gender"):
         bits.append(str(b["gender"]))
-    if b.get("physique"):
+    attrs = b.get("attributes") or {}
+    if attrs:
+        bits.append("physique: " + ", ".join(str(k) for k in attrs.keys()))
+    elif b.get("physique"):
         bits.append(str(b["physique"])[:60])
     if b.get("ranges"):
         bits.append("ranges:" + ",".join(str(k) for k in b["ranges"].keys()))
@@ -908,10 +916,13 @@ async def _f_body_type_get(query: str, seen: set[str]) -> FetcherResult:
         lines.append(f"  gender: {b['gender']}")
     if b.get("base_family"):
         lines.append(f"  base family (PINNED): {b['base_family']} — pick a base model of this family so the physique LoRAs apply")
+    attrs = b.get("attributes") or {}
+    if attrs:
+        lines.append("  physique (LOCKED — apply every attribute verbatim):")
+        for k, v in attrs.items():
+            lines.append(f"    {k}: {v}")
     if b.get("physique"):
-        lines.append(f"  physique (LOCKED): {b['physique']}")
-    if b.get("attributes"):
-        lines.append("  attributes: " + "; ".join(f"{k}={v}" for k, v in b["attributes"].items()))
+        lines.append(f"  physique summary: {b['physique']}")
     if b.get("ranges"):
         lines.append("  ranges (sample within each): " + "; ".join(f"{k}: {v}" for k, v in b["ranges"].items()))
     if b.get("free_attributes"):

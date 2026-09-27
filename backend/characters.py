@@ -377,6 +377,13 @@ _NAME_SYSTEM = (
     "no punctuation, no quotes, no explanation, no other words."
 )
 
+# BODY TYPES (user decision 2026-09-27): a body type's name is a DESCRIPTIVE
+# LABEL for the physique, not a person name.
+_BODY_TYPE_NAME_SYSTEM = (
+    "You label body types. Reply with ONE short descriptive label (2-4 words) "
+    "for the physique — no punctuation, no quotes, no explanation, no other words."
+)
+
 
 def _attributes_line(attributes: dict[str, Any]) -> str:
     """Render the attributes as a compact one-line description for the model."""
@@ -392,13 +399,17 @@ def _attributes_line(attributes: dict[str, Any]) -> str:
     return "; ".join(parts)
 
 
-async def suggest_name(attributes: dict[str, Any]) -> dict[str, Any]:
+async def suggest_name(attributes: dict[str, Any], kind: str = "character") -> dict[str, Any]:
     """Ask the model for ONE name matching the attributes (COMPACT request).
 
     USER REQUEST (2026-09-27): the name should match the character's attributes
     (race, skin tone, build, hair, eyes, ...). The request is deliberately TINY —
     a one-line system instruction + a one-line attribute list — NOT the full
     assistant system prompt, so it costs only a few tokens.
+
+    BODY TYPES (user decision 2026-09-27): a body type's name is a DESCRIPTIVE
+    LABEL for the physique, not a person name — pass kind="body_type" to get a
+    short descriptive label instead of a first name.
 
     Returns {"ok": True, "name": "..."} or {"ok": False, "error": "..."}.
     """
@@ -408,15 +419,18 @@ async def suggest_name(attributes: dict[str, Any]) -> dict[str, Any]:
     key = fresh_env_key("OPENROUTER_API_KEY")
     if not key:
         return {"ok": False, "error": "OPENROUTER_API_KEY is not set in .env."}
+    is_body = str(kind or "").strip().lower() == "body_type"
     attrs = attributes or {}
     line = _attributes_line(attrs)
     if not line:
-        line = "no attributes given — pick any realistic first name"
-    user_msg = f"Attributes: {line}. Give one first name that fits."
+        line = ("no attributes given — pick any short descriptive physique label"
+                if is_body else "no attributes given — pick any realistic first name")
+    user_msg = (f"Attributes: {line}. Give one short descriptive physique label that fits."
+                if is_body else f"Attributes: {line}. Give one first name that fits.")
     payload = {
         "model": OPENROUTER_MODEL,
         "messages": [
-            {"role": "system", "content": _NAME_SYSTEM},
+            {"role": "system", "content": _BODY_TYPE_NAME_SYSTEM if is_body else _NAME_SYSTEM},
             {"role": "user", "content": user_msg},
         ],
         # TOKEN BUDGET (fix 2026-09-27, seen live): the active model is a
@@ -445,8 +459,12 @@ async def suggest_name(attributes: dict[str, Any]) -> dict[str, Any]:
         # yields an empty list and [0] raised "list index out of range".
         lines = text.strip().splitlines()
         name = lines[0].strip().strip('"').strip("'").strip(".").strip() if lines else ""
-        # Keep only the first word (a name), drop any stray words.
-        name = name.split()[0] if name.split() else ""
+        if is_body:
+            # A body-type label may be a short phrase — keep up to 4 words.
+            name = " ".join(name.split()[:4])
+        else:
+            # Keep only the first word (a name), drop any stray words.
+            name = name.split()[0] if name.split() else ""
         if not name:
             return {"ok": False, "error": "The model returned no name."}
         logger.info("[Characters] Suggested name '%s' for attributes: %s", name, line)

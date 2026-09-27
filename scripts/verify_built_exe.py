@@ -41,6 +41,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (Mods_to_make.md line 11): saved "locked person" characters.
         ("characters module (2026-09-27)", "Created character", "string"),
         ("character name suggestion (2026-09-27)", "Suggested name", "string"),
+        # 2026-09-27 (user decision): a body type's name is a descriptive LABEL,
+        # not a person name.
+        ("body type name label (2026-09-27)", "You label body types", "string"),
         ("character revert (2026-09-27)", "Reverted character", "string"),
         # 2026-09-27 (physique-LoRA feature): the pinned base-model family field.
         ("character base family (2026-09-27)", "base_family", "string"),
@@ -76,6 +79,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("body type revert (2026-09-27)", "Reverted body type", "string"),
         # 2026-09-27 (physique-LoRA feature): the pinned base-model family field.
         ("body type base family (2026-09-27)", "base_family", "string"),
+        # 2026-09-27 (user decision): a body type's physique is the EIGHT
+        # body-part attributes (arms, breasts, waist, back, glutes, thighs,
+        # hamstrings, calves) — free-text each, no subattributes/negatives.
+        ("body type 8 physique attributes (2026-09-27)", "hamstrings", "string"),
         # 2026-09-27 (fix, seen live): the shared physique-LoRA normalizer.
         ("body type physique lora normalization (2026-09-27)", "normalize_physique_loras", "name"),
     ],
@@ -410,6 +417,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the "refine the character, not the taste profile" rule.
         ("physique loras instruction (2026-09-27)", "PHYSIQUE LoRAs (the shape lock", "string"),
         ("refine character not taste profile (2026-09-27)", "REFINING A CHARACTER OR BODY TYPE", "string"),
+        # 2026-09-27 (user decision): a body type uses the physique-only
+        # attribute set (name/label + gender + the EIGHT physique attributes).
+        ("body type physique-only attributes (2026-09-27)", "the EIGHT physique attributes", "string"),
         # 2026-09-27 (Mods_to_make.md line 3): the AI must ASK the user for the
         # customization options before creating a character/body type, and must
         # fill in EVERY attribute (never leave one blank).
@@ -773,6 +783,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # renderers in character_get / body_type_get.
         ("physique lora renderer (2026-09-27)", "physique loras (LOCKED", "string"),
         ("base family renderer (2026-09-27)", "base family (PINNED)", "string"),
+        # 2026-09-27 (user decision): body_type_get renders the eight physique
+        # attributes one per line.
+        ("body type attribute renderer (2026-09-27)", "apply every attribute verbatim", "string"),
         # 2026-09-27 (user request): the redundant prompt-template line was
         # removed from character_get — appearance is the single locked block.
         ("prompt template line REMOVED (2026-09-27)", "prompt template: ", "absent"),

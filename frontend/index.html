@@ -1112,8 +1112,17 @@
                     </select>
                 </div>
                 <div class="character-field">
-                    <label>Physique (locked)</label>
-                    <textarea class="input" id="body-type-physique" rows="3" placeholder="Hips, waist, thighs, glutes, breast size/shape, areolae, muscle tone..."></textarea>
+                    <label>Physique (locked — describe each body part)</label>
+                    <div class="character-attr-grid">
+                        <div class="character-field"><label>Arms</label><textarea class="input" id="body-type-attr-arms" rows="2"></textarea></div>
+                        <div class="character-field"><label>Breasts</label><textarea class="input" id="body-type-attr-breasts" rows="2"></textarea></div>
+                        <div class="character-field"><label>Waist</label><textarea class="input" id="body-type-attr-waist" rows="2"></textarea></div>
+                        <div class="character-field"><label>Back</label><textarea class="input" id="body-type-attr-back" rows="2"></textarea></div>
+                        <div class="character-field"><label>Glutes</label><textarea class="input" id="body-type-attr-glutes" rows="2"></textarea></div>
+                        <div class="character-field"><label>Thighs</label><textarea class="input" id="body-type-attr-thighs" rows="2"></textarea></div>
+                        <div class="character-field"><label>Hamstrings</label><textarea class="input" id="body-type-attr-hamstrings" rows="2"></textarea></div>
+                        <div class="character-field"><label>Calves</label><textarea class="input" id="body-type-attr-calves" rows="2"></textarea></div>
+                    </div>
                 </div>
                 <div class="character-field">
                     <label>Base model family (pins the base so the physique LoRAs apply)</label>
@@ -1130,8 +1139,8 @@
                     <button class="btn btn-ghost btn-small" id="body-type-lora-add">+ Add LoRA row</button>
                 </div>
                 <div class="character-field">
-                    <label>Ranges (one per line, e.g. breast_size: 3-5)</label>
-                    <textarea class="input" id="body-type-ranges" rows="3" placeholder="breast_size: 3-5"></textarea>
+                    <label>Ranges (one per line, e.g. breasts: 3-5)</label>
+                    <textarea class="input" id="body-type-ranges" rows="3" placeholder="breasts: 3-5"></textarea>
                 </div>
                 <div class="character-field">
                     <label>Free attributes (vary every image)</label>
