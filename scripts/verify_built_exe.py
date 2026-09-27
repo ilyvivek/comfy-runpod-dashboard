@@ -193,6 +193,19 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # realismByStableYogi found manually by name, 0 by filename).
         ("civarchive name-based fallback (2026-09-24)", "Name fallback for", "string"),
         ("civarchive name query derivation (2026-09-24)", "no usable name tokens", "string"),
+        # 2026-09-27 (fix, seen live): find_model_url only returns a mirror on a
+        # host the agent's add_model guard ACCEPTS (the shared ALLOWED_MODEL_HOSTS
+        # list), so the repair tool never SAVES a URL the agent will later REJECT.
+        ("civarchive mirror host filter (2026-09-27)", "is_allowed_model_host", "name"),
+    ],
+    "backend.url_repair": [
+        # 2026-09-27 (fix, seen live): the SINGLE SOURCE OF TRUTH for which
+        # hosts a model may be pulled from — shared by the agent's add_model
+        # guard AND the civarchive mirror resolver, so the repair tool can never
+        # save a URL the agent will reject. ModelScope was added (user mandate).
+        ("shared model-host allowlist (2026-09-27)", "ALLOWED_MODEL_HOSTS", "name"),
+        ("model-host allowlist helper (2026-09-27)", "is_allowed_model_host", "name"),
+        ("modelscope host allowed (2026-09-27)", "modelscope.ai", "string"),
     ],
     "backend.config": [
         # 2026-09-24 (Mods_to_make.md line 9): the OpenRouter key is re-read
@@ -252,6 +265,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # — it only "passed" before because the duplicate-key bug meant this
         # entry was overridden and never checked. The real constant is plain.
         ("add_model civarchive host allowed (2026-09-24)", "civarchive.com", "string"),
+        # 2026-09-27 (fix, seen live): the add_model host guard now uses the
+        # SHARED allowlist (backend/url_repair.ALLOWED_MODEL_HOSTS) and accepts
+        # ModelScope — the error text names it.
+        ("add_model modelscope host allowed (2026-09-27)", "modelscope.ai", "string"),
         # 2026-09-24 (user request): GPU blacklist in the launch path.
         ("launch blacklist filter (2026-09-24)", "blacklisted on both clouds) from the launch candidates", "string"),
         # 2026-09-27 (user mandate): the auto-pick is ordered by the measured

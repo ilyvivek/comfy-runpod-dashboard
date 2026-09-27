@@ -1013,22 +1013,18 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 "Use the EXACT http(s) URL the model snapshot's BUILDING BLOCKS section gave for that file."
             )
         from urllib.parse import urlparse
+        # SHARED ALLOWLIST (2026-09-27): the SAME list the URL auto-repair
+        # resolver uses (backend/url_repair.ALLOWED_MODEL_HOSTS), so the repair
+        # tool can never SAVE a URL this guard will later REJECT (seen live
+        # 2026-09-27: a ModelScope mirror was saved by repair, then refused here,
+        # stalling the run in a self-correct loop).
+        from backend.url_repair import is_allowed_model_host
         _host = (urlparse(url).hostname or "").lower()
-        _good_hosts = (
-            "huggingface.co", "civitai.com", "civitai.red", "github.com",
-            "raw.githubusercontent.com", "objects.githubusercontent.com",
-            "cdn-lfs.huggingface.co", "download.runpod.ai",
-            # USER MANDATE 2026-09-24 (Mods_to_make.md line 25): civarchive.com
-            # mirrors are a legitimate source — the stall search itself PRESENTS
-            # civarchive URLs, so rejecting them here was self-defeating (seen
-            # live: "add_model url host 'civarchive.com' is not a known model
-            # host"). The bootstrap's aria2c downloads whatever the URL serves.
-            "civarchive.com",
-        )
-        if not any(_host == h or _host.endswith("." + h) for h in _good_hosts):
+        if not is_allowed_model_host(url):
             raise RuntimeError(
                 f"add_model url host '{_host}' is not a known model host. "
-                "The model must pull from huggingface.co / civitai.com / civitai.red / github.com."
+                "The model must pull from huggingface.co / civitai.com / civitai.red / "
+                "github.com / civarchive.com / modelscope.ai."
             )
         # URL HALLUCINATION GUARD (2026-09-21, seen live): the AI once queued a
         # fake Civitai URL (civitai.com/api/download/models/1234567 -> HTTP 404)

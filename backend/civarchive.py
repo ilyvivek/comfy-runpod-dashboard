@@ -277,7 +277,14 @@ async def find_model_url(filename: str) -> dict[str, Any] | None:
     # page is the byte-identical file, so any of them serves the same model.
     non_civitai = [m for m in mirrors if "civitai" not in str(m.get("mirror_source", "")).lower()]
     ordered = non_civitai + [m for m in mirrors if m not in non_civitai]
+    # HOST FILTER (2026-09-27): only return a mirror on a host the agent's
+    # add_model guard ACCEPTS (the shared ALLOWED_MODEL_HOSTS list), so the
+    # repair tool never SAVES a URL the agent will later REJECT. Seen live
+    # 2026-09-27: a ModelScope mirror was saved here, then refused by add_model,
+    # stalling the run. A disallowed mirror is skipped; the resolver then falls
+    # through to HuggingFace / Civitai.
+    from backend.url_repair import is_allowed_model_host
     for m in ordered:
-        if m.get("url"):
+        if m.get("url") and is_allowed_model_host(m["url"]):
             return {"url": m["url"], "filename": m.get("name") or filename}
     return None

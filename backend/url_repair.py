@@ -31,6 +31,41 @@ from backend.config import CIVITAI_API_KEY, HF_TOKEN
 logger = logging.getLogger("url_repair")
 
 
+# ALLOWED MODEL HOSTS — the SINGLE SOURCE OF TRUTH (2026-09-27).
+# Both the agent's add_model guard (backend/agent_loop.py) and the URL
+# auto-repair resolver (backend/civarchive.py find_model_url) use this list, so
+# the repair tool can never SAVE a URL that the agent will later REJECT. Seen
+# live 2026-09-27: civarchive returned a ModelScope mirror, the repair saved it,
+# and add_model then refused it — the run stalled in a self-correct loop.
+ALLOWED_MODEL_HOSTS: tuple[str, ...] = (
+    "huggingface.co", "civitai.com", "civitai.red", "github.com",
+    "raw.githubusercontent.com", "objects.githubusercontent.com",
+    "cdn-lfs.huggingface.co", "download.runpod.ai",
+    # USER MANDATE 2026-09-24 (Mods_to_make.md line 25): civarchive.com mirrors
+    # are a legitimate source — the stall search itself PRESENTS civarchive URLs.
+    "civarchive.com",
+    # USER MANDATE 2026-09-27: ModelScope (Alibaba's public model hub) is a
+    # legitimate mirror source — civarchive lists ModelScope mirrors and the
+    # repair tool picks them. Verified live: the URL 302-redirects to
+    # cdn-lfs-ap-1.modelscope.ai (Alibaba Cloud LFS CDN) and serves the real
+    # 13.14 GB krea2_turbo_fp8_scaled.safetensors.
+    "modelscope.ai",
+)
+
+
+def is_allowed_model_host(url: str) -> bool:
+    """True when `url`'s host is a known model host (see ALLOWED_MODEL_HOSTS).
+
+    Matches the host itself or any subdomain of it (e.g. www.modelscope.ai and
+    cdn-lfs-ap-1.modelscope.ai both match "modelscope.ai").
+    """
+    from urllib.parse import urlparse
+    host = (urlparse(str(url or "")).hostname or "").lower()
+    if not host:
+        return False
+    return any(host == h or host.endswith("." + h) for h in ALLOWED_MODEL_HOSTS)
+
+
 async def verify_download_url(url: str, model_type: str = "") -> dict[str, Any]:
     """Check whether a model download URL is ALIVE (downloadable).
 
