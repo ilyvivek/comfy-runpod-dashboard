@@ -1,0 +1,196 @@
+"""Body Types — saved, reusable "locked physique, free person" definitions.
+
+USER REQUEST (2026-09-27, Mods_to_make.md line 11): the user wants a body type
+that stays constant while the PERSON varies — so each image with that body type
+looks like a DIFFERENT person with the same body. This is the INVERSE of a
+character (which locks the person).
+
+A body type stores:
+- a LOCKED physique descriptor (hips, waist, thighs, glutes, breast size/shape,
+  areolae, muscle tone, skin texture);
+- optional per-attribute RANGES for novelty (e.g. breast size 3-5) — the app/AI
+  samples within the range each generation;
+- the FREE attributes that MUST vary every generation (face, hair, eye color,
+  exact skin tone, seed) — this is what makes each image a different person.
+
+At generation time the app applies the locked physique, samples within the
+ranges, lets the free attributes vary, and uses a FRESH seed.
+
+Stored LOCALLY (body_types.json next to the exe); never sent to the pod.
+
+All log messages are prefixed [BodyTypes] and written in plain English.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import secrets
+import time
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger("BodyTypes")
+
+BODY_TYPES_FILENAME = "body_types.json"
+
+_ID_RE = re.compile(r"[^a-z0-9_]+")
+_ID_MAX = 40
+
+# The physique attributes a body type locks (custom attributes are allowed).
+DEFAULT_PHYSIQUE_ATTRIBUTES = (
+    "hips", "waist", "thighs", "glutes", "breast_size", "breast_shape",
+    "areolae", "muscle_tone", "skin_texture",
+)
+
+# The attributes that MUST vary every generation (the "different person" part).
+DEFAULT_FREE_ATTRIBUTES = ("face", "hair", "eye_color", "skin_tone", "seed")
+
+_FIELDS = (
+    "name", "gender", "physique", "attributes", "ranges", "free_attributes",
+    "physique_loras", "models", "settings", "negative_prompt", "notes",
+)
+
+
+def _path() -> Path:
+    from backend.data_paths import data_file
+    return data_file(BODY_TYPES_FILENAME)
+
+
+def load_body_types() -> dict[str, Any]:
+    """Read the body-types file. Shape: {"body_types": [ {...}, ... ]}."""
+    path = _path()
+    if not path.exists():
+        return {"body_types": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("body_types"), list):
+            return {"body_types": []}
+        return data
+    except (json.JSONDecodeError, OSError) as exc:
+        logger.warning("[BodyTypes] Could not read %s (%s) — starting empty.", path, exc)
+        return {"body_types": []}
+
+
+def save_body_types(data: dict[str, Any]) -> None:
+    """Write the body-types file (atomic-ish: temp then rename)."""
+    path = _path()
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        logger.error("[BodyTypes] Could not write %s: %s", path, exc)
+
+
+def list_body_types() -> list[dict[str, Any]]:
+    return load_body_types().get("body_types") or []
+
+
+def get_body_type(body_id: str) -> dict[str, Any] | None:
+    bid = str(body_id or "").strip()
+    return next((b for b in list_body_types() if str(b.get("id")) == bid), None)
+
+
+def _slugify(name: str) -> str:
+    slug = _ID_RE.sub("_", str(name or "").strip().lower()).strip("_")[:_ID_MAX]
+    return slug or "body_type"
+
+
+def _unique_id(base: str, existing: set[str]) -> str:
+    if base not in existing:
+        return base
+    for n in range(2, 1000):
+        cand = f"{base}_{n}"
+        if cand not in existing:
+            return cand
+    return f"{base}_{secrets.token_hex(3)}"
+
+
+def _unique_name(name: str, existing: set[str]) -> str:
+    base = str(name or "").strip() or "Unnamed"
+    if base.lower() not in existing:
+        return base
+    for n in range(2, 1000):
+        cand = f"{base} {n}"
+        if cand.lower() not in existing:
+            return cand
+    return f"{base} {secrets.token_hex(2)}"
+
+
+def create_body_type(payload: dict[str, Any]) -> dict[str, Any]:
+    """Create a body type from a payload. Returns the stored record."""
+    data = load_body_types()
+    items: list[dict[str, Any]] = data.setdefault("body_types", [])
+    existing_ids = {str(b.get("id")) for b in items}
+    existing_names = {str(b.get("name", "")).lower() for b in items}
+    name = _unique_name(payload.get("name"), existing_names)
+    bid = _unique_id(_slugify(name), existing_ids)
+    now = time.time()
+    record: dict[str, Any] = {
+        "id": bid,
+        "name": name,
+        "gender": str(payload.get("gender") or "").strip(),
+        "physique": str(payload.get("physique") or "").strip(),
+        "attributes": payload.get("attributes") or {},
+        "ranges": payload.get("ranges") or {},
+        "free_attributes": payload.get("free_attributes") or list(DEFAULT_FREE_ATTRIBUTES),
+        "physique_loras": payload.get("physique_loras") or [],
+        "models": payload.get("models") or [],
+        "settings": payload.get("settings") or {},
+        "negative_prompt": str(payload.get("negative_prompt") or "").strip(),
+        "notes": str(payload.get("notes") or "").strip(),
+        "version": 1,
+        "history": [],
+        "created_ts": now,
+        "updated_ts": now,
+    }
+    items.append(record)
+    save_body_types(data)
+    logger.info("[BodyTypes] Created body type '%s' (id=%s, gender=%s).", name, bid, record["gender"])
+    return record
+
+
+def update_body_type(body_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Update a body type. Bumps version and keeps a short history for revert."""
+    data = load_body_types()
+    items: list[dict[str, Any]] = data.setdefault("body_types", [])
+    rec = next((b for b in items if str(b.get("id")) == str(body_id)), None)
+    if rec is None:
+        return None
+    snapshot = {k: v for k, v in rec.items() if k != "history"}
+    rec.setdefault("history", []).append(
+        {"version": rec.get("version", 1), "ts": time.time(), "definition": snapshot}
+    )
+    rec["history"] = rec["history"][-20:]
+    for key in _FIELDS:
+        if key in payload:
+            rec[key] = payload[key]
+    rec["version"] = int(rec.get("version", 1)) + 1
+    rec["updated_ts"] = time.time()
+    save_body_types(data)
+    logger.info("[BodyTypes] Updated body type '%s' (id=%s) → version %s.", rec.get("name"), body_id, rec["version"])
+    return rec
+
+
+def delete_body_type(body_id: str) -> bool:
+    """Delete a body type by id. Returns True when one was removed."""
+    data = load_body_types()
+    items: list[dict[str, Any]] = data.setdefault("body_types", [])
+    before = len(items)
+    data["body_types"] = [b for b in items if str(b.get("id")) != str(body_id)]
+    if len(data["body_types"]) == before:
+        return False
+    save_body_types(data)
+    logger.info("[BodyTypes] Deleted body type id=%s.", body_id)
+    return True
+
+
+def duplicate_body_type(body_id: str) -> dict[str, Any] | None:
+    """Copy a body type (new id + name). Returns the new record, or None."""
+    src = get_body_type(body_id)
+    if src is None:
+        return None
+    payload = {k: v for k, v in src.items() if k not in ("id", "created_ts", "updated_ts", "version", "history")}
+    payload["name"] = f"{src.get('name', 'Body type')} copy"
+    return create_body_type(payload)

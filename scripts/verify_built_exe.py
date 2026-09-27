@@ -29,6 +29,18 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # must be ABSENT from the bundled module. A stale .pyc would still
         # carry them, so this absence IS the freshness proof for this module.
         ("duplicate guard REMOVED (2026-09-24)", "DUPLICATE GENERATION REJECTED", "absent"),
+        # 2026-09-27 (Mods_to_make.md line 9): the queue-drain auto-terminate is
+        # now a user toggle (default ON).
+        ("auto-terminate on drain toggle (2026-09-27)", "Auto-terminate on queue drain", "string"),
+    ],
+    "backend.characters": [
+        # 2026-09-27 (Mods_to_make.md line 11): saved "locked person" characters.
+        ("characters module (2026-09-27)", "Created character", "string"),
+        ("character name suggestion (2026-09-27)", "Suggested name", "string"),
+    ],
+    "backend.body_types": [
+        # 2026-09-27 (Mods_to_make.md line 11): saved "locked physique, free person" body types.
+        ("body types module (2026-09-27)", "Created body type", "string"),
     ],
     "backend.comfy_client": [
         # 2026-09-25 (bug fix, seen live run ag_49b75d7b711d): the AI wrote
@@ -288,12 +300,21 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # STRING, not the nested function name — a nested def's name lives in
         # co_varnames, which the walker never collects; marker lesson 2026-09-24.)
         ("baked-image self-heal non-blocking (2026-09-27)", "Baked-image self-heal running in the BACKGROUND", "string"),
+        # 2026-09-27 (Mods_to_make.md line 9 + line 11): queue auto-terminate
+        # toggle + the characters / body-types endpoints.
+        ("queue auto-terminate endpoint (2026-09-27)", "/api/queue/auto-terminate", "string"),
+        ("characters endpoints (2026-09-27)", "/api/characters", "string"),
+        ("body-types endpoints (2026-09-27)", "/api/body-types", "string"),
     ],
     "backend.assistant": [
         # 2026-09-25 (regression fix, seen live run ag_68886e79ba86): the AI
         # emitted add_model with only a url, so the LoRAs typed as checkpoints.
         # The instruction now requires filename + model_type on every add_model.
         ("add_model must carry filename+model_type (2026-09-25)", "EVERY add_model STEP MUST CARRY BOTH", "string"),
+        # 2026-09-27 (Mods_to_make.md lines 3 + 7): the discard now uses the
+        # same most-unique/creative criterion; a question gets a prose answer.
+        ("discard least unique (2026-09-27)", "DISCARD THE LEAST UNIQUE", "string"),
+        ("fulfill only latest request (2026-09-27)", "FULFILL ONLY THE LATEST REQUEST", "string"),
         # 2026-09-25 (regression fix, seen live): the plan's final step must be
         # enqueue_generation (the queue returns instantly); the legacy `generate`
         # blocks the whole run. Per-LoRA strengths must ride in the enqueue

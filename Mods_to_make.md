@@ -2,8 +2,6 @@ Now:
 
 Why did the AI say that it discarded the most predictable? I thought we changed it so that it selects only based on "most unique, creative, etc..." That also applies to the original discard, not just selecting bewteen the last two survivors. 
 
-Also, check the lastest AI agent conversation to see why is did not select the gold standard model. Is it because of the settings? If so, how can we fix this? 
-
 Also, why did it create another plan and start generating another image when I only asked a questions and expected only an answer? 
 
 I want to add a check box item to the queue panel that says "Automatically terminate pod once queue is drained". The default should be on so that it auto-terminates, like it does now. Toggling off will leave the pod running after the queue is done. 

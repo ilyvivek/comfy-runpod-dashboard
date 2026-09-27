@@ -1,0 +1,279 @@
+"""Characters — saved, reusable "locked person" definitions.
+
+USER REQUEST (2026-09-27, Mods_to_make.md line 11): the user wants to create a
+character in the app and reuse it so every image shows the SAME person with the
+SAME physique. A character is a saved definition: a locked appearance block, a
+prompt template with a {scene} placeholder, a fixed model/LoRA stack, locked
+settings, a LOCKED seed, reference images, and notes.
+
+A character is stored LOCALLY (characters.json next to the exe) and is NEVER
+sent to the pod. At generation time the app builds the prompt from the template
+and queues the character's models; the models download to the pod like any other
+model. The pod never knows a "character" exists.
+
+The file lives NEXT TO THE EXE (like recipe_library.json / experiment_history.json)
+so it survives restarts and is not wiped by PyInstaller's temp folder.
+
+All log messages are prefixed [Characters] and written in plain English.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import secrets
+import time
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger("Characters")
+
+CHARACTERS_FILENAME = "characters.json"
+
+_ID_RE = re.compile(r"[^a-z0-9_]+")
+_ID_MAX = 40
+
+# The attribute set (user decision 2026-09-27): gender, race, skin tone, build,
+# hair color, hair style, eye color, age, height. Custom attributes are allowed.
+DEFAULT_ATTRIBUTES = (
+    "gender", "race", "skin_tone", "build", "hair_color", "hair_style",
+    "eye_color", "age", "height",
+)
+
+# The fields a character record carries (used by create/update).
+_FIELDS = (
+    "name", "gender", "attributes", "appearance", "prompt_template",
+    "negative_prompt", "models", "loras", "physique_loras", "character_lora",
+    "body_type_id", "settings", "seed", "reference_images", "notes",
+)
+
+
+def _path() -> Path:
+    from backend.data_paths import data_file
+    return data_file(CHARACTERS_FILENAME)
+
+
+def load_characters() -> dict[str, Any]:
+    """Read the characters file. Shape: {"characters": [ {...}, ... ]}."""
+    path = _path()
+    if not path.exists():
+        return {"characters": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("characters"), list):
+            return {"characters": []}
+        return data
+    except (json.JSONDecodeError, OSError) as exc:
+        logger.warning("[Characters] Could not read %s (%s) — starting empty.", path, exc)
+        return {"characters": []}
+
+
+def save_characters(data: dict[str, Any]) -> None:
+    """Write the characters file (atomic-ish: temp then rename)."""
+    path = _path()
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        logger.error("[Characters] Could not write %s: %s", path, exc)
+
+
+def list_characters() -> list[dict[str, Any]]:
+    """Every saved character (newest first is NOT applied — stored order)."""
+    return load_characters().get("characters") or []
+
+
+def get_character(char_id: str) -> dict[str, Any] | None:
+    """One character by id, or None."""
+    cid = str(char_id or "").strip()
+    return next((c for c in list_characters() if str(c.get("id")) == cid), None)
+
+
+def _slugify(name: str) -> str:
+    slug = _ID_RE.sub("_", str(name or "").strip().lower()).strip("_")[:_ID_MAX]
+    return slug or "character"
+
+
+def _unique_id(base: str, existing: set[str]) -> str:
+    if base not in existing:
+        return base
+    for n in range(2, 1000):
+        cand = f"{base}_{n}"
+        if cand not in existing:
+            return cand
+    return f"{base}_{secrets.token_hex(3)}"
+
+
+def _unique_name(name: str, existing: set[str]) -> str:
+    base = str(name or "").strip() or "Unnamed"
+    if base.lower() not in existing:
+        return base
+    for n in range(2, 1000):
+        cand = f"{base} {n}"
+        if cand.lower() not in existing:
+            return cand
+    return f"{base} {secrets.token_hex(2)}"
+
+
+def create_character(payload: dict[str, Any]) -> dict[str, Any]:
+    """Create a character from a payload. Returns the stored record.
+
+    The name is made UNIQUE (a duplicate gets a numeric suffix) and the id is a
+    slug of the name (also made unique).
+    """
+    data = load_characters()
+    chars: list[dict[str, Any]] = data.setdefault("characters", [])
+    existing_ids = {str(c.get("id")) for c in chars}
+    existing_names = {str(c.get("name", "")).lower() for c in chars}
+    name = _unique_name(payload.get("name"), existing_names)
+    cid = _unique_id(_slugify(name), existing_ids)
+    now = time.time()
+    record: dict[str, Any] = {
+        "id": cid,
+        "name": name,
+        "gender": str(payload.get("gender") or "").strip(),
+        "attributes": payload.get("attributes") or {},
+        "appearance": str(payload.get("appearance") or "").strip(),
+        "prompt_template": str(payload.get("prompt_template") or "").strip(),
+        "negative_prompt": str(payload.get("negative_prompt") or "").strip(),
+        "models": payload.get("models") or [],
+        "loras": payload.get("loras") or [],
+        "physique_loras": payload.get("physique_loras") or [],
+        "character_lora": payload.get("character_lora") or None,
+        "body_type_id": str(payload.get("body_type_id") or "").strip(),
+        "settings": payload.get("settings") or {},
+        "seed": payload.get("seed"),
+        "reference_images": payload.get("reference_images") or [],
+        "notes": str(payload.get("notes") or "").strip(),
+        "version": 1,
+        "history": [],
+        "created_ts": now,
+        "updated_ts": now,
+    }
+    chars.append(record)
+    save_characters(data)
+    logger.info("[Characters] Created character '%s' (id=%s, gender=%s).", name, cid, record["gender"])
+    return record
+
+
+def update_character(char_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Update a character. Bumps version and keeps a short history for revert."""
+    data = load_characters()
+    chars: list[dict[str, Any]] = data.setdefault("characters", [])
+    rec = next((c for c in chars if str(c.get("id")) == str(char_id)), None)
+    if rec is None:
+        return None
+    # Snapshot the current definition into history BEFORE changing it.
+    snapshot = {k: v for k, v in rec.items() if k != "history"}
+    rec.setdefault("history", []).append(
+        {"version": rec.get("version", 1), "ts": time.time(), "definition": snapshot}
+    )
+    rec["history"] = rec["history"][-20:]
+    for key in _FIELDS:
+        if key in payload:
+            rec[key] = payload[key]
+    rec["version"] = int(rec.get("version", 1)) + 1
+    rec["updated_ts"] = time.time()
+    save_characters(data)
+    logger.info("[Characters] Updated character '%s' (id=%s) → version %s.", rec.get("name"), char_id, rec["version"])
+    return rec
+
+
+def delete_character(char_id: str) -> bool:
+    """Delete a character by id. Returns True when one was removed."""
+    data = load_characters()
+    chars: list[dict[str, Any]] = data.setdefault("characters", [])
+    before = len(chars)
+    data["characters"] = [c for c in chars if str(c.get("id")) != str(char_id)]
+    if len(data["characters"]) == before:
+        return False
+    save_characters(data)
+    logger.info("[Characters] Deleted character id=%s.", char_id)
+    return True
+
+
+def duplicate_character(char_id: str) -> dict[str, Any] | None:
+    """Copy a character (new id + name). Returns the new record, or None."""
+    src = get_character(char_id)
+    if src is None:
+        return None
+    payload = {k: v for k, v in src.items() if k not in ("id", "created_ts", "updated_ts", "version", "history")}
+    payload["name"] = f"{src.get('name', 'Character')} copy"
+    return create_character(payload)
+
+
+# ------------------------------------------------------------------ AI name generator
+
+_NAME_SYSTEM = (
+    "You name fictional characters. Reply with ONE realistic first name only — "
+    "no punctuation, no quotes, no explanation, no other words."
+)
+
+
+def _attributes_line(attributes: dict[str, Any]) -> str:
+    """Render the attributes as a compact one-line description for the model."""
+    parts: list[str] = []
+    for key in DEFAULT_ATTRIBUTES:
+        val = attributes.get(key)
+        if val not in (None, "", []):
+            parts.append(f"{key.replace('_', ' ')}: {val}")
+    # Any custom attributes the user added.
+    for key, val in attributes.items():
+        if key not in DEFAULT_ATTRIBUTES and val not in (None, "", []):
+            parts.append(f"{key.replace('_', ' ')}: {val}")
+    return "; ".join(parts)
+
+
+async def suggest_name(attributes: dict[str, Any]) -> dict[str, Any]:
+    """Ask the model for ONE name matching the attributes (COMPACT request).
+
+    USER REQUEST (2026-09-27): the name should match the character's attributes
+    (race, skin tone, build, hair, eyes, ...). The request is deliberately TINY —
+    a one-line system instruction + a one-line attribute list — NOT the full
+    assistant system prompt, so it costs only a few tokens.
+
+    Returns {"ok": True, "name": "..."} or {"ok": False, "error": "..."}.
+    """
+    import httpx
+    from backend.config import fresh_env_key, OPENROUTER_MODEL
+
+    key = fresh_env_key("OPENROUTER_API_KEY")
+    if not key:
+        return {"ok": False, "error": "OPENROUTER_API_KEY is not set in .env."}
+    attrs = attributes or {}
+    line = _attributes_line(attrs)
+    if not line:
+        line = "no attributes given — pick any realistic first name"
+    user_msg = f"Attributes: {line}. Give one first name that fits."
+    payload = {
+        "model": OPENROUTER_MODEL,
+        "messages": [
+            {"role": "system", "content": _NAME_SYSTEM},
+            {"role": "user", "content": user_msg},
+        ],
+        "max_tokens": 12,
+        "temperature": 1.0,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                json=payload,
+                headers={"Authorization": f"Bearer {key}"},
+            )
+        if resp.status_code != 200:
+            logger.warning("[Characters] Name suggestion failed: HTTP %d.", resp.status_code)
+            return {"ok": False, "error": f"OpenRouter HTTP {resp.status_code}"}
+        data = resp.json()
+        text = (data.get("choices") or [{}])[0].get("message", {}).get("content", "") or ""
+        name = text.strip().splitlines()[0].strip().strip('"').strip("'").strip(".").strip()
+        # Keep only the first word (a name), drop any stray words.
+        name = name.split()[0] if name.split() else ""
+        if not name:
+            return {"ok": False, "error": "The model returned no name."}
+        logger.info("[Characters] Suggested name '%s' for attributes: %s", name, line)
+        return {"ok": True, "name": name}
+    except Exception as exc:  # noqa: BLE001 — network/parse errors are non-fatal
+        logger.warning("[Characters] Name suggestion error: %s", exc)
+        return {"ok": False, "error": str(exc)}

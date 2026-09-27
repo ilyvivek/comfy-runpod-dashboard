@@ -1977,6 +1977,108 @@ async def queue_reclaim(req: QueueReclaimRequest) -> dict[str, Any]:
     return {"ok": True, "enabled": generation_queue.reclaim_enabled}
 
 
+class QueueAutoTerminateRequest(BaseModel):
+    enabled: bool = True
+
+
+@app.post("/api/queue/auto-terminate")
+async def queue_auto_terminate(req: QueueAutoTerminateRequest) -> dict[str, Any]:
+    """Enable/disable auto-terminate when the queue drains (queue panel toggle, default ON).
+
+    Mods_to_make.md line 9 (2026-09-27): when ON (default), an AI-started pod is
+    auto-terminated the moment the queue drains ($0-idle guarantee). When OFF, the
+    pod is left running after the queue is done.
+    """
+    from backend.generation_queue import generation_queue
+    generation_queue.set_auto_terminate(req.enabled)
+    return {"ok": True, "enabled": generation_queue.auto_terminate_on_drain}
+
+
+# ------------------------------------------------------------------ Characters & Body Types
+# (user request 2026-09-27, Mods_to_make.md line 11): saved "locked person"
+# characters and "locked physique, free person" body types. Stored LOCALLY
+# (characters.json / body_types.json next to the exe); never sent to the pod.
+# NOTE: /api/characters/suggest-name MUST be declared BEFORE /api/characters/{id}
+# so the literal path is not captured as an id.
+
+@app.get("/api/characters")
+async def characters_list() -> dict[str, Any]:
+    from backend.characters import list_characters
+    return {"ok": True, "characters": list_characters()}
+
+
+@app.post("/api/characters")
+async def characters_create(payload: dict[str, Any]) -> dict[str, Any]:
+    from backend.characters import create_character
+    return {"ok": True, "character": create_character(payload or {})}
+
+
+@app.post("/api/characters/suggest-name")
+async def characters_suggest_name(payload: dict[str, Any]) -> dict[str, Any]:
+    from backend.characters import suggest_name
+    return await suggest_name((payload or {}).get("attributes") or {})
+
+
+@app.post("/api/characters/{char_id}")
+async def characters_update(char_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    from backend.characters import update_character
+    rec = update_character(char_id, payload or {})
+    if rec is None:
+        return {"ok": False, "error": "Character not found."}
+    return {"ok": True, "character": rec}
+
+
+@app.delete("/api/characters/{char_id}")
+async def characters_delete(char_id: str) -> dict[str, Any]:
+    from backend.characters import delete_character
+    return {"ok": delete_character(char_id)}
+
+
+@app.post("/api/characters/{char_id}/duplicate")
+async def characters_duplicate(char_id: str) -> dict[str, Any]:
+    from backend.characters import duplicate_character
+    rec = duplicate_character(char_id)
+    if rec is None:
+        return {"ok": False, "error": "Character not found."}
+    return {"ok": True, "character": rec}
+
+
+@app.get("/api/body-types")
+async def body_types_list() -> dict[str, Any]:
+    from backend.body_types import list_body_types
+    return {"ok": True, "body_types": list_body_types()}
+
+
+@app.post("/api/body-types")
+async def body_types_create(payload: dict[str, Any]) -> dict[str, Any]:
+    from backend.body_types import create_body_type
+    return {"ok": True, "body_type": create_body_type(payload or {})}
+
+
+@app.post("/api/body-types/{body_id}")
+async def body_types_update(body_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    from backend.body_types import update_body_type
+    rec = update_body_type(body_id, payload or {})
+    if rec is None:
+        return {"ok": False, "error": "Body type not found."}
+    return {"ok": True, "body_type": rec}
+
+
+@app.delete("/api/body-types/{body_id}")
+async def body_types_delete(body_id: str) -> dict[str, Any]:
+    from backend.body_types import delete_body_type
+    return {"ok": delete_body_type(body_id)}
+
+
+@app.post("/api/body-types/{body_id}/duplicate")
+async def body_types_duplicate(body_id: str) -> dict[str, Any]:
+    from backend.body_types import duplicate_body_type
+    rec = duplicate_body_type(body_id)
+    if rec is None:
+        return {"ok": False, "error": "Body type not found."}
+    return {"ok": True, "body_type": rec}
+
+
 # ------------------------------------------------------------------ Experiment comparisons
 # (user request 2026-09-24, Mods_to_make.md "Now"): the AI tags comparison
 # generations with a group / role / variable / blinded flag; the viewer shows

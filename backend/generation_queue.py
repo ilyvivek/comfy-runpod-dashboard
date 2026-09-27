@@ -99,6 +99,11 @@ class GenerationQueue:
         # delete pod-side model files no pending job needs (default ON; the
         # queue panel has a toggle).
         self.reclaim_enabled = True
+        # AUTO-TERMINATE ON DRAIN (user request 2026-09-27, Mods_to_make.md line 9):
+        # when the queue drains, an AI-started pod is auto-terminated (default ON;
+        # the queue panel has a toggle). Turning it OFF leaves the pod running
+        # after the queue is done.
+        self.auto_terminate_on_drain = True
 
     # ------------------------------------------------------------------ Public API
 
@@ -758,6 +763,15 @@ class GenerationQueue:
         self.reclaim_enabled = bool(enabled)
         logger.info("[GenQueue] Pod disk reclaim %s.", "ENABLED" if self.reclaim_enabled else "DISABLED")
 
+    def set_auto_terminate(self, enabled: bool) -> None:
+        """Enable/disable auto-terminate when the queue drains (default ON).
+
+        Mods_to_make.md line 9 (2026-09-27): ON (default) keeps the $0-idle
+        guarantee; OFF leaves the pod running after the queue is done.
+        """
+        self.auto_terminate_on_drain = bool(enabled)
+        logger.info("[GenQueue] Auto-terminate on queue drain %s.", "ENABLED" if self.auto_terminate_on_drain else "DISABLED")
+
     async def _reclaim_pod_disk(self) -> None:
         """POD DISK RECLAIM (user mandate 2026-09-21): between jobs, safely
         delete pod-side model files that NO pending job needs anymore, so a
@@ -832,7 +846,14 @@ class GenerationQueue:
             logger.warning("[GenQueue] Pod disk reclaim failed (non-fatal): %s", exc)
 
     async def _maybe_auto_terminate(self) -> None:
-        """$0-idle guarantee: when the queue drains, an AI-started pod stops."""
+        """$0-idle guarantee: when the queue drains, an AI-started pod stops.
+
+        Mods_to_make.md line 9 (2026-09-27): the user can turn this OFF with the
+        queue panel checkbox — the pod then stays running after the queue drains.
+        """
+        if not self.auto_terminate_on_drain:
+            logger.info("[GenQueue] Queue drained but auto-terminate is OFF — leaving the pod running.")
+            return
         try:
             from backend.runpod_manager import runpod_manager
             if (

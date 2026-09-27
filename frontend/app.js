@@ -2405,6 +2405,353 @@ async function toggleQueueReclaim() {
     }
 }
 
+// Mods_to_make.md line 9 (2026-09-27): auto-terminate the pod when the queue
+// drains (default ON). Turning it OFF leaves the pod running after the queue.
+async function toggleQueueAutoTerminate() {
+    const box = $("queue-auto-terminate");
+    if (!box) return;
+    try {
+        const res = await api("/api/queue/auto-terminate", { method: "POST", body: JSON.stringify({ enabled: box.checked }) });
+        if (res && res.ok) {
+            log(`Auto-terminate on queue drain ${box.checked ? "enabled" : "disabled"}.`, "ok");
+        } else {
+            toast(`Auto-terminate toggle failed: ${(res && res.error) || "unknown"}`, "error");
+        }
+    } catch (err) {
+        toast(`Auto-terminate toggle failed: ${err?.message || err}`, "error");
+    }
+}
+
+/* ---------- Characters & Body Types (2026-09-27, Mods_to_make.md line 11) ----------
+   A character is a LOCKED person (same face + body every image). A body type is
+   a LOCKED physique with a FREE person (a different person each image). Both are
+   stored locally; the pod only ever receives a prompt + a model set. */
+const CHARACTER_ATTRS = [
+    ["race", "Race / ethnicity"],
+    ["skin_tone", "Skin tone"],
+    ["build", "Build"],
+    ["hair_color", "Hair color"],
+    ["hair_style", "Hair style"],
+    ["eye_color", "Eye color"],
+    ["age", "Age"],
+    ["height", "Height"],
+];
+
+let characterEditingId = null;
+let bodyTypeEditingId = null;
+
+function renderCharacterAttrGrid() {
+    const grid = $("character-attr-grid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    CHARACTER_ATTRS.forEach(([key, label]) => {
+        const wrap = document.createElement("div");
+        wrap.className = "character-field";
+        const lab = document.createElement("label");
+        lab.textContent = label;
+        const inp = document.createElement("input");
+        inp.className = "input";
+        inp.id = `character-attr-${key}`;
+        wrap.appendChild(lab);
+        wrap.appendChild(inp);
+        grid.appendChild(wrap);
+    });
+}
+
+function collectCharacterAttributes() {
+    const attrs = {};
+    CHARACTER_ATTRS.forEach(([key]) => {
+        const el = $(`character-attr-${key}`);
+        if (el && el.value.trim()) attrs[key] = el.value.trim();
+    });
+    return attrs;
+}
+
+function fillCharacterAttributes(attrs) {
+    attrs = attrs || {};
+    CHARACTER_ATTRS.forEach(([key]) => {
+        const el = $(`character-attr-${key}`);
+        if (el) el.value = attrs[key] || "";
+    });
+}
+
+function openCharacterModal(rec) {
+    characterEditingId = rec ? rec.id : null;
+    $("character-modal-title").textContent = rec ? `Edit character — ${rec.name}` : "New character";
+    $("character-name").value = rec ? (rec.name || "") : "";
+    $("character-gender").value = rec ? (rec.gender || "") : "";
+    fillCharacterAttributes(rec ? rec.attributes : {});
+    $("character-appearance").value = rec ? (rec.appearance || "") : "";
+    $("character-prompt-template").value = rec ? (rec.prompt_template || "") : "";
+    $("character-negative").value = rec ? (rec.negative_prompt || "") : "";
+    $("character-seed").value = rec && rec.seed != null ? rec.seed : "";
+    $("character-notes").value = rec ? (rec.notes || "") : "";
+    $("character-overlay").hidden = false;
+}
+
+function closeCharacterModal() {
+    $("character-overlay").hidden = true;
+    characterEditingId = null;
+}
+
+async function saveCharacter() {
+    const payload = {
+        name: $("character-name").value.trim(),
+        gender: $("character-gender").value,
+        attributes: collectCharacterAttributes(),
+        appearance: $("character-appearance").value.trim(),
+        prompt_template: $("character-prompt-template").value.trim(),
+        negative_prompt: $("character-negative").value.trim(),
+        seed: $("character-seed").value === "" ? null : Number($("character-seed").value),
+        notes: $("character-notes").value.trim(),
+    };
+    if (!payload.name) { toast("Give the character a name.", "error"); return; }
+    try {
+        const res = characterEditingId
+            ? await api(`/api/characters/${characterEditingId}`, { method: "POST", body: JSON.stringify(payload) })
+            : await api("/api/characters", { method: "POST", body: JSON.stringify(payload) });
+        if (res && res.ok) {
+            log(`Character ${characterEditingId ? "updated" : "created"}: ${payload.name}`, "ok");
+            closeCharacterModal();
+            await refreshCharacters();
+        } else {
+            toast(`Save failed: ${(res && res.error) || "unknown"}`, "error");
+        }
+    } catch (err) {
+        toast(`Save failed: ${err?.message || err}`, "error");
+    }
+}
+
+async function randomizeCharacterName() {
+    const attrs = collectCharacterAttributes();
+    const gender = $("character-gender").value;
+    if (gender) attrs.gender = gender;
+    try {
+        const res = await api("/api/characters/suggest-name", { method: "POST", body: JSON.stringify({ attributes: attrs }) });
+        if (res && res.ok && res.name) {
+            $("character-name").value = res.name;
+            log(`AI suggested name: ${res.name}`, "ok");
+        } else {
+            toast(`Name suggestion failed: ${(res && res.error) || "unknown"}`, "error");
+        }
+    } catch (err) {
+        toast(`Name suggestion failed: ${err?.message || err}`, "error");
+    }
+}
+
+async function refreshCharacters() {
+    try {
+        const res = await api("/api/characters");
+        const list = (res && res.characters) || [];
+        const box = $("characters-list");
+        const empty = $("characters-empty");
+        if (!box) return;
+        box.innerHTML = "";
+        if (!list.length) { if (empty) empty.hidden = false; return; }
+        if (empty) empty.hidden = true;
+        list.forEach((c) => box.appendChild(renderCharacterCard(c)));
+    } catch (err) {
+        log(`Could not load characters: ${err?.message || err}`, "error");
+    }
+}
+
+function renderCharacterCard(c) {
+    const card = document.createElement("div");
+    card.className = "character-card";
+    const thumb = document.createElement("div");
+    thumb.className = "character-thumb";
+    if (c.reference_images && c.reference_images.length) {
+        resolveOutputUrl(c.reference_images[0]).then((r) => {
+            if (r && r.url) {
+                const img = document.createElement("img");
+                img.className = "character-thumb";
+                img.src = r.url;
+                img.alt = c.name;
+                thumb.replaceWith(img);
+            }
+        }).catch(() => {});
+    }
+    const info = document.createElement("div");
+    info.className = "character-info";
+    const nm = document.createElement("div");
+    nm.className = "character-name";
+    nm.textContent = c.name || "(unnamed)";
+    const sub = document.createElement("div");
+    sub.className = "character-sub";
+    const bits = [];
+    if (c.gender) bits.push(c.gender);
+    if (c.attributes && c.attributes.build) bits.push(c.attributes.build);
+    if (c.seed != null) bits.push(`seed ${c.seed}`);
+    sub.textContent = bits.join(" · ") || "no attributes yet";
+    info.appendChild(nm);
+    info.appendChild(sub);
+    const actions = document.createElement("div");
+    actions.className = "character-actions-row";
+    const mkBtn = (label, fn, title) => {
+        const b = document.createElement("button");
+        b.className = "btn btn-ghost btn-small";
+        b.textContent = label;
+        if (title) b.title = title;
+        b.addEventListener("click", fn);
+        return b;
+    };
+    actions.appendChild(mkBtn("Edit", () => openCharacterModal(c)));
+    actions.appendChild(mkBtn("Duplicate", async () => {
+        await api(`/api/characters/${c.id}/duplicate`, { method: "POST" });
+        await refreshCharacters();
+    }));
+    actions.appendChild(mkBtn("Delete", async () => {
+        if (!confirm(`Delete character "${c.name}"?`)) return;
+        await api(`/api/characters/${c.id}`, { method: "DELETE" });
+        await refreshCharacters();
+    }));
+    card.appendChild(thumb);
+    card.appendChild(info);
+    card.appendChild(actions);
+    return card;
+}
+
+/* ---------- Body types ---------- */
+function openBodyTypeModal(rec) {
+    bodyTypeEditingId = rec ? rec.id : null;
+    $("body-type-modal-title").textContent = rec ? `Edit body type — ${rec.name}` : "New body type";
+    $("body-type-name").value = rec ? (rec.name || "") : "";
+    $("body-type-gender").value = rec ? (rec.gender || "") : "";
+    $("body-type-physique").value = rec ? (rec.physique || "") : "";
+    $("body-type-ranges").value = rec && rec.ranges ? Object.entries(rec.ranges).map(([k, v]) => `${k}: ${v}`).join("\n") : "";
+    $("body-type-free").value = rec && rec.free_attributes ? rec.free_attributes.join(", ") : "face, hair, eye_color, skin_tone, seed";
+    $("body-type-notes").value = rec ? (rec.notes || "") : "";
+    $("body-type-overlay").hidden = false;
+}
+
+function closeBodyTypeModal() {
+    $("body-type-overlay").hidden = true;
+    bodyTypeEditingId = null;
+}
+
+function parseRanges(text) {
+    const out = {};
+    (text || "").split("\n").forEach((line) => {
+        const m = line.split(":");
+        if (m.length >= 2 && m[0].trim()) out[m[0].trim()] = m.slice(1).join(":").trim();
+    });
+    return out;
+}
+
+async function saveBodyType() {
+    const payload = {
+        name: $("body-type-name").value.trim(),
+        gender: $("body-type-gender").value,
+        physique: $("body-type-physique").value.trim(),
+        ranges: parseRanges($("body-type-ranges").value),
+        free_attributes: $("body-type-free").value.split(",").map((s) => s.trim()).filter(Boolean),
+        notes: $("body-type-notes").value.trim(),
+    };
+    if (!payload.name) { toast("Give the body type a name.", "error"); return; }
+    try {
+        const res = bodyTypeEditingId
+            ? await api(`/api/body-types/${bodyTypeEditingId}`, { method: "POST", body: JSON.stringify(payload) })
+            : await api("/api/body-types", { method: "POST", body: JSON.stringify(payload) });
+        if (res && res.ok) {
+            log(`Body type ${bodyTypeEditingId ? "updated" : "created"}: ${payload.name}`, "ok");
+            closeBodyTypeModal();
+            await refreshBodyTypes();
+        } else {
+            toast(`Save failed: ${(res && res.error) || "unknown"}`, "error");
+        }
+    } catch (err) {
+        toast(`Save failed: ${err?.message || err}`, "error");
+    }
+}
+
+async function randomizeBodyTypeName() {
+    const attrs = { gender: $("body-type-gender").value, build: $("body-type-physique").value.trim() };
+    try {
+        const res = await api("/api/characters/suggest-name", { method: "POST", body: JSON.stringify({ attributes: attrs }) });
+        if (res && res.ok && res.name) {
+            $("body-type-name").value = res.name;
+            log(`AI suggested name: ${res.name}`, "ok");
+        } else {
+            toast(`Name suggestion failed: ${(res && res.error) || "unknown"}`, "error");
+        }
+    } catch (err) {
+        toast(`Name suggestion failed: ${err?.message || err}`, "error");
+    }
+}
+
+async function refreshBodyTypes() {
+    try {
+        const res = await api("/api/body-types");
+        const list = (res && res.body_types) || [];
+        const box = $("body-types-list");
+        const empty = $("body-types-empty");
+        if (!box) return;
+        box.innerHTML = "";
+        if (!list.length) { if (empty) empty.hidden = false; return; }
+        if (empty) empty.hidden = true;
+        list.forEach((b) => box.appendChild(renderBodyTypeCard(b)));
+    } catch (err) {
+        log(`Could not load body types: ${err?.message || err}`, "error");
+    }
+}
+
+function renderBodyTypeCard(b) {
+    const card = document.createElement("div");
+    card.className = "character-card";
+    const info = document.createElement("div");
+    info.className = "character-info";
+    const nm = document.createElement("div");
+    nm.className = "character-name";
+    nm.textContent = b.name || "(unnamed)";
+    const sub = document.createElement("div");
+    sub.className = "character-sub";
+    const bits = [];
+    if (b.gender) bits.push(b.gender);
+    if (b.physique) bits.push(b.physique.slice(0, 80));
+    sub.textContent = bits.join(" · ") || "no physique yet";
+    info.appendChild(nm);
+    info.appendChild(sub);
+    const actions = document.createElement("div");
+    actions.className = "character-actions-row";
+    const mkBtn = (label, fn) => {
+        const btn = document.createElement("button");
+        btn.className = "btn btn-ghost btn-small";
+        btn.textContent = label;
+        btn.addEventListener("click", fn);
+        return btn;
+    };
+    actions.appendChild(mkBtn("Edit", () => openBodyTypeModal(b)));
+    actions.appendChild(mkBtn("Duplicate", async () => {
+        await api(`/api/body-types/${b.id}/duplicate`, { method: "POST" });
+        await refreshBodyTypes();
+    }));
+    actions.appendChild(mkBtn("Delete", async () => {
+        if (!confirm(`Delete body type "${b.name}"?`)) return;
+        await api(`/api/body-types/${b.id}`, { method: "DELETE" });
+        await refreshBodyTypes();
+    }));
+    card.appendChild(info);
+    card.appendChild(actions);
+    return card;
+}
+
+function initCharacters() {
+    renderCharacterAttrGrid();
+    const wire = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
+    wire("btn-character-new", () => openCharacterModal(null));
+    wire("character-close", closeCharacterModal);
+    wire("character-cancel", closeCharacterModal);
+    wire("character-save", saveCharacter);
+    wire("character-randomize-name", randomizeCharacterName);
+    wire("btn-body-type-new", () => openBodyTypeModal(null));
+    wire("body-type-close", closeBodyTypeModal);
+    wire("body-type-cancel", closeBodyTypeModal);
+    wire("body-type-save", saveBodyType);
+    wire("body-type-randomize-name", randomizeBodyTypeName);
+    refreshCharacters();
+    refreshBodyTypes();
+}
+
 async function queueJobAction(act, jobId) {
     try {
         if (act === "cancel") {
@@ -5868,6 +6215,10 @@ function switchView(name) {
         const railChat = $("rail-chat");
         if (railChat) railChat.classList.remove("has-dot");
     }
+    if (name === "characters") {
+        refreshCharacters();
+        refreshBodyTypes();
+    }
     try { localStorage.setItem("lastView", name); } catch (e) { /* ignore */ }
     log(`[Dashboard] Switched to the ${name} view.`);
 }
@@ -6113,6 +6464,7 @@ const PALETTE_ACTIONS = [
     { icon: "✦", label: "Go to AI Agent", run: () => switchView("chat") },
     { icon: "▦", label: "Go to Gallery", run: () => switchView("gallery") },
     { icon: "▤", label: "Go to Library", run: () => switchView("library") },
+    { icon: "☺", label: "Go to Characters", run: () => switchView("characters") },
     { icon: "⚙", label: "Go to System", run: () => switchView("system") },
     { icon: "⚙", label: "Go to Launch settings", run: () => switchView("system") },
     { icon: "⚙", label: "Open Manual mode", run: () => openDrawer("manual-drawer") },
@@ -6170,6 +6522,8 @@ function initShell() {
     document.querySelectorAll(".rail-btn[data-view]").forEach((b) => {
         b.addEventListener("click", () => switchView(b.dataset.view));
     });
+    // Characters & body types (2026-09-27, Mods_to_make.md line 11).
+    initCharacters();
     const railLaunch = $("rail-launch");
     if (railLaunch) railLaunch.addEventListener("click", () => openDrawer("launch-drawer"));
     // Drawers.
@@ -6325,6 +6679,8 @@ async function init() {
     $("btn-queue-clear").addEventListener("click", clearFinishedQueue);
     const reclaimBox = $("queue-reclaim");
     if (reclaimBox) reclaimBox.addEventListener("change", toggleQueueReclaim);
+    const autoTermBox = $("queue-auto-terminate");
+    if (autoTermBox) autoTermBox.addEventListener("change", toggleQueueAutoTerminate);
     $("queue-list").addEventListener("click", (e) => {
         const btn = e.target.closest("button[data-act]");
         if (btn) queueJobAction(btn.dataset.act, btn.dataset.id);

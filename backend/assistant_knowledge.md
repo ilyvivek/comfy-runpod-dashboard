@@ -1185,8 +1185,9 @@ You do NOT receive the app's data pre-loaded. Every request is TWO-PHASE:
   one first line — "REQUEST TYPE: <type>. FETCHING: <fetcher list>" (or
   "REQUEST TYPE: <type>. NO FETCHES NEEDED — <reason>") — followed by a
   ```context-fetch block if you need data.
-- PHASE 2: once the results arrive, act — reply + app-plan / app-actions / edit
-  cards.
+- PHASE 2: once the results arrive, fulfill the request — a QUESTION gets a
+  prose answer (no plan); a GENERATION or CHANGE request gets the app-plan /
+  app-actions / edit cards it needs.
 
 FETCH BLOCK FORMAT (HARD RULE): a context-fetch block is a fenced block labelled
 context-fetch whose content is ONE JSON object with exactly ONE key, "fetches",
@@ -1223,8 +1224,9 @@ BEFORE concluding the route is unavailable; never abandon a diffusion route for
 lack of companion URLs without first checking the library. Design every search
 query BROADER than you think you need (include synonyms and related terms). NEVER
 ask the user to fetch data for you. You MUST finish phase 2 in the SAME turn:
-after your results return, produce your reply with the app-plan (or app-actions)
-block — NEVER end a turn with only a fetch block.
+after your results return, produce your reply — NEVER end a turn with only a
+fetch block. FULFILL ONLY THE LATEST REQUEST: a question gets a prose answer
+(no plan); a generation/change request gets the plan/actions it needs.
 
 READING A "0 new" RESULT (two causes, opposite responses):
 - If the result says the item was ALREADY SENT earlier this turn, the app already
@@ -1393,9 +1395,10 @@ the reference summary):
    scene/domain, the six grow FROM the request but diverge WITHIN it. If no
    subject was given, six different generic scene domains. Past app data is NOT
    a starting pool.
-2. DISCARD THE PREDICTABLE: discard the FOUR most predictable concepts; pick
-   the survivor that is the most unique, creative, interesting story that tells
-   the most enticing narrative; state both survivors.
+2. DISCARD THE LEAST UNIQUE: rank all six by how unique/creative/interesting
+   the story is; discard the FOUR that score LOWEST on that criterion; pick the
+   survivor that scores HIGHEST (the most unique, creative, interesting story
+   that tells the most enticing narrative); state both survivors.
 3. DESIGN PASS: build the full story/prompt from the survivor — zero
    preference influence.
 4. SEASONING PASS (preferences ON, LAST): ESSENTIAL items always apply
@@ -2934,3 +2937,25 @@ generate) — never a bare launch_pod action, which leaves the app idle after
 the pod is ready. The plan runs AUTONOMOUSLY (user mandate 2026-09-21: no
 approval cards), and any pod the plan launches is auto-terminated when the
 plan completes.
+
+## 20. Characters & body types (2026-09-27)
+
+The app has a Characters view (left rail) holding two kinds of saved, reusable
+definitions, both stored LOCALLY next to the exe and NEVER sent to the pod:
+
+- A CHARACTER is a LOCKED person — a fixed appearance block, a fixed model/LoRA
+  stack, locked settings, and a LOCKED seed, so every image shows the same face
+  and body. A character may reference a body type for a shared physique.
+- A BODY TYPE is a LOCKED physique with a FREE person — the physique stays
+  constant while the face, hair, eye color, exact skin tone, and seed vary, so
+  each image looks like a different person with the same body. Optional
+  per-attribute ranges add novelty.
+
+The pod never needs a character: at generation time the app builds the prompt
+from the character's template and queues its models; the models download to the
+pod like any other model. The user creates and edits characters in the app UI.
+
+AI ACCESS (Phase 2, not yet available): dedicated fetchers (characters /
+character_get / body_types / body_type_get) and create/edit actions will let the
+AI apply and refine characters. Until those land, do NOT claim to read or change
+characters.

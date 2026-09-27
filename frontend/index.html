@@ -22,6 +22,8 @@
             <button class="rail-btn active" id="rail-chat" data-view="chat" title="AI Agent — the main surface">✦</button>
             <button class="rail-btn" id="rail-gallery" data-view="gallery" title="Gallery & experiments">▦</button>
             <button class="rail-btn" id="rail-library" data-view="library" title="Library — recipes, custom nodes, baked image">▤</button>
+            <!-- Mods_to_make.md line 11 (2026-09-27): Characters & body types. -->
+            <button class="rail-btn" id="rail-characters" data-view="characters" title="Characters & body types — saved reusable people and physiques">☺</button>
             <button class="rail-btn" id="rail-system" data-view="system" title="System — GPU reliability, stray pods, listeners">⚙</button>
         </nav>
 
@@ -230,6 +232,12 @@
                             <label class="queue-reclaim" title="Between images, delete pod-side model files no pending image needs anymore (the finished image is already saved on your PC). Keeps a long mixed-model queue fitting in a small pod disk.">
                                 <input type="checkbox" id="queue-reclaim" checked> Reclaim pod disk between images
                             </label>
+                            <!-- Mods_to_make.md line 9 (2026-09-27): auto-terminate the pod
+                                 when the queue drains (default ON = the current $0-idle
+                                 behavior). Turning it OFF leaves the pod running. -->
+                            <label class="queue-reclaim" title="When ON (default), the pod is automatically terminated the moment the queue drains ($0-idle guarantee). Turn OFF to leave the pod running after the queue is done.">
+                                <input type="checkbox" id="queue-auto-terminate" checked> Automatically terminate pod once queue is drained
+                            </label>
                             <span class="queue-gpu-note" id="queue-gpu-note" title="The GPU is sized for the LARGEST single image's model set — not the sum of every queued image (jobs run one at a time)."></span>
                         </div>
                         <div id="queue-list"></div>
@@ -300,6 +308,33 @@
                     <p class="hint" id="baked-image-hint">The ComfyUI-only base image skips the ComfyUI install floor on every boot. Tier-2 models (1–10 GB) are baked per family; smaller and ≥10 GB models download at boot.</p>
                     <div id="baked-image-base"></div>
                     <div id="baked-image-list"></div>
+                </div>
+            </section>
+
+            <!-- ============ CHARACTERS VIEW (user request 2026-09-27, Mods_to_make.md line 11) ============
+                 A character is a LOCKED person (same face + body every image).
+                 A body type is a LOCKED physique with a FREE person (a different
+                 person each image, same body). Both are stored LOCALLY; the pod
+                 only ever receives a prompt + a model set. -->
+            <section class="view" id="view-characters" data-view="characters">
+                <div class="glass card">
+                    <div class="card-title-row">
+                        <h2 class="card-title"><span class="title-accent"></span>Characters</h2>
+                        <button class="btn btn-primary btn-small" id="btn-character-new">+ New character</button>
+                    </div>
+                    <p class="hint">A character is a locked person — the same face and body in every image. Stored locally; the pod only ever receives a prompt + a model set.</p>
+                    <div id="characters-list"></div>
+                    <p class="hint" id="characters-empty" hidden>No characters yet — click "New character" to create one.</p>
+                </div>
+
+                <div class="glass card">
+                    <div class="card-title-row">
+                        <h2 class="card-title"><span class="title-accent"></span>Body Types</h2>
+                        <button class="btn btn-primary btn-small" id="btn-body-type-new">+ New body type</button>
+                    </div>
+                    <p class="hint">A body type is a locked physique with a free person — each image looks like a different person with the same body.</p>
+                    <div id="body-types-list"></div>
+                    <p class="hint" id="body-types-empty" hidden>No body types yet — click "New body type" to create one.</p>
                 </div>
             </section>
 
@@ -975,6 +1010,107 @@
     </div>
 
     <div class="toast" id="toast"></div>
+
+    <!-- ===================== CHARACTER EDITOR (2026-09-27, Mods_to_make.md line 11) ===================== -->
+    <div class="feedback-overlay" id="character-overlay" hidden>
+        <div class="feedback-modal glass character-modal">
+            <div class="card-title-row">
+                <h2 class="card-title" id="character-modal-title"><span class="title-accent"></span>New character</h2>
+                <button class="btn btn-ghost btn-small" id="character-close">✕</button>
+            </div>
+            <div class="character-form">
+                <div class="character-field">
+                    <label>Name</label>
+                    <div class="character-name-row">
+                        <input class="input" id="character-name" placeholder="Character name">
+                        <button class="btn btn-ghost btn-small" id="character-randomize-name" title="Ask the AI for a name matching the attributes">🎲 Randomize</button>
+                    </div>
+                </div>
+                <div class="character-field">
+                    <label>Gender</label>
+                    <select class="input" id="character-gender">
+                        <option value="">—</option>
+                        <option value="female">Female</option>
+                        <option value="male">Male</option>
+                        <option value="neutral">Neutral</option>
+                    </select>
+                </div>
+                <div class="character-attr-grid" id="character-attr-grid"></div>
+                <div class="character-field">
+                    <label>Appearance (locked)</label>
+                    <textarea class="input" id="character-appearance" rows="3" placeholder="Face, hair, body shape, skin..."></textarea>
+                </div>
+                <div class="character-field">
+                    <label>Prompt template (use {scene} for the scene)</label>
+                    <textarea class="input" id="character-prompt-template" rows="3" placeholder="... {scene} ..."></textarea>
+                </div>
+                <div class="character-field">
+                    <label>Negative prompt</label>
+                    <textarea class="input" id="character-negative" rows="2"></textarea>
+                </div>
+                <div class="character-field">
+                    <label>Seed (locked)</label>
+                    <input class="input" id="character-seed" type="number" placeholder="e.g. 777">
+                </div>
+                <div class="character-field">
+                    <label>Notes</label>
+                    <textarea class="input" id="character-notes" rows="2"></textarea>
+                </div>
+            </div>
+            <div class="character-actions">
+                <button class="btn btn-ghost" id="character-cancel">Cancel</button>
+                <button class="btn btn-primary" id="character-save">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================== BODY TYPE EDITOR (2026-09-27, Mods_to_make.md line 11) ===================== -->
+    <div class="feedback-overlay" id="body-type-overlay" hidden>
+        <div class="feedback-modal glass character-modal">
+            <div class="card-title-row">
+                <h2 class="card-title" id="body-type-modal-title"><span class="title-accent"></span>New body type</h2>
+                <button class="btn btn-ghost btn-small" id="body-type-close">✕</button>
+            </div>
+            <div class="character-form">
+                <div class="character-field">
+                    <label>Name</label>
+                    <div class="character-name-row">
+                        <input class="input" id="body-type-name" placeholder="Body type name">
+                        <button class="btn btn-ghost btn-small" id="body-type-randomize-name" title="Ask the AI for a name matching the attributes">🎲 Randomize</button>
+                    </div>
+                </div>
+                <div class="character-field">
+                    <label>Gender</label>
+                    <select class="input" id="body-type-gender">
+                        <option value="">—</option>
+                        <option value="female">Female</option>
+                        <option value="male">Male</option>
+                        <option value="neutral">Neutral</option>
+                    </select>
+                </div>
+                <div class="character-field">
+                    <label>Physique (locked)</label>
+                    <textarea class="input" id="body-type-physique" rows="3" placeholder="Hips, waist, thighs, glutes, breast size/shape, areolae, muscle tone..."></textarea>
+                </div>
+                <div class="character-field">
+                    <label>Ranges (one per line, e.g. breast_size: 3-5)</label>
+                    <textarea class="input" id="body-type-ranges" rows="3" placeholder="breast_size: 3-5"></textarea>
+                </div>
+                <div class="character-field">
+                    <label>Free attributes (vary every image)</label>
+                    <input class="input" id="body-type-free" placeholder="face, hair, eye_color, skin_tone, seed">
+                </div>
+                <div class="character-field">
+                    <label>Notes</label>
+                    <textarea class="input" id="body-type-notes" rows="2"></textarea>
+                </div>
+            </div>
+            <div class="character-actions">
+                <button class="btn btn-ghost" id="body-type-cancel">Cancel</button>
+                <button class="btn btn-primary" id="body-type-save">Save</button>
+            </div>
+        </div>
+    </div>
 
     <script src="/static/app.js"></script>
 </body>

@@ -9,6 +9,8 @@ stall_history.json
 gpu_preferences.json
 gpu_stats.json
 gpu_cooldowns.json
+characters.json
+body_types.json
 
 # Python
 venv/

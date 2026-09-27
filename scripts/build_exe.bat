@@ -61,6 +61,8 @@ REM are untouched.
     --hidden-import backend.civarchive ^
     --hidden-import backend.generation_queue ^
     --hidden-import backend.experiments ^
+    --hidden-import backend.characters ^
+    --hidden-import backend.body_types ^
     --hidden-import backend.memory_edit ^
     --hidden-import backend.data_paths ^
     --hidden-import backend.context_fetchers ^
