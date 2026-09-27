@@ -1073,6 +1073,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "of companion URLs without first checking the library, and never choose a self-contained checkpoint "
     "route MERELY to avoid the companion fetch.",
     "- use a character / body type: characters_and_body_types, then character_get / body_type_get for the one the user means",
+    "- create a character / body type: characters_and_body_types (the existing list), guidelines_section \"Model selection\" (to find the user's gold-standard / preferred model family to pin), and models_library or a targeted models_search (the gold-standard model's knowledge record)",
     "- analyze image(s): taste_profile, image_metadata (if a generated image) — NEVER the model library",
     "- edit guidelines/knowledge/taste/model notes: the EXACT target section first (fetch-before-edit)",
     "- research a model/fact: model_get (if a library model) + web tools",

@@ -2352,6 +2352,29 @@ definition. The attributes are name, gender, race/ethnicity, skin tone, build,
 hair color, hair style, eye color, age, and height. The appearance block and the
 prompt template MUST be consistent with those attribute values.
 
+CREATE ACTION SHAPE (HARD RULE, user mandate 2026-09-27): a create_character
+action carries its whole definition under the "character" key, and a
+create_body_type action carries its whole definition under the "body_type" key.
+The "changes" key belongs to the EDIT actions ONLY — never put it on a create.
+Never scatter the definition fields at the top level of the action. A create
+emitted in the wrong shape saves a blank record and the user sees an empty
+approval card, so the shape is not optional.
+
+NAME FITS THE ATTRIBUTES (HARD RULE, user mandate 2026-09-27): the name you give
+a character or body type MUST fit its attributes — above all its race/ethnicity
+and culture, and the rest of the definition. This is the same logic the app's
+name-suggestion button uses. Never pick a name that clashes with the attributes
+you chose.
+
+PIN THE GOLD-STANDARD BASE FAMILY (HARD RULE, user mandate 2026-09-27): when you
+pin a base_family for a character or body type, do NOT choose it arbitrarily.
+Consult the guidelines (the Model selection section) AND the model library's
+knowledge records for the user-verified gold-standard / preferred model, and pin
+THAT model's family. Fetch guidelines_section "Model selection" and the model
+library (models_library, or a targeted models_search) BEFORE deciding the family.
+A pinned family that is not the user's gold standard silently breaks the physique
+lock, so ground the choice in the recorded evidence.
+
 REFINING A CHARACTER OR BODY TYPE (HARD RULE): when the user asks to refine a
 character or body type, the refinement goes to THAT definition (edit_character /
 edit_body_type) — do NOT write the refinement into the taste profile. Touch the

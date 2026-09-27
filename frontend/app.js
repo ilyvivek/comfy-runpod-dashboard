@@ -7319,6 +7319,24 @@ async function init() {
     const assistantHistory = [];
     const transcriptLines = [];  // full transcript incl. proposals, for the Copy button
 
+    /* CHARACTERS & BODY TYPES (2026-09-27): the AI emits a create definition in
+       several shapes — nested under "character"/"body_type", under "changes"
+       (the edit shape, wrongly used on a create), or as top-level fields.
+       Normalize all of them to ONE definition object so the approval card shows
+       exactly what will be saved and a create never posts a blank record. */
+    function extractCreateDef(action) {
+        const isChar = action.type === "create_character";
+        const nested = isChar ? action.character : action.body_type;
+        if (nested && typeof nested === "object") return nested;
+        if (action.changes && typeof action.changes === "object") return action.changes;
+        const def = {};
+        for (const [k, v] of Object.entries(action)) {
+            if (k === "type" || k === "id" || k === "character" || k === "body_type" || k === "changes") continue;
+            def[k] = v;
+        }
+        return def;
+    }
+
     /* One-line human-readable summary of a proposed action (for transcripts). */
     function describeAction(action) {
         switch (action.type) {
@@ -7353,9 +7371,9 @@ async function init() {
             case "collect_feedback": return `ask for feedback on ${action.output}`;
             case "add_listener": return `register a reactive listener: when ${(action.condition || {}).event || "?"} fires, ${action.response || "act"}`;
             case "remove_listener": return `remove listener ${action.listener_id || ""}`;
-            case "create_character": return `create character "${(action.character || action).name || ""}"`;
+            case "create_character": return `create character "${extractCreateDef(action).name || ""}"`;
             case "edit_character": return `edit character ${action.id || ""}`;
-            case "create_body_type": return `create body type "${(action.body_type || action).name || ""}"`;
+            case "create_body_type": return `create body type "${extractCreateDef(action).name || ""}"`;
             case "edit_body_type": return `edit body type ${action.id || ""}`;
             default: return JSON.stringify(action);
         }
@@ -7914,15 +7932,37 @@ async function init() {
             info.textContent = `+ The AI asks PERMISSION to view its visual calibration log${action.criterion ? ` (criterion: ${action.criterion})` : ""} for: ${action.reason || "your request"}. Approving attaches the log to the next message ONLY.`;
             card.appendChild(info);
         } else if (action.type === "create_character" || action.type === "create_body_type") {
-            // CHARACTERS & BODY TYPES (2026-09-27): show a readable summary of
-            // the proposed saved definition instead of a raw JSON dump.
-            const def = action.character || action.body_type || action;
+            // CHARACTERS & BODY TYPES (2026-09-27): show EVERY field that will be
+            // saved, so the user knows exactly what they are approving. The AI
+            // may emit the definition nested, under "changes", or at the top
+            // level — extractCreateDef normalizes all three shapes.
+            const isChar = action.type === "create_character";
+            const def = extractCreateDef(action);
             const info = document.createElement("div");
             info.className = "diff-box";
-            const lines = [`+ Save a new ${action.type === "create_character" ? "character" : "body type"}: "${def.name || ""}"`];
+            const lines = [`+ Save a new ${isChar ? "character" : "body type"}: "${def.name || "(no name)"}"`];
             if (def.gender) lines.push(`  gender: ${def.gender}`);
+            if (def.base_family) lines.push(`  base family (pinned): ${def.base_family}`);
+            if (def.attributes && typeof def.attributes === "object") {
+                const attrs = Object.entries(def.attributes).filter(([, v]) => v !== "" && v != null);
+                if (attrs.length) lines.push(`  attributes: ${attrs.map(([k, v]) => `${k}=${v}`).join("; ")}`);
+            }
             if (def.appearance) lines.push(`  appearance: ${def.appearance}`);
             if (def.physique) lines.push(`  physique: ${def.physique}`);
+            if (def.prompt_template) lines.push(`  prompt template: ${def.prompt_template}`);
+            if (def.negative_prompt) lines.push(`  negative prompt: ${def.negative_prompt}`);
+            if (Array.isArray(def.models) && def.models.length) lines.push(`  models: ${def.models.map((m) => (m && m.filename) || m).join(", ")}`);
+            if (Array.isArray(def.loras) && def.loras.length) lines.push(`  loras: ${def.loras.map((l) => (l && l.filename) || l).join(", ")}`);
+            if (Array.isArray(def.physique_loras) && def.physique_loras.length) {
+                lines.push(`  physique loras (locked): ${def.physique_loras.map((l) => {
+                    const f = (l && l.filename) || l;
+                    const s = l && l.strength_range ? ` [${l.strength_range[0]}-${l.strength_range[1]}]` : (l && l.strength != null ? ` @${l.strength}` : "");
+                    return `${f}${s}`;
+                }).join(", ")}`);
+            }
+            if (def.ranges && typeof def.ranges === "object" && Object.keys(def.ranges).length) lines.push(`  ranges: ${Object.entries(def.ranges).map(([k, v]) => `${k}=${v}`).join("; ")}`);
+            if (Array.isArray(def.free_attributes) && def.free_attributes.length) lines.push(`  free attributes: ${def.free_attributes.join(", ")}`);
+            if (def.settings && typeof def.settings === "object" && Object.keys(def.settings).length) lines.push(`  settings: ${Object.entries(def.settings).map(([k, v]) => `${k}=${v}`).join(", ")}`);
             if (def.seed !== undefined && def.seed !== null) lines.push(`  seed: ${def.seed}`);
             if (def.notes) lines.push(`  notes: ${def.notes}`);
             info.textContent = lines.join("\n");
@@ -8559,7 +8599,7 @@ async function init() {
                 // endpoints the Characters view uses.
                 const res = await api("/api/characters", {
                     method: "POST",
-                    body: JSON.stringify(action.character || action),
+                    body: JSON.stringify(extractCreateDef(action)),
                 });
                 if (!res || !res.ok) throw new Error((res && res.error) || "Could not create the character");
                 if (typeof refreshCharacters === "function") { try { await refreshCharacters(); } catch (e) { /* best-effort */ } }
@@ -8586,7 +8626,7 @@ async function init() {
             case "create_body_type": {
                 const res = await api("/api/body-types", {
                     method: "POST",
-                    body: JSON.stringify(action.body_type || action),
+                    body: JSON.stringify(extractCreateDef(action)),
                 });
                 if (!res || !res.ok) throw new Error((res && res.error) || "Could not create the body type");
                 if (typeof refreshBodyTypes === "function") { try { await refreshBodyTypes(); } catch (e) { /* best-effort */ } }

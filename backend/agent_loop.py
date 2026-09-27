@@ -1539,7 +1539,17 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     # approval-required (permanent changes) — see GUARDED_ACTIONS.
     if action_type == "create_character":
         from backend.characters import create_character
-        rec = create_character(action.get("character") or action)
+        # DEFENSIVE (2026-09-27, seen live): the AI sometimes emits the create
+        # definition under "changes" (the edit shape) or at the top level instead
+        # of under "character" — normalize so a wrong shape never saves a blank
+        # record.
+        payload = action.get("character")
+        if not isinstance(payload, dict):
+            payload = action.get("changes") if isinstance(action.get("changes"), dict) else None
+        if not isinstance(payload, dict):
+            payload = {k: v for k, v in action.items() if k not in ("type", "id", "character", "body_type", "changes")}
+            logger.warning("[AgentLoop] create_character action had no 'character' object — normalized from the top-level fields.")
+        rec = create_character(payload)
         return f"Character created: {rec.get('name')} (id={rec.get('id')})."
 
     if action_type == "edit_character":
@@ -1562,7 +1572,14 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
 
     if action_type == "create_body_type":
         from backend.body_types import create_body_type
-        rec = create_body_type(action.get("body_type") or action)
+        # DEFENSIVE (2026-09-27, seen live): normalize the create definition the
+        # same way as create_character (nested / "changes" / top-level).
+        payload = action.get("body_type")
+        if not isinstance(payload, dict):
+            payload = action.get("changes") if isinstance(action.get("changes"), dict) else None
+        if not isinstance(payload, dict):
+            payload = {k: v for k, v in action.items() if k not in ("type", "id", "character", "body_type", "changes")}
+        rec = create_body_type(payload)
         return f"Body type created: {rec.get('name')} (id={rec.get('id')})."
 
     if action_type == "edit_body_type":

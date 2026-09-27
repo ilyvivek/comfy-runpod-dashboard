@@ -202,6 +202,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # and body types (approval-required).
         ("create_character action (2026-09-27)", "Character created", "string"),
         ("create_body_type action (2026-09-27)", "Body type created", "string"),
+        # 2026-09-27 (seen live): the create payload is normalized (nested /
+        # "changes" / top-level) so a wrong shape never saves a blank record.
+        # MARKER LESSON: the marker must be a real STRING CONSTANT, not comment
+        # text — it points at the warning log line the normalization emits.
+        ("create payload normalization (2026-09-27)", "create_character action had no 'character' object", "string"),
         # 2026-09-25 (user mandate: the app + AI resolve dead URLs alone): a
         # URL the app VERIFIED dead is recorded in the PERSISTED never-again
         # store (stall_history.json) so every future app start flags it.
@@ -347,6 +352,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("ask before create character (2026-09-27)", "ASK BEFORE YOU CREATE", "string"),
         ("fill every character attribute (2026-09-27)", "FILL IN EVERY ATTRIBUTE", "string"),
         ("character creation never-ask exception (2026-09-27)", "CHARACTER-CREATION EXCEPTION", "string"),
+        # 2026-09-27 (user mandate): the create action shape (definition under
+        # "character"/"body_type", never "changes"), the name-fits-attributes
+        # rule, and the gold-standard base-family rule.
+        ("create action shape rule (2026-09-27)", "CREATE ACTION SHAPE (HARD RULE", "string"),
+        ("name fits attributes rule (2026-09-27)", "NAME FITS THE ATTRIBUTES (HARD RULE", "string"),
+        ("gold-standard base family rule (2026-09-27)", "PIN THE GOLD-STANDARD BASE FAMILY", "string"),
         # 2026-09-25 (regression fix, seen live): the plan's final step must be
         # enqueue_generation (the queue returns instantly); the legacy `generate`
         # blocks the whole run. Per-LoRA strengths must ride in the enqueue
@@ -637,6 +648,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # renderers in character_get / body_type_get.
         ("physique lora renderer (2026-09-27)", "physique loras (LOCKED", "string"),
         ("base family renderer (2026-09-27)", "base family (PINNED)", "string"),
+        # 2026-09-27 (user mandate): the create-a-character request-type map entry.
+        ("create character request-type map (2026-09-27)", "create a character / body type: characters_and_body_types", "string"),
         ("fetcher registry (2026-09-25)", "FETCHERS", "name"),
         ("section indexer (2026-09-25)", "_split_sections", "name"),
         ("receipt logging (2026-09-25)", "[ContextFetch] %s query=", "string"),
@@ -936,6 +949,12 @@ def main() -> int:
         # attribute rules in the knowledge manual (backend + dist copies synced).
         ("dist/assistant_knowledge.md", "ASK BEFORE YOU CREATE"),
         ("dist/assistant_knowledge.md", "FILL IN EVERY ATTRIBUTE"),
+        # 2026-09-27 (user mandate): the create-shape + name-fits-attributes +
+        # gold-standard base-family rules in the knowledge manual (backend + dist
+        # copies synced).
+        ("dist/assistant_knowledge.md", "CREATE ACTION SHAPE (HARD RULE"),
+        ("dist/assistant_knowledge.md", "NAME FITS THE ATTRIBUTES (HARD RULE"),
+        ("dist/assistant_knowledge.md", "PIN THE GOLD-STANDARD BASE FAMILY"),
     ]
     for path, marker in data_file_markers:
         try:
