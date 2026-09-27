@@ -3103,6 +3103,7 @@ WHAT TO DO NEXT:
 2. Phase 2 (DONE, session 179): the AI apply flow + the characters/character_get/body_types/body_type_get fetchers + the CHARACTERS instruction section + name resolution in chat + the create/edit actions.
 3. Phase 3 (DONE, session 179): the Refine flow + version history revert + the drift check.
 4. To verify items: line 21 (generation delays) — the reclaim now runs in the background (session 176, log-confirmed); the ComfyUI-online→submit delay needs a fresh measurement. Line 23 (non-Civitai name fallback) — never exercised in the log; needs a test.
+5. Character/body-type consistency test (NEW, session 179): run `.\venv\Scripts\python.exe scripts\test\character_consistency.py` (add --body-type for a body type). It generates 3 images with the character across 3 FRESH app instances (pod terminated + app closed/reopened between each, so no content retention can cause the similarity) and asks YOU to confirm the images look like the same person. The test cannot pass without your answer.
 
 ### 3CB. SESSION 169 — AI OUTPUT-TOKEN CUT (note field dropped + brief thinking + search efficiency): USER VERIFICATION (2026-09-26)
 
