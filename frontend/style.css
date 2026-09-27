@@ -3497,3 +3497,14 @@ body.resizing .topbar { transition: none; }
 .character-name-row .input { flex: 1 1 auto; }
 .character-attr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .character-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.character-lock-badge {
+    display: inline-block;
+    margin-left: 10px;
+    padding: 2px 8px;
+    border-radius: 8px;
+    font-size: 11px;
+    background: rgba(255, 200, 80, 0.12);
+    border: 1px solid rgba(255, 200, 80, 0.3);
+    color: var(--text-1);
+    white-space: nowrap;
+}

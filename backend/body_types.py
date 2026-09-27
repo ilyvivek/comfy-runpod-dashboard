@@ -194,3 +194,33 @@ def duplicate_body_type(body_id: str) -> dict[str, Any] | None:
     payload = {k: v for k, v in src.items() if k not in ("id", "created_ts", "updated_ts", "version", "history")}
     payload["name"] = f"{src.get('name', 'Body type')} copy"
     return create_body_type(payload)
+
+
+def revert_body_type(body_id: str, version: int | None = None) -> dict[str, Any] | None:
+    """Revert a body type to a previous version (default: the most recent snapshot)."""
+    data = load_body_types()
+    items: list[dict[str, Any]] = data.setdefault("body_types", [])
+    rec = next((b for b in items if str(b.get("id")) == str(body_id)), None)
+    if rec is None:
+        return None
+    history = rec.get("history") or []
+    if not history:
+        return None
+    if version is None:
+        target = history[-1]
+    else:
+        target = next((h for h in reversed(history) if int(h.get("version", 0)) == int(version)), None)
+    if target is None:
+        return None
+    snapshot = target.get("definition") or {}
+    current = {k: v for k, v in rec.items() if k != "history"}
+    rec.setdefault("history", []).append({"version": rec.get("version", 1), "ts": time.time(), "definition": current})
+    rec["history"] = rec["history"][-20:]
+    for key in _FIELDS:
+        if key in snapshot:
+            rec[key] = snapshot[key]
+    rec["version"] = int(rec.get("version", 1)) + 1
+    rec["updated_ts"] = time.time()
+    save_body_types(data)
+    logger.info("[BodyTypes] Reverted body type '%s' (id=%s) to version %s → new version %s.", rec.get("name"), body_id, target.get("version"), rec["version"])
+    return rec

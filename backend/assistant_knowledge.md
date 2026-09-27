@@ -2955,7 +2955,10 @@ The pod never needs a character: at generation time the app builds the prompt
 from the character's template and queues its models; the models download to the
 pod like any other model. The user creates and edits characters in the app UI.
 
-AI ACCESS (Phase 2, not yet available): dedicated fetchers (characters /
-character_get / body_types / body_type_get) and create/edit actions will let the
-AI apply and refine characters. Until those land, do NOT claim to read or change
-characters.
+AI ACCESS (2026-09-27): fetch characters_and_body_types for the lists, then
+character_get / body_type_get for one. To CREATE or EDIT, emit the matching
+action (create_character / edit_character / create_body_type / edit_body_type) —
+approval-required. Applying a character = lock its appearance + stack + settings
++ seed and vary ONLY the scene (never re-run DIVERGE-THEN-SEASON on its
+appearance, never change the seed). Applying a body type = lock the physique,
+sample within its ranges, let the free attributes vary, use a FRESH seed.

@@ -2543,13 +2543,15 @@ async function refreshCharacters() {
     try {
         const res = await api("/api/characters");
         const list = (res && res.characters) || [];
+        charactersCache = list;
         const box = $("characters-list");
         const empty = $("characters-empty");
         if (!box) return;
         box.innerHTML = "";
-        if (!list.length) { if (empty) empty.hidden = false; return; }
+        if (!list.length) { if (empty) empty.hidden = false; updateCharacterLockBadge(); return; }
         if (empty) empty.hidden = true;
         list.forEach((c) => box.appendChild(renderCharacterCard(c)));
+        updateCharacterLockBadge();
     } catch (err) {
         log(`Could not load characters: ${err?.message || err}`, "error");
     }
@@ -2595,6 +2597,14 @@ function renderCharacterCard(c) {
         b.addEventListener("click", fn);
         return b;
     };
+    const isActive = c.id === activeCharacterId;
+    actions.appendChild(mkBtn(isActive ? "★ Active" : "Set active", () => setActiveCharacter(isActive ? null : c.id), "Apply this character by default"));
+    actions.appendChild(mkBtn("Generate", () => generateWithCharacter(c), "Pre-fill the chat to generate with this character"));
+    actions.appendChild(mkBtn("Refine", () => refineCharacter(c), "Design a refinement experiment"));
+    actions.appendChild(mkBtn("Check", () => checkCharacterConsistency(c), "Compare a new image to the reference (vision)"));
+    actions.appendChild(mkBtn("Add ref", () => addCharacterReference(c), "Add a gallery image as a reference"));
+    actions.appendChild(mkBtn("Revert", () => revertCharacter(c), "Revert to the previous version"));
+    actions.appendChild(mkBtn("Export", () => exportCharacter(c), "Download this character as JSON"));
     actions.appendChild(mkBtn("Edit", () => openCharacterModal(c)));
     actions.appendChild(mkBtn("Duplicate", async () => {
         await api(`/api/characters/${c.id}/duplicate`, { method: "POST" });
@@ -2683,13 +2693,15 @@ async function refreshBodyTypes() {
     try {
         const res = await api("/api/body-types");
         const list = (res && res.body_types) || [];
+        bodyTypesCache = list;
         const box = $("body-types-list");
         const empty = $("body-types-empty");
         if (!box) return;
         box.innerHTML = "";
-        if (!list.length) { if (empty) empty.hidden = false; return; }
+        if (!list.length) { if (empty) empty.hidden = false; updateCharacterLockBadge(); return; }
         if (empty) empty.hidden = true;
         list.forEach((b) => box.appendChild(renderBodyTypeCard(b)));
+        updateCharacterLockBadge();
     } catch (err) {
         log(`Could not load body types: ${err?.message || err}`, "error");
     }
@@ -2720,6 +2732,12 @@ function renderBodyTypeCard(b) {
         btn.addEventListener("click", fn);
         return btn;
     };
+    const isActive = b.id === activeBodyTypeId;
+    actions.appendChild(mkBtn(isActive ? "★ Active" : "Set active", () => setActiveBodyType(isActive ? null : b.id), "Apply this body type by default"));
+    actions.appendChild(mkBtn("Generate", () => generateWithBodyType(b), "Pre-fill the chat to generate with this body type"));
+    actions.appendChild(mkBtn("Refine", () => refineBodyType(b), "Design a refinement experiment"));
+    actions.appendChild(mkBtn("Revert", () => revertBodyType(b), "Revert to the previous version"));
+    actions.appendChild(mkBtn("Export", () => exportBodyType(b), "Download this body type as JSON"));
     actions.appendChild(mkBtn("Edit", () => openBodyTypeModal(b)));
     actions.appendChild(mkBtn("Duplicate", async () => {
         await api(`/api/body-types/${b.id}/duplicate`, { method: "POST" });
@@ -2735,6 +2753,141 @@ function renderBodyTypeCard(b) {
     return card;
 }
 
+/* ---------- Characters: active selection, apply, refine, drift, revert, export ---------- */
+let charactersCache = [];
+let bodyTypesCache = [];
+let activeCharacterId = null;
+let activeBodyTypeId = null;
+
+function setActiveCharacter(id) {
+    activeCharacterId = id || null;
+    try { localStorage.setItem("activeCharacterId", activeCharacterId || ""); } catch (e) { /* ignore */ }
+    refreshCharacters();
+    updateCharacterLockBadge();
+}
+
+function setActiveBodyType(id) {
+    activeBodyTypeId = id || null;
+    try { localStorage.setItem("activeBodyTypeId", activeBodyTypeId || ""); } catch (e) { /* ignore */ }
+    refreshBodyTypes();
+    updateCharacterLockBadge();
+}
+
+function updateCharacterLockBadge() {
+    const badge = $("character-lock-badge");
+    if (!badge) return;
+    const c = charactersCache.find((x) => x.id === activeCharacterId);
+    const b = bodyTypesCache.find((x) => x.id === activeBodyTypeId);
+    const parts = [];
+    if (c) parts.push(`🔒 Character: ${c.name}`);
+    if (b) parts.push(`🔒 Body type: ${b.name}`);
+    if (parts.length) { badge.textContent = parts.join("  ·  "); badge.hidden = false; }
+    else { badge.hidden = true; }
+}
+
+function generateWithCharacter(c) {
+    switchView("chat");
+    if (assistantPanelBridge) assistantPanelBridge(true);
+    $("assistant-input").value = `Generate an image using my character "${c.name}". Keep the character's appearance, model stack, settings, and seed exactly as saved — vary only the scene.`;
+    $("assistant-input").focus();
+}
+
+function refineCharacter(c) {
+    switchView("chat");
+    if (assistantPanelBridge) assistantPanelBridge(true);
+    $("assistant-input").value = `Design a refinement experiment for my character "${c.name}". Vary ONE attribute at a time (same seed, same stack) so I can rate the variants, then propose the winning value as an edit to the character.`;
+    $("assistant-input").focus();
+}
+
+async function checkCharacterConsistency(c) {
+    if (!c.reference_images || !c.reference_images.length) {
+        toast("This character has no reference image yet — add one first.", "error");
+        return;
+    }
+    const refRes = await resolveOutputUrl(c.reference_images[0]);
+    const refUrl = refRes && refRes.url;
+    const items = await api("/api/outputs");
+    const latest = Array.isArray(items) && items.length ? items[0] : null;
+    if (!refUrl || !latest) { toast("Need a reference image and a recent generation.", "error"); return; }
+    const [refData, newData] = await Promise.all([
+        downscaleImageToDataUrl(refUrl),
+        downscaleImageToDataUrl(latest.url),
+    ]);
+    switchView("chat");
+    if (assistantPanelBridge) assistantPanelBridge(true);
+    $("assistant-input").value = `Compare these two images. Image 1 is the reference for my character "${c.name}"; image 2 is a new generation. Do they show the same person and the same physique? Rate the consistency and name any drift.`;
+    if (sendAssistantMessageBridge) {
+        pendingAssistantImageData = [refData, newData].filter(Boolean);
+        if (!pendingAssistantImageData.length) pendingAssistantImageData = null;
+        sendAssistantMessageBridge();
+        pendingAssistantImageData = null;
+    }
+}
+
+async function revertCharacter(c) {
+    const hist = c.history || [];
+    if (!hist.length) { toast("No previous versions to revert to.", "error"); return; }
+    const last = hist[hist.length - 1];
+    if (!confirm(`Revert "${c.name}" to version ${last.version}?`)) return;
+    const res = await api(`/api/characters/${c.id}/revert`, { method: "POST", body: JSON.stringify({}) });
+    if (res && res.ok) { log(`Reverted ${c.name} to v${last.version}.`, "ok"); refreshCharacters(); }
+    else toast(`Revert failed: ${(res && res.error) || "unknown"}`, "error");
+}
+
+function exportCharacter(c) {
+    const blob = new Blob([JSON.stringify(c, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${c.id || "character"}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+}
+
+async function addCharacterReference(c) {
+    const items = await api("/api/outputs");
+    if (!Array.isArray(items) || !items.length) { toast("No gallery images to pick from.", "error"); return; }
+    const name = prompt(`Add which image as a reference for "${c.name}"? Type the filename:`, items[0].name);
+    if (!name) return;
+    const refs = (c.reference_images || []).slice();
+    if (!refs.includes(name)) refs.push(name);
+    const res = await api(`/api/characters/${c.id}`, { method: "POST", body: JSON.stringify({ reference_images: refs }) });
+    if (res && res.ok) { log(`Added reference ${name} to ${c.name}.`, "ok"); refreshCharacters(); }
+    else toast(`Add reference failed: ${(res && res.error) || "unknown"}`, "error");
+}
+
+function generateWithBodyType(b) {
+    switchView("chat");
+    if (assistantPanelBridge) assistantPanelBridge(true);
+    $("assistant-input").value = `Generate an image using my body type "${b.name}". Keep the physique exactly as saved, sample within its ranges, let the free attributes vary, and use a fresh seed so it is a different person with the same body.`;
+    $("assistant-input").focus();
+}
+
+function refineBodyType(b) {
+    switchView("chat");
+    if (assistantPanelBridge) assistantPanelBridge(true);
+    $("assistant-input").value = `Design a refinement experiment for my body type "${b.name}". Vary ONE physique attribute at a time so I can rate the variants, then propose the winning value as an edit to the body type.`;
+    $("assistant-input").focus();
+}
+
+async function revertBodyType(b) {
+    const hist = b.history || [];
+    if (!hist.length) { toast("No previous versions to revert to.", "error"); return; }
+    const last = hist[hist.length - 1];
+    if (!confirm(`Revert "${b.name}" to version ${last.version}?`)) return;
+    const res = await api(`/api/body-types/${b.id}/revert`, { method: "POST", body: JSON.stringify({}) });
+    if (res && res.ok) { log(`Reverted ${b.name} to v${last.version}.`, "ok"); refreshBodyTypes(); }
+    else toast(`Revert failed: ${(res && res.error) || "unknown"}`, "error");
+}
+
+function exportBodyType(b) {
+    const blob = new Blob([JSON.stringify(b, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${b.id || "body_type"}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+}
+
 function initCharacters() {
     renderCharacterAttrGrid();
     const wire = (id, fn) => { const el = $(id); if (el) el.addEventListener("click", fn); };
@@ -2748,6 +2901,10 @@ function initCharacters() {
     wire("body-type-cancel", closeBodyTypeModal);
     wire("body-type-save", saveBodyType);
     wire("body-type-randomize-name", randomizeBodyTypeName);
+    try {
+        activeCharacterId = localStorage.getItem("activeCharacterId") || null;
+        activeBodyTypeId = localStorage.getItem("activeBodyTypeId") || null;
+    } catch (e) { /* ignore */ }
     refreshCharacters();
     refreshBodyTypes();
 }
@@ -8739,6 +8896,10 @@ async function init() {
                 steps: $("steps-input").value,
                 cfg: $("cfg-input").value,
                 lora_trigger: $("trigger-input").value,
+                // ACTIVE character / body type (2026-09-27, Mods_to_make.md line 11):
+                // the AI applies the active one by default.
+                active_character: activeCharacterId || "",
+                active_body_type: activeBodyTypeId || "",
             };
 
             // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): when the

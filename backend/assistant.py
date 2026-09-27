@@ -111,6 +111,11 @@ GUARDED_ACTIONS = {
     "request_visual_log",
     "import_recipe",
     "set_disk",
+    # Characters & body types (permanent saved definitions)
+    "create_character",
+    "edit_character",
+    "create_body_type",
+    "edit_body_type",
     # Reactive listeners (registering a listener is a persistent change)
     "add_listener",
     "remove_listener",
@@ -412,6 +417,14 @@ Available action types:
                                                     and re-prompts you to emit it as a card. Emit ONE action object
                                                     per change, each carrying its "type" — never split one edit into
                                                     several objects.
+- {"type": "create_character", "character": {"name": "...", "gender": "...", "attributes": {"race": "...", "skin_tone": "...", "build": "...", "hair_color": "...", "hair_style": "...", "eye_color": "...", "age": "...", "height": "..."}, "appearance": "the locked appearance block", "prompt_template": "the appearance block plus a {scene} placeholder", "negative_prompt": "...", "models": [{"filename": "...", "type": "...", "url": "..."}], "loras": [{"filename": "...", "strength": 0.8}], "physique_loras": [{"filename": "...", "strength": 1.0}], "character_lora": "optional trained character LoRA filename", "body_type_id": "optional shared body type id", "settings": {"steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple"}, "seed": 777, "notes": "..."}}
+                                                    — propose a NEW saved CHARACTER (a LOCKED person: same face + body every image). Approval-required.
+- {"type": "edit_character", "id": "char_id", "changes": {"appearance": "...", "seed": 777, "notes": "..."}}
+                                                    — propose a targeted change to an existing character (from feedback). Approval-required.
+- {"type": "create_body_type", "body_type": {"name": "...", "gender": "...", "physique": "the locked physique descriptor", "ranges": {"breast_size": "3-5"}, "free_attributes": ["face", "hair", "eye_color", "skin_tone", "seed"], "physique_loras": [{"filename": "...", "strength": 1.0}], "models": [...], "settings": {...}, "negative_prompt": "...", "notes": "..."}}
+                                                    — propose a NEW saved BODY TYPE (a LOCKED physique with a FREE person: a different person each image, same body). Approval-required.
+- {"type": "edit_body_type", "id": "body_id", "changes": {"physique": "...", "ranges": {...}, "notes": "..."}}
+                                                    — propose a targeted change to an existing body type. Approval-required.
 - {"type": "request_raw_access", "reason": "why you need it", "scope": "what files"}
                                                     — ask the USER for permission to temporarily see raw data
                                                     (tracking records, feedback history) when it is genuinely
@@ -2253,6 +2266,27 @@ always; [OCCASIONAL] = seasoning rack only) → one-line CONCEPT TRAIL in the re
 SKELETON: self-check line covering every category. Every prompt is explicit NSFW. Never
 repeat a scene. Name the [OCCASIONAL] items you drew (one line).
 
+## CHARACTERS & BODY TYPES (saved, reusable)
+
+The app has a Characters view holding two kinds of saved definitions. Fetch
+characters_and_body_types to see them; fetch character_get / body_type_get for
+one. NEVER invent a character or body type that is not in the library.
+
+- A CHARACTER is a LOCKED person: a fixed appearance block, a fixed model/LoRA
+  stack, locked settings, and a LOCKED seed. When the user asks to generate with
+  a character, apply its appearance + stack + settings + seed EXACTLY and vary
+  ONLY the scene — do NOT run DIVERGE-THEN-SEASON on the character's appearance,
+  and do NOT change the seed. Confirm which character you applied.
+- A BODY TYPE is a LOCKED physique with a FREE person: apply the locked physique,
+  sample within its ranges, let its free attributes (face, hair, eye color, exact
+  skin tone) vary, and use a FRESH seed — so each image is a different person with
+  the same body.
+
+To CREATE or EDIT a character or body type, emit the matching action
+(create_character / edit_character / create_body_type / edit_body_type) — these
+are approval-required (permanent changes). Propose a full definition when
+creating; propose a targeted change when editing from feedback.
+
 ## PREFERENCE TIERS (semantics)
 
 The guidelines file tags every preference [ESSENTIAL] or [OCCASIONAL]. [ESSENTIAL] applies
@@ -2726,6 +2760,17 @@ async def _build_state_snapshot(ui_state: dict[str, Any] | None = None) -> str:
             )
     except Exception as _gq_exc:
         logger.info("[Assistant] Generation-queue snapshot line skipped (%s).", _gq_exc)
+    # ACTIVE CHARACTER / BODY TYPE (2026-09-27, Mods_to_make.md line 11): the
+    # Characters view can mark one character or body type as ACTIVE; the AI
+    # applies it by default. Informational — the AI still confirms.
+    _ac = str(ui_state.get("active_character") or "").strip()
+    _ab = str(ui_state.get("active_body_type") or "").strip()
+    if _ac or _ab:
+        lines.append(
+            f"- ACTIVE character/body type: character={_ac or '(none)'}, body_type={_ab or '(none)'} "
+            "(the user selected this in the Characters view — apply it by default; fetch character_get / "
+            "body_type_get for its definition)"
+        )
     # VISUAL TASTE PROFILE REMOVED FROM THE SNAPSHOT (context-fetch redesign,
     # user decision 9, 2026-09-25): the distilled profile now lives ONLY in
     # visual_taste.json and is fetched on demand via the `taste_profile`

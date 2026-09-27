@@ -37,10 +37,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (Mods_to_make.md line 11): saved "locked person" characters.
         ("characters module (2026-09-27)", "Created character", "string"),
         ("character name suggestion (2026-09-27)", "Suggested name", "string"),
+        ("character revert (2026-09-27)", "Reverted character", "string"),
     ],
     "backend.body_types": [
         # 2026-09-27 (Mods_to_make.md line 11): saved "locked physique, free person" body types.
         ("body types module (2026-09-27)", "Created body type", "string"),
+        ("body type revert (2026-09-27)", "Reverted body type", "string"),
     ],
     "backend.comfy_client": [
         # 2026-09-25 (bug fix, seen live run ag_49b75d7b711d): the AI wrote
@@ -192,6 +194,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-25 (user-approved plan): visual-taste actions refused inside
         # autonomous plans (they are approval-gated cards).
         ("visual-taste plan refusal (2026-09-25)", "cannot run inside an autonomous plan", "string"),
+        # 2026-09-27 (Mods_to_make.md line 11): the AI can create/edit characters
+        # and body types (approval-required).
+        ("create_character action (2026-09-27)", "Character created", "string"),
+        ("create_body_type action (2026-09-27)", "Body type created", "string"),
         # 2026-09-25 (user mandate: the app + AI resolve dead URLs alone): a
         # URL the app VERIFIED dead is recorded in the PERSISTED never-again
         # store (stall_history.json) so every future app start flags it.
@@ -305,6 +311,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("queue auto-terminate endpoint (2026-09-27)", "/api/queue/auto-terminate", "string"),
         ("characters endpoints (2026-09-27)", "/api/characters", "string"),
         ("body-types endpoints (2026-09-27)", "/api/body-types", "string"),
+        # 2026-09-27 (Mods_to_make.md line 11, Phase 3): revert endpoints + the
+        # chat name-resolution helper.
+        ("character revert endpoint (2026-09-27)", "/api/characters/{char_id}/revert", "string"),
+        ("body-type revert endpoint (2026-09-27)", "/api/body-types/{body_id}/revert", "string"),
+        ("character name resolution in chat (2026-09-27)", "_with_character_refs", "name"),
     ],
     "backend.assistant": [
         # 2026-09-25 (regression fix, seen live run ag_68886e79ba86): the AI
@@ -315,6 +326,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # same most-unique/creative criterion; a question gets a prose answer.
         ("discard least unique (2026-09-27)", "DISCARD THE LEAST UNIQUE", "string"),
         ("fulfill only latest request (2026-09-27)", "FULFILL ONLY THE LATEST REQUEST", "string"),
+        # 2026-09-27 (Mods_to_make.md line 11): the CHARACTERS & BODY TYPES
+        # instruction section + the create/edit actions.
+        ("characters instruction section (2026-09-27)", "CHARACTERS & BODY TYPES (saved, reusable)", "string"),
+        ("create_character action reference (2026-09-27)", "create_character", "string"),
         # 2026-09-25 (regression fix, seen live): the plan's final step must be
         # enqueue_generation (the queue returns instantly); the legacy `generate`
         # blocks the whole run. Per-LoRA strengths must ride in the enqueue
@@ -598,6 +613,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-25 (user-approved plan): the context-fetch layer — the local
         # data catalog the assistant fetches on demand.
         ("context fetchers module (2026-09-25)", "Context-fetch layer", "string"),
+        # 2026-09-27 (Mods_to_make.md line 11): the character / body-type fetchers.
+        ("characters fetcher (2026-09-27)", "characters_and_body_types", "string"),
+        ("character_get fetcher (2026-09-27)", "character_get needs a character id or name", "string"),
         ("fetcher registry (2026-09-25)", "FETCHERS", "name"),
         ("section indexer (2026-09-25)", "_split_sections", "name"),
         ("receipt logging (2026-09-25)", "[ContextFetch] %s query=", "string"),

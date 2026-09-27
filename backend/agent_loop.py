@@ -1534,6 +1534,37 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         recipe_id = add_recipe(recipe)
         return f"Recipe imported ({recipe_id})."
 
+    # CHARACTERS & BODY TYPES (2026-09-27, Mods_to_make.md line 11): the AI can
+    # propose creating/editing a saved character or body type. These are
+    # approval-required (permanent changes) — see GUARDED_ACTIONS.
+    if action_type == "create_character":
+        from backend.characters import create_character
+        rec = create_character(action.get("character") or action)
+        return f"Character created: {rec.get('name')} (id={rec.get('id')})."
+
+    if action_type == "edit_character":
+        from backend.characters import update_character
+        cid = str(action.get("id") or action.get("character_id") or "").strip()
+        payload = action.get("changes") or action.get("character") or {}
+        rec = update_character(cid, payload)
+        if rec is None:
+            raise RuntimeError(f"Character '{cid}' not found.")
+        return f"Character updated: {rec.get('name')} (v{rec.get('version')})."
+
+    if action_type == "create_body_type":
+        from backend.body_types import create_body_type
+        rec = create_body_type(action.get("body_type") or action)
+        return f"Body type created: {rec.get('name')} (id={rec.get('id')})."
+
+    if action_type == "edit_body_type":
+        from backend.body_types import update_body_type
+        bid = str(action.get("id") or action.get("body_type_id") or "").strip()
+        payload = action.get("changes") or action.get("body_type") or {}
+        rec = update_body_type(bid, payload)
+        if rec is None:
+            raise RuntimeError(f"Body type '{bid}' not found.")
+        return f"Body type updated: {rec.get('name')} (v{rec.get('version')})."
+
     if action_type == "request_raw_access":
         from backend.assistant import load_knowledge
         try:

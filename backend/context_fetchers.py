@@ -791,6 +791,153 @@ async def _f_env_status(query: str, seen: set[str]) -> FetcherResult:
 
 
 # --------------------------------------------------------------------------
+# Characters & body types (2026-09-27, Mods_to_make.md line 11)
+# --------------------------------------------------------------------------
+
+def _character_summary_line(c: dict[str, Any]) -> str:
+    """One token-efficient line for a character (id · name · gender · physique · lora · refs)."""
+    bits = [str(c.get("id") or "?")]
+    bits.append(str(c.get("name") or "(unnamed)"))
+    if c.get("gender"):
+        bits.append(str(c["gender"]))
+    attrs = c.get("attributes") or {}
+    phys = attrs.get("build") or c.get("appearance") or ""
+    if phys:
+        bits.append(str(phys)[:60])
+    if c.get("character_lora"):
+        bits.append("lora:yes")
+    refs = c.get("reference_images") or []
+    if refs:
+        bits.append(f"refs:{len(refs)}")
+    return " · ".join(bits)
+
+
+def _body_type_summary_line(b: dict[str, Any]) -> str:
+    """One token-efficient line for a body type."""
+    bits = [str(b.get("id") or "?")]
+    bits.append(str(b.get("name") or "(unnamed)"))
+    if b.get("gender"):
+        bits.append(str(b["gender"]))
+    if b.get("physique"):
+        bits.append(str(b["physique"])[:60])
+    if b.get("ranges"):
+        bits.append("ranges:" + ",".join(str(k) for k in b["ranges"].keys()))
+    return " · ".join(bits)
+
+
+async def _f_characters(query: str, seen: set[str]) -> FetcherResult:
+    from backend.characters import list_characters
+    chars = list_characters()
+    if not chars:
+        return ("(no characters saved — 0. The user creates them in the Characters view.)", 0, [])
+    items = [(str(c.get("id")), [f"  {_character_summary_line(c)}"]) for c in chars]
+    return _render_items(f"{len(chars)} character(s) (fetch character_get for one):", items, seen)
+
+
+async def _f_character_get(query: str, seen: set[str]) -> FetcherResult:
+    from backend.characters import get_character, list_characters
+    cid = (query or "").strip()
+    if not cid:
+        return "(character_get needs a character id or name)", 0, []
+    c = get_character(cid) or next(
+        (x for x in list_characters() if str(x.get("name", "")).lower() == cid.lower()), None
+    )
+    if not c:
+        return (f"(no character '{cid}' — 0. Fetch characters for the ids.)", 0, [])
+    lines = [f"character {c.get('id')} — {c.get('name')}"]
+    if c.get("gender"):
+        lines.append(f"  gender: {c['gender']}")
+    if c.get("attributes"):
+        lines.append("  attributes: " + "; ".join(f"{k}={v}" for k, v in c["attributes"].items()))
+    if c.get("appearance"):
+        lines.append(f"  appearance (LOCKED): {c['appearance']}")
+    if c.get("prompt_template"):
+        lines.append(f"  prompt template: {c['prompt_template']}")
+    if c.get("negative_prompt"):
+        lines.append(f"  negative prompt: {c['negative_prompt']}")
+    if c.get("models"):
+        lines.append("  models: " + ", ".join(str(m.get("filename") or m) for m in c["models"]))
+    if c.get("loras"):
+        lines.append("  loras: " + ", ".join(str(l.get("filename") or l) for l in c["loras"]))
+    if c.get("physique_loras"):
+        lines.append("  physique loras: " + ", ".join(f"{l.get('filename')}@{l.get('strength')}" for l in c["physique_loras"]))
+    if c.get("character_lora"):
+        lines.append(f"  character lora: {c['character_lora']}")
+    if c.get("body_type_id"):
+        lines.append(f"  body type: {c['body_type_id']}")
+    if c.get("settings"):
+        lines.append("  settings: " + ", ".join(f"{k}={v}" for k, v in c["settings"].items()))
+    if c.get("seed") is not None:
+        lines.append(f"  seed (LOCKED): {c['seed']}")
+    if c.get("reference_images"):
+        lines.append("  reference images: " + ", ".join(str(r) for r in c["reference_images"]))
+    if c.get("notes"):
+        lines.append(f"  notes: {c['notes']}")
+    return _render_items(f"character {c.get('id')} — {c.get('name')}:", [(str(c.get("id")), lines)], seen)
+
+
+async def _f_body_types(query: str, seen: set[str]) -> FetcherResult:
+    from backend.body_types import list_body_types
+    items_list = list_body_types()
+    if not items_list:
+        return ("(no body types saved — 0. The user creates them in the Characters view.)", 0, [])
+    items = [(str(b.get("id")), [f"  {_body_type_summary_line(b)}"]) for b in items_list]
+    return _render_items(f"{len(items_list)} body type(s) (fetch body_type_get for one):", items, seen)
+
+
+async def _f_body_type_get(query: str, seen: set[str]) -> FetcherResult:
+    from backend.body_types import get_body_type, list_body_types
+    bid = (query or "").strip()
+    if not bid:
+        return "(body_type_get needs a body type id or name)", 0, []
+    b = get_body_type(bid) or next(
+        (x for x in list_body_types() if str(x.get("name", "")).lower() == bid.lower()), None
+    )
+    if not b:
+        return (f"(no body type '{bid}' — 0. Fetch body_types for the ids.)", 0, [])
+    lines = [f"body type {b.get('id')} — {b.get('name')}"]
+    if b.get("gender"):
+        lines.append(f"  gender: {b['gender']}")
+    if b.get("physique"):
+        lines.append(f"  physique (LOCKED): {b['physique']}")
+    if b.get("attributes"):
+        lines.append("  attributes: " + "; ".join(f"{k}={v}" for k, v in b["attributes"].items()))
+    if b.get("ranges"):
+        lines.append("  ranges (sample within each): " + "; ".join(f"{k}: {v}" for k, v in b["ranges"].items()))
+    if b.get("free_attributes"):
+        lines.append("  free attributes (MUST vary every image): " + ", ".join(str(x) for x in b["free_attributes"]))
+    if b.get("physique_loras"):
+        lines.append("  physique loras: " + ", ".join(f"{l.get('filename')}@{l.get('strength')}" for l in b["physique_loras"]))
+    if b.get("models"):
+        lines.append("  models: " + ", ".join(str(m.get("filename") or m) for m in b["models"]))
+    if b.get("settings"):
+        lines.append("  settings: " + ", ".join(f"{k}={v}" for k, v in b["settings"].items()))
+    if b.get("negative_prompt"):
+        lines.append(f"  negative prompt: {b['negative_prompt']}")
+    if b.get("notes"):
+        lines.append(f"  notes: {b['notes']}")
+    return _render_items(f"body type {b.get('id')} — {b.get('name')}:", [(str(b.get("id")), lines)], seen)
+
+
+async def _f_characters_and_body_types(query: str, seen: set[str]) -> FetcherResult:
+    """Both lists in one fetch (for the create-image request-type map)."""
+    from backend.characters import list_characters
+    from backend.body_types import list_body_types
+    chars = list_characters()
+    bts = list_body_types()
+    if not chars and not bts:
+        return ("(no characters or body types saved — 0. The user creates them in the Characters view.)", 0, [])
+    lines = [f"{len(chars)} character(s) (fetch character_get for one):"]
+    for c in chars:
+        lines.append(f"  {_character_summary_line(c)}")
+    lines.append(f"{len(bts)} body type(s) (fetch body_type_get for one):")
+    for b in bts:
+        lines.append(f"  {_body_type_summary_line(b)}")
+    keys = [str(c.get("id")) for c in chars] + [str(b.get("id")) for b in bts]
+    return "\n".join(lines), len(keys), keys
+
+
+# --------------------------------------------------------------------------
 # Registry
 # --------------------------------------------------------------------------
 
@@ -826,6 +973,11 @@ FETCHERS: dict[str, Fetcher] = {
     "stall_history": _f_stall_history,
     "nodes_search": _f_nodes_search,
     "env_status": _f_env_status,
+    "characters": _f_characters,
+    "character_get": _f_character_get,
+    "body_types": _f_body_types,
+    "body_type_get": _f_body_type_get,
+    "characters_and_body_types": _f_characters_and_body_types,
 }
 
 # One line per fetcher — printed in Tier 0 so the AI always knows what exists.
@@ -866,6 +1018,11 @@ CATALOG_LINES: list[str] = [
     "stall_history — stalled URLs for a model filename [repeat: yes — new filename]",
     "nodes_search — custom-node registry lookup [repeat: yes — new node]",
     "env_status — which API tokens are configured (never the secrets) [repeat: no — complete set]",
+    "characters — saved characters (locked people): id · name · gender · physique · lora · refs [repeat: no — complete set]",
+    "character_get — one character's full definition by id/name [repeat: yes — new character]",
+    "body_types — saved body types (locked physique, free person) [repeat: no — complete set]",
+    "body_type_get — one body type's full definition by id/name [repeat: yes — new body type]",
+    "characters_and_body_types — both lists in one fetch [repeat: no — complete set]",
     "web tools — read-only lookups (max 3/turn, via the ```web-tool block): the block key is the "
     "BARE tool name — search, fetch, node_pack, model_info — never prefixed with web_",
 ]
@@ -882,7 +1039,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "guidelines_section \"Mood, lighting & atmosphere\", "
     "guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Prompting notes\", "
     "guidelines_section \"Speed discipline\", "
-    "taste_profile, pod_state, queue_state. Then design the 6-concept brainstorm and pick the final "
+    "taste_profile, pod_state, queue_state, characters_and_body_types. Then design the 6-concept brainstorm and pick the final "
     "concept. ROUND 2 (models + settings): ONLY NOW fetch models_search with a BROAD query derived from "
     "the final concept (models_library is a LAST-RESORT fallback), and fetch settings_library if the "
     "chosen model documents no settings. Search efficiently and decide for yourself when you have "
@@ -895,6 +1052,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "models_search) BEFORE concluding the route is unavailable; never abandon a diffusion route for lack "
     "of companion URLs without first checking the library, and never choose a self-contained checkpoint "
     "route MERELY to avoid the companion fetch.",
+    "- use a character / body type: characters_and_body_types, then character_get / body_type_get for the one the user means",
     "- analyze image(s): taste_profile, image_metadata (if a generated image) — NEVER the model library",
     "- edit guidelines/knowledge/taste/model notes: the EXACT target section first (fetch-before-edit)",
     "- research a model/fact: model_get (if a library model) + web tools",

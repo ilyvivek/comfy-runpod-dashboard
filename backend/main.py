@@ -2043,6 +2043,17 @@ async def characters_duplicate(char_id: str) -> dict[str, Any]:
     return {"ok": True, "character": rec}
 
 
+@app.post("/api/characters/{char_id}/revert")
+async def characters_revert(char_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Revert a character to a previous version (default: the most recent snapshot)."""
+    from backend.characters import revert_character
+    ver = (payload or {}).get("version")
+    rec = revert_character(char_id, int(ver) if ver is not None else None)
+    if rec is None:
+        return {"ok": False, "error": "Character not found or has no history."}
+    return {"ok": True, "character": rec}
+
+
 @app.get("/api/body-types")
 async def body_types_list() -> dict[str, Any]:
     from backend.body_types import list_body_types
@@ -2076,6 +2087,17 @@ async def body_types_duplicate(body_id: str) -> dict[str, Any]:
     rec = duplicate_body_type(body_id)
     if rec is None:
         return {"ok": False, "error": "Body type not found."}
+    return {"ok": True, "body_type": rec}
+
+
+@app.post("/api/body-types/{body_id}/revert")
+async def body_types_revert(body_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Revert a body type to a previous version (default: the most recent snapshot)."""
+    from backend.body_types import revert_body_type
+    ver = (payload or {}).get("version")
+    rec = revert_body_type(body_id, int(ver) if ver is not None else None)
+    if rec is None:
+        return {"ok": False, "error": "Body type not found or has no history."}
     return {"ok": True, "body_type": rec}
 
 
@@ -2138,6 +2160,43 @@ def _with_experiment_refs(message: str) -> str:
             f"file: {img.get('filename')}, intent: {img.get('intent') or '(none)'}"
         )
     return message + "\n" + "\n".join(lines)
+
+
+def _with_character_refs(message: str) -> str:
+    """CHARACTER / BODY-TYPE NAME RESOLUTION (user request 2026-09-27, Mods_to_make.md
+    line 11): the user can name a saved character or body type in chat (e.g.
+    "generate Ava on a beach"). Resolve every saved name found in the message and
+    attach a compact definition so the AI knows EXACTLY which one the user means.
+    The original message text is kept verbatim at the top."""
+    try:
+        from backend.characters import list_characters
+        from backend.body_types import list_body_types
+        chars = list_characters()
+        bts = list_body_types()
+    except Exception:
+        return message
+    low = message.lower()
+    lines: list[str] = []
+    for c in chars:
+        name = str(c.get("name") or "").strip()
+        if name and name.lower() in low:
+            lines.append(
+                f"- CHARACTER '{name}' (id={c.get('id')}) — gender: {c.get('gender') or '?'}, "
+                f"appearance: {c.get('appearance') or '(none)'}, seed (LOCKED): {c.get('seed')}. "
+                f"Apply its appearance + stack + settings + seed and vary ONLY the scene."
+            )
+    for b in bts:
+        name = str(b.get("name") or "").strip()
+        if name and name.lower() in low:
+            lines.append(
+                f"- BODY TYPE '{name}' (id={b.get('id')}) — gender: {b.get('gender') or '?'}, "
+                f"physique (LOCKED): {b.get('physique') or '(none)'}, ranges: {b.get('ranges') or '{}'}, "
+                f"free attributes: {', '.join(str(x) for x in (b.get('free_attributes') or []))}. "
+                f"Apply the physique, sample within the ranges, let the free attributes vary, use a FRESH seed."
+            )
+    if not lines:
+        return message
+    return message + "\n\n[App] Saved character/body-type references resolved from your message:\n" + "\n".join(lines)
 
 
 def _with_attached_image_context(message: str, filenames: list[str] | None) -> str:
@@ -2218,7 +2277,7 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
-        _msg = _with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)
+        _msg = _with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames))
         result = await assistant_reply(_msg, req.history, req.ui_state, req.image_data)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
@@ -2243,7 +2302,7 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
-        _msg = _with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)
+        _msg = _with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames))
         async for evt in chat_stream(_msg, req.history, req.ui_state, req.image_data):
             yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
 
