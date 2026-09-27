@@ -2548,10 +2548,9 @@ async function refreshCharacters() {
         const empty = $("characters-empty");
         if (!box) return;
         box.innerHTML = "";
-        if (!list.length) { if (empty) empty.hidden = false; updateCharacterLockBadge(); return; }
+        if (!list.length) { if (empty) empty.hidden = false; return; }
         if (empty) empty.hidden = true;
         list.forEach((c) => box.appendChild(renderCharacterCard(c)));
-        updateCharacterLockBadge();
     } catch (err) {
         log(`Could not load characters: ${err?.message || err}`, "error");
     }
@@ -2698,10 +2697,9 @@ async function refreshBodyTypes() {
         const empty = $("body-types-empty");
         if (!box) return;
         box.innerHTML = "";
-        if (!list.length) { if (empty) empty.hidden = false; updateCharacterLockBadge(); return; }
+        if (!list.length) { if (empty) empty.hidden = false; return; }
         if (empty) empty.hidden = true;
         list.forEach((b) => box.appendChild(renderBodyTypeCard(b)));
-        updateCharacterLockBadge();
     } catch (err) {
         log(`Could not load body types: ${err?.message || err}`, "error");
     }
@@ -2763,26 +2761,12 @@ function setActiveCharacter(id) {
     activeCharacterId = id || null;
     try { localStorage.setItem("activeCharacterId", activeCharacterId || ""); } catch (e) { /* ignore */ }
     refreshCharacters();
-    updateCharacterLockBadge();
 }
 
 function setActiveBodyType(id) {
     activeBodyTypeId = id || null;
     try { localStorage.setItem("activeBodyTypeId", activeBodyTypeId || ""); } catch (e) { /* ignore */ }
     refreshBodyTypes();
-    updateCharacterLockBadge();
-}
-
-function updateCharacterLockBadge() {
-    const badge = $("character-lock-badge");
-    if (!badge) return;
-    const c = charactersCache.find((x) => x.id === activeCharacterId);
-    const b = bodyTypesCache.find((x) => x.id === activeBodyTypeId);
-    const parts = [];
-    if (c) parts.push(`🔒 Character: ${c.name}`);
-    if (b) parts.push(`🔒 Body type: ${b.name}`);
-    if (parts.length) { badge.textContent = parts.join("  ·  "); badge.hidden = false; }
-    else { badge.hidden = true; }
 }
 
 function generateWithCharacter(c) {

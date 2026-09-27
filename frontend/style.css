@@ -3482,7 +3482,9 @@ body.resizing .topbar { transition: none; }
 .character-info { flex: 1 1 auto; min-width: 0; }
 .character-name { font-weight: 600; }
 .character-sub { font-size: 12px; opacity: 0.7; }
-.character-actions-row { display: flex; gap: 6px; flex: 0 0 auto; }
+/* The action row holds up to 10 buttons; WRAP them (and right-align) so a
+   character card never overflows horizontally on a normal window width. */
+.character-actions-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: 0 0 auto; max-width: 60%; }
 .character-modal {
     max-width: 640px;
     width: min(92vw, 640px);
@@ -3497,14 +3499,3 @@ body.resizing .topbar { transition: none; }
 .character-name-row .input { flex: 1 1 auto; }
 .character-attr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .character-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-.character-lock-badge {
-    display: inline-block;
-    margin-left: 10px;
-    padding: 2px 8px;
-    border-radius: 8px;
-    font-size: 11px;
-    background: rgba(255, 200, 80, 0.12);
-    border: 1px solid rgba(255, 200, 80, 0.3);
-    color: var(--text-1);
-    white-space: nowrap;
-}
