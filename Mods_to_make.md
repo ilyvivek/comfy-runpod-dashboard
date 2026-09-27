@@ -1,30 +1,12 @@
 Now: 
 
-There is a slight glow around the green lights in the generation status card in the AI panel, but no glow around the yellow and red lights. Add a glow to match. 
-
 Remove the empty space in the left column. 
 
 Adjust the width of the plan and generation status cards in the AI panel to match the width of the AI's output messages. Note that this means that there will not be enough horizontal space to account for the model downloading details under the progress bar. Instead, separate them into two lines: first should have the model being downloaded, second should have the GB and speed. 
 
 Also, when the models start downloading, the app add some padding and empty space between the downloading models text and the progress bar (probably to add the X of Y models text). It should not add this space. The progress bar should not be pushed down because of this. 
 
-I also want you to move the "Logs" button to the top right corner of the generation status card below the time and cost, remove the emoji and border. Change it to "Open Logs" and make the button smaller and have the font size and color match that of the cost/time. 
-
-Let's also remove the four metrics in the top bar. 
-
-I want to add some way to indicate in the generation status card itself which GPU was selected along with its VRAM size and cost. Thoughts on this? Where is the best spot in the card to include this info? 
-
-Check the latest generation attempts. There was one where the AI did not format the plan properly or something. I don't want you to fix that, but I do want you to fix how the error message rendered, which I attached a screenshot of. The actual error message was not properly visible. 
-
-Also, check the error in the last generations. What does it mean? How to fix? Also, why did it propose guideline edits when it was trying to set the negative prompt? How to fix with AI instruction fixes only? 
-
-In the AI menu, when I hover on a button, it shows a message over the button with a description of that button. Remove that message. Hovering on a button should not show any message. 
-
 In the actual generation sequence, I noticed there is a delay after "ComfyUI is online" appears and before "Submitting workflow..." appears. There is also a delay in starting the generation for the next queue job after the previous image was generated and downloaded. How can we remove these delays? Are there any other delays that can be fixed to improve generation time? 
-
-I want to remove the queue button from the left column and move the queue menu/panel to the main homescreen to the right side of the AI panel. It should show ONLY when there are jobs queued and hide when the queue is empty. 
-
-I also want to change how the AI is instructed to select the concept for the image. Instead of the strongest untold story, change it to "the most unique, creative, interesting story that tells the most enticing narrative". This applies to all 6 concepts, not just the final 2. 
 
 To verify: 
 

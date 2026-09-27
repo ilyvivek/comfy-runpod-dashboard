@@ -2266,11 +2266,9 @@ body.resizing .topbar { transition: none; }
     display: flex;
     flex-direction: column;
     align-items: center;
-    /* UI refinement (2026-09-27, Mods_to_make.md line 5): the rail now HUGS its
-       buttons instead of stretching the full window height with the buttons
-       centered — the user asked to remove the empty space in the left column. */
-    align-self: flex-start;
-    height: fit-content;
+    /* UI refinement (2026-09-26): center the rail buttons vertically as a group
+       (the user asked for the left column buttons to be centered). */
+    justify-content: center;
     gap: 8px;
     padding: 12px 8px;
     border-radius: 20px;
@@ -2377,24 +2375,44 @@ body.resizing .topbar { transition: none; }
 }
 .view-chat {
     overflow: hidden;
-    /* Mods_to_make.md line 25 (2026-09-27): the chat view is now a ROW — the AI
-       panel on the left, the Generation Queue panel on the right (shown only
-       while jobs are queued). */
+    /* Mods_to_make.md line 25 (2026-09-27): the chat view is a ROW — the AI
+       panel keeps its ORIGINAL width (980px, centered) and the Generation Queue
+       panel sits to its right, shown only while jobs are queued. */
     flex-direction: row;
-    gap: 14px;
+    gap: 0;
     align-items: stretch;
+    justify-content: center;
 }
-.view-chat .assistant-panel { max-width: none; margin: 0; }
+.view-chat .assistant-panel { max-width: 980px; margin: 0; flex: 0 1 980px; }
 .chat-queue-panel {
     flex: 0 0 320px;
     max-width: 320px;
+    margin-left: 14px;
     overflow-y: auto;
     overscroll-behavior: contain;
     display: flex;
     flex-direction: column;
     gap: 10px;
+    opacity: 1;
+    transform: translateX(0);
+    /* Smooth appear/disappear (user request 2026-09-27): the panel slides in
+       from the right and its width collapses so the AI panel re-centers. */
+    transition: opacity 0.34s ease,
+                transform 0.34s cubic-bezier(0.2, 0.9, 0.3, 1),
+                flex-basis 0.34s cubic-bezier(0.2, 0.9, 0.3, 1),
+                max-width 0.34s cubic-bezier(0.2, 0.9, 0.3, 1),
+                margin-left 0.34s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
-.chat-queue-panel[hidden] { display: none; }
+/* Collapsed (no jobs queued): the panel slides out and its width collapses. */
+.chat-queue-panel.collapsed {
+    flex-basis: 0;
+    max-width: 0;
+    margin-left: 0;
+    opacity: 0;
+    transform: translateX(24px);
+    pointer-events: none;
+    overflow: hidden;
+}
 
 /* ---------- Top bar: progress + actions + alerts ---------- */
 .topbar-progress {
@@ -2765,13 +2783,16 @@ body.resizing .topbar { transition: none; }
     flex-direction: column;
     gap: 10px;
     /* Mods_to_make.md line 7 (2026-09-27): match the AI message-bubble width
-       (88%) instead of stretching the full panel width. */
-    align-self: flex-start;
+       (88%). align-self:stretch (NOT flex-start) so the block FILLS 88% of the
+       column instead of shrinking to its content. It is a transparent layout
+       wrapper — the cards inside carry their own styling, so they are exactly
+       88% wide (matching the messages). */
+    align-self: stretch;
     max-width: 88%;
-    padding: 12px;
+    padding: 0;
     border-radius: 16px;
-    background: rgba(255, 255, 255, 0.022);
-    border: 1px solid var(--border);
+    background: none;
+    border: none;
     animation: cardIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1) both;
 }
 
@@ -3033,8 +3054,9 @@ body.resizing .topbar { transition: none; }
 /* ---------- Action / plan / edit cards: one consistent shell ---------- */
 .action-card {
     /* Mods_to_make.md line 7 (2026-09-27): match the AI message-bubble width
-       (88%) instead of stretching the full panel width. */
-    align-self: flex-start;
+       (88%). align-self:stretch so the card FILLS 88% of the column (a
+       flex-start card would shrink to its content). */
+    align-self: stretch;
     max-width: 88%;
     background: rgba(255, 255, 255, 0.04);
     border: 1px solid var(--border-bright);
@@ -3141,7 +3163,7 @@ body.resizing .topbar { transition: none; }
    All / Deny All bar, so the batch buttons apply ONLY to that reply's edits. */
 .action-group {
     /* Mods_to_make.md line 7 (2026-09-27): match the AI message-bubble width. */
-    align-self: flex-start;
+    align-self: stretch;
     max-width: 88%;
     display: flex;
     flex-direction: column;

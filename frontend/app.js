@@ -2295,8 +2295,9 @@ function renderQueuePanel() {
     if (!list) return;
     // Mods_to_make.md line 25 (2026-09-27): the queue panel lives on the chat
     // view (right of the AI panel) and is shown ONLY while jobs are queued.
+    // A CSS class (not the hidden attribute) drives a smooth slide/collapse.
     const panel = $("chat-queue-panel");
-    if (panel) panel.hidden = state.queue.length === 0;
+    if (panel) panel.classList.toggle("collapsed", state.queue.length === 0);
     if (!state.queue.length) {
         list.innerHTML = "";
         if (empty) empty.hidden = false;
