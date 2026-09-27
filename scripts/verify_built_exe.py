@@ -277,6 +277,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("gpu preferences endpoint (2026-09-24)", "/api/gpu/preferences", "string"),
         ("gpu stats endpoint (2026-09-24)", "/api/gpu/stats", "string"),
         ("gpu catalog annotation (2026-09-24)", "blacklisted_clouds", "string"),
+        # 2026-09-27 (user request): vision-capability flag on each model +
+        # the attached-image experiment-context helper for the "Include images
+        # in messages" option.
+        ("vision flag in model list (2026-09-27)", "vision", "string"),
+        ("attached-image context helper (2026-09-27)", "_with_attached_image_context", "name"),
+        ("attached-image context block (2026-09-27)", "The images attached to this message, in order:", "string"),
     ],
     "backend.assistant": [
         # 2026-09-25 (regression fix, seen live run ag_68886e79ba86): the AI
@@ -534,6 +540,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # results (no [RESULTS] sections) and demands well-formed context-fetch
         # blocks. This marker proves the instruction is in the bundled module.
         ("no fabricated fetch results rule (2026-09-26)", "NEVER write, simulate, or invent result data", "string"),
+        # 2026-09-27 (seen live: an experiment ran but the AI wrote the group id
+        # INSIDE the intent text, so the images were never tagged): the
+        # comparison tags are now a HARD RULE with a mandatory self-check, and
+        # the visual-analysis protocol compares attached experiment images.
+        ("experiment tags are top-level fields (2026-09-27)", "TOP-LEVEL keys on the action object", "string"),
+        ("experiment self-check rule (2026-09-27)", "EXPERIMENT SELF-CHECK", "string"),
+        ("experiment analysis from attached images (2026-09-27)", "belong to an EXPERIMENT", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-09-25 (regression fix, seen live): a generation request must fetch
@@ -562,6 +575,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # model-line renderer flags URLs found in the persisted never-again
         # store, not just the in-memory verified-dead set.
         ("persisted never-again dead flag (2026-09-25)", "URL in the NEVER-AGAIN list", "string"),
+        # 2026-09-27 (seen live): experiment_get / experiments_history read a
+        # non-existent "runs" key, so the AI never saw past experiments' images.
+        # Fixed to read the real flat "images" list; the request map now also
+        # states the mandatory experiment tags.
+        ("experiment_get reads flat images (2026-09-27)", "image(s) in the flat list", "string"),
+        ("experiment tags in request map (2026-09-27)", "MUST carry the structured experiment_group", "string"),
     ],
     # 2026-09-25 (user mandate): ONE data store — every data file lives in the
     # exe's folder; source mode resolves to dist/ too (no duplicate stores).
@@ -808,6 +827,11 @@ def main() -> int:
         # together clause in the dist copies (backend + dist synced).
         ("dist/assistant_knowledge.md", "pauses there for the user to choose; the app labels the step automatically"),
         ("dist/assistant_guidelines.md", "Plan your searches together and put the queries you"),
+        # 2026-09-27 (seen live: an experiment ran but the AI wrote the group id
+        # inside the intent, so the images were never tagged): the comparison
+        # tags are now a HARD RULE with a self-check, in both dist copies.
+        ("dist/assistant_knowledge.md", "HARDENED 2026-09-27 after a live miss"),
+        ("dist/assistant_guidelines.md", "hardened 2026-09-27"),
     ]
     for path, marker in data_file_markers:
         try:

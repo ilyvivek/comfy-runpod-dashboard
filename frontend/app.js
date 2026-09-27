@@ -47,6 +47,18 @@ let sendAssistantMessageBridge = null;  // () => sendAssistantMessage()
 // viewer's ask-AI pane sets right before calling the send bridge; the sender
 // merges it into the chat request body and clears it.
 let pendingAssistantImageData = null;
+// INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): when ON, every message
+// attaches the inline images generated in THIS conversation (so the user can
+// continue into experiment analysis / AI Vision just by typing). Only allowed
+// with a vision-capable model — the menu option is greyed out otherwise.
+let includeImagesInMessages = false;
+let assistantModelVision = true;   // assume vision until the model list loads
+// The filenames of images generated in THIS conversation (inline cards), in
+// order. Cleared on Clear chat. Used by the include-images feature.
+let conversationInlineImages = [];
+// Max images attached per message (matches the Experiment Viewer's cap) so a
+// long conversation never sends an unaffordable payload.
+const INCLUDE_IMAGES_MAX = 8;
 
 function log(message, level = "info") {
     // TIMEZONE-EXPLICIT TIMESTAMP (user mandate 2026-08-31): the in-app log
@@ -6022,6 +6034,12 @@ function appendInlineImageCards(files) {
         // active (UI refinement 2026-09-26) so plan → progress → image read as
         // ONE discrete generation.
         (activeGenBlock || box).appendChild(card);
+        // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): remember this
+        // conversation's generated images (name + URL) so the option can attach
+        // them without a gallery lookup.
+        if (!conversationInlineImages.some((x) => x.name === name)) {
+            conversationInlineImages.push({ name, url });
+        }
         added += 1;
     }
     if (!added) return;
@@ -6833,6 +6851,9 @@ async function init() {
     $("assistant-clear")?.addEventListener("click", () => {
         assistantHistory.length = 0;   // API history (sent with the next request)
         transcriptLines.length = 0;    // Copy-transcript buffer
+        // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): a fresh chat has
+        // no generated images, so the include-images list resets too.
+        conversationInlineImages.length = 0;
         const box = $("assistant-messages");
         box.innerHTML = "";
         // Restore the fresh-chat empty state (kept in sync with index.html).
@@ -8354,6 +8375,23 @@ async function init() {
                 lora_trigger: $("trigger-input").value,
             };
 
+            // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): when the
+            // menu option is ON and this conversation has generated images,
+            // attach them (downscaled, capped) and send their filenames so the
+            // backend can add each image's experiment context. The one-shot
+            // pendingAssistantImageData (ask-AI / feedback panes) takes priority.
+            let includeImageData = null;
+            let includeImageNames = null;
+            if (!pendingAssistantImageData && includeImagesInMessages && conversationInlineImages.length) {
+                const items = conversationInlineImages.slice(-INCLUDE_IMAGES_MAX);
+                const urls = await Promise.all(items.map((it) => downscaleImageToDataUrl(it.url)));
+                const pairs = items.map((it, i) => [it.name, urls[i]]).filter(([, u]) => u);
+                if (pairs.length) {
+                    includeImageData = pairs.map(([, u]) => u);
+                    includeImageNames = pairs.map(([n]) => n);
+                    log(`[Dashboard] Include images in messages: attaching ${pairs.length} image(s) to this message.`, "ok");
+                }
+            }
             // Consume the SSE stream from the backend. The ask-AI pane sets
             // pendingAssistantImageData right before calling the send bridge —
             // when set, the picture rides along (one-shot; cleared right after).
@@ -8364,7 +8402,10 @@ async function init() {
                     message: text,
                     history: safeHistory,
                     ui_state: uiState,
-                    ...(pendingAssistantImageData ? { image_data: pendingAssistantImageData } : {}),
+                    ...(pendingAssistantImageData
+                        ? { image_data: pendingAssistantImageData }
+                        : (includeImageData ? { image_data: includeImageData } : {})),
+                    ...(includeImageNames ? { image_filenames: includeImageNames } : {}),
                 }),
             });
             pendingAssistantImageData = null;
@@ -8753,6 +8794,9 @@ async function init() {
                 opt.value = active;
                 opt.textContent = active || "No models available";
                 modelSelect.appendChild(opt);
+                // Unknown model list — do not grey out the option.
+                assistantModelVision = true;
+                updateIncludeImagesOption();
                 return;
             }
             // Favorites first, then the rest.
@@ -8769,7 +8813,13 @@ async function init() {
                 if (m.id === active) opt.selected = true;
                 modelSelect.appendChild(opt);
             }
-            log(`[Dashboard] Loaded ${models.length} OpenRouter model(s); active=${active}.`);
+            // VISION CAPABILITY (user request 2026-09-27): grey out the
+            // "Include images in messages" option when the active model cannot
+            // see images.
+            const activeModel = models.find((m) => m.id === active);
+            assistantModelVision = activeModel ? !!activeModel.vision : true;
+            updateIncludeImagesOption();
+            log(`[Dashboard] Loaded ${models.length} OpenRouter model(s); active=${active} (vision=${assistantModelVision}).`);
         } catch (err) {
             log(`[Dashboard] Could not load OpenRouter models: ${err?.message || err}`, "err");
         }
@@ -8802,6 +8852,33 @@ async function init() {
             toast(`Could not set model: ${err?.message || err}`, "error");
         }
     });
+
+    // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): the menu checkbox
+    // attaches this conversation's inline images to every message. It is
+    // DISABLED (greyed out) when the active model is not vision-capable, so the
+    // user can never try to send pictures to a model that cannot see them.
+    function updateIncludeImagesOption() {
+        const chk = $("assistant-include-images");
+        const label = $("assistant-include-images-label");
+        if (!chk) return;
+        const canSee = assistantModelVision;
+        chk.disabled = !canSee;
+        if (!canSee) {
+            chk.checked = false;
+            includeImagesInMessages = false;
+        }
+        if (label) {
+            label.classList.toggle("disabled", !canSee);
+            label.title = canSee
+                ? "Attach the images generated in this conversation to every message you send, so the AI can look at them (vision analysis / experiment analysis)."
+                : "The selected AI model cannot see images — pick a vision-capable model to enable this.";
+        }
+    }
+    $("assistant-include-images")?.addEventListener("change", (e) => {
+        includeImagesInMessages = !!e.target.checked;
+        log(`[Dashboard] Include images in messages: ${includeImagesInMessages ? "ON" : "OFF"} (${conversationInlineImages.length} image(s) in this conversation).`, "ok");
+    });
+    updateIncludeImagesOption();
 
 /* ---------------- Baked Image UI (tiered GHCR boot acceleration) ---------------- */
 

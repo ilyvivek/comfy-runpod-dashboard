@@ -603,9 +603,14 @@ async def _f_experiments_history(query: str, seen: set[str]) -> FetcherResult:
     groups = list_groups()
     if not groups:
         return ("(no experiments recorded — 0)", 0, [])
+    # DATA-SHAPE FIX (2026-09-27): a group stores its images in a FLAT
+    # "images" list (backend/experiments.py record_experiment_image), NOT a
+    # nested "runs" list. The old code read g.get("runs") and always reported
+    # "0 run(s)" — the AI could never see how many images a past experiment
+    # held. Read the real key.
     items = [
         (str(g.get("group_id")),
-         [f"  {g.get('group_id')} — {g.get('variable') or g.get('name') or '(untitled)'} ({len(g.get('runs') or [])} run(s))"])
+         [f"  {g.get('group_id')} — {g.get('variable') or g.get('name') or '(untitled)'} ({len(g.get('images') or [])} image(s))"])
         for g in groups
     ]
     return _render_items(f"{len(groups)} experiment group(s) (newest first — fetch experiment_get for one):", items, seen)
@@ -619,11 +624,24 @@ async def _f_experiment_get(query: str, seen: set[str]) -> FetcherResult:
     g = get_group(gid)
     if not g:
         return (f"(no experiment group '{gid}' — 0. Fetch experiments_history for the ids.)", 0, [])
+    # DATA-SHAPE FIX (2026-09-27): the group's images live in a FLAT "images"
+    # list, each entry carrying image_id / role / filename / intent / run_id.
+    # The old code walked a non-existent "runs" list, so experiment_get returned
+    # ONLY the variable line (no images, roles, or intents) — the AI could not
+    # learn how past experiments were structured. Render the real entries.
     lines = [f"experiment {g.get('group_id')} — variable: {g.get('variable') or '(none)'}"]
-    for run in g.get("runs") or []:
-        lines.append(f"  run {run.get('run_id') or run.get('id')}: {run.get('label') or ''}")
-        for img in run.get("images") or []:
-            lines.append(f"    image: {img.get('name') or img.get('filename')}")
+    logger.info("[ContextFetch] experiment_get '%s': %d image(s) in the flat list.", gid, len(g.get("images") or []))
+    for img in g.get("images") or []:
+        if not isinstance(img, dict):
+            continue
+        _iid = str(img.get("image_id") or "?")
+        _role = str(img.get("role") or "?")
+        _fn = str(img.get("filename") or img.get("name") or "?")
+        _line = f"  image {_iid} [{_role}] {_fn}"
+        _intent = str(img.get("intent") or "").strip()
+        if _intent:
+            _line += f" — intent: {_intent}"
+        lines.append(_line)
     return _render_items(f"experiment {g.get('group_id')} — variable: {g.get('variable') or '(none)'}:", [(str(g.get("group_id")), lines)], seen)
 
 
@@ -781,7 +799,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- debug a failure: pod_state, logs_tail, queue_state (and model_get if the failure looks model-related)",
     "- app status: pod_state, queue_state",
     "- brainstorm/discuss: none required",
-    "- experiment design: models_search (or models_library fallback), taste_profile, guidelines_section Experimentation strategy, experiments_history",
+    "- experiment design: models_search (or models_library fallback), taste_profile, guidelines_section Experimentation strategy, experiments_history — and EVERY enqueue_generation step MUST carry the structured experiment_group / experiment_role / experiment_variable tags as TOP-LEVEL fields (never inside the intent text)",
     "- feedback episode: guidelines_section (META-GUIDELINES), taste_profile",
     "- reproduce a named recipe: recipe_get, pod_state",
     "- general chat: none",

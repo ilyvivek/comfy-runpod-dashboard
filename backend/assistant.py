@@ -370,12 +370,16 @@ Available action types:
                                                     a working URL / build_workflow / launch_pod) and RETRIES
                                                     the job — you do NOT need to re-enqueue it yourself.
                                                     COMPARISON EXPERIMENTS (user request 2026-09-24): an A-vs-B
-                                                    test ALSO carries the comparison tags — "experiment_group"
+                                                    test ALSO carries the comparison tags as TOP-LEVEL fields
+                                                    on the action object (siblings of "intent" — NEVER text
+                                                    inside the intent): "experiment_group"
                                                     (one short shared id for the whole comparison),
                                                     "experiment_role" ("baseline" for the
                                                     reference image, "variant" for each changed one), and
                                                     "experiment_variable" (one line: the ONLY thing that
-                                                    differs). BLINDING REMOVED (user decision 2026-09-25):
+                                                    differs). The app reads ONLY these structured fields — a
+                                                    group id written inside the intent does NOT tag the
+                                                    experiment. BLINDING REMOVED (user decision 2026-09-25):
                                                     there is NO blinded field — all experiment info is always
                                                     visible to the user and to you. The app links the images,
                                                     shows the whole experiment in the Experiment Viewer,
@@ -829,20 +833,31 @@ LoRAs, and settings actually work. Two ways to explore:
   difference the user sees is the tested variable. State the shared seed in
   each intent.
 - COMPARISON TAGS ARE MANDATORY ON EVERY A-VS-B TEST (user request
-  2026-09-24): every enqueue_generation step of a comparison carries ALL of:
-  "experiment_group" — ONE short shared id for the whole comparison (the app
-  uses it to link the images; reusing an id is fine — the app keeps each
-  agent run's images in their own batch); "experiment_role" — "baseline" on
-  the reference image and "variant" on each changed one;
-  "experiment_variable" — one plain-English line naming the ONLY thing that
-  differs. BLINDING REMOVED (user decision 2026-09-25): there is NO
-  "experiment_blinded" field anymore — never emit it; all experiment info
-  (variable, roles, intents) is ALWAYS visible to the user and to you. The
-  app shows the whole experiment in the Experiment Viewer, gives each image
-  a short IMAGE ID the user can type in feedback ("K7F2 was better" — the
-  app resolves it for you), and keeps the experiment history. The per-image
-  "intent" field is STILL REQUIRED on every test and is NOT replaced by
-  these tags — write both.
+  2026-09-24; HARDENED 2026-09-27 after a live miss): every
+  enqueue_generation step of a comparison carries THREE STRUCTURED FIELDS
+  as TOP-LEVEL keys on the action object — siblings of "intent", NEVER text
+  inside the intent: "experiment_group" — ONE short shared id for the whole
+  comparison (the app uses it to link the images; reusing an id is fine —
+  the app keeps each agent run's images in their own batch);
+  "experiment_role" — "baseline" on the reference image and "variant" on
+  each changed one; "experiment_variable" — one plain-English line naming
+  the ONLY thing that differs. The app reads ONLY these structured fields:
+  writing the group id or role INSIDE the intent text does NOT tag the
+  experiment — the images are then recorded as ordinary generations with NO
+  experiment link and the user gets no Experiment Viewer. BLINDING REMOVED
+  (user decision 2026-09-25): there is NO "experiment_blinded" field anymore
+  — never emit it; all experiment info (variable, roles, intents) is ALWAYS
+  visible to the user and to you. The app shows the whole experiment in the
+  Experiment Viewer, gives each image a short IMAGE ID the user can type in
+  feedback ("K7F2 was better" — the app resolves it for you), and keeps the
+  experiment history. The per-image "intent" field is STILL REQUIRED on
+  every test and is NOT replaced by these tags — write BOTH the intent AND
+  the three structured tags.
+- EXPERIMENT SELF-CHECK (HARD RULE, added 2026-09-27): before you finish an
+  experiment reply, verify that EVERY enqueue_generation step of the batch
+  carries experiment_group, experiment_role, and experiment_variable as
+  top-level fields. If any is missing, the experiment is NOT tagged — fix it
+  before emitting the plan.
 After the user rates the tests, process them like any episode (loop above)
 and update the Open questions block to reflect what was learned — including
 rewriting open questions about model/LoRA purposes and combinations into
@@ -1863,6 +1878,10 @@ def _visual_analysis_protocol() -> str:
         "- If the user's message also asks a question, answer it AFTER the analysis block.\n"
         "- If the attached image is not a generated image (a reference, an import, anything else), analyze\n"
         "  it the same way — the criteria still apply — and say what kind of image you are looking at.\n"
+        "- If the attached images belong to an EXPERIMENT (their group / variable / role / image ID are\n"
+        "  listed in the message), ALSO compare them against each other and against the tested variable —\n"
+        "  which image serves the user's taste best and what the variable actually changed — while still\n"
+        "  deriving every observation from the PIXELS alone (the details are context, never the verdict).\n"
         "==============================================================================================\n"
     )
 

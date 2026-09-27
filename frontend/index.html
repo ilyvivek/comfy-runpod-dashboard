@@ -67,10 +67,25 @@
                     <div class="assistant-header">
                         <h2 class="card-title" style="margin:0"><span class="title-accent"></span>AI Agent</h2>
                         <div class="assistant-header-buttons">
-                            <button class="btn btn-ghost btn-small" id="assistant-experiment" title="Design a short batch of test generations that explore your preferences. You can attach a custom focus (lighting, posing...) or leave it blank. Each test costs GPU money while the pod runs.">🧪 Experiment</button>
-                            <button class="btn btn-ghost btn-small" id="assistant-copy" title="Copy the chat transcript to the clipboard">⧉ Copy</button>
-                            <button class="btn btn-ghost btn-small" id="assistant-clear" title="Clear the chat and start fresh">🗑 Clear</button>
                             <button class="btn btn-ghost btn-small" id="assistant-settings" title="Choose the AI model">⚙</button>
+                            <!-- HAMBURGER MENU (user request 2026-09-27): the
+                                 Experiment / Copy / Clear buttons moved into a
+                                 menu that opens on HOVER (and on keyboard focus).
+                                 It also holds the "Include images in messages"
+                                 option. The IDs are unchanged so the existing
+                                 app.js listeners keep working. -->
+                            <div class="assistant-menu" id="assistant-menu">
+                                <button class="btn btn-ghost btn-small assistant-menu-btn" id="assistant-menu-btn" title="Menu" aria-haspopup="true" aria-expanded="false">☰</button>
+                                <div class="assistant-menu-dropdown" id="assistant-menu-dropdown">
+                                    <button class="assistant-menu-item" id="assistant-experiment" title="Design a short batch of test generations that explore your preferences. You can attach a custom focus (lighting, posing...) or leave it blank. Each test costs GPU money while the pod runs.">🧪 Experiment</button>
+                                    <button class="assistant-menu-item" id="assistant-copy" title="Copy the chat transcript to the clipboard">⧉ Copy</button>
+                                    <button class="assistant-menu-item" id="assistant-clear" title="Clear the chat and start fresh">🗑 Clear</button>
+                                    <label class="assistant-menu-item assistant-menu-check" id="assistant-include-images-label" for="assistant-include-images" title="Attach the images generated in this conversation to every message you send, so the AI can look at them (vision analysis / experiment analysis). Only works with a vision-capable model.">
+                                        <input type="checkbox" id="assistant-include-images" />
+                                        <span>Include images in messages</span>
+                                    </label>
+                                </div>
+                            </div>
                             <button class="btn btn-ghost btn-small" id="assistant-close" title="Close" hidden>✕</button>
                         </div>
                     </div>

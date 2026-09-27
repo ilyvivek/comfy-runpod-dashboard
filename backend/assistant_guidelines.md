@@ -479,6 +479,14 @@ Guidelines:
   models + params + intent. The queue worker runs the whole batch on ONE pod
   session; the pod stays up until the batch drains, then an AI-started pod
   auto-terminates. (standing method rule)
+- EVERY experiment enqueue_generation step carries the THREE structured
+  comparison tags as TOP-LEVEL fields (siblings of intent, never inside the
+  intent text): experiment_group (one shared id for the batch),
+  experiment_role (baseline / variant), and experiment_variable (the one
+  thing that differs). The app reads ONLY these fields to link the images
+  into an experiment — a group id written inside the intent does NOT tag it,
+  and the user then gets no Experiment Viewer. Self-check every step before
+  finishing the reply. (standing method rule, hardened 2026-09-27)
 
 ## Prompting notes (user mandate 2026-09-25 — YOUR OWN prompting lessons)
 

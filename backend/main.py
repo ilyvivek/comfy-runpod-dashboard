@@ -2030,6 +2030,49 @@ def _with_experiment_refs(message: str) -> str:
     return message + "\n" + "\n".join(lines)
 
 
+def _with_attached_image_context(message: str, filenames: list[str] | None) -> str:
+    """ATTACHED-IMAGE CONTEXT (user request 2026-09-27): when the user sends
+    the conversation's inline images with a message (the "Include images in
+    messages" option), the AI receives the PIXELS but not their filenames or
+    experiment links. Resolve each attached filename against the experiment
+    history and append a compact block (group / variable / role / image ID /
+    intent) so the AI can run a proper experiment analysis. The original
+    message text is kept verbatim at the top. A filename that is not part of
+    an experiment is listed as such (the AI still analyzes its pixels)."""
+    names = [str(n or "").strip() for n in (filenames or []) if str(n or "").strip()]
+    if not names:
+        return message
+    try:
+        from backend.experiments import load_history
+        groups = load_history().get("groups") or []
+    except Exception:
+        return message
+    # filename -> (group, image) index across every experiment group.
+    index: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for g in groups:
+        if not isinstance(g, dict):
+            continue
+        for img in g.get("images") or []:
+            if not isinstance(img, dict):
+                continue
+            fn = str(img.get("filename") or "")
+            if fn:
+                index[fn] = (g, img)
+    lines: list[str] = ["", "[App] The images attached to this message, in order:"]
+    for idx, name in enumerate(names, 1):
+        hit = index.get(name)
+        if hit:
+            g, img = hit
+            lines.append(
+                f"- image {idx}: {name} — experiment group '{g.get('group_id')}' "
+                f"(variable: {g.get('variable') or 'not stated'}), role: {img.get('role')}, "
+                f"image ID: {img.get('image_id')}, intent: {img.get('intent') or '(none)'}"
+            )
+        else:
+            lines.append(f"- image {idx}: {name} (not part of an experiment)")
+    return message + "\n" + "\n".join(lines)
+
+
 # ------------------------------------------------------------------ Progress WebSocket
 
 class AssistantChatRequest(BaseModel):
@@ -2044,6 +2087,12 @@ class AssistantChatRequest(BaseModel):
     # data URLs (the compare pane attaches BOTH experiment pictures). Both
     # shapes pass through unchanged to the assistant.
     image_data: str | list[str] | None = None
+    # INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): when the user turns
+    # on the AI-panel option, the conversation's inline images ride along with
+    # every message. The filenames are sent so the backend can attach each
+    # image's experiment context (group / variable / role / image ID / intent)
+    # — the AI sees the pixels AND knows which experiment they belong to.
+    image_filenames: list[str] | None = None
 
 
 @app.post("/api/assistant/chat")
@@ -2057,7 +2106,10 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
         # assistant_reply returns {"reply": str, "actions": [...], "plan": [...]} — pass through as-is.
         # _with_experiment_refs resolves any experiment IMAGE IDs the user typed
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
-        result = await assistant_reply(_with_experiment_refs(req.message.strip()), req.history, req.ui_state, req.image_data)
+        # _with_attached_image_context appends the experiment context of the
+        # images attached via the "Include images in messages" option.
+        _msg = _with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)
+        result = await assistant_reply(_msg, req.history, req.ui_state, req.image_data)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     return result
@@ -2079,7 +2131,10 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
     async def event_source():
         # _with_experiment_refs resolves any experiment IMAGE IDs the user typed
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
-        async for evt in chat_stream(_with_experiment_refs(req.message.strip()), req.history, req.ui_state, req.image_data):
+        # _with_attached_image_context appends the experiment context of the
+        # images attached via the "Include images in messages" option.
+        _msg = _with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)
+        async for evt in chat_stream(_msg, req.history, req.ui_state, req.image_data):
             yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
@@ -2127,14 +2182,28 @@ async def assistant_models() -> dict[str, Any]:
         mid = m.get("id", "")
         if not mid:
             continue
-        # Only chat-capable models (skip embeddings etc.)
-        if m.get("architecture", {}).get("input_modality") and "text" not in m.get("architecture", {}).get("input_modality", []):
+        _arch = m.get("architecture") or {}
+        # OpenRouter exposes the accepted input modalities as a LIST under
+        # "input_modalities" (e.g. ["text", "image"]). The old code read the
+        # singular "input_modality" (which does not exist), so the chat-capable
+        # filter never fired. Read the real field (accept a bare string too).
+        _inputs = _arch.get("input_modalities") or _arch.get("input_modality") or []
+        if isinstance(_inputs, str):
+            _inputs = [_inputs]
+        # Only chat-capable models (skip embeddings etc.).
+        if _inputs and "text" not in _inputs:
             continue
+        # VISION CAPABILITY (user request 2026-09-27): a model can SEE images
+        # only when "image" is among its input modalities. The frontend greys
+        # out the "Include images in messages" option for non-vision models so
+        # the user can never try to send pictures to a model that cannot see.
+        _vision = "image" in _inputs
         models.append({
             "id": mid,
             "name": m.get("name") or mid,
             "pricing": m.get("pricing") or {},
             "context_length": m.get("context_length"),
+            "vision": _vision,
         })
     logger.info("[Server] OpenRouter model list: %d chat-capable model(s), active=%s.", len(models), active)
     return {"ok": True, "active": active, "models": models}

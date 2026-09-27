@@ -3149,6 +3149,52 @@ body.resizing .topbar { transition: none; }
 .assistant-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .assistant-header-buttons { display: flex; align-items: center; gap: 6px; }
 
+/* ---------- AI-panel hamburger menu (user request 2026-09-27) ----------
+   The Experiment / Copy / Clear buttons + the "Include images in messages"
+   option live in a dropdown that opens on HOVER (and on keyboard focus).
+   Glassmorphic to match the panel. */
+.assistant-menu { position: relative; display: inline-flex; }
+.assistant-menu-btn { font-size: 15px; line-height: 1; }
+.assistant-menu-dropdown {
+    display: none;
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    min-width: 230px;
+    padding: 6px;
+    z-index: 60;
+    flex-direction: column;
+    gap: 2px;
+    background: rgba(20, 22, 30, 0.96);
+    border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+    border-radius: 12px;
+    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
+    backdrop-filter: blur(14px);
+}
+.assistant-menu:hover .assistant-menu-dropdown,
+.assistant-menu:focus-within .assistant-menu-dropdown,
+.assistant-menu.open .assistant-menu-dropdown { display: flex; }
+.assistant-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-1, #e8eaf0);
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+.assistant-menu-item:hover { background: rgba(255, 255, 255, 0.08); }
+.assistant-menu-check { cursor: pointer; }
+.assistant-menu-check input { margin: 0; }
+.assistant-menu-check.disabled { opacity: 0.45; cursor: not-allowed; }
+.assistant-menu-check.disabled input { cursor: not-allowed; }
+
 /* ---------- Prompt viewer (2026-09-26) ----------
    Every user message is a button; clicking it opens the exact prompt sent to
    the AI for that turn, as collapsible, named pieces. */

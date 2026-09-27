@@ -2244,12 +2244,17 @@ an expert. Read it before proposing any plan that generates an image.
   an experiment prompt in the feedback window. Regular generations carry NO
   intent field at all.
 - **COMPARISON TAGS (user request 2026-09-24):** every A-vs-B comparison test
-  ALSO carries, IN ADDITION to the per-image intent (which is unchanged):
-  `experiment_group` (one short shared id linking the whole comparison;
-  reusing an id is fine — the app keeps each agent run's images in their own
-  batch), `experiment_role` ("baseline" on the reference image, "variant" on
-  each changed one), and `experiment_variable` (one line: the ONLY thing that
-  differs). BLINDING REMOVED (user decision 2026-09-25): there is NO
+  ALSO carries, IN ADDITION to the per-image intent (which is unchanged),
+  THREE STRUCTURED FIELDS as TOP-LEVEL keys on the action object — siblings
+  of `intent`, NEVER text inside the intent: `experiment_group` (one short
+  shared id linking the whole comparison; reusing an id is fine — the app
+  keeps each agent run's images in their own batch), `experiment_role`
+  ("baseline" on the reference image, "variant" on each changed one), and
+  `experiment_variable` (one line: the ONLY thing that differs). The app
+  reads ONLY these structured fields — a group id or role written INSIDE the
+  intent text does NOT tag the experiment, so the images are recorded as
+  ordinary generations with no experiment link and the user gets no
+  Experiment Viewer. BLINDING REMOVED (user decision 2026-09-25): there is NO
   `experiment_blinded` field anymore — never emit it; all experiment info
   (variable, roles, intents) is ALWAYS visible to the user and to you. The
   app links the images, shows the WHOLE experiment (every run's images,
@@ -2257,7 +2262,9 @@ an expert. Read it before proposing any plan that generates an image.
   short IMAGE ID the user can type in feedback ("K7F2 was better" — the app
   resolves the ID and tells you exactly which image and group it belongs
   to), and keeps a persisted experiment history. Write BOTH the intent and
-  the comparison tags on every comparison step.
+  the three structured tags on every comparison step, and SELF-CHECK that
+  every enqueue_generation step of the batch carries all three before
+  finishing the reply. (HARDENED 2026-09-27 after a live miss.)
 - **PROMPT SKELETON (user mandate 2026-09-25, HARD RULE — every generation):**
   every positive prompt explicitly addresses ALL of these CATEGORIES (one
   short clause each; you choose the content): subject and anatomy; pose and
