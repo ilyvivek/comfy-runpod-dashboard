@@ -341,6 +341,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the "refine the character, not the taste profile" rule.
         ("physique loras instruction (2026-09-27)", "PHYSIQUE LoRAs (the shape lock", "string"),
         ("refine character not taste profile (2026-09-27)", "REFINING A CHARACTER OR BODY TYPE", "string"),
+        # 2026-09-27 (Mods_to_make.md line 3): the AI must ASK the user for the
+        # customization options before creating a character/body type, and must
+        # fill in EVERY attribute (never leave one blank).
+        ("ask before create character (2026-09-27)", "ASK BEFORE YOU CREATE", "string"),
+        ("fill every character attribute (2026-09-27)", "FILL IN EVERY ATTRIBUTE", "string"),
+        ("character creation never-ask exception (2026-09-27)", "CHARACTER-CREATION EXCEPTION", "string"),
         # 2026-09-25 (regression fix, seen live): the plan's final step must be
         # enqueue_generation (the queue returns instantly); the legacy `generate`
         # blocks the whole run. Per-LoRA strengths must ride in the enqueue
@@ -926,6 +932,10 @@ def main() -> int:
         # ideas after the fetch upgrade): the knowledge manual now requires
         # fetching guidelines_open_questions before designing an experiment.
         ("dist/assistant_knowledge.md", "EXPERIMENT DESIGN — READ THE OPEN QUESTIONS FIRST"),
+        # 2026-09-27 (Mods_to_make.md line 3): the ask-before-create + fill-every-
+        # attribute rules in the knowledge manual (backend + dist copies synced).
+        ("dist/assistant_knowledge.md", "ASK BEFORE YOU CREATE"),
+        ("dist/assistant_knowledge.md", "FILL IN EVERY ATTRIBUTE"),
     ]
     for path, marker in data_file_markers:
         try:

@@ -1,5 +1,7 @@
 # HANDOFF — Comfy RunPod Dashboard
 
+**SESSION 184 (2026-09-27) — CHARACTER CREATION NOW ASKS FOR ALL CUSTOMIZATION OPTIONS + FILLS EVERY ATTRIBUTE (Mods_to_make.md line 3; exe REBUILT + ALL MARKERS IN BUNDLE; committed with this handoff):** the user reported that when the AI agent creates a character it does NOT ask for the customization options and does NOT fill in all the details (e.g. race was left blank). DIAGNOSIS (from code): the Tier 0 "CHARACTERS & BODY TYPES" section said "Propose a full definition when creating" — so the AI invented a PARTIAL definition and emitted the create_character card immediately, never asking the user; the "PROMPT-FIRST FLOW — NEVER ASK" hard rule also made the AI reluctant to ask. IMPLEMENTED (instruction-only per §21 — the AI asking in chat is already supported, no app plumbing needed): (1) NEW HARD RULE "ASK BEFORE YOU CREATE" in the Tier 0 CHARACTERS & BODY TYPES section — when the user asks to create a character/body type the AI MUST FIRST present the FULL option list in ONE message (name, gender, race/ethnicity, skin tone, build, hair color, hair style, eye color, age, height) and ask the user to give a value for each or say "you decide"; it emits the create action ONLY after the user answers (or delegates); if the user already stated some, it confirms those and asks only for the rest. (2) NEW HARD RULE "FILL IN EVERY ATTRIBUTE" — a created character/body type MUST carry a value for EVERY attribute (never blank); user-given values verbatim, "you decide" values chosen coherently; the appearance block + prompt template must be consistent. (3) NEW "CHARACTER-CREATION EXCEPTION" added to the NEVER-ASK rule — creating a character/body type is the ONE generation-adjacent request where the AI DOES ask; the never-ask rule still applies to every image-generation request. (4) The create_character / create_body_type action docs now say "Ask the user for the customization options FIRST and fill in EVERY attribute". (5) Mirrored in backend/assistant_knowledge.md + the dist copy. VERIFY: py_compile PASS; build → ALL MARKERS IN BUNDLE (+3 module markers: ask-before-create, fill-every-attribute, character-creation-exception; +2 data-file markers). PENDING: user verification (ask the AI to create a character → it should ask for all the options first; answer or say "you decide" → it creates a character with EVERY attribute filled).
+
 **SESSION 183 (2026-09-27) — PHYSIQUE LoRAs FOR CHARACTERS & BODY TYPES + CHARACTER-REFINEMENT FIX (exe REBUILT + ALL MARKERS IN BUNDLE; committed with this handoff):** the user reported (1) the body-type feature drifts (too much difference between images), (2) wants to attach an existing physique LoRA (e.g. ski-slope breast shape) to a character/body type, (3) a character refinement was written into the taste profile instead of the character, and (4) asked how character LoRAs work / whether the AI can create LoRAs. DIAGNOSIS: (1) a body type was applied ONLY as a short generic prose string with NO physique LoRA and a FRESH seed each time, so the body drifted; (2) the data model already supported physique_loras but the UI had no field and the AI was never told to apply them; (3) the AI emitted edit_character with the WRONG shape ({"character":"riya","find":...,"replace":...} instead of {"id":"riya","changes":{...}}) so the executor failed ("Character '' not found") and the card rendered empty — the user saw only the taste_profile edit; the visual-analysis protocol also MANDATED a taste_profile edit. IMPLEMENTED (Fix B — physique LoRAs, user choice): (a) backend/body_types.py + backend/characters.py gained a base_family field (the family the physique LoRAs are trained for); (b) the fetchers render the base family + physique LoRAs (fixed strength OR a strength_range for a slider); (c) NEW GET /api/models/library (read-only) for the UI picker; (d) the character + body-type modals gained a base-family input + a Physique LoRAs editor (add/remove rows, recipe-library search picker, fixed-or-range strength); (e) AI instructions (Tier 0 + knowledge §20, backend + dist synced): PHYSIQUE LoRAs are LOCKED and always applied; BASE FAMILY is pinned; TWO LoRA TIERS (locked physique LoRAs + the AI's scene LoRAs on top); NATURAL VARIATION (shape LoRAs fixed, slider strengths + ranged attributes sampled, free attributes vary, fresh seed); the physique prose is applied VERBATIM; the AI has FULL control of a body type's physique LoRAs/base family/ranges/prose via edit_body_type. CHARACTER-REFINEMENT FIX: the four character/body-type actions were added to the Action-types one-line list; the edit shape (id + changes, NOT find/replace) is explicit; a NEW HARD RULE says a character/body-type refinement edits ONLY that and NEVER the taste profile unless the user asks; the visual-analysis protocol now allows edit_character/edit_body_type; the executor + frontend accept a string id + a find/replace appearance change defensively. VERIFY: py_compile + node --check PASS; build → ALL MARKERS IN BUNDLE (6 new PASS). PENDING: user verification (see section 3).
 
 **SESSION 182 ADDENDUM (2026-09-27) — "Failed to load Python DLL" AFTER THE REBUILD — BUILD-SCRIPT FLATTEN HARDENED (exe REBUILT + ALL MARKERS IN BUNDLE; committed with this handoff):** after the session-182 rebuild the user got "Failed to load Python DLL 'dist\_internal\python314.dll' — The specified module could not be found." ROOT CAUSE (from the build log): the app was RUNNING during the build, so the old `dist\_internal` was LOCKED — the flatten's `rmdir /S /Q dist\_internal` failed ("Access is denied"), the `move` of the new `_internal` then failed ("The directory is not empty"), and the script did NOT check the move's error, so it STILL reported success — leaving `dist\ComfyRunPodDashboard.exe` with NO `dist\_internal` (the `_internal` was stranded at `dist\ComfyRunPodDashboard\_internal`). FIX: hardened [`scripts/build_exe.bat`](scripts/build_exe.bat) — kill any running instance + wait (ping, not timeout), remove the old `dist\_internal`, FAIL LOUDLY if it cannot be removed or if any move fails, and verify `dist\_internal\python314.dll` exists after the flatten. Also fixed a batch-parser bug (parentheses inside `if (...)` echo text broke the script). Rebuilt → ALL MARKERS IN BUNDLE; `dist\_internal\python314.dll` PRESENT. NOTE: a stale `dist\ComfyRunPodDashboard\` folder remains (locked by the running app) — harmless (the app uses `dist\_internal`); it is removed best-effort on the next build once the app is closed. PENDING: user verification (close the app completely, relaunch `dist\ComfyRunPodDashboard.exe` — it should start normally).
@@ -3098,6 +3100,20 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3CD. SESSION 184 — CHARACTER CREATION ASKS FOR ALL OPTIONS + FILLS EVERY ATTRIBUTE (2026-09-27)
+
+STATUS: implemented (instruction-only), exe REBUILT, ALL MARKERS IN BUNDLE, committed. PENDING: user verification.
+
+WHAT CHANGED (Mods_to_make.md line 3):
+1. NEW HARD RULE "ASK BEFORE YOU CREATE" — the AI must ask the user for the full customization option list (name, gender, race/ethnicity, skin tone, build, hair color, hair style, eye color, age, height) in ONE message before creating a character/body type; it creates only after the user answers or says "you decide".
+2. NEW HARD RULE "FILL IN EVERY ATTRIBUTE" — a created character/body type must carry a value for EVERY attribute (never blank).
+3. NEW "CHARACTER-CREATION EXCEPTION" to the NEVER-ASK rule (the never-ask rule still applies to image generation).
+
+WHAT TO DO NEXT:
+1. In the app, ask the AI to "create a character" → expect it to ASK for all the options first (not create immediately).
+2. Reply with values (or "you decide" for some) → expect a create_character card whose definition has EVERY attribute filled (race, skin tone, build, hair, eyes, age, height, gender, name).
+3. Confirm the never-ask rule still holds for image generation (a "create image" request still goes straight to a plan).
+
 ### 3CC. SESSION 178 — "MODS TO MAKE" LINES 3/7/9 + CHARACTERS PHASE 1: USER VERIFICATION (2026-09-27)
 
 STATUS: implemented (Phases 1+2+3), exe REBUILT, ALL MARKERS IN BUNDLE, committed. PENDING: user verification.
@@ -5887,16 +5903,11 @@ NOTABLE FACTS from this session (log-confirmed, do NOT re-diagnose):
 
 ## 5. Transfer sentence (for the user)
 
-**SESSION 161 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
+**SESSION 184 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
 `.roo/rules/AGENTS.md`) in the project root, then continue with the pending work
-in HANDOFF.md section 3 — **START with section 3BX** (the UI refinement: the
-chat is decluttered, the top bar is condensed + centered, the rail is full
-height, and the pod-status indicators + Logs button now live in a status card
-inside the AI panel; the exe is rebuilt — verify in the app), then continue with
-section 3BW (the click-blocker + bell verification) and section 3BV (the
-session-159 UI-overhaul verification + the FREE
-`.\venv\Scripts\python.exe scripts\test\run.py ui_look` run), then down the
-section list.
+in HANDOFF.md section 3 — **START with section 3CD** (character creation now
+asks the user for all the customization options and fills every attribute; the
+exe is rebuilt — verify in the app), then continue down the section list.
 
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.
