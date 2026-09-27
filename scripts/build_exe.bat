@@ -90,9 +90,41 @@ if not exist "dist_onedir\ComfyRunPodDashboard\_internal" (
     exit /b 1
 )
 echo [INFO] Flattening the folder build into dist\ ...
+REM HARDENED 2026-09-27: the old flatten used a bare `move` with NO error check.
+REM If a previous dist\_internal was still locked by a lingering WebView2/app
+REM process, the rmdir failed with "Access is denied", the move then failed
+REM with "The directory is not empty", and the script STILL reported success —
+REM leaving dist\ComfyRunPodDashboard.exe with NO dist\_internal, which shows
+REM as "Failed to load Python DLL ... python314.dll". Now: kill any instance,
+REM wait, remove the old _internal, and FAIL LOUDLY if any step fails.
+REM NOTE: no parentheses in the echo text below — a ")" inside an if-block
+REM would close the block early and break the batch parser.
+taskkill /F /IM ComfyRunPodDashboard.exe >nul 2>&1
+REM ping, not timeout, so the wait works even in a non-interactive shell.
+ping -n 3 127.0.0.1 >nul
 if exist "dist\_internal" rmdir /S /Q "dist\_internal"
+if exist "dist\_internal" (
+    echo [ERROR] Could not remove the old dist\_internal - a file is locked.
+    echo         Close the app completely, then re-run this script.
+    exit /b 1
+)
+REM A stale dist\ComfyRunPodDashboard folder from an older build is harmless
+REM because the new _internal goes to dist\_internal, so removal is best-effort.
+if exist "dist\ComfyRunPodDashboard" rmdir /S /Q "dist\ComfyRunPodDashboard"
 move /Y "dist_onedir\ComfyRunPodDashboard\ComfyRunPodDashboard.exe" "dist\ComfyRunPodDashboard.exe" >nul
+if errorlevel 1 (
+    echo [ERROR] Could not move the exe into dist\ - a file is locked.
+    exit /b 1
+)
 move /Y "dist_onedir\ComfyRunPodDashboard\_internal" "dist\_internal" >nul
+if errorlevel 1 (
+    echo [ERROR] Could not move _internal into dist\ - a file is locked.
+    exit /b 1
+)
+if not exist "dist\_internal\python314.dll" (
+    echo [ERROR] dist\_internal\python314.dll is missing after the flatten.
+    exit /b 1
+)
 rmdir /S /Q "dist_onedir"
 
 echo.
