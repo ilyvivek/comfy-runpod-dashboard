@@ -18,6 +18,11 @@ function parseResolution(res, index) {
 
 const state = {
     gpus: [],
+    // AUTO-SELECT TRACKING (user request 2026-09-27): true when the GPU in the
+    // dropdown was chosen by the app's auto-selection (not by the user). It is
+    // cleared — and the dropdown reset — when the pod terminates, so the next
+    // launch auto-selects again. A GPU the user picked by hand is never cleared.
+    gpuAutoSelected: false,
     podStatus: { status: "offline" },
     generating: false,
     ws: null,
@@ -399,6 +404,15 @@ function updatePodUi(status) {
     // so the next AI run behaves exactly like a fresh app start (the user's
     // requested behavior: settings reset on pod termination).
     if (status.status === "offline" && prevStatus && prevStatus !== "offline") {
+        // AUTO-SELECT RESET (user request 2026-09-27): if the dropdown GPU was
+        // chosen by the app's auto-selection, clear it when the pod ends so the
+        // NEXT launch auto-selects again. A GPU the user picked by hand stays.
+        if (state.gpuAutoSelected) {
+            const gsel = $("gpu-select");
+            if (gsel) gsel.value = "";
+            state.gpuAutoSelected = false;
+            log("Pod ended — cleared the auto-selected GPU so the next launch picks fresh (a GPU you picked yourself would have been kept).", "ok");
+        }
         const rows = $("model-rows");
         if (rows) rows.innerHTML = "";
         for (const id of ["prompt-input", "negative-input", "seed-input", "steps-input", "cfg-input", "trigger-input"]) {
@@ -2032,10 +2046,11 @@ async function startPod(fallbackStrategy = null) {
             gpuId = pick.id;
             chosen = pick;
             gpuSel.value = pick.id;
-            const why = pick.ratio_tier === 0 ? "proven reliable"
-                : pick.ratio_tier === 2 ? "poor record — last resort"
+            const why = pick.score_label === "proven" ? "proven reliable"
+                : pick.score_label === "poor" ? "poor record — last resort"
                 : "untested — cheapest first";
-            log(`Auto-selected GPU: ${pick.label} (${why}); the backend enforces the VRAM floor and skips blacklisted clouds.`, "ok");
+            state.gpuAutoSelected = true;   // cleared when the pod terminates
+            log(`Auto-selected GPU: ${pick.label} (${why}, score ${Number(pick.success_ratio || 0.5).toFixed(2)}); the backend enforces the VRAM floor and skips blacklisted clouds.`, "ok");
         }
     }
     if (!gpuId || !chosen.id) {
@@ -6131,19 +6146,20 @@ function wireRecipeImport() {
 // and NEVER attempts blacklisted pairs.
 
 // GPU PERFORMANCE ORDER (2026-09-27): mirrors backend/gpu_stats.py. The catalog
-// carries success_ratio (the Wilson boot-success lower bound) and ratio_tier per
-// GPU type. Tier 0 = proven (highest score first), tier 1 = untested/neutral
-// (cheapest first — the exploration engine), tier 2 = poor (last resort).
-// Price breaks ties.
+// carries success_ratio (the neutral-baseline score: untested = 0.5, tested =
+// Wilson boot-success lower bound) and score_label per GPU type. COST-AWARE:
+// rank by (score - COST_WEIGHT * price), cheapest as the tie-break — so the
+// cheapest GPU wins at equal reliability, and untested GPUs (all at 0.5) are
+// explored cheapest-first.
+const GPU_COST_WEIGHT = 0.1;
 function gpuPerfKey(g) {
-    const tier = Number.isFinite(g.ratio_tier) ? g.ratio_tier : 1;
-    const score = tier === 1 ? 0 : -(Number(g.success_ratio) || 0);
+    const score = Number.isFinite(g.success_ratio) ? Number(g.success_ratio) : 0.5;
     const price = Math.min(g.community_price || g.cost_per_hr || 0, g.secure_price || g.cost_per_hr || 0);
-    return [tier, score, price];
+    return [-(score - GPU_COST_WEIGHT * price), price];
 }
 function gpuPerfCompare(a, b) {
     const ka = gpuPerfKey(a), kb = gpuPerfKey(b);
-    for (let i = 0; i < 3; i++) { if (ka[i] !== kb[i]) return ka[i] - kb[i]; }
+    for (let i = 0; i < ka.length; i++) { if (ka[i] !== kb[i]) return ka[i] - kb[i]; }
     return 0;
 }
 
@@ -6185,8 +6201,8 @@ function renderGpuSelect() {
         // pick still bypasses the automatic boot-failure cooldown.
         const cooling = (gpu.cooldowns && Object.keys(gpu.cooldowns).length) ? " (cooling)" : "";
         opt.textContent = `${gpu.cost_per_hr ? `${gpu.label} — $${gpu.cost_per_hr.toFixed(2)}/hr` : gpu.label}${blocked}${cooling}`;
-        opt.title = gpu.ratio_tier === 0 ? "Proven reliable (ranked by measured boot reliability)"
-            : gpu.ratio_tier === 2 ? "Poor record — used only as a last resort"
+        opt.title = gpu.score_label === "proven" ? "Proven reliable (ranked by measured boot reliability)"
+            : gpu.score_label === "poor" ? "Poor record — used only as a last resort"
             : "Untested — explored cheapest-first";
         sel.appendChild(opt);
     };
@@ -6258,7 +6274,7 @@ function gpuStatsSortPairs(pairs) {
     const vramOf = (p) => ((Array.isArray(state.gpus) ? state.gpus : []).find((x) => x.id === p.gpu_id)?.vram_gb) || 0;
     // GPU PERFORMANCE SCORE (2026-09-27): the Wilson boot-success lower bound
     // the app uses to rank GPUs (backend/gpu_stats.py). Untested pairs score 0.
-    const ratioOf = (p) => (p.wilson == null ? 0 : Number(p.wilson));
+    const ratioOf = (p) => (p.score == null ? 0 : Number(p.score));
     const val = (p) => {
         switch (key) {
             case "avg_boot": return (p.avg_boot_s == null ? Infinity : Number(p.avg_boot_s));
@@ -6334,7 +6350,7 @@ async function refreshGpuStats() {
         // never ready) — the GPU-pair quality signal that feeds the cooldown.
         // SCORE (2026-09-27): the Wilson boot-success lower bound the app ranks
         // GPUs by (proven first, untested cheapest-first, poor last).
-        const scoreTxt = p.wilson != null ? `${(Number(p.wilson) * 100).toFixed(0)}% score` : "no data";
+        const scoreTxt = p.score != null ? `${(Number(p.score) * 100).toFixed(0)}% score` : "no data";
         nums.innerHTML =
             `<span class="ok">${scoreTxt}</span>` +
             `<span>${p.launches} launch(es)</span>` +

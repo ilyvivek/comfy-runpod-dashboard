@@ -92,3 +92,31 @@ Shared helpers (the ONE definition every caller reads):
   available (sold out / cooling / blacklisted). If more exploration is wanted
   later, add a deliberate ε-greedy rule (every Nth launch tries the cheapest
   untested GPU).
+
+## REVISION 2 (2026-09-27) — the tier system was WRONG; replaced by one score
+
+The first implementation (tiers: PROVEN > UNTESTED > POOR) had a real flaw that
+showed up live: **one lucky boot made a GPU "PROVEN" (tier 0), and tier 0
+outranked EVERY untested GPU regardless of price.** So the first GPU to record a
+success locked in forever — and because the cheap GPUs are so often sold out,
+the one that got data tended to be the pricier one. A second bug: the frontend's
+auto-selection wrote the chosen GPU into the dropdown, so every later launch
+treated it as a MANUAL pick and skipped the ranking entirely.
+
+**The fix (user-approved):**
+
+1. **ONE score, no tiers.** `score = NEUTRAL_SCORE (0.5)` when there is no data
+   (or fewer than `MIN_BOOTS = 3` good boots and no failures); otherwise the
+   Wilson lower bound. A GPU must **beat 0.5** with real evidence before it can
+   outrank an untested (cheap) GPU.
+2. **Cost-aware rank.** `rank = score − COST_WEIGHT (0.1) × price_per_hour`,
+   cheapest as the tie-break. The cheapest GPU wins at equal reliability; a
+   pricier GPU must be measurably MORE reliable to justify its cost.
+3. **Auto-select reset.** The frontend tracks whether the dropdown GPU was
+   auto-selected and CLEARS it when the pod terminates (auto or manual), so the
+   next launch auto-selects again. A GPU the user picked by hand persists.
+4. **Visible rationale.** The deploy-ladder and auto-pick logs now print each
+   option's score and price, so the choice is explainable from the log alone.
+
+**Verified:** the untested $0.27 A5000 now sorts BEFORE the 2-boots/1-failure
+$0.72 PRO 4500 — the lock-in is gone.

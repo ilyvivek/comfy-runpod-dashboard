@@ -116,9 +116,26 @@ if errorlevel 1 (
     echo [ERROR] Could not move the exe into dist\ - a file is locked.
     exit /b 1
 )
+REM RETRY (hardened 2026-09-27, seen live): the freshly-built _internal can be
+REM briefly locked by antivirus/indexer scanning, so a single move can fail and
+REM leave the exe with NO dist\_internal (the app then cannot start). Retry a
+REM few times with a short wait before giving up.
 move /Y "dist_onedir\ComfyRunPodDashboard\_internal" "dist\_internal" >nul
 if errorlevel 1 (
+    echo [WARN] First move of _internal failed - retrying after a short wait ...
+    ping -n 4 127.0.0.1 >nul
+    move /Y "dist_onedir\ComfyRunPodDashboard\_internal" "dist\_internal" >nul
+)
+if errorlevel 1 (
+    echo [WARN] Second move of _internal failed - retrying once more ...
+    ping -n 6 127.0.0.1 >nul
+    move /Y "dist_onedir\ComfyRunPodDashboard\_internal" "dist\_internal" >nul
+)
+if errorlevel 1 (
     echo [ERROR] Could not move _internal into dist\ - a file is locked.
+    echo         The exe is in place but dist\_internal is MISSING, so the app will NOT start.
+    echo         Fix: re-run this script, or move
+    echo              dist_onedir\ComfyRunPodDashboard\_internal   to   dist\_internal   by hand.
     exit /b 1
 )
 if not exist "dist\_internal\python314.dll" (

@@ -11,19 +11,21 @@ Tracks, per (GPU type + cloud) pair, how pods actually behaved:
   last_used_ts    when this pair was last deployed
 
 GPU PERFORMANCE SCORE (2026-09-27, user mandate): the app ranks every pair by
-the WILSON LOWER BOUND of its BOOT success rate — successes = boots_ok,
-failures = boot_failures. The metric is deliberately BOOT-ONLY: a good bootup is
-what the GPU/node controls, and a failure AFTER bootup is an app-side issue to
-fix, not a GPU probability. The deploy ladder, the agent auto-pick, the frontend
-dropdown, and the stall-history trust gate all read the SAME helpers below, so
-they can never drift apart. The user's favorites list was REMOVED.
+ONE score — the WILSON LOWER BOUND of its BOOT success rate (successes =
+boots_ok, failures = boot_failures), with a NEUTRAL BASELINE: a pair with no
+data (or fewer than MIN_BOOTS good boots and no failures) scores 0.5, so a GPU
+must BEAT the unknown baseline before it can outrank an untested (cheap) GPU.
+The metric is deliberately BOOT-ONLY: a good bootup is what the GPU/node
+controls, and a failure AFTER bootup is an app-side issue to fix, not a GPU
+probability. The deploy ladder, the agent auto-pick, the frontend dropdown, and
+the stall-history trust gate all read the SAME helpers below, so they can never
+drift apart. The user's favorites list was REMOVED.
 
-ORDERING (tiered, passive exploration):
-  Tier 0 PROVEN   (more successful boots than failures): highest Wilson score
-                  first, price tie-break.
-  Tier 1 NEUTRAL  (equal counts — includes a brand-new pair with no data):
-                  cheapest first — the exploration engine.
-  Tier 2 POOR     (more failures than successes): last resort.
+ORDERING (cost-aware, passive exploration): highest
+(score - COST_WEIGHT * price_per_hour) first, cheapest as the tie-break. So the
+cheapest GPU wins at equal reliability, and a pricier GPU must be measurably
+MORE reliable to justify its cost. Untested GPUs all sit at the neutral 0.5 and
+are therefore explored cheapest-first.
 
 HARD RULES (AGENTS.md 5a): this module NEVER kills, terminates, or throttles
 anything. The score only REORDERS deploy attempts — it is NOT a stall threshold
@@ -209,22 +211,35 @@ def is_trusted_pair(gpu_id: str, cloud: str) -> bool:
 # GPU PERFORMANCE SCORE (2026-09-27, user mandate) — the ONE shared definition
 # the whole app uses to rank GPUs. See the module docstring.
 #
-#   score = Wilson lower bound of the BOOT success rate
+#   score = Wilson lower bound of the BOOT success rate, with a NEUTRAL BASELINE
 #     successes = boots_ok       (pods that reached ComfyUI-ready)
 #     failures  = boot_failures  (startup over the user's threshold, or never ready)
+#
+# NEUTRAL BASELINE (2026-09-27, user mandate): a pair with NO data — or with
+# fewer than MIN_BOOTS good boots and no failures — scores NEUTRAL_SCORE (0.5),
+# the "unknown" baseline. A GPU must BEAT that baseline with real evidence
+# before it can outrank an untested (cheap) GPU. This is what stops the first
+# GPU to record one lucky boot from locking in forever.
+#
+# COST-AWARE (2026-09-27, user mandate): the ranking value is
+#   score - COST_WEIGHT * price_per_hour
+# so a cheaper GPU wins at equal reliability, and a pricier GPU must be
+# measurably MORE reliable to justify its cost. Price also breaks exact ties.
 #
 # WHY WILSON: the goal is "highest probability the next generation succeeds".
 # The Wilson lower bound is a conservative, bounded (0..1) estimate of the true
 # success rate given the sample size, so it will not crown a GPU on one lucky
-# boot and will not ignore a strong GPU that has fewer boots. It is the standard
-# way to rank items by success rate with unequal sample sizes.
+# boot and will not ignore a strong GPU that has fewer boots.
 #
 # WHY BOOT-ONLY: a good bootup is what the GPU/node controls. A failure AFTER
 # bootup is an app-side issue to fix, not a GPU probability — so generation
 # errors are deliberately NOT counted here.
 # ---------------------------------------------------------------------------
 
-WILSON_Z = 1.96  # 95% confidence
+WILSON_Z = 1.96        # 95% confidence
+NEUTRAL_SCORE = 0.5    # an untested pair's score (the "unknown" baseline)
+MIN_BOOTS = 3          # good boots needed before a measured score counts
+COST_WEIGHT = 0.1      # reliability points subtracted per $/hr (cost-aware)
 
 
 def wilson_lower(successes: int, failures: int) -> float:
@@ -267,52 +282,47 @@ def _type_counts(gpu_id: str) -> tuple[int, int]:
     return (s, f)
 
 
-def _tier_for(successes: int, failures: int) -> int:
-    """0 = PROVEN (more successful boots than failures), 1 = NEUTRAL (equal
-    counts — includes a brand-new pair with no data), 2 = POOR (more failures
-    than successes)."""
-    if successes > failures:
-        return 0
-    if successes == failures:
-        return 1
-    return 2
+def _score_for(successes: int, failures: int) -> float:
+    """The ranking score: NEUTRAL_SCORE when there is not enough evidence,
+    otherwise the Wilson lower bound of the boot success rate."""
+    if successes + failures <= 0:
+        return NEUTRAL_SCORE
+    if successes < MIN_BOOTS and failures == 0:
+        return NEUTRAL_SCORE
+    return wilson_lower(successes, failures)
 
 
 def pair_score(gpu_id: str, cloud: str) -> float:
-    """The (GPU type + cloud) pair's Wilson boot-success lower bound."""
-    return wilson_lower(*_pair_counts(gpu_id, cloud))
+    """The (GPU type + cloud) pair's ranking score (see _score_for)."""
+    return _score_for(*_pair_counts(gpu_id, cloud))
 
 
 def type_score(gpu_id: str) -> float:
-    """The GPU TYPE's Wilson boot-success lower bound, aggregating BOTH clouds."""
-    return wilson_lower(*_type_counts(gpu_id))
+    """The GPU TYPE's ranking score, aggregating BOTH clouds (see _score_for)."""
+    return _score_for(*_type_counts(gpu_id))
 
 
-def pair_tier(gpu_id: str, cloud: str) -> int:
-    """The pair's tier (see _tier_for)."""
-    return _tier_for(*_pair_counts(gpu_id, cloud))
-
-
-def type_tier(gpu_id: str) -> int:
-    """The GPU TYPE's tier (see _tier_for), aggregating BOTH clouds."""
-    return _tier_for(*_type_counts(gpu_id))
+def score_label(score: float) -> str:
+    """Plain-English label for a score (display only — never used to rank)."""
+    if score > NEUTRAL_SCORE:
+        return "proven"
+    if score < NEUTRAL_SCORE:
+        return "poor"
+    return "untested"
 
 
 def pair_sort_key(gpu_id: str, cloud: str, price: float) -> tuple:
-    """Deploy-ladder ordering key: PROVEN pairs first (highest Wilson score),
-    then NEUTRAL/UNTESTED pairs (cheapest first — the exploration engine), then
-    POOR pairs last. Ties break by price (cheapest first)."""
-    tier = pair_tier(gpu_id, cloud)
-    score = 0.0 if tier == 1 else -pair_score(gpu_id, cloud)
-    return (tier, score, float(price or 0.0))
+    """Deploy-ladder ordering key. Cost-aware ranking: highest
+    (score - COST_WEIGHT * price) first, cheapest as the tie-break."""
+    p = float(price or 0.0)
+    return (-(pair_score(gpu_id, cloud) - COST_WEIGHT * p), p)
 
 
 def type_sort_key(gpu_id: str, price: float) -> tuple:
-    """GPU-TYPE ordering key (dropdown + auto-pick): the same tiering as
-    pair_sort_key, but on the type's aggregated Wilson score."""
-    tier = type_tier(gpu_id)
-    score = 0.0 if tier == 1 else -type_score(gpu_id)
-    return (tier, score, float(price or 0.0))
+    """GPU-TYPE ordering key (dropdown + auto-pick): the same cost-aware
+    ranking as pair_sort_key, on the type's aggregated score."""
+    p = float(price or 0.0)
+    return (-(type_score(gpu_id) - COST_WEIGHT * p), p)
 
 
 def summary() -> list[dict[str, Any]]:
@@ -340,11 +350,10 @@ def summary() -> list[dict[str, Any]]:
             "errors": p.get("generations_bad", 0),
             "boots_ok": int(p.get("boots_ok") or len(boots)),
             "boot_failures": p.get("boot_failures", 0),
-            # GPU PERFORMANCE SCORE (2026-09-27): the Wilson boot-success lower
-            # bound the app now uses to rank GPUs (see pair_score). Shown in the
-            # reliability panel.
-            "wilson": round(wilson_lower(int(p.get("boots_ok") or len(boots)), int(p.get("boot_failures", 0))), 3),
-            "tier": _tier_for(int(p.get("boots_ok") or len(boots)), int(p.get("boot_failures", 0))),
+            # GPU PERFORMANCE SCORE (2026-09-27): the neutral-baseline score the
+            # app now uses to rank GPUs (see pair_score). Shown in the panel.
+            "score": round(_score_for(int(p.get("boots_ok") or len(boots)), int(p.get("boot_failures", 0))), 3),
+            "score_label": score_label(_score_for(int(p.get("boots_ok") or len(boots)), int(p.get("boot_failures", 0)))),
             "last_used_ts": p.get("last_used_ts", 0.0),
         })
     rows.sort(key=lambda r: r["last_used_ts"], reverse=True)

@@ -654,15 +654,15 @@ async def get_gpus() -> list[dict[str, Any]]:
     # that ratio (proven first, untested cheapest-first, poor last).
     try:
         from backend.gpu_preferences import blacklisted_pairs, prune_unknown
-        from backend.gpu_stats import type_ratio, ratio_tier
+        from backend.gpu_stats import type_score, score_label
         prune_unknown([g.get("id", "") for g in gpus])
         blacks = blacklisted_pairs()
         for g in gpus:
             gid = g.get("id", "")
             g["blacklisted_clouds"] = sorted({k.split("|", 1)[1] for k in blacks if k.split("|", 1)[0] == gid})
-            _r = type_ratio(gid)
+            _r = type_score(gid)
             g["success_ratio"] = round(_r, 3)
-            g["ratio_tier"] = ratio_tier(_r)
+            g["score_label"] = score_label(_r)
     except Exception as exc:
         logger.warning("[Server] Could not annotate the GPU catalog with preferences (%s) — serving the plain catalog.", exc)
     # COOLDOWN ANNOTATION (user request 2026-09-24): attach each pair's

@@ -857,6 +857,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # drives GPU auto-selection, plus the performance reset.
         ("gpu stats wilson score (2026-09-27)", "The Wilson score-interval LOWER bound", "string"),
         ("gpu stats performance reset (2026-09-27)", "GPU performance data RESET by the user", "string"),
+        # 2026-09-27 (user mandate): the neutral baseline (an untested GPU must
+        # be beaten before a tested GPU can outrank it) and the cost-aware rank.
+        ("gpu stats neutral baseline (2026-09-27)", "The ranking score: NEUTRAL_SCORE when there is not enough evidence", "string"),
+        ("gpu stats cost-aware ranking (2026-09-27)", "Cost-aware ranking", "string"),
     ],
     # 2026-09-24 (user request): automatic boot-failure cooldowns.
     "backend.gpu_cooldowns": [

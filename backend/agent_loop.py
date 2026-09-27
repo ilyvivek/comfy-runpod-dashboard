@@ -915,11 +915,12 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 )
 
             try:
-                from backend.gpu_stats import type_sort_key as _type_sort_key
+                from backend.gpu_stats import type_sort_key as _type_sort_key, type_score as _type_score
                 eligible = sorted(eligible, key=lambda g: _type_sort_key(g.get("id", ""), _type_price(g)))
                 logger.info(
                     "[AgentLoop] App auto-pick GPU performance order: %s.",
-                    [g.get("label") for g in eligible[:4]],
+                    [f"{g.get('label')} (score {_type_score(g.get('id', '')):.2f}, ${_type_price(g):.2f})"
+                     for g in eligible[:4]],
                 )
             except Exception as _gs_exc:  # never let the score break a launch
                 logger.warning("[AgentLoop] GPU performance score unavailable (%s) — using the plain candidate order.", _gs_exc)
