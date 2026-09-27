@@ -209,6 +209,7 @@ Whenever you complete a task, you MUST automatically look back through the conve
 ## 18. Known project facts (avoid re-diagnosing solved problems)
 
 - Backend default port: `8777` (from `APP_PORT` in `.env`); desktop app opens at `http://127.0.0.1:8777/`.
+- **REASONING MODELS CONSUME THE WHOLE max_tokens BUDGET (added 2026-09-27, seen live):** the active OpenRouter model (`deepseek/deepseek-v4.1-flash`) is a REASONING model — a short-output request (e.g. the character name generator in [`backend/characters.py`](backend/characters.py)) with a tiny `max_tokens` (12) spent EVERY token on reasoning (`reasoning_tokens=12`, `content=null`, `finish_reason="length"`), so the answer was never emitted and the parse crashed with "list index out of range". Give any short-output request a GENEROUS `max_tokens` (200+) so reasoning + the answer both fit, and always guard a `splitlines()[0]` against empty content.
 - Python venv is at `venv/` (Python 3.14); always invoke via `.\venv\Scripts\python.exe`.
 - The exe build bundles `frontend/` and `workflows/` via `--add-data`; if new static asset folders are added, update [`scripts/build_exe.bat`](../scripts/build_exe.bat) AND the path-resolution logic in the backend so paths work both from source and frozen (PyInstaller `sys._MEIPASS`).
 - RunPod pods are created WITHOUT network volumes; models download at startup inside the pod via `aria2c`. Never persist anything on the pod side.
