@@ -2398,10 +2398,12 @@ body.resizing .topbar { transition: none; }
     display: flex;
     flex-direction: column;
     opacity: 0;
-    transform: translateX(12px);
+    transform: translateX(-14px);
     pointer-events: none;
-    transition: opacity 0.3s ease,
-                transform 0.3s cubic-bezier(0.2, 0.9, 0.3, 1);
+    /* Matches the app's side-pane entrance (paneIn): 0.26s with the shared
+       cubic-bezier(0.2, 0.9, 0.3, 1) curve — opposite direction. */
+    transition: opacity 0.26s ease,
+                transform 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 .chat-queue-panel.open {
     opacity: 1;
