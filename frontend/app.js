@@ -2289,7 +2289,19 @@ async function refreshQueue() {
     renderQueuePanel();
 }
 
+/* Show the chat queue panel ONLY when the queue is non-empty (Mods_to_make.md
+   line 3, 2026-09-27). The panel is absolutely positioned in the right gap, so
+   toggling .open never moves the AI panel. */
+function updateQueuePanelVisibility() {
+    const panel = $("chat-queue-panel");
+    if (!panel) return;
+    const hasJobs = Array.isArray(state.queue) && state.queue.length > 0;
+    panel.classList.toggle("open", hasJobs);
+    panel.setAttribute("aria-hidden", hasJobs ? "false" : "true");
+}
+
 function renderQueuePanel() {
+    updateQueuePanelVisibility();
     const list = $("queue-list");
     const empty = $("queue-empty");
     if (!list) return;
@@ -6100,7 +6112,6 @@ function appendInlineImageCards(files) {
 const PALETTE_ACTIONS = [
     { icon: "✦", label: "Go to AI Agent", run: () => switchView("chat") },
     { icon: "▦", label: "Go to Gallery", run: () => switchView("gallery") },
-    { icon: "☰", label: "Go to Queue", run: () => switchView("queue") },
     { icon: "▤", label: "Go to Library", run: () => switchView("library") },
     { icon: "⚙", label: "Go to System", run: () => switchView("system") },
     { icon: "⚙", label: "Go to Launch settings", run: () => switchView("system") },

@@ -21,7 +21,6 @@
         <nav class="rail glass" id="rail">
             <button class="rail-btn active" id="rail-chat" data-view="chat" title="AI Agent — the main surface">✦</button>
             <button class="rail-btn" id="rail-gallery" data-view="gallery" title="Gallery & experiments">▦</button>
-            <button class="rail-btn" id="rail-queue" data-view="queue" title="Generation queue">☰</button>
             <button class="rail-btn" id="rail-library" data-view="library" title="Library — recipes, custom nodes, baked image">▤</button>
             <button class="rail-btn" id="rail-system" data-view="system" title="System — GPU reliability, stray pods, listeners">⚙</button>
         </nav>
@@ -211,6 +210,32 @@
                         <button class="btn btn-primary" id="assistant-send">Send</button>
                     </div>
                 </div>
+
+                <!-- ============ QUEUE PANEL (Mods_to_make.md line 3, 2026-09-27) ============
+                     The queue moved OUT of its own rail view and INTO the chat view, to
+                     the RIGHT of the AI panel. It is ABSOLUTELY positioned in the empty
+                     gap to the right of the (centered, fixed-width) AI panel, so it never
+                     affects the AI panel's layout — the AI panel stays exactly where it
+                     is. It shows ONLY when the queue is non-empty (renderQueuePanel
+                     toggles the .open class). ALL original queue IDs are preserved so
+                     every app.js listener and the frontend ID verifier keep working. -->
+                <aside class="chat-queue-panel" id="chat-queue-panel" aria-hidden="true">
+                    <div class="glass card chat-queue-card">
+                        <div class="card-title-row">
+                            <h2 class="card-title"><span class="title-accent"></span>Queue</h2>
+                            <button class="btn btn-ghost btn-small" id="btn-queue-clear" title="Remove finished jobs (done/failed/cancelled)">Clear finished</button>
+                        </div>
+                        <p class="hint" id="queue-hint">Queued images run one after another on the SAME pod. Each job carries its own models + settings. An AI-started pod auto-stops when the queue drains.</p>
+                        <div class="queue-tools">
+                            <label class="queue-reclaim" title="Between images, delete pod-side model files no pending image needs anymore (the finished image is already saved on your PC). Keeps a long mixed-model queue fitting in a small pod disk.">
+                                <input type="checkbox" id="queue-reclaim" checked> Reclaim pod disk between images
+                            </label>
+                            <span class="queue-gpu-note" id="queue-gpu-note" title="The GPU is sized for the LARGEST single image's model set — not the sum of every queued image (jobs run one at a time)."></span>
+                        </div>
+                        <div id="queue-list"></div>
+                        <p class="hint" id="queue-empty" hidden>Queue is empty — add images with the AI agent, the manual-mode form, or the batch box.</p>
+                    </div>
+                </aside>
             </section>
 
             <!-- ============ GALLERY VIEW ============ -->
@@ -236,25 +261,6 @@
                     <p class="hint">Comparison experiments the AI ran — each group shows the tested variable and its images. Click an image to open it in the viewer.</p>
                     <div id="experiments-list"></div>
                     <p class="hint" id="experiments-empty" hidden>No experiments yet — run one with the 🧪 Experiment button in the AI panel.</p>
-                </div>
-            </section>
-
-            <!-- ============ QUEUE VIEW ============ -->
-            <section class="view" id="view-queue" data-view="queue">
-                <div class="glass card">
-                    <div class="card-title-row">
-                        <h2 class="card-title"><span class="title-accent"></span>Generation Queue</h2>
-                        <button class="btn btn-ghost btn-small" id="btn-queue-clear" title="Remove finished jobs (done/failed/cancelled)">Clear finished</button>
-                    </div>
-                    <p class="hint" id="queue-hint">Queued images run one after another on the SAME pod. Each job carries its own models + settings. An AI-started pod auto-stops when the queue drains.</p>
-                    <div class="queue-tools">
-                        <label class="queue-reclaim" title="Between images, delete pod-side model files no pending image needs anymore (the finished image is already saved on your PC). Keeps a long mixed-model queue fitting in a small pod disk.">
-                            <input type="checkbox" id="queue-reclaim" checked> Reclaim pod disk between images
-                        </label>
-                        <span class="queue-gpu-note" id="queue-gpu-note" title="The GPU is sized for the LARGEST single image's model set — not the sum of every queued image (jobs run one at a time)."></span>
-                    </div>
-                    <div id="queue-list"></div>
-                    <p class="hint" id="queue-empty" hidden>Queue is empty — add images with the AI agent, the manual-mode form, or the batch box.</p>
                 </div>
             </section>
 
