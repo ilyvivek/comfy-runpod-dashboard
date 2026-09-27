@@ -3016,8 +3016,8 @@ character or body type MUST carry a value for EVERY attribute — never leave on
 blank. A user-given value is used verbatim; a "you decide" (or delegated) value
 is chosen as a specific, coherent value that fits the rest of the definition. The
 attributes are name, gender, race/ethnicity, skin tone, build, hair color, hair
-style, eye color, age, and height. The appearance block and the prompt template
-MUST be consistent with those attribute values.
+style, eye color, age, and height. The appearance block MUST be consistent with
+those attribute values.
 
 CREATE ACTION SHAPE (HARD RULE, user mandate 2026-09-27): a create_character
 action carries its whole definition under the "character" key, and a

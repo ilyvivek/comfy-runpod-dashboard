@@ -1,8 +1,16 @@
 Now: 
 
-Whenever the AI agent creates a character, it should ask the user for all the customization options so it can fill in all the info for the character, like age, race, etc. 
-
 Now, the stray pods panel is kinda hidden away in settings. Instead, whenever there are stray pods, I want the panel to appear on the homescreen. It should be in the bottom right of the homescreen and it should only appear when there are stray pods.  Then, remove that panel from settings. 
+
+Move the GPU settings in the generation status card from under "Pod is running" to the top right of the card above the time/cost. 
+
+Sometimes, I have noticed that the download progress in the generation status card is not updating properly. When the pod is downloading models AND I can see it in the logs, sometimes it does not update the progress bar. Why does that happen? Clearly the app is getting the download info because it is in the logs. 
+
+I want to add a way to quickly and easily see the image design that the AI created. Let's add some fields to the plan card that displays the prompt, negative prompt, and all the models. Is there anything else we should include here to give the user an idea of what the image generation includes? Also, it is important to note here that these fields should be populated with the info the AI agent already provides. The agent shuold NOT be instructed to output separate info just for these fields, because that is redundant. The agent already outputs the list of models, the prompt, and negative, so this change simply displays it to the user. 
+
+Whenever the AI agent is creating a character or body type, it must always include as many loras as possible so that it can start creating consistent results to refine. The refinement process can only be effective when the images being generated are consistent. 
+
+Add 1 to success/failure ratio
 
 To verify: 
 
@@ -30,6 +38,6 @@ Store AI conversations, create a convo history.
 
 Let's explore parallel generations on one pod. 
 
-Explore character creation
-
 Include model thoughts for previous messages as a fetch option if debugging is needed. 
+
+Add pod metrics to queue panel. 

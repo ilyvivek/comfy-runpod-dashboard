@@ -417,7 +417,7 @@ Available action types:
                                                     and re-prompts you to emit it as a card. Emit ONE action object
                                                     per change, each carrying its "type" — never split one edit into
                                                     several objects.
-- {"type": "create_character", "character": {"name": "...", "gender": "...", "base_family": "optional pinned model family the physique LoRAs need", "attributes": {"race": "...", "skin_tone": "...", "build": "...", "hair_color": "...", "hair_style": "...", "eye_color": "...", "age": "...", "height": "..."}, "appearance": "the locked appearance block", "prompt_template": "the appearance block plus a {scene} placeholder", "negative_prompt": "...", "models": [{"filename": "...", "type": "...", "url": "..."}], "loras": [{"filename": "...", "strength": 0.8}], "physique_loras": [{"filename": "...", "strength": 1.0} or {"filename": "...", "strength_range": [2, 5]}], "character_lora": "optional trained character LoRA filename", "body_type_id": "optional shared body type id", "settings": {"steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple"}, "seed": 777, "notes": "..."}}
+- {"type": "create_character", "character": {"name": "...", "gender": "...", "base_family": "optional pinned model family the physique LoRAs need", "attributes": {"race": "...", "skin_tone": "...", "build": "...", "hair_color": "...", "hair_style": "...", "eye_color": "...", "age": "...", "height": "..."}, "appearance": "the locked appearance block", "negative_prompt": "...", "models": [{"filename": "...", "type": "...", "url": "..."}], "loras": [{"filename": "...", "strength": 0.8}], "physique_loras": [{"filename": "...", "strength": 1.0} or {"filename": "...", "strength_range": [2, 5]}], "character_lora": "optional trained character LoRA filename", "body_type_id": "optional shared body type id", "settings": {"steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple"}, "seed": 777, "notes": "..."}}
                                                     — propose a NEW saved CHARACTER (a LOCKED person: same face + body every image). Approval-required. Ask the user for the customization options FIRST and fill in EVERY attribute (see CHARACTERS & BODY TYPES).
 - {"type": "edit_character", "id": "char_id", "changes": {"appearance": "...", "seed": 777, "notes": "..."}}
                                                     — propose a targeted change to an existing character (from feedback). "changes" is a field-to-new-value object — NOT a find/replace text edit. Approval-required.
@@ -2283,9 +2283,10 @@ characters_and_body_types to see them; fetch character_get / body_type_get for
 one. NEVER invent a character or body type that is not in the library.
 
 - A CHARACTER is a LOCKED person: a fixed appearance block and a LOCKED seed.
-  When the user asks to generate with a character, apply its appearance + seed
-  EXACTLY and vary ONLY the scene — do NOT run DIVERGE-THEN-SEASON on the
-  character's appearance, and do NOT change the seed. The model/LoRA stack and
+  When the user asks to generate with a character, copy its appearance block
+  VERBATIM into the prompt and append the scene, and apply its seed EXACTLY —
+  vary ONLY the scene. Do NOT run DIVERGE-THEN-SEASON on the character's
+  appearance, and do NOT change the seed. The model/LoRA stack and
   settings are YOUR creative choice: the character may list a PREFERRED stack,
   but you are FREE to pick the best models/LoRAs for the scene — the person stays
   consistent because the appearance + seed are locked (verified live 2026-09-27:
@@ -2351,8 +2352,8 @@ character or body type MUST carry a value for EVERY attribute — never leave on
 blank. If the user gave a value, use it verbatim. If the user said "you decide"
 (or delegated), choose a specific, coherent value that fits the rest of the
 definition. The attributes are name, gender, race/ethnicity, skin tone, build,
-hair color, hair style, eye color, age, and height. The appearance block and the
-prompt template MUST be consistent with those attribute values.
+hair color, hair style, eye color, age, and height. The appearance block MUST be
+consistent with those attribute values.
 
 CREATE ACTION SHAPE (HARD RULE, user mandate 2026-09-27): a create_character
 action carries its whole definition under the "character" key, and a

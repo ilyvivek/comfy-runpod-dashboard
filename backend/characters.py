@@ -3,13 +3,14 @@
 USER REQUEST (2026-09-27, Mods_to_make.md line 11): the user wants to create a
 character in the app and reuse it so every image shows the SAME person with the
 SAME physique. A character is a saved definition: a locked appearance block, a
-prompt template with a {scene} placeholder, a fixed model/LoRA stack, locked
-settings, a LOCKED seed, reference images, and notes.
+fixed model/LoRA stack, locked settings, a LOCKED seed, reference images, and
+notes.
 
 A character is stored LOCALLY (characters.json next to the exe) and is NEVER
-sent to the pod. At generation time the app builds the prompt from the template
-and queues the character's models; the models download to the pod like any other
-model. The pod never knows a "character" exists.
+sent to the pod. At generation time the AI copies the locked appearance block
+VERBATIM into the prompt and appends the scene, then queues the character's
+models; the models download to the pod like any other model. The pod never knows
+a "character" exists.
 
 The file lives NEXT TO THE EXE (like recipe_library.json / experiment_history.json)
 so it survives restarts and is not wiped by PyInstaller's temp folder.
@@ -43,7 +44,7 @@ DEFAULT_ATTRIBUTES = (
 # The fields a character record carries (used by create/update).
 _FIELDS = (
     "name", "gender", "base_family", "attributes", "appearance",
-    "prompt_template", "negative_prompt", "models", "loras", "physique_loras",
+    "negative_prompt", "models", "loras", "physique_loras",
     "character_lora", "body_type_id", "settings", "seed", "reference_images",
     "notes",
 )
@@ -52,6 +53,35 @@ _FIELDS = (
 def _path() -> Path:
     from backend.data_paths import data_file
     return data_file(CHARACTERS_FILENAME)
+
+
+def _migrate_drop_prompt_template(data: dict[str, Any]) -> bool:
+    """One-time migration (2026-09-27): the redundant `prompt_template` field was
+    removed — a character now carries ONE locked `appearance` block, and the AI
+    copies it verbatim and appends the scene. For every stored record (and every
+    history snapshot), if `appearance` is empty but `prompt_template` exists, the
+    template becomes the appearance; then the `prompt_template` key is dropped.
+    Returns True when anything changed (so the caller can persist the cleanup).
+    """
+    changed = False
+
+    def _fix(rec: Any) -> None:
+        nonlocal changed
+        if not isinstance(rec, dict) or "prompt_template" not in rec:
+            return
+        tmpl = str(rec.get("prompt_template") or "").strip()
+        if tmpl and not str(rec.get("appearance") or "").strip():
+            rec["appearance"] = tmpl
+        rec.pop("prompt_template", None)
+        changed = True
+
+    for c in data.get("characters") or []:
+        _fix(c)
+        if isinstance(c, dict):
+            for h in c.get("history") or []:
+                if isinstance(h, dict):
+                    _fix(h.get("definition"))
+    return changed
 
 
 def load_characters() -> dict[str, Any]:
@@ -63,6 +93,12 @@ def load_characters() -> dict[str, Any]:
         data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or not isinstance(data.get("characters"), list):
             return {"characters": []}
+        if _migrate_drop_prompt_template(data):
+            logger.info(
+                "[Characters] Migrated stored characters: removed the redundant "
+                "prompt_template field (appearance is now the single locked block)."
+            )
+            save_characters(data)
         return data
     except (json.JSONDecodeError, OSError) as exc:
         logger.warning("[Characters] Could not read %s (%s) — starting empty.", path, exc)
@@ -213,7 +249,6 @@ def create_character(payload: dict[str, Any]) -> dict[str, Any]:
         "base_family": str(payload.get("base_family") or "").strip(),
         "attributes": payload.get("attributes") or {},
         "appearance": str(payload.get("appearance") or "").strip(),
-        "prompt_template": str(payload.get("prompt_template") or "").strip(),
         "negative_prompt": str(payload.get("negative_prompt") or "").strip(),
         "models": payload.get("models") or [],
         "loras": payload.get("loras") or [],

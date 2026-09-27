@@ -2592,7 +2592,6 @@ function openCharacterModal(rec) {
     $("character-appearance").value = rec ? (rec.appearance || "") : "";
     $("character-base-family").value = rec ? (rec.base_family || "") : "";
     renderPhysiqueLoraRows("character-physique-loras", rec ? rec.physique_loras : []);
-    $("character-prompt-template").value = rec ? (rec.prompt_template || "") : "";
     $("character-negative").value = rec ? (rec.negative_prompt || "") : "";
     $("character-seed").value = rec && rec.seed != null ? rec.seed : "";
     $("character-notes").value = rec ? (rec.notes || "") : "";
@@ -2612,7 +2611,6 @@ async function saveCharacter() {
         appearance: $("character-appearance").value.trim(),
         base_family: $("character-base-family").value.trim(),
         physique_loras: collectPhysiqueLoras("character-physique-loras"),
-        prompt_template: $("character-prompt-template").value.trim(),
         negative_prompt: $("character-negative").value.trim(),
         seed: $("character-seed").value === "" ? null : Number($("character-seed").value),
         notes: $("character-notes").value.trim(),
@@ -7949,7 +7947,6 @@ async function init() {
             }
             if (def.appearance) lines.push(`  appearance: ${def.appearance}`);
             if (def.physique) lines.push(`  physique: ${def.physique}`);
-            if (def.prompt_template) lines.push(`  prompt template: ${def.prompt_template}`);
             if (def.negative_prompt) lines.push(`  negative prompt: ${def.negative_prompt}`);
             if (Array.isArray(def.models) && def.models.length) lines.push(`  models: ${def.models.map((m) => (m && m.filename) || m).join(", ")}`);
             if (Array.isArray(def.loras) && def.loras.length) lines.push(`  loras: ${def.loras.map((l) => (l && l.filename) || l).join(", ")}`);

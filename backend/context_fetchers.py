@@ -869,8 +869,6 @@ async def _f_character_get(query: str, seen: set[str]) -> FetcherResult:
         lines.append("  attributes: " + "; ".join(f"{k}={v}" for k, v in c["attributes"].items()))
     if c.get("appearance"):
         lines.append(f"  appearance (LOCKED): {c['appearance']}")
-    if c.get("prompt_template"):
-        lines.append(f"  prompt template: {c['prompt_template']}")
     if c.get("negative_prompt"):
         lines.append(f"  negative prompt: {c['negative_prompt']}")
     if c.get("models"):

@@ -44,6 +44,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # is normalized to the object form (url preserved) — and the log lines no
         # longer contain a non-ASCII arrow that crashed the update with HTTP 500.
         ("physique lora normalization (2026-09-27)", "Normalize a physique_loras list to the canonical object form", "string"),
+        # 2026-09-27 (user request): the redundant prompt_template field was
+        # removed — a character now carries ONE locked appearance block, and the
+        # AI copies it verbatim and appends the scene. The migration drops the
+        # old field from stored records + history snapshots.
+        ("prompt_template migration (2026-09-27)", "_migrate_drop_prompt_template", "name"),
+        ("prompt_template migration log (2026-09-27)", "appearance is now the single locked block", "string"),
     ],
     "backend.logging_utils": [
         # 2026-09-27 (fix, seen live): a non-ASCII char in a log line crashed a
@@ -371,6 +377,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("create action shape rule (2026-09-27)", "CREATE ACTION SHAPE (HARD RULE", "string"),
         ("name fits attributes rule (2026-09-27)", "NAME FITS THE ATTRIBUTES (HARD RULE", "string"),
         ("gold-standard base family rule (2026-09-27)", "PIN THE GOLD-STANDARD BASE FAMILY", "string"),
+        # 2026-09-27 (user request): a character carries ONE locked appearance
+        # block — the AI copies it VERBATIM and appends the scene (the redundant
+        # prompt_template field was removed).
+        ("copy appearance verbatim rule (2026-09-27)", "copy its appearance block", "string"),
         # 2026-09-27 (user mandate): refining a character/body type is LoRA-FIRST
         # (re-tune attached LoRAs, then search the library for more, then prose).
         ("lora-first refinement rule (2026-09-27)", "REFINING A CHARACTER OR BODY TYPE — LoRAs FIRST", "string"),
@@ -664,6 +674,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # renderers in character_get / body_type_get.
         ("physique lora renderer (2026-09-27)", "physique loras (LOCKED", "string"),
         ("base family renderer (2026-09-27)", "base family (PINNED)", "string"),
+        # 2026-09-27 (user request): the redundant prompt-template line was
+        # removed from character_get — appearance is the single locked block.
+        ("prompt template line REMOVED (2026-09-27)", "prompt template: ", "absent"),
         # 2026-09-27 (user mandate): the create-a-character request-type map entry.
         ("create character request-type map (2026-09-27)", "create a character / body type: characters_and_body_types", "string"),
         # 2026-09-27 (user mandate): the refine-a-character request-type map entry
