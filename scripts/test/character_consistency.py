@@ -157,10 +157,16 @@ async def main() -> int:
     # Write the filenames so the user can inspect them, and record the verdict.
     results_dir = Path(__file__).resolve().parent / "results"
     results_dir.mkdir(parents=True, exist_ok=True)
+    if USE_BODY_TYPE:
+        question = "Do the 3 images show DIFFERENT people (diversity) with the SAME body type/physique? (yes/no): "
+        goal = "DIFFERENT people with the SAME body type"
+    else:
+        question = "Do all 3 images show the SAME person and the SAME physique? (yes/no): "
+        goal = "the SAME person and physique"
     (results_dir / "character_consistency.txt").write_text(
-        "Character/body-type consistency test\n"
+        ("Body-type diversity test" if USE_BODY_TYPE else "Character consistency test") + "\n"
         + "\n".join(f"{i}. {n}" for i, n in enumerate(images, 1))
-        + "\n\nInspect these images and answer: do they show the same person/physique?\n",
+        + f"\n\nInspect these images and answer: {goal}?\n",
         encoding="utf-8",
     )
     # Verdict: --confirm=yes|no, else an interactive prompt, else UNKNOWN.
@@ -170,14 +176,14 @@ async def main() -> int:
             confirm = a.split("=", 1)[1].strip().lower()
     if confirm is None:
         try:
-            confirm = input("Do all 3 images show the SAME person and the SAME physique? (yes/no): ").strip().lower()
+            confirm = input(question).strip().lower()
         except EOFError:
             confirm = ""
     if confirm in ("y", "yes"):
-        print("\nRESULT: PASS — the user confirmed consistency.")
+        print(f"\nRESULT: PASS — the user confirmed {goal}.")
         return 0
     if confirm in ("n", "no"):
-        print("\nRESULT: FAIL — the user did not confirm consistency.")
+        print(f"\nRESULT: FAIL — the user did not confirm {goal}.")
         return 1
     print("\nRESULT: UNKNOWN — no verdict given. Inspect the images listed above (also saved to "
           "scripts/test/results/character_consistency.txt) and re-run with --confirm=yes or --confirm=no.")
