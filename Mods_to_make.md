@@ -1,6 +1,6 @@
 Now: 
 
-I want to remove the queue button from the left column and move the queue menu/panel to the main homescreen to the right side of the AI panel. It should show ONLY when there are jobs queued and hide when the queue is empty. Also, make sure the animations for the appearing and disappearing of the queue panel are super aesthetically pleasing and smooth. 
+
 
 To verify: 
 

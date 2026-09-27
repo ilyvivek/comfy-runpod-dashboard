@@ -773,11 +773,19 @@ class GenerationQueue:
             from backend.runpod_manager import runpod_manager, STATUS_PORT
             if runpod_manager.state.status != "running" or not runpod_manager.state.pod_id:
                 return
-            # Keep-set: every model filename any PENDING job references
-            # (includes the next job being prefetched).
+            # Keep-set: every model filename any NON-TERMINAL job references
+            # (pending = not started yet; preparing/generating = the job
+            # currently running). The reclaim runs as a BACKGROUND task, so by
+            # the time it executes the worker has already dequeued the next job
+            # and set its status to "preparing" — checking ONLY "pending" left
+            # the keep-set EMPTY and deleted the running job's models (seen live
+            # 2026-09-27: the LAST job of exp-breast-size-2 and
+            # exp-skislope-size-1 had its models reclaimed the instant it
+            # started, so it never generated). Keep every non-terminal job's
+            # models so the running job is never stripped of what it needs.
             keep: set[str] = set()
             for j in self._jobs:
-                if j.status == "pending":
+                if j.status in ("pending", "preparing", "generating"):
                     for m in j.models:
                         fn = (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
                         if fn:
