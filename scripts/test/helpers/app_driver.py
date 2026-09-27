@@ -338,15 +338,17 @@ class AppDriver:
         )
 
     async def set_model_via_ui(self, model_id: str, timeout_s: float = 10.0) -> bool:
-        """Set the AI model through the app's own ⚙ settings dropdown.
+        """Set the AI model through the app's own hamburger-menu dropdown.
 
-        UI refinement (2026-09-26): the ⚙ AI-model header button was REMOVED, so
-        the dropdown is no longer reachable from the UI. This is BEST-EFFORT and
-        now returns False without raising — the caller always does the
-        authoritative server-side set (POST /api/assistant/model)."""
+        UI change (2026-09-27): the model selector moved INSIDE the hamburger
+        menu (the ⚙ gear button was removed). This is BEST-EFFORT — the caller
+        always does the authoritative server-side set (POST /api/assistant/model)."""
         try:
-            await self._js_click("set_model_via_ui.settings", "#assistant-settings", timeout_s=timeout_s)
-            await asyncio.sleep(0.5)
+            # Open the menu (it opens on hover; add the .open class to force it).
+            await self.page.evaluate(
+                "() => { const m = document.getElementById('assistant-menu'); if (m) m.classList.add('open'); }"
+            )
+            await asyncio.sleep(0.3)
             await self._bounded(
                 "set_model_via_ui.select",
                 self.page.wait_for_selector("#assistant-model-select", state="visible", timeout=timeout_s * 1000),

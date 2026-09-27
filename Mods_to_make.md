@@ -1,6 +1,8 @@
 Now: 
 
+There is a slight glow around the green lights in the generation status card in the AI panel, but no glow around the yellow and red lights. Add a glow to match. 
 
+Remove the empty space is the left column. 
 
 To verify: 
 

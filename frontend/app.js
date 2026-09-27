@@ -8825,11 +8825,13 @@ async function init() {
         }
     }
 
-    $("assistant-settings")?.addEventListener("click", () => {
-        const showing = modelRow.style.display !== "none";
-        modelRow.style.display = showing ? "none" : "flex";
-        if (!showing) loadAssistantModels();
+    // The AI model selector now lives INSIDE the hamburger menu (user request
+    // 2026-09-27) — the gear button is gone. Load the model list once at init
+    // and refresh it when the menu is hovered if it is still empty.
+    $("assistant-menu")?.addEventListener("mouseenter", () => {
+        if (!modelSelect.options.length) loadAssistantModels();
     });
+    loadAssistantModels();
 
     modelSelect.addEventListener("change", async () => {
         const chosen = modelSelect.value;

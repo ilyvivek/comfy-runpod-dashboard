@@ -67,16 +67,20 @@
                     <div class="assistant-header">
                         <h2 class="card-title" style="margin:0"><span class="title-accent"></span>AI Agent</h2>
                         <div class="assistant-header-buttons">
-                            <button class="btn btn-ghost btn-small" id="assistant-settings" title="Choose the AI model">⚙</button>
                             <!-- HAMBURGER MENU (user request 2026-09-27): the
-                                 Experiment / Copy / Clear buttons moved into a
-                                 menu that opens on HOVER (and on keyboard focus).
-                                 It also holds the "Include images in messages"
-                                 option. The IDs are unchanged so the existing
-                                 app.js listeners keep working. -->
+                                 Experiment / Copy / Clear buttons + the AI model
+                                 selector + the "Include images in messages"
+                                 option live in a menu that opens on HOVER. The
+                                 gear button was removed (the model selector is
+                                 now inside the menu). The IDs are unchanged so
+                                 the existing app.js listeners keep working. -->
                             <div class="assistant-menu" id="assistant-menu">
                                 <button class="btn btn-ghost btn-small assistant-menu-btn" id="assistant-menu-btn" title="Menu" aria-haspopup="true" aria-expanded="false">☰</button>
                                 <div class="assistant-menu-dropdown" id="assistant-menu-dropdown">
+                                    <div class="assistant-model-row" id="assistant-model-row">
+                                        <label class="assistant-model-label" for="assistant-model-select">AI model</label>
+                                        <select class="input" id="assistant-model-select"></select>
+                                    </div>
                                     <button class="assistant-menu-item" id="assistant-experiment" title="Design a short batch of test generations that explore your preferences. You can attach a custom focus (lighting, posing...) or leave it blank. Each test costs GPU money while the pod runs.">🧪 Experiment</button>
                                     <button class="assistant-menu-item" id="assistant-copy" title="Copy the chat transcript to the clipboard">⧉ Copy</button>
                                     <button class="assistant-menu-item" id="assistant-clear" title="Clear the chat and start fresh">🗑 Clear</button>
@@ -168,10 +172,6 @@
                         </div>
                     </div>
 
-                    <div class="assistant-model-row" id="assistant-model-row" style="display:none">
-                        <label class="assistant-model-label" for="assistant-model-select">AI model</label>
-                        <select class="input" id="assistant-model-select"></select>
-                    </div>
                     <div class="assistant-experiment-box" id="assistant-experiment-box" style="display:none">
                         <label class="assistant-experiment-label" for="assistant-experiment-focus">Experiment focus <span class="assistant-experiment-optional">(optional)</span></label>
                         <textarea class="input" id="assistant-experiment-focus" rows="3" placeholder="What should this experiment focus on? e.g. lighting, posing, realism, LoRA combinations... Leave blank to let the AI pick from your open questions."></textarea>
