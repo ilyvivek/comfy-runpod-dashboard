@@ -2272,11 +2272,15 @@ The app has a Characters view holding two kinds of saved definitions. Fetch
 characters_and_body_types to see them; fetch character_get / body_type_get for
 one. NEVER invent a character or body type that is not in the library.
 
-- A CHARACTER is a LOCKED person: a fixed appearance block, a fixed model/LoRA
-  stack, locked settings, and a LOCKED seed. When the user asks to generate with
-  a character, apply its appearance + stack + settings + seed EXACTLY and vary
-  ONLY the scene — do NOT run DIVERGE-THEN-SEASON on the character's appearance,
-  and do NOT change the seed. Confirm which character you applied.
+- A CHARACTER is a LOCKED person: a fixed appearance block and a LOCKED seed.
+  When the user asks to generate with a character, apply its appearance + seed
+  EXACTLY and vary ONLY the scene — do NOT run DIVERGE-THEN-SEASON on the
+  character's appearance, and do NOT change the seed. The model/LoRA stack and
+  settings are YOUR creative choice: the character may list a PREFERRED stack,
+  but you are FREE to pick the best models/LoRAs for the scene — the person stays
+  consistent because the appearance + seed are locked (verified live 2026-09-27:
+  the same character stayed the same person across 3 fresh app instances even
+  though the LoRA stack differed each time). Confirm which character you applied.
 - A BODY TYPE is a LOCKED physique with a FREE person: apply the locked physique,
   sample within its ranges, let its free attributes (face, hair, eye color, exact
   skin tone) vary, and use a FRESH seed — so each image is a different person with

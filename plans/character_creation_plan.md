@@ -82,9 +82,11 @@ Stored as JSON next to the exe (via `backend/data_paths.data_file`):
   from `attributes`).
 - `prompt_template` — the appearance block plus a `{scene}` placeholder.
 - `negative_prompt` — the character's standing negative.
-- `models` — the fixed model set (diffusion + text encoder + VAE) with URLs.
-- `loras` — the fixed LoRA list with strengths (may include a character LoRA).
-- `settings` — steps / cfg / sampler / scheduler (locked).
+- `models` — an OPTIONAL preferred model set (diffusion + text encoder + VAE)
+  with URLs. NOT a lock — the AI may pick different models for the scene.
+- `loras` — an OPTIONAL preferred LoRA list with strengths (may include a
+  character LoRA). NOT a lock — the AI keeps creative freedom.
+- `settings` — OPTIONAL preferred steps / cfg / sampler / scheduler. NOT a lock.
 - `seed` — the LOCKED seed (the single biggest consistency lever).
 - `reference_images` — filenames of the character's reference images.
 - `notes` — free text (feeds refinement).
@@ -169,9 +171,13 @@ exactly as today. No new pod-side storage is needed.
 ### 4.6 Apply flow (consistency)
 
 When the user says "generate [character name] doing X", the AI:
-- loads the character's locked appearance block, stack, settings, and seed;
+- loads the character's locked appearance block and seed;
 - fills only the `{scene}` placeholder with the new scene;
-- keeps everything else identical.
+- keeps the appearance + seed identical, but is FREE to choose the model/LoRA
+  stack and settings for the scene (creative freedom — the person stays
+  consistent from the appearance + seed alone; verified live 2026-09-27: the
+  same character stayed the same person across 3 fresh app instances even
+  though the LoRA stack differed each time).
 
 For a body type: apply the locked `physique`, sample within `ranges`, let the
 free attributes vary, use a FRESH seed.

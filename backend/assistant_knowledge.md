@@ -2943,9 +2943,12 @@ plan completes.
 The app has a Characters view (left rail) holding two kinds of saved, reusable
 definitions, both stored LOCALLY next to the exe and NEVER sent to the pod:
 
-- A CHARACTER is a LOCKED person — a fixed appearance block, a fixed model/LoRA
-  stack, locked settings, and a LOCKED seed, so every image shows the same face
-  and body. A character may reference a body type for a shared physique.
+- A CHARACTER is a LOCKED person — a fixed appearance block and a LOCKED seed,
+  so every image shows the same face and body. The model/LoRA stack and settings
+  are the AI's CREATIVE CHOICE (a character may list a preferred stack, but the
+  AI is free to pick the best models/LoRAs for the scene — the person stays
+  consistent from the appearance + seed alone; verified live 2026-09-27). A
+  character may reference a body type for a shared physique.
 - A BODY TYPE is a LOCKED physique with a FREE person — the physique stays
   constant while the face, hair, eye color, exact skin tone, and seed vary, so
   each image looks like a different person with the same body. Optional
