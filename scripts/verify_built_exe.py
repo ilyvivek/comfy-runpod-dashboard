@@ -701,6 +701,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("experiment tags are top-level fields (2026-09-27)", "TOP-LEVEL keys on the action object", "string"),
         ("experiment self-check rule (2026-09-27)", "EXPERIMENT SELF-CHECK", "string"),
         ("experiment analysis from attached images (2026-09-27)", "belong to an EXPERIMENT", "string"),
+        # 2026-09-27 (user mandate): experiment THOROUGHNESS (no cap) + the
+        # character LoRA-stack-at-creation rule + the source-priority rule.
+        ("experiment thoroughness rule (2026-09-27)", "THOROUGHNESS OVER BREVITY", "string"),
+        ("character LoRA stack at creation (2026-09-27)", "MAXIMISE THE LoRA STACK AT CREATION", "string"),
+        ("source priority rule (2026-09-27)", "SOURCE PRIORITY — THE USER AND YOUR OWN NOTES OUTWEIGH OUTSIDE CLAIMS", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-09-25 (regression fix, seen live): a generation request must fetch
@@ -1055,6 +1060,15 @@ def main() -> int:
         # punctuation-insensitive and encoder variants are explicitly allowed.
         ("dist/assistant_knowledge.md", "A GRAPH LOADS ONE TEXT ENCODER"),
         ("dist/assistant_knowledge.md", "CASE- AND PUNCTUATION-INSENSITIVE"),
+        # 2026-09-27 (user mandate): experiment thoroughness + the character
+        # LoRA-stack-at-creation rule + the source-priority rule, in both dist
+        # copies (backend + dist kept in sync).
+        ("dist/assistant_knowledge.md", "THOROUGH app-plan of test generations"),
+        ("dist/assistant_knowledge.md", "MAXIMISE THE LoRA STACK AT CREATION"),
+        ("dist/assistant_knowledge.md", "SOURCE PRIORITY (user mandate 2026-09-27)"),
+        ("dist/assistant_guidelines.md", "Design experiment batches THOROUGHLY"),
+        ("dist/assistant_guidelines.md", "Creating a character or body type is LoRA-BROAD"),
+        ("dist/assistant_guidelines.md", "SOURCE PRIORITY — THE USER AND YOUR OWN NOTES OUTWEIGH OUTSIDE CLAIMS"),
     ]
     for path, marker in data_file_markers:
         try:

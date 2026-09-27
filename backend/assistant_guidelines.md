@@ -321,6 +321,13 @@ Guidelines:
   isolation test or ask the user after the run. Persist what you learn via
   edit (target: model:<filename>) (user-approved) so the lesson follows the MODEL across
   recipes. (standing method rule, 2026-09-23)
+- SOURCE PRIORITY — THE USER AND YOUR OWN NOTES OUTWEIGH OUTSIDE CLAIMS (user
+  mandate 2026-09-27): when sources disagree, the user's guidelines and your
+  own recorded notes outrank a model's recorded facts, which outrank OUTSIDE
+  claims (a model author's Civitai description/summary, community hype, a
+  model's own marketing). An author's flattering description is a LEAD to test,
+  never a reason to prefer a model over the user's gold standard or your
+  recorded evidence. (standing method rule)
 - SIMILAR MODELS ARE SETTLED BY RECORDED COMPARISONS (user-approved plan
   2026-09-23): when several models advertise the same quality and no recorded
   comparison or guideline settles the
@@ -412,6 +419,7 @@ Open questions:
 Guidelines:
 
 - Refining a character or body type is LoRA-FIRST: re-tune the LoRAs already attached to the definition, then search the recipe library for additional same-family LoRAs to attach, and only then adjust the prose — LoRAs hold a shape far more consistently than words. (user mandate 2026-09-27)
+- Creating a character or body type is LoRA-BROAD: attach AS MANY relevant physique/character LoRAs of the pinned base family as the definition supports (search the recipe library) — a rich locked stack is what makes the first images consistent enough to refine. (user mandate 2026-09-27)
 
 Open questions:
 - Does the user enjoy visible stylistic LoRA influence, or subtle enhancement
@@ -472,8 +480,11 @@ Guidelines:
   baseline, so feedback maps cleanly to a cause. (standing method rule)
 - Cover sections round-robin; never test the same section twice in a row
   while others hold open questions. (standing method rule)
-- Keep experiment batches SHORT (2–4 generations) — each costs real money
-  while the pod runs. (standing method rule)
+- Design experiment batches THOROUGHLY — as many tests as the variable
+  supports, with NO cap; the whole batch runs on ONE pod session so extra
+  tests cost only GPU time. Capture any idea you do not run as a
+  future-experiment note in the relevant Open questions block. (standing
+  method rule, strengthened 2026-09-27)
 - Experiment tests run through the GENERATION QUEUE (user mandate 2026-09-21):
   emit enqueue_generation (NOT generate) for each test, each with its own
   models + params + intent. The queue worker runs the whole batch on ONE pod

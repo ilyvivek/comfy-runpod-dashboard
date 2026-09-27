@@ -652,6 +652,10 @@ function _snapSetupGreen() {
     if (root) {
         const fill = root.querySelector(".setup-dl-fill");
         if (fill) fill.style.width = "100%";
+        // Mods_to_make.md line 13 (2026-09-27): the download detail is outdated
+        // once the models are done — clear it (the N-of-M count stays).
+        const detail = root.querySelector(".setup-dl-detail");
+        if (detail) detail.textContent = "";
     }
 }
 /* Reset the RIGHT (job) column to its initial grey state. */
@@ -761,15 +765,15 @@ function createProgressCard(anchorEl) {
     _resetSetupColumn();
     _resetJobColumn();
     _startProgressTimer();
-    // Mods_to_make.md line 15 (2026-09-27): populate the GPU line from the last
-    // known pod status immediately (updatePodUi refreshes it every poll).
+    // Mods_to_make.md line 5 (2026-09-27): populate the GPU line (card top-right)
+    // from the last known pod status immediately (updatePodUi refreshes it every poll).
     _updateProgressGpuLine(window.__lastPodStatus || {});
     return card;
 }
 
-/* Mods_to_make.md line 15 (2026-09-27): the selected GPU + VRAM + cost, shown
-   under the "Pod is running" light of the active generation card, in the same
-   style as the "Running node" indicator. */
+/* Mods_to_make.md line 5 (2026-09-27): the selected GPU + VRAM + cost, shown
+   at the card's top-right ABOVE the time/cost line, in the same style as the
+   "Running node" indicator. */
 function _updateProgressGpuLine(status) {
     const root = activeProgressCard && activeProgressCard.root;
     if (!root) return;
@@ -903,6 +907,11 @@ function handleBootProgress(data) {
         _setSetupLight(2, "done", "All models downloaded");
         const fill = root ? root.querySelector(".setup-dl-fill") : null;
         if (fill) fill.style.width = "100%";
+        // Mods_to_make.md line 13 (2026-09-27): the two-line download detail
+        // (model name / GB + speed) is outdated once the models are done —
+        // clear it. The N-of-M models count stays.
+        const doneDetail = root ? root.querySelector(".setup-dl-detail") : null;
+        if (doneDetail) doneDetail.textContent = "";
     } else if (/preparing pod|downloading comfyui/i.test(stage)) {
         // PRE-DOWNLOAD STAGES (user report 2026-09-26: the UI looked stuck
         // before the model download). The pod is installing download tools or

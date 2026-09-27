@@ -1869,11 +1869,13 @@ Key properties:
   counts as an episode and must trigger an edit_guidelines proposal in the
   SAME reply. Feedback can arrive for ANY image, however old — the episode is
   rebuilt from the image's stored metadata.
-- **Experimentation:** manual (🧪 Experiment button → the AI proposes a short
-  app-plan of test generations, each answering ONE open question from ONE
-  section, collect_feedback after each generate) and semi-auto (after a
-  normal generation the AI may suggest ONE targeted follow-up test when a
-  guideline is tentative or contested). Every test costs real GPU money.
+- **Experimentation:** manual (🧪 Experiment button → the AI proposes a
+  THOROUGH app-plan of test generations — as many as the variable supports,
+  with NO cap, each answering ONE open question from ONE section,
+  collect_feedback after each generate) and semi-auto (after a normal
+  generation the AI may suggest ONE targeted follow-up test when a guideline
+  is tentative or contested). The whole batch runs on ONE pod session, so
+  extra tests cost only GPU time; the user wants the exhaustive version.
 - **USER-PROVIDED EXPERIMENT FOCUS (user mandate 2026-09-23):** the 🧪 button
   opens a small textbox where the user MAY attach custom focus instructions.
   The button then sends a SHORT
@@ -2061,12 +2063,14 @@ recipe's model combination wholesale (you never see recipes anyway).
   developed concept and measurably improves the narrative or aesthetic; on
   even slight doubt, reject it. In your generation reply, state which
   [OCCASIONAL] items you drew.
-- **COMPREHENSIVE EXPERIMENTS (user mandate 2026-09-24):** design as many
-  experimental cases as the variable genuinely supports so the user's opinion
-  is tested from all angles, including one negative-space test per variable
-  that probes its WEAKNESS (where it degrades the image or should not be
-  used). One variable per test, shared baseline; if one batch cannot fit all
-  angles, say which the next batch covers.
+- **COMPREHENSIVE EXPERIMENTS (user mandate 2026-09-24; strengthened
+  2026-09-27):** design as many experimental cases as the variable genuinely
+  supports so the user's opinion is tested from all angles, including one
+  negative-space test per variable that probes its WEAKNESS (where it
+  degrades the image or should not be used). One variable per test, shared
+  baseline; there is NO size cap — cover every angle in one batch, and capture
+  any idea you cannot run as a future-experiment note in the relevant Open
+  questions block.
 - **CONFUSION LEDGER (user mandate 2026-09-23):** when you are unsure about a
   model's purpose, a rule, or an app state, SAY SO in your reply prose and
   the app logs it to the confusion ledger for the developer to analyze. For an
@@ -2085,6 +2089,10 @@ recipe's model combination wholesale (you never see recipes anyway).
   them. Auto-facts (base/trigger/summary) come from Civitai at import/resolve
   time and via a startup catch-up sweep; user/experiment lessons are added
   ONLY through the user-approved `edit_model_notes` action.
+  SOURCE PRIORITY (user mandate 2026-09-27): the user's guidelines and your
+  own recorded notes OUTWEIGH outside claims. `civitai_summary` is the
+  AUTHOR's own words — a lead to test, never a reason to prefer a model over
+  the user's gold standard or your recorded evidence.
 - **model_info WEB TOOL (user-approved plan 2026-09-23):** when a building
   block says `purpose: UNKNOWN`, emit a web-tool block with
   {"model_info": "<filename>"} — the app fetches that library model's Civitai
@@ -2979,6 +2987,15 @@ An entry is either FIXED (one strength) or RANGED (a min-max strength for a
 slider); a RANGED entry's strength is sampled per image for natural variation
 while the shape identity holds. The physique prose is a SECONDARY descriptor,
 applied verbatim alongside the LoRAs.
+
+MAXIMISE THE LoRA STACK AT CREATION (HARD RULE, user mandate 2026-09-27): when
+the AI CREATES a character or body type it must attach AS MANY relevant LoRAs as
+the definition supports — search the recipe library (models_search) for every
+physique/character LoRA of the pinned base family that fits the definition and
+attach them all with sensible strengths. A rich locked LoRA stack is what makes
+the first images consistent enough to refine; a thin stack drifts. This is the
+ONE case where breadth beats minimalism — the locked physique LoRAs ARE the shape
+lock, so more of them means a tighter lock. Recipe library ONLY (no web tools).
 
 BASE FAMILY (2026-09-27): a character or body type may PIN a base model family
 (the family its physique LoRAs are trained for). When pinned, the AI MUST pick a

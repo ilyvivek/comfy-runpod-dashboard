@@ -2836,6 +2836,16 @@ body.resizing .topbar { transition: none; }
     justify-content: space-between;
     gap: 10px;
 }
+/* Mods_to_make.md line 5 (2026-09-27): the card's top-right column holds the
+   GPU line ABOVE the time/cost meta. */
+.gen-progress-head-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    text-align: right;
+}
+.gen-progress-head-right .setup-gpu-line { margin-left: 0; }
 .gen-progress-title {
     display: flex;
     align-items: center;

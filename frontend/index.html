@@ -103,7 +103,13 @@
                     <div class="glass card status-card status-card-template" id="status-card" hidden>
                         <div class="gen-progress-head">
                             <span class="gen-progress-title">Generation</span>
-                            <span class="gen-progress-meta"></span>
+                            <div class="gen-progress-head-right">
+                                <!-- Mods_to_make.md line 5 (2026-09-27): the selected
+                                     GPU + VRAM + cost, moved to the card's top-right,
+                                     ABOVE the time/cost line. -->
+                                <div class="node-indicator setup-gpu-line" hidden></div>
+                                <span class="gen-progress-meta"></span>
+                            </div>
                         </div>
                         <!-- Mods_to_make.md line 11 (2026-09-27): the Logs button moved
                              to the card's top-right, just below the time/cost line;
@@ -123,10 +129,6 @@
                                     <span class="light-dot"></span>
                                     <span class="light-label">Creating launch template...</span>
                                 </div>
-                                <!-- Mods_to_make.md line 15 (2026-09-27): the selected
-                                     GPU + VRAM + cost, shown under the "Pod is running"
-                                     light in the node-indicator style. -->
-                                <div class="node-indicator setup-gpu-line" hidden></div>
                                 <div class="setup-light" data-light="2">
                                     <span class="light-dot"></span>
                                     <span class="light-label">Waiting to download models</span>
