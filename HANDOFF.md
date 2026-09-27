@@ -3123,7 +3123,7 @@ do not duplicate them here.
 The exe was rebuilt (ALL MARKERS IN BUNDLE). The user must verify:
 - **Line 5 (GPU line move):** start a generation → the GPU name · VRAM · $/hr now shows at the generation card's TOP-RIGHT, ABOVE the time/cost line (it is no longer under the "Pod is running" light).
 - **Line 13 (download detail cleared):** during pod setup the two-line detail (model name / GB + speed) shows under the download bar; once the models finish it disappears, while the "N of M models" count stays.
-- **Line 11 (character LoRA stack):** ask the AI to create a character/body type → it should search the recipe library and attach as many relevant same-family LoRAs as possible.
+- **Line 11 (character LoRA stack):** ask the AI to create a character/body type → it should search the recipe library and attach as many relevant same-family LoRAs as possible, but ONLY LoRAs PROVEN to work AND PREFERRED by the user (recorded evidence: a user-verified result, an experiment lesson, a recorded comparison, or a stated preference) — never one chosen purely from the author's notes; an unproven LoRA must be tested first.
 - **Line 15 (source priority):** the AI should keep the user's gold standard / its own notes over a model author's flattering Civitai description.
 - **Experiments (thoroughness):** run an experiment → the AI should propose MANY tests (no 2–4 cap), covering every angle in one batch, and record unrun ideas as future-experiment notes.
 

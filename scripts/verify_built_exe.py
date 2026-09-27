@@ -706,6 +706,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("experiment thoroughness rule (2026-09-27)", "THOROUGHNESS OVER BREVITY", "string"),
         ("character LoRA stack at creation (2026-09-27)", "MAXIMISE THE LoRA STACK AT CREATION", "string"),
         ("source priority rule (2026-09-27)", "SOURCE PRIORITY — THE USER AND YOUR OWN NOTES OUTWEIGH OUTSIDE CLAIMS", "string"),
+        # 2026-09-27 (user mandate): the character LoRA stack must be PROVEN +
+        # user-PREFERRED only — never a LoRA chosen from the author's notes.
+        ("character LoRA proven-and-preferred gate (2026-09-27)", "PROVEN-AND-PREFERRED ONLY", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-09-25 (regression fix, seen live): a generation request must fetch
@@ -1069,6 +1072,10 @@ def main() -> int:
         ("dist/assistant_guidelines.md", "Design experiment batches THOROUGHLY"),
         ("dist/assistant_guidelines.md", "Creating a character or body type is LoRA-BROAD"),
         ("dist/assistant_guidelines.md", "SOURCE PRIORITY — THE USER AND YOUR OWN NOTES OUTWEIGH OUTSIDE CLAIMS"),
+        # 2026-09-27 (user mandate): the character LoRA stack must be PROVEN +
+        # user-PREFERRED only (both dist copies).
+        ("dist/assistant_knowledge.md", "PROVEN-AND-PREFERRED ONLY"),
+        ("dist/assistant_guidelines.md", "Attach ONLY LoRAs PROVEN to work AND PREFERRED by the user"),
     ]
     for path, marker in data_file_markers:
         try:

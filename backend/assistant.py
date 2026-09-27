@@ -2335,6 +2335,15 @@ ONE case where breadth beats minimalism — the locked physique LoRAs ARE the
 shape lock, so more of them means a tighter lock. Search the recipe library
 ONLY (no web tools). If the definition pins no base family, pick the family
 first (see PIN THE GOLD-STANDARD BASE FAMILY) so the LoRAs you attach match it.
+PROVEN-AND-PREFERRED ONLY (HARD RULE, user mandate 2026-09-27): attach ONLY
+LoRAs that are PROVEN to work AND that the user PREFERS — a LoRA whose model
+knowledge records a user-verified result, an experiment lesson, a recorded
+comparison, or a stated user preference. NEVER attach a LoRA chosen purely from
+the author's Civitai description or hype (see SOURCE PRIORITY). Locking in an
+unproven LoRA makes the character inconsistent and makes refinement chase a LoRA
+that may not work. If a promising LoRA has NO recorded evidence, do NOT lock it
+in — propose an experiment to test it first, and attach it only after the user
+confirms it works.
 
 BASE FAMILY (HARD RULE): a character or body type may PIN a base model family
 (the family its physique LoRAs are trained for). When it does, you MUST pick a
