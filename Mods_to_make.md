@@ -1,10 +1,6 @@
 Now: 
 
-Remove the empty space in the left column. 
-
-Adjust the width of the plan and generation status cards in the AI panel to match the width of the AI's output messages. Note that this means that there will not be enough horizontal space to account for the model downloading details under the progress bar. Instead, separate them into two lines: first should have the model being downloaded, second should have the GB and speed. 
-
-Also, when the models start downloading, the app add some padding and empty space between the downloading models text and the progress bar (probably to add the X of Y models text). It should not add this space. The progress bar should not be pushed down because of this. 
+I want to remove the queue button from the left column and move the queue menu/panel to the main homescreen to the right side of the AI panel. It should show ONLY when there are jobs queued and hide when the queue is empty. 
 
 In the actual generation sequence, I noticed there is a delay after "ComfyUI is online" appears and before "Submitting workflow..." appears. There is also a delay in starting the generation for the next queue job after the previous image was generated and downloaded. How can we remove these delays? Are there any other delays that can be fixed to improve generation time? 
 

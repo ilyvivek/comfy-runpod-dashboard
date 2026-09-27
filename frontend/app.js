@@ -2293,11 +2293,6 @@ function renderQueuePanel() {
     const list = $("queue-list");
     const empty = $("queue-empty");
     if (!list) return;
-    // Mods_to_make.md line 25 (2026-09-27): the queue panel lives on the chat
-    // view (right of the AI panel) and is shown ONLY while jobs are queued.
-    // A CSS class (not the hidden attribute) drives a smooth slide/collapse.
-    const panel = $("chat-queue-panel");
-    if (panel) panel.classList.toggle("collapsed", state.queue.length === 0);
     if (!state.queue.length) {
         list.innerHTML = "";
         if (empty) empty.hidden = false;
@@ -6105,8 +6100,7 @@ function appendInlineImageCards(files) {
 const PALETTE_ACTIONS = [
     { icon: "✦", label: "Go to AI Agent", run: () => switchView("chat") },
     { icon: "▦", label: "Go to Gallery", run: () => switchView("gallery") },
-    // Mods_to_make.md line 25 (2026-09-27): the Queue view was removed (the
-    // queue panel now lives on the chat view) — no palette entry.
+    { icon: "☰", label: "Go to Queue", run: () => switchView("queue") },
     { icon: "▤", label: "Go to Library", run: () => switchView("library") },
     { icon: "⚙", label: "Go to System", run: () => switchView("system") },
     { icon: "⚙", label: "Go to Launch settings", run: () => switchView("system") },

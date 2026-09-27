@@ -2375,46 +2375,7 @@ body.resizing .topbar { transition: none; }
     from { opacity: 0; transform: translateY(12px); }
     to { opacity: 1; transform: none; }
 }
-.view-chat {
-    overflow: hidden;
-    /* Mods_to_make.md line 25 (2026-09-27): the chat view is a ROW — the AI
-       panel keeps its ORIGINAL width (980px, centered) and the Generation Queue
-       panel sits to its right, shown only while jobs are queued. */
-    flex-direction: row;
-    gap: 0;
-    align-items: stretch;
-    justify-content: center;
-}
-.view-chat .assistant-panel { max-width: 980px; margin: 0; flex: 0 1 980px; }
-.chat-queue-panel {
-    flex: 0 0 320px;
-    max-width: 320px;
-    margin-left: 14px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    opacity: 1;
-    /* GENTLE FADE (user request 2026-09-27): the panel fades in/out while its
-       width collapses so the AI panel re-centers smoothly. No slide. */
-    transition: opacity 0.3s ease,
-                flex-basis 0.3s ease,
-                max-width 0.3s ease,
-                margin-left 0.3s ease;
-}
-/* Collapsed (no jobs queued): the panel fades out and its width collapses.
-   min-width:0 is REQUIRED — a flex item's default min-width:auto would keep the
-   panel at its content width (the "super slim visible strip" bug). */
-.chat-queue-panel.collapsed {
-    flex-basis: 0;
-    max-width: 0;
-    min-width: 0;
-    margin-left: 0;
-    opacity: 0;
-    pointer-events: none;
-    overflow: hidden;
-}
+.view-chat { overflow: hidden; }
 
 /* ---------- Top bar: progress + actions + alerts ---------- */
 .topbar-progress {
