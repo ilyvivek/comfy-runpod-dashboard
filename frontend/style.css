@@ -2266,9 +2266,11 @@ body.resizing .topbar { transition: none; }
     display: flex;
     flex-direction: column;
     align-items: center;
-    /* UI refinement (2026-09-26): center the rail buttons vertically as a group
-       (the user asked for the left column buttons to be centered). */
-    justify-content: center;
+    /* Mods_to_make.md line 5 (2026-09-27): the rail is a COMPACT pill that hugs
+       its buttons (height:fit-content — no empty space above/below) and is
+       CENTERED vertically in the window (align-self:center). */
+    align-self: center;
+    height: fit-content;
     gap: 8px;
     padding: 12px 8px;
     border-radius: 20px;
@@ -2403,10 +2405,13 @@ body.resizing .topbar { transition: none; }
                 max-width 0.34s cubic-bezier(0.2, 0.9, 0.3, 1),
                 margin-left 0.34s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
-/* Collapsed (no jobs queued): the panel slides out and its width collapses. */
+/* Collapsed (no jobs queued): the panel slides out and its width collapses.
+   min-width:0 is REQUIRED — a flex item's default min-width:auto would keep the
+   panel at its content width (the "super slim visible strip" bug). */
 .chat-queue-panel.collapsed {
     flex-basis: 0;
     max-width: 0;
+    min-width: 0;
     margin-left: 0;
     opacity: 0;
     transform: translateX(24px);
