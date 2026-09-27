@@ -478,6 +478,18 @@ Guidelines:
 
 - Prefer experiments that change ONE thing at a time against a stable
   baseline, so feedback maps cleanly to a cause. (standing method rule)
+- An experiment's BASELINE must be an image the user actually LIKES: every test
+  (the baseline and every variant) carries the user's [ESSENTIAL] preferences
+  (body-shape baseline, explicit NSFW content, natural skin texture without
+  blemishes), the user's refusal-reduction / filter-bypass LoRA, the user's
+  locked physique LoRAs at their usual strengths, and the pinned gold-standard
+  base family; the shared scene, framing, lighting, wording, and seed are held
+  identical too. Only the tested variable changes. (user mandate 2026-09-27)
+- An experiment is a TWO-PART test: it passes only if the variable moves the
+  quality it targets AND does not degrade a liked quality (face, body shape,
+  skin texture, explicitness, framing). A variable that helps its target but
+  breaks a preference is a FAILURE. State both halves in every test's brief.
+  (user mandate 2026-09-27)
 - Cover sections round-robin; never test the same section twice in a row
   while others hold open questions. (standing method rule)
 - Design experiment batches THOROUGHLY — as many tests as the variable

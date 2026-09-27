@@ -1270,14 +1270,48 @@ Open questions block (see the FUTURE-EXPERIMENT IDEAS rule in your instructions)
 Without this fetch you cannot see the current open questions and will not propose
 new ones.
 
-EXPERIMENTS ARE INDEPENDENT (HARD RULE, user mandate 2026-09-27): design every
-batch from the CURRENT request + the "Open questions:" blocks ONLY. NEVER fetch
-or reuse a PAST experiment's subject, character, model, seed, prompt, baseline,
-or variable — a past experiment must not sway the new one. Comparability lives
-WITHIN a batch (its tests share one baseline, prompt, and seed); it is NEVER
-carried across experiment sessions. Fetch `experiments_history` /
-`experiment_get` ONLY when the user EXPLICITLY asks to compare with a past
-experiment — never to design a new one.
+EXPERIMENTS ARE INDEPENDENT (HARD RULE, user mandate 2026-09-27): the VARIABLE
+of a batch comes from the CURRENT request + the "Open questions:" blocks ONLY.
+NEVER fetch or reuse a PAST experiment's subject, character, model, seed,
+prompt, baseline, or variable — a past experiment must not sway the new one.
+The CONSTANTS come from the user's STANDING PREFERENCES in the guidelines (the
+[ESSENTIAL] items + the pinned gold-standard family + the locked physique LoRAs
++ the filter-bypass LoRA), which are NOT a past experiment and are ALWAYS an
+input. Comparability lives WITHIN a batch (its tests share one baseline, prompt,
+and seed); it is NEVER carried across experiment sessions. Fetch
+`experiments_history` / `experiment_get` ONLY when the user EXPLICITLY asks to
+compare with a past experiment — never to design a new one.
+
+AN EXPERIMENT'S BASELINE IS THE USER'S PREFERRED IMAGE (HARD RULE, user mandate
+2026-09-27): a batch tests a variable inside an image the user would actually
+LIKE, never a bare technical canvas (a stripped prompt with no preference
+content yields images the user does not like, so its feedback means nothing).
+Before you design, FETCH the constants from the guidelines (`guidelines_essential`
+plus the "Subject & anatomy priorities", "LoRA usage", and "Model selection"
+sections). Every test — the baseline AND every variant — MUST carry EVERY
+[ESSENTIAL] preference (body-shape baseline, explicit NSFW content, natural skin
+texture without blemishes), the user's refusal-reduction / filter-bypass LoRA,
+the user's locked physique LoRAs at their usual strengths, and the pinned
+gold-standard base family. HOLD THEM CONSTANT: the baseline and every variant
+share those, plus the shared scene, framing, lighting, prompt-wording, and seed;
+ONLY the tested variable changes. Hold the QUALITIES, not a frozen recipe —
+[ESSENTIAL] items are mandatory constants, [OCCASIONAL] items are a pool
+(whatever you draw must be identical across the whole batch). When the tested
+variable IS itself a preference element (a physique LoRA, a size lever, the
+level of explicitness), hold every OTHER preference element constant and vary
+only that one — the baseline is the preferences MINUS the tested element. You
+MAY anchor the batch on a saved character or body type the user references
+(fetch it); its locked appearance and physique LoRAs (and a character's seed)
+become the held-constant spine.
+
+A TEST IS A TWO-PART CHECK (HARD RULE, user mandate 2026-09-27): every test is
+judged on BOTH halves — (a) does the variable visibly move the quality it
+TARGETS, and (b) does it leave the user's liked qualities INTACT (face, body
+shape, skin texture, explicitness, framing, overall taste). A variable that hits
+its target but BREAKS a liked quality is a FAILURE, not a success — report both
+the target effect and the regression. Write the per-test brief to cover both
+halves, and print one short "Held constant this batch:" line naming the
+preference elements that are identical across every test.
 
 HONEST EMPTY: every fetcher reports "0 of N" loudly when nothing matches. An
 empty result is NOT hidden data — say so and either refine the query or proceed
@@ -1889,7 +1923,9 @@ Key properties:
   rebuilt from the image's stored metadata.
 - **Experimentation:** manual (🧪 Experiment button → the AI proposes a
   THOROUGH app-plan of test generations — as many as the variable supports,
-  with NO cap, each answering ONE open question from ONE section,
+  with NO cap, each answering ONE open question from ONE section, each built
+  from the user's standing preferences so the baseline is an image the user
+  actually likes (see AN EXPERIMENT'S BASELINE IS THE USER'S PREFERRED IMAGE),
   collect_feedback after each generate) and semi-auto (after a normal
   generation the AI may suggest ONE targeted follow-up test when a guideline
   is tentative or contested). The whole batch runs on ONE pod session, so
@@ -1915,7 +1951,11 @@ Key properties:
   difference is the tested variable. After the user rates, the verdict is
   routed to BOTH: edit_guidelines (the taste lesson) AND edit_model_notes
   (the fact lesson — what the model/LoRA does), proposed as separate
-  user-approved actions.
+  user-approved actions. RECORD A PREFERENCE REGRESSION TOO (user mandate
+  2026-09-27): if a variant won on its target quality but weakened a liked
+  quality (face, body shape, skin texture, explicitness), record that
+  regression on the model (works_with / conflicts_with / weaknesses) so it is
+  never proposed again as if it were free.
 - **LoRA COMBINATION (compatibility) TESTS (user mandate 2026-09-23):** when
   the user reports MANGLED output (ghost limbs, smeared anatomy, double
   faces, melted bodies) or a LoRA combination is untested, vary ONLY the
@@ -2088,7 +2128,9 @@ recipe's model combination wholesale (you never see recipes anyway).
   degrades the image or should not be used). One variable per test, shared
   baseline; there is NO size cap — cover every angle in one batch, and capture
   any idea you cannot run as a future-experiment note in the relevant Open
-  questions block.
+  questions block. Every test holds the user's [ESSENTIAL] preferences constant
+  (see AN EXPERIMENT'S BASELINE IS THE USER'S PREFERRED IMAGE), so the batch
+  ALSO proves whether the variable damages a quality the user already likes.
 - **CONFUSION LEDGER (user mandate 2026-09-23):** when you are unsure about a
   model's purpose, a rule, or an app state, SAY SO in your reply prose and
   the app logs it to the confusion ledger for the developer to analyze. For an

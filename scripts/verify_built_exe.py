@@ -714,6 +714,16 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the open questions only (comparability is within-batch).
         ("new creations are independent (2026-09-27)", "NEW CREATIONS ARE INDEPENDENT", "string"),
         ("experiment is independent (2026-09-27)", "AN EXPERIMENT IS INDEPENDENT", "string"),
+        # 2026-09-27 (user mandate): an experiment's BASELINE is the user's
+        # preferred image (the preferences are held constant and only the tested
+        # variable changes), a test is a TWO-PART check (target effect AND no
+        # preference damage), the reply prints a "Held constant this batch:"
+        # line, and preference-regression lessons are recorded after rating.
+        ("experiments hard-rules block in live Tier 0 (2026-09-27)", "EXPERIMENTS (HARD RULES", "string"),
+        ("experiment baseline is the preferred image (2026-09-27)", "THE BASELINE IS THE USER'S PREFERRED IMAGE", "string"),
+        ("experiment two-part check (2026-09-27)", "A TEST IS A TWO-PART CHECK", "string"),
+        ("held-constant-this-batch line (2026-09-27)", "Held constant this batch:", "string"),
+        ("preference-regression lesson (2026-09-27)", "PREFERENCE-REGRESSION LESSON", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-09-25 (regression fix, seen live): a generation request must fetch
@@ -729,6 +739,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # past experiment groups — design from the current request + open
         # questions only (an experiment is independent).
         ("experiment design independence (2026-09-27)", "an experiment is INDEPENDENT; comparability lives WITHIN a batch", "string"),
+        # 2026-09-27 (user mandate): the experiment-design map now fetches the
+        # user's preference constants (guidelines_essential + the anatomy / LoRA /
+        # model sections) so the baseline is the user's preferred image.
+        ("experiment design preference constants (2026-09-27)", "the CONSTANTS of the batch are the user's STANDING PREFERENCES", "string"),
         ("character_get fetcher (2026-09-27)", "character_get needs a character id or name", "string"),
         # 2026-09-27 (physique-LoRA feature): the base-family + physique-LoRA
         # renderers in character_get / body_type_get.
@@ -1092,6 +1106,12 @@ def main() -> int:
         # user-PREFERRED only (both dist copies).
         ("dist/assistant_knowledge.md", "PROVEN-AND-PREFERRED ONLY"),
         ("dist/assistant_guidelines.md", "Attach ONLY LoRAs PROVEN to work AND PREFERRED by the user"),
+        # 2026-09-27 (user mandate): the experiment baseline / two-part-check
+        # rules in the dist knowledge manual + guidelines (backend + dist synced).
+        ("dist/assistant_knowledge.md", "AN EXPERIMENT'S BASELINE IS THE USER'S PREFERRED IMAGE"),
+        ("dist/assistant_knowledge.md", "A TEST IS A TWO-PART CHECK"),
+        ("dist/assistant_guidelines.md", "An experiment's BASELINE must be an image the user actually LIKES"),
+        ("dist/assistant_guidelines.md", "An experiment is a TWO-PART test"),
     ]
     for path, marker in data_file_markers:
         try:
