@@ -480,6 +480,7 @@ async function refreshStrayPods() {
             card.hidden = true;
             clearCard.hidden = true;
             log(`[Dashboard] Pod scan unavailable: ${res.error || "unknown error"}`, "warn");
+            updateStrayPanelVisibility();
             return;
         }
         pods = Array.isArray(res.pods) ? res.pods : [];
@@ -487,6 +488,7 @@ async function refreshStrayPods() {
         card.hidden = true;
         clearCard.hidden = true;
         log(`[Dashboard] Pod scan failed: ${err?.message || err}`, "warn");
+        updateStrayPanelVisibility();
         return;
     }
     const strays = pods.filter((p) => p.desired_status === "RUNNING" && !p.is_mine);
@@ -500,6 +502,7 @@ async function refreshStrayPods() {
             runningCount > 0
                 ? "✓ The only running pod is this session's own pod. No stray pods on your account."
                 : "✓ No pods are running on your account — no billing anywhere.";
+        updateStrayPanelVisibility();
         return;
     }
     card.hidden = false;
@@ -542,6 +545,20 @@ async function refreshStrayPods() {
         rows.appendChild(row);
     }
     log(`[Dashboard] ${strays.length} STRAY running pod(s) found on the account: ${strays.map((p) => p.id).join(", ")}.`, "warn");
+    updateStrayPanelVisibility();
+}
+
+/* Show/hide the homescreen stray-pod panel (Mods_to_make.md line 3, 2026-09-27).
+   The panel appears ONLY when the stray-pods card is populated (i.e. at least one
+   stray pod exists) and reuses the queue panel's entrance animation via .open.
+   Driven from refreshStrayPods() so it mirrors the 30 s account scan. */
+function updateStrayPanelVisibility() {
+    const panel = $("chat-stray-panel");
+    const card = $("stray-pods-card");
+    if (!panel) return;
+    const hasStrays = !!(card && !card.hidden);
+    panel.classList.toggle("open", hasStrays);
+    panel.setAttribute("aria-hidden", hasStrays ? "false" : "true");
 }
 
 /* ---------------- WebSocket progress ---------------- */
@@ -856,6 +873,30 @@ let lastProgressStep = -1;   // dedupe "Generating — step X of Y" log lines (f
 function handleBootProgress(data) {
     const pct = Math.max(0, Math.min(100, Math.round(data.overall_percent || 0)));
     const stage = String(data.stage || "");
+    // ENSURE A VISIBLE CARD (fix 2026-09-27, Mods_to_make.md line 5): a queued
+    // job on a REUSED pod (or a generation whose pod_launch_started was missed,
+    // or a transient offline froze the previous card) has NO active progress
+    // card during the model-download phase — so the download branch below writes
+    // to a null root and the bar stays at 0% even though real progress keeps
+    // streaming in (the log line still prints, which is exactly the report). Make
+    // sure a visible card is being tracked before touching the bar. Only do this
+    // for genuine SETUP stages so a stray event never spawns a card out of nowhere.
+    if (!activeProgressCard &&
+        /downloading models|preparing pod|downloading comfyui|installing custom nodes|launching comfyui/i.test(stage)) {
+        // Prefer RE-ADOPTING the most recent un-frozen card (its reference was
+        // lost) over creating a duplicate; only create when none exists.
+        const existing = document.querySelector(".gen-progress-card:not(.frozen)");
+        if (existing) {
+            activeProgressCard = { root: existing, startedAt: Date.now(), timer: null, runId: "", jobId: "" };
+            log("[Dashboard] Re-adopted the existing generation card so download progress is visible again.", "warn");
+        } else {
+            createProgressCard(window.__lastPlanCard || null);
+            if (activeProgressCard) {
+                activeProgressCard.runId = (window.__lastPlanCard && window.__lastPlanCard._runId) || "";
+            }
+            log("[Dashboard] No active generation card during pod setup — created one so download progress is visible (reused pod or missed launch).", "warn");
+        }
+    }
     const root = activeProgressCard && activeProgressCard.root;
     // HUMAN-READABLE STAGE LABEL (restored 2026-09-26): the "Pod setup: ..."
     // log line uses this. It was accidentally dropped when the two-column
@@ -3427,6 +3468,12 @@ function viewerMedia() {
 function openViewer(index, opts = {}) {
     if (!galleryItems.length) return;
     const rateWasOpen = !$("viewer-rate-pane").hidden;
+    // DETAILS PANE PERSISTS ACROSS NAVIGATION (Mods_to_make.md line 7, 2026-09-27):
+    // switching images must NOT close the Details pane — it should stay open and
+    // update with the NEW image's info so metadata can be compared quickly. The
+    // reset block below always closes it, so remember the state and re-open it at
+    // the end (mirrors how the Rate pane survives navigation via rateWasOpen).
+    const detailsWasOpen = viewerDetailsOpen;
     viewerIndex = Math.max(0, Math.min(index, galleryItems.length - 1));
     const item = galleryItems[viewerIndex];
     const bustUrl = `${item.url}?v=${item.mtime || 0}`;
@@ -3479,6 +3526,11 @@ function openViewer(index, opts = {}) {
     // Re-open the rate pane for the NEW image when navigating with it open,
     // or when the caller asked for it (openFeedbackModal).
     if (opts.openRate || rateWasOpen) viewerOpenRate(opts.existingFeedback);
+    // DETAILS PANE PERSISTS (Mods_to_make.md line 7): if it was open before this
+    // navigation, re-open it now so it shows the NEW image's details instead of
+    // closing. (Rate and Details are mutually exclusive, so only restore Details
+    // when we are not re-opening the Rate pane.)
+    else if (detailsWasOpen) viewerToggleDetails();
 }
 
 /* ---- Rate pane (user request 2026-09-20: the rating UI lives INSIDE the

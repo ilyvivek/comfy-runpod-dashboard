@@ -1,10 +1,10 @@
 Now: 
 
-Now, the stray pods panel is kinda hidden away in settings. Instead, whenever there are stray pods, I want the panel to appear on the homescreen. It should be in the bottom right of the homescreen and it should only appear when there are stray pods.  Then, remove that panel from settings. 
+Now, the stray pods panel is kinda hidden away in settings. Instead, whenever there are stray pods, I want the panel to appear on the homescreen. It should be in the bottom right of the homescreen and it should only appear when there are stray pods.  Then, remove that panel from settings. This panel should look and behave just like the queue panel with the exact same open and close animations. It should be sized to comfortably fit all the info. 
 
 Sometimes, I have noticed that the download progress in the generation status card is not updating properly. When the pod is downloading models AND I can see it in the logs, sometimes it does not update the progress bar. Why does that happen? Clearly the app is getting the download info because it is in the logs. 
 
-I want to add a way to quickly and easily see the image design that the AI created. Let's add some fields to the plan card that displays the prompt, negative prompt, and all the models. Is there anything else we should include here to give the user an idea of what the image generation includes? Also, it is important to note here that these fields should be populated with the info the AI agent already provides. The agent shuold NOT be instructed to output separate info just for these fields, because that is redundant. The agent already outputs the list of models, the prompt, and negative, so this change simply displays it to the user. 
+When I am in the image viewer and I open the details panel and switch images, it closes the details. Instead, the details panel should stay open and update with the new image info without closing. THis is so that I can quickly and easily compare the metadata for different images. 
 
 To verify: 
 
@@ -21,6 +21,8 @@ In the actual generation sequence, I noticed there is a delay after "ComfyUI is 
 Now, I realize we have the app look for the model info from Civitai, but currently, this only works for Civitai links. Is there a way to also just perform a search for non-Civitai links using the model name to get the info from Civitai? This should be a fallback for models that the app cannot get the info for using the link. Let's explore this more. 
 
 Later: 
+
+I want to add a way to quickly and easily see the image design that the AI created. Let's add some fields to the plan card that displays the prompt, negative prompt, and all the models. Is there anything else we should include here to give the user an idea of what the image generation includes? Also, it is important to note here that these fields should be populated with the info the AI agent already provides. The agent shuold NOT be instructed to output separate info just for these fields, because that is redundant. The agent already outputs the list of models, the prompt, and negative, so this change simply displays it to the user. 
 
 Let's figure out how to automatically upload generated images to Civitai Red. I tried uploading one of the images manually, but it did not detect the resources used in that image, so let's figure out how to do that. We need to preserve all the metadata that the app currently writes so that the app can properly use and process the image files in the app, but it should also be formatted such that Civitai can detect all the resources used so that other people can see them. Also, Civitai Red does not have a direct API, so we need to figure out how the app will even navigate and upload to Civitai Red to even perform the upload. 
 

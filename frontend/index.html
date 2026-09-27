@@ -24,7 +24,7 @@
             <button class="rail-btn" id="rail-library" data-view="library" title="Library — recipes, custom nodes, baked image">▤</button>
             <!-- Mods_to_make.md line 11 (2026-09-27): Characters & body types. -->
             <button class="rail-btn" id="rail-characters" data-view="characters" title="Characters & body types — saved reusable people and physiques">☺</button>
-            <button class="rail-btn" id="rail-system" data-view="system" title="System — GPU reliability, stray pods, listeners">⚙</button>
+            <button class="rail-btn" id="rail-system" data-view="system" title="System — GPU reliability, listeners">⚙</button>
         </nav>
 
         <div class="main-col">
@@ -246,6 +246,23 @@
                         <p class="hint" id="queue-empty" hidden>Queue is empty — add images with the AI agent, the manual-mode form, or the batch box.</p>
                     </div>
                 </aside>
+
+                <!-- ============ STRAY-POD PANEL (Mods_to_make.md line 3, 2026-09-27) ============
+                     The stray-pod scanner moved OUT of the System view and onto the
+                     homescreen (chat view), anchored to the BOTTOM-RIGHT. It appears
+                     ONLY when stray pods exist and animates exactly like the queue
+                     panel (same transition curve/duration). ALL original IDs are
+                     preserved so refreshStrayPods() keeps working unchanged. -->
+                <aside class="chat-stray-panel" id="chat-stray-panel" aria-hidden="true">
+                    <div class="glass card" id="stray-pods-card" hidden>
+                        <h2 class="card-title"><span class="title-accent"></span>Other running pods</h2>
+                        <p class="hint">Pods on your RunPod account this session did not start. Terminate any you don't recognize to stop billing.</p>
+                        <div id="stray-pod-rows"></div>
+                    </div>
+                    <div class="glass card" id="stray-pods-clear-card" hidden>
+                        <p class="hint" id="stray-pods-clear-hint">✓ No stray pods — everything on your account is either offline or this session's own pod.</p>
+                    </div>
+                </aside>
             </section>
 
             <!-- ============ GALLERY VIEW ============ -->
@@ -342,19 +359,6 @@
 
             <!-- ============ SYSTEM VIEW ============ -->
             <section class="view" id="view-system" data-view="system">
-                <!-- Stray-pod scanner (user mandate 2026-09-24, Mods_to_make.md line 19):
-                     lists RUNNING pods on the RunPod account that this session does
-                     NOT own, each with a Terminate button, so stray billing can be
-                     stopped without opening the RunPod console. READ-ONLY scan. -->
-                <div class="glass card" id="stray-pods-card" hidden>
-                    <h2 class="card-title"><span class="title-accent"></span>Other running pods</h2>
-                    <p class="hint">Pods on your RunPod account this session did not start. Terminate any you don't recognize to stop billing.</p>
-                    <div id="stray-pod-rows"></div>
-                </div>
-                <div class="glass card" id="stray-pods-clear-card" hidden>
-                    <p class="hint" id="stray-pods-clear-hint">✓ No stray pods — everything on your account is either offline or this session's own pod.</p>
-                </div>
-
                 <!-- GPU RELIABILITY (user request 2026-09-24; score 2026-09-27): per
                      GPU+cloud numbers (score, launches, avg boot, stalls, pass/fail).
                      The SCORE is the Wilson boot-success lower bound the app now uses

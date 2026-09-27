@@ -2427,6 +2427,47 @@ body.resizing .topbar { transition: none; }
     .chat-queue-panel { transition: none; }
 }
 
+/* ---------- Chat stray-pod panel (Mods_to_make.md line 3, 2026-09-27) ----------
+   The stray-pod scanner now lives on the homescreen (chat view), anchored to the
+   BOTTOM-RIGHT of the right gap beside the (centered, fixed-width) AI panel — the
+   SAME gap the queue panel uses, so it never affects the AI panel's layout. It
+   shows ONLY when stray pods exist (updateStrayPanelVisibility toggles .open) and
+   uses the EXACT same entrance transition as the queue panel (opacity + transform,
+   0.26s cubic-bezier(0.2,0.9,0.3,1)); the only difference is the slide direction
+   (up from below, matching the bottom anchor). It is ALWAYS display:flex so the
+   transition always runs, and the card sizes to its content instead of filling
+   the column height. */
+.chat-stray-panel {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: max(0px, calc(50% - 490px));
+    padding-left: 20px;
+    padding-bottom: 20px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 0.26s ease,
+                transform 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.chat-stray-panel.open {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+}
+/* The stray card sizes to its content (never stretches the full column height)
+   so it "comfortably fits all the info" (user request). */
+.chat-stray-panel > .card {
+    flex: 0 0 auto;
+}
+@media (prefers-reduced-motion: reduce) {
+    .chat-stray-panel { transition: none; }
+}
+
 /* ---------- Top bar: progress + actions + alerts ---------- */
 .topbar-progress {
     display: flex;
