@@ -2396,16 +2396,14 @@ body.resizing .topbar { transition: none; }
     flex-direction: column;
     gap: 10px;
     opacity: 1;
-    transform: translateX(0);
-    /* Smooth appear/disappear (user request 2026-09-27): the panel slides in
-       from the right and its width collapses so the AI panel re-centers. */
-    transition: opacity 0.34s ease,
-                transform 0.34s cubic-bezier(0.2, 0.9, 0.3, 1),
-                flex-basis 0.34s cubic-bezier(0.2, 0.9, 0.3, 1),
-                max-width 0.34s cubic-bezier(0.2, 0.9, 0.3, 1),
-                margin-left 0.34s cubic-bezier(0.2, 0.9, 0.3, 1);
+    /* GENTLE FADE (user request 2026-09-27): the panel fades in/out while its
+       width collapses so the AI panel re-centers smoothly. No slide. */
+    transition: opacity 0.3s ease,
+                flex-basis 0.3s ease,
+                max-width 0.3s ease,
+                margin-left 0.3s ease;
 }
-/* Collapsed (no jobs queued): the panel slides out and its width collapses.
+/* Collapsed (no jobs queued): the panel fades out and its width collapses.
    min-width:0 is REQUIRED — a flex item's default min-width:auto would keep the
    panel at its content width (the "super slim visible strip" bug). */
 .chat-queue-panel.collapsed {
@@ -2414,7 +2412,6 @@ body.resizing .topbar { transition: none; }
     min-width: 0;
     margin-left: 0;
     opacity: 0;
-    transform: translateX(24px);
     pointer-events: none;
     overflow: hidden;
 }
