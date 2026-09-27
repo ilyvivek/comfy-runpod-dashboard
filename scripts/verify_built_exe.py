@@ -38,11 +38,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("characters module (2026-09-27)", "Created character", "string"),
         ("character name suggestion (2026-09-27)", "Suggested name", "string"),
         ("character revert (2026-09-27)", "Reverted character", "string"),
+        # 2026-09-27 (physique-LoRA feature): the pinned base-model family field.
+        ("character base family (2026-09-27)", "base_family", "string"),
     ],
     "backend.body_types": [
         # 2026-09-27 (Mods_to_make.md line 11): saved "locked physique, free person" body types.
         ("body types module (2026-09-27)", "Created body type", "string"),
         ("body type revert (2026-09-27)", "Reverted body type", "string"),
+        # 2026-09-27 (physique-LoRA feature): the pinned base-model family field.
+        ("body type base family (2026-09-27)", "base_family", "string"),
     ],
     "backend.comfy_client": [
         # 2026-09-25 (bug fix, seen live run ag_49b75d7b711d): the AI wrote
@@ -311,6 +315,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("queue auto-terminate endpoint (2026-09-27)", "/api/queue/auto-terminate", "string"),
         ("characters endpoints (2026-09-27)", "/api/characters", "string"),
         ("body-types endpoints (2026-09-27)", "/api/body-types", "string"),
+        # 2026-09-27 (physique-LoRA feature): the read-only model-library endpoint
+        # the UI picker uses to attach physique LoRAs.
+        ("model library endpoint (2026-09-27)", "/api/models/library", "string"),
         # 2026-09-27 (Mods_to_make.md line 11, Phase 3): revert endpoints + the
         # chat name-resolution helper.
         ("character revert endpoint (2026-09-27)", "/api/characters/{char_id}/revert", "string"),
@@ -330,6 +337,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # instruction section + the create/edit actions.
         ("characters instruction section (2026-09-27)", "CHARACTERS & BODY TYPES (saved, reusable)", "string"),
         ("create_character action reference (2026-09-27)", "create_character", "string"),
+        # 2026-09-27 (physique-LoRA feature): the locked physique-LoRA rules +
+        # the "refine the character, not the taste profile" rule.
+        ("physique loras instruction (2026-09-27)", "PHYSIQUE LoRAs (the shape lock", "string"),
+        ("refine character not taste profile (2026-09-27)", "REFINING A CHARACTER OR BODY TYPE", "string"),
         # 2026-09-25 (regression fix, seen live): the plan's final step must be
         # enqueue_generation (the queue returns instantly); the legacy `generate`
         # blocks the whole run. Per-LoRA strengths must ride in the enqueue
@@ -616,6 +627,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (Mods_to_make.md line 11): the character / body-type fetchers.
         ("characters fetcher (2026-09-27)", "characters_and_body_types", "string"),
         ("character_get fetcher (2026-09-27)", "character_get needs a character id or name", "string"),
+        # 2026-09-27 (physique-LoRA feature): the base-family + physique-LoRA
+        # renderers in character_get / body_type_get.
+        ("physique lora renderer (2026-09-27)", "physique loras (LOCKED", "string"),
+        ("base family renderer (2026-09-27)", "base family (PINNED)", "string"),
         ("fetcher registry (2026-09-25)", "FETCHERS", "name"),
         ("section indexer (2026-09-25)", "_split_sections", "name"),
         ("receipt logging (2026-09-25)", "[ContextFetch] %s query=", "string"),

@@ -1041,6 +1041,20 @@
                     <textarea class="input" id="character-appearance" rows="3" placeholder="Face, hair, body shape, skin..."></textarea>
                 </div>
                 <div class="character-field">
+                    <label>Base model family (pins the base so the physique LoRAs apply)</label>
+                    <input class="input" id="character-base-family" placeholder="e.g. Krea-2, SDXL (leave blank for any)">
+                </div>
+                <div class="character-field">
+                    <label>Physique LoRAs (locked — always applied)</label>
+                    <div class="physique-lora-search">
+                        <input class="input" id="character-lora-search" placeholder="Search the library for a LoRA...">
+                        <button class="btn btn-ghost btn-small" id="character-lora-search-btn">Search</button>
+                    </div>
+                    <div id="character-lora-results" class="physique-lora-results" hidden></div>
+                    <div id="character-physique-loras" class="physique-lora-rows"></div>
+                    <button class="btn btn-ghost btn-small" id="character-lora-add">+ Add LoRA row</button>
+                </div>
+                <div class="character-field">
                     <label>Prompt template (use {scene} for the scene)</label>
                     <textarea class="input" id="character-prompt-template" rows="3" placeholder="... {scene} ..."></textarea>
                 </div>
@@ -1091,6 +1105,20 @@
                 <div class="character-field">
                     <label>Physique (locked)</label>
                     <textarea class="input" id="body-type-physique" rows="3" placeholder="Hips, waist, thighs, glutes, breast size/shape, areolae, muscle tone..."></textarea>
+                </div>
+                <div class="character-field">
+                    <label>Base model family (pins the base so the physique LoRAs apply)</label>
+                    <input class="input" id="body-type-base-family" placeholder="e.g. Krea-2, SDXL (leave blank for any)">
+                </div>
+                <div class="character-field">
+                    <label>Physique LoRAs (locked — always applied)</label>
+                    <div class="physique-lora-search">
+                        <input class="input" id="body-type-lora-search" placeholder="Search the library for a LoRA...">
+                        <button class="btn btn-ghost btn-small" id="body-type-lora-search-btn">Search</button>
+                    </div>
+                    <div id="body-type-lora-results" class="physique-lora-results" hidden></div>
+                    <div id="body-type-physique-loras" class="physique-lora-rows"></div>
+                    <button class="btn btn-ghost btn-small" id="body-type-lora-add">+ Add LoRA row</button>
                 </div>
                 <div class="character-field">
                     <label>Ranges (one per line, e.g. breast_size: 3-5)</label>

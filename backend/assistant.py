@@ -417,14 +417,14 @@ Available action types:
                                                     and re-prompts you to emit it as a card. Emit ONE action object
                                                     per change, each carrying its "type" — never split one edit into
                                                     several objects.
-- {"type": "create_character", "character": {"name": "...", "gender": "...", "attributes": {"race": "...", "skin_tone": "...", "build": "...", "hair_color": "...", "hair_style": "...", "eye_color": "...", "age": "...", "height": "..."}, "appearance": "the locked appearance block", "prompt_template": "the appearance block plus a {scene} placeholder", "negative_prompt": "...", "models": [{"filename": "...", "type": "...", "url": "..."}], "loras": [{"filename": "...", "strength": 0.8}], "physique_loras": [{"filename": "...", "strength": 1.0}], "character_lora": "optional trained character LoRA filename", "body_type_id": "optional shared body type id", "settings": {"steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple"}, "seed": 777, "notes": "..."}}
+- {"type": "create_character", "character": {"name": "...", "gender": "...", "base_family": "optional pinned model family the physique LoRAs need", "attributes": {"race": "...", "skin_tone": "...", "build": "...", "hair_color": "...", "hair_style": "...", "eye_color": "...", "age": "...", "height": "..."}, "appearance": "the locked appearance block", "prompt_template": "the appearance block plus a {scene} placeholder", "negative_prompt": "...", "models": [{"filename": "...", "type": "...", "url": "..."}], "loras": [{"filename": "...", "strength": 0.8}], "physique_loras": [{"filename": "...", "strength": 1.0} or {"filename": "...", "strength_range": [2, 5]}], "character_lora": "optional trained character LoRA filename", "body_type_id": "optional shared body type id", "settings": {"steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "simple"}, "seed": 777, "notes": "..."}}
                                                     — propose a NEW saved CHARACTER (a LOCKED person: same face + body every image). Approval-required.
 - {"type": "edit_character", "id": "char_id", "changes": {"appearance": "...", "seed": 777, "notes": "..."}}
-                                                    — propose a targeted change to an existing character (from feedback). Approval-required.
-- {"type": "create_body_type", "body_type": {"name": "...", "gender": "...", "physique": "the locked physique descriptor", "ranges": {"breast_size": "3-5"}, "free_attributes": ["face", "hair", "eye_color", "skin_tone", "seed"], "physique_loras": [{"filename": "...", "strength": 1.0}], "models": [...], "settings": {...}, "negative_prompt": "...", "notes": "..."}}
+                                                    — propose a targeted change to an existing character (from feedback). "changes" is a field-to-new-value object — NOT a find/replace text edit. Approval-required.
+- {"type": "create_body_type", "body_type": {"name": "...", "gender": "...", "base_family": "optional pinned model family the physique LoRAs need", "physique": "the locked physique descriptor", "ranges": {"breast_size": "3-5"}, "free_attributes": ["face", "hair", "eye_color", "skin_tone", "seed"], "physique_loras": [{"filename": "...", "strength": 1.0} or {"filename": "...", "strength_range": [2, 5]}], "models": [...], "settings": {...}, "negative_prompt": "...", "notes": "..."}}
                                                     — propose a NEW saved BODY TYPE (a LOCKED physique with a FREE person: a different person each image, same body). Approval-required.
-- {"type": "edit_body_type", "id": "body_id", "changes": {"physique": "...", "ranges": {...}, "notes": "..."}}
-                                                    — propose a targeted change to an existing body type. Approval-required.
+- {"type": "edit_body_type", "id": "body_id", "changes": {"physique": "...", "ranges": {...}, "physique_loras": [...], "base_family": "...", "notes": "..."}}
+                                                    — propose a targeted change to an existing body type. "changes" is a field-to-new-value object — NOT a find/replace text edit. Approval-required.
 - {"type": "request_raw_access", "reason": "why you need it", "scope": "what files"}
                                                     — ask the USER for permission to temporarily see raw data
                                                     (tracking records, feedback history) when it is genuinely
@@ -1888,7 +1888,10 @@ def _visual_analysis_protocol() -> str:
         "omit a real finding just to be brief. You still reason per criterion\n"
         "silently (the criteria list below drives your calibration); the prose is for the user, and the\n"
         "per-criterion predictions are recorded in the edit (target: taste_profile) round — the edit MUST\n"
-        "carry a round object with a match/partial/miss prediction for EVERY criterion you judged.\n\n"
+        "carry a round object with a match/partial/miss prediction for EVERY criterion you judged. When the\n"
+        "analysis is about a CHARACTER or BODY TYPE, the refinement goes to THAT definition\n"
+        "(edit_character / edit_body_type) — do NOT write the refinement into the taste profile; a\n"
+        "taste_profile edit is only for a GENERAL taste learning, and only when the user asks for it.\n\n"
         "CRITERIA (the same list the user's feedback window shows — analyze and predict per criterion):\n"
         f"{crit_block}\n\n"
         "HARD RULES:\n"
@@ -1914,11 +1917,12 @@ def _visual_analysis_protocol() -> str:
         "  approval cards are VISIBLE in THIS reply — emit the edit cards (target: taste_profile and\n"
         "  guidelines) in the same reply as your self-score. A save claim without cards is a failure.\n"
         "- NO GENERATION PLANS FROM AN ANALYSIS (user mandate 2026-09-25): an image-analysis reply may\n"
-        "  ONLY propose approval cards (edit with target taste_profile / guidelines / model:<filename>). It must\n"
+        "  ONLY propose approval cards (edit with target taste_profile / guidelines / model:<filename>,\n"
+        "  or edit_character / edit_body_type when the analysis is about a character or body type). It must\n"
         "  NEVER emit an app-plan block, a generation action, or an offer to generate another image —\n"
-        "  analysis updates the taste profile and guidelines ONLY. If the image suggests something worth\n"
-        "  generating, name it as a future-work idea in part 3 and STOP; the user decides whether and\n"
-        "  what to generate, in their own words, through the AI panel.\n"
+        "  analysis updates the taste profile, guidelines, or the character/body type ONLY. If the image\n"
+        "  suggests something worth generating, name it as a future-work idea in part 3 and STOP; the user\n"
+        "  decides whether and what to generate, in their own words, through the AI panel.\n"
         "- Your predictions are PREDICTIONS. Never record one as the user's opinion; the profile and\n"
         "  guidelines change only via user-approved edit actions (target: taste_profile / guidelines) AFTER\n"
         "  the user gives their verdict.\n"
@@ -2039,7 +2043,9 @@ set_sampler, set_scheduler, set_resolution, set_lora_trigger, set_lora_strength,
 text_encoder + vae queued too), add_custom_node, clear_models, launch_pod, terminate_pod,
 rebuild_image, generate (legacy), enqueue_generation (queue job with its own
 models/params/intent), edit (target: guidelines|knowledge|taste_profile|model:<filename>;
-find must be VERBATIM text you fetched or were shown), record_feedback, request_raw_access,
+find must be VERBATIM text you fetched or were shown), create_character, edit_character,
+create_body_type, edit_body_type (the four character/body-type actions carry an "id" + a
+"changes" object — NOT a find/replace), record_feedback, request_raw_access,
 add_listener, remove_listener, delete_recipe, import_recipe, set_disk, build_workflow.
 FORBIDDEN: set_workflow (always build fresh via build_workflow), use_recipe, set_gpu.
 
@@ -2281,15 +2287,51 @@ one. NEVER invent a character or body type that is not in the library.
   consistent because the appearance + seed are locked (verified live 2026-09-27:
   the same character stayed the same person across 3 fresh app instances even
   though the LoRA stack differed each time). Confirm which character you applied.
-- A BODY TYPE is a LOCKED physique with a FREE person: apply the locked physique,
-  sample within its ranges, let its free attributes (face, hair, eye color, exact
-  skin tone) vary, and use a FRESH seed — so each image is a different person with
-  the same body.
+- A BODY TYPE is a LOCKED physique with a FREE person: apply the locked physique
+  VERBATIM (never re-word it), sample within its ranges, let its free attributes
+  (face, hair, eye color, exact skin tone) vary, and use a FRESH seed — so each
+  image is a different person with the same body.
+
+PHYSIQUE LoRAs (the shape lock — HARD RULE): a character or body type may carry a
+LOCKED physique-LoRA list. These are trained add-on models that control a body
+feature far more reliably than words. When you apply a character or body type you
+MUST queue EVERY locked physique LoRA (add_model with model_type "loras" and the
+stored strength) — never drop, reword, or re-strength one. A physique-LoRA entry
+is either FIXED (one strength) or RANGED (a min-max strength for a slider); for a
+RANGED entry, sample a strength inside the range each image so the body varies
+naturally while the shape identity holds. The physique prose is a SECONDARY
+descriptor — apply it verbatim alongside the LoRAs.
+
+BASE FAMILY (HARD RULE): a character or body type may PIN a base model family
+(the family its physique LoRAs are trained for). When it does, you MUST pick a
+base model of that family — a physique LoRA only works on its own family, so a
+different base silently breaks the lock. When no family is pinned, you are free
+to choose any base.
+
+TWO LoRA TIERS: the LOCKED physique LoRAs are always applied. On top of them you
+may ADD scene-appropriate LoRAs (wetness, shine, mood, and so on) exactly as you
+do for any generation — but you must NEVER remove or change a locked physique
+LoRA.
+
+NATURAL VARIATION (body types): the body type must read as the SAME body type
+across images while each image is a DIFFERENT person. Keep the shape LoRAs fixed;
+sample the RANGED slider strengths and any ranged physique attributes within
+their ranges; vary the free attributes; use a fresh seed. The shape identity
+holds; the size and proportions breathe.
 
 To CREATE or EDIT a character or body type, emit the matching action
 (create_character / edit_character / create_body_type / edit_body_type) — these
 are approval-required (permanent changes). Propose a full definition when
-creating; propose a targeted change when editing from feedback.
+creating; propose a targeted change when editing from feedback. An edit action
+carries the target's "id" and a "changes" object of field-to-new-value pairs — it
+is NOT a find/replace text edit. You have FULL control of a body type's physique
+LoRAs, base family, ranges, and prose through edit_body_type, so the user can
+refine a body type purely by talking to you.
+
+REFINING A CHARACTER OR BODY TYPE (HARD RULE): when the user asks to refine a
+character or body type, the refinement goes to THAT definition (edit_character /
+edit_body_type) — do NOT write the refinement into the taste profile. Touch the
+taste profile only when the user explicitly asks about their general taste.
 
 ## PREFERENCE TIERS (semantics)
 

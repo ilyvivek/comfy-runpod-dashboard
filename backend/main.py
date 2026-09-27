@@ -3178,6 +3178,47 @@ class ModelBrowseRequest(BaseModel):
     nsfw_ok: bool = True  # include NSFW results
 
 
+@app.get("/api/models/library")
+async def models_library(type: str = "", q: str = "", limit: int = 300) -> dict[str, Any]:
+    """List the recipe library's models for the UI (e.g. the physique-LoRA picker).
+
+    READ-ONLY. Returns each model's filename, type, base family, and a short
+    purpose line. Optional `type` filter (e.g. "loras") and `q` substring filter
+    on the filename + knowledge. Never exposes secrets.
+    """
+    from backend.recipe_library import catalog_for_assistant
+    from backend.model_blacklist import blacklisted_filenames
+    bb = (catalog_for_assistant().get("building_blocks") or {})
+    bl = blacklisted_filenames()
+    want = (type or "").strip().lower()
+    query = (q or "").strip().lower()
+    out: list[dict[str, Any]] = []
+    for kind, key in (("checkpoint", "checkpoints"), ("diffusion model", "diffusion_models"),
+                      ("text encoder", "text_encoders"), ("lora", "loras"), ("vae", "vaes")):
+        if want and want not in (kind, key, key.rstrip("s")):
+            continue
+        for m in bb.get(key) or []:
+            if not isinstance(m, dict):
+                continue
+            fn = str(m.get("filename") or "")
+            if not fn or fn in bl:
+                continue
+            purpose = str(m.get("purpose") or m.get("civitai_summary") or "")
+            base = str(m.get("base_model") or "")
+            if query and query not in (fn + " " + purpose + " " + base).lower():
+                continue
+            out.append({
+                "filename": fn,
+                "type": kind,
+                "base_family": base,
+                "purpose": purpose[:200],
+                "strength": m.get("strength"),
+            })
+    out.sort(key=lambda x: x["filename"].lower())
+    logger.info("[Server] Model library requested (type=%r, q=%r) -> %d of %d model(s).", type, q, min(len(out), max(1, int(limit))), len(out))
+    return {"ok": True, "models": out[: max(1, int(limit))], "total": len(out)}
+
+
 @app.post("/api/models/browse")
 async def browse_models(req: ModelBrowseRequest) -> dict[str, Any]:
     """AI-driven model discovery: search Civitai and HuggingFace for best models/LoRAs.

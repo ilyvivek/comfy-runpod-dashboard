@@ -1,12 +1,8 @@
 Now: 
 
-Why did the AI say that it discarded the most predictable? I thought we changed it so that it selects only based on "most unique, creative, etc..." That also applies to the original discard, not just selecting bewteen the last two survivors. 
+Whenever the AI agent creates a character, it should ask the user for all the customization options so it can fill in all the info for the character, like age, race, etc. 
 
-Also, why did it create another plan and start generating another image when I only asked a questions and expected only an answer? 
-
-I want to add a check box item to the queue panel that says "Automatically terminate pod once queue is drained". The default should be on so that it auto-terminates, like it does now. Toggling off will leave the pod running after the queue is done. 
-
-I want to explore character creation. On civitai, I see some characters, which I think means every image with that character will have the same person with the same build and everything. How does this work? How can I create a character? I want to create a feature that will allow me to use the AI agent to create a character and refine it over time with experiments so that I can use that character to consistently generate images with the same person and same physique. The issue I am having right now is that I have been trying for a while to use the experiment feature to get the generator to create images with a consistent physique, but it hasn't been working. Would this solution work?
+Now, the stray pods panel is kinda hidden away in settings. Instead, whenever there are stray pods, I want the panel to appear on the homescreen. It should be in the bottom right of the homescreen and it should only appear when there are stray pods.  Then, remove that panel from settings. 
 
 To verify: 
 

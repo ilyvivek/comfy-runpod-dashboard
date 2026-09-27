@@ -2954,6 +2954,31 @@ definitions, both stored LOCALLY next to the exe and NEVER sent to the pod:
   each image looks like a different person with the same body. Optional
   per-attribute ranges add novelty.
 
+PHYSIQUE LoRAs (2026-09-27): a character or body type may carry a LOCKED
+physique-LoRA list — trained add-on models that control a body feature far more
+reliably than words. When applying a character or body type the AI MUST queue
+EVERY locked physique LoRA (add_model, model_type "loras", the stored strength).
+An entry is either FIXED (one strength) or RANGED (a min-max strength for a
+slider); a RANGED entry's strength is sampled per image for natural variation
+while the shape identity holds. The physique prose is a SECONDARY descriptor,
+applied verbatim alongside the LoRAs.
+
+BASE FAMILY (2026-09-27): a character or body type may PIN a base model family
+(the family its physique LoRAs are trained for). When pinned, the AI MUST pick a
+base model of that family — a physique LoRA only works on its own family, so a
+different base silently breaks the lock. When no family is pinned, any base is
+allowed.
+
+TWO LoRA TIERS: the LOCKED physique LoRAs are always applied; on top of them the
+AI may ADD scene-appropriate LoRAs (wetness, shine, mood, and so on) exactly as
+for any generation — but it must NEVER remove or change a locked physique LoRA.
+
+NATURAL VARIATION (body types): the body type must read as the SAME body type
+across images while each image is a DIFFERENT person. Keep the shape LoRAs fixed;
+sample the RANGED slider strengths and any ranged physique attributes within
+their ranges; vary the free attributes; use a fresh seed. The shape identity
+holds; the size and proportions breathe.
+
 The pod never needs a character: at generation time the app builds the prompt
 from the character's template and queues its models; the models download to the
 pod like any other model. The user creates and edits characters in the app UI.
@@ -2961,7 +2986,17 @@ pod like any other model. The user creates and edits characters in the app UI.
 AI ACCESS (2026-09-27): fetch characters_and_body_types for the lists, then
 character_get / body_type_get for one. To CREATE or EDIT, emit the matching
 action (create_character / edit_character / create_body_type / edit_body_type) —
-approval-required. Applying a character = lock its appearance + stack + settings
-+ seed and vary ONLY the scene (never re-run DIVERGE-THEN-SEASON on its
-appearance, never change the seed). Applying a body type = lock the physique,
-sample within its ranges, let the free attributes vary, use a FRESH seed.
+approval-required. An edit action carries the target's "id" and a "changes"
+object of field-to-new-value pairs — it is NOT a find/replace text edit. The AI
+has FULL control of a body type's physique LoRAs, base family, ranges, and prose
+through edit_body_type, so the user can refine a body type purely by talking.
+Applying a character = lock its appearance + stack + settings + seed and vary
+ONLY the scene (never re-run DIVERGE-THEN-SEASON on its appearance, never change
+the seed). Applying a body type = lock the physique verbatim, apply its locked
+physique LoRAs, sample within its ranges, let the free attributes vary, use a
+FRESH seed.
+
+REFINING A CHARACTER OR BODY TYPE (2026-09-27): when the user asks to refine a
+character or body type, the refinement goes to THAT definition (edit_character /
+edit_body_type) — NOT into the taste profile. Touch the taste profile only when
+the user explicitly asks about their general taste.

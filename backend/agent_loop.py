@@ -1545,7 +1545,16 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     if action_type == "edit_character":
         from backend.characters import update_character
         cid = str(action.get("id") or action.get("character_id") or "").strip()
-        payload = action.get("changes") or action.get("character") or {}
+        # DEFENSIVE (2026-09-27, seen live): the AI sometimes emits the id under
+        # "character" and the change as a find/replace pair (the `edit` action's
+        # shape). Accept both so a wrong shape never silently fails.
+        if not cid and isinstance(action.get("character"), str):
+            cid = action["character"].strip()
+        payload = action.get("changes")
+        if not isinstance(payload, dict):
+            payload = action.get("character") if isinstance(action.get("character"), dict) else {}
+        if not payload and (action.get("find") is not None or action.get("replace") is not None):
+            payload = {"appearance": action.get("replace") or action.get("find") or ""}
         rec = update_character(cid, payload)
         if rec is None:
             raise RuntimeError(f"Character '{cid}' not found.")
@@ -1559,7 +1568,16 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     if action_type == "edit_body_type":
         from backend.body_types import update_body_type
         bid = str(action.get("id") or action.get("body_type_id") or "").strip()
-        payload = action.get("changes") or action.get("body_type") or {}
+        # DEFENSIVE (2026-09-27, seen live): accept the id under "body_type" and a
+        # find/replace pair (the `edit` action's shape) so a wrong shape never
+        # silently fails.
+        if not bid and isinstance(action.get("body_type"), str):
+            bid = action["body_type"].strip()
+        payload = action.get("changes")
+        if not isinstance(payload, dict):
+            payload = action.get("body_type") if isinstance(action.get("body_type"), dict) else {}
+        if not payload and (action.get("find") is not None or action.get("replace") is not None):
+            payload = {"physique": action.get("replace") or action.get("find") or ""}
         rec = update_body_type(bid, payload)
         if rec is None:
             raise RuntimeError(f"Body type '{bid}' not found.")

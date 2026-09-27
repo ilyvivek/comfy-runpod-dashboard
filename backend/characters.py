@@ -42,9 +42,10 @@ DEFAULT_ATTRIBUTES = (
 
 # The fields a character record carries (used by create/update).
 _FIELDS = (
-    "name", "gender", "attributes", "appearance", "prompt_template",
-    "negative_prompt", "models", "loras", "physique_loras", "character_lora",
-    "body_type_id", "settings", "seed", "reference_images", "notes",
+    "name", "gender", "base_family", "attributes", "appearance",
+    "prompt_template", "negative_prompt", "models", "loras", "physique_loras",
+    "character_lora", "body_type_id", "settings", "seed", "reference_images",
+    "notes",
 )
 
 
@@ -133,6 +134,11 @@ def create_character(payload: dict[str, Any]) -> dict[str, Any]:
         "id": cid,
         "name": name,
         "gender": str(payload.get("gender") or "").strip(),
+        # BASE FAMILY (2026-09-27): the model family the physique LoRAs are
+        # trained for (e.g. "Krea-2", "SDXL"). The AI MUST pick a base model of
+        # this family so the locked physique LoRAs actually apply. Empty = the
+        # AI is free to choose any base.
+        "base_family": str(payload.get("base_family") or "").strip(),
         "attributes": payload.get("attributes") or {},
         "appearance": str(payload.get("appearance") or "").strip(),
         "prompt_template": str(payload.get("prompt_template") or "").strip(),

@@ -794,6 +794,22 @@ async def _f_env_status(query: str, seen: set[str]) -> FetcherResult:
 # Characters & body types (2026-09-27, Mods_to_make.md line 11)
 # --------------------------------------------------------------------------
 
+def _physique_lora_str(l: Any) -> str:
+    """Render one physique-LoRA entry.
+
+    A physique LoRA is either FIXED ({"filename": "...", "strength": 1.0}) or a
+    RANGED slider ({"filename": "...", "strength_range": [2, 5]}) whose strength
+    is sampled per image for natural variation. This renders both forms.
+    """
+    if not isinstance(l, dict):
+        return str(l)
+    fn = str(l.get("filename") or l.get("name") or "?")
+    rng = l.get("strength_range")
+    if isinstance(rng, (list, tuple)) and len(rng) == 2:
+        return f"{fn}@{rng[0]}-{rng[1]} (sample within range)"
+    return f"{fn}@{l.get('strength')}"
+
+
 def _character_summary_line(c: dict[str, Any]) -> str:
     """One token-efficient line for a character (id · name · gender · physique · lora · refs)."""
     bits = [str(c.get("id") or "?")]
@@ -847,6 +863,8 @@ async def _f_character_get(query: str, seen: set[str]) -> FetcherResult:
     lines = [f"character {c.get('id')} — {c.get('name')}"]
     if c.get("gender"):
         lines.append(f"  gender: {c['gender']}")
+    if c.get("base_family"):
+        lines.append(f"  base family (PINNED): {c['base_family']} — pick a base model of this family so the physique LoRAs apply")
     if c.get("attributes"):
         lines.append("  attributes: " + "; ".join(f"{k}={v}" for k, v in c["attributes"].items()))
     if c.get("appearance"):
@@ -860,7 +878,7 @@ async def _f_character_get(query: str, seen: set[str]) -> FetcherResult:
     if c.get("loras"):
         lines.append("  loras: " + ", ".join(str(l.get("filename") or l) for l in c["loras"]))
     if c.get("physique_loras"):
-        lines.append("  physique loras: " + ", ".join(f"{l.get('filename')}@{l.get('strength')}" for l in c["physique_loras"]))
+        lines.append("  physique loras (LOCKED — always apply): " + ", ".join(_physique_lora_str(l) for l in c["physique_loras"]))
     if c.get("character_lora"):
         lines.append(f"  character lora: {c['character_lora']}")
     if c.get("body_type_id"):
@@ -898,6 +916,8 @@ async def _f_body_type_get(query: str, seen: set[str]) -> FetcherResult:
     lines = [f"body type {b.get('id')} — {b.get('name')}"]
     if b.get("gender"):
         lines.append(f"  gender: {b['gender']}")
+    if b.get("base_family"):
+        lines.append(f"  base family (PINNED): {b['base_family']} — pick a base model of this family so the physique LoRAs apply")
     if b.get("physique"):
         lines.append(f"  physique (LOCKED): {b['physique']}")
     if b.get("attributes"):
@@ -907,7 +927,7 @@ async def _f_body_type_get(query: str, seen: set[str]) -> FetcherResult:
     if b.get("free_attributes"):
         lines.append("  free attributes (MUST vary every image): " + ", ".join(str(x) for x in b["free_attributes"]))
     if b.get("physique_loras"):
-        lines.append("  physique loras: " + ", ".join(f"{l.get('filename')}@{l.get('strength')}" for l in b["physique_loras"]))
+        lines.append("  physique loras (LOCKED — always apply): " + ", ".join(_physique_lora_str(l) for l in b["physique_loras"]))
     if b.get("models"):
         lines.append("  models: " + ", ".join(str(m.get("filename") or m) for m in b["models"]))
     if b.get("settings"):

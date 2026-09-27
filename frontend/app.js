@@ -2475,6 +2475,114 @@ function fillCharacterAttributes(attrs) {
     });
 }
 
+/* ---------- Physique LoRAs editor (2026-09-27) ----------
+   A physique LoRA is a LOCKED add-on model that controls a body feature. Each
+   row is a filename + a strength; a "range" row samples its strength per image
+   for natural variation. The picker searches the recipe library. */
+function addPhysiqueLoraRow(containerId, entry) {
+    const box = $(containerId);
+    if (!box) return;
+    entry = entry || {};
+    const row = document.createElement("div");
+    row.className = "physique-lora-row";
+    const fn = document.createElement("input");
+    fn.className = "input pl-filename";
+    fn.placeholder = "lora filename.safetensors";
+    fn.value = entry.filename || "";
+    const strength = document.createElement("input");
+    strength.className = "input pl-strength";
+    strength.type = "number";
+    strength.step = "0.1";
+    strength.placeholder = "strength";
+    const rng = entry.strength_range;
+    if (Array.isArray(rng) && rng.length === 2) strength.value = rng[0];
+    else if (entry.strength != null) strength.value = entry.strength;
+    const rangeWrap = document.createElement("label");
+    rangeWrap.className = "pl-range-toggle";
+    const rangeBox = document.createElement("input");
+    rangeBox.type = "checkbox";
+    rangeBox.className = "pl-range";
+    rangeBox.checked = Array.isArray(rng) && rng.length === 2;
+    rangeWrap.appendChild(rangeBox);
+    rangeWrap.appendChild(document.createTextNode(" range"));
+    const maxInp = document.createElement("input");
+    maxInp.className = "input pl-strength-max";
+    maxInp.type = "number";
+    maxInp.step = "0.1";
+    maxInp.placeholder = "max";
+    if (Array.isArray(rng) && rng.length === 2) maxInp.value = rng[1];
+    maxInp.hidden = !rangeBox.checked;
+    rangeBox.addEventListener("change", () => { maxInp.hidden = !rangeBox.checked; });
+    const rm = document.createElement("button");
+    rm.className = "btn btn-ghost btn-small pl-remove";
+    rm.textContent = "✕";
+    rm.title = "Remove this LoRA";
+    rm.addEventListener("click", () => row.remove());
+    row.appendChild(fn);
+    row.appendChild(strength);
+    row.appendChild(rangeWrap);
+    row.appendChild(maxInp);
+    row.appendChild(rm);
+    box.appendChild(row);
+}
+
+function renderPhysiqueLoraRows(containerId, loras) {
+    const box = $(containerId);
+    if (!box) return;
+    box.innerHTML = "";
+    (loras || []).forEach((l) => addPhysiqueLoraRow(containerId, l));
+}
+
+function collectPhysiqueLoras(containerId) {
+    const box = $(containerId);
+    if (!box) return [];
+    const out = [];
+    box.querySelectorAll(".physique-lora-row").forEach((row) => {
+        const fn = row.querySelector(".pl-filename").value.trim();
+        if (!fn) return;
+        const isRange = row.querySelector(".pl-range").checked;
+        const s = row.querySelector(".pl-strength").value;
+        if (isRange) {
+            const mx = row.querySelector(".pl-strength-max").value;
+            out.push({ filename: fn, strength_range: [s === "" ? 0 : Number(s), mx === "" ? 0 : Number(mx)] });
+        } else {
+            out.push({ filename: fn, strength: s === "" ? 1.0 : Number(s) });
+        }
+    });
+    return out;
+}
+
+async function searchPhysiqueLoras(inputId, resultsId, containerId) {
+    const q = ($(inputId) || {}).value || "";
+    const box = $(resultsId);
+    if (!box) return;
+    try {
+        const res = await api(`/api/models/library?type=loras&q=${encodeURIComponent(q.trim())}`);
+        const models = (res && res.models) || [];
+        box.innerHTML = "";
+        if (!models.length) {
+            box.hidden = false;
+            box.textContent = "No LoRAs matched.";
+            return;
+        }
+        models.slice(0, 40).forEach((m) => {
+            const b = document.createElement("button");
+            b.className = "btn btn-ghost btn-small physique-lora-result";
+            b.textContent = m.filename + (m.base_family ? `  (${m.base_family})` : "");
+            b.title = m.purpose || "";
+            b.addEventListener("click", () => {
+                addPhysiqueLoraRow(containerId, { filename: m.filename, strength: 1.0 });
+                box.hidden = true;
+            });
+            box.appendChild(b);
+        });
+        box.hidden = false;
+    } catch (err) {
+        box.hidden = false;
+        box.textContent = `Search failed: ${err?.message || err}`;
+    }
+}
+
 function openCharacterModal(rec) {
     characterEditingId = rec ? rec.id : null;
     $("character-modal-title").textContent = rec ? `Edit character — ${rec.name}` : "New character";
@@ -2482,6 +2590,8 @@ function openCharacterModal(rec) {
     $("character-gender").value = rec ? (rec.gender || "") : "";
     fillCharacterAttributes(rec ? rec.attributes : {});
     $("character-appearance").value = rec ? (rec.appearance || "") : "";
+    $("character-base-family").value = rec ? (rec.base_family || "") : "";
+    renderPhysiqueLoraRows("character-physique-loras", rec ? rec.physique_loras : []);
     $("character-prompt-template").value = rec ? (rec.prompt_template || "") : "";
     $("character-negative").value = rec ? (rec.negative_prompt || "") : "";
     $("character-seed").value = rec && rec.seed != null ? rec.seed : "";
@@ -2500,6 +2610,8 @@ async function saveCharacter() {
         gender: $("character-gender").value,
         attributes: collectCharacterAttributes(),
         appearance: $("character-appearance").value.trim(),
+        base_family: $("character-base-family").value.trim(),
+        physique_loras: collectPhysiqueLoras("character-physique-loras"),
         prompt_template: $("character-prompt-template").value.trim(),
         negative_prompt: $("character-negative").value.trim(),
         seed: $("character-seed").value === "" ? null : Number($("character-seed").value),
@@ -2582,6 +2694,8 @@ function renderCharacterCard(c) {
     const bits = [];
     if (c.gender) bits.push(c.gender);
     if (c.attributes && c.attributes.build) bits.push(c.attributes.build);
+    if (c.base_family) bits.push(c.base_family);
+    if (c.physique_loras && c.physique_loras.length) bits.push(`${c.physique_loras.length} physique LoRA(s)`);
     if (c.seed != null) bits.push(`seed ${c.seed}`);
     sub.textContent = bits.join(" · ") || "no attributes yet";
     info.appendChild(nm);
@@ -2627,6 +2741,8 @@ function openBodyTypeModal(rec) {
     $("body-type-name").value = rec ? (rec.name || "") : "";
     $("body-type-gender").value = rec ? (rec.gender || "") : "";
     $("body-type-physique").value = rec ? (rec.physique || "") : "";
+    $("body-type-base-family").value = rec ? (rec.base_family || "") : "";
+    renderPhysiqueLoraRows("body-type-physique-loras", rec ? rec.physique_loras : []);
     $("body-type-ranges").value = rec && rec.ranges ? Object.entries(rec.ranges).map(([k, v]) => `${k}: ${v}`).join("\n") : "";
     $("body-type-free").value = rec && rec.free_attributes ? rec.free_attributes.join(", ") : "face, hair, eye_color, skin_tone, seed";
     $("body-type-notes").value = rec ? (rec.notes || "") : "";
@@ -2652,6 +2768,8 @@ async function saveBodyType() {
         name: $("body-type-name").value.trim(),
         gender: $("body-type-gender").value,
         physique: $("body-type-physique").value.trim(),
+        base_family: $("body-type-base-family").value.trim(),
+        physique_loras: collectPhysiqueLoras("body-type-physique-loras"),
         ranges: parseRanges($("body-type-ranges").value),
         free_attributes: $("body-type-free").value.split(",").map((s) => s.trim()).filter(Boolean),
         notes: $("body-type-notes").value.trim(),
@@ -2717,6 +2835,8 @@ function renderBodyTypeCard(b) {
     sub.className = "character-sub";
     const bits = [];
     if (b.gender) bits.push(b.gender);
+    if (b.base_family) bits.push(b.base_family);
+    if (b.physique_loras && b.physique_loras.length) bits.push(`${b.physique_loras.length} physique LoRA(s)`);
     if (b.physique) bits.push(b.physique.slice(0, 80));
     sub.textContent = bits.join(" · ") || "no physique yet";
     info.appendChild(nm);
@@ -2880,11 +3000,15 @@ function initCharacters() {
     wire("character-cancel", closeCharacterModal);
     wire("character-save", saveCharacter);
     wire("character-randomize-name", randomizeCharacterName);
+    wire("character-lora-add", () => addPhysiqueLoraRow("character-physique-loras", {}));
+    wire("character-lora-search-btn", () => searchPhysiqueLoras("character-lora-search", "character-lora-results", "character-physique-loras"));
     wire("btn-body-type-new", () => openBodyTypeModal(null));
     wire("body-type-close", closeBodyTypeModal);
     wire("body-type-cancel", closeBodyTypeModal);
     wire("body-type-save", saveBodyType);
     wire("body-type-randomize-name", randomizeBodyTypeName);
+    wire("body-type-lora-add", () => addPhysiqueLoraRow("body-type-physique-loras", {}));
+    wire("body-type-lora-search-btn", () => searchPhysiqueLoras("body-type-lora-search", "body-type-lora-results", "body-type-physique-loras"));
     try {
         activeCharacterId = localStorage.getItem("activeCharacterId") || null;
         activeBodyTypeId = localStorage.getItem("activeBodyTypeId") || null;
@@ -7807,8 +7931,17 @@ async function init() {
         } else if (action.type === "edit_character" || action.type === "edit_body_type") {
             const info = document.createElement("div");
             info.className = "diff-box";
-            const changes = action.changes || {};
-            const lines = [`~ Edit ${action.type === "edit_character" ? "character" : "body type"} ${action.id || ""}`];
+            const isChar = action.type === "edit_character";
+            const id = action.id || (typeof action.character === "string" ? action.character : (typeof action.body_type === "string" ? action.body_type : ""));
+            let changes = action.changes;
+            if (!changes || typeof changes !== "object") {
+                const def = isChar ? action.character : action.body_type;
+                changes = (def && typeof def === "object") ? def : {};
+            }
+            if ((!changes || !Object.keys(changes).length) && (action.find != null || action.replace != null)) {
+                changes = isChar ? { appearance: action.replace || action.find || "" } : { physique: action.replace || action.find || "" };
+            }
+            const lines = [`~ Edit ${isChar ? "character" : "body type"} ${id}`];
             for (const [k, v] of Object.entries(changes)) lines.push(`  ${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`);
             info.textContent = lines.join("\n");
             info.style.whiteSpace = "pre-line";
@@ -8433,11 +8566,18 @@ async function init() {
                 return `Character "${(res.character || {}).name || ""}" created (id=${(res.character || {}).id || ""}).`;
             }
             case "edit_character": {
-                const id = action.id || "";
+                const id = action.id || (typeof action.character === "string" ? action.character : "");
                 if (!id) throw new Error("edit_character needs an id.");
+                let changes = action.changes;
+                if (!changes || typeof changes !== "object") {
+                    changes = (action.character && typeof action.character === "object") ? action.character : {};
+                }
+                if ((!changes || !Object.keys(changes).length) && (action.find != null || action.replace != null)) {
+                    changes = { appearance: action.replace || action.find || "" };
+                }
                 const res = await api(`/api/characters/${encodeURIComponent(id)}`, {
                     method: "POST",
-                    body: JSON.stringify(action.changes || action),
+                    body: JSON.stringify(changes),
                 });
                 if (!res || !res.ok) throw new Error((res && res.error) || "Could not update the character");
                 if (typeof refreshCharacters === "function") { try { await refreshCharacters(); } catch (e) { /* best-effort */ } }
@@ -8453,11 +8593,18 @@ async function init() {
                 return `Body type "${(res.body_type || {}).name || ""}" created (id=${(res.body_type || {}).id || ""}).`;
             }
             case "edit_body_type": {
-                const id = action.id || "";
+                const id = action.id || (typeof action.body_type === "string" ? action.body_type : "");
                 if (!id) throw new Error("edit_body_type needs an id.");
+                let changes = action.changes;
+                if (!changes || typeof changes !== "object") {
+                    changes = (action.body_type && typeof action.body_type === "object") ? action.body_type : {};
+                }
+                if ((!changes || !Object.keys(changes).length) && (action.find != null || action.replace != null)) {
+                    changes = { physique: action.replace || action.find || "" };
+                }
                 const res = await api(`/api/body-types/${encodeURIComponent(id)}`, {
                     method: "POST",
-                    body: JSON.stringify(action.changes || action),
+                    body: JSON.stringify(changes),
                 });
                 if (!res || !res.ok) throw new Error((res && res.error) || "Could not update the body type");
                 if (typeof refreshBodyTypes === "function") { try { await refreshBodyTypes(); } catch (e) { /* best-effort */ } }

@@ -47,8 +47,9 @@ DEFAULT_PHYSIQUE_ATTRIBUTES = (
 DEFAULT_FREE_ATTRIBUTES = ("face", "hair", "eye_color", "skin_tone", "seed")
 
 _FIELDS = (
-    "name", "gender", "physique", "attributes", "ranges", "free_attributes",
-    "physique_loras", "models", "settings", "negative_prompt", "notes",
+    "name", "gender", "base_family", "physique", "attributes", "ranges",
+    "free_attributes", "physique_loras", "models", "settings", "negative_prompt",
+    "notes",
 )
 
 
@@ -131,6 +132,11 @@ def create_body_type(payload: dict[str, Any]) -> dict[str, Any]:
         "id": bid,
         "name": name,
         "gender": str(payload.get("gender") or "").strip(),
+        # BASE FAMILY (2026-09-27): the model family the physique LoRAs are
+        # trained for (e.g. "Krea-2", "SDXL"). The AI MUST pick a base model of
+        # this family so the locked physique LoRAs actually apply. Empty = the
+        # AI is free to choose any base.
+        "base_family": str(payload.get("base_family") or "").strip(),
         "physique": str(payload.get("physique") or "").strip(),
         "attributes": payload.get("attributes") or {},
         "ranges": payload.get("ranges") or {},

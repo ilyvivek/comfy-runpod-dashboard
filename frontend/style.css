@@ -3499,3 +3499,15 @@ body.resizing .topbar { transition: none; }
 .character-name-row .input { flex: 1 1 auto; }
 .character-attr-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .character-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+/* Physique LoRAs editor (2026-09-27): a locked add-on-model list on a
+   character/body type. Each row is a filename + strength; a "range" row
+   samples its strength per image for natural variation. */
+.physique-lora-search { display: flex; gap: 8px; align-items: center; }
+.physique-lora-search .input { flex: 1 1 auto; }
+.physique-lora-results { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; max-height: 160px; overflow-y: auto; }
+.physique-lora-result { font-size: 12px; }
+.physique-lora-rows { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.physique-lora-row { display: flex; gap: 6px; align-items: center; }
+.physique-lora-row .pl-filename { flex: 1 1 auto; min-width: 0; }
+.physique-lora-row .pl-strength, .physique-lora-row .pl-strength-max { width: 78px; flex: 0 0 auto; }
+.pl-range-toggle { display: flex; align-items: center; gap: 4px; font-size: 12px; opacity: 0.8; white-space: nowrap; }
