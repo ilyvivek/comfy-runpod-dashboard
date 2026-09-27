@@ -420,6 +420,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("create action shape rule (2026-09-27)", "CREATE ACTION SHAPE (HARD RULE", "string"),
         ("name fits attributes rule (2026-09-27)", "NAME FITS THE ATTRIBUTES (HARD RULE", "string"),
         ("gold-standard base family rule (2026-09-27)", "PIN THE GOLD-STANDARD BASE FAMILY", "string"),
+        # 2026-09-27 (user mandate): an answered open question is removed from
+        # the guidelines once the experiment results are back; open questions
+        # are experiment-only and never steer a normal generation.
+        ("answered open question removed (2026-09-27)", "AN ANSWERED OPEN QUESTION IS REMOVED", "string"),
+        ("open questions experiment-only (2026-09-27)", "OPEN QUESTIONS ARE FOR EXPERIMENTS ONLY", "string"),
         # 2026-09-27 (user request): a character carries ONE locked appearance
         # block — the AI copies it VERBATIM and appends the scene (the redundant
         # prompt_template field was removed).
@@ -1029,6 +1034,10 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "NEVER-AGAIN FLAG (2026-09-26)"),
         ("dist/assistant_knowledge.md", "SAMPLER/SCHEDULER NAMES (2026-09-25)"),
         ("dist/assistant_knowledge.md", "BLINDING REMOVED (user decision 2026-09-25)"),
+        # 2026-09-27 (user mandate): the two experiment/open-question rules in
+        # the knowledge file (backend + dist copies kept in sync).
+        ("dist/assistant_knowledge.md", "AN ANSWERED OPEN QUESTION IS REMOVED"),
+        ("dist/assistant_knowledge.md", "OPEN QUESTIONS ARE FOR EXPERIMENTS ONLY"),
         ("dist/assistant_guidelines.md", "Prompting notes (user mandate 2026-09-25"),
         # 2026-09-25 (unified edit): the ONE edit action + the vision-analysis
         # independence rule, in both dist copies.

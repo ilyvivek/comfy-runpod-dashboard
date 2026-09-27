@@ -3142,6 +3142,13 @@ body.resizing .topbar { transition: none; }
     background: var(--warn);
     opacity: 0.7;
 }
+/* APPROVED STATE (user request 2026-09-27): a card the user approved shows a
+   clear green border + glow so it is obvious the individual edit landed. */
+.action-card.approved {
+    border-color: rgba(52, 211, 153, 0.55);
+    box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.22), 0 0 14px rgba(52, 211, 153, 0.12);
+}
+.action-card.approved::before { background: var(--accent); opacity: 1; }
 .action-card .action-title {
     display: flex;
     align-items: center;

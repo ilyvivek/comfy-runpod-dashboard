@@ -946,6 +946,25 @@ After the user rates the tests, process them like any episode (loop above)
 and update the Open questions block to reflect what was learned — including
 rewriting open questions about model/LoRA purposes and combinations into
 recorded facts (via edit, target: model:<filename>) once the user's answer arrives.
+- AN ANSWERED OPEN QUESTION IS REMOVED (user mandate 2026-09-27 — HARD RULE):
+  when a batch tests an open question and the user's results are back, that
+  question is ANSWERED — it is no longer open. In the SAME reply that records
+  the results, REMOVE the answered question from its section's "Open
+  questions:" block (via edit, target: guidelines): replace the question line
+  with the learned fact, or delete it if the fact is recorded elsewhere. The
+  "Open questions:" blocks must list ONLY what is still UNTESTED — never leave
+  an answered question in the queue, or the next batch will re-test it.
+- OPEN QUESTIONS ARE FOR EXPERIMENTS ONLY (user mandate 2026-09-27 — HARD RULE):
+  a NORMAL image generation (anything that is NOT an experiment) must use ONLY
+  VERIFIED, CONFIRMED information — the user's guidelines, recorded model
+  knowledge, and the results of experiments the user has already rated. NEVER
+  let an "Open questions:" entry, a future-experiment idea, or an untested
+  model/LoRA/strength steer a normal generation: those are UNCONFIRMED
+  hypotheses that exist ONLY to be tested by an experiment. A CONFIRMED
+  experiment result (e.g. "this LoRA at this strength was a success", or "this
+  engine at 0.6 beat the baseline") IS verified info and is fair game — prefer
+  the confirmed winner over lesser confirmed results. But an idea that has only
+  been WRITTEN as an open question is NOT evidence and must never be used.
 PREFERENCE-REGRESSION LESSONS (user mandate 2026-09-27): a batch teaches TWO
 things — whether the variable does its job, AND whether it damages a liked
 quality. Record BOTH. When a variable helped its target but weakened the face,

@@ -7676,6 +7676,40 @@ async function init() {
     const DIFF_MAX_HEIGHT = 360;  // ~20 lines; beyond this the box scrolls
     const pendingCards = new Set();  // cards awaiting Approve/Deny
 
+    /* AUTO-GROW GREEN BOX (user request 2026-09-27): the editable "New text"
+       box grows to fit its content, up to 10 lines tall; beyond that it
+       scrolls. Must run AFTER the card is in the DOM (scrollHeight needs
+       layout), so callers defer it one animation frame. */
+    const DIFF_ADD_MAX_LINES = 10;
+    function autoGrowDiffArea(el) {
+        if (!el) return;
+        const cs = getComputedStyle(el);
+        const line = parseFloat(cs.lineHeight) || 18.4;
+        const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+        const border = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+        const maxH = Math.ceil(line * DIFF_ADD_MAX_LINES + pad + border);
+        el.style.height = "auto";
+        const needed = el.scrollHeight + border;
+        el.style.height = Math.min(needed, maxH) + "px";
+        el.style.overflowY = needed > maxH ? "auto" : "hidden";
+    }
+
+    /* GROUP BAR STATE (user request 2026-09-27): when every card in a reply's
+       action-group has been resolved (approved or denied individually), the
+       group's Approve All / Deny All buttons DISABLE so the user can see the
+       batch is complete. */
+    function updateGroupBar(group) {
+        if (!group || !group._bar) return;
+        const pending = group._cards.filter((c) => pendingCards.has(c));
+        if (pending.length === 0) {
+            group._bar.approveAll.disabled = true;
+            group._bar.denyAll.disabled = true;
+            group._bar.label.textContent = "All proposals in this reply resolved.";
+        } else {
+            group._bar.label.textContent = `${pending.length} proposal(s) pending in this reply:`;
+        }
+    }
+
     /* Build one red/green diff pair with its OWN Approve/Deny buttons.
        Approving applies the (possibly edited) green value on its own. */
     function addEditableDiff(card, edits, key, currentLabel, currentValue, newLabel, newValue, applyPair, multiline = true) {
@@ -7697,6 +7731,13 @@ async function init() {
         card.appendChild(delBox);
         card.appendChild(labelAdd);
         card.appendChild(addArea);
+        // AUTO-GROW (user request 2026-09-27): the green box fits its text,
+        // up to 10 lines. Deferred one frame so the card is in the DOM and
+        // scrollHeight is measurable.
+        if (multiline) {
+            requestAnimationFrame(() => autoGrowDiffArea(addArea));
+            addArea.addEventListener("input", () => autoGrowDiffArea(addArea));
+        }
         edits[key] = () => addArea.value;
 
         const btns = document.createElement("div");
@@ -7729,12 +7770,17 @@ async function init() {
             delBox.style.opacity = "0.5";
             addArea.disabled = true;
             markStatus(approved ? "ok" : "no", approved ? "✓ Approved and applied" : "✕ Denied by you");
+            // APPROVED STATE (user request 2026-09-27): a green border + glow
+            // makes it obvious the individual edit landed.
+            if (approved) card.classList.add("approved");
             transcriptLines.push(`   [${approved ? "APPROVED" : "DENIED"}: ${card._summary || describeAction(action)}]`);
             card._remaining -= 1;
             if (card._remaining <= 0) {
                 pendingCards.delete(card);
                 updateActionBar();
             }
+            // Disable the reply's Approve All / Deny All once every card is resolved.
+            updateGroupBar(card._group);
         };
 
         approve.addEventListener("click", async () => {
@@ -8118,9 +8164,13 @@ async function init() {
                     return;
                 }
                 markCardStatus(approved ? "ok" : "no", approved ? "✓ Approved and applied" : "✕ Denied by you");
+                // APPROVED STATE (user request 2026-09-27): green border + glow.
+                if (approved) card.classList.add("approved");
                 transcriptLines.push(`   [${approved ? "APPROVED" : "DENIED"}: ${card._summary || describeAction(action)}]`);
                 pendingCards.delete(card);
                 updateActionBar();
+                // Disable the reply's Approve All / Deny All once every card is resolved.
+                updateGroupBar(card._group);
             };
             approve.addEventListener("click", async () => {
                 approve.disabled = true;
@@ -9633,6 +9683,7 @@ async function init() {
                         return;
                     }
                     toast("All proposals in this reply applied.", "success");
+                    updateGroupBar(actionGroup);
                 });
                 groupDenyAll.addEventListener("click", () => {
                     for (const card of actionGroup._cards) {
@@ -9647,6 +9698,9 @@ async function init() {
                 groupBar.appendChild(groupApproveAll);
                 groupBar.appendChild(groupDenyAll);
                 actionGroup.appendChild(groupBar);
+                // Store the bar so updateGroupBar can disable it once every
+                // card in this reply is resolved (user request 2026-09-27).
+                actionGroup._bar = { approveAll: groupApproveAll, denyAll: groupDenyAll, label: groupLabel };
                 box.appendChild(actionGroup);
             }
         } catch (err) {

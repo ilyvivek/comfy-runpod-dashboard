@@ -1944,6 +1944,22 @@ Key properties:
   design, and settings. Open questions carry a kind tag ([visual] / [model]
   / [lora] / [prompt] / [setting]); [visual] questions get priority in every
   batch.
+- **AN ANSWERED OPEN QUESTION IS REMOVED (user mandate 2026-09-27):** when a
+  batch tests an open question and the user's results are back, that question
+  is ANSWERED and MUST be removed from its section's "Open questions:" block
+  (via edit, target: guidelines) in the SAME reply that records the results —
+  replaced by the learned fact, or deleted. The blocks list ONLY what is still
+  UNTESTED; an answered question left in the queue makes the next batch re-test it.
+- **OPEN QUESTIONS ARE FOR EXPERIMENTS ONLY (user mandate 2026-09-27):** a
+  NORMAL image generation must use ONLY VERIFIED, CONFIRMED information — the
+  user's guidelines, recorded model knowledge, and the results of experiments
+  the user has already rated. NEVER let an "Open questions:" entry, a
+  future-experiment idea, or an untested model/LoRA/strength steer a normal
+  generation — those are UNCONFIRMED hypotheses that exist ONLY to be tested by
+  an experiment. A CONFIRMED experiment result (a LoRA/strength that was a
+  success, an engine that beat the baseline) IS verified info and is fair game;
+  prefer the confirmed winner over lesser confirmed results. An idea that has
+  only been WRITTEN as an open question is NOT evidence and must never be used.
 - **MODEL/LoRA COMPARISON TESTS (user mandate 2026-09-23):** model showdowns
   (same prompt + seed + settings, two checkpoints) and LoRA isolation tests
   (baseline vs baseline + one LoRA, same seed) teach what each model/LoRA
