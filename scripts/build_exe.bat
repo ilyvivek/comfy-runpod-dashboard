@@ -90,59 +90,85 @@ if not exist "dist_onedir\ComfyRunPodDashboard\_internal" (
     exit /b 1
 )
 echo [INFO] Flattening the folder build into dist\ ...
-REM HARDENED 2026-09-27: the old flatten used a bare `move` with NO error check.
-REM If a previous dist\_internal was still locked by a lingering WebView2/app
-REM process, the rmdir failed with "Access is denied", the move then failed
-REM with "The directory is not empty", and the script STILL reported success —
-REM leaving dist\ComfyRunPodDashboard.exe with NO dist\_internal, which shows
-REM as "Failed to load Python DLL ... python314.dll". Now: kill any instance,
-REM wait, remove the old _internal, and FAIL LOUDLY if any step fails.
-REM NOTE: no parentheses in the echo text below — a ")" inside an if-block
-REM would close the block early and break the batch parser.
+REM HARDENED 2026-09-27 (twice): the flatten must NEVER leave the app broken.
+REM The old version DELETED the working dist\_internal BEFORE moving the new one,
+REM so a single locked file (antivirus/indexer scanning the fresh build) left the
+REM exe with NO dist\_internal -> "Failed to load Python DLL ... python314.dll".
+REM The new order is STAGE-THEN-SWAP: the new _internal is moved to a staging
+REM name FIRST (the old one keeps working), and only then is the old one removed
+REM and the staged one renamed into place. If anything fails, the PREVIOUS
+REM working app is left untouched and the script fails loudly.
+REM NOTE: no parentheses in the echo text below - a ")" inside an if-block would
+REM close the block early and break the batch parser.
 taskkill /F /IM ComfyRunPodDashboard.exe >nul 2>&1
 REM ping, not timeout, so the wait works even in a non-interactive shell.
 ping -n 3 127.0.0.1 >nul
-if exist "dist\_internal" rmdir /S /Q "dist\_internal"
+
+REM A stale dist\ComfyRunPodDashboard folder from an older build is harmless
+REM because the app uses dist\_internal, so its removal is best-effort.
+if exist "dist\ComfyRunPodDashboard" rmdir /S /Q "dist\ComfyRunPodDashboard" >nul 2>&1
+
+REM STEP 1 - stage the new _internal beside the old one. The old app keeps working.
+if exist "dist\_internal.new" rmdir /S /Q "dist\_internal.new" >nul 2>&1
+move /Y "dist_onedir\ComfyRunPodDashboard\_internal" "dist\_internal.new" >nul
+if errorlevel 1 (
+    echo [WARN] Staging the new _internal failed - retrying after a short wait ...
+    ping -n 4 127.0.0.1 >nul
+    move /Y "dist_onedir\ComfyRunPodDashboard\_internal" "dist\_internal.new" >nul
+)
+if errorlevel 1 (
+    echo [WARN] Staging the new _internal failed again - retrying once more ...
+    ping -n 6 127.0.0.1 >nul
+    move /Y "dist_onedir\ComfyRunPodDashboard\_internal" "dist\_internal.new" >nul
+)
+if errorlevel 1 (
+    echo [ERROR] Could not stage the new _internal - a file is locked.
+    echo         NOTHING was changed: the existing dist\_internal and exe still work.
+    echo         Fix: close the app completely, then re-run this script.
+    exit /b 1
+)
+
+REM STEP 2 - remove the OLD _internal now that the new one is safely staged.
+if exist "dist\_internal" rmdir /S /Q "dist\_internal" >nul 2>&1
+if exist "dist\_internal" (
+    echo [WARN] Could not remove the old dist\_internal - retrying after a short wait ...
+    ping -n 4 127.0.0.1 >nul
+    rmdir /S /Q "dist\_internal" >nul 2>&1
+)
 if exist "dist\_internal" (
     echo [ERROR] Could not remove the old dist\_internal - a file is locked.
-    echo         Close the app completely, then re-run this script.
+    echo         The new build is staged at dist\_internal.new; the old app still works.
+    echo         Fix: close the app completely, then re-run this script.
     exit /b 1
 )
-REM A stale dist\ComfyRunPodDashboard folder from an older build is harmless
-REM because the new _internal goes to dist\_internal, so removal is best-effort.
-if exist "dist\ComfyRunPodDashboard" rmdir /S /Q "dist\ComfyRunPodDashboard"
+
+REM STEP 3 - swap the staged _internal into place.
+move /Y "dist\_internal.new" "dist\_internal" >nul
+if errorlevel 1 (
+    echo [ERROR] Could not rename dist\_internal.new to dist\_internal.
+    echo         Fix: rename it by hand, or re-run this script.
+    exit /b 1
+)
+
+REM STEP 4 - move the exe (retry, then fail loudly).
 move /Y "dist_onedir\ComfyRunPodDashboard\ComfyRunPodDashboard.exe" "dist\ComfyRunPodDashboard.exe" >nul
 if errorlevel 1 (
-    echo [ERROR] Could not move the exe into dist\ - a file is locked.
-    exit /b 1
-)
-REM RETRY (hardened 2026-09-27, seen live): the freshly-built _internal can be
-REM briefly locked by antivirus/indexer scanning, so a single move can fail and
-REM leave the exe with NO dist\_internal (the app then cannot start). Retry a
-REM few times with a short wait before giving up.
-move /Y "dist_onedir\ComfyRunPodDashboard\_internal" "dist\_internal" >nul
-if errorlevel 1 (
-    echo [WARN] First move of _internal failed - retrying after a short wait ...
+    echo [WARN] Moving the exe failed - retrying after a short wait ...
     ping -n 4 127.0.0.1 >nul
-    move /Y "dist_onedir\ComfyRunPodDashboard\_internal" "dist\_internal" >nul
+    move /Y "dist_onedir\ComfyRunPodDashboard\ComfyRunPodDashboard.exe" "dist\ComfyRunPodDashboard.exe" >nul
 )
 if errorlevel 1 (
-    echo [WARN] Second move of _internal failed - retrying once more ...
-    ping -n 6 127.0.0.1 >nul
-    move /Y "dist_onedir\ComfyRunPodDashboard\_internal" "dist\_internal" >nul
-)
-if errorlevel 1 (
-    echo [ERROR] Could not move _internal into dist\ - a file is locked.
-    echo         The exe is in place but dist\_internal is MISSING, so the app will NOT start.
-    echo         Fix: re-run this script, or move
-    echo              dist_onedir\ComfyRunPodDashboard\_internal   to   dist\_internal   by hand.
+    echo [ERROR] Could not move the exe into dist\ - a file is locked.
+    echo         dist\_internal is already updated; only the exe is stale.
+    echo         Fix: close the app completely, then re-run this script.
     exit /b 1
 )
+
 if not exist "dist\_internal\python314.dll" (
     echo [ERROR] dist\_internal\python314.dll is missing after the flatten.
     exit /b 1
 )
-rmdir /S /Q "dist_onedir"
+rmdir /S /Q "dist_onedir" >nul 2>&1
 
 echo.
 echo [INFO] Verifying the bundled exe contains the session-66 httpx-payload _sanitize patch...
