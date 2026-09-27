@@ -283,6 +283,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("vision flag in model list (2026-09-27)", "vision", "string"),
         ("attached-image context helper (2026-09-27)", "_with_attached_image_context", "name"),
         ("attached-image context block (2026-09-27)", "The images attached to this message, in order:", "string"),
+        # 2026-09-27 (user mandate): the GHCR baked-image self-heal is now a
+        # BACKGROUND task so startup never waits on the network. (Marker is a
+        # STRING, not the nested function name — a nested def's name lives in
+        # co_varnames, which the walker never collects; marker lesson 2026-09-24.)
+        ("baked-image self-heal non-blocking (2026-09-27)", "Baked-image self-heal running in the BACKGROUND", "string"),
     ],
     "backend.assistant": [
         # 2026-09-25 (regression fix, seen live run ag_68886e79ba86): the AI
@@ -362,6 +367,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("per-action full-fidelity proposal log (2026-09-25)", "Proposed action %d/%d: %s", "string"),
         ("per-action full-fidelity behavior log (2026-09-25)", "AI ACTION %d/%d: %s", "string"),
         ("future-experiment ideas instruction (2026-09-25)", "FUTURE-EXPERIMENT IDEAS MUST BE SAVED", "string"),
+        # 2026-09-27 (user report: the AI stopped proposing future-experiment
+        # ideas after the fetch upgrade): the instruction now REQUIRES fetching
+        # guidelines_open_questions first, because the guidelines are no longer
+        # pre-loaded.
+        ("future-experiment fetch requirement (2026-09-27)", "experiment batch is to fetch guidelines_open_questions", "string"),
         ("visibility over cinematics rule (2026-09-25)", "VISIBILITY OVER CINEMATICS", "string"),
         # 2026-09-25 (Mods_to_make.md "Now" line 3): the PROMPT SKELETON hard
         # rule + the mandatory SKELETON self-check line in every generation
@@ -600,6 +610,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("prompt_blueprint in create-image map (2026-09-27)", "ROUND 1 (creative inputs): prompt_blueprint", "string"),
         ("experiment_get in design map (2026-09-27)", "experiment_get (for the most relevant past groups)", "string"),
         ("image_metadata image-ID resolution (2026-09-27)", "resolved image ID", "string"),
+        # 2026-09-27 (user report: the AI stopped proposing future-experiment
+        # ideas after the fetch upgrade): a new fetcher returns every section's
+        # 'Open questions:' block, and the experiment-design map now requires it.
+        ("guidelines_open_questions fetcher (2026-09-27)", "every section's 'Open questions:' block (the experiment queue)", "string"),
+        ("guidelines_open_questions in design map (2026-09-27)", "guidelines_open_questions (the current experiment queue", "string"),
     ],
     # 2026-09-25 (user mandate): ONE data store — every data file lives in the
     # exe's folder; source mode resolves to dist/ too (no duplicate stores).
@@ -853,6 +868,10 @@ def main() -> int:
         # tags are now a HARD RULE with a self-check, in both dist copies.
         ("dist/assistant_knowledge.md", "HARDENED 2026-09-27 after a live miss"),
         ("dist/assistant_guidelines.md", "hardened 2026-09-27"),
+        # 2026-09-27 (user report: the AI stopped proposing future-experiment
+        # ideas after the fetch upgrade): the knowledge manual now requires
+        # fetching guidelines_open_questions before designing an experiment.
+        ("dist/assistant_knowledge.md", "EXPERIMENT DESIGN — READ THE OPEN QUESTIONS FIRST"),
     ]
     for path, marker in data_file_markers:
         try:

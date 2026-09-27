@@ -432,6 +432,44 @@ async def _f_guidelines_essential(query: str, seen: set[str]) -> FetcherResult:
     return _render_items("[ESSENTIAL] guidelines (apply to EVERY image):", items, seen)
 
 
+async def _f_guidelines_open_questions(query: str, seen: set[str]) -> FetcherResult:
+    """Every section's 'Open questions:' block in ONE fetch (user mandate
+    2026-09-27).
+
+    WHY THIS EXISTS: before the context-fetch redesign the AI was handed the
+    whole guidelines file every turn, so it could SEE each section's
+    'Open questions:' list and propose new future-experiment ideas to append
+    to it. After the redesign the guidelines are fetched on demand, and the
+    experiment-design recipe only fetched the 'Experimentation strategy'
+    section — so the AI never saw the actual open-questions lists and stopped
+    proposing future-experiment ideas. This fetcher restores that view: it
+    returns the 'Open questions:' block of EVERY section so the AI can read
+    the current experiment queue and append only genuinely NEW ideas.
+    """
+    secs = _index_file(_guidelines_path())
+    items: list[tuple[str, list[str]]] = []
+    for s in secs:
+        lines = s["lines"]
+        start = None
+        for i, ln in enumerate(lines):
+            if ln.strip().lower().startswith("open questions:"):
+                start = i
+                break
+        if start is None:
+            continue
+        block = [ln for ln in lines[start:] if ln.strip()]
+        if not block:
+            continue
+        items.append((f"openq::{s['title']}", [f"  ## {s['title']}"] + [f"  {ln.strip()}" for ln in block]))
+    if not items:
+        return ("(no 'Open questions:' blocks found in the guidelines file — 0)", 0, [])
+    return _render_items(
+        "GUIDELINES — every section's 'Open questions:' block (the experiment queue; "
+        "append NEW future-experiment ideas to the relevant section via an edit proposal):",
+        items, seen,
+    )
+
+
 async def _f_knowledge_toc(query: str, seen: set[str]) -> FetcherResult:
     secs = _index_file(_knowledge_path())
     if not secs:
@@ -767,6 +805,7 @@ FETCHERS: dict[str, Fetcher] = {
     "guidelines_toc": _f_guidelines_toc,
     "guidelines_section": _f_guidelines_section,
     "guidelines_essential": _f_guidelines_essential,
+    "guidelines_open_questions": _f_guidelines_open_questions,
     "knowledge_toc": _f_knowledge_toc,
     "knowledge_section": _f_knowledge_section,
     "taste_profile": _f_taste_profile,
@@ -807,6 +846,7 @@ CATALOG_LINES: list[str] = [
     "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
     "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",
     "guidelines_essential — the [ESSENTIAL] tier lines only [repeat: no — complete set]",
+    "guidelines_open_questions — every section's 'Open questions:' block (the experiment queue) [repeat: no — complete set]",
     "knowledge_toc — the reference manual's section list [repeat: no — complete set]",
     "knowledge_section — one full verbatim manual section by number/title [repeat: yes — new section]",
     "taste_profile — the user's full distilled visual taste profile [repeat: no — complete set]",
@@ -861,7 +901,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- debug a failure: pod_state, logs_tail, queue_state (and model_get if the failure looks model-related)",
     "- app status: pod_state, queue_state",
     "- brainstorm/discuss: none required",
-    "- experiment design: prompt_blueprint, models_search (or models_library fallback), taste_profile, guidelines_section Experimentation strategy, experiments_history, experiment_get (for the most relevant past groups) — and EVERY enqueue_generation step MUST carry the structured experiment_group / experiment_role / experiment_variable tags as TOP-LEVEL fields (never inside the intent text)",
+    "- experiment design: prompt_blueprint, models_search (or models_library fallback), taste_profile, guidelines_section Experimentation strategy, guidelines_open_questions (the current experiment queue — read it BEFORE designing so you can append only NEW future-experiment ideas), experiments_history, experiment_get (for the most relevant past groups) — and EVERY enqueue_generation step MUST carry the structured experiment_group / experiment_role / experiment_variable tags as TOP-LEVEL fields (never inside the intent text)",
     "- feedback episode: guidelines_section (META-GUIDELINES), taste_profile",
     "- reproduce a named recipe: recipe_get, pod_state",
     "- general chat: none",

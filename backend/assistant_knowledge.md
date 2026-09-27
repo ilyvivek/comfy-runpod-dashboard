@@ -1255,6 +1255,16 @@ concept. `models_library` (the FULL list) is a LAST-RESORT fallback — it is fa
 more expensive than a targeted search; use it only when a search cannot surface
 what you need. Never pick a model you have not fetched.
 
+EXPERIMENT DESIGN — READ THE OPEN QUESTIONS FIRST (user mandate 2026-09-27): the
+guidelines are NOT pre-loaded, so before you design any experiment batch you MUST
+fetch `guidelines_open_questions`, which returns every section's current
+"Open questions:" block (the experiment queue). Read it so you know what is
+already recorded, then design the batch AND propose the future-experiment ideas
+you will NOT run this batch as edit proposals appending to the relevant section's
+Open questions block (see the FUTURE-EXPERIMENT IDEAS rule in your instructions).
+Without this fetch you cannot see the current open questions and will not propose
+new ones.
+
 HONEST EMPTY: every fetcher reports "0 of N" loudly when nothing matches. An
 empty result is NOT hidden data — say so and either refine the query or proceed
 while stating the gap.

@@ -12,6 +12,7 @@ the executable — even in windowed (no-console) mode.
 from __future__ import annotations
 
 import logging
+import os
 import socket
 import sys
 import threading
@@ -98,6 +99,58 @@ def _wait_for_server(host: str, port: int, timeout: float = 30.0) -> bool:
         except OSError:
             time.sleep(0.25)
     return False
+
+
+def _port_in_use(host: str, port: int) -> bool:
+    """True if something is currently accepting connections on host:port."""
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def _wait_for_port_free(host: str, port: int, timeout: float = 20.0) -> bool:
+    """Wait until NOTHING is listening on host:port (a previous copy closing).
+
+    Returns True when the port is free, False if it is still in use after
+    `timeout` seconds. This is the fix for the "reopen too fast" error: a
+    previous copy of the app can still be shutting down (its exit failsafe
+    fires pod termination, then it backs up data files) while the user reopens
+    the app, so the old copy still holds port 8777 and this launch's uvicorn
+    would fail with WinError 10048.
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not _port_in_use(host, port):
+            return True
+        time.sleep(0.5)
+    return not _port_in_use(host, port)
+
+
+def _kill_lingering_instance() -> None:
+    """Force-kill any OTHER ComfyRunPodDashboard.exe so the port is released.
+
+    Only called after the port stayed busy past the wait window — i.e. a
+    previous copy of THIS app is still shutting down. The current process is
+    EXCLUDED by PID so this launch never kills itself. Safe because the app is
+    single-instance by design (one port) and the previous copy's exit failsafe
+    has already fired pod termination by the time its window closed.
+    """
+    try:
+        import subprocess
+
+        me = os.getpid()
+        subprocess.run(
+            ["taskkill", "/F", "/IM", "ComfyRunPodDashboard.exe", "/FI", f"PID ne {me}"],
+            capture_output=True, timeout=15,
+        )
+        logger.warning(
+            "[DesktopApp] Port stayed busy — force-killed a lingering ComfyRunPodDashboard.exe "
+            "(excluding this process, PID %d) so this launch can bind.", me,
+        )
+    except Exception as exc:
+        logger.warning("[DesktopApp] Could not force-kill the lingering instance: %s", exc)
 
 
 def _terminate_pod_on_exit() -> None:
@@ -458,6 +511,34 @@ class AppApi:
 
 def main() -> None:
     logger.info("[DesktopApp] Launching Comfy RunPod Dashboard...")
+
+    # SINGLE-INSTANCE PORT GUARD (user mandate 2026-09-27): a previous copy of
+    # the app can still be shutting down (its exit failsafe fires pod
+    # termination, then it backs up data files) while the user reopens the app.
+    # During that window the old copy still holds port 8777, so this launch's
+    # uvicorn would fail with WinError 10048 and the window would show a
+    # connection error. Wait for the port to free; if it stays busy past the
+    # window, force-kill the lingering copy (excluding THIS process).
+    if _port_in_use(APP_HOST, APP_PORT):
+        logger.warning(
+            "[DesktopApp] Port %d is still in use — a previous copy is likely still closing. "
+            "Waiting up to 20 s for it to release the port...", APP_PORT,
+        )
+        if not _wait_for_port_free(APP_HOST, APP_PORT, timeout=20.0):
+            logger.warning("[DesktopApp] Port %d still busy after 20 s — force-killing the lingering copy.", APP_PORT)
+            _kill_lingering_instance()
+            if not _wait_for_port_free(APP_HOST, APP_PORT, timeout=10.0):
+                logger.error(
+                    "[DesktopApp] Port %d is STILL in use after the force-kill — another program may be "
+                    "using it. Exiting so the user is not shown a broken window.", APP_PORT,
+                )
+                print(
+                    f"ERROR: port {APP_PORT} is in use by another program. Close it and try again. "
+                    f"See dashboard.log", file=sys.stderr,
+                )
+                sys.exit(1)
+        logger.info("[DesktopApp] Port %d is free — starting the backend.", APP_PORT)
+
     server_thread = threading.Thread(target=_start_server, daemon=True)
     server_thread.start()
 

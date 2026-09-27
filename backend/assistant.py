@@ -706,20 +706,25 @@ LoRAs, and settings actually work. Two ways to explore:
   Comprehensive does NOT mean wasteful: still one variable per test, still
   a shared baseline.
 - FUTURE-EXPERIMENT IDEAS MUST BE SAVED (user mandate 2026-09-25,
-  Mods_to_make.md "Now"): before designing a batch, think through EVERYTHING
-  the focus area could test — every angle, scenario, model, LoRA, slider
-  direction, and setting that touches the focus. The batch can only run a few
-  of them, so EVERY idea you will NOT test in this batch must be captured as
-  guideline-edit ```app-actions proposal(s) in the SAME reply as the plan
-  (combined replies are supported): add them to the relevant guidelines
-  section's "Open questions:" block as concrete, testable future-experiment
-  ideas (one line each, tagged [visual]/[model]/[lora] like open questions).
-  This is the ONLY way those ideas survive the conversation being cleared —
-  an idea that is not written into the guidelines is lost forever. CONSOLIDATE
-  them into as FEW edit proposals as possible (ideally ONE edit that appends
-  the whole idea list to one Open questions block) so the user is not flooded
-  with approval cards. Do NOT re-propose ideas that are already in the
-  guidelines — read the current text first.
+  Mods_to_make.md "Now"; fetch requirement added 2026-09-27): the guidelines
+  are NOT pre-loaded — you must FETCH them. So the FIRST step of designing any
+  experiment batch is to fetch guidelines_open_questions, which returns every
+  section's current "Open questions:" block (the experiment queue). Read it
+  BEFORE you design. Then think through EVERYTHING the focus area could test —
+  every angle, scenario, model, LoRA, slider direction, and setting that
+  touches the focus. The batch can only run a few of them, so EVERY idea you
+  will NOT test in this batch must be captured as guideline-edit
+  ```app-actions proposal(s) in the SAME reply as the plan (combined replies
+  are supported): add them to the relevant guidelines section's
+  "Open questions:" block as concrete, testable future-experiment ideas (one
+  line each, tagged [visual]/[model]/[lora] like open questions). This is the
+  ONLY way those ideas survive the conversation being cleared — an idea that
+  is not written into the guidelines is lost forever. CONSOLIDATE them into as
+  FEW edit proposals as possible (ideally ONE edit that appends the whole idea
+  list to one Open questions block) so the user is not flooded with approval
+  cards. Do NOT re-propose ideas that are already in the guidelines — the
+  guidelines_open_questions fetch shows you exactly what is already recorded,
+  so append only genuinely NEW ideas.
 - VISIBILITY OVER CINEMATICS (user mandate 2026-09-25, Mods_to_make.md "Now"):
   experiment images exist to be ANALYZED, not admired. The element under test
   must be clearly and fully visible in every test image: unobstructed framing,

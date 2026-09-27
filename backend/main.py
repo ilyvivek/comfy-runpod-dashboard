@@ -543,17 +543,25 @@ async def on_startup() -> None:
     # was MISSING, so the "Use pre-built ComfyUI image" toggle silently fell
     # back to a full ComfyUI bootstrap. Re-record the image from GHCR (a
     # read-only anonymous check) so the toggle is honored again.
-    try:
-        from backend.image_builder import ensure_base_image_recorded, image_status
-        heal = await asyncio.to_thread(ensure_base_image_recorded)
-        st = image_status()
-        base = st.get("base") or {}
-        logger.info(
-            "[Server] Baked image state: enabled=%s, base image=%s, self-heal recorded=%s.",
-            st.get("enabled"), base.get("image") or "(none)", heal.get("recorded"),
-        )
-    except Exception as exc:
-        logger.warning("[Server] Baked-image startup check failed: %s", exc)
+    # NON-BLOCKING (user mandate 2026-09-27): this makes a NETWORK call to GHCR;
+    # awaiting it here delayed the app's readiness (the window could open before
+    # the server finished starting). Run it in the BACKGROUND so startup never
+    # waits on the network.
+    async def _baked_image_self_heal() -> None:
+        logger.info("[Server] Baked-image self-heal running in the BACKGROUND (startup does not wait on GHCR).")
+        try:
+            from backend.image_builder import ensure_base_image_recorded, image_status
+            heal = await asyncio.to_thread(ensure_base_image_recorded)
+            st = image_status()
+            base = st.get("base") or {}
+            logger.info(
+                "[Server] Baked image state: enabled=%s, base image=%s, self-heal recorded=%s.",
+                st.get("enabled"), base.get("image") or "(none)", heal.get("recorded"),
+            )
+        except Exception as exc:
+            logger.warning("[Server] Baked-image startup check failed: %s", exc)
+
+    asyncio.create_task(_baked_image_self_heal())
 
     # MODEL-KNOWLEDGE CATCH-UP SWEEP (user-approved plan 2026-09-23): any
     # library model that still has no auto-knowledge (its earlier enrichment

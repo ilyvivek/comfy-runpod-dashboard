@@ -28,8 +28,16 @@ set ICON_ARG=
 if exist "assets\icon.ico" set ICON_ARG=--icon assets\icon.ico
 
 echo [INFO] Building standalone executable with PyInstaller ...
-.\venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed ^
+REM FOLDER BUILD (--onedir) for FAST STARTUP (user mandate 2026-09-27): a
+REM --onefile exe unpacks the WHOLE program to a temp folder on EVERY launch
+REM (slow, and antivirus scans the freshly-unpacked files). --onedir has no
+REM per-launch unpack. The output is then FLATTENED into dist\ (see below) so
+REM the exe path (dist\ComfyRunPodDashboard.exe) and the data store (dist\)
+REM stay EXACTLY where they are — the user's library, .env, outputs and logs
+REM are untouched.
+.\venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onedir --windowed ^
     --name ComfyRunPodDashboard ^
+    --distpath dist_onedir ^
     %ICON_ARG% ^
     --add-data "%CD%\frontend;frontend" ^
     --add-data "%CD%\backend\assistant_knowledge.md;backend" ^
@@ -69,6 +77,21 @@ if errorlevel 1 (
     echo [ERROR] Build failed.
     exit /b 1
 )
+
+REM FLATTEN the onedir output into dist\ so the exe path and the data store
+REM stay exactly where they are: dist\ComfyRunPodDashboard.exe + dist\_internal.
+REM The build goes to a SEPARATE distpath (dist_onedir) so PyInstaller never
+REM collides with the live dist\ folder (which holds the user's data + the
+REM previous exe). A locked file in dist\ can otherwise break the build.
+if not exist "dist_onedir\ComfyRunPodDashboard\_internal" (
+    echo [ERROR] Expected the folder build at dist_onedir\ComfyRunPodDashboard\_internal but it is missing.
+    exit /b 1
+)
+echo [INFO] Flattening the folder build into dist\ ...
+if exist "dist\_internal" rmdir /S /Q "dist\_internal"
+move /Y "dist_onedir\ComfyRunPodDashboard\ComfyRunPodDashboard.exe" "dist\ComfyRunPodDashboard.exe" >nul
+move /Y "dist_onedir\ComfyRunPodDashboard\_internal" "dist\_internal" >nul
+rmdir /S /Q "dist_onedir"
 
 echo.
 echo [INFO] Verifying the bundled exe contains the session-66 httpx-payload _sanitize patch...

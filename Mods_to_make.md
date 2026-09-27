@@ -1,6 +1,14 @@
 Now: 
 
+Why did the AI say that it discarded the most predictable? I thought we changed it so that it selects only based on "most unique, creative, etc..." That also applies to the original discard, not just selecting bewteen the last two survivors. 
 
+Also, check the lastest AI agent conversation to see why is did not select the gold standard model. Is it because of the settings? If so, how can we fix this? 
+
+Also, why did it create another plan and start generating another image when I only asked a questions and expected only an answer? 
+
+I want to add a check box item to the queue panel that says "Automatically terminate pod once queue is drained". The default should be on so that it auto-terminates, like it does now. Toggling off will leave the pod running after the queue is done. 
+
+I want to explore character creation. On civitai, I see some characters, which I think means every image with that character will have the same person with the same build and everything. How does this work? How can I create a character? I want to create a feature that will allow me to use the AI agent to create a character and refine it over time with experiments so that I can use that character to consistently generate images with the same person and same physique. The issue I am having right now is that I have been trying for a while to use the experiment feature to get the generator to create images with a consistent physique, but it hasn't been working. Would this solution work?
 
 To verify: 
 
