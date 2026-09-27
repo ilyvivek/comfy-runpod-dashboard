@@ -287,7 +287,13 @@ async def suggest_name(attributes: dict[str, Any]) -> dict[str, Any]:
             {"role": "system", "content": _NAME_SYSTEM},
             {"role": "user", "content": user_msg},
         ],
-        "max_tokens": 12,
+        # TOKEN BUDGET (fix 2026-09-27, seen live): the active model is a
+        # REASONING model — with max_tokens=12 the whole budget was consumed by
+        # reasoning tokens (reasoning_tokens=12, content=null, finish_reason
+        # "length"), so the name was never emitted and the parse crashed with
+        # "list index out of range". A generous budget lets the reasoning finish
+        # AND the one-word name fit.
+        "max_tokens": 200,
         "temperature": 1.0,
     }
     try:
@@ -302,7 +308,11 @@ async def suggest_name(attributes: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": f"OpenRouter HTTP {resp.status_code}"}
         data = resp.json()
         text = (data.get("choices") or [{}])[0].get("message", {}).get("content", "") or ""
-        name = text.strip().splitlines()[0].strip().strip('"').strip("'").strip(".").strip()
+        # GUARD (fix 2026-09-27, seen live): a reasoning model can return an
+        # EMPTY content (all tokens spent on reasoning) — splitlines() then
+        # yields an empty list and [0] raised "list index out of range".
+        lines = text.strip().splitlines()
+        name = lines[0].strip().strip('"').strip("'").strip(".").strip() if lines else ""
         # Keep only the first word (a name), drop any stray words.
         name = name.split()[0] if name.split() else ""
         if not name:

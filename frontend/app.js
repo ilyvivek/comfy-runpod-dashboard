@@ -7245,6 +7245,10 @@ async function init() {
             case "collect_feedback": return `ask for feedback on ${action.output}`;
             case "add_listener": return `register a reactive listener: when ${(action.condition || {}).event || "?"} fires, ${action.response || "act"}`;
             case "remove_listener": return `remove listener ${action.listener_id || ""}`;
+            case "create_character": return `create character "${(action.character || action).name || ""}"`;
+            case "edit_character": return `edit character ${action.id || ""}`;
+            case "create_body_type": return `create body type "${(action.body_type || action).name || ""}"`;
+            case "edit_body_type": return `edit body type ${action.id || ""}`;
             default: return JSON.stringify(action);
         }
     }
@@ -7800,6 +7804,30 @@ async function init() {
             const info = document.createElement("div");
             info.className = "diff-box";
             info.textContent = `+ The AI asks PERMISSION to view its visual calibration log${action.criterion ? ` (criterion: ${action.criterion})` : ""} for: ${action.reason || "your request"}. Approving attaches the log to the next message ONLY.`;
+            card.appendChild(info);
+        } else if (action.type === "create_character" || action.type === "create_body_type") {
+            // CHARACTERS & BODY TYPES (2026-09-27): show a readable summary of
+            // the proposed saved definition instead of a raw JSON dump.
+            const def = action.character || action.body_type || action;
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            const lines = [`+ Save a new ${action.type === "create_character" ? "character" : "body type"}: "${def.name || ""}"`];
+            if (def.gender) lines.push(`  gender: ${def.gender}`);
+            if (def.appearance) lines.push(`  appearance: ${def.appearance}`);
+            if (def.physique) lines.push(`  physique: ${def.physique}`);
+            if (def.seed !== undefined && def.seed !== null) lines.push(`  seed: ${def.seed}`);
+            if (def.notes) lines.push(`  notes: ${def.notes}`);
+            info.textContent = lines.join("\n");
+            info.style.whiteSpace = "pre-line";
+            card.appendChild(info);
+        } else if (action.type === "edit_character" || action.type === "edit_body_type") {
+            const info = document.createElement("div");
+            info.className = "diff-box";
+            const changes = action.changes || {};
+            const lines = [`~ Edit ${action.type === "edit_character" ? "character" : "body type"} ${action.id || ""}`];
+            for (const [k, v] of Object.entries(changes)) lines.push(`  ${k}: ${typeof v === "object" ? JSON.stringify(v) : v}`);
+            info.textContent = lines.join("\n");
+            info.style.whiteSpace = "pre-line";
             card.appendChild(info);
         } else {
             const info = document.createElement("div");
@@ -8405,6 +8433,51 @@ async function init() {
                 const res = await api(`/api/listeners/${encodeURIComponent(id)}`, { method: "DELETE" });
                 if (!res.ok) throw new Error(res.error || "Could not remove the listener.");
                 return `Listener ${id} removed.`;
+            }
+            case "create_character": {
+                // CHARACTERS & BODY TYPES (fix 2026-09-27, seen live): the AI
+                // proposes these as approval-required actions, but applyAction
+                // had NO case for them — approving a rendered card threw
+                // "Unknown action type: create_character". Route to the same
+                // endpoints the Characters view uses.
+                const res = await api("/api/characters", {
+                    method: "POST",
+                    body: JSON.stringify(action.character || action),
+                });
+                if (!res || !res.ok) throw new Error((res && res.error) || "Could not create the character");
+                if (typeof refreshCharacters === "function") { try { await refreshCharacters(); } catch (e) { /* best-effort */ } }
+                return `Character "${(res.character || {}).name || ""}" created (id=${(res.character || {}).id || ""}).`;
+            }
+            case "edit_character": {
+                const id = action.id || "";
+                if (!id) throw new Error("edit_character needs an id.");
+                const res = await api(`/api/characters/${encodeURIComponent(id)}`, {
+                    method: "POST",
+                    body: JSON.stringify(action.changes || action),
+                });
+                if (!res || !res.ok) throw new Error((res && res.error) || "Could not update the character");
+                if (typeof refreshCharacters === "function") { try { await refreshCharacters(); } catch (e) { /* best-effort */ } }
+                return `Character "${(res.character || {}).name || id}" updated (v${(res.character || {}).version ?? "?"}).`;
+            }
+            case "create_body_type": {
+                const res = await api("/api/body-types", {
+                    method: "POST",
+                    body: JSON.stringify(action.body_type || action),
+                });
+                if (!res || !res.ok) throw new Error((res && res.error) || "Could not create the body type");
+                if (typeof refreshBodyTypes === "function") { try { await refreshBodyTypes(); } catch (e) { /* best-effort */ } }
+                return `Body type "${(res.body_type || {}).name || ""}" created (id=${(res.body_type || {}).id || ""}).`;
+            }
+            case "edit_body_type": {
+                const id = action.id || "";
+                if (!id) throw new Error("edit_body_type needs an id.");
+                const res = await api(`/api/body-types/${encodeURIComponent(id)}`, {
+                    method: "POST",
+                    body: JSON.stringify(action.changes || action),
+                });
+                if (!res || !res.ok) throw new Error((res && res.error) || "Could not update the body type");
+                if (typeof refreshBodyTypes === "function") { try { await refreshBodyTypes(); } catch (e) { /* best-effort */ } }
+                return `Body type "${(res.body_type || {}).name || id}" updated (v${(res.body_type || {}).version ?? "?"}).`;
             }
             default: throw new Error(`Unknown action type: ${action.type}`);
         }
