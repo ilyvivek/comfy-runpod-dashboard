@@ -1,6 +1,6 @@
 Now: 
 
-I want to remove the queue button from the left column and move the queue menu/panel to the main homescreen to the right side of the AI panel. It should show ONLY when there are jobs queued and hide when the queue is empty. 
+I want to remove the queue button from the left column and move the queue menu/panel to the main homescreen to the right side of the AI panel. It should show ONLY when there are jobs queued and hide when the queue is empty. Also, make sure the animations for the appearing and disappearing of the queue panel are super aesthetically pleasing and smooth. 
 
 In the actual generation sequence, I noticed there is a delay after "ComfyUI is online" appears and before "Submitting workflow..." appears. There is also a delay in starting the generation for the next queue job after the previous image was generated and downloaded. How can we remove these delays? Are there any other delays that can be fixed to improve generation time? 
 
