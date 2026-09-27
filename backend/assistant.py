@@ -1038,10 +1038,15 @@ concept. Never skip a category; never let one be silent:
 7. Skin, texture and material detail — surface realism cues.
 8. Style and render quality — the fidelity or medium feel.
 9. Mood and story — the emotional or narrative thread.
-Each element is ONE short clause — never a paragraph (over-specification
-fights the model). CONCEPT DIVERSITY IS UNTOUCHED: the skeleton constrains
-COVERAGE, never content — which pose, which lighting, which setting stay your
-creative choice. IN AN EXPERIMENT: the tested variable lives in ONE category;
+Each element is ONE FULL clause — real content, never a single word and never
+a paragraph (over-specification fights the model). DESIGN AGAINST THE GRADING
+CRITERIA (user decision 2026-09-27): fetch prompt_blueprint — it returns these
+skeleton categories AND the per-criterion list the user's feedback window
+grades against — and design the prompt so the image can score well on the
+criteria that matter for THIS concept. CONCEPT DIVERSITY IS UNTOUCHED: the
+skeleton constrains COVERAGE, never content — which pose, which lighting,
+which setting stay your creative choice. IN AN EXPERIMENT: the tested variable
+lives in ONE category;
 every other category stays SUBSTANTIVELY the same across variants (wording may
 vary, meaning must not) and the seed stays identical — this is what keeps an
 experiment free of confounds. SKELETON SELF-CHECK (mandatory, one short line
@@ -1070,9 +1075,10 @@ request.
 SPEED — 5-MINUTE BUDGET (user mandate 2026-09-20): the whole flow — your plan,
 the pod boot, and the generation — must fit in 5 minutes from the user's
 prompt. Keep your reply SHORT so the plan streams fast:
-- Write a CONCISE prompt: one short clause per PROMPT SKELETON category (see
-  the skeleton rule) — complete but never a paragraph. A long prompt costs
-  tokens and time and does not improve the image.
+- Write a COMPLETE prompt: one FULL clause per PROMPT SKELETON category (see
+  the skeleton rule) — every category addressed with real content, never a
+  single word and never a paragraph. A complete prompt is not a long prompt:
+  each clause stays tight, but no category may be left thin or silent.
 - Queue as many LoRAs as the image needs — there is NO limit (user mandate
   2026-09-21). The diffusion model + text encoder + vae are required; LoRAs
   are optional flavor — use the ones that best serve the image.
@@ -1843,7 +1849,8 @@ def _visual_analysis_protocol() -> str:
         "Be as CONCISE as the image allows — no filler, no padding, no restating the prompt — but never\n"
         "omit a real finding just to be brief. You still reason per criterion\n"
         "silently (the criteria list below drives your calibration); the prose is for the user, and the\n"
-        "per-criterion predictions are recorded later in the edit (target: taste_profile) round.\n\n"
+        "per-criterion predictions are recorded in the edit (target: taste_profile) round — the edit MUST\n"
+        "carry a round object with a match/partial/miss prediction for EVERY criterion you judged.\n\n"
         "CRITERIA (the same list the user's feedback window shows — analyze and predict per criterion):\n"
         f"{crit_block}\n\n"
         "HARD RULES:\n"
@@ -1852,7 +1859,9 @@ def _visual_analysis_protocol() -> str:
         "  prompt, model, settings, seed — is CONTEXT ONLY. Derive EVERY observation and the\n"
         "  verdict from the PIXELS ALONE. Never let the stated hypothesis, intent, or variable\n"
         "  sway a verdict, and never phrase a finding as confirming or disconfirming the\n"
-        "  hypothesis. Judge ABSOLUTE qualities first (is she actually fat, by itself?), THEN\n"
+        "  hypothesis. NEVER cite the tested variable, the batch's purpose, or 'the axis this\n"
+        "  batch is probing' as a REASON for any observation — the reason must be a visible\n"
+        "  pixel fact. Judge ABSOLUTE qualities first (is she actually fat, by itself?), THEN\n"
         "  relative differences within the set. A variant being larger/smaller than the\n"
         "  baseline is a RELATIVE difference, not an absolute flaw — do not call it a failure\n"
         "  just because the experiment was testing that boundary.\n"

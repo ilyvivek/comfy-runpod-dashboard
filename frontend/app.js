@@ -7204,6 +7204,11 @@ async function init() {
                     "New text", action.replace,
                     (v) => applyAction({ ...action, replace: v }));
             }
+            // DIAGNOSTIC (2026-09-27): confirm the red/green diff actually
+            // rendered on the card (the user reported the edit card showed only
+            // its title). Logs the element counts so a future failure is
+            // diagnosable from dashboard.log alone.
+            log(`[Dashboard] Edit card rendered: target=${target}, find=${String(action.find || "").length} chars, replace=${String(action.replace || "").length} chars, diff areas=${card.querySelectorAll(".diff-edit-area").length}, buttons=${card.querySelectorAll("button").length}.`);
             if (action.round) {
                 const round = document.createElement("span");
                 round.className = "diff-add";
@@ -7320,64 +7325,16 @@ async function init() {
         return card;
     }
 
-    /* Bottom bar with Approve All / Deny All — visible while proposals pend. */
+    /* GLOBAL ACTION BAR RETIRED (user request 2026-09-27): the Approve All /
+       Deny All buttons now live INSIDE each reply's .action-group (see
+       sendAssistantMessage), so the batch applies only to that reply's edits.
+       This function is kept as a no-op that hides the legacy global bar so any
+       remaining caller cannot resurrect a conversation-wide batch button. */
     function updateActionBar() {
         const bar = $("assistant-actionbar");
         if (!bar) return;
         bar.replaceChildren();
-        if (pendingCards.size === 0) {
-            bar.style.display = "none";
-            return;
-        }
-        bar.style.display = "flex";
-        const label = document.createElement("span");
-        label.className = "action-note";
-        label.textContent = `${pendingCards.size} proposal(s) pending:`;
-        const approveAll = document.createElement("button");
-        approveAll.className = "btn btn-primary btn-small";
-        approveAll.textContent = "Approve All";
-        const denyAll = document.createElement("button");
-        denyAll.className = "btn btn-ghost btn-small";
-        denyAll.textContent = "Deny All";
-        approveAll.addEventListener("click", async () => {
-            approveAll.disabled = true;
-            // STOP-ON-FAILURE (fix 2026-09-01, seen live 08:15 run): the old
-            // loop caught each card's error and CONTINUED to the next card, so
-            // a failed build_workflow (incomplete model set) was followed by
-            // launch_pod + generate — the pod launched with a doomed model set
-            // and the user burned money on a generation that could never work.
-            // Now a failed card STOPS the whole batch: the remaining cards stay
-            // pending so the AI can fix the model set and the user re-approves.
-            let failed = null;
-            for (const card of [...pendingCards]) {
-                if (card._applyAll) {
-                    try {
-                        await card._applyAll();
-                    } catch (err) {
-                        failed = err;
-                        log(`Approve All item FAILED — stopping the batch: ${err?.message || err}`, "err");
-                        break;
-                    }
-                }
-            }
-            if (failed) {
-                toast(`Approve All stopped: ${failed?.message || failed} — fix the model set and re-approve.`, "error");
-                approveAll.disabled = false;
-                return;
-            }
-            toast("All proposals applied.", "success");
-        });
-        denyAll.addEventListener("click", () => {
-            for (const card of [...pendingCards]) {
-                pendingCards.delete(card);
-                card.remove();
-            }
-            updateActionBar();
-            log("All proposals denied by user.");
-        });
-        bar.appendChild(label);
-        bar.appendChild(approveAll);
-        bar.appendChild(denyAll);
+        bar.style.display = "none";
     }
 
     /* Execute one approved action. Returns a human-readable result. */
@@ -8689,10 +8646,20 @@ async function init() {
                     planCard._markStatus("fail", `⚠ Could not start the agent run: ${err?.message || err}`);
                 }
             }
+            // PER-REPLY ACTION GROUP (user request 2026-09-27): the action cards
+            // produced by THIS reply are wrapped in one .action-group container
+            // with its OWN Approve All / Deny All bar, so the batch buttons apply
+            // ONLY to this reply's edits — never to the whole conversation. Each
+            // card still keeps its own Approve / Deny buttons.
+            const actionGroup = document.createElement("div");
+            actionGroup.className = "action-group";
+            actionGroup._cards = [];
             for (const action of actions) {
                 const card = renderActionCard(action);
                 if (!card) continue;  // no-change proposal — skipped
-                box.appendChild(card);
+                actionGroup.appendChild(card);
+                actionGroup._cards.push(card);
+                card._group = actionGroup;
                 transcriptLines.push(`   [Proposed: ${card._summary || describeAction(action)}]`);
                 // Model URLs are verified automatically so a dead link can
                 // never waste a pod launch.
@@ -8719,6 +8686,55 @@ async function init() {
                             log(`Model URL verification FAILED: ${err.message}`, "err");
                         });
                 }
+            }
+            if (actionGroup._cards.length) {
+                // ONE Approve All / Deny All bar for THIS reply's cards only.
+                const groupBar = document.createElement("div");
+                groupBar.className = "action-group-bar";
+                const groupLabel = document.createElement("span");
+                groupLabel.className = "action-note";
+                groupLabel.textContent = `${actionGroup._cards.length} proposal(s) in this reply:`;
+                const groupApproveAll = document.createElement("button");
+                groupApproveAll.className = "btn btn-primary btn-small";
+                groupApproveAll.textContent = "Approve All";
+                const groupDenyAll = document.createElement("button");
+                groupDenyAll.className = "btn btn-ghost btn-small";
+                groupDenyAll.textContent = "Deny All";
+                groupApproveAll.addEventListener("click", async () => {
+                    groupApproveAll.disabled = true;
+                    // STOP-ON-FAILURE — identical to the old global bar.
+                    let failed = null;
+                    for (const card of actionGroup._cards) {
+                        if (!pendingCards.has(card) || !card._applyAll) continue;
+                        try {
+                            await card._applyAll();
+                        } catch (err) {
+                            failed = err;
+                            log(`Approve All item FAILED — stopping the batch: ${err?.message || err}`, "err");
+                            break;
+                        }
+                    }
+                    if (failed) {
+                        toast(`Approve All stopped: ${failed?.message || failed} — fix the model set and re-approve.`, "error");
+                        groupApproveAll.disabled = false;
+                        return;
+                    }
+                    toast("All proposals in this reply applied.", "success");
+                });
+                groupDenyAll.addEventListener("click", () => {
+                    for (const card of actionGroup._cards) {
+                        if (!pendingCards.has(card)) continue;
+                        pendingCards.delete(card);
+                        card.remove();
+                    }
+                    groupBar.remove();
+                    log("All proposals in this reply denied by user.");
+                });
+                groupBar.appendChild(groupLabel);
+                groupBar.appendChild(groupApproveAll);
+                groupBar.appendChild(groupDenyAll);
+                actionGroup.appendChild(groupBar);
+                box.appendChild(actionGroup);
             }
         } catch (err) {
             const msg = err?.message || String(err);

@@ -368,6 +368,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # reply; blinding removal texts in the comparison-tags instructions.
         ("prompt skeleton hard rule (2026-09-25)", "PROMPT SKELETON — EVERY CATEGORY, EVERY GENERATION", "string"),
         ("skeleton self-check line (2026-09-25)", "SKELETON SELF-CHECK (mandatory, one short line", "string"),
+        # 2026-09-27 (user decision): design against the grading criteria; the
+        # analysis must record the per-criterion round and never cite the
+        # tested variable as a reason.
+        ("design against grading criteria (2026-09-27)", "DESIGN AGAINST THE GRADING", "string"),
+        ("round object required in analysis edit (2026-09-27)", "carry a round object with a match/partial/miss prediction", "string"),
+        ("never cite the tested variable (2026-09-27)", "NEVER cite the tested variable", "string"),
         ("blinding removed from comparison tags (2026-09-25)", "BLINDING REMOVED (user decision 2026-09-25)", "string"),
         # NEGATIVE CHECK: the old greedy end-of-reply regex (which deleted all
         # trailing prose and made the plan win over the actions) must be ABSENT.
@@ -581,6 +587,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # states the mandatory experiment tags.
         ("experiment_get reads flat images (2026-09-27)", "image(s) in the flat list", "string"),
         ("experiment tags in request map (2026-09-27)", "MUST carry the structured experiment_group", "string"),
+        # 2026-09-27 (user decision): the combined prompt_blueprint fetcher
+        # (skeleton + grading criteria in two sections) + the image-ID
+        # resolution in image_metadata + experiment_get in the design map.
+        ("prompt_blueprint fetcher (2026-09-27)", "PROMPT SKELETON — the categories EVERY prompt must address", "string"),
+        ("prompt_blueprint grading criteria section (2026-09-27)", "GRADING CRITERIA — the per-criterion list", "string"),
+        ("prompt_blueprint in create-image map (2026-09-27)", "ROUND 1 (creative inputs): prompt_blueprint", "string"),
+        ("experiment_get in design map (2026-09-27)", "experiment_get (for the most relevant past groups)", "string"),
+        ("image_metadata image-ID resolution (2026-09-27)", "resolved image ID", "string"),
     ],
     # 2026-09-25 (user mandate): ONE data store — every data file lives in the
     # exe's folder; source mode resolves to dist/ too (no duplicate stores).
@@ -797,6 +811,8 @@ def main() -> int:
         # independence rule, in both dist copies.
         ("dist/assistant_knowledge.md", "THE ONE MEMORY-EDIT ACTION"),
         ("dist/assistant_knowledge.md", "DETAILS NEVER DRIVE THE VERDICT"),
+        ("dist/assistant_knowledge.md", "DESIGN AGAINST THE GRADING CRITERIA"),
+        ("dist/assistant_knowledge.md", "prompt_blueprint"),
         ("dist/assistant_guidelines.md", "target: guidelines"),
         # 2026-09-25 (context-fetch redesign): the new protocol section in the
         # knowledge manual + the fetch note in the guidelines file.

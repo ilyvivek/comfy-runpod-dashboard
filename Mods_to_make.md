@@ -4,6 +4,14 @@ There is a slight glow around the green lights in the generation status card in 
 
 Remove the empty space is the left column. 
 
+Adjust the width of the plan and generation status cards in the AI panel to match the width of the AI's output messages. Note that this means that there will not be enough horizontal space to account for the model downloading details under the progress bar. Instead, separate them into two lines: first should have the model being downloaded, second should have the GB and speed. 
+
+In the actual generation sequence, I noticed there is a delay after "ComfyUI is online" appears and before "Submitting workflow..." appears. There is also a delay in starting the generation for the next queue job after the previous image was generated and downloaded. How can we remove these delays? Are there any other delays that can be fixed to improve generation time? 
+
+I want to remove the queue button from the left column and move the queue menu/panel to the main homescreen to the right side of the AI panel. It should show ONLY when there are jobs queued and hide when the queue is empty. 
+
+I also want to change how the AI is instructed to select the concept for the image. Instead of the strongest untold story, change it to "the most unique, creative, interesting story that tells the most enticing story". This applies to all 6 concepts, not just the final 2. 
+
 To verify: 
 
 Perform a look through of all the GPU reliability and tracking functionality to make sure everything is working as intended. Each time you check this, bring it to my attention, but do not delete it, even if I ask to automatically delete items in this section. Only the user can delete this manually. This is to ensure we keep an eye on the GPU tracking functionality for a while to ensure it works properly long term. 

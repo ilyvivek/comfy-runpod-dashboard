@@ -44,6 +44,22 @@ logger = logging.getLogger("ContextFetch")
 FetcherResult = tuple[str, int, list[str]]
 Fetcher = Callable[[str, set[str]], Awaitable[FetcherResult]]
 
+# The PROMPT SKELETON categories (user mandate 2026-09-25) — the coverage
+# checklist EVERY prompt must address. Kept here so the prompt_blueprint
+# fetcher can render them alongside the grading criteria (user decision
+# 2026-09-27: both are ALWAYS used to design a prompt, delivered together).
+PROMPT_SKELETON_CATEGORIES: list[tuple[str, str]] = [
+    ("Subject and anatomy", "who/what is in the image and their physical form"),
+    ("Pose and action", "what the subject is doing, body positioning"),
+    ("Camera and composition", "shot distance, angle, framing"),
+    ("Lighting", "its character (you pick the kind)"),
+    ("Environment", "where it happens and what surrounds the subject"),
+    ("Color and grade", "the palette and tone direction"),
+    ("Skin, texture and material detail", "surface realism cues"),
+    ("Style and render quality", "the fidelity or medium feel"),
+    ("Mood and story", "the emotional or narrative thread"),
+]
+
 
 # --------------------------------------------------------------------------
 # Dedupe renderer (shared by every list-rendering fetcher)
@@ -455,6 +471,34 @@ async def _f_feedback_criteria(query: str, seen: set[str]) -> FetcherResult:
     return _render_items("FEEDBACK CRITERIA (the per-criterion list the visual analysis predicts against):", items, seen)
 
 
+async def _f_prompt_blueprint(query: str, seen: set[str]) -> FetcherResult:
+    """The combined design blueprint: the PROMPT SKELETON categories AND the
+    GRADING CRITERIA the user's feedback window uses.
+
+    USER DECISION 2026-09-27: both are ALWAYS used to design a prompt, so they
+    are delivered TOGETHER in ONE fetch, in two clearly separated sections
+    (SKELETON section + GRADING CRITERIA section). The AI designs every prompt
+    so the image can score well on the criteria that matter for the concept.
+    """
+    from backend.model_tracking import get_feedback_criteria
+    lines = [
+        "PROMPT SKELETON — the categories EVERY prompt must address (one full clause each):",
+    ]
+    for i, (name, desc) in enumerate(PROMPT_SKELETON_CATEGORIES, 1):
+        lines.append(f"  {i}. {name} — {desc}")
+    lines.append("")
+    lines.append("GRADING CRITERIA — the per-criterion list the user's feedback window grades against:")
+    try:
+        crit = get_feedback_criteria()
+    except Exception as exc:
+        crit = []
+        lines.append(f"  (criteria list unavailable: {exc})")
+    for c in crit:
+        lines.append(f"  - \"{c.get('key')}\" ({c.get('label')}): {c.get('description')}")
+    text = "\n".join(lines)
+    return text, 2, []
+
+
 async def _f_recipes_list(query: str, seen: set[str]) -> FetcherResult:
     from backend.recipe_library import catalog_for_assistant
     recipes = catalog_for_assistant().get("recipes") or []
@@ -560,6 +604,21 @@ async def _f_image_metadata(query: str, seen: set[str]) -> FetcherResult:
     fn = (query or "").strip()
     if not fn:
         return "(image_metadata needs a filename)", 0, []
+    # IMAGE-ID RESOLUTION (2026-09-27): the AI often passes a 4-char experiment
+    # IMAGE ID (e.g. JYBE) instead of the filename, which returned 0 results
+    # (seen live in the exp-skislope-1 analysis turn). Resolve an ID to its
+    # filename so the fetch works whether the AI passes an ID or a filename.
+    if len(fn) == 4 and fn.isalnum():
+        try:
+            from backend.experiments import find_image
+            hit = find_image(fn)
+            if hit and hit.get("image"):
+                resolved = str(hit["image"].get("filename") or "")
+                if resolved:
+                    logger.info("[ContextFetch] image_metadata: resolved image ID '%s' -> '%s'.", fn, resolved)
+                    fn = resolved
+        except Exception:
+            pass
     try:
         matches = [f for f in OUTPUT_DIR.rglob(fn) if f.is_file()]
     except Exception as exc:
@@ -713,6 +772,7 @@ FETCHERS: dict[str, Fetcher] = {
     "taste_profile": _f_taste_profile,
     "taste_calibration_log": _f_taste_calibration_log,
     "feedback_criteria": _f_feedback_criteria,
+    "prompt_blueprint": _f_prompt_blueprint,
     "recipes_list": _f_recipes_list,
     "recipe_get": _f_recipe_get,
     "queue_state": _f_queue_state,
@@ -752,6 +812,7 @@ CATALOG_LINES: list[str] = [
     "taste_profile — the user's full distilled visual taste profile [repeat: no — complete set]",
     "taste_calibration_log — consent-gated calibration history (states the gate) [repeat: no]",
     "feedback_criteria — the per-criterion list the visual analysis predicts against [repeat: no — complete set]",
+    "prompt_blueprint — the PROMPT SKELETON categories + the GRADING CRITERIA together (design every prompt against both) [repeat: no — complete set]",
     "recipes_list — recipe ids/names only [repeat: no — complete set]",
     "recipe_get — one full recipe by id/name [repeat: yes — new recipe]",
     "queue_state — generation queue jobs [repeat: yes — live data]",
@@ -772,7 +833,8 @@ CATALOG_LINES: list[str] = [
 # The request-type map (Tier 0). "Required" = fetch (or explicitly reason why not)
 # before acting. The AI may ALWAYS fetch more than the map lists.
 REQUEST_TYPE_MAP_LINES: list[str] = [
-    "- create image(s) — CONCEPT-FIRST, TWO ROUNDS. ROUND 1 (creative inputs): guidelines_essential, "
+    "- create image(s) — CONCEPT-FIRST, TWO ROUNDS. ROUND 1 (creative inputs): prompt_blueprint, "
+    "guidelines_essential, "
     "guidelines_section \"Model selection\", guidelines_section \"Prompt design\", "
     "guidelines_section \"Negative prompt design\", "
     "guidelines_section \"Workflow settings (steps / CFG / sampler / resolution)\", "
@@ -799,7 +861,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- debug a failure: pod_state, logs_tail, queue_state (and model_get if the failure looks model-related)",
     "- app status: pod_state, queue_state",
     "- brainstorm/discuss: none required",
-    "- experiment design: models_search (or models_library fallback), taste_profile, guidelines_section Experimentation strategy, experiments_history — and EVERY enqueue_generation step MUST carry the structured experiment_group / experiment_role / experiment_variable tags as TOP-LEVEL fields (never inside the intent text)",
+    "- experiment design: prompt_blueprint, models_search (or models_library fallback), taste_profile, guidelines_section Experimentation strategy, experiments_history, experiment_get (for the most relevant past groups) — and EVERY enqueue_generation step MUST carry the structured experiment_group / experiment_role / experiment_variable tags as TOP-LEVEL fields (never inside the intent text)",
     "- feedback episode: guidelines_section (META-GUIDELINES), taste_profile",
     "- reproduce a named recipe: recipe_get, pod_state",
     "- general chat: none",

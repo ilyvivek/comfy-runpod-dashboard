@@ -3067,6 +3067,25 @@ body.resizing .topbar { transition: none; }
     margin-bottom: 8px;
 }
 
+/* PER-REPLY ACTION GROUP (user request 2026-09-27): the action cards produced
+   by ONE assistant reply are wrapped in this container, with its OWN Approve
+   All / Deny All bar, so the batch buttons apply ONLY to that reply's edits. */
+.action-group {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.action-group-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    background: rgba(251, 191, 36, 0.08);
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    border-radius: var(--radius-sm);
+}
+
 /* ---------- Thinking block ---------- */
 .assistant-thinking {
     align-self: flex-start;
