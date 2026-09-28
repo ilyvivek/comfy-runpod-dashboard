@@ -3025,13 +3025,14 @@ body.resizing .topbar { transition: none; }
 .gen-progress-card.frozen-failed { border-color: rgba(248, 113, 113, 0.4); }
 .gen-progress-card.frozen-ended { border-color: var(--border); }
 .gen-progress-card .status-card-top { justify-content: space-between; }
-/* Mods_to_make.md line 11 (2026-09-27): the Logs button now sits at the card's
-   top-right, just below the time/cost meta — borderless, emoji-free, and
-   styled to match the meta text. */
+/* OPEN LOGS (user request 2026-09-28): the Logs button now sits at the card's
+   BOTTOM-RIGHT (moved out of the mid-card row so the Pod setup / Current job
+   columns start right under the header) — borderless, emoji-free, styled to
+   match the meta text. */
 .gen-logs-row {
     display: flex;
     justify-content: flex-end;
-    margin: -4px 0 0;
+    margin: 2px 0 0;
 }
 .open-logs-btn {
     background: none;
@@ -3327,6 +3328,99 @@ body.resizing .topbar { transition: none; }
     max-height: 320px;
     overflow-y: auto;
 }
+
+/* Per-image dropdown (user request 2026-09-28): one collapsible block per
+   generated image, titled with its concept name; the body lists the prompt,
+   negative prompt, models and settings the app will run for THAT image.
+   Matches the fetch-card / plan-step aesthetic with the same smooth
+   open/close animation. */
+.plan-card .plan-image { margin: 2px 0 6px; }
+.plan-card .plan-image > summary {
+    cursor: pointer;
+    list-style: none;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-1);
+    padding: 3px 0 6px;
+    user-select: none;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    transition: color 0.15s ease;
+}
+.plan-card .plan-image > summary:hover { color: var(--text-0); }
+.plan-card .plan-image > summary::-webkit-details-marker { display: none; }
+.plan-card .plan-image > summary::before {
+    content: "▸";
+    color: var(--accent);
+    display: inline-block;
+    transition: transform 0.15s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.plan-card .plan-image[open] > summary::before { transform: rotate(90deg); }
+.plan-image-icon { flex: 0 0 auto; opacity: 0.85; }
+.plan-image-label { font-weight: 600; letter-spacing: 0.2px; }
+.plan-image-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 2px 0 6px 18px;
+    padding: 0;
+}
+.plan-card .plan-image[open] .plan-image-body {
+    animation: detailsReveal 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.plan-image-row { display: flex; flex-direction: column; gap: 2px; }
+.plan-image-key {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    color: var(--text-2);
+}
+.plan-image-val {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-1);
+    white-space: pre-line;
+    word-break: break-word;
+}
+
+/* Plan status line (user request 2026-09-28): replaces the green status cards
+   with a Thinking-style line on the card background. Green text + a spinner
+   while sending; grey + a check mark once started/finished. */
+.plan-status {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 2px;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: 0.2px;
+    transition: color 0.2s ease;
+}
+.plan-status .plan-status-icon {
+    flex: 0 0 auto;
+    width: 12px;
+    height: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--accent);
+    font-size: 12px;
+    line-height: 1;
+}
+.plan-status.sending .plan-status-text { color: var(--accent); }
+.plan-status.sending .plan-status-icon {
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+}
+.plan-status.started .plan-status-text,
+.plan-status.finished .plan-status-text { color: var(--text-2); }
+.plan-status.failed .plan-status-text { color: var(--danger); }
+.plan-status.failed .plan-status-icon { color: var(--danger); }
+
 /* Edit card: red/green diff header with a target label. */
 .edit-target {
     display: inline-block;
@@ -3784,6 +3878,7 @@ body.resizing .topbar { transition: none; }
 .assistant-thinking::details-content,
 .agent-activity::details-content,
 .plan-card .plan-steps::details-content,
+.plan-card .plan-image::details-content,
 .plan-card .agent-actions::details-content,
 .plan-dropped-details::details-content {
     height: 0;
@@ -3794,6 +3889,7 @@ body.resizing .topbar { transition: none; }
 .assistant-thinking[open]::details-content,
 .agent-activity[open]::details-content,
 .plan-card .plan-steps[open]::details-content,
+.plan-card .plan-image[open]::details-content,
 .plan-card .agent-actions[open]::details-content,
 .plan-dropped-details[open]::details-content {
     height: auto;

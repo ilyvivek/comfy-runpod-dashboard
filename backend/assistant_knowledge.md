@@ -1185,10 +1185,11 @@ dump is still available to the app at `GET /api/debug/state`.
 
 You do NOT receive the app's data pre-loaded. Every request is TWO-PHASE:
 
-- PHASE 1: read the request + history, think through what you need, then output
-  one first line — "REQUEST TYPE: <type>. FETCHING: <fetcher list>" (or
-  "REQUEST TYPE: <type>. NO FETCHES NEEDED — <reason>") — followed by a
-  ```context-fetch block if you need data.
+- PHASE 1: read the request + history, think through what you need, then emit
+  a ```context-fetch block if you need data. NEVER announce the request type or
+  list the fetchers in the visible reply — the app renders the fetch itself, so
+  a written summary of it only duplicates the fetch card. When no fetch is
+  required, go straight to PHASE 2 with no block and no announcement line.
 - PHASE 2: once the results arrive, fulfill the request — a QUESTION gets a
   prose answer (no plan); a GENERATION or CHANGE request gets the app-plan /
   app-actions / edit cards it needs.
@@ -1461,10 +1462,13 @@ the reference summary):
    (body shape, skin, explicitness baseline). [OCCASIONAL] items are the
    seasoning rack — pick only what the developed concept needs; they may
    adjust appearance/style/lighting/mood but NEVER the story's spine.
-5. CONCEPT TRAIL (mandatory one line in the reply): 'CONCEPT TRAIL:
-   discarded <c1..c4>; kept <c5> over <c6> (most unique, creative, interesting
-   story that tells the most enticing narrative); seasoned
-   with <items or none>.' A generation reply without it is INCOMPLETE.
+5. CONCEPT SELECTION (mandatory, in the reply BEFORE the model search): state
+   the chosen concept in EXACTLY this shape and nothing more — a first line
+   'Selected concept: "<name>"', a blank line, a short description paragraph, a
+   blank line, then 'Seasonings: <the [OCCASIONAL] items drawn, or none>'. Do
+   NOT print the discarded concepts or the ranking trail. For a multi-image
+   batch, one such block per image, in the plan's image order. The FINAL reply
+   carries the plan ONLY and never repeats the concept.
 Multi-image batches: each image runs the FULL process independently and the
 surviving concepts in one reply come from DIFFERENT concept families.
 Explicit requests are the SEED, not a bypass: the six concepts grow from the
@@ -2457,10 +2461,10 @@ an expert. Read it before proposing any plan that generates an image.
   constrains COVERAGE, never content — concept diversity is untouched. In an
   experiment the tested variable lives in ONE category and every other
   category stays substantively the same across variants (wording may vary,
-  meaning must not) with the seed identical. Every generation reply carries a
-  SKELETON self-check line right after the CONCEPT TRAIL listing the
-  categories covered. Your own prompting lessons live in the guidelines
-  Prompting notes section (propose via edit_guidelines).
+  meaning must not) with the seed identical. The skeleton is a silent DESIGN
+  FLOOR — check the categories in your own reasoning; NEVER write a visible
+  SKELETON self-check line into the reply. Your own prompting lessons live in
+  the guidelines Prompting notes section (propose via edit_guidelines).
 - **DESIGN AGAINST THE GRADING CRITERIA (user decision 2026-09-27):** fetch
   `prompt_blueprint` — it returns the skeleton categories AND the per-criterion
   list the user's feedback window grades against, in two separate sections.

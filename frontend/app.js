@@ -229,6 +229,28 @@ function stripFencedBlocks(text) {
         .trim();
 }
 
+/* Extract the 'Selected concept: "<name>"' name(s) from the AI's reply, in the
+   order they appear (user request 2026-09-28). The AI prints this block in the
+   reply BEFORE the model search; the plan card titles each image's dropdown
+   with the matching concept name. The name is only READ here — it is never
+   stripped from the visible reply, so the user still sees it. */
+function extractConceptNames(text) {
+    const names = [];
+    if (!text) return names;
+    const re = /selected concept:\s*([^\n]+)/gi;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+        const raw = (m[1] || "").trim();
+        let nm = raw;
+        // Prefer the quoted name; otherwise take the whole line minus quotes.
+        const q = raw.match(/["\u201C]([^"\u201D]+)["\u201D]/);
+        if (q) nm = q[1].trim();
+        else nm = raw.replace(/^["\u201C'']+|["\u201D'']+$/g, "").trim();
+        if (nm) names.push(nm);
+    }
+    return names;
+}
+
 /* Minimal, modern stroke icons (match the app's accent palette). */
 const AGENT_ICON_SEARCH = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>';
 const AGENT_ICON_PLAN = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"></path><circle cx="4.5" cy="6" r="1.2"></circle><circle cx="4.5" cy="12" r="1.2"></circle><circle cx="4.5" cy="18" r="1.2"></circle></svg>';
@@ -1893,13 +1915,47 @@ function handleProgressEvent(event) {
         if (window.__agentPlanCards && runId) {
             for (const [card, meta] of window.__agentPlanCards) {
                 if (card._runId === runId) {
-                    card._markStatus(outcome === "done" ? "ok" : "no",
-                        outcome === "done" ? "✓ Agent run finished." : `✕ Agent run ${outcome}.`);
+                    // PLAN STATUS LINE (user request 2026-09-28): the finished
+                    // line renders like the sending/started line (grey, check
+                    // mark), separate and AFTER the Agent actions dropdown.
+                    if (outcome === "done") {
+                        card.appendChild(makePlanStatusLine("finished", "Agent run finished"));
+                    } else {
+                        card.appendChild(makePlanStatusLine("failed", `Agent run ${outcome}`));
+                    }
                     window.__agentPlanCards.delete(card);
                 }
             }
         }
     }
+}
+
+/* PLAN STATUS LINE (user request 2026-09-28): replaces the green status cards
+   with a Thinking-style status line on the plan card background. A "sending"
+   line shows green text + a spinner; it is transformed in place into the grey
+   "Agent run started" line (check mark) when the run starts; a separate grey
+   "Agent run finished" line is appended when the run ends. */
+function makePlanStatusLine(kind, text) {
+    const el = document.createElement("div");
+    el.className = "plan-status " + kind;
+    const icon = document.createElement("span");
+    icon.className = "plan-status-icon";
+    icon.textContent = kind === "sending" ? "" : (kind === "failed" ? "✕" : "✓");
+    const label = document.createElement("span");
+    label.className = "plan-status-text";
+    label.textContent = text;
+    el.appendChild(icon);
+    el.appendChild(label);
+    return el;
+}
+
+function setPlanStatusLine(el, kind, text) {
+    if (!el) return;
+    el.className = "plan-status " + kind;
+    const icon = el.querySelector(".plan-status-icon");
+    if (icon) icon.textContent = kind === "sending" ? "" : (kind === "failed" ? "✕" : "✓");
+    const label = el.querySelector(".plan-status-text");
+    if (label) label.textContent = text;
 }
 
 /* Agent live-run line appended into the assistant messages pane. */
@@ -9196,6 +9252,75 @@ async function init() {
         }
     }
 
+    /* Build the per-image "details" dropdown shown in the plan card (user
+       request 2026-09-28): titled with the concept name, its body lists the
+       prompt, negative prompt, models and settings the app will use for THAT
+       image. Every value comes from the plan the app already parses to run the
+       job — nothing extra is asked of the AI. */
+    function buildPlanImageDetails(conceptName, genAction, allSteps) {
+        const details = document.createElement("details");
+        details.className = "plan-image";
+        details.open = false;
+        const summary = document.createElement("summary");
+        const icon = document.createElement("span");
+        icon.className = "plan-image-icon";
+        icon.textContent = "🖼";
+        summary.appendChild(icon);
+        const label = document.createElement("span");
+        label.className = "plan-image-label";
+        label.textContent = conceptName;
+        summary.appendChild(label);
+        details.appendChild(summary);
+
+        const body = document.createElement("div");
+        body.className = "plan-image-body";
+        const params = (genAction && genAction.params) || {};
+        let models = Array.isArray(genAction && genAction.models) ? genAction.models.slice() : [];
+        // Fall back to the plan's own set_prompt / set_negative_prompt /
+        // add_model steps when the enqueue job does not repeat them.
+        let prompt = params.prompt || "";
+        let negative = params.negative_prompt || "";
+        if (!prompt || !negative || !models.length) {
+            for (const step of (allSteps || [])) {
+                const a = (step && step.action) || {};
+                if (!prompt && a.type === "set_prompt") prompt = a.value || a.prompt || a.text || "";
+                if (!negative && a.type === "set_negative_prompt") negative = a.value || a.negative_prompt || "";
+                if (!models.length && a.type === "add_model") models.push({ filename: a.filename, type: a.model_type, url: a.url });
+            }
+        }
+        const addRow = (key, value) => {
+            const row = document.createElement("div");
+            row.className = "plan-image-row";
+            const k = document.createElement("div");
+            k.className = "plan-image-key";
+            k.textContent = key;
+            const v = document.createElement("div");
+            v.className = "plan-image-val";
+            v.textContent = value;
+            row.appendChild(k);
+            row.appendChild(v);
+            body.appendChild(row);
+        };
+        addRow("Prompt", prompt || "(not set)");
+        addRow("Negative prompt", negative || "(not set)");
+        addRow("Models", models.length
+            ? models.map((m) => `${m.filename || "(name unknown)"}${m.type ? ` [${m.type}]` : ""}`).join("\n")
+            : "(none)");
+        const settings = [];
+        if (params.steps !== undefined) settings.push(`steps=${params.steps}`);
+        if (params.cfg !== undefined) settings.push(`cfg=${params.cfg}`);
+        if (params.sampler) settings.push(`sampler=${params.sampler}`);
+        if (params.scheduler) settings.push(`scheduler=${params.scheduler}`);
+        if (params.seed !== undefined) settings.push(`seed=${params.seed}`);
+        addRow("Settings", settings.length ? settings.join(", ") : "(model defaults)");
+        if (params.lora_strengths && typeof params.lora_strengths === "object") {
+            const parts = Object.entries(params.lora_strengths).map(([k, v]) => `${k}=${v}`);
+            if (parts.length) addRow("LoRA strengths", parts.join(", "));
+        }
+        details.appendChild(body);
+        return details;
+    }
+
     function renderPlanCard(plan, opts = {}) {
         const serverDriven = !!opts.serverDriven;
         const card = document.createElement("div");
@@ -9211,6 +9336,20 @@ async function init() {
         title.appendChild(titleText);
         card.appendChild(title);
 
+        // PER-IMAGE DROPDOWNS (user request 2026-09-28): one collapsible block
+        // per generated image, titled with the concept name captured from the
+        // AI's "Selected concept" block. These sit ABOVE the Agent steps list.
+        const conceptNames = Array.isArray(opts.conceptNames) ? opts.conceptNames : [];
+        let imageJobs = plan.filter((s) => ((s.action || {}).type === "enqueue_generation"));
+        if (!imageJobs.length) {
+            const genStep = plan.find((s) => ((s.action || {}).type === "generate"));
+            if (genStep) imageJobs = [genStep];
+        }
+        imageJobs.forEach((s, i) => {
+            const name = (conceptNames[i] && String(conceptNames[i]).trim()) || `Image ${i + 1}`;
+            card.appendChild(buildPlanImageDetails(name, s.action || {}, plan));
+        });
+
         // COLLAPSIBLE STEP LIST (UI refinement 2026-09-26): the steps live in a
         // <details> so a long plan can be folded away. COLLAPSED BY DEFAULT
         // (user request 2026-09-26): the plan is folded away until the user
@@ -9219,7 +9358,7 @@ async function init() {
         steps.className = "plan-steps";
         steps.open = false;
         const stepsSummary = document.createElement("summary");
-        stepsSummary.textContent = "Steps";
+        stepsSummary.textContent = "Agent steps";
         steps.appendChild(stepsSummary);
         const list = document.createElement("ol");
         list.className = "plan-list";
@@ -9651,6 +9790,10 @@ async function init() {
             let fetchResultsText = "";
             let actions = [];
             let plan = [];
+            // CONCEPT NAMES (user request 2026-09-28): captured from the AI's
+            // "Selected concept" block(s) — used to title the plan card's
+            // per-image dropdowns.
+            let conceptNames = [];
             let planDropped = false;
             let rawPlan = "";
             let planError = "";
@@ -9727,6 +9870,11 @@ async function init() {
                         statusEl.textContent = "Fetched app data — continuing…";
                         followScroll();
                     } else if (evt.type === "done") {
+                        // CONCEPT NAMES (user request 2026-09-28): the AI prints
+                        // 'Selected concept: "<name>"' in an EARLIER round's
+                        // reply; capture them from the ACCUMULATED text BEFORE
+                        // replyText is replaced by the final reply.
+                        conceptNames = extractConceptNames(replyText || "");
                         replyText = typeof evt.reply === "string" ? evt.reply : (replyText || "");
                         // Mods_to_make.md line 3 (2026-09-27): keep the AI's FULL
                         // raw output (prose + fetch/plan/action blocks) for history.
@@ -9860,7 +10008,7 @@ async function init() {
             // real approval id). The backend executes each step, observes
             // results, self-corrects on failure, and streams progress.
             if (plan.length) {
-                const planCard = renderPlanCard(plan);
+                const planCard = renderPlanCard(plan, { conceptNames });
                 // Strip the legacy Approve/Deny buttons (frontend execution is
                 // replaced by the server loop — approving here would be wrong).
                 // FIXED (2026-09-20, found by the test harness): `hidden = true`
@@ -9876,7 +10024,13 @@ async function init() {
                     btns.style.display = "none";
                 }
                 planCard.classList.add("agent-readonly");
-                planCard._markStatus("ok", "⏳ Sending this plan to the agent engine…");
+                // PLAN STATUS LINE (user request 2026-09-28): the green "sending"
+                // card is replaced by a Thinking-style line on the card
+                // background — green text + a spinner. It is transformed into
+                // the grey "Agent run started" line when the run starts.
+                const planStatusEl = makePlanStatusLine("sending", "Sending plan to engine");
+                planCard._planStatus = planStatusEl;
+                planCard.appendChild(planStatusEl);
                 // GENERATION BLOCK (UI refinement 2026-09-26): wrap this plan in a
                 // .gen-block so the progress card, the agent step timeline, and the
                 // result image all group under it as ONE discrete generation. This
@@ -9970,12 +10124,9 @@ async function init() {
                         // Insert the "started" status BEFORE the Agent actions
                         // dropdown so the order reads: sending → started →
                         // Agent actions → finished.
-                        const startedStatus = document.createElement("div");
-                        startedStatus.className = "action-status ok";
-                        startedStatus.textContent = `✓ Agent run ${res.run_id} started`;
-                        const actionsEl = planCard._agentActionsBody && planCard._agentActionsBody.parentNode;
-                        if (actionsEl) planCard.insertBefore(startedStatus, actionsEl);
-                        else planCard.appendChild(startedStatus);
+                        // TRANSFORM the "sending" line into "Agent run started"
+                        // (user request 2026-09-28) — no separate card.
+                        setPlanStatusLine(planCard._planStatus, "started", "Agent run started");
                         log(`[Dashboard] Agent run started: ${res.run_id} (${plan.length} step(s)).`, "ok");
                     } else {
                         planCard._markStatus("fail", `⚠ Could not start the agent run: ${(res && res.error) || "unknown error"}`);

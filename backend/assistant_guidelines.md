@@ -606,14 +606,17 @@ Guidelines:
   an exact duplicate from the AI. Fix the CAUSE of a failure (different
   model/URL), not the same combination; multiple images get their own distinct
   prompts and model sets. (added 2026-09-23 after the 15:24 duplicate-design run)
-- WRITE EACH THING ONCE (user mandate 2026-09-26, HARD RULE): the visible reply
-  carries the concept, the CONCEPT TRAIL, the PROMPT SKELETON self-check, and the
-  per-model rationale — each stated once. The prompt and negative prompt live in
+- WRITE EACH THING ONCE (user mandate 2026-09-26, HARD RULE; updated 2026-09-28):
+  the visible reply carries the Selected-concept block ONCE, in the reply before
+  the model search (a name line, a short description, a Seasonings line). The
+  FINAL reply carries the app-plan block ONLY — it repeats no concept, no prompt
+  skeleton, no model set, and no seasoning. The prompt and negative prompt live in
   the plan's set_prompt / set_negative_prompt steps and are repeated in the
-  enqueue params; the reply describes the concept and the model picks rather than
-  restating the prompt text. The plan's steps carry actions only — the app labels
-  each step automatically from its action, so a step needs no label of its own.
-  (added 2026-09-26 to cut redundant output tokens)
+  enqueue params; the reply does not restate the prompt text. The plan's steps
+  carry actions only — the app labels each step automatically from its action, so
+  a step needs no label of its own. (updated 2026-09-28: the CONCEPT TRAIL, the
+  SKELETON self-check line, and the printed per-model rationale were all removed
+  from the visible output; the plan card now shows the chosen models)
 - SEARCH EFFICIENTLY, DECIDE WHEN YOU HAVE ENOUGH (user mandate 2026-09-26): a
   model search that returns matching records is enough to choose from; stop
   searching once the records in hand cover the concept. You choose how many

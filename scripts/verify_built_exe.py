@@ -538,10 +538,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("future-experiment fetch requirement (2026-09-27)", "experiment batch is to fetch guidelines_open_questions", "string"),
         ("visibility over cinematics rule (2026-09-25)", "VISIBILITY OVER CINEMATICS", "string"),
         # 2026-09-25 (Mods_to_make.md "Now" line 3): the PROMPT SKELETON hard
-        # rule + the mandatory SKELETON self-check line in every generation
-        # reply; blinding removal texts in the comparison-tags instructions.
+        # rule is KEPT, but the visible self-check line was REMOVED 2026-09-28
+        # (the skeleton is now a silent design floor); blinding removal texts in
+        # the comparison-tags instructions.
         ("prompt skeleton hard rule (2026-09-25)", "PROMPT SKELETON — EVERY CATEGORY, EVERY GENERATION", "string"),
-        ("skeleton self-check line (2026-09-25)", "SKELETON SELF-CHECK (mandatory, one short line", "string"),
+        # 2026-09-28: the skeleton is a silent DESIGN FLOOR (no printed line) and
+        # the "Request type" phase-1 line was removed from the AI's output.
+        ("skeleton silent design floor (2026-09-28)", "The skeleton is a DESIGN FLOOR", "string"),
+        ("request-type line removed (2026-09-28)", "NEVER announce the request type", "string"),
         # 2026-09-27 (user decision): design against the grading criteria; the
         # analysis must record the per-criterion round and never cite the
         # tested variable as a reason.
@@ -589,7 +593,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-24 (user-approved): DIVERGE-THEN-SEASON creative process +
         # the no-combination-is-proven rule + the checklist contradiction fixes.
         ("diverge-then-season process (2026-09-24)", "DIVERGE-THEN-SEASON", "string"),
-        ("concept trail requirement (2026-09-24)", "CONCEPT TRAIL", "string"),
+        # 2026-09-28: the CONCEPT TRAIL line was replaced by a clean
+        # "Selected concept" block emitted before the model search.
+        ("selected-concept block (2026-09-28)", "Selected concept:", "string"),
         ("recorded-evidence-is-valid rule (2026-09-26)", "RECORDED EVIDENCE IS VALID JUSTIFICATION", "string"),
         ("always add_model rule (2026-09-24)", "add_model for an already-present file is FREE", "string"),
         ("model-library snapshot line (2026-09-24)", "MODEL LIBRARY: ", "string"),
@@ -619,10 +625,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-23 (live confusion fix): model_info is Civitai-link-only —
         # the lookup instruction + snapshot UNKNOWN line now route by URL type.
         ("lookup routing by URL type (2026-09-23)", "ROUTED BY THE MODEL'S URL TYPE", "string"),
-        # 2026-09-23 (Mods_to_make.md "Now"): per-model selection rationale in
-        # every generation reply + the ask-AI image attachment (multimodal).
-        ("model-selection rationale rule (2026-09-23)", "MODEL-SELECTION RATIONALE", "string"),
-        ("rationale completeness rule (2026-09-23)", "rationale for EACH AND EVERY model", "string"),
+        # 2026-09-23 (Mods_to_make.md "Now"): model-selection rules (KEPT) — but
+        # the printed per-model rationale was REMOVED 2026-09-28 (the plan card
+        # now shows the model set); + the ask-AI image attachment (multimodal).
+        ("model-selection rule (2026-09-23)", "MODEL SELECTION (user mandate 2026-09-23", "string"),
+        ("rationale no-longer-printed rule (2026-09-28)", "NO LONGER written into the reply", "string"),
         ("ask-AI multimodal content builder (2026-09-23)", "_build_user_content", "name"),
         # 2026-09-24 (user mandate): BOTH reply-form guards (plan-or-actions +
         # prose-without-plan) DELETED — they swallowed approval cards. The

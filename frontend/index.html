@@ -113,13 +113,6 @@
                                 <span class="gen-progress-meta"></span>
                             </div>
                         </div>
-                        <!-- Mods_to_make.md line 11 (2026-09-27): the Logs button moved
-                             to the card's top-right, just below the time/cost line;
-                             emoji + border removed, renamed "Open Logs", styled to
-                             match the time/cost meta text. -->
-                        <div class="gen-logs-row">
-                            <button class="open-logs-btn" id="btn-open-logs" title="Open the Diagnostics window (app log + pod log)">Open Logs</button>
-                        </div>
                         <!-- TWO-COLUMN TRACKER (user request 2026-09-26):
                              LEFT  = one-time pod setup (3 lights + a download bar)
                              RIGHT = the current job (4 lights + 2 node indicators
@@ -183,6 +176,12 @@
                             <div class="stall-reopen-row">
                                 <button class="btn btn-ghost btn-small stall-reopen-btn" id="btn-stall-reopen" hidden title="Reopen the model-download stall popup (search a new URL, blacklist, upload to HuggingFace)">⚠ Stall actions</button>
                             </div>
+                        </div>
+                        <!-- OPEN LOGS (user request 2026-09-28): moved to the card's
+                             BOTTOM-RIGHT; removing the old mid-card row closed the
+                             empty gap above the Pod setup / Current job columns. -->
+                        <div class="gen-logs-row">
+                            <button class="open-logs-btn" id="btn-open-logs" title="Open the Diagnostics window (app log + pod log)">Open Logs</button>
                         </div>
                     </div>
 
