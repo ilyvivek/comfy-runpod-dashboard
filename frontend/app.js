@@ -823,7 +823,10 @@ function _resetSetupColumn() {
 function _snapSetupGreen() {
     _setSetupLight(1, "done", "Pod is running");
     _setSetupLight(2, "done", "All models downloaded");
-    _setSetupLight(3, "done", "ComfyUI is online");
+    // USER REQUEST (2026-09-28): the green state means ComfyUI is READY (the
+    // pod_ready event), not merely online. The "ComfyUI is online" boot stage
+    // no longer turns this light green — only this ready state does.
+    _setSetupLight(3, "done", "ComfyUI is ready");
     const root = activeProgressCard && activeProgressCard.root;
     if (root) {
         const fill = root.querySelector(".setup-dl-fill");
@@ -1021,8 +1024,14 @@ function setBootStage(stage, status, label) {
     } else if (stage === 2) {
         _setSetupLight(1, status === "failed" ? "failed" : "done", "Pod is running");
     } else if (stage === 3) {
-        _setSetupLight(3, status === "failed" ? "failed" : "done",
-            status === "failed" ? (label || "ComfyUI did not come online") : "ComfyUI is online");
+        // USER REQUEST (2026-09-28): "ComfyUI is online" (the health check
+        // answering HTTP) is NOT the same as "ComfyUI is ready". The light must
+        // NOT turn green on the online line — it only turns green on the
+        // pod_ready event, whose label is "ComfyUI is ready". A failure still
+        // marks the light red.
+        if (status === "failed") {
+            _setSetupLight(3, "failed", label || "ComfyUI did not come online");
+        }
     } else if (stage === 4) {
         _setSetupLight(2, status === "failed" ? "failed" : "done",
             status === "failed" ? (label || "Models missing") : "All models downloaded");
