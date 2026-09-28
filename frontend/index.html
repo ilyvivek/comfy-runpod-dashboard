@@ -107,8 +107,13 @@
                                 <!-- Mods_to_make.md line 7 (2026-09-27): the GPU info is
                                      now THREE lines — GPU name (a little bigger), then
                                      VRAM · price, then time · cost — all in the same
-                                     font/style as the time/cost meta. -->
-                                <div class="gen-gpu-name" hidden></div>
+                                     font/style as the time/cost meta.
+                                     Mods_to_make.md line 5 (2026-09-28): the GPU name is
+                                     now a BUTTON that opens the GPU launch-order window.
+                                     Mods_to_make.md line 15 (2026-09-28): a Secure/Community
+                                     cloud tag sits under the GPU name. -->
+                                <button type="button" class="gen-gpu-name gen-gpu-btn" hidden title="Show the GPU launch order and the full ranked GPU list"></button>
+                                <span class="gen-gpu-cloud" hidden></span>
                                 <div class="gen-gpu-specs" hidden></div>
                                 <span class="gen-progress-meta"></span>
                             </div>
@@ -603,6 +608,32 @@
             <div class="prompt-subtitle" id="prompt-subtitle"></div>
             <div class="feedback-main prompt-main">
                 <div class="prompt-parts" id="prompt-parts"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================== GPU LAUNCH ORDER (Mods_to_make.md line 5, 2026-09-28) =====================
+         Opened from the generation card's GPU name button. Shows (a) the EXACT
+         order the app tried to launch GPUs on the last launch, and (b) every GPU
+         the app sees ranked by the corrected score (the order it SHOULD have
+         selected in). -->
+    <div class="feedback-overlay" id="gpu-order-overlay" hidden>
+        <div class="feedback-modal glass gpu-order-modal">
+            <div class="feedback-header">
+                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>GPU launch order</h2>
+                <div class="prompt-header-actions">
+                    <button class="btn btn-ghost btn-small" id="gpu-order-close" title="Close">✕</button>
+                </div>
+            </div>
+            <div class="feedback-main gpu-order-main">
+                <div class="gpu-order-section">
+                    <div class="gpu-order-head">Order the app tried to launch</div>
+                    <div class="gpu-order-list" id="gpu-order-attempts"></div>
+                </div>
+                <div class="gpu-order-section">
+                    <div class="gpu-order-head">All GPUs the app sees — ranked by corrected score</div>
+                    <div class="gpu-order-list" id="gpu-order-ranked"></div>
+                </div>
             </div>
         </div>
     </div>

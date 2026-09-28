@@ -774,6 +774,21 @@ async def get_gpu_stats() -> dict[str, Any]:
     return {"pairs": rows}
 
 
+@app.get("/api/gpu/launch-order")
+async def get_gpu_launch_order() -> dict[str, Any]:
+    """The GPU launch-order report for the generation card's GPU button
+    (Mods_to_make.md line 5, 2026-09-28): the EXACT ladder the app iterated on
+    the most recent launch, plus EVERY GPU the app sees ranked by the corrected
+    score (the order it SHOULD have selected in). READ-ONLY."""
+    from backend.runpod_manager import runpod_manager
+    report = await runpod_manager.launch_order_report()
+    logger.info(
+        "[Server] GPU launch-order report requested: %d attempt(s) recorded, %d GPU(s) ranked.",
+        len(report.get("attempt_order") or []), len(report.get("ranked") or []),
+    )
+    return report
+
+
 @app.post("/api/gpu/stats/reset")
 async def reset_gpu_stats() -> dict[str, Any]:
     """Reset ALL GPU performance data (reliability stats + cooldowns) so the app

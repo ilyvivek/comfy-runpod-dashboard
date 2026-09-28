@@ -336,6 +336,26 @@ def cmd_download(name, mtype, url):
     safe_url = shlex.quote(url)
     destdir = f"{COMFYUI_DIR}/models/{mtype}"
     dest = f"{destdir}/{name}"
+    # ALREADY-PRESENT SKIP (fix 2026-09-28, seen live 00:55 run pod
+    # 3gwmmzwtk8or7f): a live download of a file that is ALREADY fully on the
+    # pod is pure waste — and worse, it makes the queue's partial-file race
+    # guard (_wait_downloads_settle) wait for a redundant re-download of a
+    # multi-GB model before it will submit the workflow, so the job sits in
+    # "preparing" and never generates. The agent's add_model re-queues a live
+    # download for EVERY model whenever a pod is running (even ones already on
+    # disk), so this skip is what stops that. A file counts as "already
+    # present" when it exists, is non-empty, and has NO aria2 control file
+    # (aria2c removes the .aria2 file only on a COMPLETE download; a
+    # killed/partial download leaves it, so a partial file is still
+    # re-downloaded).
+    try:
+        if os.path.exists(dest) and os.path.getsize(dest) > 0 and not os.path.exists(dest + ".aria2"):
+            _mb = round(os.path.getsize(dest) / (1024 * 1024), 1)
+            _append_download(name, "done", downloaded_mb=_mb, total_mb=_mb, speed_mbs=0, eta_seconds=0, stalled=0)
+            _log_download("/tmp/dl_post.log", f"{name} already present on the pod — skipping redundant download.")
+            return
+    except Exception:
+        pass
     headers = []
     if "huggingface.co" in url:
         headers.append("--header=Authorization: Bearer $HF_TOKEN")

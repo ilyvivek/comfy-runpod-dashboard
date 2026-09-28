@@ -201,6 +201,10 @@ class PodState:
             # shows the selected GPU + VRAM + cost; gpu_id lets the frontend look
             # up the catalog's vram_gb when the label does not already carry it.
             "gpu_id": self.gpu_id,
+            # Mods_to_make.md line 15 (2026-09-28): the generation status card
+            # shows a Secure/Community cloud tag under the GPU name, so the
+            # frontend needs the cloud the pod actually launched on.
+            "cloud_type": self.cloud_type,
             "cost_per_hr": self.cost_per_hr,
             "estimated_cost": round(runtime_hours * self.cost_per_hr, 4),
             "runtime_minutes": round((now - self.running_since) / 60) if self.running_since else 0,
@@ -345,6 +349,10 @@ class RunPodManager:
         self._boot_progress_seen = False # got at least one status response
         self._boot_no_progress_warned = False  # warned that NO setup progress ever arrived
         self._boot_active_since: Optional[float] = None  # first time a download showed active
+        # Mods_to_make.md line 5 (2026-09-28): the EXACT launch attempt order (the
+        # ladder the app iterates) from the most recent create_pod, so the
+        # generation card's GPU button can show it. Read by /api/gpu/launch-order.
+        self._last_launch_order: list[dict[str, Any]] = []
 
     # ------------------------------------------------------------------ GraphQL
 
@@ -432,6 +440,57 @@ class RunPodManager:
         except Exception as exc:
             logger.warning("[PodManager] Could not fetch live GPU types (%s) — using fallback catalog with %d entries.", exc, len(FALLBACK_GPU_CATALOG))
             return FALLBACK_GPU_CATALOG
+
+    async def launch_order_report(self) -> dict[str, Any]:
+        """The GPU launch-order report for the generation card's GPU button
+        (Mods_to_make.md line 5, 2026-09-28).
+
+        Returns:
+          attempt_order — the EXACT ladder the app iterated on the most recent
+            create_pod (the order it tried to launch), each {label, cloud, price,
+            vram_gb}.
+          ranked — EVERY GPU the app sees (the full RunPod catalog, priced),
+            ranked by the SAME corrected score the auto-pick uses
+            (score - COST_WEIGHT * effective_price), so this is the order the app
+            SHOULD have selected in.
+        """
+        from backend.gpu_stats import (
+            type_sort_key, type_score, type_avg_boot_seconds, effective_price, COST_WEIGHT,
+        )
+        try:
+            gpus = await self.list_gpu_types()
+        except Exception as exc:
+            logger.warning("[PodManager] launch_order_report: could not fetch GPU types (%s).", exc)
+            gpus = []
+
+        def _price(g: dict[str, Any]) -> float:
+            return min(
+                g.get("community_price") or g.get("cost_per_hr") or 0.0,
+                g.get("secure_price") or g.get("cost_per_hr") or 0.0,
+            )
+
+        priced = [g for g in gpus if _price(g) > 0]
+        try:
+            priced = sorted(priced, key=lambda g: type_sort_key(g.get("id", ""), _price(g)))
+        except Exception as exc:
+            logger.warning("[PodManager] launch_order_report: ranking failed (%s) — using catalog order.", exc)
+
+        ranked: list[dict[str, Any]] = []
+        for g in priced:
+            p = _price(g)
+            b = type_avg_boot_seconds(g.get("id", ""))
+            sc = type_score(g.get("id", ""))
+            eff = effective_price(p, b)
+            ranked.append({
+                "label": g.get("label") or g.get("id"),
+                "gpu_id": g.get("id"),
+                "vram_gb": g.get("vram_gb"),
+                "price": round(p, 2),
+                "score": round(sc, 3),
+                "corrected": round(sc - COST_WEIGHT * eff, 3),
+                "avg_boot_s": round(b, 1) if b else None,
+            })
+        return {"attempt_order": list(self._last_launch_order), "ranked": ranked}
 
     async def get_account(self) -> dict[str, Any]:
         """Verify the API key's account link.
@@ -1603,6 +1662,16 @@ class RunPodManager:
         total_attempts = len(options)
         logger.info("[PodManager] Option ladder (performance order, VRAM floor applied): %s",
                     [f"{g['label']} @{c}=${_pair_price(g, c):.2f}" for g, c in options[:8]] + (["..."] if len(options) > 8 else []))
+        # Mods_to_make.md line 5 (2026-09-28): record the EXACT launch attempt
+        # order (the ladder the app iterates) for the generation card's GPU button.
+        try:
+            self._last_launch_order = [
+                {"label": g.get("label") or g.get("id"), "cloud": c,
+                 "price": round(_pair_price(g, c), 2), "vram_gb": g.get("vram_gb")}
+                for g, c in options
+            ]
+        except Exception as _lo_exc:
+            logger.info("[PodManager] Could not record the launch attempt order (%s).", _lo_exc)
         last_error = "unknown error"
         for attempt_idx, (gpu, cloud_type) in enumerate(options, start=1):
             body = {

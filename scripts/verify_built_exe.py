@@ -114,6 +114,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("node class name on executing (2026-09-26)", "node_class", "string"),
     ],
     "backend.runpod_manager": [
+        # 2026-09-28 (Mods_to_make.md line 5): the GPU launch-order report for the
+        # generation card's GPU button (the exact attempt order + the full ranked
+        # catalog).
+        ("gpu launch-order report (2026-09-28)", "launch_order_report", "name"),
+        ("gpu launch-order report doc (2026-09-28)", "The GPU launch-order report for the generation card's GPU button", "string"),
         # 2026-09-24 (Mods_to_make.md line 19): stray-pod scanner — READ-ONLY
         # account pod list + one-pod termination for pods the session does not
         # own (seen live need: the user had to open the RunPod console to
@@ -317,6 +322,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall history success resets chain (2026-09-26)", "consecutive-stall chain is reset", "string"),
     ],
     "backend.main": [
+        # 2026-09-28 (Mods_to_make.md line 5): the GPU launch-order endpoint.
+        ("gpu launch-order endpoint (2026-09-28)", "/api/gpu/launch-order", "string"),
         # 2026-09-27 (fix, seen live): the stall relay is deduped per pod session
         # (the pod keeps the stalled flag set, so every poll re-relayed it and
         # inflated the GPU stall counter).
@@ -401,6 +408,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("character name resolution in chat (2026-09-27)", "_with_character_refs", "name"),
     ],
     "backend.assistant": [
+        # 2026-09-28 (Mods_to_make.md line 7): characters/body types are NEVER
+        # used unless the user explicitly asks.
+        ("characters never used unless asked (2026-09-28)", "NEVER USE A CHARACTER OR BODY TYPE UNLESS THE USER ASKS", "string"),
+        # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
+        # before every plan.
+        ("app-state final fetch round (2026-09-28)", "in the FINAL fetch round", "string"),
         # 2026-09-25 (regression fix, seen live run ag_68886e79ba86): the AI
         # emitted add_model with only a url, so the LoRAs typed as checkpoints.
         # The instruction now requires filename + model_type on every add_model.
@@ -669,7 +682,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("worth-your-attention part (2026-09-25)", "WORTH YOUR ATTENTION", "string"),
         # 2026-09-25 (user mandates after the live salvage): silent agreement +
         # mandatory approval cards before any save claim.
-        ("silent-agreement rule (2026-09-25)", "SILENT AGREEMENT", "string"),
+        # 2026-09-28 (Mods_to_make.md line 33): the SILENT AGREEMENT rule was
+        # REMOVED — silence is NOT agreement. NEGATIVE CHECK: the old rule string
+        # must be ABSENT from the bundled module (a stale .pyc would still carry
+        # it, so this absence IS the freshness proof).
+        ("silent-agreement rule REMOVED (2026-09-28)", "SILENT AGREEMENT", "absent"),
         ("edits-before-save-claim rule (2026-09-25)", "EDITS ARE MANDATORY BEFORE ANY SAVE CLAIM", "string"),
         # 2026-09-25 (Mods_to_make.md "Now" line 15): an image-analysis reply
         # may ONLY propose approval cards — never an app-plan block or a
@@ -783,6 +800,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("check history before fetching (2026-09-27)", "CHECK THE CONVERSATION HISTORY BEFORE YOU FETCH", "string"),
     ],
     "backend.context_fetchers": [
+        # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
+        # before every plan (moved out of ROUND 1).
+        ("app-state final fetch round (2026-09-28)", "FINAL ROUND (immediately", "string"),
         # 2026-09-25 (regression fix, seen live): a generation request must fetch
         # the settings/prompting/LoRA guidance too, not just the essentials —
         # yesterday's always-sent block carried it, the fetch map did not.
@@ -1078,6 +1098,13 @@ def main() -> int:
     # (the 2026-09-24 build hit exactly this false alarm). Data files are
     # verified by reading the dist copy directly instead.
     data_file_markers = [
+        # 2026-09-28 (Mods_to_make.md lines 7 + 9): the knowledge mirror carries
+        # the same two rules.
+        ("dist/assistant_knowledge.md", "NEVER USE A CHARACTER OR BODY TYPE UNLESS"),
+        ("dist/assistant_knowledge.md", "FINAL ROUND (immediately before the plan)"),
+        # 2026-09-28 (Mods_to_make.md line 11): the pod-side helper skips a live
+        # download of a file already present (source bundled as data).
+        ("backend/pod_status_helper.py", "skipping redundant download"),
         ("dist/assistant_knowledge.md", "NO EXAMPLES IN THE INSTRUCTIONS"),
         ("dist/assistant_knowledge.md", "14.6b The realismByStableYogi family"),
         ("dist/assistant_knowledge.md", "READ EVERY MODEL BEFORE CHOOSING"),

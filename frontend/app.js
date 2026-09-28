@@ -61,6 +61,12 @@ let assistantModelVision = true;   // assume vision until the model list loads
 // The filenames of images generated in THIS conversation (inline cards), in
 // order. Cleared on Clear chat. Used by the include-images feature.
 let conversationInlineImages = [];
+// Mods_to_make.md line 19 (2026-09-28): Clear must STOP the in-flight AI
+// connection. activeChatAbort aborts the current chat stream; chatAbortGen is
+// bumped on Clear so any late SSE event from the aborted request is ignored
+// (never streamed into the app, never added to the next request's history).
+let activeChatAbort = null;
+let chatAbortGen = 0;
 // Max images attached per message (matches the Experiment Viewer's cap) so a
 // long conversation never sends an unaffordable payload.
 const INCLUDE_IMAGES_MAX = 8;
@@ -909,6 +915,9 @@ function _markActiveJobFailed() {
 function wireProgressCard(root) {
     const logsBtn = root.querySelector(".open-logs-btn");
     if (logsBtn) logsBtn.addEventListener("click", () => openDiagnostics("app"));
+    // Mods_to_make.md line 5 (2026-09-28): the GPU name opens the launch-order window.
+    const gpuBtn = root.querySelector(".gen-gpu-btn");
+    if (gpuBtn) gpuBtn.addEventListener("click", openGpuOrderWindow);
     const stallTerm = root.querySelector(".stall-terminate");
     if (stallTerm) stallTerm.addEventListener("click", terminatePod);
     const reopen = root.querySelector(".stall-reopen-btn");
@@ -958,12 +967,26 @@ function _updateProgressGpuLine(status) {
     if (!root) return;
     const nameEl = root.querySelector(".gen-gpu-name");
     const specsEl = root.querySelector(".gen-gpu-specs");
+    const cloudEl = root.querySelector(".gen-gpu-cloud");
     if (!nameEl || !specsEl) return;
     const label = (status && status.gpu_label) || "";
     if (!label) {
         nameEl.hidden = true; nameEl.textContent = "";
         specsEl.hidden = true; specsEl.textContent = "";
+        if (cloudEl) { cloudEl.hidden = true; cloudEl.textContent = ""; }
         return;
+    }
+    // Mods_to_make.md line 15 (2026-09-28): the Secure/Community cloud tag under
+    // the GPU name (the same circled pill the reliability panel uses).
+    if (cloudEl) {
+        const cloud = String((status && status.cloud_type) || "").toLowerCase();
+        if (cloud === "secure" || cloud === "community") {
+            cloudEl.textContent = cloud;
+            cloudEl.hidden = false;
+        } else {
+            cloudEl.hidden = true;
+            cloudEl.textContent = "";
+        }
     }
     // Line 1: the GPU name only (strip any " · N GB VRAM" suffix the label may carry).
     const name = label.split(" · ")[0].trim() || label;
@@ -1116,6 +1139,8 @@ function handleBootProgress(data) {
             // Mods_to_make.md line 7 (2026-09-27): the narrower card cannot fit
             // the model name + size + speed on one line, so split into TWO lines:
             // line 1 = the model being downloaded, line 2 = GB + speed.
+            // Mods_to_make.md line 21 (2026-09-28): line 1 is its own element so a
+            // too-long model name ellipsizes instead of wrapping.
             const line1 = data.current_file ? `Downloading ${data.current_file}` : "";
             const bits2 = [];
             if (data.total_mb) {
@@ -1123,7 +1148,19 @@ function handleBootProgress(data) {
                 bits2.push(`${fmt(data.downloaded_mb || 0)} / ${fmt(data.total_mb)}`);
             }
             if (data.speed_mbs) bits2.push(`${Math.round(data.speed_mbs)} MB/s`);
-            dlDetail.textContent = [line1, bits2.join(" · ")].filter(Boolean).join("\n");
+            dlDetail.replaceChildren();
+            if (line1) {
+                const n = document.createElement("div");
+                n.className = "setup-dl-name";
+                n.textContent = line1;
+                dlDetail.appendChild(n);
+            }
+            if (bits2.length) {
+                const m = document.createElement("div");
+                m.className = "setup-dl-meta";
+                m.textContent = bits2.join(" · ");
+                dlDetail.appendChild(m);
+            }
         }
     } else if (/installing custom nodes|launching comfyui/i.test(stage)) {
         // Models are done once the pod moves past the download stage.
@@ -7159,6 +7196,72 @@ function initPromptViewer() {
     if (ov) ov.addEventListener("click", (e) => { if (e.target === ov) closePromptViewer(); });
 }
 
+/* Mods_to_make.md line 5 (2026-09-28): the generation card's GPU name opens a
+   window showing (a) the exact order the app tried to launch GPUs and (b) every
+   GPU the app sees ranked by the corrected score. */
+function gpuOrderRow(rank, name, meta) {
+    const row = document.createElement("div");
+    row.className = "gpu-order-row";
+    const r = document.createElement("span");
+    r.className = "gpu-order-rank";
+    r.textContent = `${rank}.`;
+    const n = document.createElement("span");
+    n.className = "gpu-order-name";
+    n.textContent = name || "—";
+    const m = document.createElement("span");
+    m.className = "gpu-order-meta";
+    m.textContent = meta;
+    row.append(r, n, m);
+    return row;
+}
+
+async function openGpuOrderWindow() {
+    const overlay = $("gpu-order-overlay");
+    if (!overlay) return;
+    overlay.hidden = false;
+    const attemptsBox = $("gpu-order-attempts");
+    const rankedBox = $("gpu-order-ranked");
+    if (attemptsBox) attemptsBox.innerHTML = '<div class="gpu-order-empty">Loading…</div>';
+    if (rankedBox) rankedBox.innerHTML = '<div class="gpu-order-empty">Loading…</div>';
+    try {
+        const res = await api("/api/gpu/launch-order");
+        const attempts = Array.isArray(res?.attempt_order) ? res.attempt_order : [];
+        const ranked = Array.isArray(res?.ranked) ? res.ranked : [];
+        if (attemptsBox) {
+            attemptsBox.replaceChildren();
+            if (!attempts.length) {
+                attemptsBox.innerHTML = '<div class="gpu-order-empty">No launch recorded yet this session.</div>';
+            } else {
+                attempts.forEach((a, i) => attemptsBox.appendChild(gpuOrderRow(
+                    i + 1, a.label,
+                    `${String(a.cloud || "").toLowerCase()} · $${Number(a.price || 0).toFixed(2)}/hr${a.vram_gb ? " · " + a.vram_gb + " GB" : ""}`,
+                )));
+            }
+        }
+        if (rankedBox) {
+            rankedBox.replaceChildren();
+            if (!ranked.length) {
+                rankedBox.innerHTML = '<div class="gpu-order-empty">No GPUs available.</div>';
+            } else {
+                ranked.forEach((g, i) => rankedBox.appendChild(gpuOrderRow(
+                    i + 1, g.label,
+                    `corrected ${Number(g.corrected || 0).toFixed(3)} · score ${Number(g.score || 0).toFixed(2)} · $${Number(g.price || 0).toFixed(2)}/hr${g.avg_boot_s ? " · boot " + g.avg_boot_s + "s" : ""}`,
+                )));
+            }
+        }
+    } catch (err) {
+        const msg = err?.message || String(err);
+        if (attemptsBox) attemptsBox.innerHTML = `<div class="gpu-order-empty">Could not load: ${msg}</div>`;
+        if (rankedBox) rankedBox.replaceChildren();
+    }
+}
+
+function initGpuOrderWindow() {
+    $("gpu-order-close")?.addEventListener("click", () => { const o = $("gpu-order-overlay"); if (o) o.hidden = true; });
+    const ov = $("gpu-order-overlay");
+    if (ov) ov.addEventListener("click", (e) => { if (e.target === ov) ov.hidden = true; });
+}
+
 function appendInlineImageCards(files) {
     const box = $("assistant-messages");
     if (!box || !Array.isArray(files) || !files.length) return;
@@ -8065,6 +8168,14 @@ async function init() {
 
     // ---- Clear chat button (2026-09-21): wipe the conversation and start fresh ----
     $("assistant-clear")?.addEventListener("click", () => {
+        // Mods_to_make.md line 19 (2026-09-28): STOP the in-flight AI connection.
+        // Abort the current stream and bump the generation so any late event from
+        // the aborted request is ignored (never streamed, never added to history).
+        chatAbortGen += 1;
+        if (activeChatAbort) {
+            try { activeChatAbort.abort(); } catch (e) { /* ignore */ }
+            activeChatAbort = null;
+        }
         assistantHistory.length = 0;   // API history (sent with the next request)
         transcriptLines.length = 0;    // Copy-transcript buffer
         // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): a fresh chat has
@@ -9707,6 +9818,9 @@ async function init() {
         const input = $("assistant-input");
         const text = input.value.trim();
         if (!text) return;
+        // Mods_to_make.md line 19 (2026-09-28): capture the abort generation so a
+        // Clear during this stream makes the catch ignore the aborted request.
+        const myGen = chatAbortGen;
         input.value = "";
         // Remember the latest user request — the browse_models prereq gate
         // checks that there IS a real user request to base the search on
@@ -9888,9 +10002,14 @@ async function init() {
             // Consume the SSE stream from the backend. The ask-AI pane sets
             // pendingAssistantImageData right before calling the send bridge —
             // when set, the picture rides along (one-shot; cleared right after).
+            // Mods_to_make.md line 19 (2026-09-28): a fresh AbortController per
+            // send; Clear aborts it so no further data is received or streamed.
+            const controller = new AbortController();
+            activeChatAbort = controller;
             const resp = await fetch("/api/assistant/chat/stream", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
+                signal: controller.signal,
                 body: JSON.stringify({
                     message: text,
                     history: safeHistory,
@@ -9940,6 +10059,9 @@ async function init() {
             };
 
             while (true) {
+                // Mods_to_make.md line 19 (2026-09-28): if Clear happened, stop
+                // reading immediately — nothing more is streamed into the app.
+                if (myGen !== chatAbortGen) { try { await reader.cancel(); } catch (e) { /* ignore */ } break; }
                 const { value, done: streamDone } = await reader.read();
                 if (streamDone) break;
                 buffer += decoder.decode(value, { stream: true });
@@ -10364,6 +10486,13 @@ async function init() {
             statusEl.remove();
             for (const t of thinkingBlocks) t.toggle.remove();
             for (const s of streamSegs) s.el.remove();
+            // Mods_to_make.md line 19 (2026-09-28): a Clear-aborted stream is NOT
+            // an error — clean up silently and add nothing to history.
+            if (myGen !== chatAbortGen || (err && err.name === "AbortError")) {
+                console.log("[Dashboard] Chat stream aborted by Clear — no reply added.");
+                box.scrollTop = box.scrollHeight;
+                return;
+            }
             const errEl = document.createElement("div");
             errEl.className = "msg msg-err";
             errEl.textContent = `Assistant error: ${msg}`;
@@ -10787,5 +10916,6 @@ async function addCustomNode() {
 // PROMPT VIEWER (user request 2026-09-26): wire the modal's buttons once at
 // startup (top-level, so it works regardless of which pane opened it).
 initPromptViewer();
+initGpuOrderWindow();
 
 init();
