@@ -2951,9 +2951,11 @@ body.resizing .topbar { transition: none; }
     flex-direction: column;
     /* Tight vertical rhythm (user request 2026-09-28): the GPU info is now
        absolutely positioned, so the header row is only as tall as the title and
-       the column headers sit right under it. */
-    gap: 6px;
-    padding: 8px 14px 6px 16px;
+       the column headers sit right under it. A few px of gap keeps a hair of
+       breathing room above the column headers; the bottom pad gives the columns
+       a little space while the Open Logs button stays flush at the bottom. */
+    gap: 9px;
+    padding: 8px 14px 10px 16px;
     margin: 0;
     border-radius: 14px;
     background: rgba(14, 18, 28, 0.6);
@@ -3048,7 +3050,7 @@ body.resizing .topbar { transition: none; }
 .gen-logs-row {
     position: absolute;
     right: 14px;
-    bottom: 6px;
+    bottom: 0;
     margin: 0;
 }
 .open-logs-btn {
