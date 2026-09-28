@@ -2103,6 +2103,12 @@ async function startPod(fallbackStrategy = null) {
         .filter((g) => g.cost_per_hr > 0 && !gpuFullyBlacklisted(g))
         .sort(gpuPerfCompare);
     const autoSelected = !gpuId || !chosen.id;
+    // AUTO-SELECT TRACKING (fix 2026-09-27): record whether THIS launch used an
+    // app auto-pick (true) or a GPU the user chose by hand (false). The flag is
+    // read on pod termination to decide whether to clear the dropdown so the
+    // next launch auto-selects again. Set it on BOTH branches so a stale "true"
+    // left by an earlier failed launch can never clear a later manual pick.
+    state.gpuAutoSelected = autoSelected;
     if (autoSelected) {
         const pool = usableGpus();
         const pick = pool[0];
@@ -2113,7 +2119,6 @@ async function startPod(fallbackStrategy = null) {
             const why = pick.score_label === "proven" ? "proven reliable"
                 : pick.score_label === "poor" ? "poor record — last resort"
                 : "untested — cheapest first";
-            state.gpuAutoSelected = true;   // cleared when the pod terminates
             log(`Auto-selected GPU: ${pick.label} (${why}, score ${Number(pick.success_ratio || 0.5).toFixed(2)}); the backend enforces the VRAM floor and skips blacklisted clouds.`, "ok");
         }
     }
@@ -9658,6 +9663,14 @@ async function init() {
                     // the user has selected in the dropdown so the agent's
                     // launch_pod uses it. The AI can never choose a GPU.
                     const userGpuId = $("gpu-select") ? $("gpu-select").value || "" : "";
+                    // AUTO-SELECT TRACKING (fix 2026-09-27, seen live 18:46 run):
+                    // when the agent runs with NO GPU in the dropdown, the backend
+                    // auto-picks one and updatePodUi() then writes that GPU into
+                    // the dropdown. Mark it as auto-selected so the termination
+                    // reset clears the dropdown and the NEXT run auto-selects
+                    // again. A GPU the user picked by hand (non-empty dropdown)
+                    // is preserved (flag stays false).
+                    state.gpuAutoSelected = !userGpuId;
                     // PERSISTED TOGGLE (2026-09-22): send the user's pre-built
                     // ComfyUI image choice with every agent run so the agent's
                     // launch_pod uses the SAME image the user picked in the UI
