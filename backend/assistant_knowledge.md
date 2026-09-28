@@ -1156,6 +1156,17 @@ missed, seen live on a 3-image queue plan), and only if ALL of that fails,
 asks the model ONCE to resend the same proposals as valid JSON before giving
 up.
 
+UNBALANCED PLAN RECOVERY (2026-09-28): if an app-plan block is present but its
+JSON is missing its FINAL closing brace (the block was cut off mid-object — the
+live shape was 38 open vs 37 close braces with an even number of quotes), the
+backend now runs the SAME repair on the raw block and USES the repaired plan
+instead of dropping it. So a plan that is one brace short is recovered, not
+lost. The retry message (when a block is still unusable) now names BOTH common
+causes: (1) an INCOMPLETE JSON object (a missing closing brace or bracket), and
+(2) a literal double-quote inside a string value. Always emit a COMPLETE,
+balanced JSON object — count every { and [ and make sure each has its matching
+} or ].
+
 **The plan is NEVER silently dropped.** If an app-plan block is present but
 still cannot be parsed after the repair + one retry, the backend passes the raw
 block text to the dashboard, which renders a visible "The AI's plan could not

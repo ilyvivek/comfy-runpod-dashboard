@@ -437,6 +437,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
         # before every plan.
         ("app-state final fetch round (2026-09-28)", "in the FINAL fetch round", "string"),
+        # 2026-09-28 (plan-drop fix): an app-plan block missing its final closing
+        # brace is now REPAIRED and used instead of dropped, and the retry
+        # message names both common causes.
+        ("unbalanced plan recovery (2026-09-28)", "Plan block was UNBALANCED (missing a closing brace)", "string"),
+        ("retry names both JSON causes (2026-09-28)", "TWO COMMON CAUSES", "string"),
         # 2026-09-25 (regression fix, seen live run ag_68886e79ba86): the AI
         # emitted add_model with only a url, so the LoRAs typed as checkpoints.
         # The instruction now requires filename + model_type on every add_model.
@@ -614,7 +619,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # fence is honestly flagged (the old parser treated it as prose and the
         # retry message lied), and name-only steps are caught BEFORE the
         # AgentLoop fails mid-run.
-        ("markdown-plan fence fallback (2026-09-22)", "it contained Markdown/YAML text", "string"),
+        ("markdown-plan fence fallback (2026-09-22)", "the app-plan block's JSON was INCOMPLETE", "string"),
         ("plan step-shape validator (2026-09-22)", "_normalize_plan_steps", "name"),
         ("unrunnable-step honest retry (2026-09-22)", "UNRUNNABLE step(s)", "string"),
         # SESSION 99 (2026-09-23, user-approved after run-1 analysis): LOW
@@ -1125,6 +1130,9 @@ def main() -> int:
         # the same two rules.
         ("dist/assistant_knowledge.md", "NEVER USE A CHARACTER OR BODY TYPE UNLESS"),
         ("dist/assistant_knowledge.md", "FINAL ROUND (immediately before the plan)"),
+        # 2026-09-28 (plan-drop fix): the knowledge mirror documents the
+        # unbalanced-plan recovery + the two-cause retry message.
+        ("dist/assistant_knowledge.md", "UNBALANCED PLAN RECOVERY (2026-09-28)"),
         # 2026-09-28 (Mods_to_make.md line 11): the pod-side helper skips a live
         # download of a file already present (source bundled as data).
         ("backend/pod_status_helper.py", "skipping redundant download"),

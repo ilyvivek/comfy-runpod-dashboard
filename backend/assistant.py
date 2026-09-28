@@ -3747,18 +3747,42 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
         fence_match = _PLAN_FENCE_RE.search(reply)
         if fence_match and fence_match.group(1).strip():
             raw_fence = fence_match.group(1).strip()
-            logger.warning(
-                "[Assistant] An app-plan fence is present but its content is NOT JSON (starts with: %.120r) — flagging for an honest retry.",
-                raw_fence,
+            # UNBALANCED-BLOCK RECOVERY (2026-09-28, seen live): the model
+            # sometimes emits a plan whose JSON is missing its FINAL closing
+            # brace (the block is cut off mid-object — e.g. 38 open vs 37
+            # close braces, quotes even). _find_fenced_blocks rejects an
+            # unbalanced object, so the block never reached the repair path
+            # below and the WHOLE plan was dropped ("could not be decoded").
+            # Try the SAME best-effort repair here (json_repair closes the
+            # missing brace); if it yields a usable plan, feed the raw text
+            # into the normal plan loop (which repairs + normalizes it)
+            # instead of dropping the plan.
+            _recovered = _repair_actions_json(raw_fence)
+            _recovered_ok = (
+                (isinstance(_recovered, dict) and isinstance(_recovered.get("plan"), list))
+                or (isinstance(_recovered, list) and _recovered
+                    and all(isinstance(_it, dict) for _it in _recovered))
             )
-            logger.warning(
-                "[Assistant] REJECTED PLAN BLOCK — diagnosis: %s. Full raw block follows so the exact break is visible:\n%s",
-                _diagnose_plan_block(raw_fence), raw_fence,
-            )
-            cleaned = _PLAN_FENCE_RE.sub("", reply).strip()
-            return cleaned, [], True, (
-                "the app-plan block did not contain ONE JSON object — it contained Markdown/YAML text"
-            ), [], raw_fence
+            if _recovered_ok:
+                logger.warning(
+                    "[Assistant] Plan block was UNBALANCED (missing a closing brace) — REPAIRING it instead of dropping the plan. Diagnosis: %s",
+                    _diagnose_plan_block(raw_fence),
+                )
+                plan_blocks = [(raw_fence, 0, 0)]
+            else:
+                logger.warning(
+                    "[Assistant] An app-plan fence is present but its content is NOT JSON (starts with: %.120r) — flagging for an honest retry.",
+                    raw_fence,
+                )
+                logger.warning(
+                    "[Assistant] REJECTED PLAN BLOCK — diagnosis: %s. Full raw block follows so the exact break is visible:\n%s",
+                    _diagnose_plan_block(raw_fence), raw_fence,
+                )
+                cleaned = _PLAN_FENCE_RE.sub("", reply).strip()
+                return cleaned, [], True, (
+                    "the app-plan block's JSON was INCOMPLETE — it was missing a closing brace or "
+                    "bracket (the block was cut off before the object closed)"
+                ), [], raw_fence
 
     # ---- PLAN BLOCKS (merge every app-plan block; the model should emit one) ----
     plan: list[dict[str, Any]] = []
@@ -3778,7 +3802,7 @@ def _extract_actions(reply: str) -> tuple[str, list[dict[str, Any]], bool, str, 
             # dropped (a dropped plan = no approval card = the user can't
             # approve).
             repaired = _repair_actions_json(json_text)
-            if isinstance(repaired, dict):
+            if isinstance(repaired, (dict, list)):
                 parsed_plan = repaired
                 logger.info("[Assistant] Plan JSON REPAIRED (original parser error: %s).", error_text)
                 error_text = ""
@@ -4642,11 +4666,13 @@ async def chat(
                         else "app-actions fenced block contains exactly ONE complete JSON object like "
                         '{"actions": [ ... ]} with no text and no extra braces after the final closing brace.'
                     )
-                    + " CRITICAL (2026-09-21): the most common cause is a literal double-quote "
-                    'character (") inside a prompt/note/url string value, which terminates the '
-                    "JSON string early and breaks the whole block. REWRITE every string value so "
-                    'it contains NO double-quote characters at all — use single quotes or '
-                    'parentheses for emphasis, never wrap words in "quotes".'
+                    + " TWO COMMON CAUSES — CHECK BOTH: (1) the JSON was INCOMPLETE — a missing "
+                    "closing brace or bracket, i.e. the block was cut off before the object closed. "
+                    "Count every { and [ and make sure each has its matching } or ]; the object must "
+                    "end with the plan array closed, then the top-level object closed. "
+                    '(2) a literal double-quote character (") inside a prompt/note/url string value, '
+                    "which terminates the JSON string early. REWRITE every string value so it contains "
+                    "NO double-quote characters at all — use single quotes or parentheses for emphasis."
                 )})
                 _prompt_labels.append("Retry instruction — fix the JSON block")
                 attempt -= 1
@@ -4966,11 +4992,13 @@ async def chat_stream(
                                 '{"actions": [ ... ]} or {"plan": [ ... ]} with no text and no extra braces '
                                 "after the final closing brace."
                             )
-                            + " CRITICAL (2026-09-21): the most common cause is a literal double-quote "
-                            'character (") inside a prompt/note/url string value, which terminates the '
-                            "JSON string early and breaks the whole block. REWRITE every string value so "
-                            'it contains NO double-quote characters at all — use single quotes or '
-                            'parentheses for emphasis, never wrap words in "quotes".'
+                            + " TWO COMMON CAUSES — CHECK BOTH: (1) the JSON was INCOMPLETE — a missing "
+                            "closing brace or bracket, i.e. the block was cut off before the object closed. "
+                            "Count every { and [ and make sure each has its matching } or ]; the object must "
+                            "end with the plan array closed, then the top-level object closed. "
+                            '(2) a literal double-quote character (") inside a prompt/note/url string value, '
+                            "which terminates the JSON string early. REWRITE every string value so it contains "
+                            "NO double-quote characters at all — use single quotes or parentheses for emphasis."
                         )})
                         _prompt_labels.append("Retry instruction — fix the JSON block")
                         attempt -= 1
