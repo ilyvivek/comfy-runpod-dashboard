@@ -462,9 +462,14 @@ async def self_correct_generation_failure(job: dict[str, Any], error: str) -> di
         "- A model missing on the pod: add_model the missing file, then build_workflow.\n"
         "- A workflow/model mismatch: build_workflow from the queued models.\n"
         "- ComfyUI not ready / pod gone: launch_pod again.\n\n"
-        "You do NOT have the app state pre-loaded. FETCH what you need FIRST with a "
-        "```context-fetch block (e.g. pod_state, logs_tail, model_get for the failed model), "
-        "then emit your fix."
+        "You do NOT have the app state pre-loaded. FETCH what you need in ONE round with a "
+        "```context-fetch block (pod_state, queue_state, logs_tail, and model_get for the "
+        "failed model), then emit your fix.\n\n"
+        "HARD RULE — ONE FETCH ROUND ONLY: after that single round you MUST emit your fix "
+        "actions or the text 'give up'. Do NOT request the same fetchers again — their results "
+        "are already in this conversation above. Re-fetching the same state wastes the whole "
+        "budget and ends with no fix (seen live 2026-09-28: 8 rounds of pod_state/queue_state/"
+        "logs_tail produced no fix). If the state does not reveal a fix, say 'give up'."
     )
     fix = await _call_model(session, prompt)
     if fix.get("error"):

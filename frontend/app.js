@@ -512,25 +512,17 @@ function updatePodUi(status) {
         if (activeProgressCard) freezeProgressCard("ended");
     }
 
-    // SYNC THE GPU DROPDOWN TO THE ACTUAL RUNNING GPU (user report 2026-08-25):
-    // the backend's ladder can start a CHEAPER GPU than the one the plan
-    // proposed (V100 $0.19 suggested → RTX 3070 $0.13 actually started). The
-    // dropdown must reflect reality, not the proposal. Locked while a pod is
-    // active so the selection can't drift from the running pod.
-    if (["running", "creating", "starting"].includes(status.status) && status.gpu_label) {
-        const sel = $("gpu-select");
-        const opt = [...sel.options].find((o) => (o.textContent || "").includes(status.gpu_label));
-        if (opt) {
-            sel.value = opt.value;
-            // Show the ACTUAL running cost, not the catalog's display price
-            // (fix 2026-08-27, seen live: the dropdown showed $0.83 but the
-            // deployed pod billed $0.49 — the catalog price is the secure rate,
-            // the ladder may deploy on community at a different rate).
-            if (status.cost_per_hr) {
-                opt.textContent = `${status.gpu_label} — $${status.cost_per_hr.toFixed(2)}/hr (running)`;
-            }
-        }
-        sel.disabled = true;
+    // GPU DROPDOWN — NEVER AUTO-WRITE (user mandate 2026-09-28): the app must
+    // NOT write an auto-selected (or merely RUNNING) GPU into the dropdown.
+    // Writing it made the NEXT run read it back as a MANUAL pick and force that
+    // GPU to the front of the ladder — so once an expensive GPU landed there
+    // (e.g. because the cheap ones were sold out), every later run reused it
+    // ("it keeps selecting super expensive GPUs"). The dropdown now holds ONLY
+    // a GPU the user picked by hand; the RUNNING GPU is shown on the generation
+    // card's GPU line and in the launch-order window instead. The dropdown is
+    // still locked while a pod is active so a hand-pick cannot drift.
+    if (["running", "creating", "starting"].includes(status.status)) {
+        $("gpu-select").disabled = true;
     } else {
         $("gpu-select").disabled = false;
     }
@@ -2354,7 +2346,10 @@ async function startPod(fallbackStrategy = null) {
         if (pick) {
             gpuId = pick.id;
             chosen = pick;
-            gpuSel.value = pick.id;
+            // NEVER WRITE THE AUTO-PICK INTO THE DROPDOWN (user mandate
+            // 2026-09-28): the pick is sent to the backend as this launch's
+            // gpu_id, but the dropdown itself stays EMPTY so the next run can
+            // never mistake an auto-selected GPU for a manual pick.
             const why = pick.score_label === "proven" ? "proven reliable"
                 : pick.score_label === "poor" ? "poor record — last resort"
                 : "untested — cheapest first";

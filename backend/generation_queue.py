@@ -44,6 +44,12 @@ logger = logging.getLogger("GenQueue")
 # hopeless job cannot loop forever.
 MAX_JOB_SELF_CORRECT = 2
 
+# PHANTOM-DOWNLOAD REPORT (fix 2026-09-28, seen live 14:08 run): the settle
+# guard must never block a job on a stale "active" entry that shows no real
+# progress. Each such filename is reported ONCE (not on every 5 s poll) so the
+# phantom is diagnosable from the log alone.
+_PHANTOM_DL_LOGGED: set[str] = set()
+
 
 @dataclass
 class GenerationJob:
@@ -512,23 +518,38 @@ class GenerationQueue:
                 return
             total_f = float(total) if isinstance(total, (int, float)) and total else 0.0
             dl_f = float(downloaded) if isinstance(downloaded, (int, float)) else 0.0
-            # STALE-ENTRY GUARD (fix 2026-09-24, seen live 21:31 run pod
-            # ryolkpjapdnkk5 / job qj_e9a85d3e9668): the pod-side boot watcher
-            # can leave a file entry in status "active" FOREVER after the
-            # download actually finished (its reporter kept listing
-            # wetness_krea2_loraholic at 100% / 0 MB/s, and a second stale copy
-            # showed 0% 0/0 MB at 0 MB/s). The settle-wait then blocked the
-            # whole job for its full 300 s timeout while the image sat ready
-            # to render. An entry counts as ACTIVELY downloading only when it
-            # shows real progress data (bytes, total, or speed) AND is not
-            # already complete. Complete (100%) or all-zero stale entries are
-            # IGNORED — this never kills anything; it only stops the queue's
-            # own wait-guard from blocking on phantom downloads.
+            # STALE-ENTRY GUARD (fix 2026-09-24; HARDENED 2026-09-28, seen live
+            # 14:08 run pod i9tmrdap9d3u0p / job qj_fc93cc6897b8): the pod-side
+            # watcher can leave a file entry in status "active" FOREVER after
+            # the download actually finished. The 14:08 job sat ~2 minutes
+            # AFTER ComfyUI was ready — "waiting for
+            # thickthighssaveliveskrea.safetensors to finish downloading: 0%
+            # (218/0 MB at 0 MB/s)" — because the old guard only ignored an
+            # entry when downloaded AND total AND speed were ALL zero; this
+            # leftover reported 218 MB with NO total and NO speed, so it looked
+            # live forever and the settle-wait blocked to its full 300 s
+            # timeout (the user terminated the pod before it ever submitted).
+            #
+            # REAL-PROGRESS RULE: an entry counts as STILL DOWNLOADING only
+            # with real evidence of progress — a known total with a partial
+            # byte count (0 < downloaded < total), OR a non-zero speed. A
+            # complete file (downloaded >= total) and a phantom entry (bytes
+            # but no total and no speed) are BOTH ignored. This never kills
+            # anything — it only stops the queue's own wait-guard from blocking
+            # on a download that is not actually happening.
             speed_f = float(speed) if isinstance(speed, (int, float)) else 0.0
             if total_f > 0 and dl_f >= total_f:
                 return  # 100% complete — not in flight
-            if dl_f <= 0 and total_f <= 0 and speed_f <= 0:
-                return  # all-zero stale entry — no evidence of a real download
+            if not ((total_f > 0 and 0 < dl_f < total_f) or speed_f > 0):
+                if base not in _PHANTOM_DL_LOGGED:
+                    _PHANTOM_DL_LOGGED.add(base)
+                    logger.info(
+                        "[GenQueue] Ignoring a STALE 'active' download entry for %s "
+                        "(downloaded %.0f MB, total %.0f MB, speed %.0f MB/s — no real progress): "
+                        "it must not block the job.",
+                        base, dl_f, total_f, speed_f,
+                    )
+                return  # no real progress — treat as settled
             pct = int(round(100 * dl_f / total_f)) if total_f else 0
             active.append({
                 "name": base,
@@ -563,6 +584,41 @@ class GenerationQueue:
                 unique.append(a)
         return unique
 
+    async def _failed_downloads_for(self, needed_lower: set[str]) -> list[dict[str, Any]]:
+        """Which of the NEEDED model files the POD itself reported as FAILED
+        (fix 2026-09-28, seen live 13:15 run).
+
+        The live-download endpoint answers HTTP 200 ("queued") the moment aria2c
+        is started — an HTTP 200 is NOT a promise the file will arrive. When the
+        pod-side download later fails (dead URL, disk full, aria2c error) the
+        file never appears, and the queue used to sit in its 5-minute visibility
+        wait and then fail with a vague message. Reading the pod's OWN `failed`
+        list lets the queue fail fast with the pod-side reason. A file that is
+        also listed as `done` is NOT treated as failed (a successful retry wins).
+        Returns [{name, reason}] with names lowercased by basename.
+        """
+        from backend.runpod_manager import runpod_manager
+
+        failed: list[dict[str, Any]] = []
+        try:
+            live = await runpod_manager._poll_live_downloads() or {}
+        except Exception as exc:
+            logger.debug("[GenQueue] Live-download poll failed while checking for failures: %s", exc)
+            return failed
+
+        def _base(name: Any) -> str:
+            return str(name or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+        done_names = {_base(f.get("name")) for f in (live.get("done") or [])}
+        for f in live.get("failed") or []:
+            base = _base(f.get("name"))
+            if base and base in needed_lower and base not in done_names:
+                failed.append({
+                    "name": base,
+                    "reason": str(f.get("error") or f.get("reason") or "pod-side download failed"),
+                })
+        return failed
+
     async def _wait_downloads_settle(self, needed_lower: set[str], job_id: str, timeout_s: float = 300.0) -> None:
         """Wait until NONE of the needed model files is still actively downloading.
 
@@ -573,11 +629,21 @@ class GenerationQueue:
         until no needed filename reports status "active" in either pod download
         store. On timeout this submits anyway with a loud warning — the boot
         budget rule (AGENTS.md 5a) owns every early kill, never the queue.
+
+        A pod-side download FAILURE for a needed file (the pod's own `failed`
+        list) raises immediately so the job fails fast with the real reason
+        instead of waiting out the timeout (fix 2026-09-28).
         """
         dl_deadline = time.time() + timeout_s
         last_pct: dict[str, int] = {}
         waited = False
         while time.time() < dl_deadline:
+            failed_needed = await self._failed_downloads_for(needed_lower)
+            if failed_needed:
+                raise RuntimeError(
+                    "The pod could not download %d model file(s) this job needs: %s"
+                    % (len(failed_needed), ", ".join(f"{f['name']} ({f['reason']})" for f in failed_needed))
+                )
             active_needed = await self._active_downloads_for(needed_lower)
             if not active_needed:
                 if waited:
@@ -611,6 +677,30 @@ class GenerationQueue:
 
         if not job.models:
             return
+        # WAIT FOR A REAL POD (fix 2026-09-28, seen live 13:08 run): a job could
+        # reach here with a STALE proxy URL but NO pod id, so
+        # download_models_live returned its early "no pod to download onto"
+        # result and the job died instantly with the useless message
+        # "Live download failed: None". Wait for a pod that is genuinely up
+        # (with a heartbeat line every 5 min) — the queue is designed to persist
+        # across terminations and resume the moment a new pod is running.
+        waited = 0.0
+        while (
+            not runpod_manager.state.pod_id
+            or runpod_manager.state.status not in ("running", "starting", "creating")
+        ):
+            if waited == 0.0:
+                logger.info(
+                    "[GenQueue] Job %s has models to place but no pod is up (status=%s) — waiting for a pod before touching models.",
+                    job.job_id, runpod_manager.state.status,
+                )
+            await asyncio.sleep(5)
+            waited += 5.0
+            if waited % 300.0 == 0.0:
+                logger.info(
+                    "[GenQueue] Job %s still waiting for a pod (%.0f min so far, status=%s) — $0.00 idle cost while waiting.",
+                    job.job_id, waited / 60.0, runpod_manager.state.status,
+                )
         if not runpod_manager.state.proxy_base_url:
             raise RuntimeError("No pod proxy URL — cannot verify models.")
 

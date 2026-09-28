@@ -36,6 +36,17 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (Mods_to_make.md line 9): the queue-drain auto-terminate is
         # now a user toggle (default ON).
         ("auto-terminate on drain toggle (2026-09-27)", "Auto-terminate on queue drain", "string"),
+        # 2026-09-28 (Mods_to_make.md line 3, seen live 14:08 run): the settle
+        # guard no longer blocks on a stale "active" entry with no real progress
+        # (218/0 MB at 0 MB/s) — the job submits as soon as ComfyUI is ready.
+        ("phantom-download guard (2026-09-28)", "Ignoring a STALE 'active' download entry for", "string"),
+        # 2026-09-28: a pod-side download FAILURE now fails the job fast with the
+        # real reason instead of waiting out the 5-minute visibility timeout.
+        ("failed-download fast fail (2026-09-28)", "The pod could not download %d model file(s) this job needs", "string"),
+        ("failed-downloads helper (2026-09-28)", "_failed_downloads_for", "name"),
+        # 2026-09-28: the job waits for a REAL pod before touching models (the
+        # old path died instantly with "Live download failed: None").
+        ("wait for real pod before models (2026-09-28)", "has models to place but no pod is up", "string"),
     ],
     "backend.characters": [
         # 2026-09-27 (Mods_to_make.md line 11): saved "locked person" characters.
@@ -178,6 +189,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("tarball success detail (2026-09-24)", "ComfyUI source fetched via tarball", "string"),
         ("tarball failure diagnostic (2026-09-24)", "ComfyUI tarball attempt $attempt FAILED", "string"),
         ("git-clone fallback diagnostic (2026-09-24)", "using the git clone fallback", "string"),
+        # 2026-09-28 (Mods_to_make.md line 3): the live-download early return now
+        # carries the plural `errors` key (the queue logged "None" before).
+        ("live download key consistency (2026-09-28)", "No pod is running to download onto (the pod was terminated or never started).", "string"),
+        # 2026-09-28: the ladder relays which option it is trying (the boot light
+        # no longer looks frozen on "Launch template created").
+        ("ladder progress relay (2026-09-28)", "Trying ", "string"),
+        ("exhausted launch stage (2026-09-28)", "No GPU available (", "string"),
+        ("sold-out launch stage (2026-09-28)", "sold out (no capacity)", "string"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),
@@ -308,6 +327,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # Tier 0 prompt and runs the same context-fetch loop.
         ("agent uses shared Tier 0 (2026-09-25)", "build_system_prompt", "name"),
         ("agent context-fetch loop (2026-09-25)", "agent round %d/8: executed %d fetch(es)", "string"),
+        # 2026-09-28 (Mods_to_make.md line 3): the self-correct prompt now allows
+        # ONE fetch round only (8 rounds of the same fetchers produced no fix).
+        ("self-correct one-fetch-round rule (2026-09-28)", "HARD RULE — ONE FETCH ROUND ONLY", "string"),
+        ("self-correct no-refetch rule (2026-09-28)", "Do NOT request the same fetchers again", "string"),
     ],
     "backend.stall_history": [
         # 2026-09-26 (user mandate): the stall history was REDESIGNED — a URL is

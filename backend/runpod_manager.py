@@ -1674,6 +1674,21 @@ class RunPodManager:
             logger.info("[PodManager] Could not record the launch attempt order (%s).", _lo_exc)
         last_error = "unknown error"
         for attempt_idx, (gpu, cloud_type) in enumerate(options, start=1):
+            # LADDER PROGRESS (fix 2026-09-28, Mods_to_make.md line 3): the boot
+            # light used to sit on "Launch template created" for the WHOLE
+            # ladder, so a run walking many sold-out options looked FROZEN ("it
+            # just gets stuck at Launch template created"). Tell the dashboard
+            # which option is being tried right now. VISIBILITY ONLY — it does
+            # NOT change which GPUs are tried or their order (AGENTS.md 5a).
+            if on_boot:
+                try:
+                    await on_boot(
+                        1,
+                        f"Trying {gpu['label']} @ {cloud_type} (attempt {attempt_idx} of {total_attempts})",
+                        "active",
+                    )
+                except Exception as exc:
+                    logger.warning("[PodManager] Boot-progress callback failed for a ladder attempt: %s", exc)
             body = {
                 "name": f"comfy-ephemeral-{int(time.time())}",
                 "templateId": template_id,
@@ -1811,6 +1826,13 @@ class RunPodManager:
                 self.state.status = "error"
                 self.state.error = f"Selected GPU '{gpu_label}' is sold out right now."
                 logger.warning("[PodManager] Selected GPU '%s' is sold out — asking the user which fallback strategy to use. Raw last error: %s", gpu_label, _redact(last_error))
+                # FAILED BOOT STAGE (fix 2026-09-28): mark the launch light red
+                # instead of leaving it on "Launch template created" forever.
+                if on_boot:
+                    try:
+                        await on_boot(1, f"{gpu_label}: sold out (no capacity)", "failed")
+                    except Exception as exc:
+                        logger.warning("[PodManager] Boot-progress callback failed for the sold-out stage: %s", exc)
                 # Reset the in-flight guard so the follow-up request (with the
                 # user's chosen fallback strategy) is NOT refused as a
                 # "concurrent create" (fix 2026-08-27, seen live: the second
@@ -1826,6 +1848,14 @@ class RunPodManager:
             self.state.status = "error"
             self.state.error = friendly
             logger.warning("[PodManager] All %d attempts exhausted by availability. Raw last error: %s", total_attempts, _redact(last_error))
+            # FAILED BOOT STAGE (fix 2026-09-28): without this the four boot
+            # lights stayed frozen on "Launch template created" and the failed
+            # launch was invisible on the card.
+            if on_boot:
+                try:
+                    await on_boot(1, f"No GPU available ({total_attempts} option(s) tried)", "failed")
+                except Exception as exc:
+                    logger.warning("[PodManager] Boot-progress callback failed for the exhausted stage: %s", exc)
             self._creating = False
             raise RuntimeError(friendly)
 
@@ -2879,7 +2909,15 @@ class RunPodManager:
         Returns {ok, started} where started lists each filename we queued.
         """
         if not self.state.pod_id:
-            return {"ok": False, "error": "No pod is running to download onto."}
+            # KEY CONSISTENCY (fix 2026-09-28, seen live 13:08 run): every caller
+            # reads the PLURAL `errors` list, but this early return used the
+            # SINGULAR `error`, so the queue logged the useless
+            # "Live download failed: None" and the user could not tell the pod
+            # was simply not up. Return BOTH keys so no caller can ever report a
+            # bare None again.
+            _msg = "No pod is running to download onto (the pod was terminated or never started)."
+            logger.warning("[PodManager] Live download requested but no pod is running — nothing to download onto.")
+            return {"ok": False, "started": [], "errors": [_msg], "error": _msg}
         status_url = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
         started: list[str] = []
         errors: list[str] = []
