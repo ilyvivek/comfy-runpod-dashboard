@@ -265,6 +265,25 @@ body {
 .gpu-stat-nums .bad { color: #ff8a8a; }
 .gpu-stat-actions { display: flex; gap: 6px; }
 .gpu-stat-actions .btn { padding: 4px 9px; font-size: 11px; }
+/* SORT ROW (2026-09-28, user request): the Refresh button sits next to the
+   asc/desc toggle; Reset performance is pushed to the far right. */
+.gpu-sort-row { flex-wrap: wrap; }
+.gpu-sort-row .gpu-sort-reset { margin-left: auto; }
+/* CORRECTED SCORE (2026-09-28, user request): the first metric on each
+   reliability row - the performance score adjusted for effective cost. */
+.gpu-stat-nums .corrected { font-weight: 600; }
+/* SYSTEM VIEW GPU ROW (2026-09-28, user request): the GPU reliability card
+   (left, ~2/3 width) and the Launch settings card (right, ~1/3 width) share
+   ONE row. When the reliability card is hidden (no stats yet) the Launch
+   settings card grows to fill the row. min-width:0 lets the flex items shrink
+   below their content width instead of overflowing. */
+.system-gpu-row {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+}
+.system-gpu-row > #gpu-stats-card { flex: 2 1 0; min-width: 0; }
+.system-gpu-row > #launch-settings-card { flex: 1 1 0; min-width: 0; }
 /* COOLDOWN CHIP (user request 2026-09-24): shows the remaining automatic
    boot-failure cooldown on a reliability row; the ✕ clears it early. */
 .chip-cooldown {

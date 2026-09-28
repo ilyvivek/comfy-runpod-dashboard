@@ -6402,12 +6402,19 @@ function gpuStatsSortPairs(pairs) {
     // GPU PERFORMANCE SCORE (2026-09-27): the add-one smoothed boot-success
     // rate the app uses to rank GPUs (backend/gpu_stats.py). Untested = 0.5.
     const ratioOf = (p) => (p.score == null ? 0 : Number(p.score));
+    // CORRECTED SCORE (2026-09-28, user request): the raw score adjusted for
+    // effective cost - score - COST_WEIGHT * effective_price, where
+    // effective_price scales this pair's $/hr by its average boot time. This is
+    // the SAME value the app's auto-pick ranks by (gpuPerfKey), so a cheaper,
+    // faster-booting GPU wins ties on the raw score.
+    const correctedOf = (p) => ratioOf(p) - GPU_COST_WEIGHT * gpuEffectivePrice(priceOf(p), p.avg_boot_s);
     const val = (p) => {
         switch (key) {
             case "avg_boot": return (p.avg_boot_s == null ? Infinity : Number(p.avg_boot_s));
             case "name": return String(p.label || p.gpu_id || "").toLowerCase();
             case "price": return priceOf(p);
             case "vram": return vramOf(p);
+            case "corrected": return correctedOf(p);
             case "ratio":
             default: return ratioOf(p);
         }
@@ -6417,7 +6424,17 @@ function gpuStatsSortPairs(pairs) {
         if (typeof va === "string" || typeof vb === "string") {
             return String(va).localeCompare(String(vb)) * dir;
         }
-        return (va - vb) * dir;
+        if (va !== vb) return (va - vb) * dir;
+        // TIE-BREAK (2026-09-28, user request): when sorting by the raw score,
+        // break ties on the cost-aware corrected score so equal raw scores are
+        // ordered exactly as the app auto-picks them (cheaper + faster boot wins).
+        // Seen live: A40 and RTX A5000 both score 75%, so A40 (used more recently)
+        // topped the list even though the A5000 is cheaper and boots faster.
+        if (key === "ratio") {
+            const ca = correctedOf(a), cb = correctedOf(b);
+            if (ca !== cb) return (ca - cb) * dir;
+        }
+        return 0;
     });
 }
 
@@ -6480,7 +6497,14 @@ async function refreshGpuStats() {
         // SCORE (2026-09-27): the add-one smoothed boot-success rate the app
         // ranks GPUs by (proven first, untested cheapest-first, poor last).
         const scoreTxt = p.score != null ? `${(Number(p.score) * 100).toFixed(0)}% score` : "no data";
+        // CORRECTED SCORE (2026-09-28, user request): the raw score adjusted for
+        // effective cost (this pair's $/hr scaled by its average boot time) — the
+        // SAME value the app auto-picks by. Shown FIRST, to 1 decimal.
+        const correctedTxt = p.score != null
+            ? `${((Number(p.score) - GPU_COST_WEIGHT * gpuEffectivePrice(price, p.avg_boot_s)) * 100).toFixed(1)}% corrected`
+            : "no data";
         nums.innerHTML =
+            `<span class="ok corrected" title="Performance score adjusted for effective cost (the $/hr scaled by this pair's average boot time) — the value the app auto-picks by.">${correctedTxt}</span>` +
             `<span class="ok">${scoreTxt}</span>` +
             `<span>${p.launches} launch(es)</span>` +
             `<span class="ok">${p.boots_ok || 0} successful boot(s)</span>` +
@@ -6520,20 +6544,17 @@ async function refreshGpuStats() {
             cdChip.appendChild(cdX);
             actions.appendChild(cdChip);
         }
-        const banSel = document.createElement("select");
-        banSel.className = "input input-inline";
-        banSel.title = "Which cloud to blacklist";
-        for (const c of ["COMMUNITY", "SECURE"]) {
-            const o = document.createElement("option");
-            o.value = c; o.textContent = c === "COMMUNITY" ? "Community" : "Secure";
-            banSel.appendChild(o);
-        }
+        // BLACKLIST (2026-09-28, user request): the redundant per-row Community/
+        // Secure dropdown was REMOVED — each reliability row IS one GPU+cloud
+        // pair (its own cloud chip shows which), so the button blacklists exactly
+        // this row's cloud. Blacklisting the OTHER cloud of a GPU is still done
+        // from the Launch settings card (which acts on the selected GPU).
         const banBtn = document.createElement("button");
         banBtn.className = "btn btn-ghost";
         banBtn.textContent = "🚫";
-        banBtn.title = "Blacklist this GPU on the chosen cloud";
-        banBtn.addEventListener("click", () => gpuPrefAction("blacklist", p.gpu_id, banSel.value, p.label));
-        actions.append(banSel, banBtn);
+        banBtn.title = `Blacklist ${p.label || p.gpu_id} on ${(p.cloud || "").toUpperCase() || "this cloud"}`;
+        banBtn.addEventListener("click", () => gpuPrefAction("blacklist", p.gpu_id, p.cloud || "", p.label));
+        actions.append(banBtn);
         row.append(name, nums, actions);
         rowsBox.appendChild(row);
     }
@@ -7437,6 +7458,15 @@ async function init() {
             localStorage.setItem("gpuStatsSortDir", gpuStatsSortAsc ? "asc" : "desc");
             paintSortDir();
             refreshGpuStats();
+        });
+    }
+    // REFRESH BUTTON (2026-09-28, user request): re-fetch the reliability
+    // numbers on demand (sits next to the asc/desc toggle).
+    const gpuRefreshBtn = $("btn-gpu-refresh");
+    if (gpuRefreshBtn) {
+        gpuRefreshBtn.addEventListener("click", () => {
+            refreshGpuStats();
+            log("GPU reliability numbers refreshed.", "ok");
         });
     }
 
