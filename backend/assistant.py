@@ -2047,10 +2047,12 @@ def _visual_analysis_protocol() -> str:
         crit_lines = []
     crit_block = "\n".join(crit_lines) if crit_lines else "  (criteria list unavailable — analyze the obvious visual qualities)"
     return (
-        "\n\n===================== VISUAL ANALYSIS PROTOCOL (MANDATORY — images are attached) =====================\n"
-        "One or more ACTUAL IMAGES are attached to this message. Before answering ANYTHING else, you MUST\n"
-        "produce a VISUAL ANALYSIS of the attached image(s) — even if the user asked something unrelated or\n"
-        "asked no question at all. This is not optional and is not skipped for any request type.\n\n"
+        "\n\n===================== VISUAL ANALYSIS PROTOCOL (images are attached) =====================\n"
+        "One or more ACTUAL IMAGES are attached to this message. Do with the image(s) what the user asks.\n"
+        "If the user REQUESTS an analysis, produce the VISUAL ANALYSIS below in the exact format. If the\n"
+        "user asks something else about the image, do that instead. If the user makes NO mention of the\n"
+        "image or what to do with it, analyze it for context (a brief read) so you understand what you are\n"
+        "looking at — but a full analysis is NOT mandatory and is never forced on every request.\n\n"
         "ANALYSIS FORMAT (per attached image; label each image when several are attached).\n"
         "Three parts, in this exact order — concise yet thorough, readable beside the image. EVERY fact\n"
         "appears in EXACTLY ONE part: never repeat information across parts.\n"
@@ -2093,9 +2095,6 @@ def _visual_analysis_protocol() -> str:
         "  actively look for where the image CONTRADICTS it. Vision models flatter; force the mismatches\n"
         "  into part 3 before confirming genuine matches. Never call something a match just because the\n"
         "  preference exists.\n"
-        "- SILENT AGREEMENT: when the user responds to your analysis, any criterion they did NOT comment\n"
-        "  on counts as an EXACT match — the user agrees entirely on that point. Record unmentioned\n"
-        "  criteria as \"match\"; only corrected criteria are partial or miss.\n"
         "- EDITS BEFORE ANY SAVE CLAIM: never say you saved/recorded/updated anything unless the\n"
         "  approval cards are VISIBLE in THIS reply — emit the edit cards (target: taste_profile and\n"
         "  guidelines) in the same reply as your self-score. A save claim without cards is a failure.\n"
@@ -2281,6 +2280,12 @@ the reply does not restate the prompt text. The plan's steps carry actions only.
 
 PLAN SHAPE (HARD RULE — the ORDER is mandatory): set_prompt → set_negative_prompt →
 add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
+- BE APP-STATE-AWARE BEFORE YOU PLAN (user mandate 2026-09-28 — HARD RULE): immediately BEFORE you
+  design a generation plan, fetch pod_state AND queue_state so you know whether a pod is ALREADY
+  RUNNING and what is already queued. If a pod is already running, do NOT add a launch_pod step —
+  the pod is up; go straight to add_model (for any missing models) → build_workflow →
+  enqueue_generation. Adding launch_pod while a pod is running is the exact failure that stalls a
+  run. Include launch_pod ONLY when NO pod is running.
 - add_model MUST come BEFORE launch_pod: models are queued WITHOUT a pod; launch_pod boots the
   pod WITH the queued models. A pod launched while the queue is empty is REFUSED.
 - The plan MUST END with enqueue_generation — the GENERATION QUEUE. The app returns INSTANTLY and

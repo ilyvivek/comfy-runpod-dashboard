@@ -409,6 +409,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # same most-unique/creative criterion; a question gets a prose answer.
         ("discard least unique (2026-09-27)", "DISCARD THE LEAST UNIQUE", "string"),
         ("fulfill only latest request (2026-09-27)", "FULFILL ONLY THE LATEST REQUEST", "string"),
+        # 2026-09-28 (Mods_to_make.md line 15): fetch pod/queue state before
+        # planning and never add launch_pod when a pod is already running.
+        ("app-state-aware before plan (2026-09-28)", "BE APP-STATE-AWARE BEFORE YOU PLAN", "string"),
+        # 2026-09-28 (Mods_to_make.md line 9): image analysis is on request, not
+        # mandatory.
+        ("image analysis on request (2026-09-28)", "Do with the image(s) what the user asks", "string"),
         # 2026-09-27 (Mods_to_make.md line 11): the CHARACTERS & BODY TYPES
         # instruction section + the create/edit actions.
         ("characters instruction section (2026-09-27)", "CHARACTERS & BODY TYPES (saved, reusable)", "string"),
@@ -654,7 +660,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("generation queue in snapshot (2026-09-24)", "GENERATION QUEUE:", "string"),
         # 2026-09-25 (user-approved plan): VISUAL TASTE ANALYSIS — the
         # mandatory per-criterion image analysis + the visual taste profile.
-        ("visual analysis protocol (2026-09-25)", "VISUAL ANALYSIS PROTOCOL (MANDATORY", "string"),
+        # 2026-09-28 (Mods_to_make.md line 9): the protocol header no longer says
+        # MANDATORY — analysis is on request.
+        ("visual analysis protocol (2026-09-28)", "VISUAL ANALYSIS PROTOCOL (images are attached)", "string"),
         # 2026-09-25 (user-approved format rework): three-part analysis —
         # verdict+grade / flowing paragraph / worth-your-attention.
         ("three-part analysis format (2026-09-25)", "OVERALL VERDICT (1-2 sentences max)", "string"),
@@ -975,6 +983,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("gpu stats boot-time cost (2026-09-27)", "REFERENCE_BOOT_S (120 s)", "string"),
         ("gpu stats effective price (2026-09-27)", "The time-aware hourly price used for ranking", "string"),
         ("gpu stats cumulative boot total (2026-09-27)", "boot_seconds_total", "string"),
+        # 2026-09-28 (Mods_to_make.md line 11): per-pair reliability reset.
+        ("gpu stats per-pair reset (2026-09-28)", "Reliability stats RESET by the user for", "string"),
     ],
     # 2026-09-24 (user request): automatic boot-failure cooldowns.
     "backend.gpu_cooldowns": [
@@ -982,6 +992,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("gpu cooldowns started", "COOLDOWN STARTED", "string"),
         ("gpu cooldowns success reset", "streak reset to 0, escalation level reset to base", "string"),
         ("gpu cooldowns full reset (2026-09-27)", "GPU cooldowns RESET by the user", "string"),
+        # 2026-09-28 (Mods_to_make.md line 13): manual per-pair cooldown.
+        ("gpu cooldowns manual set (2026-09-28)", "MANUAL cooldown set by the user", "string"),
+    ],
+    # 2026-09-28 (Mods_to_make.md line 27): gallery favorites store.
+    "backend.gallery_favorites": [
+        ("gallery favorites store filename (2026-09-28)", "gallery_favorites.json", "string"),
+        ("gallery favorites toggle (2026-09-28)", "Starred", "string"),
     ],
 }
 
@@ -1067,8 +1084,12 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "COMPARISON TAGS (user request 2026-09-24)"),
         ("dist/assistant_knowledge.md", "NO STRENGTH CLAMP (user mandate 2026-09-25)"),
         ("dist/assistant_knowledge.md", "Visual taste analysis (user-approved plan 2026-09-25)"),
-        ("dist/assistant_knowledge.md", "SILENT AGREEMENT (user mandate 2026-09-25)"),
+        # 2026-09-28 (Mods_to_make.md lines 7 + 9): the SILENT AGREEMENT rule was
+        # REMOVED and image analysis is now on request, not mandatory.
+        ("dist/assistant_knowledge.md", "IMAGE ANALYSIS IS ON REQUEST (user mandate 2026-09-28)"),
         ("dist/assistant_knowledge.md", "CARDS RENDER IN THE VISION PANE"),
+        # 2026-09-28 (Mods_to_make.md line 15): app-state-aware planning.
+        ("dist/assistant_knowledge.md", "BE APP-STATE-AWARE BEFORE YOU PLAN"),
         # 2026-09-25 (Approve-All failure follow-up): the PURPOSE card sent
         # find="UNKNOWN" for an EMPTY field (the card DISPLAYS UNKNOWN for
         # empty) — the knowledge rule now says the display text is not the

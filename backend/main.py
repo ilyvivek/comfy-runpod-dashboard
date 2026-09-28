@@ -791,6 +791,21 @@ async def reset_gpu_stats() -> dict[str, Any]:
     return {"ok": True, "stats_backup": stats_res.get("backup", ""), "cooldowns_backup": cd_res.get("backup", "")}
 
 
+class GpuPairRequest(BaseModel):
+    gpu_id: str
+    cloud: str  # COMMUNITY | SECURE
+
+
+@app.post("/api/gpu/stats/reset-pair")
+async def reset_gpu_stats_pair(req: GpuPairRequest) -> dict[str, Any]:
+    """Reset ONE (GPU + cloud) pair's reliability stats (user request 2026-09-28,
+    Mods_to_make.md line 11). USER-ONLY — the AI can never call this."""
+    from backend.gpu_stats import reset_pair
+    result = reset_pair(req.gpu_id, req.cloud)
+    logger.warning("[Server] GPU reliability stats reset for %s on %s (user action).", req.gpu_id, req.cloud)
+    return result
+
+
 class GpuCooldownClearRequest(BaseModel):
     gpu_id: str
     cloud: str  # COMMUNITY | SECURE
@@ -807,6 +822,23 @@ async def clear_gpu_cooldown(req: GpuCooldownClearRequest) -> dict[str, Any]:
     else:
         logger.warning("[Server] GPU cooldown clear FAILED: %s (%s on %s).",
                        result.get("error"), req.gpu_id, req.cloud)
+    return result
+
+
+class GpuCooldownSetRequest(BaseModel):
+    gpu_id: str
+    cloud: str  # COMMUNITY | SECURE
+    hours: float  # manual cooldown length in hours (clamped 1 min .. 24 h)
+
+
+@app.post("/api/gpu/cooldowns/set")
+async def set_gpu_cooldown(req: GpuCooldownSetRequest) -> dict[str, Any]:
+    """Set a MANUAL cooldown on one pair (user request 2026-09-28, Mods_to_make.md
+    line 13). USER-ONLY — the AI can never call this."""
+    from backend.gpu_cooldowns import set_manual
+    result = set_manual(req.gpu_id, req.cloud, float(req.hours) * 3600.0)
+    logger.warning("[Server] Manual GPU cooldown set for %s on %s: %.2f h (user action).",
+                   req.gpu_id, req.cloud, req.hours)
     return result
 
 
@@ -2173,6 +2205,24 @@ async def experiments_list() -> dict[str, Any]:
     """All comparison-experiment groups, newest first (experiment history UI)."""
     from backend.experiments import list_groups
     return {"ok": True, "groups": list_groups()}
+
+
+@app.get("/api/gallery/favorites")
+async def gallery_favorites_list() -> dict[str, Any]:
+    """The user's starred gallery images (Mods_to_make.md line 27, 2026-09-28)."""
+    from backend.gallery_favorites import load
+    return {"ok": True, "favorites": load()}
+
+
+class GalleryFavoriteRequest(BaseModel):
+    name: str = Field(description="The output file's name (e.g. 140500_abc.png)")
+
+
+@app.post("/api/gallery/favorites/toggle")
+async def gallery_favorites_toggle(req: GalleryFavoriteRequest) -> dict[str, Any]:
+    """Star or unstar one gallery image (USER-ONLY — the AI never sees this)."""
+    from backend.gallery_favorites import toggle
+    return toggle(req.name)
 
 
 @app.get("/api/experiments/batch/{group_id}/{filename}")

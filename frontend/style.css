@@ -282,7 +282,16 @@ body {
     gap: 20px;
     align-items: flex-start;
 }
-.system-gpu-row > #gpu-stats-card { flex: 2 1 0; min-width: 0; }
+/* LEFT COLUMN (Mods_to_make.md line 23, 2026-09-28): GPU reliability with the
+   Active Listeners panel stacked directly under it, filling the space beside
+   Launch settings. */
+.system-gpu-left {
+    flex: 2 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
 .system-gpu-row > #launch-settings-card { flex: 1 1 0; min-width: 0; }
 /* COOLDOWN CHIP (user request 2026-09-24): shows the remaining automatic
    boot-failure cooldown on a reliability row; the ✕ clears it early. */
@@ -301,6 +310,36 @@ body {
 }
 .chip-cooldown .chip-x { margin-left: 2px; }
 .gpu-stats-empty { color: var(--text-2); font-size: 12px; margin-top: 8px; }
+/* MANUAL COOLDOWN MENU (Mods_to_make.md line 13, 2026-09-28): the ⏱ button
+   reveals a hover dropdown of cooldown lengths for this GPU + cloud pair. */
+.gpu-cd-menu { position: relative; display: inline-flex; }
+.gpu-cd-dropdown {
+    position: absolute;
+    top: 100%;
+    right: 0;
+    z-index: 40;
+    display: none;
+    flex-direction: column;
+    min-width: 110px;
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface, rgba(20, 22, 28, 0.98));
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.gpu-cd-menu:hover .gpu-cd-dropdown,
+.gpu-cd-menu:focus-within .gpu-cd-dropdown { display: flex; }
+.gpu-cd-opt {
+    text-align: left;
+    padding: 6px 10px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-1, #e6e8ee);
+    font-size: 12px;
+    cursor: pointer;
+}
+.gpu-cd-opt:hover { background: rgba(255, 255, 255, 0.08); }
 
 /* ---------- Toggle row (e.g. "Use pre-built ComfyUI image") ---------- */
 .toggle-row {
@@ -597,6 +636,44 @@ textarea.input { resize: vertical; min-height: 38px; }
 .gallery-action-btn:hover { background: rgba(255, 255, 255, 0.14); border-color: var(--border-bright); transform: scale(1.08); }
 .gallery-action-btn:active { transform: scale(0.95); }
 .gallery-action-btn[title*="Delete"]:hover { background: rgba(220, 60, 60, 0.25); border-color: rgba(220, 60, 60, 0.6); }
+/* VERTICAL TILE MENU (Mods_to_make.md line 27, 2026-09-28): the tile actions
+   stack vertically in the top-right corner, with a Star + a checkbox on top. */
+.gallery-actions { flex-direction: column; align-items: center; }
+.gallery-action-btn.starred { color: #fbbf24; }
+.gallery-menu-check {
+    width: 26px; height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+.gallery-menu-check input { width: 14px; height: 14px; cursor: pointer; }
+
+/* GALLERY TABS (Mods_to_make.md line 25, 2026-09-28): centered in the header
+   row, borderless, with an active underline matching the title accent. */
+.gallery-tabs {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    margin: 0 auto;
+}
+.gallery-tab {
+    background: none;
+    border: none;
+    padding: 4px 2px 6px;
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: color 0.15s ease, border-color 0.15s ease;
+}
+.gallery-tab:hover { color: var(--text-1); }
+.gallery-tab.active {
+    color: var(--text-1);
+    border-bottom-color: var(--accent);
+    background: linear-gradient(180deg, transparent 60%, rgba(52, 211, 153, 0.18));
+}
 
 /* ---------- Toast ---------- */
 .toast {

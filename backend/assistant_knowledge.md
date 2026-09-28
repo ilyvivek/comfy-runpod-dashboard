@@ -1512,6 +1512,13 @@ The mandatory plan shape:
 
 set_prompt → set_negative_prompt → add_model (real URLs) → build_workflow → launch_pod → generate.
 
+- BE APP-STATE-AWARE BEFORE YOU PLAN (user mandate 2026-09-28 — HARD RULE):
+  immediately BEFORE you design a generation plan, fetch `pod_state` AND
+  `queue_state` so you know whether a pod is ALREADY RUNNING and what is already
+  queued. If a pod is already running, do NOT add a `launch_pod` step — the pod
+  is up; go straight to add_model (for any missing models) → build_workflow →
+  enqueue_generation. Adding launch_pod while a pod is running is the exact
+  failure that stalls a run. Include launch_pod ONLY when NO pod is running.
 - ORDER IS MANDATORY: `add_model` MUST come before `launch_pod` (models are
   queued WITHOUT a pod; launch_pod boots the pod WITH the queued models — a pod
   launched while the queue is empty is REFUSED). The plan MUST END with
@@ -2052,10 +2059,13 @@ taste — what the user's preferences look like in pixels, not just in text.
   - `calibration_log` — the LARGE layer: every analysis round (image, timestamp,
     per-criterion prediction, the user's verdict, agreement marks, self-score
     notes). NEVER fed automatically; reachable only via `request_visual_log`.
-- **MANDATORY AUTO-ANALYSIS:** whenever a message carries attached image(s), a
-  VISUAL ANALYSIS PROTOCOL is injected into the system prompt. The AI MUST
-  produce the analysis BEFORE answering anything else — even when the user
-  asked something unrelated. FORMAT (user-approved 2026-09-25): (1) OVERALL
+- **IMAGE ANALYSIS IS ON REQUEST (user mandate 2026-09-28):** whenever a message
+  carries attached image(s), a VISUAL ANALYSIS PROTOCOL is injected into the
+  system prompt. Do with the image(s) what the user asks. If the user REQUESTS
+  an analysis, produce it in the format below. If the user asks something else
+  about the image, do that instead. If the user makes NO mention of the image or
+  what to do with it, analyze it for context (a brief read) — a full analysis is
+  NOT mandatory and is never forced on every request. FORMAT (user-approved 2026-09-25): (1) OVERALL
   VERDICT — 1-2 sentences with a predicted match PERCENTAGE (0-100%) for taste
   (2) THE ANALYSIS — ONE flowing paragraph (no bullet lists) weaving the
   criteria together, noting where the image aligns with the user's taste;
@@ -2083,9 +2093,6 @@ taste — what the user's preferences look like in pixels, not just in text.
   taste_profile) that distills the corrected taste line(s) AND records the
   round (updating the accuracy tally). Predictions NEVER self-confirm — every
   write needs the user's approval card.
-- **SILENT AGREEMENT (user mandate 2026-09-25):** criteria the user did NOT
-  comment on in their refinement count as EXACT matches — record them as
-  "match" in the round's agreements; only corrected criteria are partial/miss.
 - **EDITS BEFORE ANY SAVE CLAIM (user mandate 2026-09-25, seen live):** the AI
   may NEVER claim a save without the approval cards being VISIBLE in the same
   reply — every calibration reply emits the edit cards (target: taste_profile,

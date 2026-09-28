@@ -1,0 +1,68 @@
+"""Gallery favorites — the user's starred images (Mods_to_make.md line 27, 2026-09-28).
+
+A simple set of output filenames the user has starred in the gallery. Stored in
+ONE JSON file next to the exe (same pattern as stall_history.json). USER-ONLY —
+the AI never sees or changes this.
+"""
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger("gallery_favorites")
+
+FAVORITES_FILENAME = "gallery_favorites.json"
+
+
+def _path() -> Path:
+    """Locate the favorites file in the ONE data store (user mandate 2026-09-25)."""
+    from backend.data_paths import data_file
+    return data_file(FAVORITES_FILENAME)
+
+
+def load() -> list[str]:
+    """Read the favorites list; return [] if missing/corrupt."""
+    path = _path()
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data = data.get("favorites", [])
+        if not isinstance(data, list):
+            return []
+        return [str(x) for x in data if str(x).strip()]
+    except (json.JSONDecodeError, OSError) as exc:
+        logger.warning("[GalleryFavorites] Could not read %s (%s) — starting empty.", path, exc)
+        return []
+
+
+def save(names: list[str]) -> None:
+    """Write the favorites list to disk (write temp file, then rename)."""
+    path = _path()
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"favorites": names}, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except OSError as exc:
+        logger.error("[GalleryFavorites] Could not write %s: %s", path, exc)
+
+
+def toggle(name: str) -> dict[str, Any]:
+    """Star or unstar one image (returns the new state + the full list)."""
+    name = str(name or "").strip()
+    if not name:
+        return {"ok": False, "error": "No filename given."}
+    names = load()
+    if name in names:
+        names = [n for n in names if n != name]
+        favorited = False
+    else:
+        names.append(name)
+        favorited = True
+    save(names)
+    logger.info(
+        "[GalleryFavorites] %s '%s' (now %d favorite(s)).",
+        "Starred" if favorited else "Unstarred", name, len(names),
+    )
+    return {"ok": True, "favorited": favorited, "favorites": names}

@@ -468,3 +468,22 @@ def reset() -> dict[str, Any]:
         f" (backup: {backup_name})" if backup_name else "",
     )
     return {"ok": True, "backup": backup_name}
+
+
+def reset_pair(gpu_id: str, cloud: str) -> dict[str, Any]:
+    """Wipe ONE (GPU + cloud) pair's reliability stats (user request 2026-09-28,
+    Mods_to_make.md line 11). The pair becomes UNTESTED (neutral 0.5) again while
+    every other pair keeps its data. USER-ONLY — the AI can never call this."""
+    key = _key(gpu_id, cloud)
+    data = load()
+    pairs = data.get("pairs", {})
+    if key not in pairs:
+        logger.info("[GpuStats] Per-pair reset requested for %s — no stats existed, nothing to clear.", key)
+        return {"ok": True, "cleared": False}
+    del pairs[key]
+    save(data)
+    logger.warning(
+        "[GpuStats] Reliability stats RESET by the user for %s — this pair is UNTESTED again "
+        "(neutral 0.5); every other pair keeps its data.", key,
+    )
+    return {"ok": True, "cleared": True}

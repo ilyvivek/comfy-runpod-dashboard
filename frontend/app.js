@@ -3564,6 +3564,10 @@ async function resolveOutputUrl(name) {
 }
 
 let galleryItems = [];  // last-loaded /api/outputs list — powers the viewer
+// GALLERY TABS + FAVORITES (Mods_to_make.md lines 25/27, 2026-09-28).
+let galleryTab = "gallery";              // gallery | favorites | experiments | all
+let galleryFavorites = new Set();        // starred filenames
+let galleryExperimentFiles = new Set();  // filenames that belong to an experiment
 
 async function refreshGallery() {
     // METADATA CACHE INVALIDATION (fix 2026-09-21, seen live in the 18:46
@@ -3576,10 +3580,35 @@ async function refreshGallery() {
     try {
         const items = await api("/api/outputs");
         galleryItems = Array.isArray(items) ? items : [];
+        // Load favorites + experiment membership for the tabs (lines 25/27).
+        try {
+            const favRes = await api("/api/gallery/favorites");
+            galleryFavorites = new Set(Array.isArray(favRes?.favorites) ? favRes.favorites : []);
+        } catch (e) { /* keep the previous set */ }
+        try {
+            const expRes = await api("/api/experiments");
+            const groups = Array.isArray(expRes?.groups) ? expRes.groups : [];
+            const files = new Set();
+            for (const g of groups) {
+                for (const im of (Array.isArray(g.images) ? g.images : [])) {
+                    if (im && im.filename) files.add(String(im.filename));
+                }
+            }
+            galleryExperimentFiles = files;
+        } catch (e) { /* keep the previous set */ }
+        const visible = galleryItems.filter((it) => {
+            const isFav = galleryFavorites.has(it.name);
+            const isExp = galleryExperimentFiles.has(it.name);
+            if (galleryTab === "favorites") return isFav;
+            if (galleryTab === "experiments") return isExp;
+            if (galleryTab === "gallery") return !isExp;
+            return true;  // "all"
+        });
         const gallery = $("gallery");
         gallery.replaceChildren();
-        $("gallery-empty").classList.toggle("visible", galleryItems.length === 0);
-        galleryItems.forEach((item, idx) => {
+        $("gallery-empty").classList.toggle("visible", visible.length === 0);
+        visible.forEach((item) => {
+            const idx = galleryItems.indexOf(item);
             // Cache-bust with the file's modification time so a re-used URL
             // can never show stale bytes after a file changed on disk.
             const bustUrl = `${item.url}?v=${item.mtime || 0}`;
@@ -3614,15 +3643,58 @@ async function refreshGallery() {
                 b.addEventListener("click", (ev) => { ev.stopPropagation(); fn(); });
                 return b;
             };
+            // CHECKBOX (Mods_to_make.md line 27, 2026-09-28): a placeholder at the
+            // TOP of the menu — selection actions will be implemented later.
+            const chk = document.createElement("label");
+            chk.className = "gallery-menu-check";
+            chk.title = "Select (actions coming soon)";
+            const chkInput = document.createElement("input");
+            chkInput.type = "checkbox";
+            chkInput.addEventListener("click", (ev) => ev.stopPropagation());
+            chk.appendChild(chkInput);
+            actions.appendChild(chk);
+            // STAR (Mods_to_make.md line 27): toggle this image in favorites.
+            const isFav = galleryFavorites.has(item.name);
+            const starBtn = mkBtn(isFav ? "★" : "☆", isFav ? "Remove from favorites" : "Add to favorites", () => toggleGalleryFavorite(item.name));
+            if (isFav) starBtn.classList.add("starred");
+            actions.appendChild(starBtn);
             actions.appendChild(mkBtn("📁", "Open in File Explorer", () => openOutputFolder(item.name)));
             actions.appendChild(mkBtn("⬇", "Save a copy…", () => saveOutputCopy(item.name)));
             actions.appendChild(mkBtn("🗑", "Delete from local storage", () => deleteOutput(item.name)));
             wrap.appendChild(actions);
             gallery.appendChild(wrap);
         });
-        log(`Gallery refreshed: ${galleryItems.length} item(s) shown.`);
+        log(`Gallery refreshed: ${visible.length} of ${galleryItems.length} item(s) shown (tab: ${galleryTab}).`);
     } catch (err) {
         log(`Gallery refresh failed: ${err.message}`, "err");
+    }
+}
+
+/* GALLERY TAB SWITCH (Mods_to_make.md line 25, 2026-09-28). */
+function setGalleryTab(tab) {
+    galleryTab = tab || "gallery";
+    document.querySelectorAll(".gallery-tab").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tab === galleryTab);
+    });
+    refreshGallery();
+}
+
+/* STAR / UNSTAR one gallery image (Mods_to_make.md line 27, 2026-09-28). */
+async function toggleGalleryFavorite(name) {
+    try {
+        const res = await api("/api/gallery/favorites/toggle", {
+            method: "POST",
+            body: JSON.stringify({ name }),
+        });
+        if (res && res.ok) {
+            galleryFavorites = new Set(Array.isArray(res.favorites) ? res.favorites : []);
+            log(`[Dashboard] ${res.favorited ? "Starred" : "Unstarred"} ${name}.`, "ok");
+            refreshGallery();
+        } else {
+            toast(`Could not update favorites: ${(res && res.error) || "unknown error"}`, "error");
+        }
+    } catch (err) {
+        toast(`Could not update favorites: ${err?.message || String(err)}`, "error");
     }
 }
 
@@ -3699,6 +3771,7 @@ async function deleteOutput(name) {
 let viewerIndex = -1;            // current position in galleryItems
 let viewerZoom = 1.0;            // 1 = fit-to-window
 let viewerPanX = 0, viewerPanY = 0;
+let viewerRotation = 0;          // degrees, 0/90/180/270 (Mods_to_make.md line 5)
 let viewerIsVideo = false;
 let viewerDetailsOpen = false;
 // EXPERIMENT VIEWER (user decision 2026-09-25): a full-screen window that
@@ -3757,6 +3830,7 @@ function openViewer(index, opts = {}) {
     $("viewer-filename").textContent = item.name;
     viewerZoom = 1.0;
     viewerPanX = 0; viewerPanY = 0;
+    viewerRotation = 0;  // Mods_to_make.md line 5: reset rotation per image
     viewerDetailsOpen = false;
     $("viewer-details-pane").hidden = true;
     $("viewer-details").textContent = "Details";
@@ -4358,26 +4432,15 @@ async function expAnalyzeTurn(text) {
     convo.appendChild(statusEl);
     convo.scrollTop = convo.scrollHeight;
 
-    // MODEL THINKING — identical collapsible toggle + copy button + scroll
-    // lock as the AI panel and the single-image Vision pane (user mandate:
-    // the Experiment Viewer must look, feel, and behave the same way).
+    // MODEL THINKING — identical collapsible toggle + scroll lock as the AI
+    // panel and the single-image Vision pane (user mandate: the Experiment
+    // Viewer must look, feel, and behave the same way). The per-block copy
+    // button was REMOVED (Mods_to_make.md line 3, 2026-09-28).
     const thinkingToggle = document.createElement("details");
     thinkingToggle.className = "assistant-thinking";
     thinkingToggle.hidden = true;
     const thinkingSummary = document.createElement("summary");
     thinkingSummary.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thinking</span><span class="thinking-dots">…</span>';
-    const thinkingCopyBtn = document.createElement("button");
-    thinkingCopyBtn.className = "thinking-copy-btn";
-    thinkingCopyBtn.type = "button";
-    thinkingCopyBtn.title = "Copy this thinking block (works while it is still streaming)";
-    thinkingCopyBtn.textContent = "⧉";
-    thinkingCopyBtn.addEventListener("click", async (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        const ok = await copyToClipboard(thinkingBody.textContent || "");
-        toast(ok ? "Thinking block copied." : "Copy failed — the clipboard is unavailable.", ok ? "success" : "error");
-    });
-    thinkingSummary.appendChild(thinkingCopyBtn);
     const thinkingBody = document.createElement("div");
     thinkingBody.className = "assistant-thinking-body";
     thinkingToggle.appendChild(thinkingSummary);
@@ -4843,26 +4906,14 @@ async function sendViewerAnalyze(text) {
 
     // MODEL THINKING IN THE VISION PANE (user request 2026-09-25, Mods line 19):
     // the pane must look, feel, and behave EXACTLY like the AI panel — same
-    // collapsible "Thinking" toggle, same live streaming, same per-block copy
-    // button, same scroll-lock algorithm. Hidden until reasoning starts.
+    // collapsible "Thinking" toggle, same live streaming, same scroll-lock
+    // algorithm. Hidden until reasoning starts. The per-block copy button was
+    // REMOVED (Mods_to_make.md line 3, 2026-09-28).
     const thinkingToggle = document.createElement("details");
     thinkingToggle.className = "assistant-thinking";
     thinkingToggle.hidden = true;
     const thinkingSummary = document.createElement("summary");
     thinkingSummary.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thinking</span><span class="thinking-dots">…</span>';
-    const thinkingCopyBtn = document.createElement("button");
-    thinkingCopyBtn.className = "thinking-copy-btn";
-    thinkingCopyBtn.type = "button";
-    thinkingCopyBtn.title = "Copy this thinking block (works while it is still streaming)";
-    thinkingCopyBtn.textContent = "⧉";
-    thinkingCopyBtn.addEventListener("click", async (e) => {
-        // preventDefault stops the <summary> from toggling the block.
-        e.preventDefault();
-        e.stopPropagation();
-        const ok = await copyToClipboard(thinkingBody.textContent || "");
-        toast(ok ? "Thinking block copied." : "Copy failed — the clipboard is unavailable.", ok ? "success" : "error");
-    });
-    thinkingSummary.appendChild(thinkingCopyBtn);
     const thinkingBody = document.createElement("div");
     thinkingBody.className = "assistant-thinking-body";
     thinkingToggle.appendChild(thinkingSummary);
@@ -5044,8 +5095,18 @@ function applyViewerTransform() {
     const { w, h } = viewerFitSize();
     media.style.width = `${w}px`;
     media.style.height = `${h}px`;
-    media.style.transform = `translate(${viewerPanX}px, ${viewerPanY}px) scale(${viewerZoom})`;
+    // ROTATION (Mods_to_make.md line 5, 2026-09-28): rotate() is applied AFTER
+    // scale so the pan/zoom math is unchanged; the rotation is reset per image.
+    media.style.transform = `translate(${viewerPanX}px, ${viewerPanY}px) scale(${viewerZoom}) rotate(${viewerRotation}deg)`;
     $("viewer-zoom-pct").textContent = `${Math.round(viewerZoom * 100)}%`;
+}
+
+/* ROTATE 90° CLOCKWISE (Mods_to_make.md line 5, 2026-09-28): each click adds
+   90°; the rotation is reset to 0 when a new image is opened. */
+function viewerRotate() {
+    viewerRotation = (viewerRotation + 90) % 360;
+    applyViewerTransform();
+    log(`[Dashboard] Viewer rotated to ${viewerRotation}°.`);
 }
 
 /* Zoom the viewer by `factor` (e.g. 1.15 = zoom in). When `anchorX`/`anchorY`
@@ -6589,7 +6650,9 @@ function renderGpuPrefChips() {
 
 // SORT STATE (user request 2026-09-24): criteria + direction for the GPU
 // reliability rows, kept in module state so a refresh keeps the user's pick.
-let gpuStatsSortKey = localStorage.getItem("gpuStatsSortKey") || "ratio";
+// DEFAULT SORT = corrected score (Mods_to_make.md line 19, 2026-09-28): the
+// corrected score is what the app auto-picks by, so it is the default sort.
+let gpuStatsSortKey = localStorage.getItem("gpuStatsSortKey") || "corrected";
 let gpuStatsSortAsc = localStorage.getItem("gpuStatsSortDir") === "asc";
 
 function gpuStatsSortPairs(pairs) {
@@ -6700,12 +6763,14 @@ async function refreshGpuStats() {
         // GPU-pair quality signal that feeds the cooldown.
         // SCORE (2026-09-27): the add-one smoothed boot-success rate the app
         // ranks GPUs by (proven first, untested cheapest-first, poor last).
-        const scoreTxt = p.score != null ? `${(Number(p.score) * 100).toFixed(0)}% score` : "no data";
+        // NO "%" (Mods_to_make.md line 21, 2026-09-28): the scores are NOT success
+        // rates, so the percent sign is dropped to avoid that misreading.
+        const scoreTxt = p.score != null ? `${(Number(p.score) * 100).toFixed(0)} score` : "no data";
         // CORRECTED SCORE (2026-09-28, user request): the raw score adjusted for
         // effective cost (this pair's $/hr scaled by its average boot time) — the
         // SAME value the app auto-picks by. Shown FIRST, to 1 decimal.
         const correctedTxt = p.score != null
-            ? `${((Number(p.score) - GPU_COST_WEIGHT * gpuEffectivePrice(price, p.avg_boot_s)) * 100).toFixed(1)}% corrected`
+            ? `${((Number(p.score) - GPU_COST_WEIGHT * gpuEffectivePrice(price, p.avg_boot_s)) * 100).toFixed(1)} corrected`
             : "no data";
         nums.innerHTML =
             `<span class="ok corrected" title="Performance score adjusted for effective cost (the $/hr scaled by this pair's average boot time) — the value the app auto-picks by.">${correctedTxt}</span>` +
@@ -6748,6 +6813,70 @@ async function refreshGpuStats() {
             cdChip.appendChild(cdX);
             actions.appendChild(cdChip);
         }
+        // MANUAL COOLDOWN MENU (Mods_to_make.md line 13, 2026-09-28): hover the
+        // ⏱ button to reveal time options; picking one sets a manual cooldown on
+        // THIS pair (auto-select skips it; a manual pick still bypasses it).
+        const cdMenu = document.createElement("div");
+        cdMenu.className = "gpu-cd-menu";
+        const cdBtn = document.createElement("button");
+        cdBtn.className = "btn btn-ghost";
+        cdBtn.textContent = "⏱";
+        cdBtn.title = "Set a manual cooldown for this GPU + cloud pair";
+        const cdDrop = document.createElement("div");
+        cdDrop.className = "gpu-cd-dropdown";
+        const setCd = async (hours, label) => {
+            try {
+                await api("/api/gpu/cooldowns/set", {
+                    method: "POST",
+                    body: JSON.stringify({ gpu_id: p.gpu_id, cloud: p.cloud || "", hours }),
+                });
+                log(`Manual cooldown set: ${p.label || p.gpu_id} on ${p.cloud} for ${label}.`, "ok");
+                toast(`Manual cooldown set for ${label}.`, "success");
+                refreshGpuStats();
+            } catch (err) {
+                toast(`Could not set the cooldown: ${err?.message || String(err)}`, "error");
+            }
+        };
+        for (const [hours, label] of [[0.5, "30 min"], [1, "1 hr"], [5, "5 hr"], [24, "24 hr"]]) {
+            const opt = document.createElement("button");
+            opt.className = "gpu-cd-opt";
+            opt.textContent = label;
+            opt.addEventListener("click", () => setCd(hours, label));
+            cdDrop.appendChild(opt);
+        }
+        const customOpt = document.createElement("button");
+        customOpt.className = "gpu-cd-opt";
+        customOpt.textContent = "Custom…";
+        customOpt.addEventListener("click", () => {
+            const v = prompt("Cooldown length in HOURS (e.g. 2.5):", "2");
+            if (v === null) return;
+            const h = Number(v);
+            if (!(h > 0)) { toast("Enter a positive number of hours.", "error"); return; }
+            setCd(h, `${h} hr`);
+        });
+        cdDrop.appendChild(customOpt);
+        cdMenu.append(cdBtn, cdDrop);
+        actions.appendChild(cdMenu);
+        // PER-PAIR RESET (Mods_to_make.md line 11, 2026-09-28): wipe ONLY this
+        // pair's reliability stats so it becomes untested again.
+        const resetBtn = document.createElement("button");
+        resetBtn.className = "btn btn-ghost";
+        resetBtn.textContent = "↺";
+        resetBtn.title = `Reset reliability stats for ${p.label || p.gpu_id} on ${(p.cloud || "").toUpperCase() || "this cloud"} only`;
+        resetBtn.addEventListener("click", async () => {
+            try {
+                await api("/api/gpu/stats/reset-pair", {
+                    method: "POST",
+                    body: JSON.stringify({ gpu_id: p.gpu_id, cloud: p.cloud || "" }),
+                });
+                log(`Reliability stats reset for ${p.label || p.gpu_id} on ${p.cloud}.`, "ok");
+                toast("This GPU's reliability stats were reset.", "success");
+                refreshGpuStats();
+            } catch (err) {
+                toast(`Could not reset: ${err?.message || String(err)}`, "error");
+            }
+        });
+        actions.appendChild(resetBtn);
         // BLACKLIST (2026-09-28, user request): the redundant per-row Community/
         // Secure dropdown was REMOVED — each reliability row IS one GPU+cloud
         // pair (its own cloud chip shows which), so the button blacklists exactly
@@ -7334,6 +7463,10 @@ async function init() {
         if (e.key === "Enter") { e.preventDefault(); resolveCivitaiLink(); }
     });
     $("btn-refresh-gallery").addEventListener("click", refreshGallery);
+    // GALLERY TABS (Mods_to_make.md line 25, 2026-09-28).
+    document.querySelectorAll(".gallery-tab").forEach((b) => {
+        b.addEventListener("click", () => setGalleryTab(b.dataset.tab));
+    });
     $("btn-refresh-custom-nodes").addEventListener("click", refreshCustomNodes);
     $("btn-add-custom-node").addEventListener("click", addCustomNode);
     $("btn-rebuild-image").addEventListener("click", () => rebuildImage());
@@ -7354,6 +7487,8 @@ async function init() {
     $("viewer-zoom-in").addEventListener("click", () => viewerZoomBy(1.2));
     $("viewer-zoom-out").addEventListener("click", () => viewerZoomBy(1 / 1.2));
     $("viewer-zoom-fit").addEventListener("click", viewerZoomFit);
+    // ROTATE (Mods_to_make.md line 5, 2026-09-28): 90° clockwise per click.
+    $("viewer-rotate").addEventListener("click", viewerRotate);
     $("viewer-details").addEventListener("click", viewerToggleDetails);
     $("viewer-strip-toggle").addEventListener("click", viewerToggleStrip);
     $("viewer-fullscreen").addEventListener("click", viewerToggleFullscreen);
@@ -9615,25 +9750,11 @@ async function init() {
             const summary = document.createElement("summary");
             // Minimal modern brain icon (user request 2026-09-28) replaces the 🧠 emoji.
             summary.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thinking</span><span class="thinking-dots">…</span>';
-            // PER-THINKING-BLOCK COPY BUTTON (Mods_to_make.md "Now", 2026-09-23):
-            // copies ONLY this thinking block, in REAL TIME — it reads the LIVE
-            // textContent, so it works even while the thoughts are still streaming.
-            // Shown ONLY when the block is expanded (user request 2026-09-28).
-            const copyBtn = document.createElement("button");
-            copyBtn.className = "thinking-copy-btn";
-            copyBtn.type = "button";
-            copyBtn.title = "Copy this thinking block (works while it is still streaming)";
-            copyBtn.textContent = "⧉";
+            // The per-thinking-block copy button was REMOVED (Mods_to_make.md
+            // line 3, 2026-09-28) — the AI-panel menu's "Copy conversation
+            // transcript" is now the single copy path.
             const body = document.createElement("div");
             body.className = "assistant-thinking-body";
-            copyBtn.addEventListener("click", async (e) => {
-                // preventDefault stops the <summary> from toggling the block.
-                e.preventDefault();
-                e.stopPropagation();
-                const ok = await copyToClipboard(body.textContent || "");
-                toast(ok ? "Thinking block copied." : "Copy failed — the clipboard is unavailable.", ok ? "success" : "error");
-            });
-            summary.appendChild(copyBtn);
             toggle.appendChild(summary);
             toggle.appendChild(body);
             // LOCK ALGORITHM (user request 2026-08-25): the thinking pane follows

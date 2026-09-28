@@ -178,6 +178,27 @@ def clear(gpu_id: str, cloud: str) -> dict[str, Any]:
     return {"ok": False, "error": f"'{key}' has no cooldown entry."}
 
 
+def set_manual(gpu_id: str, cloud: str, seconds: float) -> dict[str, Any]:
+    """Set a MANUAL cooldown on one pair (user request 2026-09-28, Mods_to_make.md
+    line 13). The pair is skipped by auto-selection until the timer expires; the
+    user's manual pick still bypasses it. USER-ONLY — the AI can never call this.
+    `seconds` is clamped to 1 minute .. 24 hours."""
+    key = _key(gpu_id, cloud)
+    secs = max(60.0, min(float(seconds or 0), float(MAX_COOLDOWN_S)))
+    data = load()
+    p = _pair(data, key)
+    until = time.time() + secs
+    p["cooldown_until_ts"] = until
+    p["last_reason"] = "manual cooldown (user)"
+    save(data)
+    logger.warning(
+        "[GpuCooldown] MANUAL cooldown set by the user for %s: %.0f min (until %s). "
+        "Auto-select will skip this pair; the user's manual pick still bypasses it.",
+        key, secs / 60.0, time.strftime("%H:%M:%S", time.localtime(until)),
+    )
+    return {"ok": True, "cooldown_until_ts": until, "seconds": secs}
+
+
 def reset() -> dict[str, Any]:
     """Wipe ALL cooldowns + streaks (user action — start fresh).
 
