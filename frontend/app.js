@@ -173,6 +173,140 @@ function renderMarkdown(text) {
     return out.join("");
 }
 
+/* ==========================================================================
+   FENCE-AWARE STREAM RENDERING + ROO-STYLE AGENT ACTIVITY (user request
+   2026-09-28): the model streams its raw reply — including ```context-fetch /
+   ```app-plan / ```app-actions / ```web-tool fenced blocks — character by
+   character. That raw JSON must NEVER be shown. splitByFences() breaks the raw
+   text into ordered segments (prose runs + fenced blocks); the stream renderer
+   turns prose into message bubbles and fenced blocks into clean, collapsible
+   "agent activity" cards (Roo-Code style). The plan / action cards still render
+   from the parsed `done` event exactly as before.
+   ========================================================================== */
+const _FENCE_OPEN_RE = /```(context-fetch|app-plan|app-actions|web-tool)\b/g;
+
+/* Split raw streamed text into ordered segments. A segment is either
+   {type:"prose", text} or {type:"fence", fenceType, content, closed}. An
+   unterminated trailing fence (mid-stream) is returned with closed:false so the
+   renderer can show a live "working…" card. */
+function splitByFences(text) {
+    const segs = [];
+    let last = 0;
+    let m;
+    _FENCE_OPEN_RE.lastIndex = 0;
+    while ((m = _FENCE_OPEN_RE.exec(text)) !== null) {
+        if (m.index > last) {
+            const p = text.slice(last, m.index);
+            if (p.trim()) segs.push({ type: "prose", text: p });
+        }
+        const fenceType = m[1];
+        const contentStart = m.index + m[0].length;
+        const closeIdx = text.indexOf("```", contentStart);
+        if (closeIdx === -1) {
+            segs.push({ type: "fence", fenceType, content: text.slice(contentStart), closed: false });
+            last = text.length;
+            break;
+        }
+        segs.push({ type: "fence", fenceType, content: text.slice(contentStart, closeIdx), closed: true });
+        last = closeIdx + 3;
+        _FENCE_OPEN_RE.lastIndex = last;
+    }
+    if (last < text.length) {
+        const p = text.slice(last);
+        if (p.trim()) segs.push({ type: "prose", text: p });
+    }
+    return segs;
+}
+
+/* Strip every fenced block (and an unterminated trailing one) from text — used
+   by the Vision / Experiment panes which render a single reply bubble. */
+function stripFencedBlocks(text) {
+    return splitByFences(text)
+        .filter((s) => s.type === "prose")
+        .map((s) => s.text)
+        .join("")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
+/* Minimal, modern stroke icons (match the app's accent palette). */
+const AGENT_ICON_SEARCH = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>';
+const AGENT_ICON_PLAN = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"></path><circle cx="4.5" cy="6" r="1.2"></circle><circle cx="4.5" cy="12" r="1.2"></circle><circle cx="4.5" cy="18" r="1.2"></circle></svg>';
+const AGENT_ICON_EDIT = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>';
+const AGENT_ICON_WEB = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"></path></svg>';
+
+/* Minimal, modern brain icon (replaces the 🧠 emoji) for the Thinking toggle. */
+const BRAIN_ICON_SVG = '<svg class="thinking-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5a3 3 0 1 0-5.997.125 4 4 0 0 0-2.526 5.77 4 4 0 0 0 .556 6.588A4 4 0 1 0 12 18Z"></path><path d="M12 5a3 3 0 1 1 5.997.125 4 4 0 0 1 2.526 5.77 4 4 0 0 1-.556 6.588A4 4 0 1 1 12 18Z"></path><path d="M15 13a4.5 4.5 0 0 1-3-4 4.5 4.5 0 0 1-3 4"></path></svg>';
+
+/* A persistent, collapsible "Fetched app data" card (Roo-Code style). Created
+   the moment a ```context-fetch fence opens (shows a live spinner), then
+   populated with the fetcher list + result counts when the fetch event lands. */
+function createFetchActivityCard() {
+    const details = document.createElement("details");
+    details.className = "agent-activity agent-activity-fetch streaming";
+    details.open = true;
+    const summary = document.createElement("summary");
+    summary.innerHTML = `<span class="agent-activity-icon">${AGENT_ICON_SEARCH}</span>`
+        + `<span class="agent-activity-label">Fetching app data…</span>`
+        + `<span class="agent-activity-spinner"></span>`;
+    details.appendChild(summary);
+    const body = document.createElement("div");
+    body.className = "agent-activity-body";
+    details.appendChild(body);
+    details._body = body;
+    details._summary = summary;
+    return details;
+}
+
+/* Populate a fetch card with the receipts from a `fetch` event. */
+function populateFetchCard(card, receipts) {
+    if (!card || !card._body) return;
+    const list = Array.isArray(receipts) ? receipts : [];
+    card._body.innerHTML = "";
+    for (const r of list) {
+        const row = document.createElement("div");
+        row.className = "agent-activity-item";
+        const name = document.createElement("span");
+        name.className = "agent-activity-fetcher";
+        name.textContent = (r && r.fetcher) || "fetch";
+        row.appendChild(name);
+        if (r && r.query) {
+            const q = document.createElement("span");
+            q.className = "agent-activity-query";
+            q.textContent = `"${r.query}"`;
+            row.appendChild(q);
+        }
+        const c = document.createElement("span");
+        c.className = "agent-activity-count";
+        c.textContent = String((r && r.count) != null ? r.count : 0);
+        row.appendChild(c);
+        card._body.appendChild(row);
+    }
+    const n = list.length;
+    card._summary.innerHTML = `<span class="agent-activity-icon">${AGENT_ICON_SEARCH}</span>`
+        + `<span class="agent-activity-label">Fetched app data</span>`
+        + `<span class="agent-activity-count">${n} fetch${n === 1 ? "" : "es"}</span>`;
+    card.classList.remove("streaming");
+    card.open = false;  // collapse once complete (Roo-Code style)
+}
+
+/* A transient "working…" line for plan / edit / web-tool fences. It is removed
+   when the turn finishes (the real plan / action cards render from `done`). */
+function createTransientActivity(fenceType) {
+    const el = document.createElement("div");
+    el.className = "agent-activity agent-activity-transient streaming";
+    const icon = fenceType === "app-plan" ? AGENT_ICON_PLAN
+        : fenceType === "app-actions" ? AGENT_ICON_EDIT
+        : AGENT_ICON_WEB;
+    const label = fenceType === "app-plan" ? "Preparing a plan…"
+        : fenceType === "app-actions" ? "Preparing edits…"
+        : "Looking something up…";
+    el.innerHTML = `<span class="agent-activity-icon">${icon}</span>`
+        + `<span class="agent-activity-label">${label}</span>`
+        + `<span class="agent-activity-spinner"></span>`;
+    return el;
+}
+
 async function api(path, options = {}) {
     const resp = await fetch(path, {
         headers: { "Content-Type": "application/json" },
@@ -4163,7 +4297,7 @@ async function expAnalyzeTurn(text) {
     thinkingToggle.className = "assistant-thinking";
     thinkingToggle.hidden = true;
     const thinkingSummary = document.createElement("summary");
-    thinkingSummary.textContent = "🧠 Thinking";
+    thinkingSummary.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thinking</span>';
     const thinkingCopyBtn = document.createElement("button");
     thinkingCopyBtn.className = "thinking-copy-btn";
     thinkingCopyBtn.type = "button";
@@ -4242,7 +4376,8 @@ async function expAnalyzeTurn(text) {
                     if (thinkingLocked) thinkingBody.scrollTop = thinkingBody.scrollHeight;
                 } else if (evt.type === "content") {
                     replyText += evt.delta || "";
-                    replyEl.innerHTML = renderMarkdown(replyText);
+                    // FENCE-AWARE (user request 2026-09-28): never show raw JSON.
+                    replyEl.innerHTML = renderMarkdown(stripFencedBlocks(replyText));
                     convo.scrollTop = convo.scrollHeight;
                 } else if (evt.type === "fetch") {
                     // CONTEXT-FETCH RECEIPT (context-fetch redesign): the AI
@@ -4268,7 +4403,7 @@ async function expAnalyzeTurn(text) {
         statusEl.remove();
         thinkingToggle.classList.remove("streaming");
         if (!reasoningText) thinkingToggle.remove();
-        replyEl.innerHTML = renderMarkdown(replyText || "(no analysis returned)");
+        replyEl.innerHTML = renderMarkdown(stripFencedBlocks(replyText) || "(no analysis returned)");
         expAnalyzeHistory.push({ role: "user", content: clean });
         expAnalyzeHistory.push({ role: "assistant", content: replyText });
         // Approval cards render INSIDE the Experiment Viewer (same bridge the
@@ -4646,7 +4781,7 @@ async function sendViewerAnalyze(text) {
     thinkingToggle.className = "assistant-thinking";
     thinkingToggle.hidden = true;
     const thinkingSummary = document.createElement("summary");
-    thinkingSummary.textContent = "🧠 Thinking";
+    thinkingSummary.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thinking</span>';
     const thinkingCopyBtn = document.createElement("button");
     thinkingCopyBtn.className = "thinking-copy-btn";
     thinkingCopyBtn.type = "button";
@@ -4732,7 +4867,8 @@ async function sendViewerAnalyze(text) {
                     if (thinkingLocked) thinkingBody.scrollTop = thinkingBody.scrollHeight;
                 } else if (evt.type === "content") {
                     replyText += evt.delta || "";
-                    replyEl.innerHTML = renderMarkdown(replyText);
+                    // FENCE-AWARE (user request 2026-09-28): never show raw JSON.
+                    replyEl.innerHTML = renderMarkdown(stripFencedBlocks(replyText));
                     convo.scrollTop = convo.scrollHeight;
                 } else if (evt.type === "fetch") {
                     // CONTEXT-FETCH RECEIPT (context-fetch redesign): the AI
@@ -4760,7 +4896,7 @@ async function sendViewerAnalyze(text) {
         // AI panel); otherwise it stays populated and collapsible.
         thinkingToggle.classList.remove("streaming");
         if (!reasoningText) thinkingToggle.remove();
-        replyEl.innerHTML = renderMarkdown(replyText || "(no analysis returned)");
+        replyEl.innerHTML = renderMarkdown(stripFencedBlocks(replyText) || "(no analysis returned)");
         viewerAnalyzeHistory.push({ role: "user", content: clean });
         viewerAnalyzeHistory.push({ role: "assistant", content: replyText });
         // Approval cards render INSIDE the Vision pane (user request
@@ -9322,10 +9458,12 @@ async function init() {
         thinkingToggle.className = "assistant-thinking";
         thinkingToggle.hidden = true;
         const thinkingSummary = document.createElement("summary");
-        thinkingSummary.textContent = "🧠 Thinking";
+        // Minimal modern brain icon (user request 2026-09-28) replaces the 🧠 emoji.
+        thinkingSummary.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thinking</span>';
         // PER-THINKING-BLOCK COPY BUTTON (Mods_to_make.md "Now", 2026-09-23):
         // copies ONLY this thinking block, in REAL TIME — it reads the LIVE
         // textContent, so it works even while the thoughts are still streaming.
+        // Shown ONLY when the block is expanded (user request 2026-09-28).
         const thinkingCopyBtn = document.createElement("button");
         thinkingCopyBtn.className = "thinking-copy-btn";
         thinkingCopyBtn.type = "button";
@@ -9355,10 +9493,53 @@ async function init() {
             thinkingLocked = distFromBottom < 24;
         });
 
-        // The final reply element (streamed live).
-        const replyEl = document.createElement("div");
-        replyEl.className = "msg msg-ai";
-        box.appendChild(replyEl);
+        // STREAM SEGMENTS (user request 2026-09-28): the raw reply is rendered
+        // as ordered segments — prose bubbles + clean agent-activity cards — so
+        // the raw ```context-fetch / ```app-plan JSON is NEVER shown. The plan
+        // and action cards still render from the parsed `done` event below.
+        const streamSegs = [];        // { type, el, fenceType }
+        const pendingFetchCards = []; // fetch cards awaiting their receipts
+        const renderStream = (rawText) => {
+            // Fast path: no fence yet — a single growing prose bubble.
+            if (rawText.indexOf("```") === -1) {
+                if (!streamSegs.length) {
+                    const el = document.createElement("div");
+                    el.className = "msg msg-ai";
+                    box.appendChild(el);
+                    streamSegs.push({ type: "prose", el, fenceType: null });
+                }
+                // Strip a trailing partial fence marker (e.g. "```context-fet")
+                // so it never flashes before the fence completes.
+                streamSegs[0].el.innerHTML = renderMarkdown(rawText.replace(/```[a-z-]*$/i, ""));
+                return;
+            }
+            const segs = splitByFences(rawText);
+            while (streamSegs.length < segs.length) {
+                const seg = segs[streamSegs.length];
+                let el;
+                if (seg.type === "prose") {
+                    el = document.createElement("div");
+                    el.className = "msg msg-ai";
+                    box.appendChild(el);
+                } else if (seg.fenceType === "context-fetch") {
+                    el = createFetchActivityCard();
+                    box.appendChild(el);
+                    pendingFetchCards.push(el);
+                } else {
+                    el = createTransientActivity(seg.fenceType);
+                    box.appendChild(el);
+                }
+                streamSegs.push({ type: seg.type, el, fenceType: seg.fenceType });
+            }
+            // Refresh the LAST prose segment (it is the only one still growing;
+            // this also clears any partial fence marker the fast path rendered).
+            for (let i = segs.length - 1; i >= 0; i--) {
+                if (segs[i].type === "prose") {
+                    streamSegs[i].el.innerHTML = renderMarkdown(segs[i].text);
+                    break;
+                }
+            }
+        };
 
         console.log(`[Dashboard] Assistant asked: ${text}`);
         try {
@@ -9493,13 +9674,23 @@ async function init() {
                         followScroll();
                     } else if (evt.type === "content") {
                         replyText += evt.delta || "";
-                        replyEl.innerHTML = renderMarkdown(replyText);
+                        // FENCE-AWARE RENDER (user request 2026-09-28): render
+                        // ordered segments so the raw JSON never shows.
+                        renderStream(replyText);
                         followScroll();
                     } else if (evt.type === "fetch") {
                         // CONTEXT-FETCH RECEIPT (context-fetch redesign, user
                         // request 2026-09-25): the AI fetched local app data this
-                        // round — collect the receipts for the visible line.
-                        if (Array.isArray(evt.receipts)) fetchReceipts.push(...evt.receipts);
+                        // round — populate the matching activity card.
+                        if (Array.isArray(evt.receipts)) {
+                            fetchReceipts.push(...evt.receipts);
+                            let card = pendingFetchCards.shift();
+                            if (!card) {
+                                card = createFetchActivityCard();
+                                box.appendChild(card);
+                            }
+                            populateFetchCard(card, evt.receipts);
+                        }
                         statusEl.textContent = "Fetched app data — continuing…";
                         followScroll();
                     } else if (evt.type === "done") {
@@ -9521,6 +9712,12 @@ async function init() {
                         if (Array.isArray(evt.fetch_results) && evt.fetch_results.length) {
                             fetchResultsText = evt.fetch_results.filter((t) => typeof t === "string" && t.trim()).join("\n\n");
                         }
+                        // Safety: any fetch card that never received its receipts.
+                        for (const card of pendingFetchCards) {
+                            card.classList.remove("streaming");
+                            card.open = false;
+                        }
+                        pendingFetchCards.length = 0;
                         done = true;
                         break;
                     } else if (evt.type === "error") {
@@ -9530,17 +9727,20 @@ async function init() {
                 if (done) break;
             }
 
-            // Finalize the reply element.
-            replyEl.innerHTML = renderMarkdown(replyText || "(proposed an action below)");
-            // CONTEXT-FETCH RECEIPT LINE (context-fetch redesign, user request
-            // 2026-09-25): a small line under the reply listing what the AI
-            // fetched this turn — transparency + a tuning aid.
-            if (fetchReceipts.length) {
-                const fr = document.createElement("div");
-                fr.className = "fetch-receipt";
-                const parts = fetchReceipts.map((r) => `${r.fetcher}${r.query ? ` "${r.query}"` : ""} (${r.count})`);
-                fr.textContent = "🔍 Fetched: " + parts.join(" · ");
-                replyEl.appendChild(fr);
+            // FINALIZE (user request 2026-09-28): remove the transient
+            // "working…" lines (the real plan / action cards render below) and
+            // guarantee the reply is never empty. The fetch activity cards stay
+            // (they are the persistent record of what the agent fetched).
+            for (const s of streamSegs) {
+                if (s.type === "fence" && s.fenceType !== "context-fetch") s.el.remove();
+            }
+            const hasProse = streamSegs.some((s) => s.type === "prose" && s.el.textContent.trim());
+            const hasFetchCard = streamSegs.some((s) => s.type === "fence" && s.fenceType === "context-fetch");
+            if (!hasProse && !hasFetchCard) {
+                const el = document.createElement("div");
+                el.className = "msg msg-ai";
+                el.innerHTML = renderMarkdown(replyText || "(proposed an action below)");
+                box.appendChild(el);
             }
             statusEl.remove();
             // If reasoning was streamed, keep the toggle (already populated).
@@ -9842,8 +10042,11 @@ async function init() {
             const msg = err?.message || String(err);
             statusEl.remove();
             thinkingToggle.remove();
-            replyEl.className = "msg msg-err";
-            replyEl.textContent = `Assistant error: ${msg}`;
+            for (const s of streamSegs) s.el.remove();
+            const errEl = document.createElement("div");
+            errEl.className = "msg msg-err";
+            errEl.textContent = `Assistant error: ${msg}`;
+            box.appendChild(errEl);
             console.warn(`[Dashboard] Assistant failed: ${msg}`);
         }
         box.scrollTop = box.scrollHeight;
