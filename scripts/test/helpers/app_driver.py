@@ -342,7 +342,13 @@ class AppDriver:
 
         UI change (2026-09-27): the model selector moved INSIDE the hamburger
         menu (the ⚙ gear button was removed). This is BEST-EFFORT — the caller
-        always does the authoritative server-side set (POST /api/assistant/model)."""
+        always does the authoritative server-side set (POST /api/assistant/model).
+
+        USER FEEDBACK 2026-09-28: the menu MUST be closed again after the model
+        is set — leaving it open covered the AI panel in the verification
+        screenshots. The `.open` class is removed in a `finally` so the menu
+        always closes, even if the select failed.
+        """
         try:
             # Open the menu (it opens on hover; add the .open class to force it).
             await self.page.evaluate(
@@ -364,6 +370,15 @@ class AppDriver:
         except Exception as e:  # noqa: BLE001
             self.log(f"AppDriver: UI model dropdown unavailable ({e}) — relying on the server-side set.")
             return False
+        finally:
+            # Close the menu so it never covers the AI panel (user feedback).
+            try:
+                await self.page.evaluate(
+                    "() => { const m = document.getElementById('assistant-menu'); if (m) m.classList.remove('open'); }"
+                )
+                await asyncio.sleep(0.2)
+            except Exception:  # noqa: BLE001
+                pass
 
     async def read_messages(self) -> str:
         """Dump the assistant messages pane text (for evidence)."""
@@ -430,6 +445,62 @@ class AppDriver:
             await asyncio.sleep(0.3)
         self.log(f"AppDriver: opened the Diagnostics window ({tab} tab).")
         return True
+
+    async def has_selector(self, selector: str, timeout_s: float = 5.0) -> bool:
+        """True when at least one element matches the CSS selector (never raises).
+
+        Used by the UI-verification screenshots (2026-09-28) to decide whether a
+        thinking block / fetch card is present before trying to expand it.
+        """
+        try:
+            n = await self._bounded("has_selector", self.page.locator(selector).count(), timeout_s)
+            return int(n) > 0
+        except Exception:  # noqa: BLE001
+            return False
+
+    async def click_selector(self, selector: str, last: bool = False, timeout_s: float = 10.0) -> bool:
+        """JS-dispatch a click on the FIRST (or LAST) element matching a selector.
+
+        WHY JS: the assistant panel is `position: fixed` and its interactive
+        elements can sit outside Playwright's viewport (see _js_click). A
+        JS-dispatched click bypasses the viewport check and the app's handlers
+        fire normally. `last=True` targets the most recent match (e.g. the
+        newest thinking block in a multi-turn conversation).
+        """
+        idx = "els.length - 1" if last else "0"
+        script = (
+            "() => {"
+            f"  const els = document.querySelectorAll({selector!r});"
+            "  if (!els.length) return false;"
+            f"  const el = els[{idx}];"
+            "  el.click(); return true;"
+            "}"
+        )
+        ok = await self._bounded("click_selector", self.page.evaluate(script), timeout_s)
+        if not ok:
+            raise TimeoutError(f"AppDriver: click_selector: no element matching {selector}.")
+        return True
+
+    async def scroll_into_view(self, selector: str, last: bool = False, timeout_s: float = 5.0) -> bool:
+        """Scroll the FIRST (or LAST) matching element into the viewport center.
+
+        The messages pane auto-scrolls to the bottom, so a thinking block or
+        fetch card near the top of a turn can be off-screen when a full-window
+        screenshot is taken. This brings it back into view first.
+        """
+        idx = "els.length - 1" if last else "0"
+        script = (
+            "() => {"
+            f"  const els = document.querySelectorAll({selector!r});"
+            "  if (!els.length) return false;"
+            f"  const el = els[{idx}];"
+            "  el.scrollIntoView({block: 'center'}); return true;"
+            "}"
+        )
+        try:
+            return bool(await self._bounded("scroll_into_view", self.page.evaluate(script), timeout_s))
+        except Exception:  # noqa: BLE001
+            return False
 
     async def screenshot(self, name: str, timeout_s: float = 20.0) -> str:
         """Capture a full-window PNG of the app and return its path.

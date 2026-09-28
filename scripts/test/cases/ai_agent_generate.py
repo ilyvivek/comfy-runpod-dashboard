@@ -97,6 +97,129 @@ async def _shot(harness: dict, name: str) -> str | None:
         return None
 
 
+# NEW-UI SCREENSHOT HELPERS (user request 2026-09-28): the AI-panel streaming
+# output was redesigned (fence-aware rendering + a Roo-Code-style "Fetched app
+# data" card + a plain-text thinking block with faded edges). These helpers
+# capture the NEW UI at each state so the AI coder can judge it visually.
+async def _capture_streaming(harness: dict) -> None:
+    """Screenshot the LIVE stream: the thinking block streaming + any fetch card.
+
+    Polls (bounded) for the thinking block or an agent-activity card to appear,
+    scrolls it into view, then captures. Never raises.
+    """
+    driver = harness.get("driver")
+    if not driver:
+        return
+    deadline = time.time() + 30.0
+    while time.time() < deadline:
+        has_think = await driver.has_selector(".assistant-thinking:not([hidden])", timeout_s=3.0)
+        has_fetch = await driver.has_selector(".agent-activity", timeout_s=3.0)
+        if has_think or has_fetch:
+            # Bring the newest thinking block into view (the pane auto-scrolls
+            # to the bottom, so it can be off-screen) and let a little more
+            # stream in before the shot.
+            await driver.scroll_into_view(".assistant-thinking", last=True, timeout_s=3.0)
+            await asyncio.sleep(1.2)
+            await _shot(harness, "00_streaming")
+            return
+        await asyncio.sleep(0.5)
+    _log(harness, "Streaming screenshot skipped — no thinking/fetch element appeared in time.")
+
+
+async def _capture_turn_complete(harness: dict) -> None:
+    """Screenshot the completed turn: collapsed thinking block + collapsed fetch card."""
+    driver = harness.get("driver")
+    if driver:
+        # Scroll to the top of the newest turn so the collapsed thinking block
+        # and the collapsed fetch card are both visible.
+        await driver.scroll_into_view(".assistant-thinking", last=True, timeout_s=3.0)
+    await asyncio.sleep(0.6)
+    await _shot(harness, "01b_turn_complete")
+
+
+async def _capture_thinking_expanded(harness: dict) -> None:
+    """Expand the newest thinking block and screenshot it (plain text + faded edges + copy button)."""
+    driver = harness.get("driver")
+    if not driver:
+        return
+    try:
+        if not await driver.has_selector(".assistant-thinking", timeout_s=3.0):
+            _log(harness, "No thinking block present — skipping the expanded-thinking screenshot.")
+            return
+        await driver.click_selector(".assistant-thinking summary", last=True, timeout_s=5.0)
+        await asyncio.sleep(0.6)
+        await driver.scroll_into_view(".assistant-thinking", last=True, timeout_s=3.0)
+        await asyncio.sleep(0.3)
+        await _shot(harness, "01c_thinking_expanded")
+    except Exception as e:  # noqa: BLE001
+        _log(harness, f"Expanded-thinking screenshot failed (non-fatal): {e}")
+
+
+async def _capture_fetch_expanded(harness: dict) -> None:
+    """Expand the newest fetch card and screenshot it (fetcher list + counts)."""
+    driver = harness.get("driver")
+    if not driver:
+        return
+    try:
+        if not await driver.has_selector(".agent-activity-fetch", timeout_s=3.0):
+            _log(harness, "No fetch card present — skipping the expanded-fetch screenshot.")
+            return
+        await driver.click_selector(".agent-activity-fetch summary", last=True, timeout_s=5.0)
+        await asyncio.sleep(0.6)
+        await driver.scroll_into_view(".agent-activity-fetch", last=True, timeout_s=3.0)
+        await asyncio.sleep(0.3)
+        await _shot(harness, "01d_fetch_expanded")
+    except Exception as e:  # noqa: BLE001
+        _log(harness, f"Expanded-fetch screenshot failed (non-fatal): {e}")
+
+
+async def _capture_fetch_lifecycle(harness: dict) -> None:
+    """Capture the fetch card's WHOLE life cycle (user request 2026-09-28).
+
+    The card is created OPEN with a spinner ("Fetching app data…") and an empty
+    body, then populated + collapsed ("Fetched app data N fetches") a few ms
+    later. Poll rapidly so both states are caught. Never raises.
+    """
+    driver = harness.get("driver")
+    if not driver:
+        return
+    got_fetching = False
+    got_done = False
+    deadline = time.time() + 40.0
+    while time.time() < deadline and not (got_fetching and got_done):
+        try:
+            if not got_fetching and await driver.has_selector(".agent-activity-fetch.streaming", timeout_s=2.0):
+                got_fetching = True
+                await _shot(harness, "00a_fetch_fetching")
+            if not got_done and await driver.has_selector(".agent-activity-fetch:not(.streaming)", timeout_s=2.0):
+                got_done = True
+                await _shot(harness, "00b_fetch_done")
+        except Exception:  # noqa: BLE001
+            pass
+        await asyncio.sleep(0.1)
+    if not got_fetching:
+        _log(harness, "Fetch 'fetching' state was too brief to capture (expected — it lasts a few ms).")
+
+
+async def _capture_plan_dropped(harness: dict) -> None:
+    """Screenshot the red 'plan could not be read' card when the AI's plan failed to parse.
+
+    USER REQUEST 2026-09-28: the user saw this card render badly and asked for it
+    to be captured so the AI coder can judge it visually. Never raises.
+    """
+    driver = harness.get("driver")
+    if not driver:
+        return
+    try:
+        if not await driver.has_selector(".plan-dropped-card", timeout_s=3.0):
+            return
+        await driver.scroll_into_view(".plan-dropped-card", last=True, timeout_s=3.0)
+        await asyncio.sleep(0.4)
+        await _shot(harness, "01e_plan_dropped")
+    except Exception as e:  # noqa: BLE001
+        _log(harness, f"Plan-dropped screenshot failed (non-fatal): {e}")
+
+
 # IMPROPER-FORMAT DIAGNOSTIC (user mandate 2026-09-26): when the AI emits a
 # ```context-fetch block the app cannot parse (seen live runs 22:58 + 23:03), the
 # harness must ASK the AI WHY it chose that shape, so its reasoning is captured
@@ -538,11 +661,20 @@ async def _check_plan(harness: dict) -> dict:
     # the run was still viable inside the 5-minute overall deadline. The
     # overall 5-min cap still governs; this only stops missing a card that
     # arrives at ~2:05.
+    # SCREENSHOT (fetch life cycle): capture the fetch card while it is still
+    # "Fetching app data…" AND once it is populated (user request 2026-09-28).
+    await _capture_fetch_lifecycle(harness)
+    # SCREENSHOT (streaming): capture the LIVE stream while the AI is still
+    # replying — the thinking block streaming + any "Fetched app data" card.
+    await _capture_streaming(harness)
     plan_wait = min(150.0, _remaining(deadline))
     _log(harness, f"Waiting for the AI's plan card (up to {plan_wait:.0f}s)...")
     try:
         await driver.wait_for_plan_card(timeout_s=plan_wait)
     except Exception as e:
+        # SCREENSHOT: the red "plan could not be read" card (user request
+        # 2026-09-28) — capture it before failing so the AI coder can judge it.
+        await _capture_plan_dropped(harness)
         # If the AI emitted an improper context-fetch block, ask it WHY before
         # failing (user mandate 2026-09-26) so its reasoning is captured.
         diag = await _interrogate_improper_format(harness)
@@ -552,6 +684,12 @@ async def _check_plan(harness: dict) -> dict:
     # SCREENSHOT (a): the plan card right after the plan appears (user request
     # 2026-09-26 — this is a UI mod, so capture + analyze visually).
     await _shot(harness, "01_plan_card")
+    # NEW-UI SCREENSHOTS (user request 2026-09-28): the completed turn (collapsed
+    # thinking + collapsed fetch card), then the thinking block EXPANDED, then
+    # the fetch card EXPANDED.
+    await _capture_turn_complete(harness)
+    await _capture_thinking_expanded(harness)
+    await _capture_fetch_expanded(harness)
     # The run must have started server-side (capture the run id). Scan the log
     # events directly for the exact "[AgentLoop] Run <id> started" pattern.
     wait_until = time.time() + min(30.0, _remaining(deadline))

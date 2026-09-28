@@ -1,14 +1,16 @@
-Comfy RunPod Dashboard Test Harness - 2026-09-26 18:41:58 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-09-27 21:42:39 Central Daylight Time
 ========================================================================
-FAIL  ai_agent_generate.py -> 8/9 checks passed
+PASS  ai_agent_generate.py -> 11/11 checks passed
    OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
    OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
    OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: deepseek/deepseek-v4.1-flash (server active=deepseek/deepseek-v4.1-flash).
    OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model deepseek/deepseek-v4.1-flash (5:00 timer running, 5 min).
-   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_6d589c8cc0a4.
+   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_b076d65a5bb9.
    OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
-   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 61 s (target: under 240 s).
-   OK   Agent runs the plan autonomously (no approval cards) - Run ag_6d589c8cc0a4 finished autonomously: [AgentLoop] Run ag_6d589c8cc0a4 finished but the generation queue still has 3 job(s) - pod stays up until the queue drains.
-   FAIL  Image generated and saved to outputs/ - Image saved 1.3 s AFTER the 5-minute cap - FAIL per the hard cap (user mandate 2026-09-24). File: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\outputs\2026-09-26\183938_ComfyRunPod_00001_.png
+   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 85 s (target: under 240 s).
+   OK   Agent runs the plan autonomously (no approval cards) - Run ag_b076d65a5bb9 finished autonomously: [AgentLoop] Run ag_b076d65a5bb9 finished but the generation queue still has 1 job(s) - pod stays up until the queue drains.
+   OK   Image generated and saved to outputs/ - Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\outputs\2026-09-27\214216_ComfyRunPod_00001_.png | Image landed in 204 s (within the 5-min cap).
+   OK   Agent run finished with status 'done' - Run ag_b076d65a5bb9 finished with status 'done'.
+   OK   Diagnostic: the AI explains any improper context-fetch format - DIAGNOSTIC: no improper context-fetch format was emitted this run.
 
-Overall: 0/1 passed, 1 failed. Exit code 1.
+Overall: 1/1 passed, 0 failed. Exit code 0.

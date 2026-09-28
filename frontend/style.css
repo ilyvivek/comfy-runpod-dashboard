@@ -627,7 +627,9 @@ textarea.input { resize: vertical; min-height: 38px; }
     /* UI OVERHAUL (2026-09-26): the assistant is now the CENTER of the app —
        an in-flow flex column filling the chat view. The old fixed off-canvas
        drawer is gone; the .open class is kept (always applied by app.js) so
-       existing wiring and the harness's panel checks stay valid. */
+       existing wiring and the harness's panel checks stay valid.
+       GLASS REFRESH (user request 2026-09-28): a deeper frosted-glass surface
+       with a soft top highlight, a hairline border and a large soft shadow. */
     position: relative;
     right: auto;
     width: 100%;
@@ -638,8 +640,12 @@ textarea.input { resize: vertical; min-height: 38px; }
     display: flex;
     flex-direction: column;
     padding: 20px 22px;
-    border-radius: 22px;
-    background: rgba(14, 18, 28, 0.82);
+    border-radius: 24px;
+    background: linear-gradient(180deg, rgba(22, 27, 40, 0.72), rgba(12, 16, 26, 0.80));
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    backdrop-filter: blur(22px) saturate(1.25);
+    -webkit-backdrop-filter: blur(22px) saturate(1.25);
     z-index: 1;
 }
 .assistant-panel.open { right: auto; }
@@ -810,11 +816,32 @@ body.resizing .topbar { transition: none; }
     font-size: 12px;
     max-width: 96%;
 }
-/* "API Request..." status line shown while the AI connection is being made */
+/* "API Request..." status line shown while the AI connection is being made.
+   GLASS REFRESH (user request 2026-09-28): a small frosted pill with a live
+   spinner so it matches the rest of the panel instead of a bare italic line. */
 .assistant-status {
-    color: var(--text-1);
-    font-style: italic;
-    opacity: 0.85;
+    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    color: var(--text-2);
+    font-size: 12px;
+    font-style: normal;
+    opacity: 1;
+}
+.assistant-status::before {
+    content: "";
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    border-top-color: var(--accent);
+    animation: spin 0.8s linear infinite;
+    flex: 0 0 auto;
 }
 /* Collapsible "Show thinking" toggle for the AI's reasoning (initially hidden).
    REDESIGNED (user request 2026-09-28): plain text on the panel background —
@@ -846,13 +873,23 @@ body.resizing .topbar { transition: none; }
 .assistant-thinking summary::-webkit-details-marker { display: none; }
 .assistant-thinking summary::before {
     content: "▸";
-    color: var(--accent);
-    transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+    /* GREY BY DEFAULT (user request 2026-09-28): the arrow is only green while
+       the block is actively streaming (matching the green "Thinking" text);
+       once the thinking finishes it turns grey like the rest of the header. */
+    color: var(--text-2);
+    transition: transform 0.18s cubic-bezier(0.2, 0.9, 0.3, 1), color 0.18s ease;
 }
+.assistant-thinking.streaming summary::before { color: var(--accent); }
 .assistant-thinking[open] summary::before { transform: rotate(90deg); }
 .assistant-thinking summary:hover { color: var(--text-0); }
 .thinking-icon { flex: 0 0 auto; opacity: 0.85; }
 .thinking-label { font-weight: 500; letter-spacing: 0.2px; }
+/* STREAMING DOTS (user request 2026-09-28): the "…" now sits RIGHT AFTER the
+   word "Thinking" (a dedicated span) instead of at the far right of the row
+   (the old summary::after landed after the copy button). Hidden unless the
+   block is actively streaming. */
+.thinking-dots { display: none; color: var(--accent); letter-spacing: 1px; }
+.assistant-thinking.streaming .thinking-dots { display: inline; animation: pulse 1.2s infinite; }
 /* PER-THINKING-BLOCK COPY BUTTON (Mods_to_make.md "Now", 2026-09-23): small
    ghost button inside the summary row; pushes to the far right of the row,
    matches the glassmorphic tokens, and highlights on hover. Shown ONLY when
@@ -881,6 +918,9 @@ body.resizing .topbar { transition: none; }
        scroll region fade into the panel background instead of hard borders.
        The 14px padding keeps short (non-scrolling) text clear of the fade. */
     padding: 14px 2px;
+    /* OPEN ANIMATION (user request 2026-09-28): the body fades + slides in
+       when the block is expanded instead of snapping open. */
+    animation: detailsReveal 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
     /* SCROLL CONTAINMENT (user report 2026-08-25): without this, scrolling
        up inside the thinking pane chained into the chat box behind it, which
        the auto-follow then yanked back down — the pane felt "stuck pulling
@@ -1003,6 +1043,28 @@ body.resizing .topbar { transition: none; }
     word-break: break-word;
     color: var(--text-2);
 }
+/* COLLAPSIBLE RAW PLAN (user request 2026-09-28): the raw block lives in a
+   collapsed <details> so a long plan never dominates the error card. */
+.plan-dropped-details { margin-top: 8px; }
+.plan-dropped-details > summary {
+    cursor: pointer;
+    list-style: none;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-1);
+    padding: 4px 0;
+    user-select: none;
+}
+.plan-dropped-details > summary::-webkit-details-marker { display: none; }
+.plan-dropped-details > summary::before {
+    content: "▸";
+    color: var(--danger);
+    margin-right: 6px;
+    display: inline-block;
+    transition: transform 0.15s ease;
+}
+.plan-dropped-details[open] > summary::before { transform: rotate(90deg); }
+.plan-dropped-details[open] .plan-dropped-raw { animation: detailsReveal 0.22s cubic-bezier(0.2, 0.9, 0.3, 1); }
 
 /* Permanent decision stamp on a proposal card (approved/denied/failed).
    Cards are kept — not removed — so decisions survive a transcript copy. */
@@ -3105,7 +3167,9 @@ body.resizing .topbar { transition: none; }
 .agent-text { flex: 1; word-break: break-word; }
 .msg-agent.msg-err { color: var(--danger); border-left-color: rgba(248, 113, 113, 0.4); }
 
-/* ---------- Message bubbles ---------- */
+/* ---------- Message bubbles (GLASS REFRESH 2026-09-28) ----------
+   Softer frosted surfaces with a hairline border and a subtle top highlight;
+   the old "✦" glyph prefix is removed for a cleaner, more modern look. */
 .msg {
     max-width: 88%;
     padding: 11px 15px;
@@ -3116,22 +3180,19 @@ body.resizing .topbar { transition: none; }
 }
 .msg-ai {
     align-self: flex-start;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.05));
-    border: 1px solid var(--border);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.035));
+    border: 1px solid rgba(255, 255, 255, 0.09);
     border-top-left-radius: 6px;
-}
-.msg-ai::before {
-    content: "✦";
-    color: var(--accent);
-    opacity: 0.75;
-    margin-right: 7px;
-    font-size: 11px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
 }
 .msg-user {
     align-self: flex-end;
-    background: linear-gradient(180deg, rgba(52, 211, 153, 0.18), rgba(52, 211, 153, 0.10));
-    border: 1px solid rgba(52, 211, 153, 0.35);
+    background: linear-gradient(180deg, rgba(52, 211, 153, 0.20), rgba(52, 211, 153, 0.10));
+    border: 1px solid rgba(52, 211, 153, 0.32);
     border-top-right-radius: 6px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 .msg-err {
     align-self: flex-start;
@@ -3139,8 +3200,9 @@ body.resizing .topbar { transition: none; }
     border: 1px solid rgba(248, 113, 113, 0.4);
     color: var(--danger);
 }
-.assistant-status { color: var(--text-1); font-style: italic; opacity: 0.85; }
-.assistant-status::before { content: none; }
+/* The status pill is styled in the assistant-status block above; the status
+   element no longer carries the .msg/.msg-ai classes (app.js), so no override
+   is needed here. */
 
 /* ---------- Fresh-chat empty state ---------- */
 .chat-empty {
@@ -3229,6 +3291,12 @@ body.resizing .topbar { transition: none; }
 .plan-list { margin: 6px 0 6px 18px; padding: 0; font-size: 12.5px; line-height: 1.6; }
 .plan-list li { margin-bottom: 7px; }
 .plan-list li .step-icon { margin-right: 6px; }
+/* OPEN ANIMATION (user request 2026-09-28): the plan step list and the agent
+   actions list fade + slide in when expanded instead of snapping open. */
+.plan-card .plan-steps[open] .plan-list,
+.plan-card .agent-actions[open] .agent-actions-body {
+    animation: detailsReveal 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
 
 /* Agent actions dropdown (user request 2026-09-26): the agent's live step
    lines live in a collapsed <details> INSIDE the plan card, between the
@@ -3318,21 +3386,25 @@ body.resizing .topbar { transition: none; }
     transition: color 0.18s ease;
 }
 .assistant-thinking.streaming summary { color: var(--accent); }
-.assistant-thinking.streaming summary::after {
-    content: "…";
-    animation: pulse 1.2s infinite;
-}
+/* (The streaming "…" is now a dedicated .thinking-dots span right after the
+   label — see the thinking-block rules above. The old summary::after landed
+   after the copy button, which the user asked to fix 2026-09-28.) */
 
 /* ---------- Agent activity cards (Roo-Code style, user request 2026-09-28) ----------
    The raw ```context-fetch / ```app-plan JSON is never shown; instead the
-   stream renders clean, collapsible cards describing what the agent is doing. */
+   stream renders clean, collapsible cards describing what the agent is doing.
+   GLASS REFRESH (user request 2026-09-28): frosted surface, hairline border,
+   soft shadow, a subtle left accent, and a fade+slide open animation. */
 .agent-activity {
     align-self: flex-start;
     max-width: 88%;
     flex-shrink: 0;
-    border: 1px solid var(--border);
+    border: 1px solid rgba(255, 255, 255, 0.09);
     border-radius: 12px;
-    background: rgba(255, 255, 255, 0.03);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.025));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 18px rgba(0, 0, 0, 0.18);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     overflow: hidden;
     animation: cardIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1) both;
 }
@@ -3371,10 +3443,12 @@ body.resizing .topbar { transition: none; }
 }
 .agent-activity-body {
     padding: 2px 12px 10px;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
     display: flex;
     flex-direction: column;
     gap: 4px;
+    /* OPEN ANIMATION (user request 2026-09-28). */
+    animation: detailsReveal 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 .agent-activity-item { display: flex; align-items: baseline; gap: 8px; font-size: 11.5px; color: var(--text-1); }
 .agent-activity-fetcher { font-family: "Cascadia Code", Consolas, monospace; color: var(--text-0); }
@@ -3390,6 +3464,12 @@ body.resizing .topbar { transition: none; }
 }
 .agent-activity-transient .agent-activity-label { font-weight: 500; }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* Shared open animation for every collapsible block (Thinking / Fetched /
+   plan steps / agent actions) — user request 2026-09-28. */
+@keyframes detailsReveal {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+}
 
 /* ---------- Inline image card ---------- */
 .msg-image {
@@ -3455,7 +3535,9 @@ body.resizing .topbar { transition: none; }
 .assistant-menu-dropdown {
     /* ANIMATED OPEN (user request 2026-09-27): the menu fades + slides +
        scales in instead of snapping. display stays flex so the transition
-       can run; visibility + opacity + transform do the hiding. */
+       can run; visibility + opacity + transform do the hiding.
+       GLASS REFRESH (user request 2026-09-28): a lighter frosted surface with
+       a hairline border, a soft top highlight and a deeper shadow. */
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -3465,11 +3547,12 @@ body.resizing .topbar { transition: none; }
     min-width: 250px;
     padding: 6px;
     z-index: 60;
-    background: rgba(20, 22, 30, 0.96);
-    border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
-    border-radius: 12px;
-    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.5);
-    backdrop-filter: blur(14px);
+    background: linear-gradient(180deg, rgba(30, 35, 48, 0.86), rgba(18, 22, 32, 0.90));
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 14px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    backdrop-filter: blur(20px) saturate(1.3);
+    -webkit-backdrop-filter: blur(20px) saturate(1.3);
     opacity: 0;
     visibility: hidden;
     transform: translateY(-8px) scale(0.97);
@@ -3501,15 +3584,15 @@ body.resizing .topbar { transition: none; }
     width: 100%;
     padding: 8px 10px;
     border: none;
-    border-radius: 8px;
+    border-radius: 9px;
     background: transparent;
     color: var(--text-1, #e8eaf0);
     font-size: 12.5px;
     text-align: left;
     cursor: pointer;
-    transition: background 0.15s ease;
+    transition: background 0.15s ease, color 0.15s ease;
 }
-.assistant-menu-item:hover { background: rgba(255, 255, 255, 0.08); }
+.assistant-menu-item:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-0); }
 .assistant-menu-check { cursor: pointer; }
 .assistant-menu-check input { margin: 0; }
 .assistant-menu-check.disabled { opacity: 0.45; cursor: not-allowed; }
@@ -3683,3 +3766,96 @@ body.resizing .topbar { transition: none; }
 .physique-lora-row .pl-filename { flex: 1 1 auto; min-width: 0; }
 .physique-lora-row .pl-strength, .physique-lora-row .pl-strength-max { width: 78px; flex: 0 0 auto; }
 .pl-range-toggle { display: flex; align-items: center; gap: 4px; font-size: 12px; opacity: 0.8; white-space: nowrap; }
+
+/* ==========================================================================
+   AI-PANEL POLISH ROUND 2 (user request 2026-09-28)
+   - a SMOOTH height animation for every collapsible block
+   - no stray empty-body line on the fetch card
+   - a glass "composer" input row + Send button
+   - the plan / generation cards matched to the new glass aesthetic
+   ========================================================================== */
+
+/* SMOOTH OPEN/CLOSE (user request 2026-09-28): animate the details' content
+   HEIGHT so a block grows/shrinks smoothly instead of snapping. Uses the
+   modern ::details-content pseudo-element + interpolate-size (Chromium 129+,
+   which WebView2 is based on). Where unsupported the block simply opens
+   instantly (no worse than before). */
+:root { interpolate-size: allow-keywords; }
+.assistant-thinking::details-content,
+.agent-activity::details-content,
+.plan-card .plan-steps::details-content,
+.plan-card .agent-actions::details-content,
+.plan-dropped-details::details-content {
+    height: 0;
+    overflow: hidden;
+    transition: height 0.3s cubic-bezier(0.2, 0.9, 0.3, 1), content-visibility 0.3s;
+    transition-behavior: allow-discrete;
+}
+.assistant-thinking[open]::details-content,
+.agent-activity[open]::details-content,
+.plan-card .plan-steps[open]::details-content,
+.plan-card .agent-actions[open]::details-content,
+.plan-dropped-details[open]::details-content {
+    height: auto;
+}
+
+/* NO EMPTY-BODY LINE (user request 2026-09-28): the fetch card is created OPEN
+   with an empty body while the fetch runs; the body's top border showed as a
+   stray line that vanished the moment the card was populated. Hide an empty
+   body entirely. */
+.agent-activity-body:empty { display: none; }
+
+/* GLASS COMPOSER (user request 2026-09-28): the chat box + Send button now sit
+   in one frosted bar that matches the panel. */
+.assistant-input-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 14px;
+    align-items: flex-end;
+    padding: 7px 7px 7px 12px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.assistant-input-row:focus-within {
+    border-color: rgba(52, 211, 153, 0.45);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 3px rgba(52, 211, 153, 0.10);
+}
+.assistant-input-row .input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    padding: 8px 4px;
+    border-radius: 10px;
+}
+.assistant-input-row .input:focus {
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+#assistant-send {
+    border-radius: 12px;
+    padding: 10px 20px;
+    box-shadow: 0 6px 18px rgba(52, 211, 153, 0.22);
+    flex: 0 0 auto;
+}
+
+/* PLAN / GENERATION CARDS MATCH THE GLASS PANEL (user request 2026-09-28).
+   Only the surface is changed — the existing borders (incl. the red
+   plan-dropped border and the green approved border) are left intact. */
+.action-card {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.025));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 18px rgba(0, 0, 0, 0.18);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+.gen-progress-card {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.02));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 6px 18px rgba(0, 0, 0, 0.18);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}

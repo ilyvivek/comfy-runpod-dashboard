@@ -244,7 +244,10 @@ const BRAIN_ICON_SVG = '<svg class="thinking-icon" viewBox="0 0 24 24" width="14
 function createFetchActivityCard() {
     const details = document.createElement("details");
     details.className = "agent-activity agent-activity-fetch streaming";
-    details.open = true;
+    // COLLAPSED ON APPEARANCE (user request 2026-09-28): the card used to be
+    // created OPEN and then collapsed by the app when the fetch finished, which
+    // flashed a stray empty-body line. It now starts collapsed and stays so.
+    details.open = false;
     const summary = document.createElement("summary");
     summary.innerHTML = `<span class="agent-activity-icon">${AGENT_ICON_SEARCH}</span>`
         + `<span class="agent-activity-label">Fetching app data…</span>`
@@ -4297,7 +4300,7 @@ async function expAnalyzeTurn(text) {
     thinkingToggle.className = "assistant-thinking";
     thinkingToggle.hidden = true;
     const thinkingSummary = document.createElement("summary");
-    thinkingSummary.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thinking</span>';
+    thinkingSummary.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thinking</span><span class="thinking-dots">…</span>';
     const thinkingCopyBtn = document.createElement("button");
     thinkingCopyBtn.className = "thinking-copy-btn";
     thinkingCopyBtn.type = "button";
@@ -4781,7 +4784,7 @@ async function sendViewerAnalyze(text) {
     thinkingToggle.className = "assistant-thinking";
     thinkingToggle.hidden = true;
     const thinkingSummary = document.createElement("summary");
-    thinkingSummary.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thinking</span>';
+    thinkingSummary.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thinking</span><span class="thinking-dots">…</span>';
     const thinkingCopyBtn = document.createElement("button");
     thinkingCopyBtn.className = "thinking-copy-btn";
     thinkingCopyBtn.type = "button";
@@ -9447,51 +9450,65 @@ async function init() {
 
         // Status line: "API Request..." while the connection is being made.
         const statusEl = document.createElement("div");
-        statusEl.className = "msg msg-ai assistant-status";
+        statusEl.className = "assistant-status";
         statusEl.textContent = "API Request...";
         box.appendChild(statusEl);
         box.scrollTop = box.scrollHeight;
 
-        // Collapsible "Thinking" toggle — hidden until reasoning starts, then
-        // streams the model's live thought process in real time.
-        const thinkingToggle = document.createElement("details");
-        thinkingToggle.className = "assistant-thinking";
-        thinkingToggle.hidden = true;
-        const thinkingSummary = document.createElement("summary");
-        // Minimal modern brain icon (user request 2026-09-28) replaces the 🧠 emoji.
-        thinkingSummary.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thinking</span>';
-        // PER-THINKING-BLOCK COPY BUTTON (Mods_to_make.md "Now", 2026-09-23):
-        // copies ONLY this thinking block, in REAL TIME — it reads the LIVE
-        // textContent, so it works even while the thoughts are still streaming.
-        // Shown ONLY when the block is expanded (user request 2026-09-28).
-        const thinkingCopyBtn = document.createElement("button");
-        thinkingCopyBtn.className = "thinking-copy-btn";
-        thinkingCopyBtn.type = "button";
-        thinkingCopyBtn.title = "Copy this thinking block (works while it is still streaming)";
-        thinkingCopyBtn.textContent = "⧉";
-        thinkingCopyBtn.addEventListener("click", async (e) => {
-            // preventDefault stops the <summary> from toggling the block.
-            e.preventDefault();
-            e.stopPropagation();
-            const ok = await copyToClipboard(thinkingBody.textContent || "");
-            toast(ok ? "Thinking block copied." : "Copy failed — the clipboard is unavailable.", ok ? "success" : "error");
-        });
-        thinkingSummary.appendChild(thinkingCopyBtn);
-        const thinkingBody = document.createElement("div");
-        thinkingBody.className = "assistant-thinking-body";
-        thinkingToggle.appendChild(thinkingSummary);
-        thinkingToggle.appendChild(thinkingBody);
-        box.appendChild(thinkingToggle);
-
-        // LOCK ALGORITHM (user request 2026-08-25): the thinking pane follows
-        // new thoughts by DEFAULT (locked). When the user scrolls up inside
-        // it, it UNLOCKS so old thoughts stay readable; scrolling back to the
-        // bottom RE-LOCKS it and following resumes.
-        let thinkingLocked = true;
-        thinkingBody.addEventListener("scroll", () => {
-            const distFromBottom = thinkingBody.scrollHeight - thinkingBody.scrollTop - thinkingBody.clientHeight;
-            thinkingLocked = distFromBottom < 24;
-        });
+        // PER-ROUND THINKING BLOCKS (user request 2026-09-28): each fetch round
+        // is a SEPARATE model request, so each round's reasoning gets its OWN
+        // collapsible "Thinking" block, placed in the stream right before that
+        // round's output. A new block starts whenever reasoning resumes after a
+        // fetch round (the `fetch` event marks the round boundary).
+        const makeThinkingBlock = () => {
+            const toggle = document.createElement("details");
+            toggle.className = "assistant-thinking";
+            toggle.hidden = true;
+            const summary = document.createElement("summary");
+            // Minimal modern brain icon (user request 2026-09-28) replaces the 🧠 emoji.
+            summary.innerHTML = BRAIN_ICON_SVG + '<span class="thinking-label">Thinking</span><span class="thinking-dots">…</span>';
+            // PER-THINKING-BLOCK COPY BUTTON (Mods_to_make.md "Now", 2026-09-23):
+            // copies ONLY this thinking block, in REAL TIME — it reads the LIVE
+            // textContent, so it works even while the thoughts are still streaming.
+            // Shown ONLY when the block is expanded (user request 2026-09-28).
+            const copyBtn = document.createElement("button");
+            copyBtn.className = "thinking-copy-btn";
+            copyBtn.type = "button";
+            copyBtn.title = "Copy this thinking block (works while it is still streaming)";
+            copyBtn.textContent = "⧉";
+            const body = document.createElement("div");
+            body.className = "assistant-thinking-body";
+            copyBtn.addEventListener("click", async (e) => {
+                // preventDefault stops the <summary> from toggling the block.
+                e.preventDefault();
+                e.stopPropagation();
+                const ok = await copyToClipboard(body.textContent || "");
+                toast(ok ? "Thinking block copied." : "Copy failed — the clipboard is unavailable.", ok ? "success" : "error");
+            });
+            summary.appendChild(copyBtn);
+            toggle.appendChild(summary);
+            toggle.appendChild(body);
+            // LOCK ALGORITHM (user request 2026-08-25): the thinking pane follows
+            // new thoughts by DEFAULT (locked). When the user scrolls up inside
+            // it, it UNLOCKS so old thoughts stay readable; scrolling back to the
+            // bottom RE-LOCKS it and following resumes.
+            let locked = true;
+            body.addEventListener("scroll", () => {
+                const distFromBottom = body.scrollHeight - body.scrollTop - body.clientHeight;
+                locked = distFromBottom < 24;
+            });
+            return { toggle, body, isLocked: () => locked };
+        };
+        const thinkingBlocks = [];
+        let currentThinking = null;
+        const ensureThinking = () => {
+            if (!currentThinking) {
+                currentThinking = makeThinkingBlock();
+                thinkingBlocks.push(currentThinking);
+                box.appendChild(currentThinking.toggle);
+            }
+            return currentThinking;
+        };
 
         // STREAM SEGMENTS (user request 2026-09-28): the raw reply is rendered
         // as ordered segments — prose bubbles + clean agent-activity cards — so
@@ -9500,43 +9517,52 @@ async function init() {
         const streamSegs = [];        // { type, el, fenceType }
         const pendingFetchCards = []; // fetch cards awaiting their receipts
         const renderStream = (rawText) => {
-            // Fast path: no fence yet — a single growing prose bubble.
-            if (rawText.indexOf("```") === -1) {
-                if (!streamSegs.length) {
-                    const el = document.createElement("div");
-                    el.className = "msg msg-ai";
-                    box.appendChild(el);
-                    streamSegs.push({ type: "prose", el, fenceType: null });
-                }
-                // Strip a trailing partial fence marker (e.g. "```context-fet")
-                // so it never flashes before the fence completes.
-                streamSegs[0].el.innerHTML = renderMarkdown(rawText.replace(/```[a-z-]*$/i, ""));
-                return;
-            }
             const segs = splitByFences(rawText);
-            while (streamSegs.length < segs.length) {
-                const seg = segs[streamSegs.length];
+            // RECONCILE BY INDEX (bug fix 2026-09-28, seen live): while the model
+            // is still typing a fence opener (e.g. "```context-fet"), the partial
+            // marker is briefly parsed as PROSE. When the fence completes, the
+            // segment at that index becomes a FENCE — the segment COUNT does NOT
+            // grow, so the old count-based append left the stale prose bubble (a
+            // leaked "```context-fet") in the chat. Reconcile each index: if the
+            // kind changed, replace the element IN PLACE (preserving DOM order).
+            for (let i = 0; i < segs.length; i++) {
+                const seg = segs[i];
+                const wantType = seg.type;
+                const wantFence = seg.type === "fence" ? seg.fenceType : null;
+                const cur = streamSegs[i];
+                if (cur && cur.type === wantType && cur.fenceType === wantFence) continue;
                 let el;
                 if (seg.type === "prose") {
                     el = document.createElement("div");
                     el.className = "msg msg-ai";
-                    box.appendChild(el);
                 } else if (seg.fenceType === "context-fetch") {
                     el = createFetchActivityCard();
-                    box.appendChild(el);
                     pendingFetchCards.push(el);
                 } else {
                     el = createTransientActivity(seg.fenceType);
-                    box.appendChild(el);
                 }
-                streamSegs.push({ type: seg.type, el, fenceType: seg.fenceType });
+                // Insert before the NEXT segment's element so replacing a
+                // mid-stream segment never reorders the chat.
+                const nextEl = (streamSegs[i + 1] && streamSegs[i + 1].el) || null;
+                if (nextEl) box.insertBefore(el, nextEl);
+                else box.appendChild(el);
+                if (cur && cur.el) cur.el.remove();
+                streamSegs[i] = { type: wantType, el, fenceType: wantFence };
             }
-            // Refresh the LAST prose segment (it is the only one still growing;
-            // this also clears any partial fence marker the fast path rendered).
-            for (let i = segs.length - 1; i >= 0; i--) {
+            // Drop any extra trailing segments (defensive — should not happen).
+            while (streamSegs.length > segs.length) {
+                const extra = streamSegs.pop();
+                if (extra && extra.el) extra.el.remove();
+            }
+            // Refresh every prose segment's content (the last one is the growing
+            // one; refreshing all is cheap and clears any partial fence marker).
+            for (let i = 0; i < segs.length; i++) {
                 if (segs[i].type === "prose") {
-                    streamSegs[i].el.innerHTML = renderMarkdown(segs[i].text);
-                    break;
+                    let txt = segs[i].text;
+                    // Strip a trailing partial fence marker (e.g. "```context-fet")
+                    // so it never flashes before the fence completes.
+                    if (i === segs.length - 1) txt = txt.replace(/```[a-z-]*$/i, "");
+                    streamSegs[i].el.innerHTML = renderMarkdown(txt);
                 }
             }
         };
@@ -9659,18 +9685,18 @@ async function init() {
                         statusEl.textContent = evt.message || "API Request...";
                         followScroll();
                     } else if (evt.type === "reasoning") {
-                        // Show the thinking toggle and stream the reasoning live.
-                        thinkingToggle.hidden = false;
-                        thinkingToggle.classList.add("streaming");
+                        // PER-ROUND THINKING (user request 2026-09-28): stream
+                        // this round's reasoning into its OWN thinking block.
+                        const t = ensureThinking();
+                        t.toggle.hidden = false;
+                        t.toggle.classList.add("streaming");
                         reasoningText += evt.delta || "";
-                        thinkingBody.textContent = reasoningText;
+                        t.body.textContent += evt.delta || "";
                         // Keep the NEWEST thought visible: pin the thinking
                         // box's own scrollbar to its bottom while streaming.
-                        // This scrolls ONLY the small thinking pane — the main
-                        // chat and the user's place in it are untouched.
                         // Follow only while LOCKED (see the scroll listener on
                         // this pane) — manual scroll-up is never overridden.
-                        if (thinkingLocked) thinkingBody.scrollTop = thinkingBody.scrollHeight;
+                        if (t.isLocked()) t.body.scrollTop = t.body.scrollHeight;
                         followScroll();
                     } else if (evt.type === "content") {
                         replyText += evt.delta || "";
@@ -9679,6 +9705,13 @@ async function init() {
                         renderStream(replyText);
                         followScroll();
                     } else if (evt.type === "fetch") {
+                        // ROUND BOUNDARY (user request 2026-09-28): this round is
+                        // done — finalize its thinking block so the NEXT round's
+                        // reasoning starts a fresh one.
+                        if (currentThinking) {
+                            currentThinking.toggle.classList.remove("streaming");
+                            currentThinking = null;
+                        }
                         // CONTEXT-FETCH RECEIPT (context-fetch redesign, user
                         // request 2026-09-25): the AI fetched local app data this
                         // round — populate the matching activity card.
@@ -9700,7 +9733,8 @@ async function init() {
                         rawReply = typeof evt.raw_reply === "string" ? evt.raw_reply : "";
                         actions = Array.isArray(evt.actions) ? evt.actions : [];
                         plan = Array.isArray(evt.plan) ? evt.plan : [];
-                        reasoningText = typeof evt.reasoning === "string" ? evt.reasoning : reasoningText;
+                        // Keep the ACCUMULATED reasoning (all rounds) for the
+                        // transcript — the done event carries only the last round.
                         planDropped = !!evt.plan_dropped;
                         rawPlan = typeof evt.raw_plan === "string" ? evt.raw_plan : "";
                         planError = typeof evt.plan_error === "string" ? evt.plan_error : "";
@@ -9743,9 +9777,10 @@ async function init() {
                 box.appendChild(el);
             }
             statusEl.remove();
-            // If reasoning was streamed, keep the toggle (already populated).
-            thinkingToggle.classList.remove("streaming");
-            if (!reasoningText) thinkingToggle.remove();
+            // Finalize every per-round thinking block (keep them when reasoning
+            // was streamed; drop them all when there was none).
+            for (const t of thinkingBlocks) t.toggle.classList.remove("streaming");
+            if (!reasoningText) for (const t of thinkingBlocks) t.toggle.remove();
 
             // NEVER drop a plan silently (2026-09-08): if the AI wrote an
             // ```app-plan block but the backend could not parse it even after
@@ -9763,20 +9798,25 @@ async function init() {
                 dropBody.className = "action-note";
                 // Mods_to_make.md line 17 (2026-09-27): show the ACTUAL parse
                 // error (from the backend) so the real reason is visible, not a
-                // generic guess.
-                dropBody.textContent = planError
-                    ? `The AI wrote a plan, but the app could not decode it. Reason: ${planError}. Ask the AI to try again — it should re-send the plan in a clean format.`
-                    : "The AI wrote a plan, but the app could not decode it (likely stray quote characters inside the prompt). Ask the AI to try again — it should re-send the plan in a clean format.";
+                // generic guess. TRUNCATED (user request 2026-09-28) so a long
+                // parser message can never blow up the card.
+                const reason = (planError || "the plan block was not valid JSON").slice(0, 300);
+                dropBody.textContent = `The AI wrote a plan, but the app could not decode it. Reason: ${reason}. Ask the AI to try again — it should re-send the plan in a clean format.`;
                 dropCard.appendChild(dropBody);
                 if (rawPlan) {
-                    const dropLabel = document.createElement("div");
-                    dropLabel.className = "plan-dropped-label";
-                    dropLabel.textContent = "Raw plan the AI sent (for reference):";
-                    dropCard.appendChild(dropLabel);
+                    // COLLAPSIBLE RAW PLAN (user request 2026-09-28): the raw
+                    // block is long, so it lives in a collapsed <details> instead
+                    // of dominating the card.
+                    const details = document.createElement("details");
+                    details.className = "plan-dropped-details";
+                    const sum = document.createElement("summary");
+                    sum.textContent = "Show the raw plan the AI sent";
+                    details.appendChild(sum);
                     const dropPre = document.createElement("pre");
                     dropPre.className = "plan-dropped-raw";
-                    dropPre.textContent = rawPlan.slice(0, 1200);
-                    dropCard.appendChild(dropPre);
+                    dropPre.textContent = rawPlan.slice(0, 4000);
+                    details.appendChild(dropPre);
+                    dropCard.appendChild(details);
                 }
                 box.appendChild(dropCard);
                 transcriptLines.push("   [PLAN LOST: the AI's plan could not be decoded — see the error card]");
@@ -10041,7 +10081,7 @@ async function init() {
         } catch (err) {
             const msg = err?.message || String(err);
             statusEl.remove();
-            thinkingToggle.remove();
+            for (const t of thinkingBlocks) t.toggle.remove();
             for (const s of streamSegs) s.el.remove();
             const errEl = document.createElement("div");
             errEl.className = "msg msg-err";
