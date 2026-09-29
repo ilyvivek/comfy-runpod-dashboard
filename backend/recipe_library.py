@@ -1779,6 +1779,47 @@ def update_model_url(filename: str, new_url: str) -> dict[str, Any]:
     return {"ok": True, "filename": filename, "url": new_url}
 
 
+def record_model_sizes(sizes: dict[str, float]) -> dict[str, Any]:
+    """Persist MEASURED download sizes (MB) for models already in the library.
+
+    SPEED (2026-09-29): the launch path HEADs every queued model's URL for its
+    Content-Length when the library has no stored size — ~1-4 s per model, on
+    EVERY launch. Persisting the HEADed size here means the NEXT launch skips
+    the HEAD entirely (and the container-disk sizing becomes exact). This is a
+    pure DATA write of a measured fact (no user approval needed — it is not a
+    preference). Only models ALREADY in the library are enriched; a size alone
+    never invents a model entry. One load + one save for the whole batch.
+    """
+    clean: dict[str, float] = {}
+    for fname, mb in (sizes or {}).items():
+        fname = str(fname or "").strip()
+        try:
+            mb = float(mb or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if fname and mb > 0:
+            clean[fname] = mb
+    if not clean:
+        return {"ok": True, "updated": 0}
+    data = load_library()
+    data.setdefault("models", {})
+    now = time.time()
+    updated = 0
+    for fname, mb in clean.items():
+        entry = data["models"].get(fname)
+        if not isinstance(entry, dict):
+            continue
+        if float(entry.get("size_mb") or 0.0) == mb:
+            continue
+        entry["size_mb"] = mb
+        entry["size_ts"] = now
+        updated += 1
+    if updated:
+        save_library(data)
+        logger.info("[RecipeLib] Recorded measured size for %d model(s) — future launches skip the size HEAD.", updated)
+    return {"ok": True, "updated": updated}
+
+
 def update_recipe_notes(recipe_id: str, find: str, replace: str) -> dict[str, Any]:
     """Apply ONE user-approved find/replace edit to a recipe's PERSONAL NOTES.
 

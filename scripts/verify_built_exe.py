@@ -47,6 +47,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-28: the job waits for a REAL pod before touching models (the
         # old path died instantly with "Live download failed: None").
         ("wait for real pod before models (2026-09-28)", "has models to place but no pod is up", "string"),
+        # 2026-09-29 (speed): a tiny 1-step warmup preloads the models into VRAM
+        # the moment ComfyUI is ready, overlapping the model load with the
+        # queue's own model check + the real workflow build.
+        ("warmup preload (2026-09-29)", "Warmup submitted (prompt_id=%s) to preload the models into VRAM", "string"),
+        # 2026-09-29 (speed): the model-visibility check asks ComfyUI once per
+        # TYPE instead of once per model.
+        ("batched visibility check (2026-09-29)", "checked %d model type(s) for visibility (batched", "string"),
     ],
     "backend.characters": [
         # 2026-09-27 (Mods_to_make.md line 11): saved "locked person" characters.
@@ -130,6 +137,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # catalog).
         ("gpu launch-order report (2026-09-28)", "launch_order_report", "name"),
         ("gpu launch-order report doc (2026-09-28)", "The GPU launch-order report for the generation card's GPU button", "string"),
+        # 2026-09-29 (speed): the resolved-URL cache (the bootstrap pass and the
+        # size pass share ONE resolution) and the measured-size persistence
+        # (future launches skip the size HEAD). Markers are the getattr string
+        # literals (a # comment is NOT a compiled constant).
+        ("resolved-url cache (2026-09-29)", "_resolved_url_cache", "string"),
+        ("persist measured sizes (2026-09-29)", "_pending_sizes", "string"),
         # 2026-09-24 (Mods_to_make.md line 19): stray-pod scanner — READ-ONLY
         # account pod list + one-pod termination for pods the session does not
         # own (seen live need: the user had to open the RunPod console to
@@ -986,6 +999,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # known-name entry are the freshness proof.
         ("realismByStableYogi family rule (2026-09-24)", "FAMILY RULE (fix 2026-09-24", "string"),
         ("known krea2 v30 filename (2026-09-24)", "realismbystableyogi_v30int8fp8extended_3215326.safetensors", "string"),
+        # 2026-09-29 (speed): persist measured model sizes so future launches
+        # skip the size HEAD.
+        ("record measured model sizes (2026-09-29)", "record_model_sizes", "name"),
+        ("record measured sizes log (2026-09-29)", "future launches skip the size HEAD", "string"),
     ],
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),

@@ -110,6 +110,9 @@ class GenerationQueue:
         # the queue panel has a toggle). Turning it OFF leaves the pod running
         # after the queue is done.
         self.auto_terminate_on_drain = True
+        # WARMUP (speed fix 2026-09-29, C1): pod ids already warmed (a tiny
+        # 1-step generation that preloads the models into VRAM). Once per pod.
+        self._warmed_pods: set[str] = set()
 
     # ------------------------------------------------------------------ Public API
 
@@ -429,6 +432,17 @@ class GenerationQueue:
                 raise RuntimeError("ComfyUI did not become ready in time — job cancelled.")
             await _relay_pod_ready(True)
 
+        # 2b) WARMUP (speed fix 2026-09-29, C1): ComfyUI loads the diffusion
+        #     model + text encoder into VRAM on the FIRST execution (~14 s, seen
+        #     live 22:29 run). Submit a tiny 1-step 64x64 warmup with the SAME
+        #     models NOW so that load overlaps the model-visibility check + the
+        #     real workflow build/submit instead of blocking the real generation.
+        #     Fire-and-forget; once per pod (a warm pod needs no re-warm).
+        _pod_key = runpod_manager.state.pod_id or ""
+        if _pod_key and _pod_key not in self._warmed_pods:
+            self._warmed_pods.add(_pod_key)
+            asyncio.create_task(self._warmup_pod(job))
+
         # 3) PREFETCH ALL pending jobs' models while THIS job generates (user
         #    mandate 2026-09-21: every queued image's models download as early
         #    as possible so the download time overlaps generation instead of
@@ -489,6 +503,41 @@ class GenerationQueue:
         # it with the next job's setup is safe.
         asyncio.create_task(self._reclaim_pod_disk())
         await self._broadcast_queue()
+
+    async def _warmup_pod(self, job: GenerationJob) -> None:
+        """Preload the job's models into VRAM with a tiny 1-step warmup.
+
+        SPEED (2026-09-29, C1): the first ComfyUI execution pays the model-load
+        cost (~14 s, seen live 22:29 run). Submitting a 1-step 64x64 warmup the
+        moment ComfyUI is ready overlaps that load with the queue's own model
+        check + the real workflow build, so the real generation starts with the
+        models already resident. Fire-and-forget — any failure is logged and
+        ignored (the real generation is unaffected).
+        """
+        from backend.runpod_manager import runpod_manager
+        from backend.comfy_client import ComfyClient
+        from backend.recipe_library import build_workflow_from_models
+        if not job.models or not runpod_manager.state.proxy_base_url:
+            return
+        try:
+            graph = build_workflow_from_models(
+                models=[dict(m) for m in job.models],
+                prompt="warmup",
+                negative_prompt="",
+                steps=1, cfg=1.0, sampler="euler", scheduler="simple",
+                width=64, height=64, seed=1,
+            )
+            client = ComfyClient(runpod_manager.state.proxy_base_url)
+            try:
+                pid = await client.submit_workflow(graph)
+                logger.info(
+                    "[GenQueue] Warmup submitted (prompt_id=%s) to preload the models into VRAM while the job is prepared.",
+                    pid,
+                )
+            finally:
+                await client.close()
+        except Exception as exc:
+            logger.info("[GenQueue] Warmup skipped (%s) — the real generation is unaffected.", exc)
 
     async def _pending_jobs_except(self, job: GenerationJob) -> list[GenerationJob]:
         """Every pending job EXCEPT the given one (for prefetch)."""
@@ -719,14 +768,26 @@ class GenerationQueue:
             } - {""}
             await self._wait_downloads_settle(all_needed_lower, job.job_id)
 
+            # BATCHED VISIBILITY CHECK (speed fix 2026-09-29): the old loop asked
+            # ComfyUI for the file list ONCE PER MODEL (6 calls for a 6-model
+            # set). Ask once per TYPE instead (usually 3-4 calls) and reuse.
+            _types_needed = {
+                (m.get("type") or "checkpoints").strip().lower()
+                for m in job.models
+                if (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
+            }
+            _visible_by_type: dict[str, set[str]] = {}
+            for _t in _types_needed:
+                _vis = await client.list_models_by_type(_t)
+                _visible_by_type[_t] = {f.lower() for f in _vis}
+            logger.info("[GenQueue] Job %s: checked %d model type(s) for visibility (batched — one call per type).", job.job_id, len(_types_needed))
             missing: list[dict[str, Any]] = []
             for m in job.models:
                 mtype = (m.get("type") or "checkpoints").strip().lower()
                 filename = (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
                 if not filename:
                     continue
-                visible = await client.list_models_by_type(mtype)
-                if filename.lower() not in {f.lower() for f in visible}:
+                if filename.lower() not in _visible_by_type.get(mtype, set()):
                     missing.append({"type": mtype, "filename": filename, "url": m.get("url") or ""})
 
             if missing:

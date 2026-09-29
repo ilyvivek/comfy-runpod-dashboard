@@ -686,6 +686,12 @@ class RunPodManager:
             # survives pre-resolution to the CDN (which no longer contains
             # "huggingface.co"). Fix 2026-08-27.
             is_hf = "huggingface.co" in url
+            # RESOLVED-URL CACHE (speed fix 2026-09-29): the SAME model URL is
+            # resolved here (for the bootstrap) AND again inside the size-HEAD
+            # pass (_model_download_size_mb) — two network round-trips per model
+            # per launch (~3-4 s total, seen live 22:29 run). Remember the
+            # original -> resolved mapping so the size pass reuses it.
+            _orig_url = url
             # Resolve Civitai URLs to final download URLs
             if is_civitai:
                 final_url = await resolve_final_download_url(url)
@@ -700,6 +706,13 @@ class RunPodManager:
                 if final_url != url:
                     logger.info("[PodManager] Resolved HuggingFace URL for %s: %s -> %s", filename, url[:80], final_url[:80])
                 url = final_url
+            try:
+                _rcache = getattr(self, "_resolved_url_cache", None)
+                if _rcache is None:
+                    _rcache = self._resolved_url_cache = {}
+                _rcache[_orig_url] = url
+            except Exception:
+                pass
             resolved_models.append({"type": mtype, "url": url, "filename": filename, "is_civitai": is_civitai, "is_hf": is_hf})
 
         # The status reporter is embedded FIRST so every setup phase is visible
@@ -1619,6 +1632,17 @@ class RunPodManager:
                     "If the real file is larger, the pod disk will be too small (seen live 2026-08-31: 28.4 GB checkpoint).",
                     _fname, _m.get("type") or "?", _mb,
                 )
+        # PERSIST MEASURED SIZES (speed fix 2026-09-29): write the HEADed sizes
+        # back into the recipe library so the NEXT launch skips the size HEAD
+        # entirely (and the disk sizing is exact). One batched write.
+        try:
+            _pend = getattr(self, "_pending_sizes", None)
+            if _pend:
+                from backend.recipe_library import record_model_sizes
+                record_model_sizes(_pend)
+                self._pending_sizes = {}
+        except Exception as _sz_exc:
+            logger.info("[PodManager] Could not persist measured model sizes (%s) — sizes only, launch continues.", _sz_exc)
         # BAKED-IMAGE DISK BUDGET (fix 2026-09-22, seen live — the pod FREEZE):
         # the container disk holds the IMAGE plus the models. The old formula
         # budgeted a flat 3 GB for "ComfyUI + python env" — the PLAIN base image.
@@ -2223,21 +2247,30 @@ class RunPodManager:
         fname = m.get("filename") or url.rsplit("/", 1)[-1]
         mtype = (m.get("type") or "").lower()
         size_mb = 0.0
+        measured = False
         try:
-            head_url = url
+            # RESOLVED-URL CACHE (speed fix 2026-09-29): reuse the URL the
+            # bootstrap generator already resolved for this model, so the size
+            # pass does NOT re-resolve it (saves a network round-trip per model
+            # per launch — seen live 22:29 run: every URL resolved twice).
+            _rcache = getattr(self, "_resolved_url_cache", None) or {}
+            _cached = _rcache.get(url)
+            head_url = _cached or url
             headers: dict[str, str] = {}
             if is_civitai_url(url):
-                try:
-                    head_url = await resolve_final_download_url(url)
-                except Exception:
-                    pass
+                if _cached is None:
+                    try:
+                        head_url = await resolve_final_download_url(url)
+                    except Exception:
+                        pass
                 if CIVITAI_API_KEY:
                     headers["Authorization"] = f"Bearer {CIVITAI_API_KEY}"
             elif "huggingface.co" in url:
-                try:
-                    head_url = await resolve_hf_download_url(url)
-                except Exception:
-                    pass
+                if _cached is None:
+                    try:
+                        head_url = await resolve_hf_download_url(url)
+                    except Exception:
+                        pass
                 if HF_TOKEN:
                     headers["Authorization"] = f"Bearer {HF_TOKEN}"
             async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as hc:
@@ -2245,6 +2278,7 @@ class RunPodManager:
                 cl = r.headers.get("Content-Length")
                 if cl and cl.isdigit():
                     size_mb = int(cl) / (1024 * 1024)
+                    measured = True
                     logger.info("[PodManager] Size HEAD for %s: HTTP %d, Content-Length=%s (%.0f MB).",
                                 fname, r.status_code, cl, size_mb)
                 else:
@@ -2263,6 +2297,17 @@ class RunPodManager:
             else:
                 size_mb = 2.0 * 1024.0
         cache[url] = size_mb
+        # PERSIST MEASURED SIZE (speed fix 2026-09-29): remember a REAL HEADed
+        # size so the NEXT launch skips this HEAD entirely. Flushed in one batch
+        # after the disk-sizing pass (see create_pod).
+        if measured:
+            try:
+                _pend = getattr(self, "_pending_sizes", None)
+                if _pend is None:
+                    _pend = self._pending_sizes = {}
+                _pend[fname] = size_mb
+            except Exception:
+                pass
         return size_mb
 
     async def _estimate_total_download_mb(self) -> float:
