@@ -160,18 +160,35 @@ def _apply_model_knowledge(filename: str, find: str, replace: str) -> dict[str, 
     before = parse_model_knowledge_line(line)
     after = parse_model_knowledge_line(new_line)
     applied: list[str] = []
+    author_only = False
     for field, value in after.items():
-        if before.get(field) != value:
-            res = set_model_knowledge_field(filename, field, value)
-            if not res.get("ok"):
-                return res
-            applied.append(field)
+        if before.get(field) == value:
+            continue
+        if field == "civitai_summary":
+            # `author says` is the model author's own description — READ-ONLY.
+            author_only = True
+            continue
+        res = set_model_knowledge_field(filename, field, value)
+        if not res.get("ok"):
+            return res
+        applied.append(field)
     for field in before:
         if field not in after:
+            if field == "civitai_summary":
+                author_only = True
+                continue
             res = set_model_knowledge_field(filename, field, "")
             if res.get("ok"):
                 applied.append(f"cleared {field}")
     if not applied:
+        if author_only:
+            return {"ok": False, "error": (
+                "The edit only changed the `author says` segment, which is the model author's own "
+                "description and is READ-ONLY. To record a result, append to a writable field "
+                "(comparisons, strengths, weaknesses, use when) — or, when the line shows no writable "
+                "field, anchor `find` on the END of the author-says value and append a new "
+                "`comparisons` segment."
+            )}
         return {"ok": False, "error": (
             "The edit produced no change to the model's knowledge. The `replace` must keep a "
             "RECOGNIZED field label and change its value — valid labels: "

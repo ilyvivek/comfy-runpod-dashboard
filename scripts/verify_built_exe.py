@@ -498,6 +498,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # spelled out.
         ("recognized model-knowledge field labels (2026-09-27)", "MODEL-KNOWLEDGE EDITS USE A RECOGNIZED FIELD LABEL", "string"),
         ("author vs your notes (2026-09-27)", "AUTHOR NOTES vs YOUR NOTES", "string"),
+        # 2026-09-29 (seen live 23:54): the writable-labels list wrongly INCLUDED
+        # `author says`, so the AI appended to the author's civitai_summary and the
+        # app rejected it. `author says` is now explicitly READ-ONLY.
+        ("author-says is read-only (2026-09-29)", "READ-ONLY — NEVER edit it, never append to it", "string"),
         # 2026-09-27 (Mods_to_make.md line 5): no open-question/guideline changes
         # while an experiment is still running.
         ("no open-question changes while running (2026-09-27)", "NO OPEN-QUESTION OR GUIDELINE CHANGES WHILE AN EXPERIMENT IS RUNNING", "string"),
@@ -943,6 +947,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (Approve-All failure): the "no change" error now names the
         # valid field labels so the AI can self-correct.
         ("no-change error names valid labels (2026-09-27)", "valid labels:", "string"),
+        # 2026-09-29 (seen live 23:54): an edit that only touches the read-only
+        # `author says` segment now returns a precise error instead of the
+        # confusing "civitai_summary is not settable" message.
+        ("author-says read-only error (2026-09-29)", "which is the model author's own description and is READ-ONLY", "string"),
     ],
     "backend.model_tracking": [
         # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.

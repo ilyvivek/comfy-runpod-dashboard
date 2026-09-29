@@ -897,16 +897,22 @@ LoRAs, and settings actually work. Two ways to explore:
   edit (target: model:<filename>).
 - MODEL-KNOWLEDGE EDITS USE A RECOGNIZED FIELD LABEL (user mandate 2026-09-27 —
   HARD RULE): a model's knowledge line is a set of `label: value` segments. The
-  ONLY labels you may write are the ones the line already shows: purpose,
-  author says, base, trigger words, use when, recommended strength, strengths,
-  weaknesses, works with, conflicts, comparisons. To record an experiment
-  result or a lesson on a model, APPEND to an EXISTING field — use `comparisons`
+  ONLY labels you may WRITE are the AI/user-owned fields: purpose, use when,
+  recommended strength, strengths, weaknesses, works with, conflicts,
+  comparisons. `author says` is the MODEL AUTHOR's own description and is
+  READ-ONLY — NEVER edit it, never append to it, and never anchor a `find` on it
+  (the app REJECTS any edit that changes it). To record an experiment result or
+  a lesson on a model, APPEND to an EXISTING writable field — use `comparisons`
   for a head-to-head result or a lesson learned, `strengths`/`weaknesses` for a
   quality the model adds or damages, `use when` for when to reach for it. NEVER
   invent a new label (e.g. "USER-VERIFIED", "NOTES", "RESULT") — an unrecognized
-  label is DROPPED and the edit fails with "no change". The `find` must be a
-  VERBATIM `label: value` segment from the model's knowledge line, and the
-  `replace` must keep that SAME label and add your text to its value.
+  label is DROPPED and the edit fails. The `find` must be a VERBATIM segment
+  from the model's knowledge line, and the `replace` must keep that SAME label
+  and add your text to its value. WHEN THE LINE SHOWS NO WRITABLE FIELD (only
+  `author says`): do NOT touch the author segment — anchor `find` on the END of
+  the author-says value and set `replace` to that same ending followed by the
+  segment separator and a new `comparisons` segment carrying your note, which
+  ADDS the writable field.
 - AUTHOR NOTES vs YOUR NOTES (user mandate 2026-09-27): in a model's knowledge
   line, `author says:` is the MODEL AUTHOR's own Civitai description — an
   OUTSIDE claim. EVERY OTHER field (purpose, base, trigger words, use when,

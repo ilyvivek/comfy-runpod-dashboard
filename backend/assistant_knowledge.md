@@ -2259,15 +2259,21 @@ recipe's model combination wholesale (you never see recipes anyway).
   approves — it can NEVER run inside an autonomous plan. Knowledge saved this
   way follows the MODEL everywhere.
   RECOGNIZED FIELD LABELS ONLY (user mandate 2026-09-27 — HARD RULE): the ONLY
-  labels you may write are the ones the model's knowledge line already shows:
-  purpose, author says, base, trigger words, use when, recommended strength,
-  strengths, weaknesses, works with, conflicts, comparisons. To record an
-  experiment result or a lesson, APPEND to an EXISTING field — `comparisons`
-  for a head-to-head result or a lesson learned, `strengths`/`weaknesses` for a
+  labels you may WRITE are the AI/user-owned fields: purpose, use when,
+  recommended strength, strengths, weaknesses, works with, conflicts,
+  comparisons. `author says` is the MODEL AUTHOR's own description and is
+  READ-ONLY — NEVER edit it, never append to it, and never anchor a `find` on it
+  (the app REJECTS any edit that changes it). To record an experiment result or
+  a lesson, APPEND to an EXISTING writable field — `comparisons` for a
+  head-to-head result or a lesson learned, `strengths`/`weaknesses` for a
   quality the model adds or damages, `use when` for when to reach for it. NEVER
   invent a new label (e.g. "USER-VERIFIED", "NOTES", "RESULT") — an unrecognized
-  label is DROPPED and the edit fails with "no change". The `replace` must keep
-  the SAME label as the `find` and add your text to its value.
+  label is DROPPED and the edit fails. The `replace` must keep the SAME label as
+  the `find` and add your text to its value. WHEN THE LINE SHOWS NO WRITABLE
+  FIELD (only `author says`): do NOT touch the author segment — anchor `find` on
+  the END of the author-says value and set `replace` to that same ending
+  followed by the segment separator and a new `comparisons` segment carrying
+  your note, which ADDS the writable field.
   AUTHOR vs YOUR NOTES (user mandate 2026-09-27): `author says:` is the MODEL
   AUTHOR's own Civitai description (an outside claim); EVERY OTHER field is
   AI/user-owned memory (your recorded facts + the user's preferences/experiment
