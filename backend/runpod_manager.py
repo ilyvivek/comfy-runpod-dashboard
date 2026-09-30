@@ -739,10 +739,28 @@ class RunPodManager:
             "# ---- LIVE SETUP-PROGRESS REPORTER (dashboard polls port 8189) ----",
         ]
         if helper_src:
+            # TEMPLATE-SIZE SHRINK (2026-09-30, seen live): RunPod's template
+            # save endpoint started rejecting LARGER launch payloads with HTTP
+            # 500 "Error saving template" — every launch with 11+ queued
+            # models (script ~62 KB+) failed on 2026-09-30 while 9-10 models
+            # still worked the evening before. The embedded status reporter
+            # source (34 KB of Python) was the bulk of the script. It is now
+            # gzip-compressed + base64-encoded (34,310 -> 12,404 bytes) and
+            # decoded ON THE POD by the same python3 that runs it — identical
+            # behavior, one-third the payload. A 20-model script now lands
+            # ~55 KB, safely under the old working 60 KB zone.
+            import base64 as _b64
+            import gzip as _gzip
+            _helper_b64 = _b64.b64encode(_gzip.compress(helper_src.encode("utf-8"), 9)).decode("ascii")
+            # Chunk the base64 across lines (a single 12 KB line is fragile
+            # in shell heredocs); each chunk is a bash line continuation.
+            _chunk = 480
+            _b64_lines = [_helper_b64[i:i + _chunk] for i in range(0, len(_helper_b64), _chunk)]
             lines += [
-                "cat > /tmp/pod_status.py <<'PODSTATUSPYEOF'",
-                helper_src.rstrip("\n"),
-                "PODSTATUSPYEOF",
+                "cat > /tmp/pod_status.py.b64 <<'PODSTATUSB64EOF'",
+                *_b64_lines,
+                "PODSTATUSB64EOF",
+                'python3 -c "import base64,gzip; open(\'/tmp/pod_status.py\',\'wb\').write(gzip.decompress(base64.b64decode(open(\'/tmp/pod_status.py.b64\').read())))"',
                 # REPORTER DETACH (2026-08-26, seen live): the reporter came up
                 # then DIED when the bootstrap's `set -euo pipefail` + the
                 # `exec > >(tee ...)` redirect tore down the process group —
@@ -1168,29 +1186,36 @@ class RunPodManager:
         # single-image run one minute later succeeded — a transient outage.
         # Retry up to 2 times with a short backoff (3 s, 6 s). This is an HTTP
         # reliability retry, NOT a stall threshold (rule 5a untouched).
+        # RETRY EXTENDED (2026-09-30): the 09-30 outage kept 500-ing for MINUTES
+        # straight — the old 3 attempts (9 s of retrying) burned out instantly
+        # and the AI's self-correct loop just re-ran the same doomed launch.
+        # 5 attempts with 3/6/12/24 s backoff (~45 s of patience) rides out a
+        # short outage WITHOUT masking a real failure. This is an HTTP
+        # reliability retry, NOT a stall threshold (rule 5a untouched).
         _template_resp = None
-        for _attempt in range(1, 4):  # 1 initial + 2 retries
+        for _attempt in range(1, 6):  # 1 initial + 4 retries
             try:
                 async with httpx.AsyncClient(timeout=30.0) as client:
                     resp = await client.post(f"{REST_URL}/templates", json=_sanitize_payload(payload), headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
                 if resp.status_code in (200, 201):
                     _template_resp = resp
                     break
-                logger.error("[PodManager] Ephemeral template creation FAILED (attempt %d/3): HTTP %d — %s", _attempt, resp.status_code, _redact(resp.text[:500]))
+                logger.error("[PodManager] Ephemeral template creation FAILED (attempt %d/5, payload %d bytes): HTTP %d — %s", _attempt, len(json.dumps(payload)), resp.status_code, _redact(resp.text[:500]))
                 if resp.status_code < 500:
                     # A 4xx is a real request problem — retrying cannot help.
                     resp.raise_for_status()
             except httpx.HTTPStatusError:
                 raise
             except Exception as exc:
-                logger.error("[PodManager] Ephemeral template creation FAILED (attempt %d/3): %s", _attempt, exc)
-            if _attempt < 3:
+                logger.error("[PodManager] Ephemeral template creation FAILED (attempt %d/5): %s", _attempt, exc)
+            if _attempt < 5:
                 import asyncio as _asyncio
-                _backoff = 3.0 * _attempt
+                _backoff = 3.0 * (2 ** (_attempt - 1))  # 3, 6, 12, 24 s
                 logger.info("[PodManager] Retrying ephemeral template creation in %.0f s (RunPod asked to try again later)...", _backoff)
                 await _asyncio.sleep(_backoff)
         if _template_resp is None:
-            raise RuntimeError("Ephemeral template creation failed after 3 attempts (RunPod's template-save endpoint kept erroring — try launching again in a minute).")
+            logger.error("[PodManager] Ephemeral template creation gave up after 5 attempts (~45 s of retries) — the launch fails here.")
+            raise RuntimeError("Ephemeral template creation failed after 5 attempts (RunPod's template-save endpoint kept erroring — try launching again in a minute).")
         # The create response returns the id as "id" (verified live).
         template_id = _template_resp.json().get("id")
         logger.info("[PodManager] Ephemeral template created: %s (deleted automatically when the pod terminates).", template_id)
@@ -1307,7 +1332,17 @@ class RunPodManager:
         # manual starts were blocked). Wrap it so ANY failure resets the flag.
         try:
             template_id = await self._create_ephemeral_template(bootstrap, container_disk_gb, image_name=baked_image)
-        except Exception:
+        except Exception as _tpl_exc:
+            # RED LIGHT (2026-09-30): a template-creation failure used to leave
+            # the "Creating launch template..." light YELLOW forever (the user
+            # read it as "stuck"). Broadcast a FAILED stage 1 so the light
+            # turns red with the reason, THEN re-raise so the agent/queue
+            # error handling still runs unchanged.
+            if on_boot:
+                try:
+                    await on_boot(1, f"Launch template FAILED: {_redact(str(_tpl_exc))[:180]}", "failed")
+                except Exception as exc:
+                    logger.warning("[PodManager] Boot-progress callback failed for the template-failure stage: %s", exc)
             self._creating = False
             self.state.status = "error"
             raise

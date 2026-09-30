@@ -192,10 +192,19 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # dashboard's "Active time" line can show mm:ss.
         ("second-precision runtime for mm:ss (2026-09-23)", "runtime_seconds", "string"),
         # 2026-09-24 (Mods_to_make.md "Now"): the ephemeral-template HTTP-500
-        # (RunPod "Error saving template") is retried twice with backoff —
-        # seen live killing a whole 5-image batch plan.
+        # (RunPod "Error saving template") is retried with backoff — seen live
+        # killing a whole 5-image batch plan.
         ("template-500 retry with backoff (2026-09-24)", "Retrying ephemeral template creation", "string"),
-        ("template-500 retry exhausted message (2026-09-24)", "failed after 3 attempts", "string"),
+        # 2026-09-30: the retry was extended to 5 attempts (3/6/12/24 s) after
+        # the 09-30 outage kept 500-ing for minutes; the payload size is now
+        # logged with every failure.
+        ("template-500 retry exhausted message (2026-09-30)", "failed after 5 attempts", "string"),
+        ("template payload size log (2026-09-30)", "payload %d bytes", "string"),
+        # 2026-09-30: the status reporter is embedded gzip+base64 (34 KB ->
+        # 12 KB) so the launch payload no longer trips RunPod's template-save
+        # 500 on big model queues; the light turns RED on a template failure.
+        ("bootstrap helper gzip embedding (2026-09-30)", "PODSTATUSB64EOF", "string"),
+        ("template-failure red light (2026-09-30)", "Launch template FAILED:", "string"),
         # 2026-09-24 (Mods_to_make.md "Now"): tarball outcome diagnostics — the
         # bootstrap pushes success/failure/fallback status details so the
         # ComfyUI-source phase is visible in dashboard.log (was lost to rotation).
