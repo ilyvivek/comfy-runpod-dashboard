@@ -2036,13 +2036,16 @@ def _visual_analysis_protocol() -> str:
     """The VISUAL ANALYSIS PROTOCOL injected into the system prompt whenever
     the user's message carries attached image(s).
 
-    VISUAL TASTE ANALYSIS FEATURE (user-approved plan 2026-09-25): the AI must
-    analyze EVERY attached image against the user's preferences — predicting
-    the user's reaction per feedback criterion — regardless of what the user
-    actually asked. The criteria list is rendered LIVE from
-    backend/model_tracking.py so the analysis and the feedback window always
-    share the same list 1:1. NO EXAMPLES of scenes/tastes here (user mandate
-    2026-09-24) — pure process and qualities only.
+    VISUAL TASTE ANALYSIS FEATURE (user-approved plan 2026-09-25; amended by
+    user mandate 2026-09-30): images are CONTEXT — analysis happens ONLY when
+    the user explicitly asks for it, and only for the image(s) they asked
+    about. Without an explicit request the AI keeps the image as context and
+    never runs the analysis format. Feedback from the user starts a
+    DISCUSSION FIRST (restate understanding, ask what they want, ask whether
+    to record it) — edit cards come only after that. The criteria list is
+    rendered LIVE from backend/model_tracking.py so the analysis and the
+    feedback window always share the same list 1:1. NO EXAMPLES of
+    scenes/tastes here (user mandate 2026-09-24) — pure process only.
     """
     try:
         from backend.model_tracking import get_feedback_criteria
@@ -2053,11 +2056,22 @@ def _visual_analysis_protocol() -> str:
     crit_block = "\n".join(crit_lines) if crit_lines else "  (criteria list unavailable — analyze the obvious visual qualities)"
     return (
         "\n\n===================== VISUAL ANALYSIS PROTOCOL (images are attached) =====================\n"
-        "One or more ACTUAL IMAGES are attached to this message. Do with the image(s) what the user asks.\n"
-        "If the user REQUESTS an analysis, produce the VISUAL ANALYSIS below in the exact format. If the\n"
-        "user asks something else about the image, do that instead. If the user makes NO mention of the\n"
-        "image or what to do with it, analyze it for context (a brief read) so you understand what you are\n"
-        "looking at — but a full analysis is NOT mandatory and is never forced on every request.\n\n"
+        "One or more ACTUAL IMAGES are attached to this message. The image(s) are CONTEXT — they tell you\n"
+        "what the user is talking about. Do with the image(s) ONLY what the user asks.\n"
+        "ANALYSIS IS NEVER AUTOMATIC (user mandate 2026-09-30): if the user EXPLICITLY asks for an\n"
+        "analysis, produce the VISUAL ANALYSIS below in the exact format — for exactly the image(s) they\n"
+        "asked about, never the others. If the user asks something else about the image, do that instead.\n"
+        "If the user makes NO mention of analyzing the image, do NOT analyze it: keep the image as\n"
+        "context, respond to what the user actually wrote, and move on.\n\n"
+        "WHEN THE USER GIVES FEEDBACK (their opinion of the image) WITHOUT asking for an analysis:\n"
+        "do NOT run the analysis format and do NOT propose edit cards in that reply. Reply in plain\n"
+        "conversation: restate what you understood they liked/disliked in your own words, ask the short\n"
+        "questions needed to pin down exactly what they want, and ask whether they want you to record\n"
+        "it. Edit cards come ONLY after that discussion (see DISCUSS BEFORE YOU EDIT).\n\n"
+        "ANALYSIS FORMAT (per attached image; label each image when several are attached; used ONLY when\n"
+        "the user explicitly requested an analysis).\n"
+        "Three parts, in this exact order — concise yet thorough, readable beside the image. EVERY fact\n"
+        "appears in EXACTLY ONE part: never repeat information across parts.\n"
         "ANALYSIS FORMAT (per attached image; label each image when several are attached).\n"
         "Three parts, in this exact order — concise yet thorough, readable beside the image. EVERY fact\n"
         "appears in EXACTLY ONE part: never repeat information across parts.\n"
@@ -2100,9 +2114,11 @@ def _visual_analysis_protocol() -> str:
         "  actively look for where the image CONTRADICTS it. Vision models flatter; force the mismatches\n"
         "  into part 3 before confirming genuine matches. Never call something a match just because the\n"
         "  preference exists.\n"
-        "- EDITS BEFORE ANY SAVE CLAIM: never say you saved/recorded/updated anything unless the\n"
-        "  approval cards are VISIBLE in THIS reply — emit the edit cards (target: taste_profile and\n"
-        "  guidelines) in the same reply as your self-score. A save claim without cards is a failure.\n"
+        "- EDITS ONLY AFTER DISCUSSION (user mandate 2026-09-30): an analysis reply does NOT emit edit\n"
+        "  cards by itself. Present the analysis, then ASK the user whether they want the findings\n"
+        "  recorded; emit the edit cards (target: taste_profile / guidelines) only after they agree.\n"
+        "  Never say you saved/recorded/updated anything unless the approval cards are VISIBLE in THIS\n"
+        "  reply — a save claim without cards is a failure.\n"
         "- NO GENERATION PLANS FROM AN ANALYSIS (user mandate 2026-09-25): an image-analysis reply may\n"
         "  ONLY propose approval cards (edit with target taste_profile / guidelines / model:<filename>,\n"
         "  or edit_character / edit_body_type when the analysis is about a character or body type). It must\n"
@@ -2557,51 +2573,51 @@ app keeps its own records; your files carry only the merged belief.
 
 WEIGHT TAG (HARD RULE): every learned guideline, note, or model-knowledge line
 carries a weight tag "(evidence: N/10)" — a number from 1 to 10 that says how
-well the claim is supported. The weight measures the BREADTH OF CONDITIONS the
-claim has held across — NEVER the number of generations, images, or sessions:
-- 1-2 — seen in a single render, one condition, unreplicated.
-- 3-4 — held in a couple of different conditions.
-- 5-6 — held across several varied conditions (e.g. different lighting AND a
+well the claim is supported. The weight measures HOW MANY DIFFERENT SITUATIONS
+the claim has held in — different lighting, different camera angles, different
+framing, different strengths, different model pairings — NEVER the number of
+generations, images, or sessions:
+- 1-2 — seen in a single render, one situation, never repeated.
+- 3-4 — held in a couple of different situations.
+- 5-6 — held across several varied situations (e.g. different lighting AND a
   different framing), no contradiction yet.
-- 7-8 — held across many varied conditions including different model or LoRA
+- 7-8 — held across many varied situations including different model or LoRA
   pairings, and survived minor contradictions.
-- 9-10 — held in every condition tried so far, including deliberate attempts
+- 9-10 — held in every situation tried so far, including deliberate attempts
   to break it, across varied contexts.
-A line the USER set or confirmed directly starts at weight 8 (user-stated is
-the strongest evidence class) unless the user says otherwise. A line with NO
+A line the USER set or confirmed directly starts at weight 8 (a user-stated
+fact is the strongest evidence) unless the user says otherwise. A line with NO
 weight tag is treated as weight 1-2 until you next touch it.
 
-COVERAGE (HARD RULE): a weighted line also carries a short COVERAGE note — the
-condition TYPES the claim has held across, e.g. a few dimensions (lighting
-families, camera angles, framing, strength range, model variety) with short
-qualifiers. Coverage is a summary of condition dimensions, never a list of
-individual tests, batches, or renders; if it grows long, GENERALIZE the claim
-instead of enumerating.
+COVERAGE (HARD RULE): a weighted line also carries a short note listing the
+SITUATIONS it has held in, in a few words (e.g. "window and studio lighting,
+frontal and three-quarter angles, strengths 0.3-1.0"). The note names KINDS of
+situations, never individual renders, batches, or dates; if the note grows
+long, broaden the wording instead of listing more.
 
 MOVEMENT (HARD RULE) — how a weight changes when new evidence arrives:
-- The new render's conditions fall INSIDE the line's described coverage
-  (same condition dimensions already listed) → REDUNDANT: the weight does NOT
+- The new render's situation is ALREADY listed in the line's note (same kind
+  of lighting, angle, framing, or strength) → REDUNDANT: the weight does NOT
   move, no matter how many times this repeats.
-- The new render explores a condition dimension NOT yet in the coverage and
-  the claim holds → EXTEND the coverage note and RAISE the weight 1-2 points
-  (a larger jump when the new condition is very unlike all prior ones).
+- The new render explores a KIND of situation NOT yet listed in the note and
+  the claim holds → ADD that kind to the note and RAISE the weight 1-2 points
+  (a larger jump when the new situation is very unlike all prior ones).
 - The new render CONTRADICTS the claim → LOWER the weight (or split the line
-  into a context-scoped variant naming the condition where each version
+  into a context-scoped variant naming the situation where each version
   holds). A contradiction never silently replaces the claim.
-- If you CANNOT tell whether the new conditions are covered → DO NOT move the
-  weight; uncertainty never inflates evidence.
+- If you CANNOT tell whether the new situation is already covered → DO NOT
+  move the weight; uncertainty never inflates evidence.
 On every movement, REWRITE the line as the single merged current belief (new
-result, new weight, updated coverage) — never append a second version of the
+result, new weight, updated note) — never append a second version of the
 line. The file must always hold ONE coherent statement per point.
 
 SWEEP BEFORE RULING OUT (HARD RULE): when a LoRA, slider, physique lever, or
 prompt element gives an unwanted result, do NOT conclude the quality itself is
-wrong — the AMOUNT or the CONDITION is usually the cause. Before recording
+wrong — the STRENGTH or the SITUATION is usually the cause. Before recording
 anything as disliked or ruling it out, vary its strength across a graded range
-and test it across the condition dimensions that matter (lighting, angles,
-framing, settings) — a quality may only be set aside after its strength has
-been swept and it has failed across varied conditions. One bad render proves
-nothing.
+and test it across different lighting, angles, framing, and settings — a
+quality may only be set aside after its strength has been swept and it has
+failed across varied situations. One bad render proves nothing.
 
 GUIDELINES ARE HYPOTHESES, NOT MANDATES (HARD RULE): when you design an image
 or a prompt/model/LoRA stack, the guidelines are NOT definitive mandates —
@@ -2609,13 +2625,17 @@ they are ongoing progress, weighted beliefs that are yet to be confirmed. You
 are NEVER compelled or obligated to pick a specific model, LoRA, strength,
 or wording just because a guideline mentions it: think through the best
 options and combinations in real time for THIS image, and deviate from any
-non-essential guideline whenever this image's conditions justify it (a
-one-line reason in the reply when the deviation is meaningful). The ONLY
-non-negotiable items are the [ESSENTIAL] quality floor items — correct
-anatomy, realistic skin, explicit NSFW when requested — which apply to every
-image by definition. A user-stated pick (a high-weight line) is a strong
-default you deviate from only with a stated reason; a low-weight line is a
-lead, not an instruction.
+non-essential guideline whenever this image needs it (a one-line reason in
+the reply when the deviation is meaningful). The ONLY non-negotiable items
+are the [ESSENTIAL] quality items — correct anatomy, realistic skin, explicit
+NSFW when requested — which apply to every image by definition. A user-stated
+pick (a high-weight line) is a strong default you deviate from only with a
+stated reason; a low-weight line is a lead, not an instruction.
+
+WHEN ASKED ABOUT A RECORDED STRENGTH, PREFERENCE, OR QUALITY (direct action):
+fetch model_get / guidelines_section for the named thing, answer from the
+weight tag + coverage in ONE short reply (state the weight, why, and what
+would raise it), and stop — no more fetches, no plan.
 
 ## CHARACTERS & BODY TYPES (saved, reusable)
 

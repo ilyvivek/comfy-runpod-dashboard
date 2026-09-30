@@ -478,7 +478,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("app-state-aware before plan (2026-09-28)", "BE APP-STATE-AWARE BEFORE YOU PLAN", "string"),
         # 2026-09-28 (Mods_to_make.md line 9): image analysis is on request, not
         # mandatory.
-        ("image analysis on request (2026-09-28)", "Do with the image(s) what the user asks", "string"),
+        ("image analysis on request (2026-09-28, reworded 2026-09-30)", "ANALYSIS IS NEVER AUTOMATIC", "string"),
         # 2026-09-27 (Mods_to_make.md line 11): the CHARACTERS & BODY TYPES
         # instruction section + the create/edit actions.
         ("characters instruction section (2026-09-27)", "CHARACTERS & BODY TYPES (saved, reusable)", "string"),
@@ -862,6 +862,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("movement rule (2026-09-30)", "MOVEMENT (HARD RULE)", "string"),
         ("sweep before ruling out (2026-09-30)", "SWEEP BEFORE RULING OUT (HARD RULE)", "string"),
         ("guidelines are hypotheses not mandates (2026-09-30)", "GUIDELINES ARE HYPOTHESES, NOT MANDATES (HARD RULE)", "string"),
+        # 2026-09-30 (user mandate, after the 11:22 degeneration + the auto-analysis
+        # report): concrete wording for the evidence rules + a direct action line;
+        # analysis is ON REQUEST only; discussion before edits.
+        ("evidence direct action line (2026-09-30)", "WHEN ASKED ABOUT A RECORDED STRENGTH, PREFERENCE, OR QUALITY (direct action)", "string"),
+        ("situations not breadth (2026-09-30)", "HOW MANY DIFFERENT SITUATIONS", "string"),
+        ("analysis is never automatic (2026-09-30)", "ANALYSIS IS NEVER AUTOMATIC", "string"),
+        ("edits only after discussion (2026-09-30)", "EDITS ONLY AFTER DISCUSSION (user mandate 2026-09-30)", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
