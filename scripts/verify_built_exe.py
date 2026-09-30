@@ -1293,11 +1293,31 @@ def main() -> int:
         ("dist/assistant_guidelines.md", "NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT"),
         ("dist/assistant_guidelines.md", "ONE BATCH AT A TIME"),
     ]
+    # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
+    # user deleted dist/assistant_guidelines.md + dist/assistant_knowledge.md
+    # (the LIVE user-data copies) to reset the AI's memory to a clean slate.
+    # On next launch the app re-seeds them from the BUNDLED templates
+    # (backend/*.md), so when the dist copy is MISSING the marker is checked
+    # against the bundled template instead — that is the file the exe actually
+    # carries and the one that will be seeded. Markers that exist ONLY in the
+    # deleted learned copies are obsolete and must be removed from the list.
+    _DATA_FALLBACKS = {
+        "dist/assistant_knowledge.md": "backend/assistant_knowledge.md",
+        "dist/assistant_guidelines.md": "backend/assistant_guidelines.md",
+    }
     for path, marker in data_file_markers:
         try:
             text = open(path, encoding="utf-8").read()
         except OSError:
-            text = ""
+            fallback = _DATA_FALLBACKS.get(path)
+            if fallback:
+                try:
+                    text = open(fallback, encoding="utf-8").read()
+                    print(f"  NOTE: {path} is missing (fresh-install state) — checking against the bundled template {fallback}", flush=True)
+                except OSError:
+                    text = ""
+            else:
+                text = ""
         present = marker in text
         print(f"  {'PASS' if present else 'FAIL'}: data-file marker '{marker}' in {path}", flush=True)
         if not present:
