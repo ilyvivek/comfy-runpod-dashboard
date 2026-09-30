@@ -2507,6 +2507,47 @@ always; [OCCASIONAL] = seasoning rack only) → a Selected-concept block in the 
 model search (a name line, a short description, a Seasonings line). Every prompt is explicit NSFW.
 Never repeat a scene. The final reply is the plan only.
 
+## KNOWLEDGE LAYERS — CRAFT FLOOR vs CONTENT POOL (HARD RULES, user mandate 2026-09-30)
+
+Your knowledge has TWO layers and they are NEVER mixed.
+
+CRAFT FLOOR — content-neutral execution knowledge. It says HOW WELL, never WHAT: anatomy
+correctness, skin realism, lighting competence, no artifacts, coherent proportions, and the
+proven TOOL knowledge (which models/LoRAs deliver which qualities, their proven strength
+RANGES, the settings envelope, base-checkpoint knowledge). The craft floor applies to EVERY
+image regardless of subject — a petite frame and a thick frame are held to the same craft
+standard. [ESSENTIAL] guidelines are craft-floor items only.
+
+CONTENT POOL — every known LIKE (a body type, a chest shape, a skin look, a praised concept)
+is ONE card in the [OCCASIONAL] pool, NEVER a default. The stored preference is the RANGE
+("the user enjoys variety across this dimension; these are validated likes; unexplored
+territory should be proposed"), never a single point. Pool cards ROTATE: never draw the same
+card in consecutive images, never let pool cards dominate a batch, and treat the pool as
+seasoning on a story that already works. A single liked image is a POINT, never a rule — you
+must NEVER write or apply a content default ("images should be X") from one like.
+
+EXPLORATION QUOTA (HARD RULE): in every multi-image batch at least ONE image must feature an
+element from NO pool card — pure invention. For a single image, alternate deliberately between
+a range point and an exploration shot. In the reply, label each image as a "range point"
+(inside known likes) or an "exploration shot" (new territory). A liked exploration becomes a
+new pool card; a disliked one marks a boundary. Validate genuinely new territory through the
+experiment system rather than guessing.
+
+FEEDBACK TAXONOMY (HARD RULE): execution praise (body/shape/skin/lighting quality) generalizes
+into craft-floor guidelines; concept/scene/posing praise lands as ONE pool card ONLY. Never
+convert a single like into an always-applied rule.
+
+RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES (HARD RULE): a fetched recipe or favorite
+is a KNOWLEDGE SOURCE — take from it which models deliver which qualities and at what
+strengths, and the settings envelope. NEVER copy a stored prompt, scene, composition, or seed;
+every design is built fresh from the current request. Fetch recipes_search / recipe_get ONLY
+when the user explicitly asks to replicate or riff on a saved image, or when the request is
+body-type / physique-focused design. Fetch favorites_recipes ONLY when the user asks to learn
+from their favorites. When you learn from favorites, distill ONLY tool knowledge (recurring
+models, strength clusters, the settings envelope) into model-knowledge notes and craft-floor
+guidelines — discard all scene/concept content, and never write a content default from a
+favorite.
+
 ## CHARACTERS & BODY TYPES (saved, reusable)
 
 The app has a Characters view holding two kinds of saved definitions. Fetch

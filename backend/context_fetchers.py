@@ -538,6 +538,30 @@ async def _f_recipes_list(query: str, seen: set[str]) -> FetcherResult:
     return _render_items(f"{len(recipes)} recipe(s) (ids/names only — fetch recipe_get for one):", items, seen)
 
 
+def _recipe_knowledge_lines(rec: dict[str, Any]) -> list[str]:
+    """Render a recipe as TOOL KNOWLEDGE ONLY (user mandate 2026-09-30).
+
+    A recipe is a KNOWLEDGE SOURCE, never a template: the model stack with its
+    strengths, the settings, and the user's own notes are shown; the prompt,
+    negative prompt, seed and source image are WITHHELD so the AI can never
+    copy a stored design — every design must be built fresh from the request.
+    """
+    lines: list[str] = [
+        "  (prompt / negative prompt / seed are WITHHELD — a recipe is knowledge, never a template; build the design fresh)",
+    ]
+    for m in rec.get("models") or []:
+        strength = m.get("strength")
+        s = f" strength={strength}" if strength is not None else ""
+        lines.append(f"  model: {m.get('filename')} ({m.get('type')}){s}")
+    for k, v in (rec.get("settings") or {}).items():
+        if k == "seed":
+            continue
+        lines.append(f"  setting {k}: {v}")
+    if rec.get("notes"):
+        lines.append(f"  notes: {rec.get('notes')}")
+    return lines
+
+
 async def _f_recipe_get(query: str, seen: set[str]) -> FetcherResult:
     from backend.recipe_library import catalog_for_assistant, get_recipe_full
     q = (query or "").strip()
@@ -551,18 +575,115 @@ async def _f_recipe_get(query: str, seen: set[str]) -> FetcherResult:
                 break
     if not rec:
         return (f"(no recipe matched '{query}' — 0. Fetch recipes_list to see the ids/names.)", 0, [])
-    lines: list[str] = []
-    if rec.get("prompt"):
-        lines.append(f"  prompt: {rec.get('prompt')}")
-    if rec.get("negative_prompt"):
-        lines.append(f"  negative prompt: {rec.get('negative_prompt')}")
-    for m in rec.get("models") or []:
-        lines.append(f"  model: {m.get('filename')} ({m.get('type')}) url: {m.get('url') or 'MISSING'}")
-    for k, v in (rec.get("settings") or {}).items():
-        lines.append(f"  setting {k}: {v}")
-    if rec.get("notes"):
-        lines.append(f"  notes: {rec.get('notes')}")
+    lines = _recipe_knowledge_lines(rec)
     return _render_items(f"recipe {rec.get('id')} — {rec.get('name')}:", [(str(rec.get("id")), lines)], seen)
+
+
+async def _f_recipes_search(query: str, seen: set[str]) -> FetcherResult:
+    """Fuzzy search of recipe NAMES, rendered as tool knowledge only.
+
+    Used for physique / body-type design work: the AI learns which model stacks
+    and strengths the user's saved recipes use, WITHOUT ever seeing a stored
+    prompt or seed (knowledge, never a template — user mandate 2026-09-30).
+    """
+    from backend.recipe_library import load_library, get_recipe_full
+    q = (query or "").strip().lower()
+    if not q:
+        return ("(recipes_search needs a query — a recipe name fragment, e.g. a physique or body-type word)", 0, [])
+    # Match the query against the recipe NAME, its ID, and its personal_notes
+    # (the user's own stated model purposes live there — e.g. a physique word).
+    matches: list[str] = []
+    for rid, rec in (load_library().get("recipes") or {}).items():
+        hay = " ".join([
+            str(rec.get("name") or ""), str(rid), str(rec.get("personal_notes") or ""),
+        ]).lower()
+        if q in hay:
+            matches.append(str(rid))
+    if not matches:
+        return (f"(no recipe matched '{query}' — 0. Fetch recipes_list to see the names.)", 0, [])
+    items: list[tuple[str, list[str]]] = []
+    for rid in matches[:12]:
+        rec = get_recipe_full(rid)
+        if not rec:
+            continue
+        items.append((str(rec.get("id")), _recipe_knowledge_lines(rec)))
+    return _render_items(f"{len(items)} recipe(s) matching '{query}' (tool knowledge only):", items, seen)
+
+
+async def _f_favorites_recipes(query: str, seen: set[str]) -> FetcherResult:
+    """The user's FAVORITED images as TOOL KNOWLEDGE ONLY (user mandate 2026-09-30).
+
+    Reads gallery_favorites.json, locates each favorited PNG under the outputs
+    folder, and renders the embedded generation metadata as a model / strength /
+    settings view. Prompts and negative prompts are WITHHELD — the favorites'
+    DESIGNS must never reach the AI (that is the anti-bias guarantee); only the
+    tool knowledge (which models, what strengths, what settings recur) is shown,
+    so the AI can distill a craft floor without copying any design.
+    """
+    from backend.config import OUTPUT_DIR
+    from backend.data_paths import data_dir
+    from backend.gallery_favorites import load as load_favorites
+    from backend.image_metadata import extract_generation_info, summarize_graph
+    names = load_favorites()
+    if not names:
+        return ("(no favorited images yet — 0. The user stars images in the gallery.)", 0, [])
+    # Search BOTH the configured outputs dir and the ONE data store's outputs
+    # (source mode: OUTPUT_DIR is the project root while the exe's images live
+    # under dist/outputs — searching both keeps the fetcher correct in either).
+    roots = [OUTPUT_DIR, data_dir() / "outputs"]
+    items: list[tuple[str, list[str]]] = []
+    missing: list[str] = []
+    lora_counts: dict[str, int] = {}
+    strength_samples: dict[str, list[float]] = {}
+    for name in names:
+        matches: list[Path] = []
+        for root in roots:
+            try:
+                matches = [f for f in root.rglob(name) if f.is_file()]
+            except Exception:
+                matches = []
+            if matches:
+                break
+        if not matches:
+            missing.append(name)
+            continue
+        f = matches[0]
+        info = extract_generation_info(f)
+        summary = summarize_graph(info["graph"]) if info else {}
+        lines = [f"  date: {f.parent.name}"]
+        if summary.get("checkpoint"):
+            lines.append(f"  base: {summary.get('checkpoint')}")
+        for m in summary.get("models") or []:
+            if m.get("type") in ("text encoder", "vae"):
+                lines.append(f"  {m.get('type')}: {m.get('name')}")
+        for l in summary.get("loras") or []:
+            st = l.get("strength")
+            lines.append(f"  lora: {l.get('name')} strength={st}")
+            nm = str(l.get("name"))
+            lora_counts[nm] = lora_counts.get(nm, 0) + 1
+            try:
+                strength_samples.setdefault(nm, []).append(float(st))
+            except (TypeError, ValueError):
+                pass
+        lines.append(
+            f"  settings: steps={summary.get('steps')} cfg={summary.get('cfg')} "
+            f"sampler={summary.get('sampler')} scheduler={summary.get('scheduler')} "
+            f"resolution={summary.get('resolution')}"
+        )
+        lines.append("  (prompt / negative prompt / seed WITHHELD — designs are never shown)")
+        items.append((name, lines))
+    header = f"{len(items)} favorited image(s) — TOOL KNOWLEDGE ONLY (designs withheld):"
+    text, count, keys = _render_items(header, items, seen)
+    if lora_counts:
+        agg = ["", "RECURRENCE ACROSS FAVORITES (tool knowledge — which models the user's liked images share):"]
+        for nm, c in sorted(lora_counts.items(), key=lambda kv: (-kv[1], kv[0])):
+            vals = strength_samples.get(nm) or []
+            rng = f" strengths seen: {min(vals):g}-{max(vals):g}" if vals else ""
+            agg.append(f"  {nm}: in {c} favorite(s){rng}")
+        text += "\n" + "\n".join(agg)
+    if missing:
+        text += f"\n({len(missing)} favorited file(s) not found on disk: {', '.join(missing[:10])})"
+    return text, count, keys
 
 
 async def _f_queue_state(query: str, seen: set[str]) -> FetcherResult:
@@ -982,6 +1103,8 @@ FETCHERS: dict[str, Fetcher] = {
     "prompt_blueprint": _f_prompt_blueprint,
     "recipes_list": _f_recipes_list,
     "recipe_get": _f_recipe_get,
+    "recipes_search": _f_recipes_search,
+    "favorites_recipes": _f_favorites_recipes,
     "queue_state": _f_queue_state,
     "logs_tail": _f_logs_tail,
     "pod_logs": _f_pod_logs,
@@ -1027,7 +1150,9 @@ CATALOG_LINES: list[str] = [
     "feedback_criteria — the per-criterion list the visual analysis predicts against [repeat: no — complete set]",
     "prompt_blueprint — the PROMPT SKELETON categories + the GRADING CRITERIA together (design every prompt against both) [repeat: no — complete set]",
     "recipes_list — recipe ids/names only [repeat: no — complete set]",
-    "recipe_get — one full recipe by id/name [repeat: yes — new recipe]",
+    "recipe_get — one recipe's TOOL KNOWLEDGE by id/name: model stack + strengths + settings + the user's notes (prompt/negative/seed WITHHELD — knowledge, never a template) [repeat: yes — new recipe]",
+    "recipes_search — fuzzy search of recipe NAMES; each match's model stack + strengths + settings + notes (prompt/negative/seed WITHHELD) [repeat: yes — new query]",
+    "favorites_recipes — the user's FAVORITED images as tool knowledge only: base, LoRAs + strengths, settings, plus recurrence across favorites (prompt/negative/seed WITHHELD — designs are never shown) [repeat: no — complete set]",
     "queue_state — generation queue jobs [repeat: yes — live data]",
     "logs_tail — recent app log lines (your own prior turns are filtered out) [repeat: yes — live data]",
     "pod_logs — archived pod-side logs for a pod [repeat: yes — new pod]",
@@ -1087,7 +1212,9 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- brainstorm/discuss: none required",
     "- experiment design: prompt_blueprint, guidelines_essential, guidelines_section \"Subject & anatomy priorities\", guidelines_section \"LoRA usage\", guidelines_section \"Model selection\", models_search (or models_library fallback), taste_profile, guidelines_section Experimentation strategy, guidelines_open_questions (the current experiment queue — read it BEFORE designing so you can append only NEW future-experiment ideas), and characters_and_body_types (+ character_get / body_type_get ONLY when the user references a saved one to anchor the baseline) — the CONSTANTS of the batch are the user's STANDING PREFERENCES (the [ESSENTIAL] items + the pinned gold-standard family + the locked physique LoRAs + the filter-bypass LoRA), so fetch them and hold them identical across every test; the VARIABLE comes from the CURRENT request + the open questions ONLY; do NOT fetch or reuse a PAST experiment's subject, character, model, seed, prompt, or baseline (an experiment is INDEPENDENT; comparability lives WITHIN a batch) — and EVERY enqueue_generation step MUST carry the structured experiment_group / experiment_role / experiment_variable tags as TOP-LEVEL fields (never inside the intent text)",
     "- feedback episode: guidelines_section (META-GUIDELINES), taste_profile",
-    "- reproduce a named recipe: recipe_get, pod_state",
+    "- reproduce a named recipe: recipe_get, pod_state (recipe_get returns TOOL KNOWLEDGE only — the design is still built fresh from the request; never copy a stored prompt/seed)",
+    "- learn from my favorites / what do my favorites have in common: favorites_recipes, guidelines_toc, models_library — distill ONLY tool knowledge (recurring models, strength clusters, the settings envelope) into model-knowledge notes + craft-floor guidelines; a favorite is a POINT, never a rule — NEVER write a content default from a favorite",
+    "- physique-focused design / body type: recipes_search (physique/body recipes — tool knowledge only), guidelines_section \"Subject & anatomy priorities\", guidelines_section \"LoRA usage\", models_search",
     "- general chat: none",
 ]
 

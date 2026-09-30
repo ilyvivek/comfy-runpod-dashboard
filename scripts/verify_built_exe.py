@@ -447,6 +447,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-28 (Mods_to_make.md line 7): characters/body types are NEVER
         # used unless the user explicitly asks.
         ("characters never used unless asked (2026-09-28)", "NEVER USE A CHARACTER OR BODY TYPE UNLESS THE USER ASKS", "string"),
+        # 2026-09-30 (user mandate): the two-layer knowledge design — craft
+        # floor vs content pool, the exploration quota, the feedback taxonomy,
+        # and the recipes/favorites-are-knowledge rule.
+        ("craft floor vs content pool (2026-09-30)", "KNOWLEDGE LAYERS — CRAFT FLOOR vs CONTENT POOL", "string"),
+        ("exploration quota (2026-09-30)", "EXPLORATION QUOTA (HARD RULE)", "string"),
+        ("feedback taxonomy (2026-09-30)", "FEEDBACK TAXONOMY (HARD RULE)", "string"),
+        ("recipes are knowledge not templates (2026-09-30)", "RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES", "string"),
         # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
         # before every plan.
         ("app-state final fetch round (2026-09-28)", "in the FINAL fetch round", "string"),
@@ -882,6 +889,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # (LoRA-first: re-tune attached LoRAs, then search the library for more).
         ("refine character request-type map (2026-09-27)", "refine a character / body type: characters_and_body_types", "string"),
         ("fetcher registry (2026-09-25)", "FETCHERS", "name"),
+        # 2026-09-30 (user mandate): recipes/favorites are KNOWLEDGE, never
+        # templates — the new scoped fetchers + the withheld-designs wording.
+        ("recipes_search fetcher (2026-09-30)", "recipes_search", "string"),
+        ("favorites_recipes fetcher (2026-09-30)", "favorites_recipes", "string"),
+        ("recipe knowledge-only renderer (2026-09-30)", "a recipe is knowledge, never a template", "string"),
+        ("favorites designs withheld (2026-09-30)", "designs are never shown", "string"),
         ("section indexer (2026-09-25)", "_split_sections", "name"),
         ("receipt logging (2026-09-25)", "[ContextFetch] %s query=", "string"),
         ("models_search honest empty (2026-09-25)", "no models matched", "string"),
@@ -1292,6 +1305,15 @@ def main() -> int:
         ("dist/assistant_guidelines.md", "REFINE, DO NOT ERASE"),
         ("dist/assistant_guidelines.md", "NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT"),
         ("dist/assistant_guidelines.md", "ONE BATCH AT A TIME"),
+        # 2026-09-30 (user mandate): the two-layer knowledge design in both the
+        # knowledge mirror and the guidelines file (backend + dist synced).
+        ("dist/assistant_knowledge.md", "KNOWLEDGE LAYERS — CRAFT FLOOR vs CONTENT POOL"),
+        ("dist/assistant_knowledge.md", "EXPLORATION QUOTA (HARD RULE"),
+        ("dist/assistant_knowledge.md", "FEEDBACK TAXONOMY (HARD RULE"),
+        ("dist/assistant_knowledge.md", "RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES"),
+        ("dist/assistant_guidelines.md", "CRAFT FLOOR vs CONTENT POOL"),
+        ("dist/assistant_guidelines.md", "EXPLORATION QUOTA"),
+        ("dist/assistant_guidelines.md", "RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES"),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
     # user deleted dist/assistant_guidelines.md + dist/assistant_knowledge.md

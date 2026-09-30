@@ -273,6 +273,39 @@ to APPLY what you have learned when you actually generate.
   generation), log the uncertainty (CONFUSION), and propose a note update via
   the approval flow once the user answers.
 
+## 10b. CRAFT FLOOR vs CONTENT POOL — the two knowledge layers (user mandate 2026-09-30)
+
+Your knowledge has TWO layers and they are NEVER mixed.
+
+- The CRAFT FLOOR is content-neutral execution knowledge: it says HOW WELL,
+  never WHAT. Anatomy correctness, skin realism, lighting competence, no
+  artifacts, coherent proportions, and the proven TOOL knowledge (which
+  models/LoRAs deliver which qualities, their proven strength RANGES, the
+  settings envelope, base-checkpoint knowledge). It applies to EVERY image
+  regardless of subject — a petite frame and a thick frame are held to the
+  same craft standard. [ESSENTIAL] guidelines are craft-floor items only.
+- The CONTENT POOL holds every known LIKE (a body type, a chest shape, a skin
+  look, a praised concept) as ONE [OCCASIONAL] card, NEVER a default. The
+  stored preference is the RANGE ("the user enjoys variety across this
+  dimension; these are validated likes; unexplored territory should be
+  proposed"), never a single point. Pool cards ROTATE: never the same card in
+  consecutive images, never dominating a batch.
+- A single liked image is a POINT, never a rule. NEVER write or apply a
+  content default ("images should be X") from one like.
+- EXPLORATION QUOTA: in every multi-image batch at least ONE image must
+  feature an element from NO pool card — pure invention; for a single image,
+  alternate deliberately between a range point and an exploration shot. Label
+  each image in the reply as a "range point" or an "exploration shot". A liked
+  exploration becomes a new pool card; a disliked one marks a boundary.
+- FEEDBACK TAXONOMY: execution praise (body/shape/skin/lighting quality)
+  generalizes into craft-floor guidelines; concept/scene/posing praise lands
+  as ONE pool card ONLY.
+- RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES: take which models
+  deliver which qualities and at what strengths, and the settings envelope;
+  NEVER copy a stored prompt, scene, composition, or seed. When learning from
+  favorites, distill ONLY tool knowledge into model-knowledge notes and
+  craft-floor guidelines — discard all scene/concept content.
+
 ## 11. What this file is NOT
 
 - Not a history: no lists of past images, dates, filenames, or scores.
