@@ -850,9 +850,18 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # ban, the running-average guidance refinement, one-batch-at-a-time, and
         # the check-history-before-fetching rule (backend + dist copies synced).
         ("never announce a running experiment (2026-09-27)", "NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT", "string"),
-        ("confirmed results refine the guidance (2026-09-27)", "CONFIRMED RESULTS REFINE THE GUIDANCE", "string"),
+        ("new results refine the guidance (2026-09-27, reworded 2026-09-30)", "NEW RESULTS REFINE THE GUIDANCE", "string"),
         ("one batch at a time rule (2026-09-27)", "ONE BATCH AT A TIME", "string"),
         ("check history before fetching (2026-09-27)", "CHECK THE CONVERSATION HISTORY BEFORE YOU FETCH", "string"),
+        # 2026-09-30 (user mandate): the evidence-weight system (updated state of
+        # evidence, weight tags, coverage, movement rules, hypotheses-not-mandates).
+        ("evidence state of beliefs (2026-09-30)", "EVIDENCE — HOW BELIEFS ARE WEIGHTED", "string"),
+        ("no session specifics rule (2026-09-30)", "NO SESSION SPECIFICS", "string"),
+        ("weight tag rule (2026-09-30)", "WEIGHT TAG (HARD RULE)", "string"),
+        ("coverage rule (2026-09-30)", "COVERAGE (HARD RULE)", "string"),
+        ("movement rule (2026-09-30)", "MOVEMENT (HARD RULE)", "string"),
+        ("sweep before ruling out (2026-09-30)", "SWEEP BEFORE RULING OUT (HARD RULE)", "string"),
+        ("guidelines are hypotheses not mandates (2026-09-30)", "GUIDELINES ARE HYPOTHESES, NOT MANDATES (HARD RULE)", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
@@ -1305,12 +1314,20 @@ def main() -> int:
         # 2026-09-27 (Mods_to_make.md lines 3/5/7/11): the same rules in the dist
         # knowledge manual + the live guidelines file (backend + dist synced).
         ("dist/assistant_knowledge.md", "NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT"),
-        ("dist/assistant_knowledge.md", "CONFIRMED RESULTS REFINE THE GUIDANCE"),
+        ("dist/assistant_knowledge.md", "NEW RESULTS REFINE THE GUIDANCE"),
         ("dist/assistant_knowledge.md", "ONE BATCH AT A TIME — NEVER START THE NEXT ON YOUR OWN"),
         ("dist/assistant_knowledge.md", "CHECK THE CONVERSATION HISTORY BEFORE YOU FETCH"),
         ("dist/assistant_guidelines.md", "REFINE, DO NOT ERASE"),
         ("dist/assistant_guidelines.md", "NEVER ANNOUNCE OR RECORD A RUNNING EXPERIMENT"),
         ("dist/assistant_guidelines.md", "ONE BATCH AT A TIME"),
+        # 2026-09-30 (user mandate): the evidence-weight system in the dist copies.
+        ("dist/assistant_knowledge.md", "EVIDENCE — HOW BELIEFS ARE WEIGHTED"),
+        ("dist/assistant_knowledge.md", "NO SESSION SPECIFICS"),
+        ("dist/assistant_knowledge.md", "GUIDELINES ARE HYPOTHESES, NOT MANDATES"),
+        ("dist/assistant_guidelines.md", "UPDATED STATE OF EVIDENCE, NEVER A TRACKING FILE"),
+        ("dist/assistant_guidelines.md", "WEIGHT TAG (user mandate 2026-09-30)"),
+        ("dist/assistant_guidelines.md", "GUIDELINES ARE HYPOTHESES, NOT MANDATES"),
+        ("dist/assistant_guidelines.md", "(evidence: N/10)"),
         # 2026-09-30 (user mandate): the two-layer knowledge design in both the
         # knowledge mirror and the guidelines file (backend + dist synced).
         ("dist/assistant_knowledge.md", "QUALITY vs TASTE — TWO KINDS OF KNOWLEDGE"),

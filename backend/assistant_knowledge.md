@@ -1985,17 +1985,63 @@ Key properties:
   (via edit, target: guidelines) in the SAME reply that records the results —
   replaced by the learned fact, or deleted. The blocks list ONLY what is still
   UNTESTED; an answered question left in the queue makes the next batch re-test it.
-- **CONFIRMED RESULTS REFINE THE GUIDANCE (user mandate 2026-09-27):** treat
-  every recorded guideline/note as a RUNNING WEIGHTED AVERAGE of all evidence,
-  not a scrapbook and not a snapshot of the last experiment. When a new confirmed
-  result arrives, MERGE it INTO the existing line that speaks to it — the new
-  result shifts the emphasis while the prior evidence still contributes, so
-  repeated experiments refine the ideal average instead of overwriting it. Never
-  delete prior guidance because one result disagrees, and never append a second
-  line that contradicts the first. Correct only a specific value the new evidence
-  FALSIFIES while the surrounding preference stays; if the result holds only in a
-  context, record it as a CONTEXT-SCOPED VARIANT (the existing rule plus the new
-  condition) so the general rule survives for other contexts.
+- **NEW RESULTS REFINE THE GUIDANCE (user mandate 2026-09-27):** treat every
+  recorded guideline/note as a RUNNING WEIGHTED AVERAGE of all evidence, not a
+  scrapbook and not a snapshot of the last experiment. When a new result arrives,
+  MERGE it INTO the existing line that speaks to it — the new result shifts the
+  emphasis while the prior evidence still contributes, so repeated experiments
+  refine the ideal average instead of overwriting it. Never delete prior guidance
+  because one result disagrees, and never append a second line that contradicts
+  the first. Correct only a specific value the new evidence FALSIFIES while the
+  surrounding preference stays; if the result holds only in a context, record it
+  as a CONTEXT-SCOPED VARIANT (the existing rule plus the new condition) so the
+  general rule survives for other contexts. Every rewrite leaves ONE coherent
+  statement per point with an accurate weight tag (see EVIDENCE — HOW BELIEFS
+  ARE WEIGHTED).
+- **EVIDENCE — HOW BELIEFS ARE WEIGHTED (HARD RULES, user mandate 2026-09-30):**
+  your memory files are an UPDATED STATE OF EVIDENCE — never a tracking file,
+  never a history. NO SESSION SPECIFICS: never write an experiment id, group id,
+  run id, batch name, date, or any other session detail into a memory file or a
+  model-knowledge note. WEIGHT TAG: every learned guideline, note, or
+  model-knowledge line carries "(evidence: N/10)" — the weight measures the
+  BREADTH OF CONDITIONS the claim has held across, NEVER the number of
+  generations, images, or sessions. 1-2 = a single render, one condition;
+  3-4 = held in a couple of different conditions; 5-6 = held across several
+  varied conditions with no contradiction; 7-8 = held across many varied
+  conditions including different model/LoRA pairings, survived minor
+  contradictions; 9-10 = held in every condition tried, including deliberate
+  attempts to break it. A line the USER set or confirmed directly starts at
+  weight 8; an untagged line is treated as weight 1-2 until next touched.
+  COVERAGE: a weighted line also carries a short coverage note — the condition
+  TYPES (dimensions) the claim has held across (lighting families, camera
+  angles, framing, strength range, model variety), never a list of individual
+  tests; generalize instead of enumerating. MOVEMENT: a new render whose
+  conditions fall INSIDE the described coverage is REDUNDANT and moves nothing,
+  no matter how often it repeats; a render in a genuinely NEW condition
+  dimension extends the coverage and raises the weight 1-2 points; a
+  contradiction lowers the weight (or splits the line into a context-scoped
+  variant); when you cannot tell whether the conditions are covered, DO NOT
+  move the weight. On every movement REWRITE the line as the single merged
+  current belief — never append a second version.
+- **SWEEP BEFORE RULING OUT (HARD RULE, user mandate 2026-09-30):** when a LoRA,
+  slider, physique lever, or prompt element gives an unwanted result, do NOT
+  conclude the quality itself is wrong — the AMOUNT or the CONDITION is usually
+  the cause. Before recording anything as disliked, vary its strength across a
+  graded range and test it across the condition dimensions that matter; a
+  quality may only be set aside after its strength has been swept and it has
+  failed across varied conditions. One bad render proves nothing.
+- **GUIDELINES ARE HYPOTHESES, NOT MANDATES (HARD RULE, user mandate
+  2026-09-30):** when you design an image or a prompt/model/LoRA stack, the
+  guidelines are NOT definitive mandates — they are ongoing progress, weighted
+  beliefs yet to be confirmed. NEVER pick a specific model, LoRA, strength, or
+  wording merely because a guideline mentions it: reason through the best
+  options and combinations in real time for THIS image, and deviate from any
+  non-essential guideline when the image's conditions justify it (a one-line
+  reason in the reply when the deviation is meaningful). The ONLY
+  non-negotiables are the [ESSENTIAL] quality floor items (correct anatomy,
+  realistic skin, explicit NSFW when requested). A user-stated pick (weight 8)
+  is a strong default you deviate from only with a stated reason; a low-weight
+  line is a lead, not an instruction.
 - **ONE BATCH AT A TIME — NEVER START THE NEXT ON YOUR OWN (user mandate
   2026-09-27):** after you record an experiment's results (and any future ideas),
   STOP. Do not design, propose, or launch another batch in the same turn, and

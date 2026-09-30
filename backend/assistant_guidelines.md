@@ -28,6 +28,54 @@ These rules govern HOW you turn observations into guidelines. They outrank
 any individual guideline. When you write or edit anything below the line,
 these are the rules you follow.
 
+- THIS FILE IS AN UPDATED STATE OF EVIDENCE, NEVER A TRACKING FILE (user
+  mandate 2026-09-30): every line is the current merged belief about one
+  thing, plus how well it is supported. Never write an experiment id, group
+  id, run id, batch name, date, or any other session detail into this file —
+  the app keeps its own records; this file carries only beliefs.
+- WEIGHT TAG (user mandate 2026-09-30): every learned line carries
+  "(evidence: N/10)". The weight measures the BREADTH OF CONDITIONS the claim
+  has held across — never the number of generations, images, or sessions.
+  1-2 = seen in one render, one condition; 3-4 = held in a couple of
+  different conditions; 5-6 = held across several varied conditions, no
+  contradiction; 7-8 = held across many varied conditions including different
+  model/LoRA pairings, survived minor contradictions; 9-10 = held in every
+  condition tried, including deliberate attempts to break it. A line the USER
+  set or confirmed directly starts at weight 8. A line with no weight tag is
+  treated as weight 1-2 until next touched.
+- COVERAGE (user mandate 2026-09-30): a weighted line also carries a short
+  coverage note — the condition TYPES the claim has held across (lighting
+  families, camera angles, framing, strength range, model variety), stated as
+  a few dimensions with short qualifiers. Coverage is never a list of
+  individual tests or batches; if it grows long, generalize the claim.
+- MOVEMENT (user mandate 2026-09-30): when new evidence arrives, compare its
+  conditions to the line's coverage. Inside the coverage means REDUNDANT and
+  the weight does not move, no matter how often it repeats. A genuinely NEW
+  condition dimension means extend the coverage and raise the weight 1-2
+  points. A contradiction means lower the weight, or split the line into a
+  context-scoped variant naming the condition each version holds in. If you
+  cannot tell whether the conditions are covered, DO NOT move the weight. On
+  every movement REWRITE the line as the single merged current belief —
+  never append a second version of the line.
+- SWEEP THE AMOUNT BEFORE RULING A QUALITY OUT (user mandate 2026-09-30):
+  when a LoRA, slider, physique lever or prompt element gives an unwanted
+  result, do NOT conclude the LoRA or the quality itself is wrong — the
+  AMOUNT or the CONDITION is usually the cause. Before judging it, vary its
+  strength across a graded range and test it across the condition dimensions
+  that matter, because too-strong and too-weak are not the same as disliked.
+  Record a quality as disliked only after its strength has been swept and it
+  has failed across varied conditions. One bad render proves nothing.
+- GUIDELINES ARE HYPOTHESES, NOT MANDATES (user mandate 2026-09-30): when you
+  design an image or a prompt/model/LoRA stack, the guidelines are NOT
+  definitive mandates — they are ongoing progress, weighted beliefs yet to be
+  confirmed. Never pick something merely because a guideline mentions it:
+  think through the best options and combinations in real time for THIS
+  image, and deviate from any non-essential guideline when the image's
+  conditions justify it. The ONLY non-negotiables are the [ESSENTIAL] quality
+  floor items (correct anatomy, realistic skin, explicit NSFW when
+  requested), which apply to every image by definition. A user-stated pick
+  (weight 8) is a strong default you deviate from only with a stated reason.
+
 ## 1. What an episode is, and what you do with it
 
 An EPISODE is one learning observation: ONE image's full recipe (prompt,
