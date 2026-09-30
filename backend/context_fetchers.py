@@ -530,12 +530,38 @@ async def _f_prompt_blueprint(query: str, seen: set[str]) -> FetcherResult:
 
 
 async def _f_recipes_list(query: str, seen: set[str]) -> FetcherResult:
-    from backend.recipe_library import catalog_for_assistant
-    recipes = catalog_for_assistant().get("recipes") or []
+    """List the recipes with a MEANINGFUL one-line summary each (2026-09-30).
+
+    The old version rendered only "id — name", and the auto-generated temp
+    names carry no meaning — a model asked to summarize them degenerated into a
+    repetition loop (seen live 2026-09-30 08:52). Each line now carries the
+    model count, the first model's filename, and a snippet of the user's own
+    note, so the model has real content to work with. Prompts/seeds are still
+    never shown (a recipe is knowledge, never a template).
+    """
+    from backend.recipe_library import load_library
+    recipes = load_library().get("recipes") or {}
     if not recipes:
         return ("(no recipes in the library — 0)", 0, [])
-    items = [(str(r.get("id")), [f"  {r.get('id')} — {r.get('name')}"]) for r in recipes]
-    return _render_items(f"{len(recipes)} recipe(s) (ids/names only — fetch recipe_get for one):", items, seen)
+    items: list[tuple[str, list[str]]] = []
+    for rid, rec in recipes.items():
+        models = rec.get("models") or []
+        first = ""
+        for m in models:
+            if isinstance(m, dict) and m.get("filename"):
+                first = str(m.get("filename"))
+                break
+        note = str(rec.get("personal_notes") or "").strip().replace("\n", " ")
+        line = f"  {rid} — {rec.get('name')} · {len(models)} model(s)"
+        if first:
+            line += f" · first: {first}"
+        if note:
+            line += f" · note: {note[:120]}{'…' if len(note) > 120 else ''}"
+        items.append((str(rid), [line]))
+    return _render_items(
+        f"{len(recipes)} recipe(s) (summary — fetch recipe_get for one recipe's tool knowledge):",
+        items, seen,
+    )
 
 
 def _recipe_knowledge_lines(rec: dict[str, Any]) -> list[str]:

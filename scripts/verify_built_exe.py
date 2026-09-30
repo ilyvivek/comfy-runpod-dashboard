@@ -889,6 +889,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # (LoRA-first: re-tune attached LoRAs, then search the library for more).
         ("refine character request-type map (2026-09-27)", "refine a character / body type: characters_and_body_types", "string"),
         ("fetcher registry (2026-09-25)", "FETCHERS", "name"),
+        # 2026-09-30 (seen live: a model degenerated summarizing the bare
+        # id/name list): recipes_list now renders a meaningful summary line.
+        ("recipes_list summary (2026-09-30)", "summary — fetch recipe_get for one recipe's tool knowledge", "string"),
         # 2026-09-30 (user mandate): recipes/favorites are KNOWLEDGE, never
         # templates — the new scoped fetchers + the withheld-designs wording.
         ("recipes_search fetcher (2026-09-30)", "recipes_search", "string"),
