@@ -869,6 +869,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("situations not breadth (2026-09-30)", "HOW MANY DIFFERENT SITUATIONS", "string"),
         ("analysis is never automatic (2026-09-30)", "ANALYSIS IS NEVER AUTOMATIC", "string"),
         ("edits only after discussion (2026-09-30)", "EDITS ONLY AFTER DISCUSSION (user mandate 2026-09-30)", "string"),
+        # 2026-09-30 addendum 3 (user reports after the session-220 build): the
+        # bare-question path is now a rigid 3-step procedure; weight 8 is
+        # reserved for user-dictated standing facts; the AI never asks the user
+        # to classify its own memory rules; analysis targets the most recent
+        # image turn only.
+        ("rigid question procedure (2026-09-30)", "never pad it with long justification chains", "string"),
+        ("weight 8 only user-dictated (2026-09-30)", "ONLY when the USER stated the fact themselves", "string"),
+        ("never ask about memory rules (2026-09-30)", "NEVER ASK THE USER ABOUT YOUR OWN MEMORY RULES", "string"),
+        ("which images to analyze rule (2026-09-30)", "WHICH IMAGES TO ANALYZE (direct action)", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
@@ -917,6 +926,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("favorites_recipes fetcher (2026-09-30)", "favorites_recipes", "string"),
         ("recipe knowledge-only renderer (2026-09-30)", "a recipe is knowledge, never a template", "string"),
         ("favorites designs withheld (2026-09-30)", "designs are never shown", "string"),
+        # 2026-09-30 addendum 3: a bare-question map line (rigid one-fetch
+        # procedure) + the analyze-image(s) line scoped to the most recent
+        # image turn.
+        ("bare-question map line (2026-09-30)", "a question about a recorded strength, preference, model, or setting", "string"),
+        ("analyze most-recent-batch map line (2026-09-30)", "MOST RECENT image turn", "string"),
         ("section indexer (2026-09-25)", "_split_sections", "name"),
         ("receipt logging (2026-09-25)", "[ContextFetch] %s query=", "string"),
         ("models_search honest empty (2026-09-25)", "no models matched", "string"),
@@ -1345,6 +1359,12 @@ def main() -> int:
         ("dist/assistant_guidelines.md", "QUALITY vs TASTE"),
         ("dist/assistant_guidelines.md", "EXPLORATION:"),
         ("dist/assistant_guidelines.md", "RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES"),
+        # 2026-09-30 addendum 3: the new rules in the dist copies.
+        ("dist/assistant_guidelines.md", "NEVER ASK THE USER ABOUT YOUR OWN MEMORY RULES"),
+        ("dist/assistant_guidelines.md", "ONLY when the user stated the fact themselves"),
+        ("dist/assistant_guidelines.md", "MOST RECENT image turn"),
+        ("dist/assistant_knowledge.md", "WHICH IMAGES TO ANALYZE"),
+        ("dist/assistant_knowledge.md", "NEVER ASK THE USER ABOUT YOUR OWN MEMORY RULES"),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
     # user deleted dist/assistant_guidelines.md + dist/assistant_knowledge.md

@@ -1230,7 +1230,15 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- use a character / body type: characters_and_body_types, then character_get / body_type_get for the one the user means",
     "- create a character / body type: characters_and_body_types (the existing list — fetch it ONLY to ensure the new name is unique; NEVER copy any attribute from an existing creation), guidelines_section \"Model selection\" (to find the user's gold-standard / preferred model family to pin), and models_library or a targeted models_search (the gold-standard model's knowledge record)",
     "- refine a character / body type: characters_and_body_types, then character_get / body_type_get for the one the user means, guidelines_section \"Model selection\" (the pinned base family), guidelines_section \"LoRA usage\", and models_search for additional LoRAs of that base family to attach — LoRAs are the FIRST refinement lever (re-tune the attached ones, then search for more); the recipe library ONLY, no web tools",
-    "- analyze image(s): taste_profile, image_metadata (if a generated image) — NEVER the model library",
+    "- analyze image(s): taste_profile, image_metadata (if a generated image) — NEVER the model library. "
+    "Analyze ONLY the image(s) from the MOST RECENT image turn (the last point in the conversation where "
+    "new image(s) appeared); never also analyze older images from earlier in the conversation, even when "
+    "they are attached to the current message alongside the recent ones; if no image is actually present "
+    "in the recent conversation, ASK which images the user means",
+    "- a question about a recorded strength, preference, model, or setting (no generation, no analysis, "
+    "no experiment asked): model_get for the named model/LoRA and/or guidelines_section for the named "
+    "preference — ONE fetch round, nothing else (never models_search for a model you can already name); "
+    "then ONE short reply (the direct answer first, why in a few sentences, under 150 words) and stop",
     "- edit guidelines/knowledge/taste/model notes: the EXACT target section first (fetch-before-edit)",
     "- research a model/fact: model_get (if a library model) + web tools",
     "- debug a failure: pod_state, logs_tail, queue_state (and model_get if the failure looks model-related)",
