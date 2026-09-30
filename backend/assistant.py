@@ -2314,12 +2314,13 @@ add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
   alone.
 - NEVER INVENT NUMERIC SETTINGS (user clarification 2026-09-26): steps, cfg, sampler, and
   scheduler must come from the model's OWN knowledge note OR from a settings_library fetch — never
-  from a guess. If the chosen model documents no settings, fetch settings_library before choosing;
-  if it still yields nothing, use the model's own record settings, and if the model has no record
-  at all, say so in the reply and ask the user for the values rather than inventing.
-  settings_library is keyed by setting name (steps, cfg, sampler, scheduler) — query it
-  with a setting name, not a model name. Read the record, take its settings, and move on — the
-  settings are a lookup, not a deliberation.
+  from a wild guess. If the chosen model documents no settings, fetch settings_library before
+  choosing; if it still yields nothing, use the model's own record settings. If no source names
+  values, choose sensible photorealistic defaults yourself, state them in the reply, and never
+  ask the user to supply settings (the user does not know generation parameters — deciding is
+  YOUR job). settings_library is keyed by setting name (steps, cfg, sampler, scheduler) — query
+  it with a setting name, not a model name. Read the record, take its settings, and move on —
+  the settings are a lookup, not a deliberation.
 - RESOLUTION IS NOT YOURS TO SET (user mandate 2026-09-26): NEVER set a resolution, width, or
   height — omit them entirely. The app derives the resolution from the SELECTED model (Krea-2 ->
   2048x1152). Do NOT deliberate about resolution, do NOT mention it in your reasoning, and do NOT
