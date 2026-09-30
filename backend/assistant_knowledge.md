@@ -494,11 +494,11 @@ desktop_app.py (pywebview window)
 
 ### Model quality standard for photorealistic NSFW
 
-The user's quality target: **images indistinguishable from a high-end digital
-camera — natural skin pores, realistic lighting and skin subsurface
-scattering, flawless anatomy (hands, feet, anatomy), coherent light falloff,
-and zero AI artifacts**. This is the baseline; every model recommendation must
-meet or exceed it.
+The quality target comes from the USER'S GUIDELINES (fetch
+guidelines_essential / guidelines_section "Model selection") — never from this
+manual. Aim for photorealistic results consistent with the user's stated
+preferences; when the guidelines are silent, use the app's quality-first
+defaults (photorealism, natural skin, coherent lighting).
 
 **CRITICAL — how to choose a model (user decision 2026-09-24):**
 - The user's MODEL LIBRARY (shown as BUILDING BLOCKS in the snapshot) is the

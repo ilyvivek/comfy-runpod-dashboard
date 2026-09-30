@@ -2316,8 +2316,8 @@ add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
   scheduler must come from the model's OWN knowledge note OR from a settings_library fetch — never
   from a guess. If the chosen model documents no settings, fetch settings_library before choosing;
   if it still yields nothing, use the model's own record settings, and if the model has no record
-  at all, use the gold-standard Krea-2 settings (8 steps, CFG 1, euler/simple) rather than
-  inventing. settings_library is keyed by setting name (steps, cfg, sampler, scheduler) — query it
+  at all, say so in the reply and ask the user for the values rather than inventing.
+  settings_library is keyed by setting name (steps, cfg, sampler, scheduler) — query it
   with a setting name, not a model name. Read the record, take its settings, and move on — the
   settings are a lookup, not a deliberation.
 - RESOLUTION IS NOT YOURS TO SET (user mandate 2026-09-26): NEVER set a resolution, width, or

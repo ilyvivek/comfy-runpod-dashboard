@@ -452,8 +452,7 @@ Open questions:
 
 Guidelines:
 
-- [OCCASIONAL] Intimate storytelling in a medium-wide frame — a framing this user has responded strongly to; one framing option in the seasoning rack, not a mandate. (supported)
-- [OCCASIONAL] Tight closeups the user has enjoyed — revisit them by rotation with fresh composition. (user seed, 2026-09-23)
+(none learned yet)
 
 Open questions:
 - Framing preference: tight close-ups, balanced medium shots, or wider
@@ -465,7 +464,7 @@ Open questions:
 
 Guidelines:
 
-- [OCCASIONAL] Warm, low-key golden lighting reads as cinematic yet natural — a LOVED look, but ONE option in the rotation pool (user mandate 2026-09-23: NOT a default ingredient — other moods must rotate in: cool blue-hour, overcast daylight, bright sunny, neon night, candlelight). (confirmed as a liked look; rotating per user mandate)
+(none learned yet)
 
 Open questions:
 - Brightness tendency overall, and how strongly it depends on scene context
@@ -478,12 +477,7 @@ Open questions:
 
 Guidelines:
 
-- [ESSENTIAL] Body-shape baseline: soft hourglass figure (curvy hips/thighs, slim defined waist), large natural supple breasts, small pale areolae / ghost nipples. Vary proportions slightly between images; never abandon the baseline. (confirmed)
-- [ESSENTIAL] The user wants natural skin TEXTURE (visible pores, real grain) but NOT visible blemishes/spots — texture is praised, skin imperfections are not. (supported)
 - [ESSENTIAL] Every image is explicit NSFW (explicit sexual content / full nudity) — the app's core mandate, never downgraded. (standing rule)
-- [OCCASIONAL] Shiny/oily skin look ("I LOVE LOVE LOVE the shiny oily skin") — glistening, sweat-sheened or oiled skin is a pool item. PROMPT TASTE ONLY: this describes words to put in the prompt, never a specific model file. (user seed, 2026-09-23; model-naming clause removed 2026-09-24)
-- [OCCASIONAL] Ski-slope chest shape as a PROMPT descriptor — the user likes the ski-slope chest shape; describe it in the prompt when the image features breasts. Model selection for that look is made by the AI from the model knowledge records (which LoRA achieves it is a knowledge decision, not a guideline). (user seed, 2026-09-23; model name removed 2026-09-24)
-- [OCCASIONAL] Explicit anatomy closeups (pussy closeup, nipple closeup) — themes the user has praised and wants to see recur by rotation. (user seed, 2026-09-23)
 - Entangled multi-figure poses risk unnatural body twists (one figure's hips appearing rotated relative to the torso) — disambiguate each body's orientation in the prompt and keep an anti-distortion term for multi-person scenes. (method note, applies whenever multi-figure is used)
 
 Open questions:

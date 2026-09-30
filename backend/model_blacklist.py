@@ -10,10 +10,10 @@ USER MANDATE (2026-09-01): the blacklist is ADVISORY, not a restriction.
 Storage: ONE JSON file next to the exe (like recipe_library.json). All log
 messages are prefixed [ModelBlacklist] and written in plain English.
 
-Structure:
+Structure (fields shown generically — no real model names in code):
 {
   "blacklisted": {
-    "nipples checkup v2.safetensors": {
+    "<model filename>.safetensors": {
       "reason": "Download stalled/failed repeatedly",
       "added_ts": 1725112926.0,
       "added_by": "user"
