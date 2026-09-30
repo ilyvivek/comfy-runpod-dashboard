@@ -453,6 +453,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("character name resolution in chat (2026-09-27)", "_with_character_refs", "name"),
     ],
     "backend.assistant": [
+        # 2026-09-30 (Approve-All failure, seen live 16:57): the AI anchored a
+        # model-knowledge edit's `find` on the head-line `url:` segment — the
+        # head line (filename | url | strength | loader) is app plumbing and
+        # NOT editable; the new Tier 0 hard rule says so.
+        ("model head line not editable rule (2026-09-30)", "THE MODEL'S HEAD LINE IS NOT EDITABLE", "string"),
         # 2026-09-28 (Mods_to_make.md line 7): characters/body types are NEVER
         # used unless the user explicitly asks.
         ("characters never used unless asked (2026-09-28)", "NEVER USE A CHARACTER OR BODY TYPE UNLESS THE USER ASKS", "string"),
@@ -1009,6 +1014,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # `author says` segment now returns a precise error instead of the
         # confusing "civitai_summary is not settable" message.
         ("author-says read-only error (2026-09-29)", "which is the model author's own description and is READ-ONLY", "string"),
+        # 2026-09-30 (Approve-All failure, seen live 16:57): the "find not found"
+        # error now names the most common cause — anchoring on the head line.
+        ("head-line not-editable error hint (2026-09-30)", "is app plumbing and NOT editable", "string"),
     ],
     "backend.model_tracking": [
         # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.
@@ -1220,6 +1228,10 @@ def main() -> int:
         # download of a file already present (source bundled as data).
         ("backend/pod_status_helper.py", "skipping redundant download"),
         ("dist/assistant_knowledge.md", "NO EXAMPLES IN THE INSTRUCTIONS"),
+        # 2026-09-30 (Approve-All failure, seen live 16:57): the knowledge
+        # manual carries the head-line-not-editable rule (falls back to the
+        # bundled template when the dist copy is missing).
+        ("dist/assistant_knowledge.md", "THE MODEL'S HEAD LINE IS NOT EDITABLE"),
         ("dist/assistant_knowledge.md", "14.6b The realismByStableYogi family"),
         ("dist/assistant_knowledge.md", "READ EVERY MODEL BEFORE CHOOSING"),
         ("dist/assistant_knowledge.md", "COMPARISON TAGS (user request 2026-09-24)"),

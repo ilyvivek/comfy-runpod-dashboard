@@ -913,6 +913,17 @@ LoRAs, and settings actually work. Two ways to explore:
   the author-says value and set `replace` to that same ending followed by the
   segment separator and a new `comparisons` segment carrying your note, which
   ADDS the writable field.
+- THE MODEL'S HEAD LINE IS NOT EDITABLE (user mandate 2026-09-30 — HARD RULE):
+  when a model is shown (model_get, models_search, or the building blocks), the
+  FIRST line is app plumbing: the filename, the url, the strength, and the
+  loader info. That head line is NOT editable text — NEVER anchor a `find` on
+  the url, the filename, the strength, or the loader wording; the app REJECTS
+  any edit whose `find` is not inside the knowledge line. The ONLY editable
+  text for a model is the knowledge line beneath the head line (the
+  `label: value` segments). When recording the user's preference or a result on
+  a model, put it in the `comparisons` field: the words "user preference" or
+  "user note" may appear INSIDE the value, but the field label itself must be
+  `comparisons` — never a new label.
 - AUTHOR NOTES vs YOUR NOTES (user mandate 2026-09-27): in a model's knowledge
   line, `author says:` is the MODEL AUTHOR's own Civitai description — an
   OUTSIDE claim. EVERY OTHER field (purpose, base, trigger words, use when,

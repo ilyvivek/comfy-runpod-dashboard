@@ -155,7 +155,12 @@ def _apply_model_knowledge(filename: str, find: str, replace: str) -> dict[str, 
     if not find:
         return {"ok": False, "error": "The find text is empty — copy a `field: value` segment VERBATIM from the model's knowledge line."}
     if find not in line:
-        return {"ok": False, "error": "The find text was not found VERBATIM in this model's knowledge line — copy it exactly as shown in the snapshot."}
+        return {"ok": False, "error": (
+            "The find text was not found VERBATIM in this model's knowledge line — copy it exactly as shown in the snapshot. "
+            "Common cause: the model's FIRST line (filename | url | strength | loader info) is app plumbing and NOT editable — "
+            "anchor `find` on a `label: value` segment of the knowledge line beneath it (purpose, author says, base, "
+            "trigger words, use when, recommended strength, strengths, weaknesses, works with, conflicts, comparisons)."
+        )}
     new_line = line.replace(find, replace, 1)
     before = parse_model_knowledge_line(line)
     after = parse_model_knowledge_line(new_line)

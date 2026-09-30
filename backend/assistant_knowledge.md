@@ -2380,12 +2380,12 @@ recipe's model combination wholesale (you never see recipes anyway).
   the BUILDING BLOCKS (e.g. "purpose: old text"); "replace" is the new
   segment. To set a field that is currently absent, copy the model's
   "purpose: UNKNOWN" line (or another existing segment) and replace it with the
-  new field line. To set a DOWNLOAD URL, replace the model's "url: ..." segment
-  with "url: https://..." (the value must start with http:// or https://; the
-  user approves before it is saved — this is the ONLY AI-reachable write to the
-  library url field). The frontend shows the red/green diff and the USER
-  approves — it can NEVER run inside an autonomous plan. Knowledge saved this
-  way follows the MODEL everywhere.
+  new field line. The model's url is NOT editable text — never anchor a `find`
+  on it (see THE MODEL'S HEAD LINE IS NOT EDITABLE below); a dead or failing
+  url is repaired by the app itself or by the user in the stall popup. The
+  frontend shows the red/green diff and the USER approves — it can NEVER run
+  inside an autonomous plan. Knowledge saved this way follows the MODEL
+  everywhere.
   RECOGNIZED FIELD LABELS ONLY (user mandate 2026-09-27 — HARD RULE): the ONLY
   labels you may WRITE are the AI/user-owned fields: purpose, use when,
   recommended strength, strengths, weaknesses, works with, conflicts,
@@ -2402,6 +2402,17 @@ recipe's model combination wholesale (you never see recipes anyway).
   the END of the author-says value and set `replace` to that same ending
   followed by the segment separator and a new `comparisons` segment carrying
   your note, which ADDS the writable field.
+  THE MODEL'S HEAD LINE IS NOT EDITABLE (user mandate 2026-09-30 — HARD RULE):
+  when a model is shown (model_get, models_search, or the building blocks), the
+  FIRST line is app plumbing: the filename, the url, the strength, and the
+  loader info. That head line is NOT editable text — NEVER anchor a `find` on
+  the url, the filename, the strength, or the loader wording; the app REJECTS
+  any edit whose `find` is not inside the knowledge line. The ONLY editable
+  text for a model is the knowledge line beneath the head line (the
+  `label: value` segments). When recording the user's preference or a result on
+  a model, put it in the `comparisons` field: the words "user preference" or
+  "user note" may appear INSIDE the value, but the field label itself must be
+  `comparisons` — never a new label.
   AUTHOR vs YOUR NOTES (user mandate 2026-09-27): `author says:` is the MODEL
   AUTHOR's own Civitai description (an outside claim); EVERY OTHER field is
   AI/user-owned memory (your recorded facts + the user's preferences/experiment
