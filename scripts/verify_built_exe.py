@@ -447,13 +447,16 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-28 (Mods_to_make.md line 7): characters/body types are NEVER
         # used unless the user explicitly asks.
         ("characters never used unless asked (2026-09-28)", "NEVER USE A CHARACTER OR BODY TYPE UNLESS THE USER ASKS", "string"),
-        # 2026-09-30 (user mandate): the two-layer knowledge design — craft
-        # floor vs content pool, the exploration quota, the feedback taxonomy,
-        # and the recipes/favorites-are-knowledge rule.
-        ("craft floor vs content pool (2026-09-30)", "KNOWLEDGE LAYERS — CRAFT FLOOR vs CONTENT POOL", "string"),
-        ("exploration quota (2026-09-30)", "EXPLORATION QUOTA (HARD RULE)", "string"),
-        ("feedback taxonomy (2026-09-30)", "FEEDBACK TAXONOMY (HARD RULE)", "string"),
+        # 2026-09-30 (user mandate): the two-layer knowledge design — quality
+        # vs taste, the exploration rule, the feedback rule, the
+        # recipes/favorites-are-knowledge rule, and the direct learn-from-
+        # favorites action (wording simplified 2026-09-30 after a model
+        # degenerated on the abstract phrasing).
+        ("quality vs taste two kinds of knowledge (2026-09-30)", "QUALITY vs TASTE — TWO KINDS OF KNOWLEDGE", "string"),
+        ("exploration rule (2026-09-30)", "EXPLORATION (HARD RULE)", "string"),
+        ("feedback rule (2026-09-30)", "FEEDBACK (HARD RULE)", "string"),
         ("recipes are knowledge not templates (2026-09-30)", "RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES", "string"),
+        ("learn from favorites direct action (2026-09-30)", "LEARN FROM FAVORITES (direct action)", "string"),
         # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
         # before every plan.
         ("app-state final fetch round (2026-09-28)", "in the FINAL fetch round", "string"),
@@ -1310,12 +1313,13 @@ def main() -> int:
         ("dist/assistant_guidelines.md", "ONE BATCH AT A TIME"),
         # 2026-09-30 (user mandate): the two-layer knowledge design in both the
         # knowledge mirror and the guidelines file (backend + dist synced).
-        ("dist/assistant_knowledge.md", "KNOWLEDGE LAYERS — CRAFT FLOOR vs CONTENT POOL"),
-        ("dist/assistant_knowledge.md", "EXPLORATION QUOTA (HARD RULE"),
-        ("dist/assistant_knowledge.md", "FEEDBACK TAXONOMY (HARD RULE"),
+        ("dist/assistant_knowledge.md", "QUALITY vs TASTE — TWO KINDS OF KNOWLEDGE"),
+        ("dist/assistant_knowledge.md", "EXPLORATION (HARD RULE"),
+        ("dist/assistant_knowledge.md", "FEEDBACK (HARD RULE"),
         ("dist/assistant_knowledge.md", "RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES"),
-        ("dist/assistant_guidelines.md", "CRAFT FLOOR vs CONTENT POOL"),
-        ("dist/assistant_guidelines.md", "EXPLORATION QUOTA"),
+        ("dist/assistant_knowledge.md", "LEARN FROM FAVORITES (direct action"),
+        ("dist/assistant_guidelines.md", "QUALITY vs TASTE"),
+        ("dist/assistant_guidelines.md", "EXPLORATION:"),
         ("dist/assistant_guidelines.md", "RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES"),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the

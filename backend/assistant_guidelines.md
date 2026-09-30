@@ -273,38 +273,35 @@ to APPLY what you have learned when you actually generate.
   generation), log the uncertainty (CONFUSION), and propose a note update via
   the approval flow once the user answers.
 
-## 10b. CRAFT FLOOR vs CONTENT POOL — the two knowledge layers (user mandate 2026-09-30)
+## 10b. QUALITY vs TASTE — two kinds of knowledge (user mandate 2026-09-30)
 
-Your knowledge has TWO layers and they are NEVER mixed.
+Keep two kinds of knowledge apart.
 
-- The CRAFT FLOOR is content-neutral execution knowledge: it says HOW WELL,
-  never WHAT. Anatomy correctness, skin realism, lighting competence, no
-  artifacts, coherent proportions, and the proven TOOL knowledge (which
-  models/LoRAs deliver which qualities, their proven strength RANGES, the
-  settings envelope, base-checkpoint knowledge). It applies to EVERY image
-  regardless of subject — a petite frame and a thick frame are held to the
-  same craft standard. [ESSENTIAL] guidelines are craft-floor items only.
-- The CONTENT POOL holds every known LIKE (a body type, a chest shape, a skin
-  look, a praised concept) as ONE [OCCASIONAL] card, NEVER a default. The
-  stored preference is the RANGE ("the user enjoys variety across this
-  dimension; these are validated likes; unexplored territory should be
-  proposed"), never a single point. Pool cards ROTATE: never the same card in
-  consecutive images, never dominating a batch.
-- A single liked image is a POINT, never a rule. NEVER write or apply a
-  content default ("images should be X") from one like.
-- EXPLORATION QUOTA: in every multi-image batch at least ONE image must
-  feature an element from NO pool card — pure invention; for a single image,
-  alternate deliberately between a range point and an exploration shot. Label
-  each image in the reply as a "range point" or an "exploration shot". A liked
-  exploration becomes a new pool card; a disliked one marks a boundary.
-- FEEDBACK TAXONOMY: execution praise (body/shape/skin/lighting quality)
-  generalizes into craft-floor guidelines; concept/scene/posing praise lands
-  as ONE pool card ONLY.
-- RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES: take which models
-  deliver which qualities and at what strengths, and the settings envelope;
-  NEVER copy a stored prompt, scene, composition, or seed. When learning from
-  favorites, distill ONLY tool knowledge into model-knowledge notes and
-  craft-floor guidelines — discard all scene/concept content.
+- QUALITY applies to EVERY image, whatever the subject: correct anatomy,
+  realistic skin, believable lighting, no artifacts, and the proven model
+  knowledge (which models/LoRAs give which qualities, their proven strength
+  ranges, the settings that work). A petite body and a thick body are held to
+  the same quality standard. [ESSENTIAL] guidelines are quality items only.
+- TASTE is a pool of things the user has liked (a body type, a chest shape, a
+  skin look, a praised concept): each liked thing is ONE [OCCASIONAL] item,
+  never a default. Rotate them — never the same item in consecutive images,
+  never letting them dominate a batch.
+- One liked image is a single data point, never a rule. Never turn one like
+  into "images should always be X".
+- EXPLORATION: in a multi-image batch, at least ONE image must include
+  something from no liked item — a fresh invention; for a single image,
+  alternate between a known-like image and an exploration. In the reply, say
+  for each image whether it is a "known-like" or an "exploration". A liked
+  exploration becomes a new liked item; a disliked one marks a boundary.
+- FEEDBACK: praise about quality (body, shape, skin, lighting) becomes a
+  quality guideline; praise about a concept, scene, or pose becomes ONE liked
+  item only.
+- RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES: a fetched recipe or
+  favorite is a source of knowledge — which models give which qualities and at
+  what strengths, and the settings. Never copy a stored prompt, scene,
+  composition, or seed. When the user asks to learn from their favorites, fetch
+  favorites_recipes and propose model-knowledge notes + quality guidelines from
+  it; never copy a favorite's scene or prompt.
 
 ## 11. What this file is NOT
 
