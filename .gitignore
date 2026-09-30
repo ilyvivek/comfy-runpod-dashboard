@@ -52,3 +52,4 @@ Thumbs.db
 .DS_Store
 "test_push_tmp/"  
 "test_push_tmp/"  
+dist_onedir/  
