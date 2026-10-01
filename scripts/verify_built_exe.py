@@ -471,6 +471,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("structured append rule in LIVE tier0 (2026-09-30)", "STRUCTURED APPEND form", "string"),
         ("never resend the same find (2026-09-30)", "NEVER RESEND THE SAME TEXT", "string"),
         ("collapsed-substring splice fallback (2026-09-30)", "collapsed-substring splice", "string"),
+        # 2026-10-01 session 225 (edits failed AGAIN, seen live 11:30): the AI's
+        # `find` ended with a period the file did not have, so every match
+        # failed. The LIVE Tier 0 now states VERBATIM includes punctuation, and
+        # _apply_md_edit gained a trailing-punctuation-tolerant fallback.
+        ("verbatim includes punctuation rule (2026-10-01)", "VERBATIM MEANS CHARACTER-FOR-CHARACTER", "string"),
+        ("trailing-punctuation-tolerant fallback (2026-10-01)", "trailing-punctuation-tolerant match at char", "string"),
         # 2026-10-01 (user mandate, seen live 08:01-08:06): the AI emitted an
         # edit_body_type card in the SAME reply as the test generation — the
         # permanent change landed before any image at the new size existed. The
@@ -1265,6 +1271,12 @@ def main() -> int:
         ("dist/assistant_guidelines.md", "Camera-first wording beats trailing framing clauses"),
         ("backend/assistant_guidelines.md", "The canvas ORIENTATION must"),
         ("backend/assistant_guidelines.md", "Camera-first wording beats trailing framing clauses"),
+        # 2026-10-01 session 225 (edits failed AGAIN, seen live 11:30): the
+        # verbatim rule now states PUNCTUATION INCLUDED in the knowledge manual
+        # and both guidelines files.
+        ("dist/assistant_knowledge.md", "PUNCTUATION INCLUDED"),
+        ("dist/assistant_guidelines.md", "PUNCTUATION INCLUDED"),
+        ("backend/assistant_guidelines.md", "PUNCTUATION INCLUDED"),
         ("dist/assistant_knowledge.md", "NEVER USE A CHARACTER OR BODY TYPE UNLESS"),
         ("dist/assistant_knowledge.md", "FINAL ROUND (immediately before the plan)"),
         # 2026-09-28 (plan-drop fix): the knowledge mirror documents the

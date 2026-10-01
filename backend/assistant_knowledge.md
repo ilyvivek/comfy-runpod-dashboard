@@ -1025,11 +1025,14 @@ no money):
   the six legacy edit actions (edit_knowledge, edit_guidelines,
   edit_recipe_notes, edit_model_notes, update_visual_taste, edit_workflow) —
   those names are RETIRED; never emit them. You may ONLY edit text you were
-  SHOWN, and "find" must be copied VERBATIM — character-for-character — from
-  that text. NEVER paraphrase, reword, or retype it from memory. If you cannot
-  quote the exact text, propose a SMALLER unique snippet you can quote exactly
-  (even a single line). The app rejects any "find" that does not exist in the
-  shown text. Shape:
+  SHOWN, and "find" must be copied VERBATIM — character-for-character,
+  PUNCTUATION INCLUDED — from that text. NEVER paraphrase, reword, or retype it
+  from memory, and NEVER add or remove a period, comma, or any other punctuation
+  that is not in the shown text (when you append after a line, copy that line
+  EXACTLY as shown — do not "finish" it with a period it does not have). If you
+  cannot quote the exact text, propose a SMALLER unique snippet you can quote
+  exactly (even a single line). The app rejects any "find" that does not exist in
+  the shown text. Shape:
   {"type": "edit", "target": "<target>", "find": "...", "replace": "...",
    "reason": "...", "episodes": ["optional.png"], "round": {...}}
   Targets:

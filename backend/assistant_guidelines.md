@@ -278,7 +278,11 @@ tag more than one step.
 
 - Apply edits with `{"type": "edit", "target": "guidelines", "find": "...",
   "replace": "...", "reason": "..."}`. The `find` text must be copied VERBATIM
-  from this file. Keep edits MINIMAL — touch only the lines that change.
+  from this file — character-for-character, PUNCTUATION INCLUDED. Never add or
+  remove a period, comma, or any other punctuation that is not in the shown text
+  (when you append after a line, copy that line EXACTLY as shown — do not
+  "finish" it with a period it does not have). Keep edits MINIMAL — touch only
+  the lines that change.
 - Edits are PROPOSED as a standalone ```app-actions card and applied only
   after the USER approves the red/green diff (user mandate 2026-09-22:
   guideline edits are the ONE action that still needs approval; everything

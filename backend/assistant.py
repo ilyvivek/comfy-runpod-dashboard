@@ -1888,6 +1888,29 @@ def _apply_md_edit(path: Path, find: str, replace: str, label: str) -> dict[str,
             logger.warning("[Assistant] %s edit REJECTED: collapsed search text found %d times (expected exactly 1).", label, occurrences)
             return {"ok": False, "error": f"The search text appears {occurrences} times — edit rejected to avoid changing the wrong spot."}
 
+        # Fallback 4 (session 225, 2026-10-01): tolerate a TRAILING-PUNCTUATION
+        # difference. The model often "finishes" a line with a period/comma that
+        # is NOT in the file (seen live 2026-10-01 11:30: the find ended
+        # "seeds)." while the file line ended "seeds)"), which broke every match
+        # above. Strip trailing punctuation from the find and retry the
+        # collapsed-substring splice; apply ONLY when it then matches exactly
+        # once (so a wrong spot can never be changed).
+        find_trimmed = find.rstrip().rstrip(".,;:!?")
+        if find_trimmed and find_trimmed != find:
+            trimmed_collapsed = _collapse(find_trimmed)
+            occ_t = doc_collapsed.count(trimmed_collapsed)
+            if occ_t == 1:
+                pos = doc_collapsed.find(trimmed_collapsed)
+                start_orig = doc_map[pos]
+                end_orig = doc_map[pos + len(trimmed_collapsed) - 1] + 1
+                new_content = content[:start_orig] + replace + content[end_orig:]
+                path.write_text(new_content, encoding="utf-8")
+                logger.info("[Assistant] %s edit APPLIED (user-approved, trailing-punctuation-tolerant match at char %d): replaced %d chars with %d chars.", label, start_orig, len(find), len(replace))
+                return {"ok": True, "message": f"{label} file updated."}
+            if occ_t > 1:
+                logger.warning("[Assistant] %s edit REJECTED: trailing-punctuation-tolerant search text found %d times (expected exactly 1).", label, occ_t)
+                return {"ok": False, "error": f"The search text appears {occ_t} times — edit rejected to avoid changing the wrong spot."}
+
         # Still nothing: build CLOSEST-MATCH hints so the model can correct its
         # verbatim quote on the next attempt (user mandate 2026-08-25).
         first_line = next((l for l in (_collapse(x) for x in find_lines) if l), "")
@@ -2343,7 +2366,10 @@ MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
   strength | loader) is app plumbing — never anchor a `find` on it either.
 - Guidelines / knowledge / taste_profile edits are find/replace: `find` must be copied
   VERBATIM from text you FETCHED this conversation (fetch guidelines_section first — never
-  quote from memory), and it must appear exactly once.
+  quote from memory), and it must appear exactly once. VERBATIM MEANS CHARACTER-FOR-CHARACTER,
+  PUNCTUATION INCLUDED: copy the exact characters shown and NEVER add or remove a period,
+  comma, or any other punctuation that is not in the shown text. When you append after a line,
+  copy that line's text EXACTLY as shown — do not "finish" it with a period it does not have.
 - WHEN AN EDIT IS REJECTED, NEVER RESEND THE SAME TEXT: re-fetch the target, copy `find`
   character-for-character from the FETCHED text (including its line breaks), and retry ONCE.
 

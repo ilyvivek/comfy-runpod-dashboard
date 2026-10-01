@@ -143,13 +143,29 @@ if exist "dist\_internal" (
     exit /b 1
 )
 
-REM STEP 3 - swap the staged _internal into place.
-move /Y "dist\_internal.new" "dist\_internal" >nul
-if errorlevel 1 (
-    echo [ERROR] Could not rename dist\_internal.new to dist\_internal.
-    echo         Fix: rename it by hand, or re-run this script.
-    exit /b 1
-)
+REM STEP 3 - swap the staged _internal into place. HARDENED 2026-10-01: this
+REM final rename is the step that failed repeatedly ("Access is denied" while
+REM antivirus/indexer scanned the freshly-moved files) because it had NO retry
+REM (unlike STEPs 1, 2 and 4). It now retries with waits, then falls back to
+REM robocopy /MOVE, before failing loudly.
+set SWAP_TRIES=0
+:swap_retry
+move /Y "dist\_internal.new" "dist\_internal" >nul 2>&1
+if not errorlevel 1 goto swap_done
+set /a SWAP_TRIES+=1
+if %SWAP_TRIES% GEQ 8 goto swap_robocopy
+echo [WARN] Renaming dist\_internal.new failed - retry %SWAP_TRIES% of 8 after a wait ...
+ping -n 6 127.0.0.1 >nul
+goto swap_retry
+:swap_robocopy
+echo [WARN] Rename still failing - trying robocopy /MOVE as a last resort ...
+robocopy "dist\_internal.new" "dist\_internal" /MOVE /E /R:3 /W:2 /NFL /NDL /NJH /NJS >nul 2>&1
+if exist "dist\_internal\python314.dll" goto swap_done
+echo [ERROR] Could not move dist\_internal.new into place after 8 rename attempts and a robocopy fallback.
+echo         The new build is staged at dist\_internal.new; the old app still works.
+echo         Fix: close the app completely, then re-run this script.
+exit /b 1
+:swap_done
 
 REM STEP 4 - move the exe (retry, then fail loudly).
 move /Y "dist_onedir\ComfyRunPodDashboard\ComfyRunPodDashboard.exe" "dist\ComfyRunPodDashboard.exe" >nul
