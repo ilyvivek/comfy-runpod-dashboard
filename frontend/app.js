@@ -7982,7 +7982,9 @@ async function init() {
             case "terminate_pod": return "terminate the pod";
             case "generate": return "start a generation";
             case "enqueue_generation": return `queue an image generation (${(action.models || []).length} model(s))`;
-            case "edit": return action.append
+            case "edit": return action.target === "open_questions"
+                ? `${String(action.op || "add").toLowerCase() === "remove" ? "remove" : "add"} an open question ${String(action.op || "add").toLowerCase() === "remove" ? "from" : "to"} '${action.section || "?"}': "${String(action.text || "").slice(0, 400)}"`
+                : action.append
                 ? `append to ${action.target || "?"} field '${action.field || "comparisons"}': "${String(action.append).slice(0, 400)}"`
                 : `edit ${action.target || "?"}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace || "").slice(0, 400)}"`;
             case "request_raw_access": return `request permission to view raw data (${action.scope || "recent tracking history"})`;
@@ -8556,16 +8558,40 @@ async function init() {
             const targetLabel = target === "guidelines" ? "preference guidelines"
                 : target === "knowledge" ? "reference manual"
                 : target === "taste_profile" ? "visual taste profile"
+                : target === "open_questions" ? "open questions (experiment queue)"
                 : target.startsWith("model:") ? `model knowledge (${target.slice(6)})`
                 : `unknown target '${target}'`;
-            const knownTarget = target === "guidelines" || target === "knowledge" || target === "taste_profile" || target.startsWith("model:");
+            const knownTarget = target === "guidelines" || target === "knowledge" || target === "taste_profile" || target === "open_questions" || target.startsWith("model:");
             if (!knownTarget) {
                 const info = document.createElement("div");
                 info.className = "diff-box";
                 info.style.borderColor = "rgba(248, 113, 113, 0.55)";
-                info.textContent = `⚠ Malformed edit proposal — unknown target '${target}'. Skipped. Valid targets: guidelines, knowledge, taste_profile, model:<filename>.`;
+                info.textContent = `⚠ Malformed edit proposal — unknown target '${target}'. Skipped. Valid targets: guidelines, knowledge, taste_profile, model:<filename>, open_questions.`;
                 card.appendChild(info);
                 card._summary = `malformed edit proposal — skipped (unknown target '${target}')`;
+                return card;
+            }
+            if (target === "open_questions") {
+                // OPEN-QUESTION EDIT (user decision 2026-10-01): a structured
+                // add/remove of one open question — no find/replace anchoring.
+                const op = String(action.op || "add").toLowerCase();
+                const section = String(action.section || "");
+                const kind = String(action.kind || "");
+                const text = String(action.text || "");
+                if (op === "remove") {
+                    card._summary = `remove an open question from '${section}'`;
+                    addEditableDiff(card, edits, "text",
+                        `Remove from '${section}'`, text,
+                        "Question text (must match exactly)", text,
+                        (v) => applyAction({ ...action, text: v }));
+                } else {
+                    card._summary = `add an open question to '${section}'${kind ? ` [${kind}]` : ""}`;
+                    addEditableDiff(card, edits, "text",
+                        `Add to '${section}'${kind ? ` [${kind}]` : ""}`, "",
+                        "Question text", text,
+                        (v) => applyAction({ ...action, text: v }));
+                }
+                log(`[Dashboard] Edit card rendered (open question): op=${op}, section=${section}, kind=${kind}, text=${text.length} chars.`);
                 return card;
             }
             if (String(action.append || "").trim() && target.startsWith("model:")) {
@@ -9203,6 +9229,12 @@ async function init() {
                         // no-anchoring form for model-knowledge appends.
                         field: action.field || "",
                         append: action.append || "",
+                        // OPEN-QUESTION EDIT (user decision 2026-10-01): a
+                        // structured add/remove of one open question.
+                        op: action.op || "",
+                        section: action.section || "",
+                        kind: action.kind || "",
+                        text: action.text || "",
                     }),
                 });
                 if (!res.ok) throw new Error(res.error || "Edit rejected");

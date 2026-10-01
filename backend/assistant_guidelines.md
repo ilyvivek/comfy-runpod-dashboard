@@ -293,9 +293,12 @@ tag more than one step.
 
 ## 9. Open questions — the experiment queue
 
-Each section ends with an `Open questions:` block listing what you do NOT
-yet know about the user's taste in that area, and how a test could reveal
-it. Maintain it actively:
+Open questions live in their OWN file (`open_questions.json`), NOT in this
+file — they are UNCONFIRMED hypotheses, kept separate from the confirmed
+guidelines here. You read them with the `open_questions` fetch (used ONLY
+when designing an experiment) and you change them with an `edit` action whose
+target is `open_questions` (a structured add or remove — no find/replace).
+A normal generation never sees them. Maintain the queue actively:
 
 - Add a question whenever you notice uncertainty (thin guidelines, tentative
   or contested tags, an aspect no episode has ever touched).
@@ -491,14 +494,17 @@ Guidelines:
   "comparisons" entry on BOTH models via edit (target: model:<filename>); never
   re-deliberate a comparison that is already recorded. (standing method rule,
   2026-09-23)
-- MODEL SELECTION DRIVERS (user decision 2026-09-24): model/LoRA selection is
-  driven ONLY by (a) the model knowledge records (purpose, base, triggers,
-  strengths/weaknesses, works_with/conflicts_with — from online lookups) and
-  (b) the user's request. Guidelines NEVER name specific model files and never
-  push a specific product; if a guideline seems to point at a model, select by
-  knowledge instead. A model with purpose UNKNOWN is a legitimate candidate —
-  research it or pick it saying its purpose is unverified; never skip it just
-  because its record is empty. (standing method rule, 2026-09-24)
+- MODEL SELECTION DRIVERS (user decision 2026-09-24; relaxed 2026-10-01):
+  model/LoRA selection is driven by (a) the model knowledge records (purpose,
+  base, triggers, strengths/weaknesses, works_with/conflicts_with — from online
+  lookups), (b) the user's request, and (c) any CONFIRMED, user-verified model
+  choice recorded here. A guidelines line may NAME a model ONLY when it records
+  a confirmed result with an evidence tag (e.g. "this LoRA at this strength is
+  the best realism choice") — never for an unconfirmed or preference-based
+  reason, and never to push a product. A model with purpose UNKNOWN is a
+  legitimate candidate — research it or pick it saying its purpose is
+  unverified; never skip it just because its record is empty. (standing method
+  rule, 2026-09-24; confirmed-name exception 2026-10-01)
 - RECORDED EVIDENCE IS VALID JUSTIFICATION (user clarification 2026-09-26): a
   model's OWN knowledge record — purpose, base, triggers, strengths/weaknesses,
   works_with/conflicts_with, recorded comparisons, a user-verified "gold
@@ -510,14 +516,6 @@ Guidelines:
   the real URLs, so the user can confirm it before the plan runs. Never use a
   placeholder URL. (standing method rule, 2026-08-27)
 
-Open questions:
-- Does the user prioritize photorealism over all, or do stylized looks ever
-  appeal? TEST: same prompt, two library recipes that lean photoreal vs
-  stylized.
-- How important is base-model generation (SDXL vs newer bases) to the user's
-  enjoyment? TEST: comparable library checkpoints on different bases, same
-  prompt.
-
 ## GPU selection
 
 Guidelines:
@@ -525,24 +523,11 @@ Guidelines:
 - The app auto-selects the cheapest GPU with enough VRAM for the queued models;
   never pick a GPU yourself. (standing method rule, 2026-08-27)
 
-Open questions:
-- Does the user notice or care about speed differences between viable GPUs,
-  or purely cost? TEST: when two GPUs can run the same model, alternate and
-  observe complaints/praise about wait time vs cost comments.
-
 ## Prompt design
 
 Guidelines:
 
 (none learned yet)
-
-Open questions:
-- Preferred level of prompt detail: terse keyword style or rich descriptive
-  sentences? TEST: same subject, short-keyword version vs detailed narrative
-  version.
-- Which style vocabulary resonates (photographic terms, artistic terms,
-  mood words)? TEST: vary descriptor families across otherwise identical
-  prompts.
 
 ## Negative prompt design
 
@@ -550,23 +535,11 @@ Guidelines:
 
 (none learned yet)
 
-Open questions:
-- Which flaws bother the user most in practice (hands, eyes, artifacts,
-  composition)? TEST: baseline negative vs baseline+one targeted addition,
-  compare reactions.
-
 ## Workflow settings (steps / CFG / sampler / resolution)
 
 Guidelines:
 
 (none learned yet)
-
-Open questions:
-- Detail-vs-cleanliness tendency: does the user prefer crisper, high-fidelity
-  output or softer, smoother output? TEST: settings pairs that bias each way
-  on the same prompt.
-- Resolution/framing ratio preference for portraits vs scenes? TEST: square
-  vs portrait-orientation variants.
 
 ## LoRA usage
 
@@ -574,12 +547,6 @@ Guidelines:
 
 - Refining a character or body type is LoRA-FIRST: re-tune the LoRAs already attached to the definition, then search the recipe library for additional same-family LoRAs to attach, and only then adjust the prose — LoRAs hold a shape far more consistently than words. (user mandate 2026-09-27)
 - Creating a character or body type is LoRA-BROAD but BODY-SHAPE ONLY: attach AS MANY relevant body-shape LoRAs of the pinned base family as the definition supports (search the recipe library) — a rich locked stack of shape LoRAs is what makes the first images consistent enough to refine. NEVER lock a quality or condition LoRA into the definition — no realism/skin-detail LoRA, no filter-bypass/refusal-reduction LoRA, no nudity or explicit-anatomy LoRA; those are added fresh on every generation. Attach ONLY LoRAs PROVEN to work AND PREFERRED by the user (recorded evidence: a user-verified result, an experiment lesson, a recorded comparison, or a stated preference) — NEVER one chosen purely from the author's notes; test an unproven LoRA first. (user mandate 2026-09-27; body-shape scoping 2026-10-01)
-
-Open questions:
-- Does the user enjoy visible stylistic LoRA influence, or subtle enhancement
-  only? TEST: same checkpoint with strong vs subtle LoRA weighting.
-- Do trigger-word-driven LoRAs help or constrain the user's requests? TEST:
-  with/without trigger words where applicable.
 
 ## Composition & camera
 
@@ -605,30 +572,11 @@ Guidelines:
   composition and changing the seed rearranged the scene but never moved the
   crop line. (evidence: 1/10 - AI-learned; several seeds)
 
-Open questions:
-- Framing preference: tight close-ups, balanced medium shots, or wider
-  environmental shots? TEST: identical subject/prompt, three framings.
-- Angle preference: eye-level straightforwardness vs dynamic perspectives?
-  TEST: straight-on vs low/high angle variants.
-- Does the head-crop on standing full-body shots disappear entirely once the
-  canvas is portrait? TEST: same camera-first wording, portrait canvas, several
-  seeds. (queued 2026-10-01)
-- Establish a SOFT resolution upper limit with hard evidence: how far above the
-  model's clean range can the canvas go before quality visibly degrades? TEST:
-  a size ladder on the same prompt, judged on realism. (queued 2026-10-01)
-
 ## Mood, lighting & atmosphere
 
 Guidelines:
 
 (none learned yet)
-
-Open questions:
-- Brightness tendency overall, and how strongly it depends on scene context
-  (indoor/outdoor, calm/energetic)? TEST: dim vs bright variants within TWO
-  different contexts to detect context-dependence early.
-- Emotional register: sensual/calm vs dramatic/energetic — which draws
-  stronger positive reactions? TEST: mood-word variants on the same subject.
 
 ## Subject & anatomy priorities
 
@@ -636,13 +584,6 @@ Guidelines:
 
 - [ESSENTIAL] Every image is explicit NSFW (explicit sexual content / full nudity) — the app's core mandate, never downgraded. (standing rule)
 - Entangled multi-figure poses risk unnatural body twists (one figure's hips appearing rotated relative to the torso) — disambiguate each body's orientation in the prompt and keep an anti-distortion term for multi-person scenes. (method note, applies whenever multi-figure is used)
-
-Open questions:
-- Which physical/aesthetic aspects weigh heaviest for the user (face, skin,
-  proportions, posing)? TEST: candidates known to trade these off differently;
-  watch which aspect their feedback mentions most.
-- Tolerance for anatomical imperfection when other qualities excel? TEST:
-  observe naturally occurring trade-offs rather than forcing bad outputs.
 
 ## Experimentation strategy
 
@@ -699,10 +640,6 @@ approves each change). Rules for the notes:
   helped or hurt, propose recording it here.
 - Never let a note contradict the skeleton coverage rule — the notes refine
   HOW you fill the skeleton, never WHETHER you fill it.
-
-Open questions:
-
-- (none yet — propose the first prompting lessons as you learn them)
 
 ## Speed discipline (user mandate 2026-09-23: fast answers, no minute-long deliberation, accuracy never sacrificed)
 
@@ -774,7 +711,3 @@ Guidelines:
   searches to run — run the ones that add facts you still need, and move to the
   plan once you have them. Plan your searches together and put the queries you
   need into the round you are already in. (added 2026-09-26 to cut deliberation time)
-
-Open questions:
-- (method itself is standing guidance; per-area questions live in each
-  section above)

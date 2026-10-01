@@ -477,6 +477,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # _apply_md_edit gained a trailing-punctuation-tolerant fallback.
         ("verbatim includes punctuation rule (2026-10-01)", "VERBATIM MEANS CHARACTER-FOR-CHARACTER", "string"),
         ("trailing-punctuation-tolerant fallback (2026-10-01)", "trailing-punctuation-tolerant match at char", "string"),
+        # 2026-10-01 (user decision): open questions live in their own file; the
+        # reproducibility test + the confirmed-model-name exception.
+        ("open questions own file rule (2026-10-01)", "open questions live in their OWN file", "string"),
+        ("reproducibility test rule (2026-10-01)", "THE REPRODUCIBILITY TEST", "string"),
+        ("confirmed model name exception (2026-10-01)", "CONFIRMED, user-verified model choice", "string"),
         # 2026-10-01 (user mandate, seen live 08:01-08:06): the AI emitted an
         # edit_body_type card in the SAME reply as the test generation — the
         # permanent change landed before any image at the new size existed. The
@@ -646,7 +651,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # ideas after the fetch upgrade): the instruction now REQUIRES fetching
         # guidelines_open_questions first, because the guidelines are no longer
         # pre-loaded.
-        ("future-experiment fetch requirement (2026-09-27)", "experiment batch is to fetch guidelines_open_questions", "string"),
+        ("future-experiment fetch requirement (2026-09-27)", "experiment batch is to fetch open_questions", "string"),
         ("visibility over cinematics rule (2026-09-25)", "VISIBILITY OVER CINEMATICS", "string"),
         # 2026-09-25 (Mods_to_make.md "Now" line 3): the PROMPT SKELETON hard
         # rule is KEPT, but the visible self-check line was REMOVED 2026-09-28
@@ -962,6 +967,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # (LoRA-first: re-tune attached LoRAs, then search the library for more).
         ("refine character request-type map (2026-09-27)", "refine a character / body type: characters_and_body_types", "string"),
         ("fetcher registry (2026-09-25)", "FETCHERS", "name"),
+        # 2026-10-01 (user decision): the open-questions fetcher reads the
+        # separate file (replaces guidelines_open_questions).
+        ("open questions fetcher (2026-10-01)", "OPEN QUESTIONS — the experiment queue", "string"),
         # 2026-09-30 (seen live: a model degenerated summarizing the bare
         # id/name list): recipes_list now renders a meaningful summary line.
         ("recipes_list summary (2026-09-30)", "summary — fetch recipe_get for one recipe's tool knowledge", "string"),
@@ -1012,8 +1020,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (user report: the AI stopped proposing future-experiment
         # ideas after the fetch upgrade): a new fetcher returns every section's
         # 'Open questions:' block, and the experiment-design map now requires it.
-        ("guidelines_open_questions fetcher (2026-09-27)", "every section's 'Open questions:' block (the experiment queue)", "string"),
-        ("guidelines_open_questions in design map (2026-09-27)", "guidelines_open_questions (the current experiment queue", "string"),
+        # 2026-10-01 (user decision): the open-questions fetcher + the design map
+        # now use the separate file (renamed from guidelines_open_questions).
+        ("open_questions in design map (2026-10-01)", "open_questions (the current experiment queue", "string"),
     ],
     # 2026-09-25 (user mandate): ONE data store — every data file lives in the
     # exe's folder; source mode resolves to dist/ too (no duplicate stores).
@@ -1054,6 +1063,18 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("structured model-knowledge append (2026-09-30)", "STRUCTURED APPEND", "string"),
         ("appendable knowledge fields list (2026-09-30)", "_APPENDABLE_KNOWLEDGE_FIELDS", "name"),
         ("author-says append rejection (2026-09-30)", "it can never be appended to", "string"),
+        # 2026-10-01 (user decision): the open_questions edit target — a
+        # structured add/remove, no find/replace.
+        ("open questions edit target (2026-10-01)", "Unknown open-question op", "string"),
+    ],
+    "backend.open_questions": [
+        # 2026-10-01 (user decision): open questions moved OUT of the guidelines
+        # into their OWN file, read with the `open_questions` fetch and changed
+        # with an `edit` action (target: open_questions).
+        ("open questions module (2026-10-01)", "in its OWN file (user decision 2026-10-01)", "string"),
+        ("open questions migration (2026-10-01)", "migrate_from_guidelines", "name"),
+        ("open questions add (2026-10-01)", "Open question added to", "string"),
+        ("open questions remove (2026-10-01)", "Open question removed from", "string"),
     ],
     "backend.model_tracking": [
         # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.
@@ -1277,6 +1298,12 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "PUNCTUATION INCLUDED"),
         ("dist/assistant_guidelines.md", "PUNCTUATION INCLUDED"),
         ("backend/assistant_guidelines.md", "PUNCTUATION INCLUDED"),
+        # 2026-10-01 (user decision): the guidelines files no longer carry the
+        # open-questions blocks; the knowledge mirror documents the separate file.
+        ("dist/assistant_guidelines.md", "Open questions live in their OWN file"),
+        ("backend/assistant_guidelines.md", "Open questions live in their OWN file"),
+        ("dist/assistant_knowledge.md", "open questions live in their OWN file"),
+        ("dist/assistant_guidelines.md", "CONFIRMED REALISM LoRA (user-verified 2026-10-01)"),
         ("dist/assistant_knowledge.md", "NEVER USE A CHARACTER OR BODY TYPE UNLESS"),
         ("dist/assistant_knowledge.md", "FINAL ROUND (immediately before the plan)"),
         # 2026-09-28 (plan-drop fix): the knowledge mirror documents the

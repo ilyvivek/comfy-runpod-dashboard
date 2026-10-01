@@ -564,6 +564,19 @@ async def on_startup() -> None:
     except Exception as exc:
         logger.warning("[Server] Startup AI-workflow prune failed: %s", exc)
 
+    # OPEN-QUESTIONS MIGRATION (user decision 2026-10-01): open questions now
+    # live in their OWN file (open_questions.json), NOT inside the guidelines.
+    # Move any remaining "Open questions:" blocks out of the guidelines into the
+    # file and strip them (idempotent; backs the guidelines up first). Local
+    # file I/O only — safe to run synchronously at startup.
+    try:
+        from backend.open_questions import migrate_from_guidelines
+        mig = migrate_from_guidelines()
+        if mig.get("migrated"):
+            logger.info("[Server] Open-questions migration: moved %d question(s) out of the guidelines.", mig.get("migrated"))
+    except Exception as exc:
+        logger.warning("[Server] Open-questions migration failed: %s", exc)
+
     # BAKED-IMAGE SELF-HEAL (2026-09-22, seen live): the base image existed on
     # GHCR (ghcr.io/comfyrunpod/comfy-base:latest) but dist/image_manifest.json
     # was MISSING, so the "Use pre-built ComfyUI image" toggle silently fell
@@ -3703,6 +3716,12 @@ class MemoryEditRequest(BaseModel):
     round: dict[str, Any] | None = None
     field: str = ""
     append: str = ""
+    # open_questions target (user decision 2026-10-01): a structured add/remove
+    # of one open question — no find/replace anchoring.
+    op: str = ""
+    section: str = ""
+    kind: str = ""
+    text: str = ""
 
 
 @app.post("/api/assistant/edit/apply")
@@ -3710,10 +3729,11 @@ async def assistant_edit_apply(req: MemoryEditRequest) -> dict[str, Any]:
     """Apply ONE user-approved unified `edit` action to the right store."""
     from backend.memory_edit import apply_edit
 
-    logger.info("[Server] User-approved memory edit: target=%s find=%.60s replace=%.60s append=%.60s",
-                req.target, req.find, req.replace, req.append)
+    logger.info("[Server] User-approved memory edit: target=%s find=%.60s replace=%.60s append=%.60s op=%s section=%.40s",
+                req.target, req.find, req.replace, req.append, req.op, req.section)
     return apply_edit(req.target, req.find, req.replace, req.reason, req.episodes, req.round,
-                      field=req.field, append=req.append)
+                      field=req.field, append=req.append, op=req.op, section=req.section,
+                      kind=req.kind, text=req.text)
 
 
 # ---------------- END VISUAL TASTE ANALYSIS ----------------

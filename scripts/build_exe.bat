@@ -42,6 +42,7 @@ REM are untouched.
     --add-data "%CD%\frontend;frontend" ^
     --add-data "%CD%\backend\assistant_knowledge.md;backend" ^
     --add-data "%CD%\backend\assistant_guidelines.md;backend" ^
+    --add-data "%CD%\backend\open_questions.json;backend" ^
     --add-data "%CD%\backend\custom_node_registry.json;backend" ^
     --add-data "%CD%\backend\pod_status_helper.py;backend" ^
     --hidden-import uvicorn.logging ^
@@ -66,6 +67,7 @@ REM are untouched.
     --hidden-import backend.memory_edit ^
     --hidden-import backend.data_paths ^
     --hidden-import backend.context_fetchers ^
+    --hidden-import backend.open_questions ^
     --hidden-import backend.gpu_preferences ^
     --hidden-import backend.gpu_stats ^
     --hidden-import backend.gpu_cooldowns ^

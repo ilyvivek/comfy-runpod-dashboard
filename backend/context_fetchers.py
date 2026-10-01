@@ -424,40 +424,37 @@ async def _f_guidelines_essential(query: str, seen: set[str]) -> FetcherResult:
     return _render_items("[ESSENTIAL] guidelines (apply to EVERY image):", items, seen)
 
 
-async def _f_guidelines_open_questions(query: str, seen: set[str]) -> FetcherResult:
-    """Every section's 'Open questions:' block in ONE fetch (user mandate
-    2026-09-27).
+async def _f_open_questions(query: str, seen: set[str]) -> FetcherResult:
+    """The experiment queue in ONE fetch (user decision 2026-10-01).
 
-    WHY THIS EXISTS: before the context-fetch redesign the AI was handed the
-    whole guidelines file every turn, so it could SEE each section's
-    'Open questions:' list and propose new future-experiment ideas to append
-    to it. After the redesign the guidelines are fetched on demand, and the
-    experiment-design recipe only fetched the 'Experimentation strategy'
-    section — so the AI never saw the actual open-questions lists and stopped
-    proposing future-experiment ideas. This fetcher restores that view: it
-    returns the 'Open questions:' block of EVERY section so the AI can read
-    the current experiment queue and append only genuinely NEW ideas.
+    Open questions now live in their OWN file (open_questions.json), NOT inside
+    the guidelines. This fetcher reads that file. It is fetched ONLY when
+    designing an experiment — a normal generation never sees the unconfirmed
+    hypotheses (they are not in any guidelines section).
     """
-    secs = _index_file(_guidelines_path())
+    from backend.open_questions import load as _load_open_questions
+
+    data = _load_open_questions()
+    sections = data.get("sections") or {}
     items: list[tuple[str, list[str]]] = []
-    for s in secs:
-        lines = s["lines"]
-        start = None
-        for i, ln in enumerate(lines):
-            if ln.strip().lower().startswith("open questions:"):
-                start = i
-                break
-        if start is None:
+    for title, qs in sections.items():
+        if not isinstance(qs, list) or not qs:
             continue
-        block = [ln for ln in lines[start:] if ln.strip()]
-        if not block:
-            continue
-        items.append((f"openq::{s['title']}", [f"  ## {s['title']}"] + [f"  {ln.strip()}" for ln in block]))
+        lines = [f"  ## {title}"]
+        for q in qs:
+            if not isinstance(q, dict):
+                continue
+            kind = str(q.get("kind") or "").strip()
+            text = str(q.get("text") or "").strip()
+            if not text:
+                continue
+            tag = f"[{kind}] " if kind else ""
+            lines.append(f"  - {tag}{text}")
+        items.append((f"openq::{title}", lines))
     if not items:
-        return ("(no 'Open questions:' blocks found in the guidelines file — 0)", 0, [])
+        return ("(no open questions recorded — 0)", 0, [])
     return _render_items(
-        "GUIDELINES — every section's 'Open questions:' block (the experiment queue; "
-        "append NEW future-experiment ideas to the relevant section via an edit proposal):",
+        "OPEN QUESTIONS — the experiment queue (unconfirmed hypotheses; fetch this ONLY to design an experiment):",
         items, seen,
     )
 
@@ -1120,7 +1117,7 @@ FETCHERS: dict[str, Fetcher] = {
     "guidelines_toc": _f_guidelines_toc,
     "guidelines_section": _f_guidelines_section,
     "guidelines_essential": _f_guidelines_essential,
-    "guidelines_open_questions": _f_guidelines_open_questions,
+    "open_questions": _f_open_questions,
     "knowledge_toc": _f_knowledge_toc,
     "knowledge_section": _f_knowledge_section,
     "taste_profile": _f_taste_profile,
@@ -1168,7 +1165,7 @@ CATALOG_LINES: list[str] = [
     "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
     "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",
     "guidelines_essential — the [ESSENTIAL] tier lines only [repeat: no — complete set]",
-    "guidelines_open_questions — every section's 'Open questions:' block (the experiment queue) [repeat: no — complete set]",
+    "open_questions — the experiment queue (unconfirmed hypotheses; fetch ONLY to design an experiment) [repeat: no — complete set]",
     "knowledge_toc — the reference manual's section list [repeat: no — complete set]",
     "knowledge_section — one full verbatim manual section by number/title [repeat: yes — new section]",
     "taste_profile — the user's full distilled visual taste profile [repeat: no — complete set]",
@@ -1248,7 +1245,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- debug a failure: pod_state, logs_tail, queue_state (and model_get if the failure looks model-related)",
     "- app status: pod_state, queue_state",
     "- brainstorm/discuss: none required",
-    "- experiment design: prompt_blueprint, guidelines_essential, guidelines_section \"Subject & anatomy priorities\", guidelines_section \"LoRA usage\", guidelines_section \"Model selection\", models_search (or models_library fallback), taste_profile, guidelines_section Experimentation strategy, guidelines_open_questions (the current experiment queue — read it BEFORE designing so you can append only NEW future-experiment ideas), and characters_and_body_types (+ character_get / body_type_get ONLY when the user references a saved one to anchor the baseline) — the CONSTANTS of the batch are the user's STANDING PREFERENCES (the [ESSENTIAL] items + the pinned gold-standard family + the locked physique LoRAs + the filter-bypass LoRA), so fetch them and hold them identical across every test; the VARIABLE comes from the CURRENT request + the open questions ONLY; do NOT fetch or reuse a PAST experiment's subject, character, model, seed, prompt, or baseline (an experiment is INDEPENDENT; comparability lives WITHIN a batch) — and EVERY enqueue_generation step MUST carry the structured experiment_group / experiment_role / experiment_variable tags as TOP-LEVEL fields (never inside the intent text)",
+    "- experiment design: prompt_blueprint, guidelines_essential, guidelines_section \"Subject & anatomy priorities\", guidelines_section \"LoRA usage\", guidelines_section \"Model selection\", models_search (or models_library fallback), taste_profile, guidelines_section Experimentation strategy, open_questions (the current experiment queue — read it BEFORE designing so you can append only NEW future-experiment ideas), and characters_and_body_types (+ character_get / body_type_get ONLY when the user references a saved one to anchor the baseline) — the CONSTANTS of the batch are the user's STANDING PREFERENCES (the [ESSENTIAL] items + the pinned gold-standard family + the locked physique LoRAs + the filter-bypass LoRA), so fetch them and hold them identical across every test; the VARIABLE comes from the CURRENT request + the open questions ONLY; do NOT fetch or reuse a PAST experiment's subject, character, model, seed, prompt, or baseline (an experiment is INDEPENDENT; comparability lives WITHIN a batch) — and EVERY enqueue_generation step MUST carry the structured experiment_group / experiment_role / experiment_variable tags as TOP-LEVEL fields (never inside the intent text)",
     "- feedback episode: guidelines_section (META-GUIDELINES), taste_profile",
     "- reproduce a named recipe: recipe_get, pod_state (recipe_get returns TOOL KNOWLEDGE only — the design is still built fresh from the request; never copy a stored prompt/seed)",
     "- learn from my favorites: favorites_recipes (the model stack, strengths and settings of the user's starred images — never the prompts). Propose model-knowledge notes + quality guidelines from it; never copy a favorite's scene or prompt.",

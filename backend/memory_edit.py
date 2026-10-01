@@ -54,7 +54,7 @@ UNKNOWN_KNOWLEDGE_LINE = (
     "(knowledge section 13.5). Or design an isolation test, or ask the user after the run; do NOT guess silently)"
 )
 
-VALID_TARGETS_HINT = "guidelines, knowledge, taste_profile, model:<filename>"
+VALID_TARGETS_HINT = "guidelines, knowledge, taste_profile, model:<filename>, open_questions"
 
 
 def render_model_knowledge_line(entry: dict[str, Any]) -> str:
@@ -305,6 +305,23 @@ def _apply_taste_profile(find: str, replace: str, round_obj: dict[str, Any] | No
     return result
 
 
+def _apply_open_question(op: str, section: str, kind: str, text: str) -> dict[str, Any]:
+    """Apply ONE approved open-question edit (structured add/remove, no anchoring).
+
+    Open questions live in their OWN file (open_questions.json). The AI proposes
+    an add or a remove; the user approves; the app applies it. No find/replace —
+    this removes the anchoring failure class entirely.
+    """
+    from backend.open_questions import add as _add, remove as _remove
+
+    op = str(op or "add").strip().lower()
+    if op == "remove":
+        return _remove(section, text)
+    if op not in ("add", ""):
+        return {"ok": False, "error": f"Unknown open-question op '{op}'. Use 'add' or 'remove'."}
+    return _add(section, kind, text)
+
+
 def apply_edit(
     target: str,
     find: str,
@@ -314,6 +331,10 @@ def apply_edit(
     round: dict[str, Any] | None = None,
     field: str = "",
     append: str = "",
+    op: str = "",
+    section: str = "",
+    kind: str = "",
+    text: str = "",
 ) -> dict[str, Any]:
     """Dispatch ONE user-approved ``edit`` action to the right store.
 
@@ -323,6 +344,8 @@ def apply_edit(
     target = str(target or "").strip()
     if not target:
         return {"ok": False, "error": f"The edit action needs a 'target' ({VALID_TARGETS_HINT})."}
+    if target == "open_questions":
+        return _apply_open_question(op, section, kind, text)
     if target == "guidelines":
         from backend.assistant import apply_guidelines_edit
         from backend.model_tracking import mark_episodes_distilled

@@ -1,0 +1,94 @@
+{
+  "sections": {
+    "Model selection": [
+      {
+        "kind": "model",
+        "text": "Does the user prioritize photorealism over all, or do stylized looks ever appeal? TEST: same prompt, two library recipes that lean photoreal vs stylized."
+      },
+      {
+        "kind": "model",
+        "text": "How important is base-model generation (SDXL vs newer bases) to the user's enjoyment? TEST: comparable library checkpoints on different bases, same prompt."
+      }
+    ],
+    "GPU selection": [
+      {
+        "kind": "",
+        "text": "Does the user notice or care about speed differences between viable GPUs, or purely cost? TEST: when two GPUs can run the same model, alternate and observe complaints/praise about wait time vs cost comments."
+      }
+    ],
+    "Prompt design": [
+      {
+        "kind": "prompt",
+        "text": "Preferred level of prompt detail: terse keyword style or rich descriptive sentences? TEST: same subject, short-keyword version vs detailed narrative version."
+      },
+      {
+        "kind": "prompt",
+        "text": "Which style vocabulary resonates (photographic terms, artistic terms, mood words)? TEST: vary descriptor families across otherwise identical prompts."
+      }
+    ],
+    "Negative prompt design": [
+      {
+        "kind": "prompt",
+        "text": "Which flaws bother the user most in practice (hands, eyes, artifacts, composition)? TEST: baseline negative vs baseline+one targeted addition, compare reactions."
+      }
+    ],
+    "Workflow settings (steps / CFG / sampler / resolution)": [
+      {
+        "kind": "setting",
+        "text": "Detail-vs-cleanliness tendency: does the user prefer crisper, high-fidelity output or softer, smoother output? TEST: settings pairs that bias each way on the same prompt."
+      },
+      {
+        "kind": "setting",
+        "text": "Resolution/framing ratio preference for portraits vs scenes? TEST: square vs portrait-orientation variants."
+      }
+    ],
+    "LoRA usage": [
+      {
+        "kind": "lora",
+        "text": "Does the user enjoy visible stylistic LoRA influence, or subtle enhancement only? TEST: same checkpoint with strong vs subtle LoRA weighting."
+      },
+      {
+        "kind": "lora",
+        "text": "Do trigger-word-driven LoRAs help or constrain the user's requests? TEST: with/without trigger words where applicable."
+      }
+    ],
+    "Composition & camera": [
+      {
+        "kind": "visual",
+        "text": "Framing preference: tight close-ups, balanced medium shots, or wider environmental shots? TEST: identical subject/prompt, three framings."
+      },
+      {
+        "kind": "visual",
+        "text": "Angle preference: eye-level straightforwardness vs dynamic perspectives? TEST: straight-on vs low/high angle variants."
+      },
+      {
+        "kind": "visual",
+        "text": "Does the head-crop on standing full-body shots disappear entirely once the canvas is portrait? TEST: same camera-first wording, portrait canvas, several seeds. (queued 2026-10-01)"
+      },
+      {
+        "kind": "visual",
+        "text": "Establish a SOFT resolution upper limit with hard evidence: how far above the model's clean range can the canvas go before quality visibly degrades? TEST: a size ladder on the same prompt, judged on realism. (queued 2026-10-01)"
+      }
+    ],
+    "Mood, lighting & atmosphere": [
+      {
+        "kind": "visual",
+        "text": "Brightness tendency overall, and how strongly it depends on scene context (indoor/outdoor, calm/energetic)? TEST: dim vs bright variants within TWO different contexts to detect context-dependence early."
+      },
+      {
+        "kind": "visual",
+        "text": "Emotional register: sensual/calm vs dramatic/energetic — which draws stronger positive reactions? TEST: mood-word variants on the same subject."
+      }
+    ],
+    "Subject & anatomy priorities": [
+      {
+        "kind": "visual",
+        "text": "Which physical/aesthetic aspects weigh heaviest for the user (face, skin, proportions, posing)? TEST: candidates known to trade these off differently; watch which aspect their feedback mentions most."
+      },
+      {
+        "kind": "visual",
+        "text": "Tolerance for anatomical imperfection when other qualities excel? TEST: observe naturally occurring trade-offs rather than forcing bad outputs."
+      }
+    ]
+  }
+}
