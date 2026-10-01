@@ -896,23 +896,32 @@ LoRAs, and settings actually work. Two ways to explore:
   LoRA verdicts land the same way: works_with / conflicts_with entries via
   edit (target: model:<filename>).
 - MODEL-KNOWLEDGE EDITS USE A RECOGNIZED FIELD LABEL (user mandate 2026-09-27 —
-  HARD RULE): a model's knowledge line is a set of `label: value` segments. The
-  ONLY labels you may WRITE are the AI/user-owned fields: purpose, use when,
-  recommended strength, strengths, weaknesses, works with, conflicts,
-  comparisons. `author says` is the MODEL AUTHOR's own description and is
-  READ-ONLY — NEVER edit it, never append to it, and never anchor a `find` on it
-  (the app REJECTS any edit that changes it). To record an experiment result or
-  a lesson on a model, APPEND to an EXISTING writable field — use `comparisons`
-  for a head-to-head result or a lesson learned, `strengths`/`weaknesses` for a
-  quality the model adds or damages, `use when` for when to reach for it. NEVER
-  invent a new label (e.g. "USER-VERIFIED", "NOTES", "RESULT") — an unrecognized
-  label is DROPPED and the edit fails. The `find` must be a VERBATIM segment
-  from the model's knowledge line, and the `replace` must keep that SAME label
-  and add your text to its value. WHEN THE LINE SHOWS NO WRITABLE FIELD (only
-  `author says`): do NOT touch the author segment — anchor `find` on the END of
-  the author-says value and set `replace` to that same ending followed by the
-  segment separator and a new `comparisons` segment carrying your note, which
-  ADDS the writable field.
+  HARD RULE; UPDATED session 223, 2026-09-30): a model's knowledge line is a set
+  of `label: value` segments. The ONLY labels you may WRITE are the AI/user-owned
+  fields: purpose, use when, recommended strength, strengths, weaknesses, works
+  with, conflicts, comparisons. `author says` is the MODEL AUTHOR's own
+  description and is READ-ONLY — NEVER edit it, never append to it, and never
+  anchor a `find` on it (the app REJECTS any edit that changes it).
+  TO RECORD A RESULT, A LESSON, OR THE USER'S PREFERENCE ON A MODEL, USE THE
+  STRUCTURED APPEND FORM (session 223 — HARD RULE): the edit action carries the
+  target model:<filename>, a `field` name, and an `append` text — and NO find and
+  NO replace. `field` is ONE of: comparisons (a head-to-head result or a lesson
+  learned), strengths or weaknesses (a quality the model adds or damages), use
+  when (when to reach for it), purpose (what the model is for). The app appends
+  your text to that field; this form can never fail on anchoring or labels. Use
+  it for EVERY model-knowledge note or result; find/replace on a model's
+  knowledge line is ONLY for rewriting text that is already there.
+  IF YOU STILL USE FIND/REPLACE on a model's knowledge line: NEVER invent a new
+  label (e.g. "USER-VERIFIED", "NOTES", "RESULT") — an unrecognized label is
+  DROPPED and the edit fails. The `find` must be a VERBATIM segment from the
+  model's knowledge line, and the `replace` must keep that SAME label and add
+  your text to its value.
+- WHEN AN EDIT IS REJECTED, NEVER RESEND THE SAME TEXT (session 223, 2026-09-30 —
+  HARD RULE): a rejected edit means your `find` did not match the file. Re-fetch
+  the target FIRST (guidelines_section for a guidelines edit, model_get for a
+  model edit), copy `find` character-for-character from the FETCHED text —
+  including its line breaks — and retry ONCE with the corrected text. Resending
+  the identical find is forbidden; it already failed for a reason.
 - THE MODEL'S HEAD LINE IS NOT EDITABLE (user mandate 2026-09-30 — HARD RULE):
   when a model is shown (model_get, models_search, or the building blocks), the
   FIRST line is app plumbing: the filename, the url, the strength, and the
@@ -1828,6 +1837,44 @@ def _apply_md_edit(path: Path, find: str, replace: str, label: str) -> dict[str,
             logger.info("[Assistant] %s edit APPLIED (user-approved, whitespace-collapsed match at line %d): %d lines -> %d lines.", label, start + 1, len(find_lines), len(replace_lines))
             return {"ok": True, "message": f"{label} file updated."}
 
+        # Fallback 3 (session 223, 2026-09-30): collapse ALL whitespace across
+        # the WHOLE document and find the collapsed search text as a SUBSTRING
+        # — not only whole-line spans. A find that STARTS MID-LINE (a sentence
+        # wrapped across two lines) can never match the line-span fallbacks:
+        # seen live 2026-09-30 19:21, when the REALISM guideline edit was
+        # rejected 4x because its find sentence began at the end of a wrapped
+        # line. Locate the collapsed match, map it back to the original
+        # character span, and splice the replacement exactly there.
+        def _collapse_with_map(s: str) -> tuple[str, list[int]]:
+            chars: list[str] = []
+            idx_map: list[int] = []  # collapsed index -> original index (-1 for a collapsed space)
+            pending_space = False
+            for i, ch in enumerate(s):
+                if ch.isspace():
+                    pending_space = True
+                    continue
+                if pending_space and chars:
+                    chars.append(" ")
+                    idx_map.append(-1)
+                chars.append(ch)
+                idx_map.append(i)
+                pending_space = False
+            return "".join(chars), idx_map
+
+        doc_collapsed, doc_map = _collapse_with_map(content)
+        occurrences = doc_collapsed.count(find_collapsed)
+        if occurrences == 1:
+            pos = doc_collapsed.find(find_collapsed)
+            start_orig = doc_map[pos]
+            end_orig = doc_map[pos + len(find_collapsed) - 1] + 1
+            new_content = content[:start_orig] + replace + content[end_orig:]
+            path.write_text(new_content, encoding="utf-8")
+            logger.info("[Assistant] %s edit APPLIED (user-approved, collapsed-substring splice at char %d): replaced %d chars with %d chars.", label, start_orig, len(find), len(replace))
+            return {"ok": True, "message": f"{label} file updated."}
+        if occurrences > 1:
+            logger.warning("[Assistant] %s edit REJECTED: collapsed search text found %d times (expected exactly 1).", label, occurrences)
+            return {"ok": False, "error": f"The search text appears {occurrences} times — edit rejected to avoid changing the wrong spot."}
+
         # Still nothing: build CLOSEST-MATCH hints so the model can correct its
         # verbatim quote on the next attempt (user mandate 2026-08-25).
         first_line = next((l for l in (_collapse(x) for x in find_lines) if l), "")
@@ -2265,11 +2312,27 @@ set_sampler, set_scheduler, set_resolution, set_lora_trigger, set_lora_strength,
 text_encoder + vae queued too), add_custom_node, clear_models, launch_pod, terminate_pod,
 rebuild_image, generate (legacy), enqueue_generation (queue job with its own
 models/params/intent), edit (target: guidelines|knowledge|taste_profile|model:<filename>;
-find must be VERBATIM text you fetched or were shown), create_character, edit_character,
+model notes use field+append — see MEMORY EDITS below; find must be VERBATIM text you
+fetched or were shown), create_character, edit_character,
 create_body_type, edit_body_type (the four character/body-type actions carry an "id" + a
 "changes" object — NOT a find/replace), record_feedback, request_raw_access,
 add_listener, remove_listener, delete_recipe, import_recipe, set_disk, build_workflow.
 FORBIDDEN: set_workflow (always build fresh via build_workflow), use_recipe, set_gpu.
+
+MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
+- A note or result on a MODEL uses the STRUCTURED APPEND form: the edit action carries the
+  target model:<filename>, a `field` name, and an `append` text — and NO find and NO replace.
+  `field` is ONE of: comparisons (a head-to-head result or a lesson learned), strengths,
+  weaknesses, use when, purpose. The app appends your text to that field; this form can never
+  fail on anchoring or labels. Use it for EVERY model-knowledge note or result.
+- On a model, `author says` is the author's own Civitai description — READ-ONLY: never edit
+  it, never append to it, never anchor a `find` on it. A model's head line (filename | url |
+  strength | loader) is app plumbing — never anchor a `find` on it either.
+- Guidelines / knowledge / taste_profile edits are find/replace: `find` must be copied
+  VERBATIM from text you FETCHED this conversation (fetch guidelines_section first — never
+  quote from memory), and it must appear exactly once.
+- WHEN AN EDIT IS REJECTED, NEVER RESEND THE SAME TEXT: re-fetch the target, copy `find`
+  character-for-character from the FETCHED text (including its line breaks), and retry ONCE.
 
 PLAN RULES: every image is designed FROM SCRATCH (never reuse a prior design); complete model
 sets in the SAME plan; the Selected-concept block is emitted ONCE, before the model search, and

@@ -139,11 +139,59 @@ def parse_model_knowledge_line(line: str) -> dict[str, Any]:
     return out
 
 
-def _apply_model_knowledge(filename: str, find: str, replace: str) -> dict[str, Any]:
-    """Apply ONE find/replace edit to a model's canonical knowledge line."""
+_APPENDABLE_KNOWLEDGE_FIELDS = ("purpose", "use_when", "strengths", "weaknesses", "comparisons")
+
+
+def _apply_model_knowledge(
+    filename: str,
+    find: str,
+    replace: str,
+    field: str = "",
+    append: str = "",
+) -> dict[str, Any]:
+    """Apply ONE edit to a model's canonical knowledge line.
+
+    TWO forms:
+      1. STRUCTURED APPEND (session 223, 2026-09-30): ``append`` carries the new
+         text and ``field`` names the writable knowledge field (default
+         ``comparisons``). NO find/replace, NO anchoring, NO labels to invent —
+         this removes the entire failure class where the AI anchored `find` on
+         the head line or the read-only author-says segment (sessions 197, 216,
+         222 and 2026-09-30 19:41).
+      2. FIND/REPLACE: the classic verbatim find/replace on the rendered line
+         (for MODIFYING existing text).
+    """
     from backend.recipe_library import load_library, set_model_knowledge_field
 
     filename = str(filename or "").strip()
+    append = str(append or "").strip()
+    if append:
+        field = str(field or "").strip() or "comparisons"
+        if field == "civitai_summary":
+            return {"ok": False, "error": (
+                "The `author says` field is the model author's own description and is READ-ONLY — "
+                "it can never be appended to. Append to a writable field instead "
+                f"(one of: {', '.join(_APPENDABLE_KNOWLEDGE_FIELDS)})."
+            )}
+        if field == "url":
+            return {"ok": False, "error": "A url cannot be appended to — propose the full new url as the `replace` value of a find/replace edit."}
+        if field not in _APPENDABLE_KNOWLEDGE_FIELDS:
+            return {"ok": False, "error": (
+                f"Field '{field}' cannot be appended to. Writable append fields: "
+                f"{', '.join(_APPENDABLE_KNOWLEDGE_FIELDS)}."
+            )}
+        if not filename:
+            return {"ok": False, "error": "The model target needs a filename (target: model:<filename>)."}
+        entry = (load_library().get("models") or {}).get(filename)
+        if not isinstance(entry, dict):
+            return {"ok": False, "error": f"Model '{filename}' is not in the library."}
+        existing = str(entry.get(field) or "").strip()
+        new_value = f"{existing} {append}".strip() if existing else append
+        res = set_model_knowledge_field(filename, field, new_value)
+        if res.get("ok"):
+            logger.info("[MemoryEdit] Model knowledge APPEND on '%s' applied: %s", filename, field)
+            return {"ok": True, "message": f"Model knowledge updated (appended to {field}).", "applied": [field]}
+        return res
     if not filename:
         return {"ok": False, "error": "The model target needs a filename (target: model:<filename>)."}
     entry = (load_library().get("models") or {}).get(filename)
@@ -189,10 +237,10 @@ def _apply_model_knowledge(filename: str, find: str, replace: str) -> dict[str, 
         if author_only:
             return {"ok": False, "error": (
                 "The edit only changed the `author says` segment, which is the model author's own "
-                "description and is READ-ONLY. To record a result, append to a writable field "
-                "(comparisons, strengths, weaknesses, use when) — or, when the line shows no writable "
-                "field, anchor `find` on the END of the author-says value and append a new "
-                "`comparisons` segment."
+                "description and is READ-ONLY. To record a result, use the STRUCTURED APPEND form "
+                "instead: an edit action with target model:<filename>, a `field` (comparisons, "
+                "strengths, weaknesses, use when, or purpose) and an `append` text — NO find and NO "
+                "replace. The app appends your text to that field."
             )}
         return {"ok": False, "error": (
             "The edit produced no change to the model's knowledge. The `replace` must keep a "
@@ -264,6 +312,8 @@ def apply_edit(
     reason: str = "",
     episodes: list[str] | None = None,
     round: dict[str, Any] | None = None,
+    field: str = "",
+    append: str = "",
 ) -> dict[str, Any]:
     """Dispatch ONE user-approved ``edit`` action to the right store.
 
@@ -288,5 +338,5 @@ def apply_edit(
     if target == "taste_profile":
         return _apply_taste_profile(find, replace, round)
     if target.startswith("model:"):
-        return _apply_model_knowledge(target[len("model:"):], find, replace)
+        return _apply_model_knowledge(target[len("model:"):], find, replace, field=field, append=append)
     return {"ok": False, "error": f"Unknown edit target '{target}'. Valid targets: {VALID_TARGETS_HINT}."}

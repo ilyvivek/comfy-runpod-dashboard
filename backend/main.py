@@ -3671,13 +3671,20 @@ async def assistant_visual_taste_log(criterion: str = "", limit: int = 20) -> di
 # copied VERBATIM from it. See backend/memory_edit.py for the target registry.
 
 class MemoryEditRequest(BaseModel):
-    """One user-approved unified `edit` action."""
+    """One user-approved unified `edit` action.
+
+    Session 223 (2026-09-30): a model-knowledge edit may instead carry the
+    STRUCTURED APPEND form — `field` (default comparisons) + `append` text —
+    which needs no find/replace anchoring at all.
+    """
     target: str = ""
     find: str = ""
     replace: str = ""
     reason: str = ""
     episodes: list[str] = []
     round: dict[str, Any] | None = None
+    field: str = ""
+    append: str = ""
 
 
 @app.post("/api/assistant/edit/apply")
@@ -3685,9 +3692,10 @@ async def assistant_edit_apply(req: MemoryEditRequest) -> dict[str, Any]:
     """Apply ONE user-approved unified `edit` action to the right store."""
     from backend.memory_edit import apply_edit
 
-    logger.info("[Server] User-approved memory edit: target=%s find=%.60s replace=%.60s",
-                req.target, req.find, req.replace)
-    return apply_edit(req.target, req.find, req.replace, req.reason, req.episodes, req.round)
+    logger.info("[Server] User-approved memory edit: target=%s find=%.60s replace=%.60s append=%.60s",
+                req.target, req.find, req.replace, req.append)
+    return apply_edit(req.target, req.find, req.replace, req.reason, req.episodes, req.round,
+                      field=req.field, append=req.append)
 
 
 # ---------------- END VISUAL TASTE ANALYSIS ----------------

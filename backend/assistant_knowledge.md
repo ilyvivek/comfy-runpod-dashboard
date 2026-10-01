@@ -2386,22 +2386,32 @@ recipe's model combination wholesale (you never see recipes anyway).
   frontend shows the red/green diff and the USER approves — it can NEVER run
   inside an autonomous plan. Knowledge saved this way follows the MODEL
   everywhere.
-  RECOGNIZED FIELD LABELS ONLY (user mandate 2026-09-27 — HARD RULE): the ONLY
-  labels you may WRITE are the AI/user-owned fields: purpose, use when,
-  recommended strength, strengths, weaknesses, works with, conflicts,
-  comparisons. `author says` is the MODEL AUTHOR's own description and is
-  READ-ONLY — NEVER edit it, never append to it, and never anchor a `find` on it
-  (the app REJECTS any edit that changes it). To record an experiment result or
-  a lesson, APPEND to an EXISTING writable field — `comparisons` for a
-  head-to-head result or a lesson learned, `strengths`/`weaknesses` for a
-  quality the model adds or damages, `use when` for when to reach for it. NEVER
-  invent a new label (e.g. "USER-VERIFIED", "NOTES", "RESULT") — an unrecognized
-  label is DROPPED and the edit fails. The `replace` must keep the SAME label as
-  the `find` and add your text to its value. WHEN THE LINE SHOWS NO WRITABLE
-  FIELD (only `author says`): do NOT touch the author segment — anchor `find` on
-  the END of the author-says value and set `replace` to that same ending
-  followed by the segment separator and a new `comparisons` segment carrying
-  your note, which ADDS the writable field.
+  RECOGNIZED FIELD LABELS ONLY (user mandate 2026-09-27 — HARD RULE; UPDATED
+  session 223, 2026-09-30): the ONLY labels you may WRITE are the AI/user-owned
+  fields: purpose, use when, recommended strength, strengths, weaknesses, works
+  with, conflicts, comparisons. `author says` is the MODEL AUTHOR's own
+  description and is READ-ONLY — NEVER edit it, never append to it, and never
+  anchor a `find` on it (the app REJECTS any edit that changes it).
+  STRUCTURED APPEND FORM (session 223 — HARD RULE): to record an experiment
+  result, a lesson, or the user's preference on a model, use the edit action
+  with target `model:<filename>`, a `field` name, and an `append` text — and NO
+  find and NO replace. `field` is ONE of: comparisons (a head-to-head result or
+  a lesson learned), strengths or weaknesses (a quality the model adds or
+  damages), use when (when to reach for it), purpose (what the model is for).
+  The app appends your text to that field; this form can never fail on
+  anchoring or labels. Use it for EVERY model-knowledge note or result;
+  find/replace on a model's knowledge line is ONLY for rewriting text that is
+  already there.
+  IF YOU STILL USE FIND/REPLACE on a model's knowledge line: NEVER invent a new
+  label (e.g. "USER-VERIFIED", "NOTES", "RESULT") — an unrecognized label is
+  DROPPED and the edit fails. The `replace` must keep the SAME label as the
+  `find` and add your text to its value.
+  WHEN AN EDIT IS REJECTED, NEVER RESEND THE SAME TEXT (session 223 — HARD
+  RULE): a rejected edit means your `find` did not match the file. Re-fetch the
+  target FIRST (guidelines_section for a guidelines edit, model_get for a model
+  edit), copy `find` character-for-character from the FETCHED text — including
+  its line breaks — and retry ONCE with the corrected text. Resending the
+  identical find is forbidden; it already failed for a reason.
   THE MODEL'S HEAD LINE IS NOT EDITABLE (user mandate 2026-09-30 — HARD RULE):
   when a model is shown (model_get, models_search, or the building blocks), the
   FIRST line is app plumbing: the filename, the url, the strength, and the

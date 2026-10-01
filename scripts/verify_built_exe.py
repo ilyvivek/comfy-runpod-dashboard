@@ -458,6 +458,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # head line (filename | url | strength | loader) is app plumbing and
         # NOT editable; the new Tier 0 hard rule says so.
         ("model head line not editable rule (2026-09-30)", "THE MODEL'S HEAD LINE IS NOT EDITABLE", "string"),
+        # 2026-09-30 session 223 (edits failed AGAIN, seen live 19:21-20:15): the
+        # detailed edit rules previously lived ONLY in the dead legacy
+        # ACTION_INSTRUCTIONS string — the LIVE Tier 0 now carries the MEMORY
+        # EDITS block (structured append + re-fetch-on-rejection).
+        ("memory edits block in LIVE tier0 (2026-09-30)", "MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30)", "string"),
+        ("structured append rule in LIVE tier0 (2026-09-30)", "STRUCTURED APPEND form", "string"),
+        ("never resend the same find (2026-09-30)", "NEVER RESEND THE SAME TEXT", "string"),
+        ("collapsed-substring splice fallback (2026-09-30)", "collapsed-substring splice", "string"),
         # 2026-09-28 (Mods_to_make.md line 7): characters/body types are NEVER
         # used unless the user explicitly asks.
         ("characters never used unless asked (2026-09-28)", "NEVER USE A CHARACTER OR BODY TYPE UNLESS THE USER ASKS", "string"),
@@ -1017,6 +1025,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-30 (Approve-All failure, seen live 16:57): the "find not found"
         # error now names the most common cause — anchoring on the head line.
         ("head-line not-editable error hint (2026-09-30)", "is app plumbing and NOT editable", "string"),
+        # 2026-09-30 session 223 (edits failed AGAIN, seen live 19:41+20:15): the
+        # STRUCTURED APPEND form — field + append text, no find/replace — removes
+        # the anchoring/label failure class mechanically.
+        ("structured model-knowledge append (2026-09-30)", "STRUCTURED APPEND", "string"),
+        ("appendable knowledge fields list (2026-09-30)", "_APPENDABLE_KNOWLEDGE_FIELDS", "name"),
+        ("author-says append rejection (2026-09-30)", "it can never be appended to", "string"),
     ],
     "backend.model_tracking": [
         # 2026-09-24 (Mods_to_make.md "Now"): Color grading feedback criterion.

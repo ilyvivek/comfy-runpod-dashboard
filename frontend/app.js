@@ -7982,7 +7982,9 @@ async function init() {
             case "terminate_pod": return "terminate the pod";
             case "generate": return "start a generation";
             case "enqueue_generation": return `queue an image generation (${(action.models || []).length} model(s))`;
-            case "edit": return `edit ${action.target || "?"}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace || "").slice(0, 400)}"`;
+            case "edit": return action.append
+                ? `append to ${action.target || "?"} field '${action.field || "comparisons"}': "${String(action.append).slice(0, 400)}"`
+                : `edit ${action.target || "?"}: replace "${String(action.find || "").slice(0, 400)}" with "${String(action.replace || "").slice(0, 400)}"`;
             case "request_raw_access": return `request permission to view raw data (${action.scope || "recent tracking history"})`;
             case "request_visual_log": return `request permission to view the visual calibration log${action.criterion ? ` (criterion: ${action.criterion})` : ""}`;
             case "record_feedback": return `record feedback on ${action.output}`;
@@ -8051,24 +8053,26 @@ async function init() {
             denyAll.textContent = "Deny All";
             approveAll.addEventListener("click", async () => {
                 approveAll.disabled = true;
-                // STOP-ON-FAILURE — identical to the AI panel's Approve All.
-                let failed = null;
+                // CONTINUE-ON-FAILURE (session 223, 2026-09-30): one bad card must
+                // never lose the rest of the batch — apply EVERY card, then
+                // summarize. Failed cards stay pending for individual retry.
+                let applied = 0;
+                const failures = [];
                 for (const card of paneCards) {
                     if (!pendingCards.has(card) || !card._applyAll) continue;
                     try {
                         await card._applyAll();
+                        applied += 1;
                     } catch (err) {
-                        failed = err;
-                        log(`Approve All item FAILED — stopping the batch: ${err?.message || err}`, "err");
-                        break;
+                        failures.push(err?.message || String(err));
+                        log(`Approve All item FAILED (continuing): ${err?.message || err}`, "err");
                     }
                 }
-                if (failed) {
-                    toast(`Approve All stopped: ${failed?.message || failed} — fix the model set and re-approve.`, "error");
-                    approveAll.disabled = false;
-                    return;
+                if (failures.length) {
+                    toast(`Approve All: ${applied} applied, ${failures.length} failed — failed cards stay for individual retry. First error: ${failures[0]}`, "error");
+                } else {
+                    toast("All proposals applied.", "success");
                 }
-                toast("All proposals applied.", "success");
             });
             denyAll.addEventListener("click", () => {
                 for (const card of paneCards) {
@@ -8562,6 +8566,26 @@ async function init() {
                 info.textContent = `⚠ Malformed edit proposal — unknown target '${target}'. Skipped. Valid targets: guidelines, knowledge, taste_profile, model:<filename>.`;
                 card.appendChild(info);
                 card._summary = `malformed edit proposal — skipped (unknown target '${target}')`;
+                return card;
+            }
+            if (String(action.append || "").trim() && target.startsWith("model:")) {
+                // STRUCTURED MODEL-KNOWLEDGE APPEND (session 223, 2026-09-30):
+                // no find/replace at all — the text is appended to a writable
+                // knowledge field (default comparisons). Green-only card; this
+                // form can never fail on anchoring or invented labels.
+                const fieldName = String(action.field || "").trim() || "comparisons";
+                card._summary = `append to the ${targetLabel} field '${fieldName}'`;
+                addEditableDiff(card, edits, "append",
+                    `Append to the '${fieldName}' field of the ${targetLabel}`, "",
+                    "Text to append", action.append,
+                    (v) => applyAction({ ...action, append: v }));
+                log(`[Dashboard] Edit card rendered (structured append): target=${target}, field=${fieldName}, append=${String(action.append || "").length} chars, diff areas=${card.querySelectorAll(".diff-edit-area").length}, buttons=${card.querySelectorAll("button").length}.`);
+                if (Array.isArray(action.episodes) && action.episodes.length) {
+                    const ep = document.createElement("div");
+                    ep.className = "action-note";
+                    ep.textContent = `Distills ${action.episodes.length} episode(s) — marked consumed on approval.`;
+                    card.appendChild(ep);
+                }
                 return card;
             }
             if (!String(action.replace || "").trim() && !action.round) {
@@ -9175,6 +9199,10 @@ async function init() {
                         reason: action.reason || "",
                         episodes: Array.isArray(action.episodes) ? action.episodes.map(String) : [],
                         round: action.round && typeof action.round === "object" ? action.round : null,
+                        // STRUCTURED MODEL-KNOWLEDGE APPEND (session 223): the
+                        // no-anchoring form for model-knowledge appends.
+                        field: action.field || "",
+                        append: action.append || "",
                     }),
                 });
                 if (!res.ok) throw new Error(res.error || "Edit rejected");
@@ -10438,24 +10466,28 @@ async function init() {
                 groupDenyAll.textContent = "Deny All";
                 groupApproveAll.addEventListener("click", async () => {
                     groupApproveAll.disabled = true;
-                    // STOP-ON-FAILURE — identical to the old global bar.
-                    let failed = null;
+                    // CONTINUE-ON-FAILURE (session 223, 2026-09-30): one bad card
+                    // must never lose the rest of the batch (seen live: the areola
+                    // open-questions card was never attempted because the batch
+                    // stopped on card 1). Apply EVERY card, then summarize. Failed
+                    // cards stay pending for individual retry.
+                    let applied = 0;
+                    const failures = [];
                     for (const card of actionGroup._cards) {
                         if (!pendingCards.has(card) || !card._applyAll) continue;
                         try {
                             await card._applyAll();
+                            applied += 1;
                         } catch (err) {
-                            failed = err;
-                            log(`Approve All item FAILED — stopping the batch: ${err?.message || err}`, "err");
-                            break;
+                            failures.push(err?.message || String(err));
+                            log(`Approve All item FAILED (continuing): ${err?.message || err}`, "err");
                         }
                     }
-                    if (failed) {
-                        toast(`Approve All stopped: ${failed?.message || failed} — fix the model set and re-approve.`, "error");
-                        groupApproveAll.disabled = false;
-                        return;
+                    if (failures.length) {
+                        toast(`Approve All: ${applied} applied, ${failures.length} failed — failed cards stay for individual retry. First error: ${failures[0]}`, "error");
+                    } else {
+                        toast("All proposals in this reply applied.", "success");
                     }
-                    toast("All proposals in this reply applied.", "success");
                     updateGroupBar(actionGroup);
                 });
                 groupDenyAll.addEventListener("click", () => {
