@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -145,7 +146,17 @@ class GenerationQueue:
         # that avoids downloading the same FILE twice also stays — neither is
         # this guard.)
         async with self._lock:
+            # AUTO-CLEAR FINISHED JOBS (user request 2026-10-01): finished
+            # (done/failed/cancelled) jobs used to sit in the queue forever, so
+            # every new generation started behind stale "done" rows and the user
+            # had to click Clear queue by hand. Drop them the moment a new job
+            # arrives — the queue then always reads as "the current work".
+            before = len(self._jobs)
+            self._jobs = [j for j in self._jobs if j.status in ("pending", "preparing", "generating")]
+            cleared = before - len(self._jobs)
             self._jobs.append(job)
+        if cleared:
+            logger.info("[GenQueue] Auto-cleared %d finished job(s) before enqueuing %s.", cleared, job.job_id)
         logger.info(
             "[GenQueue] Job %s enqueued (source=%s, %d model(s), prompt=%.60s). Queue now has %d job(s).",
             job.job_id, source, len(job.models), str(job.params.get("prompt") or ""),
@@ -432,6 +443,39 @@ class GenerationQueue:
                 raise RuntimeError("ComfyUI did not become ready in time — job cancelled.")
             await _relay_pod_ready(True)
 
+        # 2c) VRAM PRE-FLIGHT WARNING (user decision 2026-10-01): the GPU was
+        #     picked at launch for the LAUNCH-TIME model set. A later job on a
+        #     REUSED pod can need MORE VRAM than the running GPU has (a bigger
+        #     diffusion model, or a larger canvas) — ComfyUI would then run out
+        #     of memory or offload heavily. Warn LOUDLY (log + UI) and let the
+        #     user decide; NEVER auto-kill (the stall-threshold rule owns every
+        #     early kill — AGENTS.md 5a).
+        try:
+            from backend.runpod_manager import _vram_floor_for_set
+            _res = None
+            _w = job.params.get("width")
+            _h = job.params.get("height")
+            if _w and _h:
+                _res = (int(_w), int(_h))
+            _min_vram, _concurrent, _bump = _vram_floor_for_set(job.models, resolution=_res)
+            _label = runpod_manager.state.gpu_label or ""
+            _m = re.search(r"(\d+(?:\.\d+)?)\s*GB", _label)
+            _gpu_vram = float(_m.group(1)) if _m else 0.0
+            if _gpu_vram > 0 and _min_vram > _gpu_vram:
+                logger.warning(
+                    "[GenQueue] Job %s needs ~%.1f GB of VRAM but the running GPU (%s) has only %.0f GB — "
+                    "ComfyUI may run out of memory or slow down heavily. NOT killing anything; trim the model set or relaunch on a bigger GPU.",
+                    job.job_id, _min_vram, _label or runpod_manager.state.gpu_id or "?", _gpu_vram,
+                )
+                await self._broadcast({"type": "vram_warning", "data": {
+                    "job_id": job.job_id,
+                    "needed_gb": round(_min_vram, 1),
+                    "gpu_vram_gb": _gpu_vram,
+                    "gpu_label": _label or runpod_manager.state.gpu_id or "",
+                }})
+        except Exception as exc:
+            logger.debug("[GenQueue] VRAM pre-flight check skipped: %s", exc)
+
         # 2b) WARMUP (speed fix 2026-09-29, C1): ComfyUI loads the diffusion
         #     model + text encoder into VRAM on the FIRST execution (~14 s, seen
         #     live 22:29 run). Submit a tiny 1-step 64x64 warmup with the SAME
@@ -491,17 +535,16 @@ class GenerationQueue:
             prune_ai_workflows()
         except Exception as exc:
             logger.warning("[GenQueue] Could not prune AI workflows after job %s: %s", job.job_id, exc)
-        # POD DISK RECLAIM (user mandate 2026-09-21): the finished image is
-        # already saved locally, so between jobs we can safely delete pod-side
-        # model files that NO pending job needs anymore — keeps a long
-        # mixed-model queue fitting in a small pod disk. Runs only on SUCCESS
-        # (a failed job's models may be needed for a retry) and only between
-        # jobs (never during generation).
-        # Mods_to_make.md line 23 (2026-09-27): reclaim runs in the BACKGROUND so
-        # it never delays the next queued job. It only deletes files NO pending
-        # job needs (the next job's models are in the keep-set), so overlapping
-        # it with the next job's setup is safe.
-        asyncio.create_task(self._reclaim_pod_disk())
+        # POD DISK RECLAIM IS NOW ON-DEMAND (user decision 2026-10-01): the old
+        # code deleted every model no queued job needed the MOMENT a job
+        # finished. When the queue then DRAINED (the user kept the pod alive for
+        # a second generation), the keep-set was empty, so it deleted ALL the
+        # models from a pod the user was deliberately reusing — the next
+        # generation had to re-download ~18 GB (seen live 2026-10-01 16:24 run).
+        # Reclaim now runs ONLY when a live download actually needs the space
+        # (see _ensure_disk_room, called before every live download). A kept pod
+        # keeps its models; a long mixed-model queue still frees room when the
+        # disk would otherwise fill.
         await self._broadcast_queue()
 
     async def _warmup_pod(self, job: GenerationJob) -> None:
@@ -588,8 +631,14 @@ class GenerationQueue:
             # anything — it only stops the queue's own wait-guard from blocking
             # on a download that is not actually happening.
             speed_f = float(speed) if isinstance(speed, (int, float)) else 0.0
-            if total_f > 0 and dl_f >= total_f:
-                return  # 100% complete — not in flight
+            # NEAR-COMPLETE GUARD (fix 2026-10-01, seen live 14:46 run pod
+            # adthk5e0gcgyer): the pod-side watcher deliberately caps its
+            # "active" display at total - 0.1 MB, so a finished download can
+            # read as "100% (4915/4915 MB)" while still being flagged active.
+            # Treat anything within 1 MB of the total as settled — a download
+            # at ~100% is done, not in flight.
+            if total_f > 0 and dl_f >= total_f - 1.0:
+                return  # ~100% complete — not in flight
             if not ((total_f > 0 and 0 < dl_f < total_f) or speed_f > 0):
                 if base not in _PHANTOM_DL_LOGGED:
                     _PHANTOM_DL_LOGGED.add(base)
@@ -797,6 +846,22 @@ class GenerationQueue:
                     job.job_id, len(missing),
                     ", ".join(f"{m['filename']} ({m['type']})" for m in missing),
                 )
+                # ON-DEMAND DISK ROOM (user decision 2026-10-01): free space
+                # FIRST if the incoming models would not fit — never delete a
+                # kept pod's models just because a job finished. Sizes come from
+                # the job's own entries when present, else the recipe library.
+                _needed_mb = 0.0
+                for _mm in missing:
+                    _sz = 0.0
+                    for _m in job.models:
+                        _fn = (_m.get("filename") or "").strip() or (_m.get("url") or "").rsplit("/", 1)[-1]
+                        if _fn.lower() == _mm["filename"].lower():
+                            _sz = float(_m.get("size_mb") or 0.0)
+                            break
+                    if _sz <= 0:
+                        _sz = self._model_size_mb(_mm["filename"])
+                    _needed_mb += _sz
+                await self._ensure_disk_room(_needed_mb, job.job_id)
                 dl_models = [{"type": m["type"], "url": m["url"], "filename": m["filename"]} for m in missing]
                 res = await runpod_manager.download_models_live(dl_models)
                 if not res.get("ok"):
@@ -912,7 +977,8 @@ class GenerationQueue:
                             continue
                         seen.add(filename.lower())
                         wanted.setdefault(mtype, []).append(
-                            {"type": mtype, "url": m.get("url") or "", "filename": filename}
+                            {"type": mtype, "url": m.get("url") or "", "filename": filename,
+                             "size_mb": float(m.get("size_mb") or 0.0)}
                         )
                 missing: list[dict[str, Any]] = []
                 for mtype, items in wanted.items():
@@ -922,6 +988,13 @@ class GenerationQueue:
                         if it["filename"].lower() not in visible_lower:
                             missing.append(it)
                 if missing:
+                    # ON-DEMAND DISK ROOM (user decision 2026-10-01): the same
+                    # free-space check the job's own model placement uses.
+                    _needed_mb = sum(
+                        float(it.get("size_mb") or 0.0) or self._model_size_mb(it["filename"])
+                        for it in missing
+                    )
+                    await self._ensure_disk_room(_needed_mb, "prefetch")
                     res = await runpod_manager.download_models_live(missing)
                     logger.info(
                         "[GenQueue] Prefetch: queued %d model(s) for %d pending job(s) (%s).",
@@ -946,15 +1019,83 @@ class GenerationQueue:
         self.auto_terminate_on_drain = bool(enabled)
         logger.info("[GenQueue] Auto-terminate on queue drain %s.", "ENABLED" if self.auto_terminate_on_drain else "DISABLED")
 
-    async def _reclaim_pod_disk(self) -> None:
-        """POD DISK RECLAIM (user mandate 2026-09-21): between jobs, safely
-        delete pod-side model files that NO pending job needs anymore, so a
-        long mixed-model queue fits in a small pod disk (the pod's disk is
-        sized at launch for the launch-time set; later jobs' models are
-        live-downloaded and can fill it). The finished image is already saved
-        locally, so deleting pod-side files is free. NEVER deletes a model a
-        pending job references, and never runs during generation (called only
-        after a job finishes successfully)."""
+    def _model_size_mb(self, filename: str) -> float:
+        """Best-known size (MB) for a model filename: the recipe library's
+        stored size (0.0 when unknown). Used by the on-demand disk pre-check —
+        a queued job's model entries usually carry no size_mb of their own."""
+        try:
+            from backend.recipe_library import get_model_entry
+            entry = get_model_entry(filename) or {}
+            return float(entry.get("size_mb") or 0.0)
+        except Exception:
+            return 0.0
+
+    async def _pod_free_disk_mb(self) -> float | None:
+        """The pod's REAL free container-disk space in MB, or None when the
+        reporter cannot be reached (callers then proceed WITHOUT a disk check —
+        the queue must never block on a missing diagnostic)."""
+        try:
+            from backend.runpod_manager import runpod_manager
+            data = await runpod_manager._poll_disk()
+            if not data:
+                return None
+            return float(data.get("free_mb") or 0.0)
+        except Exception as exc:
+            logger.debug("[GenQueue] Pod disk check failed: %s", exc)
+            return None
+
+    async def _ensure_disk_room(self, needed_mb: float, job_id: str) -> None:
+        """ON-DEMAND POD DISK RECLAIM (user decision 2026-10-01).
+
+        Called right BEFORE a live download. If the pod's free disk is too small
+        for the incoming models, delete pod-side model files that NO queued job
+        needs (the keep-set rule) so the download fits. A kept pod with room
+        keeps EVERY model — nothing is deleted just because a job finished, so
+        the next generation reuses what is already there.
+
+        Never blocks and never kills: if the reporter is unreachable, or the
+        disk is still short after reclaiming, the download proceeds and the
+        pod's own failure report (read by _failed_downloads_for) explains it.
+        """
+        if not self.reclaim_enabled:
+            return
+        if needed_mb <= 0:
+            # Sizes unknown — cannot estimate; skip the check (the download's
+            # own failure path still reports a full disk).
+            logger.debug("[GenQueue] Job %s: model sizes unknown — skipping the disk-space pre-check.", job_id)
+            return
+        free_mb = await self._pod_free_disk_mb()
+        if free_mb is None:
+            return
+        buffer_mb = 2048.0
+        if free_mb >= needed_mb + buffer_mb:
+            logger.info(
+                "[GenQueue] Job %s: pod disk has %.0f MB free (download needs ~%.0f MB) — no reclaim needed, keeping every model on the pod.",
+                job_id, free_mb, needed_mb,
+            )
+            return
+        logger.warning(
+            "[GenQueue] Job %s: pod disk is LOW — %.0f MB free but the download needs ~%.0f MB. Reclaiming models no queued job needs.",
+            job_id, free_mb, needed_mb,
+        )
+        await self._reclaim_unneeded_models(reason=f"job {job_id} needs ~{needed_mb:.0f} MB")
+        free_after = await self._pod_free_disk_mb()
+        if free_after is not None and free_after < needed_mb + buffer_mb:
+            logger.warning(
+                "[GenQueue] Job %s: pod disk is STILL short after reclaiming (%.0f MB free, needs ~%.0f MB) — "
+                "proceeding; if the download fails, the pod's own reason will be reported.",
+                job_id, free_after, needed_mb,
+            )
+
+    async def _reclaim_unneeded_models(self, reason: str) -> None:
+        """Delete pod-side model files that NO queued job needs (ON-DEMAND).
+
+        Only ever called from _ensure_disk_room when a live download would not
+        fit. The keep-set is every model any NON-TERMINAL job references
+        (pending/preparing/generating), so a running or queued job is never
+        stripped of what it needs. The reporter also removes each deleted
+        model's leftover .aria2 control file so a re-download starts clean.
+        """
         if not self.reclaim_enabled:
             return
         try:
@@ -963,14 +1104,10 @@ class GenerationQueue:
                 return
             # Keep-set: every model filename any NON-TERMINAL job references
             # (pending = not started yet; preparing/generating = the job
-            # currently running). The reclaim runs as a BACKGROUND task, so by
-            # the time it executes the worker has already dequeued the next job
-            # and set its status to "preparing" — checking ONLY "pending" left
-            # the keep-set EMPTY and deleted the running job's models (seen live
-            # 2026-09-27: the LAST job of exp-breast-size-2 and
-            # exp-skislope-size-1 had its models reclaimed the instant it
-            # started, so it never generated). Keep every non-terminal job's
-            # models so the running job is never stripped of what it needs.
+            # currently running). A running or queued job is never stripped of
+            # what it needs (seen live 2026-09-27: the LAST job of
+            # exp-breast-size-2 and exp-skislope-size-1 had its models reclaimed
+            # the instant it started, so it never generated).
             keep: set[str] = set()
             for j in self._jobs:
                 if j.status in ("pending", "preparing", "generating"):
@@ -993,6 +1130,10 @@ class GenerationQueue:
                         "filename": fn,
                     })
             if not candidates:
+                logger.info(
+                    "[GenQueue] Disk reclaim (%s): nothing can be freed — every model on the pod is still needed by a queued job.",
+                    reason,
+                )
                 return
             # Ask the pod's status reporter (port 8189) to delete them. The
             # reporter sanitizes the paths and only touches /ComfyUI/models/.
@@ -1008,8 +1149,8 @@ class GenerationQueue:
             errors = data.get("errors") or []
             if deleted:
                 logger.info(
-                    "[GenQueue] Reclaimed %d model file(s) from the pod disk (no pending job needs them): %s",
-                    len(deleted), ", ".join(f"{d.get('filename')} ({d.get('type')})" for d in deleted),
+                    "[GenQueue] Reclaimed %d file(s) from the pod disk (%s — no queued job needs them): %s",
+                    len(deleted), reason, ", ".join(f"{d.get('filename')} ({d.get('type')})" for d in deleted),
                 )
             if errors:
                 logger.warning(

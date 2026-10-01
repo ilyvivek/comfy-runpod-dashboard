@@ -3116,6 +3116,14 @@ body.resizing .topbar { transition: none; }
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
+/* POD DISK LINE (2026-10-01): the pod's real container-disk usage under the
+   GPU specs — same quiet meta style, tabular numbers so it never jitters. */
+.gen-gpu-disk {
+    font-size: 10.5px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
 .gen-progress-title {
     display: flex;
     align-items: center;

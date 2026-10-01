@@ -966,6 +966,8 @@ function _updateProgressGpuLine(status) {
         nameEl.hidden = true; nameEl.textContent = "";
         specsEl.hidden = true; specsEl.textContent = "";
         if (cloudEl) { cloudEl.hidden = true; cloudEl.textContent = ""; }
+        const diskEl0 = root.querySelector(".gen-gpu-disk");
+        if (diskEl0) { diskEl0.hidden = true; diskEl0.textContent = ""; }
         return;
     }
     // Mods_to_make.md line 15 (2026-09-28): the Secure/Community cloud tag under
@@ -997,6 +999,21 @@ function _updateProgressGpuLine(status) {
     if (cost > 0) specs.push(`$${cost.toFixed(2)}/hr`);
     specsEl.textContent = specs.join(" · ");
     specsEl.hidden = specs.length === 0;
+    // POD DISK LINE (2026-10-01): the pod's REAL container-disk usage, polled
+    // from the pod reporter every ~30 s. Hidden until the first poll lands.
+    const diskEl = root.querySelector(".gen-gpu-disk");
+    if (diskEl) {
+        const total = Number(status && status.disk_total_gb) || 0;
+        const used = Number(status && status.disk_used_gb) || 0;
+        const free = Number(status && status.disk_free_gb) || 0;
+        if (total > 0) {
+            diskEl.textContent = `Disk ${used.toFixed(1)} / ${total.toFixed(1)} GB · ${free.toFixed(1)} GB free`;
+            diskEl.hidden = false;
+        } else {
+            diskEl.hidden = true;
+            diskEl.textContent = "";
+        }
+    }
 }
 
 /* Live elapsed-time + cost line on the active card. */
@@ -1067,6 +1084,30 @@ function resetBootStages() {
    Fills the SAME progress bar used for generation, plus a stall warning. */
 let lastBootLogSig = "";
 let lastProgressStep = -1;   // dedupe "Generating — step X of Y" log lines (fix 2026-09-20)
+
+/* ENSURE A VISIBLE PROGRESS CARD (fix 2026-09-27, Mods_to_make.md line 5;
+   shared 2026-10-01): a queued job on a REUSED pod (or a generation whose
+   pod_launch_started was missed, or a transient offline froze the previous
+   card) has NO active progress card during the model-download phase — so the
+   download UI writes to a null root and the bar stays at 0% even though real
+   progress keeps streaming in. Prefer RE-ADOPTING the most recent un-frozen
+   card (its reference was lost) over creating a duplicate; only create when
+   none exists. Used by BOTH the boot-progress path and the live-download path. */
+function ensureActiveProgressCardForSetup() {
+    if (activeProgressCard) return;
+    const existing = document.querySelector(".gen-progress-card:not(.frozen)");
+    if (existing) {
+        activeProgressCard = { root: existing, startedAt: Date.now(), timer: null, runId: "", jobId: "" };
+        log("[Dashboard] Re-adopted the existing generation card so download progress is visible again.", "warn");
+    } else {
+        createProgressCard(window.__lastPlanCard || null);
+        if (activeProgressCard) {
+            activeProgressCard.runId = (window.__lastPlanCard && window.__lastPlanCard._runId) || "";
+        }
+        log("[Dashboard] No active generation card during pod setup — created one so download progress is visible (reused pod or missed launch).", "warn");
+    }
+}
+
 function handleBootProgress(data) {
     const pct = Math.max(0, Math.min(100, Math.round(data.overall_percent || 0)));
     const stage = String(data.stage || "");
@@ -1080,19 +1121,7 @@ function handleBootProgress(data) {
     // for genuine SETUP stages so a stray event never spawns a card out of nowhere.
     if (!activeProgressCard &&
         /downloading models|preparing pod|downloading comfyui|installing custom nodes|launching comfyui/i.test(stage)) {
-        // Prefer RE-ADOPTING the most recent un-frozen card (its reference was
-        // lost) over creating a duplicate; only create when none exists.
-        const existing = document.querySelector(".gen-progress-card:not(.frozen)");
-        if (existing) {
-            activeProgressCard = { root: existing, startedAt: Date.now(), timer: null, runId: "", jobId: "" };
-            log("[Dashboard] Re-adopted the existing generation card so download progress is visible again.", "warn");
-        } else {
-            createProgressCard(window.__lastPlanCard || null);
-            if (activeProgressCard) {
-                activeProgressCard.runId = (window.__lastPlanCard && window.__lastPlanCard._runId) || "";
-            }
-            log("[Dashboard] No active generation card during pod setup — created one so download progress is visible (reused pod or missed launch).", "warn");
-        }
+        ensureActiveProgressCardForSetup();
     }
     const root = activeProgressCard && activeProgressCard.root;
     // HUMAN-READABLE STAGE LABEL (restored 2026-09-26): the "Pod setup: ..."
@@ -1672,6 +1701,9 @@ function handleProgressEvent(event) {
         // in the log and fire the stall popup when a live download stalls —
         // previously a stalled live download was INVISIBLE (the generate hung
         // silently for 5+ minutes with no popup).
+        // LEFT-COLUMN BAR (user decision 2026-10-01): the SAME download bar the
+        // pod-boot path uses now also shows a RE-download on a reused pod, so a
+        // job waiting on models is never a silent multi-minute stare.
         const d = data || {};
         const active = Array.isArray(d.active) ? d.active : [];
         const done = Array.isArray(d.done) ? d.done : [];
@@ -1687,6 +1719,68 @@ function handleProgressEvent(event) {
         if (d.stalled_model) {
             showStallPopup(d.stalled_model);
         }
+        // Drive the LEFT setup column's model light + bar from the live data.
+        if (active.length || done.length || failed.length) {
+            ensureActiveProgressCardForSetup();
+            const root = activeProgressCard && activeProgressCard.root;
+            if (root) {
+                const totalN = active.length + done.length;
+                const doneN = done.length;
+                if (active.length) {
+                    _setSetupLight(2, "active", "Downloading models...");
+                    // Overall percent across the active files (weighted by size
+                    // when known, else a plain average).
+                    let dlSum = 0, totSum = 0;
+                    for (const a of active) {
+                        dlSum += Number(a.downloaded_mb) || 0;
+                        totSum += Number(a.total_mb) || 0;
+                    }
+                    const pct = totSum > 0 ? Math.round(100 * dlSum / totSum) : 0;
+                    const fill = root.querySelector(".setup-dl-fill");
+                    if (fill) fill.style.width = `${pct}%`;
+                    const count = root.querySelector(".setup-dl-count");
+                    if (count) count.textContent = totalN ? `${doneN} of ${totalN} models` : "";
+                    const detail = root.querySelector(".setup-dl-detail");
+                    if (detail) {
+                        const a = active[0];
+                        const fmt = (mb) => (mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${Math.round(mb)} MB`);
+                        const bits = [];
+                        if (a.total_mb) bits.push(`${fmt(a.downloaded_mb || 0)} / ${fmt(a.total_mb)}`);
+                        if (a.speed_mbs) bits.push(`${Math.round(a.speed_mbs)} MB/s`);
+                        detail.replaceChildren();
+                        const n = document.createElement("div");
+                        n.className = "setup-dl-name";
+                        n.textContent = `Downloading ${a.name}`;
+                        detail.appendChild(n);
+                        if (bits.length) {
+                            const m = document.createElement("div");
+                            m.className = "setup-dl-meta";
+                            m.textContent = bits.join(" · ");
+                            detail.appendChild(m);
+                        }
+                    }
+                } else {
+                    // Nothing active — the re-download finished (or failed).
+                    _setSetupLight(2, failed.length ? "failed" : "done",
+                        failed.length ? `All models downloaded (${failed.length} failed)` : "All models downloaded");
+                    const fill = root.querySelector(".setup-dl-fill");
+                    if (fill) fill.style.width = "100%";
+                    const count = root.querySelector(".setup-dl-count");
+                    if (count) count.textContent = totalN ? `${doneN} of ${totalN} models` : "";
+                    const detail = root.querySelector(".setup-dl-detail");
+                    if (detail) detail.textContent = "";
+                }
+            }
+        }
+    } else if (type === "vram_warning") {
+        // VRAM PRE-FLIGHT WARNING (user decision 2026-10-01): a queued job on a
+        // reused pod needs more VRAM than the running GPU has. Warn loudly; the
+        // app NEVER kills anything for this (the stall-threshold rule owns every
+        // early kill).
+        const d = data || {};
+        const msg = `This job needs ~${d.needed_gb || "?"} GB of VRAM but the running GPU (${d.gpu_label || "?"}) has only ${d.gpu_vram_gb || "?"} GB — it may run out of memory or slow down. Nothing was stopped; trim the model set or relaunch on a bigger GPU.`;
+        log(`VRAM warning: ${msg}`, "warn");
+        toast(msg, "warn");
     } else if (type === "executing" && data.node) {
         // RIGHT column: the node indicator under the workflow-accepted light.
         // Show BOTH the id and the class name (user request 2026-09-26).

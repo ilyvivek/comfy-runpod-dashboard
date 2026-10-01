@@ -115,6 +115,10 @@
                                 <button type="button" class="gen-gpu-name gen-gpu-btn" hidden title="Show the GPU launch order and the full ranked GPU list"></button>
                                 <span class="gen-gpu-cloud" hidden></span>
                                 <div class="gen-gpu-specs" hidden></div>
+                                <!-- POD DISK LINE (2026-10-01): the pod's real
+                                     container-disk usage, polled from the pod
+                                     reporter every ~30 s. Hidden until known. -->
+                                <div class="gen-gpu-disk" hidden></div>
                                 <span class="gen-progress-meta"></span>
                             </div>
                         </div>
@@ -243,8 +247,8 @@
                         </div>
                         <p class="hint" id="queue-hint">Queued images run one after another on the SAME pod. Each job carries its own models + settings. An AI-started pod auto-stops when the queue drains.</p>
                         <div class="queue-tools">
-                            <label class="queue-reclaim" title="Between images, delete pod-side model files no pending image needs anymore (the finished image is already saved on your PC). Keeps a long mixed-model queue fitting in a small pod disk.">
-                                <input type="checkbox" id="queue-reclaim" checked> Reclaim pod disk between images
+                            <label class="queue-reclaim" title="ON (default): when a new model download would not fit on the pod's disk, delete pod-side model files that NO queued image needs (the finished images are already saved on your PC). Models are NEVER deleted just because a job finished — a pod you keep running keeps its models for reuse. Turn OFF to never delete anything from the pod.">
+                                <input type="checkbox" id="queue-reclaim" checked> Free pod disk space when a download needs room
                             </label>
                             <!-- Mods_to_make.md line 9 (2026-09-27): auto-terminate the pod
                                  when the queue drains (default ON = the current $0-idle

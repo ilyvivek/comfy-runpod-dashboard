@@ -25,6 +25,7 @@ Design rules:
   - Total size, downloaded bytes, speed, and ETA all come from aria2c's OWN
     summary output — nothing is invented.
 """
+import fcntl
 import json
 import os
 import re
@@ -34,6 +35,37 @@ import time
 STATUS_FILE = "/tmp/boot_status.json"
 PORT = 8189
 COMFYUI_DIR = "/ComfyUI"
+# RACE FIX (2026-10-01, seen live 14:46 run pod adthk5e0gcgyer): the bootstrap
+# launches N download watchers in parallel and EVERY one of them
+# read-modify-writes the SAME status file. A plain read-then-write lets two
+# watchers read the same state and then overwrite each other, so a finished
+# download's final "done" write could be LOST — the entry stayed "active" at
+# ~100% forever, and the queue's partial-file race guard then blocked the job
+# for its full 300 s timeout even though the model was already on disk. This
+# lock makes each read-modify-write atomic so no write is ever lost.
+_LOCK_FILE = "/tmp/pod_status.lock"
+
+
+class _StatusLock:
+    """Exclusive lock around a status-file read-modify-write (see _LOCK_FILE)."""
+
+    def __enter__(self):
+        self._fh = None
+        try:
+            self._fh = open(_LOCK_FILE, "w")
+            fcntl.flock(self._fh, fcntl.LOCK_EX)
+        except Exception:
+            self._fh = None  # locking must never break the setup itself
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            if self._fh is not None:
+                fcntl.flock(self._fh, fcntl.LOCK_UN)
+                self._fh.close()
+        except Exception:
+            pass
+        return False
 
 
 def _read():
@@ -56,8 +88,9 @@ def _write(d):
 
 
 def cmd_heartbeat():
-    d = _read()
-    _write(d)
+    with _StatusLock():
+        d = _read()
+        _write(d)
 
 
 # Setup stages in the order the bootstrap reaches them. The reporter only ever
@@ -76,16 +109,17 @@ _STAGE_ORDER = [
 
 
 def cmd_stage(label):
-    d = _read()
-    d.setdefault("files", [])
-    current = d.get("stage") or ""
-    # Only move FORWARD through the known stages. Unknown labels (e.g. a future
-    # bootstrap) are always allowed through so we never block a real advance.
-    if current in _STAGE_ORDER and label in _STAGE_ORDER:
-        if _STAGE_ORDER.index(label) < _STAGE_ORDER.index(current):
-            return  # never regress — keep the furthest stage reached
-    d["stage"] = label
-    _write(d)
+    with _StatusLock():
+        d = _read()
+        d.setdefault("files", [])
+        current = d.get("stage") or ""
+        # Only move FORWARD through the known stages. Unknown labels (e.g. a future
+        # bootstrap) are always allowed through so we never block a real advance.
+        if current in _STAGE_ORDER and label in _STAGE_ORDER:
+            if _STAGE_ORDER.index(label) < _STAGE_ORDER.index(current):
+                return  # never regress — keep the furthest stage reached
+        d["stage"] = label
+        _write(d)
 
 
 def cmd_detail(text):
@@ -95,31 +129,33 @@ def cmd_detail(text):
     "installing pip deps", "cloning custom node X", "installing node deps for
     X"). It is purely informational — it never changes the stage itself.
     """
-    d = _read()
-    d["detail"] = text
-    _write(d)
+    with _StatusLock():
+        d = _read()
+        d["detail"] = text
+        _write(d)
 
 
 def cmd_file(name, status, *vals):
-    d = _read()
-    files = d.setdefault("files", [])
-    entry = next((f for f in files if f.get("name") == name), None)
-    if entry is None:
-        entry = {"name": name}
-        files.append(entry)
-    entry["status"] = status
-    # 5th value slot (2026-09-01): "stalled" — a 0/1 flag set by cmd_watch when
-    # a download trips a stall threshold. It is POPUP-ONLY: it never kills the
-    # download or the pod. The backend relays it to the frontend so the user
-    # sees WHICH model stalled and can act (replace URL / blacklist / upload).
-    for k, v in zip(("downloaded_mb", "total_mb", "speed_mbs", "eta_seconds", "stalled"), vals):
-        try:
-            entry[k] = round(float(v), 1)
-        except (TypeError, ValueError):
-            pass
-    active = [f for f in files if f.get("status") == "active"]
-    d["current_file"] = active[0]["name"] if active else ""
-    _write(d)
+    with _StatusLock():
+        d = _read()
+        files = d.setdefault("files", [])
+        entry = next((f for f in files if f.get("name") == name), None)
+        if entry is None:
+            entry = {"name": name}
+            files.append(entry)
+        entry["status"] = status
+        # 5th value slot (2026-09-01): "stalled" — a 0/1 flag set by cmd_watch when
+        # a download trips a stall threshold. It is POPUP-ONLY: it never kills the
+        # download or the pod. The backend relays it to the frontend so the user
+        # sees WHICH model stalled and can act (replace URL / blacklist / upload).
+        for k, v in zip(("downloaded_mb", "total_mb", "speed_mbs", "eta_seconds", "stalled"), vals):
+            try:
+                entry[k] = round(float(v), 1)
+            except (TypeError, ValueError):
+                pass
+        active = [f for f in files if f.get("status") == "active"]
+        d["current_file"] = active[0]["name"] if active else ""
+        _write(d)
 
 
 # aria2c summary lines look like "[#8f1a2b 51MiB/6600MiB(0.8%)CN:16 DL:45MiB
@@ -179,19 +215,20 @@ def _append_download(filename, status, **extra):
     fire for live downloads exactly like boot downloads.
     """
     try:
-        data = {"active": [], "done": [], "failed": []}
-        try:
-            with open("/tmp/pod_downloads.json") as f:
-                data = json.load(f)
-        except Exception:
-            pass
-        for bucket in ("active", "done", "failed"):
-            data[bucket] = [x for x in data.get(bucket, []) if x.get("name") != filename]
-        entry = {"name": filename, "ts": time.time()}
-        entry.update(extra)
-        data.setdefault(status, []).append(entry)
-        with open("/tmp/pod_downloads.json", "w") as f:
-            json.dump(data, f)
+        with _StatusLock():
+            data = {"active": [], "done": [], "failed": []}
+            try:
+                with open("/tmp/pod_downloads.json") as f:
+                    data = json.load(f)
+            except Exception:
+                pass
+            for bucket in ("active", "done", "failed"):
+                data[bucket] = [x for x in data.get(bucket, []) if x.get("name") != filename]
+            entry = {"name": filename, "ts": time.time()}
+            entry.update(extra)
+            data.setdefault(status, []).append(entry)
+            with open("/tmp/pod_downloads.json", "w") as f:
+                json.dump(data, f)
     except Exception:
         pass
 
@@ -653,6 +690,31 @@ def cmd_server():
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if self.path.startswith("/disk"):
+                # POD DISK GROUND TRUTH (2026-10-01): the dashboard's ON-DEMAND
+                # disk reclaim needs the pod's REAL free space before it
+                # live-downloads new models — a full container disk freezes the
+                # whole pod (seen live 2026-09-22), so the queue now checks free
+                # space FIRST and only then deletes models no queued job needs.
+                import json as _json
+                import shutil as _shutil
+                try:
+                    usage = _shutil.disk_usage(COMFYUI_DIR)
+                    payload = {
+                        "ok": True,
+                        "total_mb": round(usage.total / (1024 * 1024), 1),
+                        "free_mb": round(usage.free / (1024 * 1024), 1),
+                        "used_mb": round(usage.used / (1024 * 1024), 1),
+                    }
+                except Exception as exc:
+                    payload = {"ok": False, "error": str(exc)}
+                data = _json.dumps(payload).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if self.path.startswith("/downloads"):
                 try:
                     data = open("/tmp/pod_downloads.json", "rb").read()
@@ -703,7 +765,16 @@ def cmd_server():
                     try:
                         if os.path.isfile(target):
                             os.remove(target)
-                            deleted.append({"type": mtype, "filename": name})
+                            # ARIA2 CONTROL-FILE CLEANUP (2026-10-01): a leftover
+                            # <file>.aria2 control file next to a deleted model
+                            # would make the NEXT download of that model resume
+                            # from a control file whose target no longer exists
+                            # (aria2c error) — remove it with the model so a
+                            # re-download always starts clean.
+                            aria2 = target + ".aria2"
+                            if os.path.isfile(aria2):
+                                os.remove(aria2)
+                                deleted.append({"type": mtype, "filename": name + ".aria2"})
                         else:
                             errors.append({"type": mtype, "filename": name, "error": "not found"})
                     except Exception as exc:

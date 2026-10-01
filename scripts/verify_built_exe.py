@@ -54,6 +54,17 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-29 (speed): the model-visibility check asks ComfyUI once per
         # TYPE instead of once per model.
         ("batched visibility check (2026-09-29)", "checked %d model type(s) for visibility (batched", "string"),
+        # 2026-10-01 (user decision, seen live 16:24 run): the pod-disk reclaim
+        # is now ON-DEMAND — it never deletes a kept pod's models just because a
+        # job finished; it frees space only when a live download would not fit.
+        ("on-demand disk reclaim (2026-10-01)", "no reclaim needed, keeping every model on the pod", "string"),
+        ("disk-room pre-check (2026-10-01)", "_ensure_disk_room", "name"),
+        # NEGATIVE CHECK: the OLD eager reclaim log (deleted the moment a job
+        # finished) must be ABSENT — a stale .pyc would still carry it.
+        ("eager reclaim removed (2026-10-01)", "Reclaimed %d model file(s) from the pod disk (no pending job needs them)", "absent"),
+        # 2026-10-01 (user decision): a queued job on a REUSED pod that needs
+        # more VRAM than the running GPU has now warns LOUDLY (never kills).
+        ("vram pre-flight warning (2026-10-01)", "needs ~%.1f GB of VRAM but the running GPU", "string"),
     ],
     "backend.characters": [
         # 2026-09-27 (Mods_to_make.md line 11): saved "locked person" characters.
@@ -137,6 +148,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # catalog).
         ("gpu launch-order report (2026-09-28)", "launch_order_report", "name"),
         ("gpu launch-order report doc (2026-09-28)", "The GPU launch-order report for the generation card's GPU button", "string"),
+        # 2026-10-01 (user decision): the pod's REAL disk usage is polled from
+        # the reporter's /disk endpoint and stored on PodState (the generation
+        # card's disk line + the queue's on-demand reclaim read it).
+        ("pod disk poll (2026-10-01)", "_poll_disk", "name"),
+        ("pod disk state fields (2026-10-01)", "disk_free_gb", "string"),
+        # 2026-10-01 (fix, seen live 16:28 run): a model already downloading on
+        # the pod is SKIPPED instead of queued again (the same 8 models were
+        # queued 3x, restarting in-flight downloads).
+        ("duplicate download skip (2026-10-01)", "is ALREADY downloading on pod", "string"),
         # 2026-09-29 (speed): the resolved-URL cache (the bootstrap pass and the
         # size pass share ONE resolution) and the measured-size persistence
         # (future launches skip the size HEAD). Markers are the getattr string
@@ -1316,6 +1336,11 @@ def main() -> int:
         # 2026-09-28 (Mods_to_make.md line 11): the pod-side helper skips a live
         # download of a file already present (source bundled as data).
         ("backend/pod_status_helper.py", "skipping redundant download"),
+        # 2026-10-01 (user decision): the pod-side helper serves the pod's REAL
+        # disk usage at /disk and removes a deleted model's leftover .aria2
+        # control file so a re-download starts clean (source bundled as data).
+        ("backend/pod_status_helper.py", "POD DISK GROUND TRUTH (2026-10-01)"),
+        ("backend/pod_status_helper.py", "ARIA2 CONTROL-FILE CLEANUP (2026-10-01)"),
         ("dist/assistant_knowledge.md", "NO EXAMPLES IN THE INSTRUCTIONS"),
         # 2026-09-30 (Approve-All failure, seen live 16:57): the knowledge
         # manual carries the head-line-not-editable rule (falls back to the

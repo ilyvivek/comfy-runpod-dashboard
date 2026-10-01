@@ -187,6 +187,14 @@ class PodState:
     # diagnostics only; nothing reads these numbers to make decisions).
     gpu_id: str = ""
     cloud_type: str = ""
+    # POD DISK GROUND TRUTH (2026-10-01): the pod's REAL container-disk usage,
+    # polled from the reporter's /disk endpoint every ~30 s while the pod runs.
+    # Diagnostics + UI only — the generation card shows "Disk X / Y GB" and the
+    # queue's ON-DEMAND disk reclaim reads the live value through _poll_disk();
+    # nothing here makes kill/terminate decisions.
+    disk_total_gb: float = 0.0
+    disk_used_gb: float = 0.0
+    disk_free_gb: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         now = time.time()
@@ -216,6 +224,11 @@ class PodState:
             "error": self.error,
             "comfy_url": self.proxy_base_url,
             "comfy_ready": self.comfy_ready,
+            # POD DISK GROUND TRUTH (2026-10-01): the generation card's disk line
+            # reads these; 0.0 = not polled yet (the frontend hides the line).
+            "disk_total_gb": round(self.disk_total_gb, 2),
+            "disk_used_gb": round(self.disk_used_gb, 2),
+            "disk_free_gb": round(self.disk_free_gb, 2),
         }
 
 
@@ -3029,12 +3042,35 @@ class RunPodManager:
         status_url = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
         started: list[str] = []
         errors: list[str] = []
+        # DUPLICATE-DOWNLOAD SKIP (fix 2026-10-01, seen live 16:28 run): the
+        # queue's prefetch + the job's own model check + the agent's add_model
+        # can all ask for the SAME file within seconds, and each request started
+        # ANOTHER aria2c for a file already downloading (the log showed the same
+        # 8 models queued 3x). Re-queuing a file that is already in flight can
+        # restart/clobber it and wastes the pod's bandwidth. Read the pod's own
+        # live-download store first and skip anything already active.
+        _already_active: set[str] = set()
+        try:
+            _live = await self._poll_live_downloads() or {}
+            for _f in (_live.get("active") or []):
+                _b = str(_f.get("name") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+                if _b:
+                    _already_active.add(_b)
+        except Exception as exc:
+            logger.debug("[PodManager] Could not read in-flight downloads before queuing: %s", exc)
         for m in models:
             url = (m.get("url") or "").strip()
             mtype = (m.get("type") or "checkpoints").strip()
             filename = (m.get("filename") or "").strip() or url.rsplit("/", 1)[-1]
             if not url or not filename:
                 errors.append(f"missing url/filename for {filename or 'unknown'}")
+                continue
+            if filename.lower() in _already_active:
+                started.append(filename)
+                logger.info(
+                    "[PodManager] %s is ALREADY downloading on pod %s — skipped (no duplicate download).",
+                    filename, self.state.pod_id,
+                )
                 continue
             from urllib.parse import urlencode
             dl_url = f"{status_url}/download?{urlencode({'type': mtype, 'name': filename, 'url': url})}"
@@ -3077,6 +3113,38 @@ class RunPodManager:
             logger.debug("[PodManager] Live-download progress fetch failed: %s", exc)
             return None
 
+    async def _poll_disk(self) -> Optional[dict[str, Any]]:
+        """Fetch the pod's REAL container-disk usage from the reporter's /disk
+        endpoint (port 8189) and store it on PodState (2026-10-01).
+
+        The generation card shows "Disk X / Y GB" from PodState, and the queue's
+        ON-DEMAND disk reclaim calls this right before a live download to decide
+        whether models must be freed first. Returns the raw
+        {total_mb, free_mb, used_mb} dict, or None when the pod/reporter is
+        unreachable (callers proceed without a disk check — never blocked).
+        """
+        if not self.state.pod_id:
+            return None
+        url = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net/disk"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(url)
+            if resp.status_code != 200:
+                return None
+            data = resp.json()
+        except Exception as exc:
+            logger.debug("[PodManager] Disk-usage fetch failed: %s", exc)
+            return None
+        if not data.get("ok"):
+            return None
+        total_mb = float(data.get("total_mb") or 0.0)
+        free_mb = float(data.get("free_mb") or 0.0)
+        used_mb = float(data.get("used_mb") or 0.0)
+        self.state.disk_total_gb = total_mb / 1024.0
+        self.state.disk_free_gb = free_mb / 1024.0
+        self.state.disk_used_gb = used_mb / 1024.0
+        return {"total_mb": total_mb, "free_mb": free_mb, "used_mb": used_mb}
+
     async def _watch_live_downloads_loop(self, on_progress=None) -> None:
         """Background loop: poll live-download progress while a pod is running.
 
@@ -3087,6 +3155,7 @@ class RunPodManager:
         a stalled live download).
         """
         last_sig: tuple = ()
+        _disk_tick = 0
         while self.state.pod_id and self.state.status in ("running", "creating", "starting"):
             try:
                 data = await self._poll_live_downloads()
@@ -3120,6 +3189,15 @@ class RunPodManager:
                             )
             except Exception as exc:
                 logger.debug("[PodManager] Live-download watch loop error: %s", exc)
+            # POD DISK GROUND TRUTH (2026-10-01): refresh the pod's disk usage
+            # every ~30 s (6 x 5 s) so the generation card's disk line stays
+            # current and the queue's ON-DEMAND reclaim reads a fresh value.
+            _disk_tick += 1
+            if _disk_tick % 6 == 1:
+                try:
+                    await self._poll_disk()
+                except Exception as exc:
+                    logger.debug("[PodManager] Disk poll in the live-download loop failed: %s", exc)
             await asyncio.sleep(5)
 
     async def fetch_pod_logs(self, which: str = "all") -> dict[str, Any]:
