@@ -466,6 +466,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("structured append rule in LIVE tier0 (2026-09-30)", "STRUCTURED APPEND form", "string"),
         ("never resend the same find (2026-09-30)", "NEVER RESEND THE SAME TEXT", "string"),
         ("collapsed-substring splice fallback (2026-09-30)", "collapsed-substring splice", "string"),
+        # 2026-10-01 (user mandate, seen live 08:01-08:06): the AI emitted an
+        # edit_body_type card in the SAME reply as the test generation — the
+        # permanent change landed before any image at the new size existed. The
+        # LIVE Tier 0 now carries the prove-it-with-images rule.
+        ("prove it with images rule (2026-10-01)", "PROVE IT WITH IMAGES BEFORE ANY PERMANENT EDIT", "string"),
         # 2026-09-28 (Mods_to_make.md line 7): characters/body types are NEVER
         # used unless the user explicitly asks.
         ("characters never used unless asked (2026-09-28)", "NEVER USE A CHARACTER OR BODY TYPE UNLESS THE USER ASKS", "string"),
@@ -1400,6 +1405,10 @@ def main() -> int:
         ("dist/assistant_guidelines.md", "MOST RECENT image turn"),
         ("dist/assistant_knowledge.md", "WHICH IMAGES TO ANALYZE"),
         ("dist/assistant_knowledge.md", "NEVER ASK THE USER ABOUT YOUR OWN MEMORY RULES"),
+        # 2026-10-01 (user mandate): the prove-it-with-images rule in both dist
+        # copies (backend + dist synced).
+        ("dist/assistant_knowledge.md", "PROVE IT WITH IMAGES BEFORE ANY PERMANENT EDIT"),
+        ("dist/assistant_guidelines.md", "PROVE IT WITH IMAGES BEFORE ANY PERMANENT EDIT"),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
     # user deleted dist/assistant_guidelines.md + dist/assistant_knowledge.md

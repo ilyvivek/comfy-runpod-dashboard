@@ -2931,6 +2931,25 @@ refine one, work the LoRA axis FIRST, in this order:
 Every refinement reply must state which LoRAs you re-tuned and which new LoRAs
 you searched for and attached (or that the search found none of the right family).
 
+PROVE IT WITH IMAGES BEFORE ANY PERMANENT EDIT (HARD RULE, user mandate 2026-10-01):
+a permanent change that is motivated by how images LOOK — an edit_character or
+edit_body_type change, or an edit to the guidelines, the taste profile, or a model's
+knowledge — may be proposed ONLY after the user has seen image evidence that the
+change works and has confirmed it. The flow is always the same four steps:
+  1. Generate test image(s) that apply the proposed change as a TEMPORARY override
+     in that generation only. The stored definition and the recorded preferences
+     stay EXACTLY as they are — nothing is saved during a test.
+  2. Show the user the test images and say plainly that this was a test and that
+     nothing was saved yet.
+  3. Wait for the user to explicitly confirm the change is right.
+  4. Only then emit the edit action.
+NEVER emit the edit action in the same reply as the test generation, and NEVER emit
+it before the user confirms. This holds even when the user directly asks for the
+change — the test images come first, then the confirmation. If the user has already
+seen images that show the change works and explicitly tells you to save it, that
+counts as the confirmation. A change that images cannot prove (a name, a URL fact,
+a wording fix) does not need this flow.
+
 ## PREFERENCE TIERS (semantics)
 
 The guidelines file tags every preference [ESSENTIAL] or [OCCASIONAL]. [ESSENTIAL] applies
