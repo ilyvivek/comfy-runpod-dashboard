@@ -134,6 +134,27 @@ def _unique_name(name: str, existing: set[str]) -> str:
     return f"{base} {secrets.token_hex(2)}"
 
 
+def _physique_loras_from_payload(payload: dict[str, Any]) -> Any:
+    """Return the physique-LoRA list from a create/update payload.
+
+    FIX 2026-10-01 (seen live): the AI sent its locked LoRAs under the key
+    "loras" (compact "file@strength" strings) on a create_body_type action;
+    create_body_type only read "physique_loras", so the whole locked stack was
+    silently dropped (the Petite Gym-Toned body type saved with no LoRAs).
+    Accept "loras" as an alias whenever "physique_loras" is absent or empty —
+    a body type has no other LoRA store, so the alias is unambiguous.
+    """
+    phys = payload.get("physique_loras")
+    if phys:
+        return phys
+    if payload.get("loras"):
+        logger.info(
+            "[BodyTypes] Payload carried its LoRAs under 'loras' — treating them as physique_loras."
+        )
+        return payload.get("loras")
+    return phys
+
+
 def create_body_type(payload: dict[str, Any]) -> dict[str, Any]:
     """Create a body type from a payload. Returns the stored record."""
     data = load_body_types()
@@ -156,7 +177,7 @@ def create_body_type(payload: dict[str, Any]) -> dict[str, Any]:
         "attributes": payload.get("attributes") or {},
         "ranges": payload.get("ranges") or {},
         "free_attributes": payload.get("free_attributes") or list(DEFAULT_FREE_ATTRIBUTES),
-        "physique_loras": normalize_physique_loras(payload.get("physique_loras")),
+        "physique_loras": normalize_physique_loras(_physique_loras_from_payload(payload)),
         "models": payload.get("models") or [],
         "settings": payload.get("settings") or {},
         "negative_prompt": str(payload.get("negative_prompt") or "").strip(),
@@ -188,10 +209,10 @@ def update_body_type(body_id: str, payload: dict[str, Any]) -> dict[str, Any] | 
     # string form ("file@strength"); convert it to the canonical object form and
     # keep the existing entry's url/model_type so a strength-only refinement
     # never drops the download URL.
-    if "physique_loras" in payload:
+    if "physique_loras" in payload or "loras" in payload:
         payload = dict(payload)
         payload["physique_loras"] = normalize_physique_loras(
-            payload.get("physique_loras"), rec.get("physique_loras")
+            _physique_loras_from_payload(payload), rec.get("physique_loras")
         )
     for key in _FIELDS:
         if key in payload:
