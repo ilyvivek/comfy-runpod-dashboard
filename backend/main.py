@@ -992,14 +992,31 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
     # job's OWN models, so the union at launch over-sizes the GPU (seen live
     # 2026-09-21 11:47: a 3-image plan forced a 72 GB floor -> 96 GB+ machines).
     per_job_sets: list[list[dict[str, Any]]] | None = None
+    per_job_resolutions: list[tuple[int, int] | None] | None = None
     try:
         from backend.generation_queue import generation_queue
         _jobs = generation_queue.list_jobs()
         _pending = [j for j in _jobs if j.get("status") in ("pending", "preparing", "generating")]
         if _pending:
-            per_job_sets = [list(j.get("models") or []) for j in _pending]
-            per_job_sets = [s for s in per_job_sets if s]
-            if per_job_sets:
+            # PER-JOB RESOLUTIONS (user decision 2026-10-01): each job may now
+            # carry its own chosen width/height — pass them alongside the model
+            # sets so the GPU is sized for the ACTUAL canvas of each job.
+            _sets: list[list[dict[str, Any]]] = []
+            _res: list[tuple[int, int] | None] = []
+            for _j in _pending:
+                _s = list(_j.get("models") or [])
+                if not _s:
+                    continue
+                _p = _j.get("params") or {}
+                try:
+                    _w, _h = int(_p.get("width") or 0), int(_p.get("height") or 0)
+                except (TypeError, ValueError):
+                    _w = _h = 0
+                _sets.append(_s)
+                _res.append((_w, _h) if _w > 0 and _h > 0 else None)
+            if _sets:
+                per_job_sets = _sets
+                per_job_resolutions = _res
                 logger.info("[Server] Pod start with %d queued job(s) — GPU will be sized for the largest single job.", len(per_job_sets))
     except Exception as exc:
         logger.warning("[Server] Could not read the generation queue for the per-job VRAM floor (falling back to the global-queue sum): %s", exc)
@@ -1018,6 +1035,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             use_baked_image=req.use_baked_image,
             on_live_download=_on_live_download,
             per_job_sets=per_job_sets,
+            per_job_resolutions=per_job_resolutions,
         )
     except PodSoldOutError as exc:
         # The selected GPU is sold out and the user hasn't chosen a fallback

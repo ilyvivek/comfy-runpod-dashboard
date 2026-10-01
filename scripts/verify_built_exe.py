@@ -154,6 +154,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stray-pod terminate guard (2026-09-24)", "That is this session's own pod", "string"),
         ("deploy ladder walks past transient RunPod errors (2026-09-13)", "hit a TRANSIENT RunPod error", "string"),
         ("per-job VRAM floor (2026-09-21)", "Per-job VRAM floor", "string"),
+        # 2026-10-01 (plumbing): the VRAM floor sizes for the job's ACTUAL
+        # canvas when the caller knows it (the AI may now choose the size).
+        # MARKER LESSON: a parameter name lives in co_varnames and a type
+        # annotation is not a string constant — the marker is the real log line.
+        ("per-job resolution VRAM floor (2026-10-01)", "VRAM floor sized for the job's ACTUAL canvas", "string"),
         ("baked-image disk budget (2026-09-22)", "occupies ~%.1f GB of the container disk", "string"),
         ("honest baked stage label (2026-09-22)", "ComfyUI already installed (pre-built image)", "string"),
         ("no-setup-progress warning (2026-09-22)", "has produced NO setup progress after", "string"),
@@ -569,9 +574,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-26 (user clarification): never invent numeric settings — fetch
         # settings_library or use the model's documented settings.
         ("never-invent-numeric-settings rule (2026-09-26)", "NEVER INVENT NUMERIC SETTINGS", "string"),
-        # 2026-09-26 (user mandate): resolution is app-owned — the AI must never
-        # set it or deliberate about it.
-        ("resolution-is-not-yours-to-set rule (2026-09-26)", "RESOLUTION IS NOT YOURS TO SET", "string"),
+        # 2026-10-01 (user decision): the old "resolution is app-owned" mandate
+        # was REPLACED by the resolution-follows-framing rule (marker above).
         # 2026-09-26 (user mandate): read the chosen models' full records before
         # finalizing a generation plan.
         ("read-chosen-models-records rule (2026-09-26)", "READ THE CHOSEN MODELS' RECORDS", "string"),
@@ -823,6 +827,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the mandatory plan shape/order + the "must end with generate" rule, so
         # the agent emitted launch_pod-first, build_workflow-last plans. These
         # markers prove the restored rules are in the bundled Tier 0 prompt.
+        # 2026-10-01 (user decision): the AI may now CHOOSE the canvas size per
+        # image (portrait/landscape/square, multiples of 16, >= 2 MP, no hard
+        # cap) — the old "RESOLUTION IS NOT YOURS TO SET" mandate is replaced.
+        ("tier0 resolution-follows-framing rule (2026-10-01)", "RESOLUTION FOLLOWS THE FRAMING (user decision", "string"),
+        # 2026-10-01 (user decision): the AI learns WHERE each kind of knowledge
+        # is recorded (general lessons -> guidelines; model-specific -> model
+        # record) instead of a "check both files" rule.
+        ("tier0 where-knowledge-is-recorded rule (2026-10-01)", "WHERE KNOWLEDGE IS RECORDED (user decision", "string"),
         ("tier0 plan shape/order rule (2026-09-25)", "PLAN SHAPE (HARD RULE", "string"),
         ("tier0 agent plan execution block (2026-09-25)", "AGENT PLAN EXECUTION (how the app runs your plan)", "string"),
         ("tier0 form-fill canonical rule (2026-09-25)", "FORM-FILL CANONICAL RULE", "string"),
@@ -1092,6 +1104,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # known-name entry are the freshness proof.
         ("realismByStableYogi family rule (2026-09-24)", "FAMILY RULE (fix 2026-09-24", "string"),
         ("known krea2 v30 filename (2026-09-24)", "realismbystableyogi_v30int8fp8extended_3215326.safetensors", "string"),
+        # 2026-10-01 (plumbing): the workflow builder validates the AI-chosen
+        # resolution (multiples of 16, >= 2 MP) and falls back to the model's
+        # max 16:9 on an invalid size.
+        ("ai-resolution validation helper (2026-10-01)", "Using the AI-chosen resolution", "string"),
+        ("ai-resolution invalid fallback (2026-10-01)", "is INVALID (each dimension must be a multiple of 16", "string"),
         # 2026-09-29 (speed): persist measured model sizes so future launches
         # skip the size HEAD.
         ("record measured model sizes (2026-09-29)", "record_model_sizes", "name"),
@@ -1238,6 +1255,16 @@ def main() -> int:
     data_file_markers = [
         # 2026-09-28 (Mods_to_make.md lines 7 + 9): the knowledge mirror carries
         # the same two rules.
+        # 2026-10-01 (user decision): the knowledge mirror carries the
+        # resolution-follows-framing rule + the where-knowledge-is-recorded rule.
+        ("dist/assistant_knowledge.md", "RESOLUTION FOLLOWS THE FRAMING (user decision 2026-10-01)"),
+        ("dist/assistant_knowledge.md", "WHERE KNOWLEDGE IS RECORDED (user decision 2026-10-01"),
+        # 2026-10-01 (user decision): the guidelines files carry the framing
+        # learnings in Composition & camera (general wording, no model named).
+        ("dist/assistant_guidelines.md", "The canvas ORIENTATION must"),
+        ("dist/assistant_guidelines.md", "Camera-first wording beats trailing framing clauses"),
+        ("backend/assistant_guidelines.md", "The canvas ORIENTATION must"),
+        ("backend/assistant_guidelines.md", "Camera-first wording beats trailing framing clauses"),
         ("dist/assistant_knowledge.md", "NEVER USE A CHARACTER OR BODY TYPE UNLESS"),
         ("dist/assistant_knowledge.md", "FINAL ROUND (immediately before the plan)"),
         # 2026-09-28 (plan-drop fix): the knowledge mirror documents the
@@ -1316,8 +1343,9 @@ def main() -> int:
         # 2026-09-26 (instruction fix): the companion-fetch rule in the
         # knowledge manual's context-fetch protocol section.
         ("dist/assistant_knowledge.md", "COMPANION FETCH (HARD"),
-        # 2026-09-26 (user mandate): resolution is app-owned (backend + dist synced).
-        ("dist/assistant_knowledge.md", "RESOLUTION IS NOT YOURS TO SET"),
+        # 2026-10-01 (user decision): the knowledge mirror carries the
+        # resolution-follows-framing rule (backend + dist synced).
+        ("dist/assistant_knowledge.md", "RESOLUTION FOLLOWS THE FRAMING (user decision 2026-10-01)"),
         # 2026-09-26 (user mandate): the write-once + search-efficiency rules in
         # the dist copies (backend + dist synced).
         ("dist/assistant_guidelines.md", "WRITE EACH THING ONCE"),

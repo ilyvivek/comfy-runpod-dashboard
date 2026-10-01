@@ -581,13 +581,37 @@ Open questions:
 
 Guidelines:
 
-(none learned yet)
+- Standing full-body shots on a landscape canvas crop the head at the top: a
+  tall subject on a wide canvas makes the model zoom until the body fills the
+  frame and the overflow falls off the top edge. The canvas ORIENTATION must
+  match the framing — portrait for standing/full-body/low-angle, landscape for
+  wide environmental, square for balanced medium. (evidence: 1/10 - AI-learned;
+  one lit loft interior scene, several wordings and seeds)
+- Camera-first wording beats trailing framing clauses: lead the prompt with the
+  framing/camera statement (lens, distance, what is in frame) BEFORE the subject
+  description; a framing clause buried at the end of a long prompt is diluted.
+  (evidence: 1/10 - AI-learned; one scene, wording position varied)
+- A distant doorway with a blurred foreground door edge produced the deepest
+  and most cinematic composition tried — it forces genuine camera distance.
+  (evidence: 1/10 - AI-learned; one scene)
+- Raising CFG does not improve framing compliance: above about 1.8 quality
+  visibly degrades while the crop stays. Keep CFG near 1 on the turbo base.
+  (evidence: 1/10 - AI-learned; CFG 1 to 3.5 tested)
+- The seed does not move the crop: holding one seed did not lock the
+  composition and changing the seed rearranged the scene but never moved the
+  crop line. (evidence: 1/10 - AI-learned; several seeds)
 
 Open questions:
 - Framing preference: tight close-ups, balanced medium shots, or wider
   environmental shots? TEST: identical subject/prompt, three framings.
 - Angle preference: eye-level straightforwardness vs dynamic perspectives?
   TEST: straight-on vs low/high angle variants.
+- Does the head-crop on standing full-body shots disappear entirely once the
+  canvas is portrait? TEST: same camera-first wording, portrait canvas, several
+  seeds. (queued 2026-10-01)
+- Establish a SOFT resolution upper limit with hard evidence: how far above the
+  model's clean range can the canvas go before quality visibly degrades? TEST:
+  a size ladder on the same prompt, judged on realism. (queued 2026-10-01)
 
 ## Mood, lighting & atmosphere
 

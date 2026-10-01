@@ -808,20 +808,35 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # LARGEST SINGLE JOB, not the sum of every queued model (seen live
         # 2026-09-21 11:47: a 3-image plan forced a 72 GB floor -> 96 GB+).
         per_job_sets: list[list[dict[str, Any]]] | None = None
+        per_job_resolutions: list[tuple[int, int] | None] | None = None
         try:
             session = get_session(_active_run_id) if _active_run_id else None
             if session and session.plan:
-                job_sets = [
-                    list((step.get("action") or {}).get("models") or [])
-                    for step in session.plan
-                    if str((step.get("action") or {}).get("type") or "") == "enqueue_generation"
-                ]
-                job_sets = [s for s in job_sets if s]
-                if job_sets:
-                    per_job_sets = job_sets
+                # PER-JOB RESOLUTIONS (user decision 2026-10-01): each plan job
+                # may carry its own chosen width/height — gathered alongside the
+                # model sets so the GPU is sized for the ACTUAL canvas per job.
+                _sets: list[list[dict[str, Any]]] = []
+                _res: list[tuple[int, int] | None] = []
+                for step in session.plan:
+                    _a = step.get("action") or {}
+                    if str(_a.get("type") or "") != "enqueue_generation":
+                        continue
+                    _s = list(_a.get("models") or [])
+                    if not _s:
+                        continue
+                    _p = _a.get("params") or {}
+                    try:
+                        _w, _h = int(_p.get("width") or 0), int(_p.get("height") or 0)
+                    except (TypeError, ValueError):
+                        _w = _h = 0
+                    _sets.append(_s)
+                    _res.append((_w, _h) if _w > 0 and _h > 0 else None)
+                if _sets:
+                    per_job_sets = _sets
+                    per_job_resolutions = _res
                     logger.info(
                         "[AgentLoop] launch_pod: %d enqueue_generation job(s) in the plan — GPU sized for the largest single job.",
-                        len(job_sets),
+                        len(_sets),
                     )
         except Exception as exc:
             logger.warning("[AgentLoop] Could not gather the plan's job model sets for the per-job VRAM floor: %s", exc)
@@ -1002,6 +1017,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             fallback_strategy=_fallback_strategy,
             use_baked_image=_server_use_baked_image,
             per_job_sets=per_job_sets,
+            per_job_resolutions=per_job_resolutions,
         )
         # AI-STARTED FLAG (generation queue, 2026-09-21): remember that the AI
         # launched this pod so the queue worker can auto-terminate it when the

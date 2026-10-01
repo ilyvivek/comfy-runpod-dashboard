@@ -526,6 +526,7 @@ class GenerationQueue:
                 negative_prompt="",
                 steps=1, cfg=1.0, sampler="euler", scheduler="simple",
                 width=64, height=64, seed=1,
+                validate_resolution=False,
             )
             client = ComfyClient(runpod_manager.state.proxy_base_url)
             try:

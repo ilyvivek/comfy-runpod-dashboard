@@ -241,13 +241,21 @@ def _merge_model_sets(primary: list[dict[str, Any]], extra: list[dict[str, Any]]
     return merged
 
 
-def _vram_floor_for_set(model_set: list[dict[str, Any]]) -> tuple[float, float, float]:
+def _vram_floor_for_set(
+    model_set: list[dict[str, Any]],
+    resolution: tuple[int, int] | None = None,
+) -> tuple[float, float, float]:
     """Compute the VRAM floor (GB) for ONE model set, mirroring the deploy
     ladder's CONCURRENT-LOAD floor (2026-08-27): only the models that load
     into VRAM AT THE SAME TIME count — diffusion/checkpoint + text encoder +
     vae — using the real file size when known (size_mb -> GB), else a
     conservative per-type default, plus 2 GB headroom, plus the
     resolution-aware bump for the set's base model (user mandate 2026-09-20).
+
+    `resolution` (user decision 2026-10-01): when the caller knows the job's
+    ACTUAL chosen (width, height) — the AI may now pick the canvas size per
+    image — the bump is computed from THAT size instead of the base model's
+    max, so a larger-than-max canvas still gets a big enough GPU.
 
     Returns (min_vram, concurrent, bump). Used by create_pod for BOTH the
     per-job floor (generation queue — user mandate 2026-09-21) and the
@@ -300,7 +308,17 @@ def _vram_floor_for_set(model_set: list[dict[str, Any]]) -> tuple[float, float, 
             None,
         )
         if _base:
-            _mw, _mh = model_max_resolution(_base)
+            # ACTUAL-JOB RESOLUTION (user decision 2026-10-01): when the caller
+            # knows the job's chosen (width, height), size for THAT canvas —
+            # the AI may now pick a portrait/square/larger canvas per image.
+            if resolution and int(resolution[0]) > 0 and int(resolution[1]) > 0:
+                _mw, _mh = int(resolution[0]), int(resolution[1])
+                logger.info(
+                    "[PodManager] VRAM floor sized for the job's ACTUAL canvas %dx%d (not the model max).",
+                    _mw, _mh,
+                )
+            else:
+                _mw, _mh = model_max_resolution(_base)
             _ratio = ((_mw / 8.0) * (_mh / 8.0)) / (128.0 * 128.0)
             if _ratio > 1.0:
                 # RESOLUTION BUMP (recalibrated 2026-09-21): the bump covers the
@@ -1237,6 +1255,7 @@ class RunPodManager:
         use_baked_image: bool = False,
         on_live_download: Optional[Any] = None,
         per_job_sets: list[list[dict[str, Any]]] | None = None,
+        per_job_resolutions: list[tuple[int, int] | None] | None = None,
     ) -> PodState:
         """Deploy a fresh on-demand pod. Refuses if a pod is already active.
 
@@ -1577,7 +1596,16 @@ class RunPodManager:
         # global-queue sum when no job sets are known (manual single launches).
         if models:
             if per_job_sets:
-                floors = [_vram_floor_for_set(s) for s in per_job_sets if s]
+                # PER-JOB RESOLUTIONS (user decision 2026-10-01): when the
+                # caller knows each job's chosen (width, height), the floor for
+                # that job is computed from ITS canvas — a portrait or larger
+                # canvas gets the VRAM it actually needs.
+                _res_list = per_job_resolutions or []
+                _live_sets = [s for s in per_job_sets if s]
+                floors = [
+                    _vram_floor_for_set(s, resolution=(_res_list[i] if i < len(_res_list) else None))
+                    for i, s in enumerate(_live_sets)
+                ]
                 floors = [f for f in floors if f[0] > 0]
                 if floors:
                     min_vram, concurrent, _bump = max(floors, key=lambda f: f[0])

@@ -278,7 +278,7 @@ Available action types:
 - {"type": "set_cfg", "value": 7.0}                 — set CFG
 - {"type": "set_sampler", "value": "dpmpp_2m"}      — set the sampler
 - {"type": "set_scheduler", "value": "karras"}      — set the scheduler
-- {"type": "set_resolution", "value": "1024x1024"}  — set the resolution (do NOT use — the app derives resolution from the model)
+- {"type": "set_resolution", "value": "1152x2048"}  — LEGACY standalone form (do NOT use — put "width" and "height" inside the build_workflow / enqueue_generation params instead, where the app actually applies them)
 - {"type": "set_lora_trigger", "value": "..."}      — set LoRA trigger words
 - {"type": "set_lora_strength", "value": 0.8}       — set LoRA strength
 - {"type": "set_workflow", "value": "workflow-id"}
@@ -469,13 +469,20 @@ Available action types:
                                                     the graph yourself — just the params and
                                                     the queued models. See WORKFLOW SELECTION
                                                     POLICY below.
-                                                    RESOLUTION IS NOT YOURS TO SET (user mandate
-                                                    2026-09-26): NEVER set width/height/resolution
-                                                    — omit them entirely. The app ALWAYS uses the
-                                                    SELECTED model's max resolution at 16:9
-                                                    (Krea-2 -> 2048x1152 2K). NEVER pick a model
-                                                    because of its resolution, and never
-                                                    deliberate about resolution.
+                                                    RESOLUTION FOLLOWS THE FRAMING (user decision
+                                                    2026-10-01): you MAY set "width" and "height"
+                                                    in the params to match the framing — portrait
+                                                    (e.g. 1152x2048) for standing / full-body /
+                                                    low-angle shots, landscape (e.g. 2048x1152)
+                                                    for wide environmental shots, square (e.g.
+                                                    1440x1440) for balanced medium shots. Each
+                                                    dimension must be a multiple of 16 and the
+                                                    canvas must be at least 2 MP (2,000,000
+                                                    pixels); there is NO upper cap yet (a soft
+                                                    limit will be set later from real evidence).
+                                                    If you omit width/height the app uses the
+                                                    SELECTED model's max at 16:9. NEVER pick a
+                                                    model because of its resolution.
 - {"type": "record_feedback", "output": "filename.png", "note": "what the user said"}
                                                     — record the user's feedback on a
                                                     generated image into the tracking file
@@ -1306,10 +1313,16 @@ prompt. Keep your reply SHORT so the plan streams fast:
 - Queue as many LoRAs as the image needs — there is NO limit (user mandate
   2026-09-21). The diffusion model + text encoder + vae are required; LoRAs
   are optional flavor — use the ones that best serve the image.
-- NEVER set a resolution, width, or height — omit them entirely. The workflow
-  builder ALWAYS uses the SELECTED model's max resolution at 16:9 (Krea-2 -> 2K
-  2048x1152). RESOLUTION ALWAYS FOLLOWS THE MODEL: never pick a model for its
-  resolution, and never deliberate about resolution.
+- RESOLUTION FOLLOWS THE FRAMING (user decision 2026-10-01): set "width" and
+  "height" in the build_workflow / enqueue_generation params to match the
+  framing — portrait (e.g. 1152x2048) for standing / full-body / low-angle
+  shots, landscape (e.g. 2048x1152) for wide environmental shots, square (e.g.
+  1440x1440) for balanced medium shots. Each dimension must be a multiple of
+  16 and the canvas must be at least 2 MP (2,000,000 pixels); there is NO
+  upper cap yet (a soft limit will be set later from real evidence). If you
+  omit width/height the app uses the SELECTED model's max at 16:9 (Krea-2 ->
+  2K 2048x1152). RESOLUTION NEVER PICKS THE MODEL: never choose a model for
+  its resolution.
 - The app labels each plan step automatically from its action, so a step
   carries its action and nothing else.
 - Keep your thinking brief: decide the concept, the models, and the settings,
@@ -2334,6 +2347,21 @@ MEMORY EDITS (the `edit` action — HARD RULES, session 223 2026-09-30):
 - WHEN AN EDIT IS REJECTED, NEVER RESEND THE SAME TEXT: re-fetch the target, copy `find`
   character-for-character from the FETCHED text (including its line breaks), and retry ONCE.
 
+WHERE KNOWLEDGE IS RECORDED (user decision 2026-10-01 — pick the RIGHT home before writing):
+- A GENERAL lesson — a craft rule, technique, preference, or finding that is not tied to one
+  specific model (framing, composition, camera wording, lighting, prompt structure, settings
+  behavior) — is recorded in the MATCHING GUIDELINES SECTION (framing/composition/camera ->
+  "Composition & camera"; prompt wording -> "Prompt design"; settings -> "Workflow settings
+  (steps / CFG / sampler / resolution)"), as a learned line with its evidence tag.
+- A MODEL-SPECIFIC fact — confirmed behavior of THAT ONE model file (a quirk, a crash, a
+  setting only that model needs) — is recorded on THAT MODEL's knowledge record (structured
+  append). Never park a general lesson on a model record, and never name a model in a general
+  guidelines line unless the line is genuinely about that model.
+- A VISUAL taste observation (what the user's images should look like) goes to the taste
+  profile; feedback about one generation goes to record_feedback.
+- When an experiment answers an open question, UPDATE that section's Open questions block in
+  the SAME edit session (an answered question is removed or rewritten — never left queued).
+
 PLAN RULES: every image is designed FROM SCRATCH (never reuse a prior design); complete model
 sets in the SAME plan; the Selected-concept block is emitted ONCE, before the model search, and
 the final reply is the plan ONLY (no rationale, no model set, no seasoning repeated); every
@@ -2420,10 +2448,13 @@ add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
   YOUR job). settings_library is keyed by setting name (steps, cfg, sampler, scheduler) — query
   it with a setting name, not a model name. Read the record, take its settings, and move on —
   the settings are a lookup, not a deliberation.
-- RESOLUTION IS NOT YOURS TO SET (user mandate 2026-09-26): NEVER set a resolution, width, or
-  height — omit them entirely. The app derives the resolution from the SELECTED model (Krea-2 ->
-  2048x1152). Do NOT deliberate about resolution, do NOT mention it in your reasoning, and do NOT
-  put it in build_workflow or enqueue_generation params.
+- RESOLUTION FOLLOWS THE FRAMING (user decision 2026-10-01): you MAY set "width" and "height" to
+  match the framing — portrait (e.g. 1152x2048) for standing / full-body / low-angle shots,
+  landscape (e.g. 2048x1152) for wide environmental shots, square (e.g. 1440x1440) for balanced
+  medium shots. Each dimension must be a multiple of 16 and the canvas must be at least 2 MP
+  (2,000,000 pixels); there is NO upper cap yet (a soft limit will be set later from real
+  evidence). If you omit width/height the app uses the SELECTED model's max at 16:9 (Krea-2 ->
+  2048x1152). NEVER pick a model because of its resolution.
 
 AGENT PLAN EXECUTION (how the app runs your plan):
 - A SERVER-SIDE AgentLoop runs your plan step by step, OBSERVES each result, and on a failure
@@ -2433,14 +2464,13 @@ AGENT PLAN EXECUTION (how the app runs your plan):
 - POD AUTO-STOP: a pod your plan launches is ALWAYS terminated when the plan completes — never
   add a terminate_pod step.
 - FORM-FILL CANONICAL RULE: a generation plan carries ONLY set_prompt + set_negative_prompt as
-  STEPS. EVERY numeric setting you choose (steps, cfg, sampler, scheduler, seed, lora_strength)
-  rides inside the build_workflow / enqueue_generation params. NEVER emit set_steps / set_cfg /
-  set_sampler / set_scheduler / set_seed / set_resolution as plan steps. Resolution is NOT a
-  setting you choose — omit it (the app derives it from the model).
+  STEPS. EVERY numeric setting you choose (steps, cfg, sampler, scheduler, seed, lora_strength,
+  width, height) rides inside the build_workflow / enqueue_generation params. NEVER emit
+  set_steps / set_cfg / set_sampler / set_scheduler / set_seed / set_resolution as plan steps.
 - THE ENQUEUE JOB MUST BE SELF-CONTAINED (HARD RULE): the enqueue_generation params MUST ALSO
   carry "prompt", "negative_prompt", AND every numeric setting you chose — "steps", "cfg",
-  "sampler", "scheduler" (and "seed" if you set one). Do NOT include "resolution" — the app
-  derives it from the model. The queue worker builds the graph from the JOB's params ALONE, so a
+  "sampler", "scheduler" (and "seed" if you set one; plus "width"/"height" when you chose a
+  canvas for the framing). The queue worker builds the graph from the JOB's params ALONE, so a
   job whose params omit the prompt generates an EMPTY prompt (a random image with no subject), and
   a job whose params omit steps/cfg falls back to generic defaults (a slow, wrong-looking render
   that can miss the time budget). set_prompt / build_workflow alone are NOT enough — always repeat

@@ -1390,6 +1390,49 @@ def model_max_resolution(model: dict[str, Any] | None) -> tuple[int, int]:
     return (2048, 1152)
 
 
+# AI-CHOSEN RESOLUTION (user decision 2026-10-01): the AI may now choose the
+# canvas size of each image to match the framing — portrait for standing /
+# full-body shots, landscape for wide environmental shots, square for balanced
+# medium shots. Rules: each dimension must be a multiple of 16 (latent-safe
+# for ComfyUI) and the canvas must be at least 2 MP (2,000,000 pixels). There
+# is deliberately NO hard upper cap — a soft limit will be established later
+# by a real experiment with hard evidence, never hardcoded. An invalid size
+# falls back to the model's max 16:9 with a loud log line.
+MIN_AI_RESOLUTION_PIXELS = 2_000_000
+RESOLUTION_DIMENSION_MULTIPLE = 16
+
+
+def validate_ai_resolution(
+    model: dict[str, Any] | None, width: Any, height: Any
+) -> tuple[int, int]:
+    """Validate an AI-chosen width/height; fall back to the model's max 16:9.
+
+    Returns the (width, height) to render at. A chosen size is used VERBATIM
+    when both dimensions are positive multiples of 16 and the total is at
+    least MIN_AI_RESOLUTION_PIXELS; anything else falls back to the SELECTED
+    model's max resolution at 16:9 (the pre-2026-10-01 behavior) so a bad
+    value can never break a run.
+    """
+    try:
+        w = int(width)
+        h = int(height)
+    except (TypeError, ValueError):
+        w = h = 0
+    if w > 0 and h > 0:
+        if w % RESOLUTION_DIMENSION_MULTIPLE == 0 and h % RESOLUTION_DIMENSION_MULTIPLE == 0 and (w * h) >= MIN_AI_RESOLUTION_PIXELS:
+            logger.info(
+                "[RecipeLib] Using the AI-chosen resolution %dx%d (%.2f MP, aspect %.2f:1).",
+                w, h, (w * h) / 1_000_000.0, w / h,
+            )
+            return (w, h)
+        logger.warning(
+            "[RecipeLib] The AI-chosen resolution %dx%d is INVALID (each dimension must be a multiple of 16 and the canvas must be at least 2,000,000 pixels; found %d pixels) — falling back to the model's max 16:9.",
+            w, h, w * h,
+        )
+    _mw, _mh = model_max_resolution(model)
+    return (_mw, _mh)
+
+
 def build_workflow_from_models(
     *,
     models: list[dict[str, Any]],
@@ -1403,6 +1446,7 @@ def build_workflow_from_models(
     height: int = 0,
     seed: int = 0,
     denoise: float = 1.0,
+    validate_resolution: bool = True,
 ) -> dict[str, Any]:
     """Build a FRESH text2img API-format graph from the EXACT queued model files.
 
@@ -1457,15 +1501,23 @@ def build_workflow_from_models(
     vaes = by_type.get("vae", [])
     loras = by_type.get("loras", [])
 
-    # RESOLUTION ALWAYS FOLLOWS THE MODEL (user mandate 2026-09-20): when the
-    # caller did not specify a size, use the SELECTED model's max resolution at
-    # 16:9 (Krea-2 -> 2K 2048x1152 since 2026-09-20). The AI never picks a model
-    # for its resolution — the resolution is derived from the model it chose.
-    if not width or not height:
-        _base_model = (diffusion or checkpoints or [{}])[0]
+    # RESOLUTION (user decision 2026-10-01): the AI MAY choose the canvas size
+    # per image to match the framing (portrait / landscape / square). When it
+    # provides BOTH dimensions, the size is validated (multiples of 16, at
+    # least 2 MP — no hard upper cap) and used verbatim. When it does not,
+    # the canvas follows the SELECTED model's max resolution at 16:9
+    # (Krea-2 -> 2K 2048x1152) exactly as before. The AI still never picks a
+    # model for its resolution.
+    _base_model = (diffusion or checkpoints or [{}])[0]
+    if width and height:
+        # validate_resolution=False is for INTERNAL callers only (the tiny
+        # 64x64 warmup graph) — never exposed to the AI.
+        if validate_resolution:
+            width, height = validate_ai_resolution(_base_model, width, height)
+    else:
         _mw, _mh = model_max_resolution(_base_model)
-        width = width or _mw
-        height = height or _mh
+        width = _mw
+        height = _mh
 
     model_ref: list[Any] | None = None
     clip_ref: list[Any] | None = None
