@@ -482,6 +482,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("open questions own file rule (2026-10-01)", "open questions live in their OWN file", "string"),
         ("reproducibility test rule (2026-10-01)", "THE REPRODUCIBILITY TEST", "string"),
         ("confirmed model name exception (2026-10-01)", "CONFIRMED, user-verified model choice", "string"),
+        # 2026-10-01 (seen live 14:03): the AI added open_questions to a NORMAL
+        # create-image fetch block — the rule now says DO NOT FETCH it.
+        ("open questions not fetched for normal gen (2026-10-01)", "DO NOT FETCH the open questions for a normal", "string"),
         # 2026-10-01 (user mandate, seen live 08:01-08:06): the AI emitted an
         # edit_body_type card in the SAME reply as the test generation — the
         # permanent change landed before any image at the new size existed. The
@@ -1303,6 +1306,7 @@ def main() -> int:
         ("dist/assistant_guidelines.md", "Open questions live in their OWN file"),
         ("backend/assistant_guidelines.md", "Open questions live in their OWN file"),
         ("dist/assistant_knowledge.md", "open questions live in their OWN file"),
+        ("dist/assistant_knowledge.md", "FETCH the open questions for a normal generation"),
         ("dist/assistant_guidelines.md", "CONFIRMED REALISM LoRA (user-verified 2026-10-01)"),
         ("dist/assistant_knowledge.md", "NEVER USE A CHARACTER OR BODY TYPE UNLESS"),
         ("dist/assistant_knowledge.md", "FINAL ROUND (immediately before the plan)"),

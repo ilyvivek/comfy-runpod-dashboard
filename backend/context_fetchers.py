@@ -1165,7 +1165,7 @@ CATALOG_LINES: list[str] = [
     "guidelines_toc — section list of the guidelines file [repeat: no — complete set]",
     "guidelines_section — one full verbatim guidelines section by name [repeat: yes — new section]",
     "guidelines_essential — the [ESSENTIAL] tier lines only [repeat: no — complete set]",
-    "open_questions — the experiment queue (unconfirmed hypotheses; fetch ONLY to design an experiment) [repeat: no — complete set]",
+    "open_questions — the experiment queue (unconfirmed hypotheses). Fetch it ONLY when the user asks for an experiment — NEVER include it in a normal image generation's fetch block [repeat: no — complete set]",
     "knowledge_toc — the reference manual's section list [repeat: no — complete set]",
     "knowledge_section — one full verbatim manual section by number/title [repeat: yes — new section]",
     "taste_profile — the user's full distilled visual taste profile [repeat: no — complete set]",
@@ -1216,6 +1216,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "together and put the queries you need into the round you are already in. FINAL ROUND (immediately "
     "before the plan): fetch pod_state AND queue_state LAST — after every model/settings fetch — so the "
     "plan is built on the FRESHEST app state; do this before EVERY plan you create, not just the first. "
+    "Do NOT fetch open_questions for a normal generation — it is the experiment queue and is fetched ONLY when the user asks for an experiment. "
     "If a needed guidelines "
     "section is not listed, fetch "
     "guidelines_toc first to see the full list. COMPANION FETCH (HARD RULE): a diffusion-model "

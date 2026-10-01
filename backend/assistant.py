@@ -1059,14 +1059,16 @@ recorded facts (via edit, target: model:<filename>) once the user's answer arriv
   section fetch never shows them, and a NORMAL image generation (anything that
   is NOT an experiment) must use ONLY VERIFIED, CONFIRMED information — the
   user's guidelines, recorded model knowledge, and the results of experiments
-  the user has already rated. NEVER let an open question, a future-experiment
-  idea, or an untested model/LoRA/strength steer a normal generation: those are
-  UNCONFIRMED hypotheses that exist ONLY to be tested by an experiment. A
-  CONFIRMED experiment result (e.g. "this LoRA at this strength was a success",
-  or "this engine at 0.6 beat the baseline") IS verified info and is fair game
-  — prefer the confirmed winner over lesser confirmed results. But an idea that
-  has only been WRITTEN as an open question is NOT evidence and must never be
-  used.
+  the user has already rated. DO NOT FETCH the open questions for a normal
+  generation — do NOT put `open_questions` in a create-image fetch block; fetch
+  it ONLY when the user asks for an experiment. NEVER let an open question, a
+  future-experiment idea, or an untested model/LoRA/strength steer a normal
+  generation: those are UNCONFIRMED hypotheses that exist ONLY to be tested by
+  an experiment. A CONFIRMED experiment result (e.g. "this LoRA at this strength
+  was a success", or "this engine at 0.6 beat the baseline") IS verified info and
+  is fair game — prefer the confirmed winner over lesser confirmed results. But
+  an idea that has only been WRITTEN as an open question is NOT evidence and
+  must never be used.
 PREFERENCE-REGRESSION LESSONS (user mandate 2026-09-27): a batch teaches TWO
 things — whether the variable does its job, AND whether it damages a liked
 quality. Record BOTH. When a variable helped its target but weakened the face,

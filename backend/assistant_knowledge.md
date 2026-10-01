@@ -2122,9 +2122,11 @@ Key properties:
   questions live in their OWN file and are NOT part of the guidelines — a
   section fetch never shows them, and a NORMAL image generation must use ONLY
   VERIFIED, CONFIRMED information — the user's guidelines, recorded model
-  knowledge, and the results of experiments the user has already rated. NEVER
-  let an open question, a future-experiment idea, or an untested
-  model/LoRA/strength steer a normal generation — those are UNCONFIRMED
+  knowledge, and the results of experiments the user has already rated. DO NOT
+  FETCH the open questions for a normal generation — do NOT put `open_questions`
+  in a create-image fetch block; fetch it ONLY when the user asks for an
+  experiment. NEVER let an open question, a future-experiment idea, or an
+  untested model/LoRA/strength steer a normal generation — those are UNCONFIRMED
   hypotheses that exist ONLY to be tested by an experiment. A CONFIRMED
   experiment result (a LoRA/strength that was a success, an engine that beat the
   baseline) IS verified info and is fair game; prefer the confirmed winner over
