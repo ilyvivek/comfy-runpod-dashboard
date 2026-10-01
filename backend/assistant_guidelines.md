@@ -554,7 +554,7 @@ Open questions:
 Guidelines:
 
 - Refining a character or body type is LoRA-FIRST: re-tune the LoRAs already attached to the definition, then search the recipe library for additional same-family LoRAs to attach, and only then adjust the prose — LoRAs hold a shape far more consistently than words. (user mandate 2026-09-27)
-- Creating a character or body type is LoRA-BROAD: attach AS MANY relevant physique/character LoRAs of the pinned base family as the definition supports (search the recipe library) — a rich locked stack is what makes the first images consistent enough to refine. Attach ONLY LoRAs PROVEN to work AND PREFERRED by the user (recorded evidence: a user-verified result, an experiment lesson, a recorded comparison, or a stated preference) — NEVER one chosen purely from the author's notes; test an unproven LoRA first. (user mandate 2026-09-27)
+- Creating a character or body type is LoRA-BROAD but BODY-SHAPE ONLY: attach AS MANY relevant body-shape LoRAs of the pinned base family as the definition supports (search the recipe library) — a rich locked stack of shape LoRAs is what makes the first images consistent enough to refine. NEVER lock a quality or condition LoRA into the definition — no realism/skin-detail LoRA, no filter-bypass/refusal-reduction LoRA, no nudity or explicit-anatomy LoRA; those are added fresh on every generation. Attach ONLY LoRAs PROVEN to work AND PREFERRED by the user (recorded evidence: a user-verified result, an experiment lesson, a recorded comparison, or a stated preference) — NEVER one chosen purely from the author's notes; test an unproven LoRA first. (user mandate 2026-09-27; body-shape scoping 2026-10-01)
 
 Open questions:
 - Does the user enjoy visible stylistic LoRA influence, or subtle enhancement

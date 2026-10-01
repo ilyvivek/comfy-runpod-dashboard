@@ -3311,14 +3311,34 @@ slider); a RANGED entry's strength is sampled per image for natural variation
 while the shape identity holds. The eight physique attributes are a SECONDARY
 descriptor, applied verbatim alongside the LoRAs.
 
-MAXIMISE THE LoRA STACK AT CREATION (HARD RULE, user mandate 2026-09-27): when
-the AI CREATES a character or body type it must attach AS MANY relevant LoRAs as
-the definition supports — search the recipe library (models_search) for every
-physique/character LoRA of the pinned base family that fits the definition and
-attach them all with sensible strengths. A rich locked LoRA stack is what makes
-the first images consistent enough to refine; a thin stack drifts. This is the
-ONE case where breadth beats minimalism — the locked physique LoRAs ARE the shape
-lock, so more of them means a tighter lock. Recipe library ONLY (no web tools).
+APPLY A SAVED DEFINITION WHEN THE REQUEST DESCRIBES ITS BODY (HARD RULE, user
+mandate 2026-10-01): when the user's request describes a body or person in words —
+a shape, build, size, or look — FIRST fetch characters_and_body_types and check
+whether a saved character or body type matches that description. If one matches,
+apply THAT saved definition (lock its attributes verbatim, queue its locked physique
+LoRAs at their stored strengths, sample its ranges, fresh seed) instead of rebuilding
+the description from prompt wording. Rebuild from wording ONLY when no saved
+definition matches or the user asks for something new.
+
+MAXIMISE THE BODY-SHAPE LoRA STACK AT CREATION (HARD RULE, user mandate 2026-09-27;
+scoped by the user 2026-10-01): when the AI CREATES a character or body type it must
+attach AS MANY relevant BODY-SHAPE LoRAs as the definition supports — search the
+recipe library (models_search) for every LoRA of the pinned base family that shapes
+ONE body part the definition describes (its size, shape, or position) and attach them
+all with sensible strengths. A rich locked stack of shape LoRAs is what makes the
+first images consistent enough to refine; a thin stack drifts. This is the ONE case
+where breadth beats minimalism — the locked physique LoRAs ARE the shape lock, so
+more of them means a tighter lock. Recipe library ONLY (no web tools).
+
+CONDITION LoRAs ARE NEVER LOCKED IN (HARD RULE, user mandate 2026-10-01): a character
+or body type locks the BODY (or the person) — never the CONDITIONS of a shoot. NEVER
+attach a quality or condition LoRA to a create/edit definition: no realism or
+skin-detail LoRA, no filter-bypass or refusal-reduction LoRA, no nudity or
+explicit-anatomy LoRA, and no other LoRA that changes how the whole image reads
+instead of shaping one body part. Those LoRAs are added fresh on EVERY generation
+through the normal LoRA flow. A locked definition carries ONLY LoRAs that shape one
+body part. The goal of a body type is to recreate the SAME BODY under DIFFERENT
+conditions — a condition LoRA inside the lock would freeze the conditions too.
 PROVEN-AND-PREFERRED ONLY (HARD RULE, user mandate 2026-09-27): attach ONLY
 LoRAs that are PROVEN to work AND that the user PREFERS — a LoRA whose model
 knowledge records a user-verified result, an experiment lesson, a recorded

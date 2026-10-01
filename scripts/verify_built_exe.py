@@ -844,7 +844,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-27 (user mandate): experiment THOROUGHNESS (no cap) + the
         # character LoRA-stack-at-creation rule + the source-priority rule.
         ("experiment thoroughness rule (2026-09-27)", "THOROUGHNESS OVER BREVITY", "string"),
-        ("character LoRA stack at creation (2026-09-27)", "MAXIMISE THE LoRA STACK AT CREATION", "string"),
+        ("character LoRA stack at creation (2026-09-27)", "MAXIMISE THE BODY-SHAPE LoRA STACK AT CREATION", "string"),
         ("source priority rule (2026-09-27)", "SOURCE PRIORITY — THE USER AND YOUR OWN NOTES OUTWEIGH OUTSIDE CLAIMS", "string"),
         # 2026-09-27 (user mandate): the character LoRA stack must be PROVEN +
         # user-PREFERRED only — never a LoRA chosen from the author's notes.
@@ -1352,7 +1352,7 @@ def main() -> int:
         # LoRA-stack-at-creation rule + the source-priority rule, in both dist
         # copies (backend + dist kept in sync).
         ("dist/assistant_knowledge.md", "THOROUGH app-plan of test generations"),
-        ("dist/assistant_knowledge.md", "MAXIMISE THE LoRA STACK AT CREATION"),
+        ("dist/assistant_knowledge.md", "MAXIMISE THE BODY-SHAPE LoRA STACK AT CREATION"),
         ("dist/assistant_knowledge.md", "SOURCE PRIORITY (user mandate 2026-09-27)"),
         ("dist/assistant_guidelines.md", "Design experiment batches THOROUGHLY"),
         ("dist/assistant_guidelines.md", "Creating a character or body type is LoRA-BROAD"),

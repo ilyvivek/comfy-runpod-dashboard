@@ -1227,7 +1227,11 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "models_search) BEFORE concluding the route is unavailable; never abandon a diffusion route for lack "
     "of companion URLs without first checking the library, and never choose a self-contained checkpoint "
     "route MERELY to avoid the companion fetch.",
-    "- use a character / body type: characters_and_body_types, then character_get / body_type_get for the one the user means",
+    "- use a character / body type: characters_and_body_types, then character_get / body_type_get for the one the user means. "
+    "This route ALSO applies when the request merely DESCRIBES a body or person in words (a shape, build, size, or look) "
+    "without naming a saved definition — fetch characters_and_body_types FIRST and check for a match; if a saved "
+    "character or body type matches the description, apply THAT definition (lock its attributes verbatim, queue its "
+    "locked physique LoRAs at their stored strengths) instead of rebuilding the body from prompt wording",
     "- create a character / body type: characters_and_body_types (the existing list — fetch it ONLY to ensure the new name is unique; NEVER copy any attribute from an existing creation), guidelines_section \"Model selection\" (to find the user's gold-standard / preferred model family to pin), and models_library or a targeted models_search (the gold-standard model's knowledge record)",
     "- refine a character / body type: characters_and_body_types, then character_get / body_type_get for the one the user means, guidelines_section \"Model selection\" (the pinned base family), guidelines_section \"LoRA usage\", and models_search for additional LoRAs of that base family to attach — LoRAs are the FIRST refinement lever (re-tune the attached ones, then search for more); the recipe library ONLY, no web tools",
     "- analyze image(s): taste_profile, image_metadata (if a generated image) — NEVER the model library. "
