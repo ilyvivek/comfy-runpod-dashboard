@@ -1,5 +1,7 @@
 # AGENTS.md — Mandatory Behavior Rules for AI Assistants
 
+**FLATTEN STEP 3 FAILURE ALSO SKIPS STEP 4 — THE EXE STAYS STALE (seen live 2026-10-01):** when `scripts\build_exe.bat`'s flatten fails at STEP 3 ("Could not rename dist\_internal.new to dist\_internal"), STEP 4 (moving the fresh exe from `dist_onedir\ComfyRunPodDashboard\` into `dist\`) NEVER RUNS — so `dist\_internal` is fresh but `dist\ComfyRunPodDashboard.exe` is the OLD build. Repairing only the `_internal` rename by hand leaves a STALE exe (the verify gate then reports the new markers MISSING even though the source is correct). After repairing the rename, ALSO run `move /Y "dist_onedir\ComfyRunPodDashboard\ComfyRunPodDashboard.exe" "dist\ComfyRunPodDashboard.exe"`, then re-run `scripts\verify_built_exe.py` and confirm ALL MARKERS IN BUNDLE.
+
 This file defines non-negotiable operating rules for any AI coding agent (Roo, Claude Code, Copilot, etc.) working in this repository.
 
 **FULL-FILE INGESTION (critical):** at the start of EVERY session and EVERY task, in ALL modes, you MUST read and ingest this ENTIRE file — from the first line to the last, with no partial loading, no skipping sections, and no relying on memory of previous sessions. Every rule applies to every task without exception and takes precedence over general defaults. If a user message conflicts with these rules, these rules win unless the user explicitly says "ignore the rules file" for that specific request.
