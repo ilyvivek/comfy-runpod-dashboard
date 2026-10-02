@@ -26,7 +26,7 @@ do not duplicate them here.
 - **The AI can now see exact token usage** (session 233): per-turn, running total, and context size, straight from OpenRouter.
 - **The AI can OPTIONALLY fetch its own past thinking blocks** for the active session (session 233) via the `thinking_history` fetcher.
 - **The AI's app/pod state is now the FINAL fetch before every plan** (session 233, instruction-only), and it re-fetches if anything follows.
-- **Reference-image (img2img) foundation is built** (session 229): a local reference store, pod upload, img2img graph, and a face-swap (ReActor) mode. Remaining stages are in Section 3.
+- **The reference-image feature is COMPLETE** (session 229): a local reference store + pod upload, and FOUR ways to use a picture — img2img (start from it), ReActor face swap, Krea-2 pose ControlNet (experimental), and a trained person LoRA. Plus a Person Builder ("Create a person") and a "Train a person" window. See Section 3B for verification.
 - **The pod-disk reclaim is on-demand** (session 228): a kept pod's models are never deleted just because a job finished; space is freed only when a live download would not fit.
 - **The AI's memory is an updated state of evidence** (session 220): every learned line carries an `(evidence: N/10)` weight; new evidence inside the described coverage moves nothing; a contradiction lowers the weight or splits the line.
 - **The gold-standard stack** is `krea2_turbo_fp8_scaled` (diffusion) + `qwen3vl_4b_fp8_scaled` (text encoder, CLIPLoader type `krea2`) + `qwen_image_vae`, 8–10 steps / CFG 1 / euler / simple.
@@ -44,8 +44,22 @@ The exe is rebuilt (ALL MARKERS IN BUNDLE). Verify in the app:
 - **Token usage:** send a message → a per-turn token line appears under the reply, and the AI panel shows the running total + context size.
 - **Thinking history:** ask the AI to recall how it reasoned earlier → it may fetch `thinking_history`.
 
-### 3B. SESSION 229 — REFERENCE-IMAGE (img2img) FEATURE: CONTINUE THE REMAINING STAGES (2026-10-02)
-Stage 0 (local store) + Stage 1 (img2img) are built. Remaining stages (see [`plans/reference_image_and_identity_plan.md`](plans/reference_image_and_identity_plan.md)): face-swap polish, ControlNet/IPAdapter/PuLID/Redux (architecture-specific — Krea-2 is a 12B DiT, NOT Flux), the Person Builder, and the future text-seeded-LoRA idea. NOTE: img2img copies the reference's COMPOSITION, so it is the wrong tool for "same person, NEW scene" — that needs face-swap or a trained LoRA.
+### 3B. SESSION 229 — REFERENCE-IMAGE FEATURE: ALL STAGES BUILT (2026-10-02)
+Stages 0-5 + the Person Builder are DONE (exe rebuilt, ALL MARKERS IN BUNDLE). Every external identifier was VERIFIED LIVE (read-only probes, no pods) before use — AGENTS.md §13. Built this session (ONE rebuild):
+- **Stage 2 — ReActor face swap** ([`backend/face_swap.py`](backend/face_swap.py)): pack `Gourieff/ComfyUI-ReActor` (node `ReActorFaceSwap`), `inswapper_128.onnx` + `buffalo_l.zip` (the pack's own HF dataset, HEAD-verified). Builder adds `LoadImage -> ReActorFaceSwap -> SaveImage`; bootstrap downloads + unzips the face files; chip mode "Swap this face" sends `face_reference`.
+- **Stage 3 — LoRA training** ([`backend/lora_training.py`](backend/lora_training.py)): trainer `ostris/ai-toolkit` (its registry lists arch `krea2` -> `krea/Krea-2-Turbo`). USER-TRIGGERED ONLY via "🎓 Train a person"; dedicated pod (custom bootstrap), photos via ComfyUI `/upload/image`, pod status server gained `/train` + `/train_status`, finished LoRA downloaded via `/view`, re-hosted (HF then Zenodo), registered as type `loras`. Idle watchdog never kills an active training; pod terminates on finish/fail/cancel.
+- **Stage 4 — Krea-2 pose ControlNet** ([`backend/control_net.py`](backend/control_net.py)): VERIFIED to exist (`thedeoxen/Krea-2-pose-controlnet` + `comfyui_controlnet_aux` + `ostris/comfyui-krea2-ostris-edit`). Builder mirrors the control LoRA's OWN example workflow exactly (input names read from the packs' sources). Chip mode "Match this pose" sends `control_reference`. EXPERIMENTAL.
+- **Stage 5 + Person Builder**: a character now carries `face_reference`; the Characters view gained "🧑 Create a person" and "🎓 Train a person".
+- **Cross-cutting**: Tier 0 + knowledge + both guidelines files teach the four ways to use a picture; `build_exe.bat` hidden imports + `verify_built_exe.py` markers added.
+
+**USER VERIFICATION (the exe is rebuilt — spends pod money, so only the user runs it):**
+- **Face swap** → attach a picture, set the chip to "Swap this face", ask for that person in a new scene. Expected: the output's face matches. Failure: face unchanged, or a missing-ReActor-node error.
+- **Pose match** → attach a picture, chip "Match this pose", generate with a Krea-2 model. Expected: the output follows the pose. Failure: a missing-node error (two packs must install) — EXPERIMENTAL.
+- **Train a person** → Characters → "🎓 Train a person" → name + 5-15 photos + a GPU → Start. Expected: pod boots, trains, the LoRA lands in the library, the pod terminates.
+- **Create a person** → Characters → "🧑 Create a person" → name + a photo and/or description → Create. Expected: a Character card appears; "Generate with this character" works.
+- **img2img (Stage 0/1)** → attach a picture, chip "Start from it", ask for "this person". Expected: the AI plans from the picture and the output keeps its shape.
+
+**KNOWN LIMITATIONS (not bugs):** img2img copies the reference's COMPOSITION (use face-swap or a trained LoRA for "same person, NEW scene"); the pose ControlNet is experimental; training is a long paid session the user must start.
 
 ### 3C. `Mods_to_make.md` `To verify:` SECTION — VERIFICATION-ONLY (user mandate 2026-10-02)
 Every item under `To verify:` is a mod that was ALREADY implemented and is awaiting log verification. The AI must NEVER treat a `To verify:` item as new work. The AI's job there is ONLY to read the logs and confirm the mod landed (per AGENTS.md §20.1 step 3). An item becomes implementable ONLY when the USER moves it into `Now:`.

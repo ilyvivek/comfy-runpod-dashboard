@@ -1020,6 +1020,14 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         if _face_wanted:
             from backend.face_swap import augment_launch_for_face_swap
             models, _launch_custom_nodes = augment_launch_for_face_swap(models, _launch_custom_nodes)
+        # CONTROLNET (Stage 4, 2026-10-02): a run (or pending job) with a pose
+        # reference needs the Krea-2 control LoRA + its two node packs at boot.
+        _control_wanted = bool(_server_control_reference) or any(
+            j.get("control_reference") for j in generation_queue.list_jobs()
+        )
+        if _control_wanted:
+            from backend.control_net import augment_launch_for_control
+            models, _launch_custom_nodes = augment_launch_for_control(models, _launch_custom_nodes)
         state = await runpod_manager.create_pod(
             gpu_id=chosen["id"],
             gpu_label=chosen.get("label") or chosen["id"],
@@ -1341,6 +1349,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             run_id=_active_run_id,
             reference_image=str(action.get("reference_image") or _server_reference_image or ""),
             face_reference=str(action.get("face_reference") or _server_face_reference or ""),
+            control_reference=str(action.get("control_reference") or _server_control_reference or ""),
         )
         return f"Enqueued generation job {job.job_id} (position {generation_queue.pending_count()}) — the pod will generate it when its turn comes."
 
@@ -1727,6 +1736,12 @@ _server_reference_image: str = ""
 # face swap.
 _server_face_reference: str = ""
 
+# CONTROL REFERENCE (Stage 4, user request 2026-10-02): the stored filename of
+# a picture whose POSE the generation follows (Krea-2 pose ControlNet). Sent
+# with every agent run; a generation action may name its own. Empty = no pose
+# control.
+_server_control_reference: str = ""
+
 
 def reset_agent_context() -> None:
     """Reset the server-side agent launch state (fix 2026-09-22, user mandate).
@@ -2096,6 +2111,7 @@ async def start_agent_run(
     strict_gpu: bool = False,
     reference_image: str = "",
     face_reference: str = "",
+    control_reference: str = "",
 ) -> dict[str, Any]:
     """Create and start an AgentLoop run. Returns {ok, run_id}.
 
@@ -2113,12 +2129,13 @@ async def start_agent_run(
     that pick — a sold-out pick fails honestly instead of silently deploying
     another GPU. The AI has NO control over it.
     """
-    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_reference_image, _server_face_reference
+    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_reference_image, _server_face_reference, _server_control_reference
     _server_user_gpu_id = str(user_gpu_id or "").strip()
     _server_use_baked_image = bool(use_baked_image)
     _server_strict_gpu = bool(strict_gpu)
     _server_reference_image = str(reference_image or "").strip()
     _server_face_reference = str(face_reference or "").strip()
+    _server_control_reference = str(control_reference or "").strip()
     run_id = f"ag_{uuid.uuid4().hex[:12]}"
     session = AgentSession(
         run_id=run_id,

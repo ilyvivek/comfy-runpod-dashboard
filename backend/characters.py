@@ -46,6 +46,9 @@ _FIELDS = (
     "name", "gender", "base_family", "attributes", "appearance",
     "negative_prompt", "models", "loras", "physique_loras",
     "character_lora", "body_type_id", "settings", "seed", "reference_images",
+    # FACE REFERENCE (Stage 5, 2026-10-02): a stored reference picture whose
+    # FACE is swapped onto every image of this character (ReActor). "" = none.
+    "face_reference",
     "notes",
 )
 
@@ -268,6 +271,7 @@ def create_character(payload: dict[str, Any]) -> dict[str, Any]:
         "settings": payload.get("settings") or {},
         "seed": payload.get("seed"),
         "reference_images": payload.get("reference_images") or [],
+        "face_reference": str(payload.get("face_reference") or "").strip(),
         "notes": str(payload.get("notes") or "").strip(),
         "version": 1,
         "history": [],

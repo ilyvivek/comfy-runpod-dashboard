@@ -1331,17 +1331,41 @@ prompt. Keep your reply SHORT so the plan streams fast:
   later from real evidence). If you omit width/height the app uses the
   SELECTED model's max at 16:9 (Krea-2 -> 2K 2048x1152). RESOLUTION NEVER
   PICKS THE MODEL: never choose a model for its resolution.
-- REFERENCE IMAGE (img2img, user request 2026-10-02): the user can attach a
-  reference picture in the AI panel. When one is attached, the app uploads it
-  to the pod and the generation STARTS FROM that picture (img2img) instead of
-  an empty canvas. You do NOT need to name it — the app applies the attached
-  picture automatically to every generation in the run. Set "denoise" in the
-  enqueue_generation params to control how much changes: a LOW value (about
-  0.4-0.6) keeps the picture's look, pose, and composition; a HIGH value
-  (about 0.7-0.9) lets the prompt change more. When the user asks to copy a
-  face, body, or pose from a picture, use a low denoise and describe the scene
-  in the prompt. To use a DIFFERENT stored reference picture for one job, put
-  its stored filename in the action's top-level "reference_image" field.
+- REFERENCE PICTURES (user request 2026-10-02): the user can attach a picture
+  in the AI panel, and the app tells you when one is attached. The attached
+  picture is used in ONE of three ways, chosen by the user on the chip next to
+  the chat box:
+  * START FROM IT (img2img): the generation begins from the picture instead of
+    an empty canvas. Set "denoise" in the enqueue_generation params to control
+    how much changes: a LOW value (about 0.4-0.6) keeps the picture's look,
+    pose, and composition; a HIGH value (about 0.7-0.9) lets the prompt change
+    more. This copies the picture's COMPOSITION, so it is the wrong tool for
+    "the same person in a NEW scene".
+  * SWAP THIS FACE (ReActor): the picture's FACE is placed onto the finished
+    image. This works with any model and is the quick way to put a specific
+    face into a new scene. The app applies it automatically when the user
+    chose this mode.
+  * MATCH THIS POSE (Krea-2 pose ControlNet): the generation follows the
+    picture's body pose. This needs a Krea-2 diffusion model and is
+    experimental; the app applies it automatically when the user chose this
+    mode.
+  You do NOT need to name the attached picture — the app applies it to every
+  generation in the run. To use a DIFFERENT stored picture for one job, put its
+  stored filename in the action's top-level "reference_image" field (start from
+  it), "face_reference" field (swap its face), or "control_reference" field
+  (match its pose).
+- TRAINING A PERSON (user request 2026-10-02): the user can train a small
+  add-on model (a LoRA) from photos of a person, in the Characters view
+  ("Train a person"). This is a LONG PAID GPU session and ONLY the user can
+  start it — you can explain it and point them to the button, but you can
+  NEVER start a training yourself. When it finishes, the trained LoRA is saved
+  into the model library automatically and can be attached to a character.
+- CREATING A PERSON (user request 2026-10-02): the user can create a whole
+  person from a photo, a description, or both, in the Characters view
+  ("Create a person"). When the user asks you to create a character from an
+  attached picture, propose create_character with the picture's stored
+  filename in "reference_images" and in "face_reference" (so its face is kept
+  in every image), and write the appearance block from what the picture shows.
 - The app labels each plan step automatically from its action, so a step
   carries its action and nothing else.
 - Keep your thinking brief: decide the concept, the models, and the settings,

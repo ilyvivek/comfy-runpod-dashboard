@@ -77,6 +77,10 @@ class GenerationJob:
     # a picture whose FACE is swapped onto the generated image (ReActor
     # post-process). "" = no face swap.
     face_reference: str = ""
+    # CONTROL REFERENCE (Stage 4, user request 2026-10-02): the stored filename
+    # of a picture whose POSE the generation follows (Krea-2 pose ControlNet).
+    # "" = no pose control.
+    control_reference: str = ""
     # AI SELF-CORRECT (user mandate 2026-09-22): how many times the AI has been
     # asked to fix this job after a failure (capped at MAX_JOB_SELF_CORRECT).
     self_correct_attempts: int = 0
@@ -99,6 +103,7 @@ class GenerationJob:
             "run_id": self.run_id,
             "reference_image": self.reference_image,
             "face_reference": self.face_reference,
+            "control_reference": self.control_reference,
             "self_correct_attempts": self.self_correct_attempts,
         }
 
@@ -137,6 +142,7 @@ class GenerationQueue:
         run_id: str = "",
         reference_image: str = "",
         face_reference: str = "",
+        control_reference: str = "",
     ) -> GenerationJob:
         """Append a job to the queue and wake the worker. Returns the job."""
         job_models = [dict(m) for m in (models or [])]
@@ -147,6 +153,11 @@ class GenerationQueue:
         if str(face_reference or "").strip():
             from backend.face_swap import augment_launch_for_face_swap
             job_models, _ = augment_launch_for_face_swap(job_models, [])
+        # CONTROLNET MODELS (Stage 4, 2026-10-02): a job with a control (pose)
+        # reference needs the Krea-2 control LoRA on the pod.
+        if str(control_reference or "").strip():
+            from backend.control_net import augment_launch_for_control
+            job_models, _ = augment_launch_for_control(job_models, [])
         job = GenerationJob(
             job_id=f"qj_{uuid.uuid4().hex[:12]}",
             source=source,
@@ -157,6 +168,7 @@ class GenerationQueue:
             run_id=str(run_id or ""),
             reference_image=str(reference_image or ""),
             face_reference=str(face_reference or ""),
+            control_reference=str(control_reference or ""),
         )
         # DUPLICATE-JOB GUARD REMOVED (user mandate 2026-09-24, Mods_to_make.md
         # "Now"): the app must NEVER block a generation for reusing a prompt +
@@ -530,6 +542,7 @@ class GenerationQueue:
             "models": [dict(m) for m in job.models],
             "reference_image": job.reference_image,
             "face_reference": job.face_reference,
+            "control_reference": job.control_reference,
         }
         req = GenerateRequest(**payload)
         result = await generate_endpoint(req)

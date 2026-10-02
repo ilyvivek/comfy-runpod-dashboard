@@ -1057,6 +1057,8 @@ async def _f_character_get(query: str, seen: set[str]) -> FetcherResult:
         lines.append(f"  seed (LOCKED): {c['seed']}")
     if c.get("reference_images"):
         lines.append("  reference images: " + ", ".join(str(r) for r in c["reference_images"]))
+    if c.get("face_reference"):
+        lines.append(f"  face reference (ReActor face swap): {c['face_reference']}")
     if c.get("notes"):
         lines.append(f"  notes: {c['notes']}")
     return _render_items(f"character {c.get('id')} — {c.get('name')}:", [(str(c.get("id")), lines)], seen)

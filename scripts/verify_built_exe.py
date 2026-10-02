@@ -1005,6 +1005,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("weight 8 only user-dictated (2026-09-30)", "ONLY when the USER stated the fact themselves", "string"),
         ("never ask about memory rules (2026-09-30)", "NEVER ASK THE USER ABOUT YOUR OWN MEMORY RULES", "string"),
         ("which images to analyze rule (2026-09-30)", "WHICH IMAGES TO ANALYZE (direct action)", "string"),
+        # 2026-10-02 (reference-image stages 2-5): the Tier 0 block teaching the
+        # AI the four ways to use a picture + the user-only training rule.
+        ("reference pictures block (2026-10-02)", "REFERENCE PICTURES (user request 2026-10-02)", "string"),
+        ("face-swap mode (2026-10-02)", "SWAP THIS FACE (ReActor)", "string"),
+        ("pose-control mode (2026-10-02)", "MATCH THIS POSE (Krea-2 pose ControlNet)", "string"),
+        ("training is user-only (2026-10-02)", "NEVER start a training yourself", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-10-02 (Mods_to_make.md line 25): the opt-in thinking_history fetcher.
@@ -1192,6 +1198,21 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-10-02 (reference-image feature): the local store for pictures
         # the user feeds the generator.
         ("reference-image store (2026-10-02)", "Saved reference image", "string"),
+    ],
+    "backend.face_swap": [
+        # 2026-10-02 (Stage 2): ReActor face swap — verified identifiers.
+        ("face-swap node class (2026-10-02)", "ReActorFaceSwap", "string"),
+        ("face-swap model file (2026-10-02)", "inswapper_128.onnx", "string"),
+    ],
+    "backend.control_net": [
+        # 2026-10-02 (Stage 4): Krea-2 pose ControlNet — verified identifiers.
+        ("control LoRA file (2026-10-02)", "krea2_turbo_openpose_controlnet.safetensors", "string"),
+        ("control node class (2026-10-02)", "Krea2OstrisEditModelPatch", "string"),
+    ],
+    "backend.lora_training": [
+        # 2026-10-02 (Stage 3): LoRA training — verified trainer + arch.
+        ("training arch (2026-10-02)", "krea2", "string"),
+        ("training trainer repo (2026-10-02)", "https://github.com/ostris/ai-toolkit", "string"),
     ],
     "backend.recipe_library": [
         # 2026-09-27 (fix, seen live): the CLIPLoader type test is now
@@ -1599,6 +1620,16 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "THE OPEN-QUESTIONS EDIT SHAPE IS FIXED (2026-10-02)"),
         ("dist/assistant_guidelines.md", "fields are op, section, kind and text"),
         ("backend/assistant_guidelines.md", "fields are op, section, kind and text"),
+        # 2026-10-02 (reference-image stages 2-5): the four ways to use a picture
+        # in the knowledge mirror + both guidelines files (backend + dist synced).
+        ("dist/assistant_knowledge.md", "the four ways to use a picture"),
+        ("dist/assistant_knowledge.md", "SWAP THIS FACE (ReActor)"),
+        ("dist/assistant_knowledge.md", "MATCH THIS POSE (Krea-2 pose ControlNet)"),
+        ("dist/assistant_knowledge.md", "TRAIN A PERSON (LoRA)"),
+        ("dist/assistant_guidelines.md", "the four ways to use a picture"),
+        ("backend/assistant_guidelines.md", "the four ways to use a picture"),
+        ("dist/assistant_guidelines.md", "you can NEVER"),
+        ("backend/assistant_guidelines.md", "you can NEVER"),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
     # user deleted dist/assistant_guidelines.md + dist/assistant_knowledge.md

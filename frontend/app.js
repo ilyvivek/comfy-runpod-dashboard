@@ -167,22 +167,27 @@ function updateReferenceChip() {
     if (name) name.textContent = state.referenceImage;
     const modeBtn = $("assistant-reference-mode");
     if (modeBtn) {
-        modeBtn.textContent = state.referenceMode === "face" ? "Swap this face" : "Start from it";
-        modeBtn.title = state.referenceMode === "face"
-            ? "This picture's FACE will be swapped onto the generated image (ReActor). Click to switch to starting the generation FROM it (img2img)."
-            : "The generation will START FROM this picture (img2img). Click to switch to swapping this picture's FACE onto the result (ReActor).";
+        const labels = { start: "Start from it", face: "Swap this face", pose: "Match this pose" };
+        const titles = {
+            start: "The generation will START FROM this picture (img2img). Click to switch to swapping this picture's FACE onto the result (ReActor).",
+            face: "This picture's FACE will be swapped onto the generated image (ReActor). Click to switch to matching this picture's POSE (Krea-2 ControlNet).",
+            pose: "The generation will follow this picture's POSE (Krea-2 pose ControlNet). Click to switch to starting the generation FROM it (img2img).",
+        };
+        modeBtn.textContent = labels[state.referenceMode] || labels.start;
+        modeBtn.title = titles[state.referenceMode] || titles.start;
     }
 }
 
 function toggleReferenceMode() {
-    state.referenceMode = state.referenceMode === "face" ? "start" : "face";
+    // Cycle: start -> face -> pose -> start.
+    state.referenceMode = state.referenceMode === "start" ? "face" : (state.referenceMode === "face" ? "pose" : "start");
     updateReferenceChip();
-    log(
-        state.referenceMode === "face"
-            ? `Reference '${state.referenceImage}' will now be used as a FACE SWAP (its face goes onto the generated image).`
-            : `Reference '${state.referenceImage}' will now be used as the SCENE START (img2img — the generation begins from this picture).`,
-        "ok",
-    );
+    const msgs = {
+        face: `Reference '${state.referenceImage}' will now be used as a FACE SWAP (its face goes onto the generated image).`,
+        pose: `Reference '${state.referenceImage}' will now be used as a POSE MATCH (the generation follows this picture's pose — Krea-2 ControlNet).`,
+        start: `Reference '${state.referenceImage}' will now be used as the SCENE START (img2img — the generation begins from this picture).`,
+    };
+    log(msgs[state.referenceMode] || msgs.start, "ok");
 }
 
 async function uploadReferenceFile(file) {
@@ -448,6 +453,103 @@ async function pollTrainingStatus() {
     } else {
         trainingPollTimer = setTimeout(pollTrainingStatus, 8000);
     }
+}
+
+/* ===================== PERSON BUILDER (Stage 5, 2026-10-02) =====================
+   One simple screen: create a whole person from a photo, a description, or both.
+   Saves a Character (the existing locked-person record) so it is reusable. */
+let personSelected = new Set();
+
+function initPersonBuilder() {
+    const open = $("btn-person-builder");
+    if (open) open.addEventListener("click", openPersonBuilder);
+    const close = $("person-close");
+    if (close) close.addEventListener("click", closePersonBuilder);
+    const ov = $("person-overlay");
+    if (ov) ov.addEventListener("click", (ev) => { if (ev.target === ov) closePersonBuilder(); });
+    const up = $("person-upload-btn");
+    const file = $("person-file");
+    if (up && file) up.addEventListener("click", () => file.click());
+    if (file) file.addEventListener("change", () => { uploadPersonFiles(file.files); file.value = ""; });
+    const create = $("person-create");
+    if (create) create.addEventListener("click", createPerson);
+}
+
+function openPersonBuilder() {
+    const ov = $("person-overlay");
+    if (!ov) return;
+    ov.hidden = false;
+    loadReferenceImages().then(() => renderPersonGrid());
+}
+
+function closePersonBuilder() {
+    const ov = $("person-overlay");
+    if (ov) ov.hidden = true;
+}
+
+function renderPersonGrid() {
+    const grid = $("person-grid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    for (const item of referenceImagesCache) {
+        const tile = document.createElement("div");
+        tile.className = "reference-tile" + (personSelected.has(item.filename) ? " selected" : "");
+        tile.title = item.filename;
+        const img = document.createElement("img");
+        img.src = `/api/reference-images/${encodeURIComponent(item.filename)}`;
+        img.alt = item.filename;
+        tile.appendChild(img);
+        tile.addEventListener("click", () => {
+            if (personSelected.has(item.filename)) personSelected.delete(item.filename);
+            else personSelected.add(item.filename);
+            renderPersonGrid();
+        });
+        grid.appendChild(tile);
+    }
+    const count = $("person-photo-count");
+    if (count) count.textContent = `${personSelected.size} selected`;
+}
+
+async function uploadPersonFiles(files) {
+    if (!files || !files.length) return;
+    for (const f of files) {
+        try {
+            const dataUrl = await new Promise((resolve, reject) => {
+                const r = new FileReader();
+                r.onload = () => resolve(String(r.result || ""));
+                r.onerror = reject;
+                r.readAsDataURL(f);
+            });
+            const b64 = dataUrl.includes(",") ? dataUrl.split(",", 2)[1] : dataUrl;
+            const res = await api("/api/reference-images", { method: "POST", body: JSON.stringify({ filename: f.name, data_base64: b64 }) });
+            if (res && res.ok && res.filename) personSelected.add(res.filename);
+        } catch (err) {
+            log(`Could not upload ${f.name}: ${err?.message || err}`, "warn");
+        }
+    }
+    await loadReferenceImages();
+    renderPersonGrid();
+}
+
+async function createPerson() {
+    const name = (($("person-name") || {}).value || "").trim();
+    const desc = (($("person-desc") || {}).value || "").trim();
+    if (!name) { toast("Give the person a name first.", "error"); return; }
+    const refs = Array.from(personSelected);
+    if (!refs.length && !desc) { toast("Add a photo or a description (or both).", "error"); return; }
+    const body = {
+        name,
+        appearance: desc,
+        reference_images: refs,
+        // The first photo becomes the face reference (ReActor face swap).
+        face_reference: refs.length ? refs[0] : "",
+    };
+    const res = await api("/api/characters", { method: "POST", body: JSON.stringify(body) });
+    if (!res || !res.id) { toast(`Could not create the person: ${(res && res.error) || "unknown error"}`, "error"); return; }
+    toast(`Person '${name}' created — use "Generate with this character" on its card.`, "ok");
+    log(`Person Builder created character '${name}' (id=${res.id}, ${refs.length} photo(s)).`, "ok");
+    closePersonBuilder();
+    if (typeof refreshCharacters === "function") refreshCharacters();
 }
 
 // BRIDGES to init()-scoped functions (fix 2026-09-22, seen live): submitFeedback
@@ -10668,6 +10770,7 @@ async function init() {
                     // the SCENE START (img2img) or the FACE SWAP source.
                     ...(state.referenceImage && state.referenceMode === "start" ? { reference_image: state.referenceImage } : {}),
                     ...(state.referenceImage && state.referenceMode === "face" ? { face_reference: state.referenceImage } : {}),
+                    ...(state.referenceImage && state.referenceMode === "pose" ? { control_reference: state.referenceImage } : {}),
                 }),
             });
             pendingAssistantImageData = null;
@@ -11032,6 +11135,7 @@ async function init() {
                             strict_gpu: strictGpu,
                             reference_image: state.referenceMode === "start" ? (state.referenceImage || "") : "",
                             face_reference: state.referenceMode === "face" ? (state.referenceImage || "") : "",
+                            control_reference: state.referenceMode === "pose" ? (state.referenceImage || "") : "",
                         }),
                     });
                     if (res && res.run_id) {
@@ -11177,6 +11281,8 @@ async function init() {
     initReferenceImage();
     // TRAIN A PERSON (Stage 3, 2026-10-02): wire the training window.
     initTraining();
+    // PERSON BUILDER (Stage 5, 2026-10-02): wire the create-a-person window.
+    initPersonBuilder();
 
     // ---- Experimentation (manual batch mode, user mandate 2026-08-25) ----
     // REWORKED (user mandate 2026-09-23): clicking 🧪 opens a small textbox for

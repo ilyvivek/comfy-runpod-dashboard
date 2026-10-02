@@ -375,6 +375,7 @@
                     <div class="card-title-row">
                         <h2 class="card-title"><span class="title-accent"></span>Characters</h2>
                         <div class="character-actions-row">
+                            <button class="btn btn-ghost btn-small" id="btn-person-builder" title="Create a whole person from a photo, a description, or both — one simple screen">🧑 Create a person</button>
                             <button class="btn btn-ghost btn-small" id="btn-train-person" title="Train a LoRA of a person from their photos — the most reliable way to keep the same face and body">🎓 Train a person</button>
                             <button class="btn btn-primary btn-small" id="btn-character-new">+ New character</button>
                         </div>
@@ -710,6 +711,40 @@
                 <div class="training-progress" id="training-progress" hidden>
                     <p class="hint" id="training-status-line">Starting…</p>
                     <pre class="training-log" id="training-log"></pre>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================== PERSON BUILDER (Stage 5, 2026-10-02) =====================
+         One simple screen: create a whole person from a photo, a description, or
+         both. Saves a Character (the existing locked-person record) so it is
+         reusable, and the existing "Generate with this character" button works. -->
+    <div class="feedback-overlay" id="person-overlay" hidden>
+        <div class="feedback-modal glass training-modal">
+            <div class="feedback-header">
+                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Create a person</h2>
+                <div class="prompt-header-actions">
+                    <button class="btn btn-ghost btn-small" id="person-close" title="Close">✕</button>
+                </div>
+            </div>
+            <div class="feedback-main training-main">
+                <p class="hint">Make a whole person — face, body, everything — from a photo, a description, or both. It is saved as a Character you can reuse in every image.</p>
+                <div class="training-form">
+                    <label class="field-label" for="person-name">Name</label>
+                    <input id="person-name" class="input" placeholder="e.g. Sienna">
+                    <label class="field-label" for="person-desc">Description</label>
+                    <input id="person-desc" class="input" placeholder="e.g. a woman with long red hair, athletic build">
+                </div>
+                <p class="hint">Photos (optional — pick one or more; the first becomes the face reference):</p>
+                <div class="reference-upload-row">
+                    <input type="file" id="person-file" accept="image/*" multiple hidden>
+                    <button class="btn btn-ghost btn-small" id="person-upload-btn">⬆ Upload photos</button>
+                    <span class="hint" id="person-photo-count">0 selected</span>
+                </div>
+                <div class="reference-grid" id="person-grid"></div>
+                <div class="training-actions">
+                    <button class="btn btn-primary" id="person-create">Create person</button>
                 </div>
             </div>
         </div>

@@ -1447,6 +1447,7 @@ def build_workflow_from_models(
     denoise: float = 1.0,
     reference_image: str = "",
     face_swap_reference: str = "",
+    control_reference: str = "",
     validate_resolution: bool = True,
 ) -> dict[str, Any]:
     """Build a FRESH text2img API-format graph from the EXACT queued model files.
@@ -1596,6 +1597,50 @@ def build_workflow_from_models(
             "a text encoder (or checkpoint clip), and a VAE (or checkpoint vae). "
             f"Queued types: {sorted(by_type.keys()) or '(none)'}."
         )
+
+    # KREA-2 POSE CONTROLNET (Stage 4, 2026-10-02): when a control (pose) picture
+    # is provided, build the Krea-2 control graph — the EXACT wiring from the
+    # control LoRA's own example workflow (see backend/control_net.py). This is
+    # a DIFFERENT graph shape (Krea2OstrisEditModelPatch + TextEncodeKrea2OstrisEdit
+    # + FluxKontextMultiReferenceLatentMethod + DWPreprocessor), so it returns
+    # early. It needs a Krea-2 diffusion model + its Qwen3-VL encoder + VAE.
+    if control_reference:
+        from backend.control_net import CONTROL_LORA_FILENAME, DWPOSE_DEFAULTS
+        if not diffusion:
+            raise ValueError(
+                "The pose ControlNet needs a Krea-2 diffusion model (UNETLoader) queued — "
+                f"queued types: {sorted(by_type.keys()) or '(none)'}."
+            )
+        cg: dict[str, Any] = {}
+        cg["4"] = {"class_type": "UNETLoader", "inputs": {"unet_name": diffusion[0]["filename"], "weight_dtype": "default"}}
+        cg["10"] = {"class_type": "CLIPLoader", "inputs": {"clip_name": text_encoders[0]["filename"], "type": _clip_loader_type(text_encoders[0]["filename"])}}
+        cg["11"] = {"class_type": "VAELoader", "inputs": {"vae_name": vaes[0]["filename"]}}
+        cg["12"] = {"class_type": "Krea2OstrisEditModelPatch", "inputs": {"model": ["4", 0]}}
+        cg["13"] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["12", 0], "lora_name": CONTROL_LORA_FILENAME, "strength_model": 1.0}}
+        cg["20"] = {"class_type": "LoadImage", "inputs": {"image": control_reference}}
+        cg["21"] = {"class_type": "DWPreprocessor", "inputs": {"image": ["20", 0], **DWPOSE_DEFAULTS}}
+        cg["22"] = {"class_type": "FluxKontextImageScale", "inputs": {"image": ["21", 0]}}
+        cg["23"] = {"class_type": "GetImageSize", "inputs": {"image": ["22", 0]}}
+        cg["5"] = {"class_type": "EmptyLatentImage", "inputs": {"width": ["23", 0], "height": ["23", 1], "batch_size": 1}}
+        cg["6"] = {"class_type": "TextEncodeKrea2OstrisEdit", "inputs": {"clip": ["10", 0], "prompt": prompt, "vae": ["11", 0], "image1": ["22", 0]}}
+        cg["7"] = {"class_type": "TextEncodeKrea2OstrisEdit", "inputs": {"clip": ["10", 0], "prompt": negative_prompt, "vae": ["11", 0], "image1": ["22", 0]}}
+        cg["24"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": ["6", 0]}}
+        cg["25"] = {"class_type": "FluxKontextMultiReferenceLatentMethod", "inputs": {"conditioning": ["7", 0]}}
+        cg["3"] = {
+            "class_type": "KSampler",
+            "inputs": {
+                "seed": seed, "steps": steps, "cfg": cfg,
+                "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0,
+                "model": ["13", 0], "positive": ["24", 0], "negative": ["25", 0], "latent_image": ["5", 0],
+            },
+        }
+        cg["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": ["11", 0]}}
+        cg["9"] = {"class_type": "SaveImage", "inputs": {"filename_prefix": "ComfyRunPod", "images": ["8", 0]}}
+        logger.info(
+            "[RecipeLib] Built a KREA-2 POSE CONTROLNET workflow: control image '%s' -> DWPreprocessor -> TextEncodeKrea2OstrisEdit; control LoRA '%s' on the model; %d step(s), cfg %s.",
+            control_reference, CONTROL_LORA_FILENAME, steps, cfg,
+        )
+        return cg
 
     # LoRA chain (each LoRA wraps the previous model/clip).
     next_id = 9001

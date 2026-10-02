@@ -604,6 +604,10 @@ class GenerateRequest(BaseModel):
     # job can do img2img AND a face swap, or a face swap alone on a normal
     # text2img.
     face_reference: str = ""
+    # CONTROL REFERENCE (Stage 4, user request 2026-10-02): the stored filename
+    # of a picture whose POSE the generation should follow (Krea-2 pose
+    # ControlNet). "" = no pose control.
+    control_reference: str = ""
 
 
 # ------------------------------------------------------------------ Lifecycle failsafes
@@ -1514,6 +1518,23 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 finally:
                     await _face_client.close()
                 logger.info("[Server] Face reference '%s' uploaded to the pod as '%s' (ReActor face swap).", req.face_reference, face_pod_name)
+            # CONTROL REFERENCE (Stage 4, 2026-10-02): upload the pose picture;
+            # the builder puts it through DWPreprocessor into the Krea-2 control
+            # graph. The control LoRA + node packs must be on the pod (the queue
+            # path adds them to the job's model set; the launch path adds them
+            # to the bootstrap — see backend/control_net.py).
+            control_pod_name = ""
+            if req.control_reference:
+                from backend.reference_images import reference_image_path as _cip
+                _ctrl_local = _cip(req.control_reference)
+                if not _ctrl_local:
+                    raise HTTPException(status_code=400, detail=f"Control reference image '{req.control_reference}' was not found in the local store.")
+                _ctrl_client = ComfyClient(runpod_manager.state.proxy_base_url)
+                try:
+                    control_pod_name = await _ctrl_client.upload_image(_ctrl_local)
+                finally:
+                    await _ctrl_client.close()
+                logger.info("[Server] Control reference '%s' uploaded to the pod as '%s' (Krea-2 pose ControlNet).", req.control_reference, control_pod_name)
             queued = [dict(m) for m in queued_source]
             if not queued:
                 logger.error("[Server] No workflow selected and no models queued — cannot build a workflow. Queue models first (add_model / use_recipe).")
@@ -1558,6 +1579,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 denoise=float(_p.get("denoise") or 1.0),
                 reference_image=ref_pod_name,
                 face_swap_reference=face_pod_name,
+                control_reference=control_pod_name,
             )
             logger.info("[Server] Generation from FRESH WORKFLOW built from the %d queued model(s) (no pre-existing workflow selected).", len(queued))
         else:
@@ -2734,6 +2756,10 @@ class AgentRunStartRequest(BaseModel):
     # a picture whose FACE is swapped onto the generated image (ReActor
     # post-process). "" = no face swap.
     face_reference: str = ""
+    # CONTROL REFERENCE (Stage 4, user request 2026-10-02): the stored filename
+    # of a picture whose POSE the generation follows (Krea-2 pose ControlNet).
+    # "" = no pose control.
+    control_reference: str = ""
 
 
 class AgentApprovalRequest(BaseModel):
@@ -2774,6 +2800,7 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
         strict_gpu=req.strict_gpu,
         reference_image=req.reference_image,
         face_reference=req.face_reference,
+        control_reference=req.control_reference,
     )
     logger.info("[Server] Agent run started: %s (plan=%d step(s) — %s, goal=%.60s, user GPU: %s, pre-built image: %s, strict GPU: %s).",
                 result.get("run_id"), len(req.plan),

@@ -3551,30 +3551,55 @@ already seen images that show the change works and explicitly tells the AI to
 save it, that counts as the confirmation. A change that images cannot prove (a
 name, a URL fact, a wording fix) does not need this flow.
 
-## 21. Reference images — img2img (user request 2026-10-02)
+## 21. Reference images — the four ways to use a picture (user request 2026-10-02)
 
 The user can attach a REFERENCE PICTURE in the AI panel (the 🖼 button next to
 the chat box). The picture is stored locally (the app's reference_images store)
-and its filename rides with every agent run. When a reference picture is
-attached, the app uploads it to the pod and the generation STARTS FROM that
-picture (img2img) instead of an empty canvas.
+and its filename rides with every agent run. The chip next to the chat box
+chooses HOW the picture is used — the app applies the chosen mode to every
+generation in the run, so the AI does NOT need to name the attached picture.
 
-- The AI does NOT need to name the attached picture — the app applies it
-  automatically to every generation in the run.
-- The AI controls HOW MUCH changes with the "denoise" value in the
-  enqueue_generation params: a LOW value (about 0.4-0.6) keeps the picture's
-  look, pose, and composition; a HIGH value (about 0.7-0.9) lets the prompt
-  change more. When the user asks to copy a face, body, or pose, use a low
-  denoise and describe the scene in the prompt.
-- To use a DIFFERENT stored reference picture for one job, put its stored
-  filename in the action's top-level "reference_image" field.
-- The app builds the img2img graph as LoadImage -> ImageScale -> VAEEncode ->
-  KSampler (the sampler starts from the encoded picture). The canvas follows
-  the same resolution rules as text2img.
+The four ways (all verified live 2026-10-02):
+
+1. START FROM IT (img2img) — the generation begins from the picture instead of
+   an empty canvas. The AI controls HOW MUCH changes with the "denoise" value
+   in the enqueue_generation params: a LOW value (about 0.4-0.6) keeps the
+   picture's look, pose, and composition; a HIGH value (about 0.7-0.9) lets the
+   prompt change more. The app builds LoadImage -> ImageScale -> VAEEncode ->
+   KSampler, and the canvas MATCHES the picture's shape (a portrait stays a
+   portrait). This copies the picture's COMPOSITION — it is the wrong tool for
+   "the same person in a NEW scene".
+2. SWAP THIS FACE (ReActor) — the picture's FACE is placed onto the finished
+   image. It is a post-process that works with ANY model, so it is the quick
+   way to put a specific face into a new scene. The app builds
+   LoadImage -> ReActorFaceSwap -> SaveImage. The pod needs the ReActor node
+   pack + the inswapper_128 + buffalo_l model files (the app adds them
+   automatically).
+3. MATCH THIS POSE (Krea-2 pose ControlNet) — the generation follows the
+   picture's body pose. It needs a Krea-2 diffusion model and two extra node
+   packs (comfyui_controlnet_aux + comfyui-krea2-ostris-edit) plus the
+   krea2_turbo_openpose_controlnet LoRA; the app adds them automatically. This
+   is EXPERIMENTAL.
+4. TRAIN A PERSON (LoRA) — the user trains a small add-on model from photos of
+   a person in the Characters view ("Train a person"). It is a LONG PAID GPU
+   session and ONLY the user can start it — the AI can explain it and point to
+   the button, but can NEVER start a training. When it finishes, the trained
+   LoRA is saved into the model library automatically.
+
+To use a DIFFERENT stored picture for one job, put its stored filename in the
+action's top-level "reference_image" field (start from it), "face_reference"
+field (swap its face), or "control_reference" field (match its pose).
+
+CREATING A PERSON (Person Builder): the user can create a whole person from a
+photo, a description, or both, in the Characters view ("Create a person"). When
+the user asks the AI to create a character from an attached picture, the AI
+proposes create_character with the picture's stored filename in
+"reference_images" AND in "face_reference" (so the face is kept in every image),
+and writes the appearance block from what the picture shows.
 
 WHAT THIS CAN AND CANNOT DO (architecture fact, verified 2026-10-02): Krea-2 is
 a 12-billion-parameter diffusion transformer (a DiT), NOT a Flux model — it
 pairs with a Qwen3-VL text encoder and a Qwen-Image VAE. Reference-image tools
-are architecture-specific: img2img works with ANY model (including Krea-2), but
-ControlNet / IPAdapter / PuLID / Redux need a version built for the model's
-architecture. Do NOT assume a Flux or SDXL tool runs on Krea-2.
+are architecture-specific: img2img and the ReActor face swap work with ANY model
+(including Krea-2); the pose ControlNet needs a Krea-2 build (it exists — see
+above); a Flux or SDXL tool does NOT run on Krea-2.
