@@ -370,7 +370,10 @@
                 <div class="glass card">
                     <div class="card-title-row">
                         <h2 class="card-title"><span class="title-accent"></span>Characters</h2>
-                        <button class="btn btn-primary btn-small" id="btn-character-new">+ New character</button>
+                        <div class="character-actions-row">
+                            <button class="btn btn-ghost btn-small" id="btn-train-person" title="Train a LoRA of a person from their photos — the most reliable way to keep the same face and body">🎓 Train a person</button>
+                            <button class="btn btn-primary btn-small" id="btn-character-new">+ New character</button>
+                        </div>
                     </div>
                     <p class="hint">A character is a locked person — the same face and body in every image. Stored locally; the pod only ever receives a prompt + a model set.</p>
                     <div id="characters-list"></div>
@@ -645,6 +648,52 @@
                 </div>
                 <div class="reference-grid" id="reference-grid"></div>
                 <p class="hint" id="reference-empty" hidden>No reference pictures yet — upload one above.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================== TRAIN A PERSON (Stage 3, 2026-10-02) =====================
+         Train a LoRA of a person from their photos on a dedicated pod. This is a
+         LONG PAID GPU session — it starts ONLY when the user clicks Start here.
+         The finished LoRA is saved into the model library automatically. -->
+    <div class="feedback-overlay" id="training-overlay" hidden>
+        <div class="feedback-modal glass training-modal">
+            <div class="feedback-header">
+                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Train a person</h2>
+                <div class="prompt-header-actions">
+                    <button class="btn btn-ghost btn-small" id="training-close" title="Close">✕</button>
+                </div>
+            </div>
+            <div class="feedback-main training-main">
+                <p class="hint">Train a small add-on model (a LoRA) from photos of a person. It is the most reliable way to keep the same face AND body in every image. <strong>This is a long paid GPU session</strong> — it runs only when you click Start, and the pod stops automatically when training finishes.</p>
+                <div class="training-form">
+                    <label class="field-label" for="training-name">Name</label>
+                    <input id="training-name" class="input" placeholder="e.g. sienna">
+                    <label class="field-label" for="training-trigger">Trigger word</label>
+                    <input id="training-trigger" class="input" placeholder="defaults to the name">
+                    <label class="field-label" for="training-caption">Description (optional)</label>
+                    <input id="training-caption" class="input" placeholder="e.g. a woman with long red hair">
+                    <label class="field-label" for="training-steps">Training steps</label>
+                    <input id="training-steps" class="input input-inline" type="number" min="500" max="6000" step="100" value="2000">
+                    <label class="field-label" for="training-gpu">GPU</label>
+                    <select id="training-gpu" class="input"></select>
+                </div>
+                <p class="hint" id="training-estimate">Pick photos and a GPU to see the cost estimate.</p>
+                <p class="hint">Photos (pick 5-15 clear, well-lit, front-facing pictures):</p>
+                <div class="reference-upload-row">
+                    <input type="file" id="training-file" accept="image/*" multiple hidden>
+                    <button class="btn btn-ghost btn-small" id="training-upload-btn">⬆ Upload photos</button>
+                    <span class="hint" id="training-photo-count">0 selected</span>
+                </div>
+                <div class="reference-grid" id="training-grid"></div>
+                <div class="training-actions">
+                    <button class="btn btn-primary" id="training-start">Start training</button>
+                    <button class="btn btn-ghost" id="training-cancel" hidden>Cancel training</button>
+                </div>
+                <div class="training-progress" id="training-progress" hidden>
+                    <p class="hint" id="training-status-line">Starting…</p>
+                    <pre class="training-log" id="training-log"></pre>
+                </div>
             </div>
         </div>
     </div>

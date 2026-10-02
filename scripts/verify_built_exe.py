@@ -648,13 +648,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the AI omitted the settings from the enqueue params (the queue rebuilt with
         # Flux-era defaults) and emitted add_model as separate cards beside a plan
         # (build_workflow found an empty queue). Both fixed via AI instructions only.
-        ("enqueue params carry settings rule (2026-09-25)", "AND every numeric setting you chose", "string"),
+        ("enqueue params carry settings rule (2026-10-02)", "enqueue_generation params MUST repeat", "string"),
         ("add_model inside the plan rule (2026-09-25)", "The add_model steps MUST be INSIDE the plan too", "string"),
         # 2026-09-25 (bug fix, seen live run ag_29b8110bc31a): the AI put the
         # prompt only in set_prompt, so the enqueue job's params had NO prompt
         # and the queue built an EMPTY-prompt graph (a random image). The job
         # must be self-contained.
-        ("enqueue job must carry the prompt (2026-09-25)", "THE ENQUEUE JOB MUST BE SELF-CONTAINED", "string"),
+        ("every enqueue job carries its own complete settings (2026-10-02)", "EVERY ENQUEUE JOB CARRIES ITS OWN COMPLETE SETTINGS", "string"),
         ("json_repair fallback for broken plans (2026-09-21)", "_repair_json", "name"),
         # 2026-09-26 (user request): the PROMPT VIEWER — every user message is a
         # button that shows the exact prompt sent to the AI, as collapsible named
@@ -1544,6 +1544,16 @@ def main() -> int:
         # copies (backend + dist synced).
         ("dist/assistant_knowledge.md", "PROVE IT WITH IMAGES BEFORE ANY PERMANENT EDIT"),
         ("dist/assistant_guidelines.md", "PROVE IT WITH IMAGES BEFORE ANY PERMANENT EDIT"),
+        # 2026-10-02 (user mandate, seen live): EVERY enqueue job must carry its
+        # own complete settings — the build_workflow settings never reach the
+        # queued jobs. The rule lives in the knowledge mirror + both guidelines
+        # copies (backend + dist synced).
+        ("dist/assistant_knowledge.md", "EVERY ENQUEUE JOB CARRIES ITS OWN COMPLETE SETTINGS"),
+        ("dist/assistant_knowledge.md", "settings NEVER reach the queued jobs"),
+        ("dist/assistant_guidelines.md", "the build_workflow settings never reach the queued jobs"),
+        ("backend/assistant_guidelines.md", "the build_workflow settings never reach the queued jobs"),
+        ("dist/assistant_guidelines.md", "EVERY JOB CARRIES ITS OWN SETTINGS"),
+        ("backend/assistant_guidelines.md", "EVERY JOB CARRIES ITS OWN SETTINGS"),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
     # user deleted dist/assistant_guidelines.md + dist/assistant_knowledge.md

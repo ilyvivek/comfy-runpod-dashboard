@@ -217,6 +217,206 @@ function initReferenceImage() {
     updateReferenceChip();
 }
 
+/* ===================== TRAIN A PERSON (Stage 3, 2026-10-02) =====================
+   Train a LoRA of a person from their photos on a dedicated pod. USER-TRIGGERED
+   ONLY — nothing starts until the user clicks Start training. The finished LoRA
+   is saved into the model library automatically. */
+let trainingSelected = new Set();
+let trainingPollTimer = null;
+
+function initTraining() {
+    const open = $("btn-train-person");
+    if (open) open.addEventListener("click", openTraining);
+    const close = $("training-close");
+    if (close) close.addEventListener("click", closeTraining);
+    const ov = $("training-overlay");
+    if (ov) ov.addEventListener("click", (ev) => { if (ev.target === ov) closeTraining(); });
+    const up = $("training-upload-btn");
+    const file = $("training-file");
+    if (up && file) up.addEventListener("click", () => file.click());
+    if (file) file.addEventListener("change", () => { uploadTrainingFiles(file.files); file.value = ""; });
+    const start = $("training-start");
+    if (start) start.addEventListener("click", startTraining);
+    const cancel = $("training-cancel");
+    if (cancel) cancel.addEventListener("click", cancelTraining);
+    const steps = $("training-steps");
+    if (steps) steps.addEventListener("input", updateTrainingEstimate);
+    const gpu = $("training-gpu");
+    if (gpu) gpu.addEventListener("change", updateTrainingEstimate);
+    const name = $("training-name");
+    if (name) name.addEventListener("input", () => {
+        const trig = $("training-trigger");
+        if (trig && !trig.dataset.touched) trig.value = name.value.trim().toLowerCase();
+    });
+    const trig = $("training-trigger");
+    if (trig) trig.addEventListener("input", () => { trig.dataset.touched = "1"; });
+}
+
+function openTraining() {
+    const ov = $("training-overlay");
+    if (!ov) return;
+    ov.hidden = false;
+    populateTrainingGpus();
+    loadReferenceImages().then(() => renderTrainingGrid());
+    pollTrainingStatus();
+}
+
+function closeTraining() {
+    const ov = $("training-overlay");
+    if (ov) ov.hidden = true;
+    if (trainingPollTimer) { clearTimeout(trainingPollTimer); trainingPollTimer = null; }
+}
+
+function populateTrainingGpus() {
+    const sel = $("training-gpu");
+    if (!sel) return;
+    const gpus = Array.isArray(state.gpus) ? state.gpus : [];
+    const prev = sel.value;
+    sel.innerHTML = "";
+    const big = gpus.filter((g) => (g.vram_gb || 0) >= 24);
+    const list = big.length ? big : gpus;
+    for (const g of list) {
+        const opt = document.createElement("option");
+        opt.value = g.id || "";
+        const price = g.community_price || g.secure_price || g.cost_per_hr || 0;
+        opt.textContent = `${g.label || g.id} · ${g.vram_gb || "?"} GB · $${Number(price).toFixed(2)}/hr`;
+        opt.dataset.price = String(price);
+        opt.dataset.label = g.label || g.id;
+        sel.appendChild(opt);
+    }
+    if (prev) sel.value = prev;
+    updateTrainingEstimate();
+}
+
+function renderTrainingGrid() {
+    const grid = $("training-grid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    for (const item of referenceImagesCache) {
+        const tile = document.createElement("div");
+        tile.className = "reference-tile" + (trainingSelected.has(item.filename) ? " selected" : "");
+        tile.title = item.filename;
+        const img = document.createElement("img");
+        img.src = `/api/reference-images/${encodeURIComponent(item.filename)}`;
+        img.alt = item.filename;
+        tile.appendChild(img);
+        tile.addEventListener("click", () => {
+            if (trainingSelected.has(item.filename)) trainingSelected.delete(item.filename);
+            else trainingSelected.add(item.filename);
+            renderTrainingGrid();
+        });
+        grid.appendChild(tile);
+    }
+    const count = $("training-photo-count");
+    if (count) count.textContent = `${trainingSelected.size} selected`;
+    updateTrainingEstimate();
+}
+
+async function uploadTrainingFiles(files) {
+    if (!files || !files.length) return;
+    for (const f of files) {
+        try {
+            const dataUrl = await new Promise((resolve, reject) => {
+                const r = new FileReader();
+                r.onload = () => resolve(String(r.result || ""));
+                r.onerror = reject;
+                r.readAsDataURL(f);
+            });
+            const b64 = dataUrl.includes(",") ? dataUrl.split(",", 2)[1] : dataUrl;
+            const res = await api("/api/reference-images", { method: "POST", body: JSON.stringify({ filename: f.name, data_base64: b64 }) });
+            if (res && res.ok && res.filename) trainingSelected.add(res.filename);
+        } catch (err) {
+            log(`Could not upload ${f.name}: ${err?.message || err}`, "warn");
+        }
+    }
+    await loadReferenceImages();
+    renderTrainingGrid();
+}
+
+function updateTrainingEstimate() {
+    const el = $("training-estimate");
+    if (!el) return;
+    const steps = parseInt(($("training-steps") || {}).value || "2000", 10) || 2000;
+    const sel = $("training-gpu");
+    const opt = sel && sel.selectedOptions && sel.selectedOptions[0];
+    const price = opt ? parseFloat(opt.dataset.price || "0") : 0;
+    // ~4 s per step on a 24 GB card is a conservative estimate.
+    const hours = (steps * 4) / 3600;
+    const cost = hours * price;
+    el.textContent = `About ${hours.toFixed(1)} hour(s) of GPU time ≈ $${cost.toFixed(2)} at $${price.toFixed(2)}/hr (a rough estimate — the pod stops the moment training finishes).`;
+}
+
+async function startTraining() {
+    const name = (($("training-name") || {}).value || "").trim();
+    const trigger = (($("training-trigger") || {}).value || "").trim();
+    const caption = (($("training-caption") || {}).value || "").trim();
+    const steps = parseInt(($("training-steps") || {}).value || "2000", 10) || 2000;
+    const sel = $("training-gpu");
+    const opt = sel && sel.selectedOptions && sel.selectedOptions[0];
+    if (!name) { toast("Give the person a name first.", "error"); return; }
+    if (trainingSelected.size < 3) { toast("Pick at least 3 photos (5-15 is best).", "error"); return; }
+    if (!opt || !opt.value) { toast("Pick a GPU for the training pod.", "error"); return; }
+    const body = {
+        name,
+        photo_filenames: Array.from(trainingSelected),
+        trigger_word: trigger,
+        caption,
+        steps,
+        gpu_id: opt.value,
+        gpu_label: opt.dataset.label || opt.value,
+        cost_per_hr: parseFloat(opt.dataset.price || "0"),
+    };
+    const res = await api("/api/training/start", { method: "POST", body: JSON.stringify(body) });
+    if (!res || !res.ok) { toast(`Could not start training: ${(res && res.error) || "unknown error"}`, "error"); return; }
+    toast("Training started — the pod is launching. This takes a while.", "ok");
+    log(`Training started for '${name}' (${trainingSelected.size} photos, ${steps} steps).`, "ok");
+    pollTrainingStatus();
+}
+
+async function cancelTraining() {
+    const res = await api("/api/training/cancel", { method: "POST", body: "{}" });
+    if (res && res.ok) { toast("Training cancelled — the pod is being terminated.", "ok"); }
+    pollTrainingStatus();
+}
+
+async function pollTrainingStatus() {
+    if (trainingPollTimer) { clearTimeout(trainingPollTimer); trainingPollTimer = null; }
+    const ov = $("training-overlay");
+    if (!ov || ov.hidden) return;
+    let st = null;
+    try { st = await api("/api/training/status"); } catch (err) { st = null; }
+    if (st) {
+        const prog = $("training-progress");
+        const line = $("training-status-line");
+        const logEl = $("training-log");
+        const cancel = $("training-cancel");
+        const start = $("training-start");
+        const active = ["launching", "uploading", "training", "downloading"].includes(st.status);
+        if (prog) prog.hidden = st.status === "idle";
+        if (line) {
+            const map = {
+                launching: "Launching the training pod…",
+                uploading: "Uploading the photos…",
+                training: "Training the LoRA…",
+                downloading: "Downloading + saving the finished LoRA…",
+                done: `Done — '${st.lora_filename || st.name}' is in your model library.`,
+                failed: `Failed: ${st.error || "unknown error"}`,
+                cancelled: "Cancelled.",
+                idle: "",
+            };
+            line.textContent = map[st.status] || st.status;
+        }
+        if (logEl) logEl.textContent = st.log_tail || st.last_progress_line || "";
+        if (cancel) cancel.hidden = !active;
+        if (start) start.disabled = active;
+        if (st.status === "done") { toast(`Training finished — '${st.lora_filename}' was added to your library.`, "ok"); }
+        if (st.status === "failed") { toast(`Training failed: ${st.error || "unknown error"}`, "error"); }
+        if (active) trainingPollTimer = setTimeout(pollTrainingStatus, 5000);
+    } else {
+        trainingPollTimer = setTimeout(pollTrainingStatus, 8000);
+    }
+}
+
 // BRIDGES to init()-scoped functions (fix 2026-09-22, seen live): submitFeedback
 // lives at the TOP level but sendAssistantMessage / setPanelOpen are nested
 // inside init(), so a direct call threw "sendAssistantMessage is not defined"
@@ -10842,6 +11042,8 @@ async function init() {
     $("assistant-send").addEventListener("click", sendAssistantMessage);
     // REFERENCE IMAGE (user request 2026-10-02): wire the picker + chip.
     initReferenceImage();
+    // TRAIN A PERSON (Stage 3, 2026-10-02): wire the training window.
+    initTraining();
 
     // ---- Experimentation (manual batch mode, user mandate 2026-08-25) ----
     // REWORKED (user mandate 2026-09-23): clicking 🧪 opens a small textbox for

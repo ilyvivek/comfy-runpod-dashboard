@@ -539,7 +539,7 @@ Guidelines:
 
 Guidelines:
 
-(none learned yet)
+- EVERY JOB CARRIES ITS OWN SETTINGS (standing method rule, user mandate 2026-10-02): the queue worker rebuilds each job's graph from that job's own enqueue params alone — the build_workflow settings never reach the queued jobs, so every enqueue_generation step must carry its own steps, cfg, sampler and scheduler (plus seed and width/height when set). A job that omits them runs on the app's generic fallback and the plan card shows it as model defaults.
 
 ## LoRA usage
 

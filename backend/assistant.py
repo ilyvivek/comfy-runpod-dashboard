@@ -2510,14 +2510,20 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   STEPS. EVERY numeric setting you choose (steps, cfg, sampler, scheduler, seed, lora_strength,
   width, height) rides inside the build_workflow / enqueue_generation params. NEVER emit
   set_steps / set_cfg / set_sampler / set_scheduler / set_seed / set_resolution as plan steps.
-- THE ENQUEUE JOB MUST BE SELF-CONTAINED (HARD RULE): the enqueue_generation params MUST ALSO
-  carry "prompt", "negative_prompt", AND every numeric setting you chose — "steps", "cfg",
-  "sampler", "scheduler" (and "seed" if you set one; plus "width"/"height" if you set a
-  canvas size). The queue worker builds the graph from the JOB's params ALONE, so a
-  job whose params omit the prompt generates an EMPTY prompt (a random image with no subject), and
-  a job whose params omit steps/cfg falls back to generic defaults (a slow, wrong-looking render
-  that can miss the time budget). set_prompt / build_workflow alone are NOT enough — always repeat
-  the prompt, negative_prompt, and the settings inside the enqueue params.
+- EVERY ENQUEUE JOB CARRIES ITS OWN COMPLETE SETTINGS (HARD RULE, user mandate 2026-10-02): the
+  queue worker rebuilds each job's graph from THAT JOB's own params ALONE. The build_workflow
+  step's settings are only for the pre-built graph and NEVER reach the queued jobs. So the
+  enqueue_generation params MUST repeat "prompt", "negative_prompt", AND every numeric setting
+  you chose — "steps", "cfg", "sampler", "scheduler" (and "seed" if you set one; plus
+  "width"/"height" if you set a canvas size). In a plan with several jobs this applies to EVERY
+  job, not only the first. When a job's params do not carry steps or cfg, the app silently runs
+  that image on the generic fallback (a slow, wrong-looking render that misses the time budget),
+  and the plan card shows that image as model defaults; a job whose params omit the prompt renders
+  an empty prompt with no subject. set_prompt / build_workflow alone are NOT enough. BEFORE you
+  emit the block, read the whole plan again and check EVERY enqueue_generation step on its own —
+  each one must carry its own prompt, negative_prompt, steps, cfg, sampler, and scheduler inside
+  its own params (plus seed and width/height when you set them). One job missing them ruins that
+  one image while the others look right.
 - THE ENQUEUE JOB MUST CARRY ITS OWN MODELS (HARD RULE): the enqueue_generation ACTION must
   carry a TOP-LEVEL "models" list — a SIBLING of "params" and "intent", NOT inside "params".
   Each entry is a model object with "filename", "type" (the exact ComfyUI folder), and "url".

@@ -1563,11 +1563,16 @@ set_prompt → set_negative_prompt → add_model (real URLs) → build_workflow 
   approval cards alongside a generation plan. The plan runs AUTONOMOUSLY (no card
   approval), so a plan whose models are separate cards finds an EMPTY queue at
   build_workflow and fails.
-- THE ENQUEUE JOB IS SELF-CONTAINED: the enqueue_generation params MUST repeat
-  the prompt, the negative_prompt, AND the numeric settings you chose (steps /
-  cfg / sampler / scheduler; plus width / height if you set a canvas size) —
-  the queue worker builds the graph from the JOB's params ALONE,
-  so anything omitted falls back to generic defaults.
+- EVERY ENQUEUE JOB CARRIES ITS OWN COMPLETE SETTINGS (HARD RULE, user mandate
+  2026-10-02): the enqueue_generation params MUST repeat the prompt, the
+  negative_prompt, AND the numeric settings you chose (steps / cfg / sampler /
+  scheduler; plus seed and width / height if you set them). The queue worker
+  rebuilds each job's graph from THAT JOB's params ALONE — the build_workflow
+  settings NEVER reach the queued jobs. In a plan with several jobs this applies
+  to EVERY job, not only the first: before you emit the block, check EVERY
+  enqueue_generation step on its own. A job missing steps or cfg runs on the
+  app's generic fallback (a slow, wrong-looking render), and the plan card shows
+  it as model defaults.
 
 ### PLAN FORMAT (HARD RULE, 2026-09-21)
 
@@ -2619,7 +2624,10 @@ an expert. Read it before proposing any plan that generates an image.
   SELF-CONTAINED — its OWN `models` list (type/url/filename) and its OWN
   `params` (prompt / negative_prompt / steps / cfg / seed / sampler /
   scheduler / width / height / lora_strength). Jobs may use DIFFERENT models
-  and settings from each other. The queue worker runs them one after another
+  and settings from each other. EVERY job repeats its own COMPLETE params — the
+  build_workflow settings never reach the queued jobs, so no job may rely on
+  another job's settings or on the build_workflow's settings (user mandate
+  2026-10-02). The queue worker runs them one after another
   on the SAME pod; the pod stays up until the queue drains, then an AI-started
   pod auto-terminates ($0-idle guarantee).
 - **PER-JOB MODELS (the key difference from the old flow):** each
