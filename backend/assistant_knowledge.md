@@ -1303,6 +1303,13 @@ the future-experiment ideas you will NOT run this batch as `edit` proposals
 instructions). Without this fetch you cannot see the current open questions and
 will not propose new ones.
 
+THE OPEN-QUESTIONS EDIT SHAPE IS FIXED (2026-10-02): an open_questions edit is
+ALWAYS the structured form (op "add"/"remove", a `section`, a `kind`, the
+`text`) — NEVER a find/replace; a find/replace aimed at open_questions renders
+an empty card and is discarded. And a pending approval card is LOST when the pod
+is terminated (the app clears pending cards), so an edit you proposed but the
+user did not approve is gone — fetch open_questions and re-propose it if missing.
+
 EXPERIMENTS ARE INDEPENDENT (HARD RULE, user mandate 2026-09-27): the VARIABLE
 of a batch comes from the CURRENT request + the open questions ONLY.
 NEVER fetch or reuse a PAST experiment's subject, character, model, seed,

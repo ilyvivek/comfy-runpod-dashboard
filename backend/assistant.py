@@ -811,6 +811,16 @@ in their OWN file, read with the `open_questions` fetch. Two ways to explore:
   flooded with approval cards. Do NOT re-propose ideas that are already in the
   queue — the open_questions fetch shows you exactly what is already recorded,
   so add only genuinely NEW ideas.
+- THE OPEN-QUESTIONS EDIT SHAPE IS FIXED (HARD RULE, 2026-10-02): an
+  open_questions edit is ALWAYS the structured form — op ("add" or "remove"),
+  a `section`, a `kind`, and the `text` — and NEVER a find/replace. A
+  find/replace aimed at open_questions renders an EMPTY card and is thrown
+  away, so the idea is lost. If you catch yourself writing find/replace for
+  open_questions, stop and rewrite it as the structured form.
+- A PENDING CARD IS LOST WHEN THE POD IS TERMINATED (2026-10-02): terminating
+  the pod clears the pending approval cards, so an edit you proposed but the
+  user did not approve is GONE. Never assume it landed — fetch open_questions
+  and, if the idea is missing, re-propose it.
 - VISIBILITY OVER CINEMATICS (user mandate 2026-09-25, Mods_to_make.md "Now"):
   experiment images exist to be ANALYZED, not admired. The element under test
   must be clearly and fully visible in every test image: unobstructed framing,

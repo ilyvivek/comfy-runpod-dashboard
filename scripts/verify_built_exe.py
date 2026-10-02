@@ -528,6 +528,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # permanent change landed before any image at the new size existed. The
         # LIVE Tier 0 now carries the prove-it-with-images rule.
         ("prove it with images rule (2026-10-01)", "PROVE IT WITH IMAGES BEFORE ANY PERMANENT EDIT", "string"),
+        # 2026-10-02 (seen live 08:45-08:47): the AI's open_questions edit
+        # retry used a find/replace shape (renders an empty card) and a pending
+        # card was lost when the pod was terminated. The LIVE Tier 0 now fixes
+        # the open-questions edit shape and adds the re-propose rule.
+        ("open-questions edit shape fixed (2026-10-02)", "THE OPEN-QUESTIONS EDIT SHAPE IS FIXED", "string"),
+        ("pending card lost on pod terminate (2026-10-02)", "A PENDING CARD IS LOST WHEN THE POD IS TERMINATED", "string"),
         # 2026-09-28 (Mods_to_make.md line 7): characters/body types are NEVER
         # used unless the user explicitly asks.
         ("characters never used unless asked (2026-09-28)", "NEVER USE A CHARACTER OR BODY TYPE UNLESS THE USER ASKS", "string"),
@@ -1554,6 +1560,12 @@ def main() -> int:
         ("backend/assistant_guidelines.md", "the build_workflow settings never reach the queued jobs"),
         ("dist/assistant_guidelines.md", "EVERY JOB CARRIES ITS OWN SETTINGS"),
         ("backend/assistant_guidelines.md", "EVERY JOB CARRIES ITS OWN SETTINGS"),
+        # 2026-10-02 (seen live 08:45-08:47): the open-questions edit shape +
+        # the pending-card-lost rule in the knowledge mirror and both guidelines
+        # files (backend + dist synced).
+        ("dist/assistant_knowledge.md", "THE OPEN-QUESTIONS EDIT SHAPE IS FIXED (2026-10-02)"),
+        ("dist/assistant_guidelines.md", "fields are op, section, kind and text"),
+        ("backend/assistant_guidelines.md", "fields are op, section, kind and text"),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
     # user deleted dist/assistant_guidelines.md + dist/assistant_knowledge.md
