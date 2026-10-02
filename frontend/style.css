@@ -4238,6 +4238,37 @@ body.resizing .topbar { transition: none; }
     border-radius: 8px; width: 22px; height: 22px; cursor: pointer; font-size: 12px; line-height: 1;
 }
 
+/* ---------- FACE IDENTITIES ("Use these people", user request 2026-10-02) ----------
+   Two additions, both using the tokens already established above:
+   the emerald accent (52, 211, 153) for a chosen item, the 12px radius, the
+   rgba(255,255,255,.05) surface and the rgba(255,255,255,.10) hairline border.
+   1. .reference-slot  — the number badge on a chosen photo in the picker. It is
+      the ONLY way the user can tell which person lands on which face, so it
+      carries the accent and sits bottom-LEFT (away from the delete ✕ top-right).
+   2. .assistant-reference-people — the row of mini faces inside the chat chip. */
+.reference-tile .reference-slot {
+    position: absolute; left: 4px; bottom: 4px;
+    min-width: 20px; height: 20px; padding: 0 5px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(52, 211, 153, 0.92); color: #04110c;
+    border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 1;
+    pointer-events: none;
+}
+.assistant-reference-people { display: flex; align-items: center; gap: 6px; }
+.assistant-reference-people[hidden] { display: none; }
+.assistant-reference-person-slot { position: relative; display: block; line-height: 0; }
+.assistant-reference-person {
+    width: 30px; height: 30px; object-fit: cover; border-radius: 9px; display: block;
+    border: 1px solid rgba(52, 211, 153, 0.55);
+}
+.assistant-reference-person-badge {
+    position: absolute; right: -3px; bottom: -3px;
+    min-width: 15px; height: 15px; padding: 0 4px;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(52, 211, 153, 0.95); color: #04110c;
+    border-radius: 999px; font-size: 9.5px; font-weight: 700; line-height: 1;
+}
+
 /* TRAIN A PERSON (Stage 3, 2026-10-02) — matches the reference modal's glass look. */
 .training-modal { width: min(760px, 94vw); max-height: 88vh; }
 .training-main { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }

@@ -24,6 +24,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.generation_queue": [
         # 2026-10-02 (reference-image feature): a job carries a reference image.
         ("reference-image job field (2026-10-02)", "reference_image", "string"),
+        # 2026-10-02 ("images with other people"): a job carries an ORDERED list of
+        # the real people to place in the image.
+        ("face-identities job field (2026-10-02)", "face_identities", "string"),
         # 2026-09-27 (fix, seen live): the queue no longer treats "the file never
         # appeared on a pod that is gone" as a dead URL — it skips the repair
         # entirely when no pod is running.
@@ -157,6 +160,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("time-lock window (2026-10-02)", "America/Chicago", "string"),
         ("time-lock fail-open (2026-10-02)", "staying unlocked (fail-open)", "string"),
         ("time-lock watchdog (2026-10-02)", "terminating every pod", "string"),
+        # 2026-10-02 (user: "make the app 24hrs"): the window is now 0-24, so the
+        # app NEVER locks. Putting the two constants back to 18/21 restores 6-9pm.
+        ("time-lock 24-hour window (2026-10-02)", "WINDOW CHANGED TO 24 HOURS", "string"),
     ],
     "backend.runpod_manager": [
         # 2026-10-02 (Mods_to_make.md line 17): terminate EVERY pod on the
@@ -354,6 +360,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-10-02 (reference-image feature): the agent carries the user's
         # attached reference image into every generation.
         ("reference-image server state (2026-10-02)", "_server_reference_image", "name"),
+        # 2026-10-02 ("images with other people"): the agent carries the ORDERED
+        # list of real people into every generation of the run.
+        ("face-identities server state (2026-10-02)", "_server_face_identities", "name"),
         # 2026-09-25 (user-approved plan): visual-taste actions refused inside
         # autonomous plans (they are approval-gated cards).
         ("visual-taste plan refusal (2026-09-25)", "cannot run inside an autonomous plan", "string"),
@@ -427,6 +436,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # API calls (HTTP 423) outside the window; the status endpoint stays open.
         ("time-lock middleware (2026-10-02)", "The app is time-locked outside 6:00pm-9:00pm America/Chicago.", "string"),
         ("time-lock status endpoint (2026-10-02)", "/api/time-lock/status", "string"),
+        # 2026-10-02 ("images with other people"): the generate endpoint uploads
+        # EVERY attached identity picture to the pod, in order.
+        ("identity upload loop (2026-10-02)", "Identity picture %d of %d", "string"),
         # 2026-10-02 (Mods_to_make.md line 17): terminate-all endpoint.
         ("terminate-all endpoint (2026-10-02)", "/api/pods/terminate-all", "string"),
         # 2026-10-02 (reference-image feature): the reference-image endpoints.
@@ -525,6 +537,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.assistant": [
         # 2026-10-02 (Mods_to_make.md line 23): exact OpenRouter token usage.
         ("usage summary (2026-10-02)", "_usage_summary", "name"),
+        # 2026-10-02 ("images with other people"): the LIVE Tier 0 now teaches the
+        # four ways a picture can be used plus the multi-person rule. These are
+        # markers for the Tier 0 text specifically (NOT the dead legacy strings).
+        ("reference-picture rules (2026-10-02)", "THE PASS-OR-FAIL TEST FOR ANY PICTURE OF PEOPLE", "string"),
+        ("multi-person rule (2026-10-02)", "AN ATTACHED PICTURE PLACES THE FACE, NOT THE BODY", "string"),
+        ("people-list action field (2026-10-02)", "face_identities", "string"),
         ("usage accumulate (2026-10-02)", "_add_usage", "name"),
         ("stream usage request (2026-10-02)", "include_usage", "string"),
         # 2026-10-02 (Mods_to_make.md line 25): opt-in thinking history.
@@ -1221,6 +1239,16 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("face-swap node class (2026-10-02)", "ReActorFaceSwap", "string"),
         ("face-swap model file (2026-10-02)", "inswapper_128.onnx", "string"),
     ],
+    "backend.face_identity": [
+        # 2026-10-02 (user request "images with other people" / "my own body"):
+        # several real people in one image, as a CHAIN of face swaps. Markers are
+        # string constants that sit WHOLLY on one source line (a marker whose
+        # phrase wraps across two lines never matches — AGENTS.md).
+        ("identity normalizer (2026-10-02)", "normalize_identities", "name"),
+        ("identity cap (2026-10-02)", "MAX_IDENTITIES", "name"),
+        ("identity chip label (2026-10-02)", "Use these people", "string"),
+        ("identity log line (2026-10-02)", "real people are placed in this image", "string"),
+    ],
     "backend.control_net": [
         # 2026-10-02 (Stage 4): Krea-2 pose ControlNet — verified identifiers.
         ("control LoRA file (2026-10-02)", "krea2_turbo_openpose_controlnet.safetensors", "string"),
@@ -1237,6 +1265,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # Krea-2 rejected the conditioning), the builder prefers a Krea-2
         # encoder when several are queued, and a mismatch warns pre-spend.
         ("krea2 encoder family test (2026-09-27)", "Qwen3-VL / Krea-2 family encoder", "string"),
+        # 2026-10-02 ("images with other people"): the builder chains ONE face swap
+        # per attached person, each told which face in the image to replace.
+        ("identity chain log (2026-10-02)", "Each one is a chained face swap", "string"),
+        ("identity chain parameter (2026-10-02)", "face_identities", "string"),
         ("text encoder choice log (2026-09-27)", "Text encoder choice: using", "string"),
         ("pre-spend encoder mismatch warning (2026-09-27)", "is NOT recognised as a Krea-2 (Qwen3-VL) encoder", "string"),
         # 2026-09-23 (user-approved plan): per-model knowledge record helpers.

@@ -45,6 +45,8 @@ from typing import Any
 
 import httpx
 
+from backend.face_identity import normalize_identities
+
 logger = logging.getLogger("AgentLoop")
 
 
@@ -1014,12 +1016,17 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # the two face-swap model files AT BOOT (the bootstrap downloads them;
         # a post-boot live-download would work but wastes pod minutes).
         _launch_custom_nodes = _server_custom_nodes()
-        _face_wanted = bool(_server_face_reference) or any(
-            j.get("face_reference") for j in generation_queue.list_jobs()
+        # FACE IDENTITIES ("images with other people", user request 2026-10-02):
+        # a run (or pending job) that places real people's faces needs the same
+        # ReActor node pack + face files at boot as a single face swap — an
+        # identity generation is just a CHAIN of those swaps, one per person.
+        _face_wanted = bool(_server_face_reference) or bool(_server_face_identities) or any(
+            j.get("face_reference") or j.get("face_identities")
+            for j in generation_queue.list_jobs()
         )
         if _face_wanted:
-            from backend.face_swap import augment_launch_for_face_swap
-            models, _launch_custom_nodes = augment_launch_for_face_swap(models, _launch_custom_nodes)
+            from backend.face_identity import augment_launch_for_identity
+            models, _launch_custom_nodes = augment_launch_for_identity(models, _launch_custom_nodes)
         # CONTROLNET (Stage 4, 2026-10-02): a run (or pending job) with a pose
         # reference needs the Krea-2 control LoRA + its two node packs at boot.
         _control_wanted = bool(_server_control_reference) or any(
@@ -1350,6 +1357,12 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             reference_image=str(action.get("reference_image") or _server_reference_image or ""),
             face_reference=str(action.get("face_reference") or _server_face_reference or ""),
             control_reference=str(action.get("control_reference") or _server_control_reference or ""),
+            # FACE IDENTITIES ("images with other people", user request 2026-10-02):
+            # an action may name its own people; otherwise the run's attached
+            # identities apply. Two identities put two real people in one image.
+            face_identities=normalize_identities(
+                action.get("face_identities") or _server_face_identities
+            ),
         )
         return f"Enqueued generation job {job.job_id} (position {generation_queue.pending_count()}) — the pod will generate it when its turn comes."
 
@@ -1736,6 +1749,13 @@ _server_reference_image: str = ""
 # face swap.
 _server_face_reference: str = ""
 
+# FACE IDENTITIES (user request 2026-10-02, "images with other people"): the
+# stored filenames of the REAL PEOPLE to place in the generated image, in
+# face-slot order (the first picture goes on the first face, the second on the
+# second face, and so on). Sent with every agent run; a generation action may
+# name its own. Empty list = no identities. See backend/face_identity.py.
+_server_face_identities: list[str] = []
+
 # CONTROL REFERENCE (Stage 4, user request 2026-10-02): the stored filename of
 # a picture whose POSE the generation follows (Krea-2 pose ControlNet). Sent
 # with every agent run; a generation action may name its own. Empty = no pose
@@ -1753,11 +1773,14 @@ def reset_agent_context() -> None:
     the next generation skipped add_model, then build_workflow failed with
     "No models are queued").
     """
-    global _server_form_state, _server_workflow_id, _server_selected_recipe
+    global _server_form_state, _server_workflow_id, _server_selected_recipe, _server_face_identities
     _server_form_state = {}
     _server_workflow_id = ""
     _server_selected_recipe = ""
-    logger.info("[AgentLoop] Agent context reset (form state, workflow, recipe cleared).")
+    # FACE IDENTITIES (user request 2026-10-02): a stale identity list would put
+    # the WRONG real person into the next image, so it is always cleared here.
+    _server_face_identities = []
+    logger.info("[AgentLoop] Agent context reset (form state, workflow, recipe, face identities cleared).")
 
 
 def _server_custom_nodes() -> list[str]:
@@ -2112,6 +2135,7 @@ async def start_agent_run(
     reference_image: str = "",
     face_reference: str = "",
     control_reference: str = "",
+    face_identities: list[str] | None = None,
 ) -> dict[str, Any]:
     """Create and start an AgentLoop run. Returns {ok, run_id}.
 
@@ -2129,12 +2153,13 @@ async def start_agent_run(
     that pick — a sold-out pick fails honestly instead of silently deploying
     another GPU. The AI has NO control over it.
     """
-    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_reference_image, _server_face_reference, _server_control_reference
+    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_reference_image, _server_face_reference, _server_face_identities, _server_control_reference
     _server_user_gpu_id = str(user_gpu_id or "").strip()
     _server_use_baked_image = bool(use_baked_image)
     _server_strict_gpu = bool(strict_gpu)
     _server_reference_image = str(reference_image or "").strip()
     _server_face_reference = str(face_reference or "").strip()
+    _server_face_identities = normalize_identities(face_identities)
     _server_control_reference = str(control_reference or "").strip()
     run_id = f"ag_{uuid.uuid4().hex[:12]}"
     session = AgentSession(

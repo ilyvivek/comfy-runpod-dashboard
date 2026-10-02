@@ -75,6 +75,7 @@ REM are untouched.
     --hidden-import backend.time_lock ^
     --hidden-import backend.reference_images ^
     --hidden-import backend.face_swap ^
+    --hidden-import backend.face_identity ^
     --hidden-import backend.control_net ^
     --hidden-import backend.lora_training ^
     --hidden-import json_repair ^

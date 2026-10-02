@@ -3598,8 +3598,44 @@ The four ways (all verified live 2026-10-02):
 
 To use a DIFFERENT stored picture for one job, put its stored filename in the
 action's top-level "reference_image" field (start from it), "face_reference"
-field (swap its face), or "control_reference" field (match its pose). The
+field (swap its face), "control_reference" field (match its pose), or
+"face_identities" field (the people list). The
 `reference_images` fetcher lists every stored picture's filename.
+
+USE THESE PEOPLE — SEVERAL REAL PEOPLE IN ONE PICTURE (added 2026-10-02, user
+request "images with other people" / "can I use my own body in images"). This is the
+FIFTH thing a picture can do, and it is the only one that puts more than one real
+person in the same image:
+- The user attaches UP TO FOUR pictures, one per real person, and the app places
+  each person in the image IN THE ORDER the user picked them. The first picture goes
+  on the first face in the picture, the second on the second face, and so on.
+- HOW IT WORKS: the graph chains one ReActorFaceSwap per person. Each swap is told
+  WHICH face in the generated image to replace (the node's `input_faces_index`
+  input), so swap 1 rewrites face 1 and swap 2 rewrites face 2. Because a face swap
+  is a post-process on the finished image, this works with ANY model INCLUDING
+  Krea-2, and it adds NO download to the pod boot — the same two model files and the
+  same node pack the single SWAP THIS FACE feature already installs.
+- Module: backend/face_identity.py. Job field: `face_identities` (a list of stored
+  filenames, capped at 4). The whole chat box sends this list with every agent run,
+  and the app applies it to every generation in the run.
+- WHY IT IS A CHAIN OF FACE SWAPS AND NOT AN IDENTITY-INJECTION PLUGIN (verified
+  2026-10-02): the IPAdapter FaceID approach was investigated and rejected. Its face
+  weights only run on SD1.5 and SDXL models, so they CANNOT run on Krea-2 (the app's
+  gold standard), and it needs a 2.4 GB CLIP vision encoder on every pod boot. The
+  face-swap chain has neither problem.
+
+WHAT THE PEOPLE LIST DOES NOT DO: it reproduces FACES, not bodies. To keep the same
+BODY as well, use a trained person LoRA (TRAIN A PERSON above) or the character's
+saved physique LoRAs. Never tell the user that an attached picture alone reproduces
+their body.
+
+TWO REAL PEOPLE IN ONE PICTURE — THE FAILURE MODES (observed with these base
+models): they fuse the two people into one body, they grow a third arm, or one of
+the faces is left as a stranger because only one identity picture was attached. The
+finished picture must show exactly one head, two arms and two legs for EACH person
+with the bodies clearly separate; anything else FAILED and must be regenerated with a
+different seed, or with the two people placed further apart in the prompt. The number
+of identity pictures attached MUST equal the number of specific people requested.
 
 CREATING A PERSON (Person Builder): the user can create a whole person from a
 photo, a description, or both, in the Characters view ("Create a person"). When

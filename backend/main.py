@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 from backend.config import APP_HOST, APP_PORT, OUTPUT_DIR, missing_secrets
 from backend.comfy_client import ComfyClient
+from backend.face_identity import normalize_identities
 from backend.runpod_manager import PodSoldOutError, runpod_manager
 
 # Importing the assistant at startup attaches its recent-log ring buffer to
@@ -604,6 +605,12 @@ class GenerateRequest(BaseModel):
     # job can do img2img AND a face swap, or a face swap alone on a normal
     # text2img.
     face_reference: str = ""
+    # FACE IDENTITIES (user request 2026-10-02, "images with other people"): the
+    # stored filenames of the REAL PEOPLE to place in the image, in face-slot
+    # order. The first picture goes on the first face, the second on the second
+    # face, and so on — this is how two specific real people appear together.
+    # An empty list = no identities.
+    face_identities: list[str] = Field(default_factory=list)
     # CONTROL REFERENCE (Stage 4, user request 2026-10-02): the stored filename
     # of a picture whose POSE the generation should follow (Krea-2 pose
     # ControlNet). "" = no pose control.
@@ -1518,6 +1525,34 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 finally:
                     await _face_client.close()
                 logger.info("[Server] Face reference '%s' uploaded to the pod as '%s' (ReActor face swap).", req.face_reference, face_pod_name)
+            # FACE IDENTITIES (user request 2026-10-02, "images with other
+            # people"): upload EVERY identity picture the user attached, in order.
+            # The builder chains one face swap per picture and tells each swap
+            # which face in the generated image to replace, so two pictures put
+            # two specific real people into one image. Each picture needs the
+            # same face-swap files + node pack that req.face_reference needs (the
+            # queue path adds them to the job's model set, the launch path adds
+            # them to the bootstrap — see backend/face_identity.py).
+            identity_pod_names: list[str] = []
+            _identity_names = normalize_identities(req.face_identities)
+            for _identity_name in _identity_names:
+                from backend.reference_images import reference_image_path as _idip
+                _identity_local = _idip(_identity_name)
+                if not _identity_local:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Identity picture '{_identity_name}' was not found in the local store.",
+                    )
+                _identity_client = ComfyClient(runpod_manager.state.proxy_base_url)
+                try:
+                    _identity_pod_name = await _identity_client.upload_image(_identity_local)
+                finally:
+                    await _identity_client.close()
+                identity_pod_names.append(_identity_pod_name)
+                logger.info(
+                    "[Server] Identity picture %d of %d '%s' uploaded to the pod as '%s'.",
+                    len(identity_pod_names), len(_identity_names), _identity_name, _identity_pod_name,
+                )
             # CONTROL REFERENCE (Stage 4, 2026-10-02): upload the pose picture;
             # the builder puts it through DWPreprocessor into the Krea-2 control
             # graph. The control LoRA + node packs must be on the pod (the queue
@@ -1580,6 +1615,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 reference_image=ref_pod_name,
                 face_swap_reference=face_pod_name,
                 control_reference=control_pod_name,
+                face_identities=identity_pod_names,
             )
             logger.info("[Server] Generation from FRESH WORKFLOW built from the %d queued model(s) (no pre-existing workflow selected).", len(queued))
         else:
@@ -2790,6 +2826,12 @@ class AgentRunStartRequest(BaseModel):
     # a picture whose FACE is swapped onto the generated image (ReActor
     # post-process). "" = no face swap.
     face_reference: str = ""
+    # FACE IDENTITIES (user request 2026-10-02, "images with other people"): the
+    # stored filenames of the REAL PEOPLE to place in every image of this run, in
+    # face-slot order. The first picture goes on the first face, the second on the
+    # second face, and so on — two pictures put two specific real people together.
+    # An empty list = no identities.
+    face_identities: list[str] = Field(default_factory=list)
     # CONTROL REFERENCE (Stage 4, user request 2026-10-02): the stored filename
     # of a picture whose POSE the generation follows (Krea-2 pose ControlNet).
     # "" = no pose control.
@@ -2852,6 +2894,7 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
         reference_image=req.reference_image,
         face_reference=_face_reference,
         control_reference=req.control_reference,
+        face_identities=req.face_identities,
     )
     logger.info("[Server] Agent run started: %s (plan=%d step(s) — %s, goal=%.60s, user GPU: %s, pre-built image: %s, strict GPU: %s).",
                 result.get("run_id"), len(req.plan),

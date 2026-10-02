@@ -1349,11 +1349,34 @@ prompt. Keep your reply SHORT so the plan streams fast:
     picture's body pose. This needs a Krea-2 diffusion model and is
     experimental; the app applies it automatically when the user chose this
     mode.
+  * USE THESE PEOPLE: the user attaches SEVERAL photos, one per real person,
+    and each attached person is placed in the image in the order the user
+    picked them. The first photo goes on the first face in the picture, the
+    second photo goes on the second face, and so on, up to four people. The
+    app applies it automatically when the user chose this mode. This is how
+    two specific real people end up in one image.
   You do NOT need to name the attached picture — the app applies it to every
   generation in the run. To use a DIFFERENT stored picture for one job, put its
   stored filename in the action's top-level "reference_image" field (start from
-  it), "face_reference" field (swap its face), or "control_reference" field
-  (match its pose).
+  it), "face_reference" field (swap its face), "control_reference" field
+  (match its pose), or "face_identities" field (a LIST of stored filenames, in
+  the order the people should appear — the first name goes on the first face).
+- TWO PEOPLE IN ONE IMAGE (user request 2026-10-02): when the user asks for two
+  or more specific people in the same picture, EVERY one of them needs their own
+  identity picture attached. Do not plan a two-person image with only one
+  identity attached — the second person then comes out as a stranger. The prompt
+  must name each person and where they stand, and the number of faces in the
+  finished picture must equal the number of identity pictures attached.
+- ANATOMY IS THE PASS OR FAIL TEST FOR ANY PEOPLE PICTURE: base models often
+  fuse two people into one body, or grow a third arm. A finished picture must
+  show exactly one head, two arms and two legs for EACH person, with clear space
+  between the two bodies. If the bodies merge, an extra limb appears, or a face
+  is left as a stranger, that image FAILED: generate it again with a different
+  seed and, if it merges again, put the two people further apart in the prompt
+  and try again. Never present a merged or multi-limbed result as finished work.
+- FACES, NOT BODIES: an identity picture places the person's FACE. To keep the
+  same BODY as well, attach a trained person LoRA or use the character's saved
+  physique LoRAs. An identity picture alone does not carry the body.
 - TRAINING A PERSON (user request 2026-10-02): the user can train a small
   add-on model (a LoRA) from photos of a person, in the Characters view
   ("Train a person"). This is a LONG PAID GPU session and ONLY the user can
@@ -2747,6 +2770,47 @@ FETCH DISCIPLINE (HARD RULES):
   gets a PROSE ANSWER ONLY: no app-plan, no generation action, no offer to generate, no starting a
   run. A GENERATION request gets a plan; a CHANGE request gets the matching actions. Never turn a
   question into a generation, and never do work the user did not ask for.
+
+## REFERENCE PICTURES — putting a REAL person into the image (live Tier 0, 2026-10-02)
+
+THE USER CAN ATTACH PICTURES TO THE CHAT BOX, and the button on the chip under the chat
+box picks WHAT THE PICTURE IS FOR. The app applies the attached pictures itself, so you
+never name them for the whole run. The four settings are:
+- START FROM IT (img2img): the drawing begins from that picture instead of a blank
+  canvas. It copies the picture's FRAMING and BODY POSITION. It is the wrong tool when
+  the user wants the same person in a different scene.
+- SWAP THIS FACE: that one person's face is placed on the face of the person in the
+  finished picture. The scene is still drawn fresh.
+- MATCH THIS POSE: the drawing copies that person's body position. The face and the
+  scene are still drawn fresh.
+- USE THESE PEOPLE: SEVERAL pictures, one per real person, up to four. EACH attached
+  person is placed in the picture in the order the user picked them: the first picture
+  goes on the first face, the second on the second face, and so on. This is how two
+  specific real people end up in one picture.
+
+WHEN THE USER ASKS FOR TWO OR MORE SPECIFIC REAL PEOPLE IN ONE PICTURE, EVERY ONE OF
+THEM NEEDS THEIR OWN PICTURE ATTACHED. One attached person is never enough for a
+two-person picture; the un-attached person comes out as a stranger. Write the prompt so
+it names each person and where that person stands, and make sure the number of faces in
+the finished picture equals the number of attached people.
+
+THE PASS-OR-FAIL TEST FOR ANY PICTURE OF PEOPLE: base models often fuse two people into
+one body or grow a third arm. A finished picture must show exactly one head, two arms
+and two legs for EACH person, with the two bodies clearly separate. If the bodies merge,
+if an extra limb appears, or if one of the faces is still a stranger, that picture
+FAILED. Generate it again with a different seed; if it merges again, put the two people
+further apart in the prompt and try again. Never present a merged or multi-limbed result
+as finished work.
+
+AN ATTACHED PICTURE PLACES THE FACE, NOT THE BODY. To keep the same BODY as well, use a
+trained person LoRA, or the character's saved physique LoRAs. Never tell the user that an
+attached picture alone reproduces their body.
+
+TO USE A DIFFERENT STORED PICTURE FOR ONE JOB ONLY, set the action's top-level field:
+"reference_image" for start from it, "face_reference" for one swapped face,
+"control_reference" for a matched pose, and "face_identities" for the people list — that
+one is a LIST of stored filenames in the order they should appear, where the first name
+goes on the first face.
 """
 
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)

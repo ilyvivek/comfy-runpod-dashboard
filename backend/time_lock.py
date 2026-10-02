@@ -1,15 +1,26 @@
 """App time-lock (user mandate 2026-10-02, Mods_to_make.md line 9).
 
-The app is usable ONLY between 6:00pm and 9:00pm America/Chicago (Des Moines).
+The app is usable ONLY inside a daily window in America/Chicago (Des Moines).
+
+WINDOW CHANGED TO 24 HOURS (user request 2026-10-02, "make the app 24hrs"):
+WINDOW_START_HOUR is now 0 and WINDOW_END_HOUR is now 24, so every hour of
+every day is inside the window and the app NEVER locks. The mechanism is fully
+intact — putting the two constants back to 18 and 21 restores the original
+6:00pm-9:00pm lock with no other change.
+
+CONSEQUENCE TO BE AWARE OF: the watchdog terminates every pod at the moment the
+window CLOSES. With a 24-hour window the window never closes, so that
+end-of-window sweep no longer fires. The app's CLOSE path still terminates every
+pod on the account (session 233), so closing the app is still $0-idle safe — but
+there is no longer a 9:00pm forced sweep.
 
 Time is anchored to the INTERNET first, so changing the PC clock does not help.
 If the internet cannot be reached, the native Windows clock is used as a
 fallback. If NEITHER can be read, the app FAILS OPEN (stays unlocked) — this is
 rare and is the user's explicit choice.
 
-A watchdog (started by the backend) unlocks the app at 6:00pm and, at 9:00pm,
-locks it AND force-terminates every pod on the account so no money is spent
-outside the window.
+A watchdog (started by the backend) unlocks the app when the window opens and,
+when it closes, locks it AND force-terminates every pod on the account.
 
 This module is deliberately dependency-light (httpx only) so it can be imported
 by both the desktop shell and the backend without side effects.
@@ -27,8 +38,11 @@ import httpx
 logger = logging.getLogger("TimeLock")
 
 # The daily window, in America/Chicago local time (24-hour clock).
-WINDOW_START_HOUR = 18   # 6:00pm
-WINDOW_END_HOUR = 21     # 9:00pm
+# 24-HOUR WINDOW (user request 2026-10-02): 0 through 24 means every hour of
+# every day is inside the window, so the app never locks. Set these back to
+# 18 and 21 to restore the original 6:00pm-9:00pm lock — nothing else changes.
+WINDOW_START_HOUR = 0    # 12:00am (was 18 = 6:00pm)
+WINDOW_END_HOUR = 24     # 12:00am next day (was 21 = 9:00pm)
 TZ_NAME = "America/Chicago"
 
 # Internet time sources (tried in order). Each returns the Chicago wall-clock.

@@ -1448,6 +1448,7 @@ def build_workflow_from_models(
     reference_image: str = "",
     face_swap_reference: str = "",
     control_reference: str = "",
+    face_identities: list[str] | None = None,
     validate_resolution: bool = True,
 ) -> dict[str, Any]:
     """Build a FRESH text2img API-format graph from the EXACT queued model files.
@@ -1723,34 +1724,50 @@ def build_workflow_from_models(
     # VAE decode.
     graph["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": vae_ref}}
 
-    # FACE SWAP (Stage 2, user request 2026-10-02): when a face-reference
-    # picture is provided, the DECODED image goes through ReActor's
-    # ReActorFaceSwap node together with the reference face, and the SWAPPED
-    # image is what gets saved. This is a POST-process on the finished image —
-    # it works with ANY diffusion model. The node's input names were read from
-    # the pack's own source (see backend/face_swap.py — nothing invented).
-    if face_swap_reference:
+    # REAL PEOPLE IN THE IMAGE (Stage 2 + the identity chain, user request
+    # 2026-10-02): the DECODED image goes through ONE face swap per real person
+    # the user attached. Each swap is told WHICH face in the picture to replace
+    # (its `input_faces_index` input, read from the pack's own nodes.py on
+    # 2026-10-02), so identity #1 lands on the first face, identity #2 on the
+    # second face, and so on. That is how TWO real people end up in one image.
+    #
+    # It is a POST-process on the finished image, so it works with ANY diffusion
+    # model — including Krea-2, the app's gold standard — and it adds NO download
+    # to the pod boot (the same two files + node pack the single face swap
+    # already installs). See backend/face_identity.py and backend/face_swap.py.
+    #
+    # `face_identities` (a list) wins when present; a single `face_swap_reference`
+    # is still honored and behaves exactly as before (identity #1 -> face slot 0).
+    _identities = [str(n).strip() for n in (face_identities or []) if str(n or "").strip()]
+    if not _identities and str(face_swap_reference or "").strip():
+        _identities = [str(face_swap_reference).strip()]
+    if _identities:
         from backend.face_swap import FACE_SWAP_CLASS, SWAP_MODEL_NAME
-        graph["30"] = {"class_type": "LoadImage", "inputs": {"image": face_swap_reference}}
-        graph["31"] = {
-            "class_type": FACE_SWAP_CLASS,
-            "inputs": {
-                "enabled": True,
-                "input_image": ["8", 0],
-                "source_image": ["30", 0],
-                "swap_model": SWAP_MODEL_NAME,
-                "facedetection": "retinaface_resnet50",
-                "face_restore_model": "none",
-                "face_restore_visibility": 1,
-                "codeformer_weight": 0.5,
-                "detect_gender_input": "no",
-                "detect_gender_source": "no",
-                "input_faces_index": "0",
-                "source_faces_index": "0",
-                "console_log_level": 1,
-            },
-        }
-        graph["9"] = {"class_type": "SaveImage", "inputs": {"filename_prefix": "ComfyRunPod", "images": ["31", 0]}}
+        _current_image = ["8", 0]
+        for _slot, _identity_picture in enumerate(_identities):
+            _load_id = f"40{_slot}"
+            _swap_id = f"41{_slot}"
+            graph[_load_id] = {"class_type": "LoadImage", "inputs": {"image": _identity_picture}}
+            graph[_swap_id] = {
+                "class_type": FACE_SWAP_CLASS,
+                "inputs": {
+                    "enabled": True,
+                    "input_image": _current_image,
+                    "source_image": [_load_id, 0],
+                    "swap_model": SWAP_MODEL_NAME,
+                    "facedetection": "retinaface_resnet50",
+                    "face_restore_model": "none",
+                    "face_restore_visibility": 1,
+                    "codeformer_weight": 0.5,
+                    "detect_gender_input": "no",
+                    "detect_gender_source": "no",
+                    "input_faces_index": str(_slot),
+                    "source_faces_index": "0",
+                    "console_log_level": 1,
+                },
+            }
+            _current_image = [_swap_id, 0]
+        graph["9"] = {"class_type": "SaveImage", "inputs": {"filename_prefix": "ComfyRunPod", "images": _current_image}}
     else:
         graph["9"] = {"class_type": "SaveImage", "inputs": {"filename_prefix": "ComfyRunPod", "images": ["8", 0]}}
 
@@ -1767,10 +1784,11 @@ def build_workflow_from_models(
             "[RecipeLib] img2img: starting from reference image '%s' (denoise=%.2f) — LoadImage -> ImageScale -> VAEEncode.",
             reference_image, denoise,
         )
-    if face_swap_reference:
+    if _identities:
+        from backend.face_identity import describe_identities
         logger.info(
-            "[RecipeLib] FACE SWAP: the generated image's face is replaced with the face from reference '%s' (ReActorFaceSwap -> SaveImage).",
-            face_swap_reference,
+            "[RecipeLib] REAL PEOPLE: %s. Each one is a chained face swap (ReActorFaceSwap -> SaveImage), so this works with ANY model including Krea-2 and adds no pod download.",
+            describe_identities(_identities),
         )
     return graph
 

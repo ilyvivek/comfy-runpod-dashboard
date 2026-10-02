@@ -36,6 +36,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from backend.face_identity import normalize_identities
+
 logger = logging.getLogger("GenQueue")
 
 # AI SELF-CORRECT ON GENERATION FAILURE (user mandate 2026-09-22): the actual
@@ -77,6 +79,13 @@ class GenerationJob:
     # a picture whose FACE is swapped onto the generated image (ReActor
     # post-process). "" = no face swap.
     face_reference: str = ""
+    # FACE IDENTITIES (user request 2026-10-02, "images with other people"):
+    # the stored filenames of the REAL PEOPLE to place in the image, in face-slot
+    # order — the first picture goes on the first face, the second on the second
+    # face, and so on. This is how two specific real people appear together. An
+    # empty list = no identities; when it is set it is the ONLY thing that places
+    # a real face (the single face_reference above is kept for older callers).
+    face_identities: list[str] = field(default_factory=list)
     # CONTROL REFERENCE (Stage 4, user request 2026-10-02): the stored filename
     # of a picture whose POSE the generation follows (Krea-2 pose ControlNet).
     # "" = no pose control.
@@ -103,6 +112,7 @@ class GenerationJob:
             "run_id": self.run_id,
             "reference_image": self.reference_image,
             "face_reference": self.face_reference,
+            "face_identities": list(self.face_identities),
             "control_reference": self.control_reference,
             "self_correct_attempts": self.self_correct_attempts,
         }
@@ -143,6 +153,7 @@ class GenerationQueue:
         reference_image: str = "",
         face_reference: str = "",
         control_reference: str = "",
+        face_identities: list[str] | None = None,
     ) -> GenerationJob:
         """Append a job to the queue and wake the worker. Returns the job."""
         job_models = [dict(m) for m in (models or [])]
@@ -150,9 +161,10 @@ class GenerationQueue:
         # needs the two ReActor model files on the pod. Add them to the job's
         # model set so _ensure_models live-downloads them on a running pod (and
         # the launch path can size the disk for them).
-        if str(face_reference or "").strip():
-            from backend.face_swap import augment_launch_for_face_swap
-            job_models, _ = augment_launch_for_face_swap(job_models, [])
+        _identities = normalize_identities(face_identities)
+        if _identities or str(face_reference or "").strip():
+            from backend.face_identity import augment_launch_for_identity
+            job_models, _ = augment_launch_for_identity(job_models, [])
         # CONTROLNET MODELS (Stage 4, 2026-10-02): a job with a control (pose)
         # reference needs the Krea-2 control LoRA on the pod.
         if str(control_reference or "").strip():
@@ -169,6 +181,7 @@ class GenerationQueue:
             reference_image=str(reference_image or ""),
             face_reference=str(face_reference or ""),
             control_reference=str(control_reference or ""),
+            face_identities=_identities,
         )
         # DUPLICATE-JOB GUARD REMOVED (user mandate 2026-09-24, Mods_to_make.md
         # "Now"): the app must NEVER block a generation for reusing a prompt +
@@ -543,6 +556,7 @@ class GenerationQueue:
             "reference_image": job.reference_image,
             "face_reference": job.face_reference,
             "control_reference": job.control_reference,
+            "face_identities": list(job.face_identities or []),
         }
         req = GenerateRequest(**payload)
         result = await generate_endpoint(req)
