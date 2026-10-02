@@ -764,8 +764,16 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
     # treats any read as a local uninitialized variable, raising
     # "cannot access local variable '_server_disk_gb_value' where it is not
     # associated with a value" on the next launch_pod call.
+    # SAME BUG CLASS (fix 2026-10-02, seen live 23:33 run ag_f163b907641b): the
+    # launch_pod face-swap check READS generation_queue, while the
+    # enqueue_generation handler below IMPORTS it mid-function. A mid-function
+    # import makes the name LOCAL to the WHOLE function, so the earlier READ
+    # raised "cannot access local variable 'generation_queue' where it is not
+    # associated with a value" and killed every launch_pod step. The import
+    # lives HERE at the top of the function instead.
     action_type = str(action.get("type") or "")
     from backend.runpod_manager import runpod_manager
+    from backend.generation_queue import generation_queue
 
     if action_type == "launch_pod":
         models = [dict(m) for m in (runpod_manager.state.queued_models or [])]
@@ -1283,7 +1291,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # inline. The queue worker runs jobs one after another on the SAME pod;
         # the pod stays up until the queue drains. The agent can emit MULTIPLE
         # enqueue_generation steps in one plan — each becomes its own image.
-        from backend.generation_queue import generation_queue
+        # (generation_queue is imported ONCE at the top of this function —
+        # a second mid-function import would re-trigger the UnboundLocalError
+        # fixed 2026-10-02.)
         models = [dict(m) for m in (action.get("models") or [])]
         params = dict(action.get("params") or {})
         intent = str(action.get("intent") or "").strip()

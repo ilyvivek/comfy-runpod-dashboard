@@ -3493,6 +3493,53 @@ async def reference_images_delete(req: ReferenceImageDeleteRequest) -> dict[str,
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ LoRA training (Stage 3)
+
+class TrainingStartRequest(BaseModel):
+    """The user's "Start training" click (Train a Person window). The AI can
+    NEVER call this — training is a long paid GPU session, user-triggered only."""
+    name: str = Field(description="Short name for the person LoRA (also the trigger word when no trigger is given)")
+    photo_filenames: list[str] = Field(default=[], description="Stored reference-image filenames of the person's photos (3+)")
+    trigger_word: str = Field(default="", description="The trigger word captions use (defaults to the name)")
+    caption: str = Field(default="", description="Short description in every photo's caption (defaults to the trigger word)")
+    steps: int = Field(default=2000, description="Training steps (500-4000 is a good range)")
+    gpu_id: str = Field(default="", description="The GPU for the training pod (the user's pick)")
+    gpu_label: str = Field(default="")
+    cost_per_hr: float = Field(default=0.0)
+
+
+@app.post("/api/training/start")
+async def training_start(req: TrainingStartRequest) -> dict[str, Any]:
+    """Start a LoRA training run on a dedicated pod. USER-TRIGGERED ONLY."""
+    from backend.lora_training import start_training
+    logger.info("[Server] Training start requested: name='%s' photos=%d steps=%d gpu=%s.", req.name, len(req.photo_filenames), req.steps, req.gpu_id or "(none picked)")
+    return await start_training(
+        name=req.name,
+        photo_filenames=req.photo_filenames,
+        trigger_word=req.trigger_word,
+        caption=req.caption,
+        steps=req.steps,
+        gpu_id=req.gpu_id,
+        gpu_label=req.gpu_label,
+        cost_per_hr=req.cost_per_hr,
+    )
+
+
+@app.get("/api/training/status")
+async def training_status() -> dict[str, Any]:
+    """The training run's current status (the Train a Person window polls this)."""
+    from backend.lora_training import get_status
+    return get_status()
+
+
+@app.post("/api/training/cancel")
+async def training_cancel() -> dict[str, Any]:
+    """The user's Cancel button: terminate the training pod, stop billing."""
+    from backend.lora_training import cancel_training
+    logger.info("[Server] Training cancel requested by the user.")
+    return await cancel_training()
+
+
 @app.get("/api/models/library")
 async def models_library(type: str = "", q: str = "", limit: int = 300) -> dict[str, Any]:
     """List the recipe library's models for the UI (e.g. the physique-LoRA picker).
