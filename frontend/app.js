@@ -3710,6 +3710,26 @@ function collectBodyTypeAttrs() {
     return out;
 }
 
+function populateBodyTypeReferenceSelect(selected) {
+    // REFERENCE IMAGE (Stage 5 gap fix, 2026-10-02): fill the body-type modal's
+    // reference-image picker from the stored reference pictures.
+    const sel = $("body-type-reference-image");
+    if (!sel) return;
+    const cur = selected != null ? selected : sel.value;
+    sel.innerHTML = "";
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "— none —";
+    sel.appendChild(none);
+    for (const item of referenceImagesCache) {
+        const opt = document.createElement("option");
+        opt.value = item.filename;
+        opt.textContent = item.filename;
+        sel.appendChild(opt);
+    }
+    sel.value = cur || "";
+}
+
 function openBodyTypeModal(rec) {
     bodyTypeEditingId = rec ? rec.id : null;
     $("body-type-modal-title").textContent = rec ? `Edit body type — ${rec.name}` : "New body type";
@@ -3724,6 +3744,12 @@ function openBodyTypeModal(rec) {
     renderPhysiqueLoraRows("body-type-physique-loras", rec ? rec.physique_loras : []);
     $("body-type-ranges").value = rec && rec.ranges ? Object.entries(rec.ranges).map(([k, v]) => `${k}: ${v}`).join("\n") : "";
     $("body-type-free").value = rec && rec.free_attributes ? rec.free_attributes.join(", ") : "face, hair, eye_color, skin_tone, seed";
+    // REFERENCE IMAGE (Stage 5 gap fix, 2026-10-02): populate the picker from the
+    // stored reference pictures (refresh the cache first so a just-added picture
+    // appears), then select the record's stored value.
+    const _refSel = rec ? (rec.reference_image || "") : "";
+    populateBodyTypeReferenceSelect(_refSel);
+    loadReferenceImages().then(() => populateBodyTypeReferenceSelect(_refSel));
     $("body-type-notes").value = rec ? (rec.notes || "") : "";
     $("body-type-overlay").hidden = false;
 }
@@ -3751,6 +3777,9 @@ async function saveBodyType() {
         physique_loras: collectPhysiqueLoras("body-type-physique-loras"),
         ranges: parseRanges($("body-type-ranges").value),
         free_attributes: $("body-type-free").value.split(",").map((s) => s.trim()).filter(Boolean),
+        // REFERENCE IMAGE (Stage 5 gap fix, 2026-10-02): the stored picture of
+        // this physique, if the user picked one.
+        reference_image: $("body-type-reference-image") ? $("body-type-reference-image").value : "",
         notes: $("body-type-notes").value.trim(),
     };
     if (!payload.name) { toast("Give the body type a name.", "error"); return; }
@@ -11136,6 +11165,12 @@ async function init() {
                             reference_image: state.referenceMode === "start" ? (state.referenceImage || "") : "",
                             face_reference: state.referenceMode === "face" ? (state.referenceImage || "") : "",
                             control_reference: state.referenceMode === "pose" ? (state.referenceImage || "") : "",
+                            // ACTIVE CHARACTER (Stage 5 gap fix, 2026-10-02): the
+                            // character the user marked active in the Characters
+                            // view. The backend turns its stored face_reference
+                            // into the run's face_reference when no face chip is
+                            // set, so a character's face is applied automatically.
+                            active_character: activeCharacterId || "",
                         }),
                     });
                     if (res && res.run_id) {

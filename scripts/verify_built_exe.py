@@ -116,6 +116,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("body type 8 physique attributes (2026-09-27)", "hamstrings", "string"),
         # 2026-09-27 (fix, seen live): the shared physique-LoRA normalizer.
         ("body type physique lora normalization (2026-09-27)", "normalize_physique_loras", "name"),
+        # 2026-10-02 (Stage 5 gap fix): a body type can carry a reference image
+        # (a stored picture of its physique).
+        ("body type reference image (2026-10-02)", "reference_image", "string"),
     ],
     "backend.comfy_client": [
         # 2026-10-02 (reference-image feature): the client can upload a local
@@ -428,6 +431,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("terminate-all endpoint (2026-10-02)", "/api/pods/terminate-all", "string"),
         # 2026-10-02 (reference-image feature): the reference-image endpoints.
         ("reference-image endpoints (2026-10-02)", "Reference images listed", "string"),
+        # 2026-10-02 (Stage 5 gap fix): a character's stored face_reference is
+        # applied to a run (the ACTIVE character, or one named in the goal) when
+        # no explicit face chip is set.
+        ("character face reference helper (2026-10-02)", "_character_face_reference", "name"),
+        ("character face reference applied log (2026-10-02)", "applying character face reference", "string"),
+        ("active character request field (2026-10-02)", "active_character", "name"),
         # 2026-09-28 (Mods_to_make.md line 5): the GPU launch-order endpoint.
         ("gpu launch-order endpoint (2026-09-28)", "/api/gpu/launch-order", "string"),
         # 2026-09-27 (fix, seen live): the stall relay is deduped per pod session
@@ -524,6 +533,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-10-02 (Mods_to_make.md lines 3/5): app/pod state must be the FINAL
         # fetch; re-fetch it if anything follows.
         ("app-state re-fetch rule (2026-10-02)", "you MUST re-fetch pod_state AND queue_state again", "string"),
+        # 2026-10-02 (Stage 5 gap fix): the create_character / create_body_type
+        # action shapes now list the reference-image fields.
+        ("create_character face_reference shape (2026-10-02)", "optional stored reference picture filename whose face is swapped onto every image", "string"),
+        ("create_body_type reference_image shape (2026-10-02)", "optional stored reference picture filename showing this physique", "string"),
         # 2026-09-30 (Approve-All failure, seen live 16:57): the AI anchored a
         # model-knowledge edit's `find` on the head-line `url:` segment — the
         # head line (filename | url | strength | loader) is app plumbing and
@@ -1030,6 +1043,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("context fetchers module (2026-09-25)", "Context-fetch layer", "string"),
         # 2026-09-27 (Mods_to_make.md line 11): the character / body-type fetchers.
         ("characters fetcher (2026-09-27)", "characters_and_body_types", "string"),
+        # 2026-10-02 (Stage 5 gap fix): the reference_images fetcher + the body
+        # type's reference-image render.
+        ("reference_images fetcher (2026-10-02)", "stored reference image(s)", "string"),
+        ("body type reference image render (2026-10-02)", "reference image (a picture of this physique)", "string"),
         # 2026-09-27 (user mandate): the experiment-design map no longer fetches
         # past experiment groups — design from the current request + open
         # questions only (an experiment is independent).

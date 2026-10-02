@@ -2468,6 +2468,34 @@ def _with_experiment_refs(message: str) -> str:
     return message + "\n" + "\n".join(lines)
 
 
+def _character_face_reference(active_character_id: str, message: str) -> str:
+    """Resolve the face_reference a character contributes to a generation run.
+
+    STAGE 5 GAP FIX (2026-10-02): a character may carry a stored face_reference
+    (a picture whose FACE is swapped onto every image of that character). When
+    the user applies a character to a run — by marking it ACTIVE in the
+    Characters view, or by naming it in the message — that picture must become
+    the run's face_reference so the app sends it for every generation. Returns
+    the stored filename, or "" when no character (or no face reference) applies.
+    """
+    try:
+        from backend.characters import list_characters
+        chars = list_characters()
+    except Exception:
+        return ""
+    cid = str(active_character_id or "").strip()
+    if cid:
+        c = next((x for x in chars if str(x.get("id")) == cid), None)
+        if c and str(c.get("face_reference") or "").strip():
+            return str(c["face_reference"]).strip()
+    low = str(message or "").lower()
+    for c in chars:
+        name = str(c.get("name") or "").strip()
+        if name and name.lower() in low and str(c.get("face_reference") or "").strip():
+            return str(c["face_reference"]).strip()
+    return ""
+
+
 def _with_character_refs(message: str) -> str:
     """CHARACTER / BODY-TYPE NAME RESOLUTION (user request 2026-09-27, Mods_to_make.md
     line 11): the user can name a saved character or body type in chat (e.g.
@@ -2486,9 +2514,15 @@ def _with_character_refs(message: str) -> str:
     for c in chars:
         name = str(c.get("name") or "").strip()
         if name and name.lower() in low:
+            _face = str(c.get("face_reference") or "").strip()
+            _face_note = (
+                f" face reference (ReActor face swap, applied automatically): {_face}."
+                if _face else ""
+            )
             lines.append(
                 f"- CHARACTER '{name}' (id={c.get('id')}) — gender: {c.get('gender') or '?'}, "
-                f"appearance: {c.get('appearance') or '(none)'}, seed (LOCKED): {c.get('seed')}. "
+                f"appearance: {c.get('appearance') or '(none)'}, seed (LOCKED): {c.get('seed')}."
+                f"{_face_note} "
                 f"Apply its appearance + stack + settings + seed and vary ONLY the scene."
             )
     for b in bts:
@@ -2760,6 +2794,11 @@ class AgentRunStartRequest(BaseModel):
     # of a picture whose POSE the generation follows (Krea-2 pose ControlNet).
     # "" = no pose control.
     control_reference: str = ""
+    # ACTIVE CHARACTER (Stage 5 gap fix, 2026-10-02): the id of the character the
+    # user marked ACTIVE in the Characters view. When the run carries no explicit
+    # face_reference, the character's stored face_reference becomes the run's
+    # face_reference so the app sends it for every generation. "" = none.
+    active_character: str = ""
 
 
 class AgentApprovalRequest(BaseModel):
@@ -2793,13 +2832,25 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
     # fix: if the re-prompt still slips, the run is still recoverable.
     # USER GPU CONTROL (user mandate 2026-08-31): the user's selected GPU (or
     # the app's VRAM-aware auto-pick) is passed in either case.
+    # CHARACTER FACE REFERENCE (Stage 5 gap fix, 2026-10-02): when the run carries
+    # no explicit face_reference, a character applied to the run (the ACTIVE one,
+    # or one named in the goal) contributes its stored face_reference so the app
+    # sends it for every generation. An explicit face chip always wins.
+    _face_reference = str(req.face_reference or "").strip()
+    if not _face_reference:
+        _face_reference = _character_face_reference(req.active_character, req.goal)
+        if _face_reference:
+            logger.info(
+                "[Server] Agent run: applying character face reference '%s' (no explicit face chip set).",
+                _face_reference,
+            )
     result = await start_agent_run(
         req.goal, req.plan, req.messages,
         user_gpu_id=req.user_gpu_id,
         use_baked_image=req.use_baked_image,
         strict_gpu=req.strict_gpu,
         reference_image=req.reference_image,
-        face_reference=req.face_reference,
+        face_reference=_face_reference,
         control_reference=req.control_reference,
     )
     logger.info("[Server] Agent run started: %s (plan=%d step(s) — %s, goal=%.60s, user GPU: %s, pre-built image: %s, strict GPU: %s).",

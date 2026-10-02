@@ -26,7 +26,7 @@ do not duplicate them here.
 - **The AI can now see exact token usage** (session 233): per-turn, running total, and context size, straight from OpenRouter.
 - **The AI can OPTIONALLY fetch its own past thinking blocks** for the active session (session 233) via the `thinking_history` fetcher.
 - **The AI's app/pod state is now the FINAL fetch before every plan** (session 233, instruction-only), and it re-fetches if anything follows.
-- **The reference-image feature is COMPLETE** (session 229): a local reference store + pod upload, and FOUR ways to use a picture — img2img (start from it), ReActor face swap, Krea-2 pose ControlNet (experimental), and a trained person LoRA. Plus a Person Builder ("Create a person") and a "Train a person" window. See Section 3B for verification.
+- **The reference-image feature is COMPLETE** (session 229; the four remaining gaps CLOSED in session 234, 2026-10-02): a local reference store + pod upload, and FOUR ways to use a picture — img2img (start from it), ReActor face swap, Krea-2 pose ControlNet (experimental), and a trained person LoRA. Plus a Person Builder ("Create a person") and a "Train a person" window. A character's stored `face_reference` is now applied to its generations automatically, body types carry a `reference_image`, and a `reference_images` fetcher lists the stored pictures. See Section 3B for verification.
 - **The pod-disk reclaim is on-demand** (session 228): a kept pod's models are never deleted just because a job finished; space is freed only when a live download would not fit.
 - **The AI's memory is an updated state of evidence** (session 220): every learned line carries an `(evidence: N/10)` weight; new evidence inside the described coverage moves nothing; a contradiction lowers the weight or splits the line.
 - **The gold-standard stack** is `krea2_turbo_fp8_scaled` (diffusion) + `qwen3vl_4b_fp8_scaled` (text encoder, CLIPLoader type `krea2`) + `qwen_image_vae`, 8–10 steps / CFG 1 / euler / simple.
@@ -44,13 +44,13 @@ The exe is rebuilt (ALL MARKERS IN BUNDLE). Verify in the app:
 - **Token usage:** send a message → a per-turn token line appears under the reply, and the AI panel shows the running total + context size.
 - **Thinking history:** ask the AI to recall how it reasoned earlier → it may fetch `thinking_history`.
 
-### 3B. SESSION 229 — REFERENCE-IMAGE FEATURE: STAGES BUILT, 4 GAPS REMAIN (2026-10-02)
+### 3B. SESSION 229 — REFERENCE-IMAGE FEATURE: COMPLETE (4 GAPS CLOSED 2026-10-02)
 
-**REMAINING WORK (do these first — the stages are code-complete but these four gaps make parts of the feature inert):**
-1. **A character's `face_reference` is NOT yet applied to generations.** [`backend/characters.py`](backend/characters.py) stores the field and [`backend/context_fetchers.py`](backend/context_fetchers.py) renders it, but nothing turns a character's `face_reference` into the generation's `face_reference`. So the Person Builder's face reference (and any character face ref) currently does nothing. Wire it where a character is applied to a run (the same place `_with_character_refs` / the character snapshot is used) so a character with a face reference makes the app send `face_reference` for its generations.
-2. **The `create_character` action doc does not list `face_reference`.** The Tier 0 instruction tells the AI to put the picture's filename in `face_reference`, but the action shape in [`backend/assistant.py`](backend/assistant.py) (the `create_character` line) does not include the field, so the AI may not emit it. Add `face_reference` to the create_character shape + the knowledge §20 field list.
-3. **Body types have no reference image.** The plan (Stage 5) says a body type can carry a reference image for its physique; [`backend/body_types.py`](backend/body_types.py) has no such field and the body-type modal has no picker. Add the field + UI + fetcher render.
-4. **No `reference_images` fetcher.** The plan's cross-cutting list includes a fetcher so the AI can see the user's stored reference pictures; [`backend/context_fetchers.py`](backend/context_fetchers.py) has none. Add one (list the stored filenames) + a catalog line.
+**THE FOUR GAPS ARE CLOSED (session 234, 2026-10-02; exe REBUILT, ALL MARKERS IN BUNDLE):**
+1. **A character's `face_reference` is now applied to generations.** [`backend/main.py`](backend/main.py) gained `_character_face_reference(active_character_id, message)` and the `agent_start` endpoint resolves it when the run carries no explicit face chip; the frontend sends `active_character` with every agent run. A character applied to a run (marked ACTIVE in the Characters view, or named in the goal) now makes the app send its stored `face_reference` for every generation. `_with_character_refs` also surfaces the face reference to the AI.
+2. **The `create_character` action shape now lists `face_reference`** ([`backend/assistant.py`](backend/assistant.py)) and the knowledge §20 field list documents it.
+3. **Body types now carry a `reference_image`** — the field ([`backend/body_types.py`](backend/body_types.py)), the modal picker ([`frontend/index.html`](frontend/index.html) + [`frontend/app.js`](frontend/app.js)), the fetcher render ([`backend/context_fetchers.py`](backend/context_fetchers.py)), and the create_body_type shape.
+4. **A `reference_images` fetcher now exists** ([`backend/context_fetchers.py`](backend/context_fetchers.py)) — it lists the stored reference pictures' filenames; registered in FETCHERS + the catalog + the create-image / use-a-character request-type map.
 
 **ALSO PENDING: live verification of every stage** (the exe is rebuilt; only the user can run these — they spend pod money). See the verification list below.
 Stages 0-5 + the Person Builder are DONE (exe rebuilt, ALL MARKERS IN BUNDLE). Every external identifier was VERIFIED LIVE (read-only probes, no pods) before use — AGENTS.md §13. Built this session (ONE rebuild):
@@ -507,13 +507,15 @@ Every item under `To verify:` is a mod that was ALREADY implemented and is await
 
 ## 5. Transfer sentence (for the user)
 
-**SESSION 233 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
+**SESSION 234 — READ THIS FIRST.** Read HANDOFF.md and AGENTS.md (now at
 `.roo/rules/AGENTS.md`) in the project root, then continue with the pending work
-in HANDOFF.md section 3 — **START with section 3A** (verify the 7 "mods to make"
-items: the 6:00pm–9:00pm time-lock, terminate-all-pods on close, app/pod-state
-as the final fetch, the inline-image menu, the queue-panel scroll, the blank GPU
-row, exact token usage, and the opt-in thinking-history fetch — the exe is
-rebuilt, verify in the app), then continue down the section list.
+in HANDOFF.md section 3. Session 234 CLOSED the four reference-image gaps in
+section 3B (a character's `face_reference` is now applied to its generations, the
+`create_character` shape lists `face_reference`, body types carry a
+`reference_image`, and a `reference_images` fetcher exists) — the exe is rebuilt
+(ALL MARKERS IN BUNDLE). The remaining work is USER VERIFICATION: section 3A (the
+7 "mods to make" items) and the section 3B reference-image stages — both spend
+pod money, so only the user runs them.
 
 - The user can attach an episode for feedback; the AI stays blindfolded per the
   guidelines system.

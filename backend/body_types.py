@@ -64,6 +64,9 @@ DEFAULT_FREE_ATTRIBUTES = ("face", "hair", "eye_color", "skin_tone", "seed")
 _FIELDS = (
     "name", "gender", "base_family", "physique", "attributes", "ranges",
     "free_attributes", "physique_loras", "models", "settings", "negative_prompt",
+    # REFERENCE IMAGE (Stage 5 gap fix, 2026-10-02): an optional stored reference
+    # picture showing this physique. "" = none.
+    "reference_image",
     "notes",
 )
 
@@ -181,6 +184,9 @@ def create_body_type(payload: dict[str, Any]) -> dict[str, Any]:
         "models": payload.get("models") or [],
         "settings": payload.get("settings") or {},
         "negative_prompt": str(payload.get("negative_prompt") or "").strip(),
+        # REFERENCE IMAGE (Stage 5 gap fix, 2026-10-02): an optional stored
+        # reference picture showing this physique. "" = none.
+        "reference_image": str(payload.get("reference_image") or "").strip(),
         "notes": str(payload.get("notes") or "").strip(),
         "version": 1,
         "history": [],

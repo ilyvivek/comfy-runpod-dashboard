@@ -3358,6 +3358,16 @@ INDEPENDENT).
   race/ethnicity, skin tone, hair, eye color, age, or height) — those belong to
   the free person, not the body. Optional per-attribute ranges add novelty.
 
+REFERENCE IMAGES (2026-10-02): a CHARACTER may carry a `face_reference` — the
+stored filename of a picture whose FACE is swapped onto every image of that
+character (ReActor). When the user applies a character to a run (marks it ACTIVE
+in the Characters view, or names it), the app sends that picture as the run's
+face_reference automatically, so the AI does not need to name it. A BODY TYPE may
+carry a `reference_image` — the stored filename of a picture showing its
+physique. Both fields are optional; "" means none. The stored pictures are listed
+by the `reference_images` fetcher, and a create_character / create_body_type
+action may set the field directly.
+
 PHYSIQUE LoRAs (2026-09-27): a character or body type may carry a LOCKED
 physique-LoRA list — trained add-on models that control a body feature far more
 reliably than words. When applying a character or body type the AI MUST queue
@@ -3588,7 +3598,8 @@ The four ways (all verified live 2026-10-02):
 
 To use a DIFFERENT stored picture for one job, put its stored filename in the
 action's top-level "reference_image" field (start from it), "face_reference"
-field (swap its face), or "control_reference" field (match its pose).
+field (swap its face), or "control_reference" field (match its pose). The
+`reference_images` fetcher lists every stored picture's filename.
 
 CREATING A PERSON (Person Builder): the user can create a whole person from a
 photo, a description, or both, in the Characters view ("Create a person"). When

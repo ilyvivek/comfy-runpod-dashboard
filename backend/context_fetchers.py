@@ -1008,6 +1008,8 @@ def _body_type_summary_line(b: dict[str, Any]) -> str:
         bits.append(str(b["physique"])[:60])
     if b.get("ranges"):
         bits.append("ranges:" + ",".join(str(k) for k in b["ranges"].keys()))
+    if b.get("reference_image"):
+        bits.append("ref:yes")
     return " · ".join(bits)
 
 
@@ -1107,6 +1109,8 @@ async def _f_body_type_get(query: str, seen: set[str]) -> FetcherResult:
         lines.append("  settings: " + ", ".join(f"{k}={v}" for k, v in b["settings"].items()))
     if b.get("negative_prompt"):
         lines.append(f"  negative prompt: {b['negative_prompt']}")
+    if b.get("reference_image"):
+        lines.append(f"  reference image (a picture of this physique): {b['reference_image']}")
     if b.get("notes"):
         lines.append(f"  notes: {b['notes']}")
     return _render_items(f"body type {b.get('id')} — {b.get('name')}:", [(str(b.get("id")), lines)], seen)
@@ -1128,6 +1132,23 @@ async def _f_characters_and_body_types(query: str, seen: set[str]) -> FetcherRes
         lines.append(f"  {_body_type_summary_line(b)}")
     keys = [str(c.get("id")) for c in chars] + [str(b.get("id")) for b in bts]
     return "\n".join(lines), len(keys), keys
+
+
+async def _f_reference_images(query: str, seen: set[str]) -> FetcherResult:
+    """List the user's stored reference pictures (filenames only).
+
+    STAGE 5 GAP FIX (2026-10-02): the user stores reference pictures locally
+    (the app's reference_images store) and can attach one to a generation as
+    img2img, a ReActor face swap, or a pose match. This fetcher lets the AI see
+    WHICH pictures are stored so it can name one in a generation action's
+    reference_image / face_reference / control_reference field.
+    """
+    from backend.reference_images import list_reference_images
+    items_list = list_reference_images()
+    if not items_list:
+        return ("(no reference images stored — 0. The user adds them with the picture button in the AI panel.)", 0, [])
+    items = [(str(it.get("filename")), [f"  {it.get('filename')}"]) for it in items_list]
+    return _render_items(f"{len(items_list)} stored reference image(s):", items, seen)
 
 
 # --------------------------------------------------------------------------
@@ -1174,6 +1195,7 @@ FETCHERS: dict[str, Fetcher] = {
     "body_types": _f_body_types,
     "body_type_get": _f_body_type_get,
     "characters_and_body_types": _f_characters_and_body_types,
+    "reference_images": _f_reference_images,
 }
 
 # One line per fetcher — printed in Tier 0 so the AI always knows what exists.
@@ -1222,6 +1244,7 @@ CATALOG_LINES: list[str] = [
     "body_types — saved body types (locked physique, free person) [repeat: no — complete set]",
     "body_type_get — one body type's full definition by id/name [repeat: yes — new body type]",
     "characters_and_body_types — both lists in one fetch [repeat: no — complete set]",
+    "reference_images — the user's stored reference pictures (filenames only) [repeat: no — complete set]",
     "web tools — read-only lookups (max 3/turn, via the ```web-tool block): the block key is the "
     "BARE tool name — search, fetch, node_pack, model_info — never prefixed with web_",
 ]
@@ -1238,7 +1261,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "guidelines_section \"Mood, lighting & atmosphere\", "
     "guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Prompting notes\", "
     "guidelines_section \"Speed discipline\", "
-    "taste_profile, characters_and_body_types. Then design the 6-concept brainstorm and pick the final "
+    "taste_profile, characters_and_body_types, reference_images. Then design the 6-concept brainstorm and pick the final "
     "concept. ROUND 2 (models + settings): ONLY NOW fetch models_search with a BROAD query derived from "
     "the final concept (models_library is a LAST-RESORT fallback), and fetch settings_library if the "
     "chosen model documents no settings. Search efficiently and decide for yourself when you have "
@@ -1257,7 +1280,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "models_search) BEFORE concluding the route is unavailable; never abandon a diffusion route for lack "
     "of companion URLs without first checking the library, and never choose a self-contained checkpoint "
     "route MERELY to avoid the companion fetch.",
-    "- use a character / body type: characters_and_body_types, then character_get / body_type_get for the one the user means. "
+    "- use a character / body type: characters_and_body_types, reference_images, then character_get / body_type_get for the one the user means. "
     "This route ALSO applies when the request merely DESCRIBES a body or person in words (a shape, build, size, or look) "
     "without naming a saved definition — fetch characters_and_body_types FIRST and check for a match; if a saved "
     "character or body type matches the description, apply THAT definition (lock its attributes verbatim, queue its "
