@@ -2444,6 +2444,33 @@ class AssistantChatRequest(BaseModel):
     # image's experiment context (group / variable / role / image ID / intent)
     # — the AI sees the pixels AND knows which experiment they belong to.
     image_filenames: list[str] | None = None
+    # REFERENCE IMAGE (user request 2026-10-02): the stored filename of a
+    # reference picture the user attached in the AI panel. The app appends a
+    # note to the message so the AI KNOWS a picture is attached and plans the
+    # generation from it (img2img). "" = none.
+    reference_image: str = ""
+
+
+def _with_reference_image_note(message: str, reference_image: str) -> str:
+    """Append a plain-English note telling the AI a reference picture is attached.
+
+    The reference picture is applied by the APP (uploaded to the pod, used as the
+    img2img starting point) — the AI does not name it. This note exists so the AI
+    KNOWS a picture is attached and plans the generation from it instead of
+    asking the user for a person it cannot see.
+    """
+    ref = str(reference_image or "").strip()
+    if not ref:
+        return message
+    note = (
+        f'[A REFERENCE IMAGE IS ATTACHED: "{ref}". The generation will START FROM '
+        "this picture (img2img) — the app uploads it to the pod automatically, so "
+        "you do NOT need to name it. Plan the generation normally. Set a low "
+        '"denoise" (about 0.4-0.6) in the enqueue_generation params to keep the '
+        "picture's look, pose, and composition, or a higher value (about 0.7-0.9) "
+        "to let the prompt change more.]"
+    )
+    return f"{message}\n\n{note}"
 
 
 @app.post("/api/assistant/chat")
@@ -2459,7 +2486,7 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
-        _msg = _with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames))
+        _msg = _with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image)
         result = await assistant_reply(_msg, req.history, req.ui_state, req.image_data)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
@@ -2484,7 +2511,7 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
-        _msg = _with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames))
+        _msg = _with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image)
         async for evt in chat_stream(_msg, req.history, req.ui_state, req.image_data):
             yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
 

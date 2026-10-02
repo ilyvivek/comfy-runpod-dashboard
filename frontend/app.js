@@ -10319,6 +10319,10 @@ async function init() {
                         ? { image_data: pendingAssistantImageData }
                         : (includeImageData ? { image_data: includeImageData } : {})),
                     ...(includeImageNames ? { image_filenames: includeImageNames } : {}),
+                    // REFERENCE IMAGE (user request 2026-10-02): the attached
+                    // reference picture rides with the chat turn so the AI KNOWS
+                    // a picture is attached and plans the generation from it.
+                    ...(state.referenceImage ? { reference_image: state.referenceImage } : {}),
                 }),
             });
             pendingAssistantImageData = null;
