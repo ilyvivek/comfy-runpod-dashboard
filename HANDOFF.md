@@ -3217,6 +3217,23 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
+### 3CQ. SESSION 229 — REFERENCE-IMAGE (img2img) FEATURE: CONTINUE THE REMAINING STAGES (2026-10-02)
+
+**Stage 0 + Stage 1 are DONE and committed** (exe rebuilt, ALL MARKERS IN BUNDLE; commits 221201d, 94a7925, 4869bfc). The full design plan is in **plans/reference_image_and_identity_plan.md** — READ IT FIRST. The remaining work (all in that plan):
+- **Stage 2 — ReActor face swap** (same face on any output). VERIFY the exact node-pack repo URL + the inswapper/face-detection model files before building (do NOT invent identifiers — AGENTS.md §13).
+- **Stage 3 — LoRA training** (train a Krea-2/SDXL LoRA from the user's photos; the strongest identity/body path; wire the result into `Characters.character_lora`). VERIFY the correct trainer.
+- **Stage 4 — ControlNet / IPAdapter** (only after verifying Krea-2 support; else an SDXL route).
+- **Stage 5 — Characters & Body Types integration** + the **Person Builder** (create a whole person from a photo, text, or both; simple, intuitive UI).
+- **Cross-cutting:** AI instructions + fetchers, knowledge/guidelines, pod bootstrap (new node packs + models), disk/VRAM sizing, build + verify.
+
+**USER VERIFICATION of Stage 0 + Stage 1 (the exe is rebuilt):**
+- Step → open the app, click the 🖼 button next to the chat box, upload/select a picture.
+- Expected → the picture appears as a chip; ask for an image of "this person" → the AI plans the generation from the picture (it must NOT ask who the person is), and the output keeps the picture's SHAPE (a portrait stays a portrait — the canvas now matches the reference).
+- Failure looks like → the AI asks who "this person" is, or the output is a stretched/cropped torso.
+- Note → img2img copies the reference's COMPOSITION; for "same person, NEW scene" use the Stage 2/3 tools (face-swap / trained LoRA), not img2img.
+
+**KNOWN LIMITATION (not a bug):** img2img keeps the reference's pose/framing. The "same person in a new scene" goal needs Stage 2 (ReActor) or Stage 3 (LoRA).
+
 - **SESSION 228 USER VERIFICATION (2026-10-01) — on-demand disk reclaim + live re-download progress + pod-disk line + VRAM warning.** Test in the app (the exe is rebuilt):
   - Step → run a generation, let the queue drain with auto-terminate OFF, then ask for a second generation on the SAME pod.
   - Expected → the log shows "pod disk has N MB free ... no reclaim needed, keeping every model on the pod" (NO "Reclaimed ..." line while the queue is drained); the second generation starts WITHOUT re-downloading the models; the generation card shows a "Disk X / Y GB · Z GB free" line; if any model IS missing, the left column's download bar shows live progress (file / GB / speed) instead of a silent wait.
