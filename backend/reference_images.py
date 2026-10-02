@@ -115,3 +115,99 @@ def delete_reference_image(filename: str) -> bool:
     except OSError as exc:
         logger.error("[ReferenceImages] Could not delete %s: %s", p, exc)
         return False
+
+
+# ---------------------------------------------------------------- dimensions
+# PURE-PYTHON image size readers (no Pillow dependency — the app reads PNG
+# chunks by hand elsewhere too). Used by img2img: the canvas MUST match the
+# reference picture's shape, or the reference is stretched/cropped and the
+# result is distorted (seen live 2026-10-01: a tall portrait on a landscape
+# 2048x1152 canvas produced a mangled torso close-up).
+
+def _png_size(data: bytes) -> tuple[int, int] | None:
+    if len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n":
+        return (int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big"))
+    return None
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int] | None:
+    if len(data) < 4 or data[:2] != b"\xff\xd8":
+        return None
+    i, n = 2, len(data)
+    while i + 9 < n:
+        if data[i] != 0xFF:
+            i += 1
+            continue
+        marker = data[i + 1]
+        if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+            i += 2
+            continue
+        seg_len = int.from_bytes(data[i + 2:i + 4], "big")
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            h = int.from_bytes(data[i + 5:i + 7], "big")
+            w = int.from_bytes(data[i + 7:i + 9], "big")
+            return (w, h)
+        i += 2 + seg_len
+    return None
+
+
+def _bmp_size(data: bytes) -> tuple[int, int] | None:
+    if len(data) >= 26 and data[:2] == b"BM":
+        w = int.from_bytes(data[18:22], "little", signed=True)
+        h = int.from_bytes(data[22:26], "little", signed=True)
+        return (abs(w), abs(h))
+    return None
+
+
+def _webp_size(data: bytes) -> tuple[int, int] | None:
+    if len(data) < 30 or data[:4] != b"RIFF" or data[8:12] != b"WEBP":
+        return None
+    fourcc = data[12:16]
+    if fourcc == b"VP8X":
+        w = 1 + int.from_bytes(data[24:27], "little")
+        h = 1 + int.from_bytes(data[27:30], "little")
+        return (w, h)
+    if fourcc == b"VP8 ":
+        w = int.from_bytes(data[26:28], "little") & 0x3FFF
+        h = int.from_bytes(data[28:30], "little") & 0x3FFF
+        return (w, h)
+    if fourcc == b"VP8L":
+        bits = int.from_bytes(data[21:25], "little")
+        w = (bits & 0x3FFF) + 1
+        h = ((bits >> 14) & 0x3FFF) + 1
+        return (w, h)
+    return None
+
+
+def image_dimensions(path: Path) -> tuple[int, int] | None:
+    """(width, height) of a stored reference picture, or None if unreadable."""
+    try:
+        data = Path(path).read_bytes()[:131072]
+    except OSError:
+        return None
+    for fn in (_png_size, _jpeg_size, _bmp_size, _webp_size):
+        try:
+            r = fn(data)
+            if r and r[0] > 0 and r[1] > 0:
+                return r
+        except Exception:
+            continue
+    return None
+
+
+def canvas_for_reference(dims: tuple[int, int], target_mp: float = 2.0) -> tuple[int, int]:
+    """A canvas that MATCHES the reference picture's shape (scaled to ~target_mp).
+
+    Each dimension is a multiple of 16 (ComfyUI's requirement) and the canvas is
+    at least 2 MP so the img2img result is not stretched. This is what keeps the
+    reference's composition intact instead of squashing a tall portrait into a
+    wide landscape frame.
+    """
+    import math
+    w, h = int(dims[0]), int(dims[1])
+    if w <= 0 or h <= 0:
+        return (1024, 1024)
+    scale = math.sqrt((target_mp * 1_000_000.0) / float(w * h))
+    nw = max(16, int(round(w * scale / 16.0)) * 16)
+    nh = max(16, int(round(h * scale / 16.0)) * 16)
+    return (nw, nh)

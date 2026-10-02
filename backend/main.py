@@ -1413,6 +1413,22 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 finally:
                     await _ref_client.close()
                 logger.info("[Server] Reference image '%s' uploaded to the pod as '%s' (img2img).", req.reference_image, ref_pod_name)
+                # MATCH THE CANVAS TO THE REFERENCE (fix 2026-10-02, seen live):
+                # img2img must NOT stretch the reference. A tall portrait on a
+                # landscape 2048x1152 canvas produced a mangled torso close-up.
+                # Read the picture's real shape and set the canvas to it (scaled
+                # to ~2 MP, multiples of 16), overriding the AI's chosen size.
+                from backend.reference_images import image_dimensions, canvas_for_reference
+                _dims = image_dimensions(_ref_local)
+                if _dims:
+                    _cw, _ch = canvas_for_reference(_dims)
+                    _p["width"], _p["height"] = _cw, _ch
+                    logger.info(
+                        "[Server] img2img canvas matched to the reference image %dx%d -> %dx%d (so the reference is not stretched).",
+                        _dims[0], _dims[1], _cw, _ch,
+                    )
+                else:
+                    logger.warning("[Server] Could not read the reference image's dimensions — using the AI's canvas %sx%s (the reference may be stretched).", _p.get("width"), _p.get("height"))
             queued = [dict(m) for m in queued_source]
             if not queued:
                 logger.error("[Server] No workflow selected and no models queued — cannot build a workflow. Queue models first (add_model / use_recipe).")
