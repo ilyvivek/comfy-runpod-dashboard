@@ -12,6 +12,13 @@
 - **RULES:** [`.roo/rules/AGENTS.md`](.roo/rules/AGENTS.md) §20 gained "the `To verify:` section is verification-only, never Now" and a NEW §24 (Roo must not edit outside 6:00pm–9:00pm America/Chicago; honor-system; the user granted a one-time exception for this build task).
 - VERIFY: py_compile + node --check PASS; build → ALL MARKERS IN BUNDLE (incl. the new `backend.time_lock` module). PENDING: user verification (see Section 3).
 
+**SESSION 235 (2026-10-02) — HARNESS `refimg_store` (FREE) 9/9 PASS; FIXED A LOCK OVERLAY THAT COVERED THE WHOLE APP (exe REBUILT + ALL MARKERS IN BUNDLE):** the multi-person ("Use these people") work was verified for FREE (no pod, $0.00). The run exposed THREE real bugs, all fixed and re-verified:
+- **THE TIME-LOCK OVERLAY WAS ALWAYS PAINTED OVER THE APP** (the worst find). [`frontend/style.css`](frontend/style.css) `.time-lock-overlay` sets `display:flex`, which BEATS the HTML `hidden` attribute, so the "The app is time-locked" card covered and blocked the whole window even while the backend logged `unlocked (window=00:00-24:00)`. Proof: `refimg_01_panel_open.png` from the 17:24 run. FIX: `.time-lock-overlay[hidden] { display: none; }` (the rule every other overlay in the app already had) + `showTimeLock`/`hideTimeLock` now also set `style.display`.
+- **THE REFERENCE PICKER COULD ONLY TAKE ONE PHOTO.** `#reference-file` had no `multiple`, so a user could never attach two people in one go (the multi-person feature was unreachable). FIX: `multiple` on the input; the button reads "Upload pictures".
+- **THE LOCK CARD HARD-CODED "6:00pm and 9:00pm"** while the window is now 24 hours. FIX: the hours come from the server (`id time-lock-window`, filled from `st.window`).
+Also: each picker tile now carries a stable `data-filename` (its `title` changes when chosen, so nothing could find a chosen tile again); the picker's title now matches the mode ("THE PEOPLE IN THIS IMAGE"); the Strength label+box are one group (the label was clipped and the box stretched full width); the chip's number badges sit INSIDE the mini-face with a dark ring instead of hanging half off it. Harness fixes (not bundled): the case's checks now return the `{'ok','evidence'}` dict the harness core requires (it crashed the whole run with `'tuple' object has no attribute 'get'`), the case starts from an empty people list (the chip legitimately carries one attached picture into person mode), the case switches to the chat view and takes a chip CLOSE-UP, and teardown deletes the photos the run uploaded.
+**VERIFY:** `venv\Scripts\python.exe scripts\test\run.py refimg_store` → 9/9 PASS. Live generation with two real people still needs the user (it spends pod money) — see Section 3.
+
 ## 1. Project summary
 
 Native Windows desktop app (pywebview + FastAPI backend on port 8777) that
@@ -33,7 +40,14 @@ do not duplicate them here.
 
 ## 3. Pending work — the next chat does THIS FIRST
 
-### 3A. SESSION 233 — "MODS TO MAKE" 7 ITEMS: USER VERIFICATION (2026-10-02)
+### 3A. SESSION 235 — MULTI-PERSON IMAGES: LIVE GENERATION STILL UNVERIFIED (2026-10-02)
+The FREE part (the whole reference-picture + "Use these people" UI path) is verified: `venv\Scripts\python.exe scripts\test\run.py refimg_store` passes 9/9. What still needs the USER (it spends pod money):
+- Open the app, click the chip under the chat box until it says "Use these people", press 🖼, click two photos IN ORDER, then ask for an image with both of them.
+- Expected: the first picked person lands on face 1 and the second on face 2 (the chip shows both numbered faces). Failure looks like: a missing-ReActor-node error, or both faces looking like the same person.
+- One person only = a single face swap, unchanged from before.
+- The app's picture store holds ~12 leftover copies of the test photos from earlier harness runs (each run uploads 3). They are harmless; delete them in the picker with ✕. New runs clean up after themselves.
+
+### 3B. SESSION 233 — "MODS TO MAKE" 7 ITEMS: USER VERIFICATION (2026-10-02)
 The exe is rebuilt (ALL MARKERS IN BUNDLE). Verify in the app:
 - **Time-lock:** open the app OUTSIDE 6:00pm–9:00pm → the locked window/overlay appears with the current time + source; inside the window it opens normally. (The user granted a one-time exception to build this during the day.)
 - **Terminate-all:** with a pod running (and optionally a stray pod), close the app → `dist/dashboard.log` shows `terminate_all_pods` and the RunPod console shows 0 pods.
@@ -44,7 +58,7 @@ The exe is rebuilt (ALL MARKERS IN BUNDLE). Verify in the app:
 - **Token usage:** send a message → a per-turn token line appears under the reply, and the AI panel shows the running total + context size.
 - **Thinking history:** ask the AI to recall how it reasoned earlier → it may fetch `thinking_history`.
 
-### 3B. SESSION 229 — REFERENCE-IMAGE FEATURE: COMPLETE (4 GAPS CLOSED 2026-10-02)
+### 3C. SESSION 229 — REFERENCE-IMAGE FEATURE: COMPLETE (4 GAPS CLOSED 2026-10-02)
 
 **THE FOUR GAPS ARE CLOSED (session 234, 2026-10-02; exe REBUILT, ALL MARKERS IN BUNDLE):**
 1. **A character's `face_reference` is now applied to generations.** [`backend/main.py`](backend/main.py) gained `_character_face_reference(active_character_id, message)` and the `agent_start` endpoint resolves it when the run carries no explicit face chip; the frontend sends `active_character` with every agent run. A character applied to a run (marked ACTIVE in the Characters view, or named in the goal) now makes the app send its stored `face_reference` for every generation. `_with_character_refs` also surfaces the face reference to the AI.
@@ -69,7 +83,7 @@ Stages 0-5 + the Person Builder are DONE (exe rebuilt, ALL MARKERS IN BUNDLE). E
 
 **KNOWN LIMITATIONS (not bugs):** img2img copies the reference's COMPOSITION (use face-swap or a trained LoRA for "same person, NEW scene"); the pose ControlNet is experimental; training is a long paid session the user must start.
 
-### 3C. `Mods_to_make.md` `To verify:` SECTION — VERIFICATION-ONLY (user mandate 2026-10-02)
+### 3D. `Mods_to_make.md` `To verify:` SECTION — VERIFICATION-ONLY (user mandate 2026-10-02)
 Every item under `To verify:` is a mod that was ALREADY implemented and is awaiting log verification. The AI must NEVER treat a `To verify:` item as new work. The AI's job there is ONLY to read the logs and confirm the mod landed (per AGENTS.md §20.1 step 3). An item becomes implementable ONLY when the USER moves it into `Now:`.
 
 ## 4. Verified facts to keep (do not re-diagnose)

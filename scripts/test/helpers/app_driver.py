@@ -614,8 +614,14 @@ class AppDriver:
                 "pick_reference_tile",
                 self.page.evaluate(
                     """(name) => {
+                        // Match on data-filename (stable), NOT the title: the app
+                        // rewrites the title of a CHOSEN tile ("This person is face
+                        // 1 ..."), so a title match could never find — and so never
+                        // deselect — an already-picked photo (seen live 2026-10-02).
                         const tiles = Array.from(document.querySelectorAll('#reference-grid .reference-tile'));
-                        const t = tiles.find(el => el.title === name) || tiles.find(el => (el.title || '').startsWith(name));
+                        const t = tiles.find(el => el.dataset && el.dataset.filename === name)
+                               || tiles.find(el => el.title === name)
+                               || tiles.find(el => (el.title || '').startsWith(name));
                         if (!t) return false;
                         t.click();
                         return true;
@@ -695,6 +701,32 @@ class AppDriver:
         await self._bounded("screenshot", self.page.screenshot(path=path, full_page=False), timeout_s)
         self.log(f"AppDriver: screenshot saved — {path}")
         return path
+
+    async def screenshot_element(self, selector: str, name: str, timeout_s: float = 20.0) -> str:
+        """Capture ONE element (e.g. the assistant panel) as its own PNG.
+
+        WHY: on a 4K window a full-window screenshot makes a small chip or a
+        numbered badge impossible to judge (2026-10-02, harness refimg_store —
+        the chip tray was off to the right and unreadable). Returns '' when the
+        element is not there; never raises.
+        """
+        import os
+        out_dir = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "results", "screenshots"
+        )
+        os.makedirs(out_dir, exist_ok=True)
+        safe = "".join(c if (c.isalnum() or c in "-_") else "_" for c in str(name)) or "shot"
+        path = os.path.join(out_dir, f"{safe}.png")
+        try:
+            loc = self.page.locator(selector).first
+            if await self._bounded("element_visible", loc.is_visible(), 10.0) is not True:
+                return ""
+            await self._bounded("screenshot_element", loc.screenshot(path=path), timeout_s)
+            self.log(f"AppDriver: element screenshot saved — {path}")
+            return path
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"AppDriver: element screenshot for '{selector}' failed (non-fatal): {exc}")
+            return ""
 
     async def close(self) -> None:
         try:

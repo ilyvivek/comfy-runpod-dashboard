@@ -128,6 +128,11 @@ function renderReferenceGrid() {
         const selected = identity ? slot >= 0 : item.filename === state.referenceImage;
         const tile = document.createElement("div");
         tile.className = "reference-tile" + (selected ? " selected" : "");
+        // STABLE IDENTITY (2026-10-02, harness refimg_store): the tooltip below
+        // changes when a photo is chosen, so anything that needs to find THIS
+        // picture later (the harness, a future keyboard handler) must not match
+        // on the tooltip. data-filename always holds the stored filename.
+        tile.dataset.filename = item.filename;
         tile.title = identity
             ? (selected ? `This person is face ${slot + 1} — click to remove them.` : item.filename)
             : item.filename;
@@ -168,7 +173,11 @@ function renderReferenceGrid() {
 async function openReferencePicker() {
     await loadReferenceImages();
     renderReferenceGrid();
-    // Say out loud what this window is asking for in the current mode.
+    // Say out loud what this window is asking for in the current mode — in the
+    // TITLE as well as the hint, so "Reference picture" never contradicts a
+    // window that is actually asking for four people.
+    const title = $("reference-modal-title-text");
+    if (title) title.textContent = REFERENCE_MODAL_TITLE[state.referenceMode] || REFERENCE_MODAL_TITLE.start;
     const hint = $("reference-mode-hint");
     if (hint) hint.textContent = REFERENCE_MODE_HINT[state.referenceMode] || REFERENCE_MODE_HINT.start;
     const ov = $("reference-overlay");
@@ -207,6 +216,14 @@ const REFERENCE_MODE_TIP = {
     pose: "The generation will follow this picture's POSE. Click to switch to placing the PEOPLE in this picture into the image.",
     person: "Each attached picture's person will be placed in the image, in the order shown (face 1, face 2, ...). Click to switch to starting the generation from one picture.",
 };
+/* The picker's window title, so the window says WHAT it is asking for. */
+const REFERENCE_MODAL_TITLE = {
+    start: "Reference picture",
+    face: "The face to use",
+    pose: "The pose to copy",
+    person: "The people in this image",
+};
+
 /* The picker's one-line explanation, so the window says what it is asking for. */
 const REFERENCE_MODE_HINT = {
     start: "Pick ONE picture the generation should start from. It is uploaded to the pod and used as the starting point (img2img). Lower strength keeps more of the original; higher lets the prompt change more.",
@@ -1020,9 +1037,10 @@ async function api(path, options = {}) {
 }
 
 /* ---------------- Time-lock overlay (Mods_to_make.md line 9, 2026-10-02) ----------------
-   The app is usable only 6:00pm-9:00pm America/Chicago. The backend refuses API
-   calls (HTTP 423) while locked; this overlay covers the whole window and shows
-   the current time + source. */
+   The app is usable only inside its daily America/Chicago window. The backend
+   refuses API calls (HTTP 423) while locked; this overlay covers the whole
+   window and shows the current time + source + the real window hours (the
+   window can be 24 hours, so the hours are NEVER hardcoded here). */
 function showTimeLock(st) {
     const ov = $("time-lock-overlay");
     if (!ov) return;
@@ -1032,12 +1050,20 @@ function showTimeLock(st) {
         const src = (st && st.source) ? st.source : "unknown";
         nowEl.textContent = `Current time: ${now}  ·  time source: ${src}`;
     }
+    const winEl = $("time-lock-window");
+    if (winEl) {
+        const w = (st && st.window) ? String(st.window) : "";
+        // The server sends e.g. "00:00-24:00 America/Chicago"; show only the hours.
+        const hours = w.split(" ")[0];
+        winEl.textContent = hours || "the daily window";
+    }
     ov.hidden = false;
+    ov.style.display = "flex";
 }
 
 function hideTimeLock() {
     const ov = $("time-lock-overlay");
-    if (ov) ov.hidden = true;
+    if (ov) { ov.hidden = true; ov.style.display = "none"; }
 }
 
 async function checkTimeLock() {

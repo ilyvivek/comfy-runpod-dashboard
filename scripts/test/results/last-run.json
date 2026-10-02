@@ -1,67 +1,57 @@
 {
   "cases": [
     {
-      "name": "ai_agent_generate",
+      "name": "refimg_store",
       "ok": true,
       "status": "PASS",
       "results": [
         {
-          "name": "App boots and the frontend loads",
+          "name": "App boots and the AI panel opens",
           "ok": true,
-          "evidence": "Frontend logged 'Dashboard ready.'"
+          "evidence": "The AI assistant panel is open and the chat box is reachable."
         },
         {
-          "name": "AI Assistant panel opens",
+          "name": "The reference picker opens",
           "ok": true,
-          "evidence": "Assistant panel opened (driver mode: webview2)."
+          "evidence": "The \ud83d\uddbc button opened the reference picker."
         },
         {
-          "name": "AI model set to the env-file default (OPENROUTER_MODEL)",
+          "name": "Photos upload into the local store",
           "ok": true,
-          "evidence": "AI model set to the env default: deepseek/deepseek-v4.1-flash (server active=deepseek/deepseek-v4.1-flash)."
+          "evidence": "Uploaded 3 photo(s) through the real file input; the store grew by 3: ['1790981608_20260620_211258.jpg', '1790981608_252916604_588807972378352_8159624906104962109_n.jpg', '1790981608_IMG-20250702-WA0004.jpg']. Male face 1 stored as '1790980202_IMG-20250702-WA0004.jpg', female face stored as '1790980202_252916604_588807972378352_8159624906104962109_n.jpg'."
         },
         {
-          "name": "Prompt sent to the AI agent (5-minute timer starts here)",
+          "name": "Excluded photos stay out of the store",
           "ok": true,
-          "evidence": "Prompt sent; AI replying with model deepseek/deepseek-v4.1-flash (5:00 timer running, 5 min)."
+          "evidence": "None of the excluded photos reached the store, so they cannot poison a generation or a training set."
         },
         {
-          "name": "AI proposes a plan and the agent run starts",
+          "name": "The chip switches to Use these people",
           "ok": true,
-          "evidence": "Plan card appeared; agent run id: ag_b076d65a5bb9."
+          "evidence": "The chip switched to the fourth mode, 'Use these people'."
         },
         {
-          "name": "Pod launched with the plain base image (pre-built image OFF)",
+          "name": "Two people are kept in the picked order",
           "ok": true,
-          "evidence": "Log shows 'Baked image DISABLED by the user toggle' \u2014 the plain base image was used (fast path)."
+          "evidence": "Picked two photos in order and the people list is EXACTLY [1790980202_IMG-20250702-WA0004.jpg, 1790980202_252916604_588807972378352_8159624906104962109_n.jpg] \u2014 first picked goes on face 1, second on face 2. The chip reads: '2 people in this image'."
         },
         {
-          "name": "Pod booted quickly (ComfyUI ready)",
+          "name": "The chip shows a numbered face per person",
           "ok": true,
-          "evidence": "ComfyUI booted in 85 s (target: under 240 s)."
+          "evidence": "The chip shows a row of 2 mini face(s) each with a number badge (2 badge(s)), and the label reads '2 people in this image'."
         },
         {
-          "name": "Agent runs the plan autonomously (no approval cards)",
+          "name": "The picker numbers each chosen photo",
           "ok": true,
-          "evidence": "Run ag_b076d65a5bb9 finished autonomously: [AgentLoop] Run ag_b076d65a5bb9 finished but the generation queue still has 1 job(s) \u2014 pod stays up until the queue drains."
+          "evidence": "The picker shows numbered slot badges ['2', '1'] on exactly the two chosen photos, so the face order is never a guess."
         },
         {
-          "name": "Image generated and saved to outputs/",
+          "name": "Deselecting renumbers the face slots",
           "ok": true,
-          "evidence": "Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\dist\\outputs\\2026-09-27\\214216_ComfyRunPod_00001_.png | Image landed in 204 s (within the 5-min cap)."
-        },
-        {
-          "name": "Agent run finished with status 'done'",
-          "ok": true,
-          "evidence": "Run ag_b076d65a5bb9 finished with status 'done'."
-        },
-        {
-          "name": "Diagnostic: the AI explains any improper context-fetch format",
-          "ok": true,
-          "evidence": "DIAGNOSTIC: no improper context-fetch format was emitted this run."
+          "evidence": "Removing the first person left [['1790980202_252916604_588807972378352_8159624906104962109_n.jpg']] and the chip renumbered to '1 person in this image' \u2014 face slots stay contiguous (the surviving person is face 1, not face 2)."
         }
       ]
     }
   ],
-  "generated": "2026-09-27 21:42:39 Central Daylight Time"
+  "generated": "2026-10-02 17:53:55 Central Daylight Time"
 }

@@ -522,13 +522,15 @@
     <button class="assistant-tab" id="assistant-tab" title="AI Assistant" hidden>✦</button>
 
     <!-- TIME-LOCK OVERLAY (Mods_to_make.md line 9, 2026-10-02): shown when the
-         app is outside 6:00pm-9:00pm America/Chicago. The backend refuses API
-         calls (HTTP 423) while locked; this covers the whole window. -->
+         app is outside its daily America/Chicago window. The backend refuses API
+         calls (HTTP 423) while locked; this covers the whole window. The window
+         hours are filled in from the server (id time-lock-window) so the text can
+         never contradict the real window. -->
     <div class="time-lock-overlay" id="time-lock-overlay" hidden>
         <div class="time-lock-card">
             <div class="time-lock-icon">🔒</div>
             <h2>The app is time-locked</h2>
-            <p>It is available only between <b>6:00pm and 9:00pm</b> America/Chicago (Des Moines).</p>
+            <p>It is available only between <b id="time-lock-window">the daily window</b> America/Chicago (Des Moines).</p>
             <p class="time-lock-now" id="time-lock-now"></p>
             <p class="time-lock-hint">Close the app and come back during the window.</p>
         </div>
@@ -656,7 +658,7 @@
     <div class="feedback-overlay" id="reference-overlay" hidden>
         <div class="feedback-modal glass reference-modal">
             <div class="feedback-header">
-                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Reference image</h2>
+                <h2 class="card-title" id="reference-modal-title" style="margin:0"><span class="title-accent"></span><span id="reference-modal-title-text">Reference picture</span></h2>
                 <div class="prompt-header-actions">
                     <button class="btn btn-ghost btn-small" id="reference-close" title="Close">✕</button>
                 </div>
@@ -664,10 +666,12 @@
             <div class="feedback-main reference-main">
                 <p class="hint" id="reference-mode-hint">Pick a picture the generator should start from. It is uploaded to the pod and used as the starting point (img2img). Lower strength keeps more of the original; higher lets the prompt change more.</p>
                 <div class="reference-upload-row">
-                    <input type="file" id="reference-file" accept="image/*" hidden>
-                    <button class="btn btn-ghost btn-small" id="reference-upload-btn">⬆ Upload a picture</button>
-                    <label class="field-label" for="reference-denoise" style="margin-left:auto">Strength</label>
-                    <input id="reference-denoise" class="input input-inline" type="number" min="0.1" max="1" step="0.05" value="0.6">
+                    <input type="file" id="reference-file" accept="image/*" multiple hidden>
+                    <button class="btn btn-ghost btn-small" id="reference-upload-btn">⬆ Upload pictures</button>
+                    <span class="reference-strength">
+                        <label class="field-label" for="reference-denoise">Strength</label>
+                        <input id="reference-denoise" class="input input-inline" type="number" min="0.1" max="1" step="0.05" value="0.6">
+                    </span>
                 </div>
                 <div class="reference-grid" id="reference-grid"></div>
                 <p class="hint" id="reference-empty" hidden>No reference pictures yet — upload one above.</p>

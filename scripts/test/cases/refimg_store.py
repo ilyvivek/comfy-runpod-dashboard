@@ -86,6 +86,23 @@ async def _shot(harness: dict, label: str) -> str | None:
         return None
 
 
+async def _shot_element(harness: dict, selector: str, label: str) -> str | None:
+    """Close-up screenshot of ONE element (a chip tray is unreadable at 4K)."""
+    driver = harness.get("driver")
+    if not driver:
+        return None
+    try:
+        path = await driver.screenshot_element(selector, label)
+        if path:
+            _shots.append(path)
+            harness.setdefault("_screenshots", []).append(path)
+            _log(harness, f"Close-up saved: {path}")
+        return path or None
+    except Exception as exc:  # noqa: BLE001
+        _log(harness, f"Close-up '{label}' failed (non-fatal): {exc}")
+        return None
+
+
 def _stored(harness: dict) -> list[str]:
     """The stored reference-picture filenames, straight from the app's API."""
     items = harness["http_get"]("/api/reference-images", timeout=10)
@@ -101,6 +118,14 @@ async def setup(harness: dict) -> None:
     await driver.connect(timeout_s=60.0)
     harness["driver"] = driver
     await asyncio.sleep(1.5)
+    # The reference chip lives in the CHAT view. The app opens on the gallery, so
+    # without this every chip screenshot would show the gallery instead (and the
+    # tray could never be judged). Switch first, then open the panel.
+    try:
+        await driver.switch_view("chat")
+    except Exception as exc:  # noqa: BLE001
+        _log(harness, f"Could not switch to the chat view (non-fatal): {exc}")
+    await asyncio.sleep(0.5)
     await driver.open_assistant()
     _ctx["before"] = _stored(harness)
     _log(harness, f"Reference pictures already stored before the run: {len(_ctx['before'])}")
@@ -112,6 +137,14 @@ async def teardown(harness: dict) -> None:
         await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=12.0)
     except Exception:
         pass
+    # LEAVE NO JUNK: delete the copies this run uploaded so repeated runs cannot
+    # fill the user's picture store with duplicates of the same three photos.
+    for name in list(_ctx.get("uploaded") or []):
+        try:
+            harness["http_post"]("/api/reference-images", {"filename": name}, timeout=10)
+            _log(harness, f"Cleaned up this run's upload: {name}")
+        except Exception as exc:  # noqa: BLE001
+            _log(harness, f"Could not delete '{name}' during cleanup (non-fatal): {exc}")
     if harness.get("driver"):
         try:
             await asyncio.wait_for(harness["driver"].close(), timeout=15.0)
@@ -157,6 +190,9 @@ async def _check_upload(harness: dict):
     added = sorted(after - before)
     _ctx["male1_stored"] = _match(before | after, MALE_FACE_1.name)
     _ctx["female1_stored"] = _match(after, FEMALE_FACE_1.name)
+    # Remember what THIS run added so teardown can delete it again — otherwise
+    # every run leaves three more copies of the same photos in the user's store.
+    _ctx["uploaded"] = list(added)
     await _shot(harness, "refimg_03_pictures_stored")
     good = ok and len(added) >= len(paths)
     return good, (
@@ -200,6 +236,15 @@ async def _check_two_people_ordered(harness: dict):
     female = _ctx.get("female1_stored")
     if not male or not female:
         return False, "Cannot pick people: the photos were never stored (see the upload check)."
+    # START FROM AN EMPTY PEOPLE LIST. Switching the chip to "Use these people"
+    # deliberately CARRIES OVER the one picture that was already attached (so the
+    # user does not lose their pick), and the upload check leaves exactly one
+    # attached. That carry-over is correct app behaviour, so the test clears the
+    # chip first and then measures the pick order on its own.
+    carried = await driver._bounded(
+        "clear_reference", driver.page.evaluate("() => { clearReference(); return (state.referenceIdentities||[]).length; }"), 10.0
+    )
+    _log(harness, f"People list cleared before the ordered pick (left over from the carry-over: {carried}).")
     picked = await driver.pick_reference_tiles([male, female])
     got = await driver.reference_identities()
     chip = await driver.reference_chip_text()
@@ -219,6 +264,10 @@ async def _check_two_people_ordered(harness: dict):
 async def _check_chip_shows_the_people(harness: dict):
     """The chip must VISIBLY show one numbered mini-face per person."""
     driver = harness["driver"]
+    # CLOSE the picker first: with it open the chip sits behind a dark overlay
+    # and the screenshot cannot show the tray the user actually sees.
+    await driver.close_reference_picker()
+    await asyncio.sleep(0.4)
     tray_shown = await driver.has_selector("#assistant-reference-people:not([hidden])", 5.0)
     n_minis = await driver._bounded(
         "count_minis", driver.page.locator("#assistant-reference-people img").count(), 5.0
@@ -228,6 +277,9 @@ async def _check_chip_shows_the_people(harness: dict):
     )
     chip = await driver.reference_chip_text()
     await _shot(harness, "refimg_06_chip_people_tray")
+    # CLOSE-UP of the panel: on a 4K window the chip is far too small in a
+    # full-window screenshot to judge the tray and its number badges.
+    await _shot_element(harness, "#assistant-panel", "refimg_06b_chip_closeup")
     good = bool(tray_shown) and int(n_minis or 0) == 2 and int(n_badges or 0) == 2 and "2" in (chip or "")
     return good, (
         f"The chip shows a row of {int(n_minis or 0)} mini face(s) each with a number "
@@ -269,6 +321,8 @@ async def _check_deselect_renumbers(harness: dict):
         return False, "Nothing to deselect — no photos were stored."
     before = list(_ctx.get("identities") or [])
     await driver.pick_reference_tiles([male])          # clicking a picked tile removes it
+    await driver.close_reference_picker()
+    await asyncio.sleep(0.4)
     got = await driver.reference_identities()
     chip = await driver.reference_chip_text()
     await _shot(harness, "refimg_08_after_deselect")
@@ -290,14 +344,30 @@ def _match(names: set, original_name: str) -> str:
     return ""
 
 
+def _as_harness_result(fn):
+    """The harness core reads every check result as {'ok': bool, 'evidence': str}.
+
+    The checks above are written as (ok, evidence) tuples because that reads
+    better here; this adapter turns that tuple into the contract dict so the
+    run cannot die with "tuple object has no attribute 'get'" (seen live
+    2026-10-02 17:24 — the very first check crashed the whole run).
+    """
+    async def _wrapped(harness: dict) -> dict:
+        ok, evidence = await fn(harness)
+        return {"ok": bool(ok), "evidence": str(evidence)}
+
+    _wrapped.__name__ = getattr(fn, "__name__", "check")
+    return _wrapped
+
+
 checks = [
-    {"name": "App boots and the AI panel opens", "fn": _check_boot},
-    {"name": "The reference picker opens", "fn": _check_picker_opens},
-    {"name": "Photos upload into the local store", "fn": _check_upload},
-    {"name": "Excluded photos stay out of the store", "fn": _check_multi_upload_blocked_nothing},
-    {"name": "The chip switches to Use these people", "fn": _check_switch_to_people_mode},
-    {"name": "Two people are kept in the picked order", "fn": _check_two_people_ordered},
-    {"name": "The chip shows a numbered face per person", "fn": _check_chip_shows_the_people},
-    {"name": "The picker numbers each chosen photo", "fn": _check_picker_badges},
-    {"name": "Deselecting renumbers the face slots", "fn": _check_deselect_renumbers},
+    {"name": "App boots and the AI panel opens", "fn": _as_harness_result(_check_boot)},
+    {"name": "The reference picker opens", "fn": _as_harness_result(_check_picker_opens)},
+    {"name": "Photos upload into the local store", "fn": _as_harness_result(_check_upload)},
+    {"name": "Excluded photos stay out of the store", "fn": _as_harness_result(_check_multi_upload_blocked_nothing)},
+    {"name": "The chip switches to Use these people", "fn": _as_harness_result(_check_switch_to_people_mode)},
+    {"name": "Two people are kept in the picked order", "fn": _as_harness_result(_check_two_people_ordered)},
+    {"name": "The chip shows a numbered face per person", "fn": _as_harness_result(_check_chip_shows_the_people)},
+    {"name": "The picker numbers each chosen photo", "fn": _as_harness_result(_check_picker_badges)},
+    {"name": "Deselecting renumbers the face slots", "fn": _as_harness_result(_check_deselect_renumbers)},
 ]

@@ -2625,7 +2625,7 @@ body.resizing .topbar { transition: none; }
 }
 
 /* TIME-LOCK OVERLAY (Mods_to_make.md line 9, 2026-10-02): covers the whole
-   window when the app is outside 6:00pm-9:00pm America/Chicago. */
+   window when the app is outside its daily America/Chicago window. */
 .time-lock-overlay {
     position: fixed;
     inset: 0;
@@ -2636,6 +2636,12 @@ body.resizing .topbar { transition: none; }
     background: rgba(6, 10, 14, 0.96);
     backdrop-filter: blur(6px);
 }
+/* CRITICAL (2026-10-02, harness refimg_store): `display:flex` above BEATS the
+   HTML `hidden` attribute (the browser's own `display:none` for [hidden] is a
+   weaker rule), so this overlay stayed painted over the whole app even while
+   the backend reported "unlocked". The [hidden] rule below is what actually
+   hides it — never remove it. */
+.time-lock-overlay[hidden] { display: none; }
 .time-lock-card {
     max-width: 520px;
     padding: 40px 48px;
@@ -4216,6 +4222,19 @@ body.resizing .topbar { transition: none; }
 .reference-modal { width: min(760px, 94vw); max-height: 86vh; }
 .reference-main { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
 .reference-upload-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* STRENGTH CONTROL (2026-10-02, harness refimg_store screenshot): the label and
+   the box were separate flex children, so the row wrapped between them — the
+   word "Strength" was clipped against the modal's right edge and the number box
+   stretched the full width of the window on its own line. Keeping them in ONE
+   group means they wrap together or not at all, and never stretch. */
+.reference-strength {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    flex: 0 0 auto;
+}
+.reference-strength .input-inline { width: 84px; flex: 0 0 auto; }
 .reference-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
@@ -4254,19 +4273,24 @@ body.resizing .topbar { transition: none; }
     border-radius: 999px; font-size: 11px; font-weight: 700; line-height: 1;
     pointer-events: none;
 }
-.assistant-reference-people { display: flex; align-items: center; gap: 6px; }
+.assistant-reference-people { display: flex; align-items: center; gap: 8px; padding: 2px 0 3px; }
 .assistant-reference-people[hidden] { display: none; }
 .assistant-reference-person-slot { position: relative; display: block; line-height: 0; }
 .assistant-reference-person {
     width: 30px; height: 30px; object-fit: cover; border-radius: 9px; display: block;
     border: 1px solid rgba(52, 211, 153, 0.55);
 }
+/* NUMBER BADGE INSIDE THE MINI-FACE (2026-10-02, harness refimg_store close-up):
+   at right/bottom -3px the badge hung half OFF the picture and its lower half
+   was clipped by the chip's bottom edge. It now sits fully inside the face and
+   carries a thin dark ring so the number reads on top of any photo. */
 .assistant-reference-person-badge {
-    position: absolute; right: -3px; bottom: -3px;
+    position: absolute; right: 1px; bottom: 1px;
     min-width: 15px; height: 15px; padding: 0 4px;
     display: flex; align-items: center; justify-content: center;
     background: rgba(52, 211, 153, 0.95); color: #04110c;
     border-radius: 999px; font-size: 9.5px; font-weight: 700; line-height: 1;
+    box-shadow: 0 0 0 1.5px rgba(6, 10, 14, 0.85);
 }
 
 /* TRAIN A PERSON (Stage 3, 2026-10-02) — matches the reference modal's glass look. */
