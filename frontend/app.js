@@ -332,9 +332,16 @@ async function uploadReferenceFile(file) {
             toast("Reference picture uploaded.", "ok");
             log(`Reference picture uploaded: ${res.filename}.`, "ok");
             await loadReferenceImages();
-            renderReferenceGrid();
-            selectReference(res.filename);
-            closeReferencePicker();
+            if (isIdentityMode()) {
+                // In "Use these people" mode a fresh upload joins the people list
+                // in the order it was uploaded, and the picker STAYS OPEN so the
+                // next person can be added without reopening it.
+                toggleIdentity(res.filename);
+            } else {
+                renderReferenceGrid();
+                selectReference(res.filename);
+                closeReferencePicker();
+            }
         } else {
             toast(`Upload failed: ${(res && res.error) || "unknown"}`, "error");
         }
@@ -375,7 +382,17 @@ function initReferenceImage() {
     const up = $("reference-upload-btn");
     const file = $("reference-file");
     if (up && file) up.addEventListener("click", () => file.click());
-    if (file) file.addEventListener("change", () => { uploadReferenceFile(file.files && file.files[0]); file.value = ""; });
+    // UPLOAD EVERY CHOSEN FILE (user request 2026-10-02, "use these people"):
+    // the picker used to upload only files[0], so attaching several people in
+    // one go was impossible. Upload them IN ORDER — the order the user picked
+    // them is the face-slot order.
+    if (file) file.addEventListener("change", async () => {
+        const chosen = Array.from(file.files || []);
+        file.value = "";
+        for (const f of chosen) {
+            await uploadReferenceFile(f);
+        }
+    });
     const clr = $("assistant-reference-clear");
     if (clr) clr.addEventListener("click", clearReference);
     const modeBtn = $("assistant-reference-mode");

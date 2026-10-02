@@ -477,6 +477,180 @@ class AppDriver:
             "}"
         )
         ok = await self._bounded("click_selector", self.page.evaluate(script), timeout_s)
+        self.log(f"AppDriver: JS-clicked {selector}{' (last)' if last else ''} -> {ok}.")
+        return bool(ok)
+
+    # -- reference pictures (user request 2026-10-02) -------------------------
+    # The reference-image feature could NOT be tested before these helpers
+    # existed: no case could attach a photo to the chat box. They drive the REAL
+    # UI — the 🖼 button, the picker overlay, the hidden <input type=file>, and
+    # the mode button that cycles start / face / pose / person.
+
+    async def set_reference_mode(self, mode: str, timeout_s: float = 10.0) -> bool:
+        """Cycle the chip's mode button until the app is in `mode`.
+
+        The chip cycles start -> face -> pose -> person -> start, so this clicks
+        at most 4 times. Reads state.referenceMode back out of the page, so it
+        verifies the result instead of assuming the click landed.
+        """
+        want = str(mode or "start")
+        for _ in range(5):
+            got = await self.get_app_state("referenceMode")
+            if got == want:
+                self.log(f"AppDriver: reference mode is '{got}'.")
+                return True
+            await self._js_click("set_reference_mode", "#assistant-reference-mode", timeout_s)
+            await asyncio.sleep(0.35)
+        got = await self.get_app_state("referenceMode")
+        self.log(f"AppDriver: FAILED to reach reference mode '{want}' (still '{got}').")
+        return False
+
+    async def get_app_state(self, field: str) -> Any:
+        """Read ONE field off the app's `state` object.
+
+        WHY THIS EXISTS: app.js declares `const state = {...}` at the top level
+        of a classic script, so `state` is a global LEXICAL binding — it is NOT
+        on `window`. Reading `window.state` alone returns undefined and reading
+        a bare `state` throws a ReferenceError, so this uses a typeof guard and
+        returns the sentinel string UNREADABLE when it cannot find it. A silent
+        empty result would make a case PASS for the wrong reason.
+        """
+        try:
+            return await self._bounded(
+                "get_app_state",
+                self.page.evaluate(
+                    """(field) => {
+                        const s = (typeof state !== 'undefined') ? state
+                                  : ((typeof window !== 'undefined' && window.state) ? window.state : null);
+                        if (!s) return 'UNREADABLE';
+                        const v = s[field];
+                        return (v === undefined || v === null) ? '' : v;
+                    }""",
+                    field,
+                ),
+                10.0,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"AppDriver: get_app_state('{field}') FAILED: {exc}")
+            return "UNREADABLE"
+
+    async def open_reference_picker(self, timeout_s: float = 10.0) -> bool:
+        """Open the 🖼 reference picker the way a user does."""
+        ok = await self._js_click("open_reference_picker", "#assistant-reference-btn", timeout_s)
+        await asyncio.sleep(0.6)
+        shown = await self.has_selector("#reference-overlay:not([hidden])", 5.0)
+        self.log(f"AppDriver: reference picker click={ok} visible={shown}.")
+        return bool(shown)
+
+    async def upload_reference_files(self, paths: list[str], timeout_s: float = 60.0) -> bool:
+        """Upload local picture files through the picker's own file input.
+
+        `paths` are absolute file paths on disk. The app base64s each file and
+        POSTs it to /api/reference-images, exactly as the user does. Bounded
+        because a large upload over the pod's proxy can be slow.
+        """
+        existing = [str(p) for p in (paths or [])]
+        if not existing:
+            return False
+        await self.open_reference_picker()
+        before = await self._reference_filenames()
+        try:
+            await self._bounded(
+                "upload_reference_files",
+                self.page.set_input_files("#reference-file", existing),
+                timeout_s,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"AppDriver: upload FAILED for {len(existing)} file(s): {exc}")
+            return False
+        # The app uploads asynchronously; wait for the store to grow.
+        deadline = time.time() + timeout_s
+        after = before
+        while time.time() < deadline:
+            await asyncio.sleep(1.0)
+            after = await self._reference_filenames()
+            if len(after) >= len(before) + len(existing):
+                break
+        added = [f for f in after if f not in before]
+        self.log(f"AppDriver: uploaded {len(added)} new reference picture(s): {added}")
+        return len(added) > 0
+
+    async def _reference_filenames(self) -> list[str]:
+        """The stored reference-picture filenames the app currently knows about.
+
+        Same typeof guard as get_app_state: referenceImagesCache is a top-level
+        `let`, so it is NOT on window.
+        """
+        try:
+            return await self._bounded(
+                "reference_filenames",
+                self.page.evaluate(
+                    """() => {
+                        const c = (typeof referenceImagesCache !== 'undefined') ? referenceImagesCache : [];
+                        return (c || []).map(i => i.filename);
+                    }"""
+                ),
+                10.0,
+            ) or []
+        except Exception as exc:  # noqa: BLE001
+            self.log(f"AppDriver: reading referenceImagesCache FAILED: {exc}")
+            return []
+
+    async def pick_reference_tiles(self, filenames: list[str], timeout_s: float = 15.0) -> bool:
+        """Click the picker tiles whose title matches each filename, IN ORDER.
+
+        The order matters: it is the face-slot order, so the tile click order is
+        what decides which attached person lands on which face. Clicks by
+        matching tile.title (the filename) rather than by index, because the
+        grid is re-rendered on every pick and the indices shift.
+        """
+        wanted = [str(f) for f in (filenames or []) if str(f or "").strip()]
+        if not wanted:
+            return False
+        await self.open_reference_picker()
+        ok = True
+        for name in wanted:
+            clicked = await self._bounded(
+                "pick_reference_tile",
+                self.page.evaluate(
+                    """(name) => {
+                        const tiles = Array.from(document.querySelectorAll('#reference-grid .reference-tile'));
+                        const t = tiles.find(el => el.title === name) || tiles.find(el => (el.title || '').startsWith(name));
+                        if (!t) return false;
+                        t.click();
+                        return true;
+                    }""",
+                    name,
+                ),
+                timeout_s,
+            )
+            self.log(f"AppDriver: picked tile '{name}' -> {clicked}")
+            ok = bool(clicked) and ok
+            await asyncio.sleep(0.4)
+        return ok
+
+    async def reference_identities(self) -> list[str]:
+        """The ORDERED people list the app will send with the next run."""
+        got = await self.get_app_state("referenceIdentities")
+        if got == "UNREADABLE":
+            return []
+        return list(got or [])
+
+    async def reference_chip_text(self) -> str:
+        """The chip's visible label — proves the UI actually shows the people."""
+        try:
+            return await self._bounded(
+                "reference_chip_text",
+                self.page.evaluate("() => { const el = document.getElementById('assistant-reference-name'); return el ? el.textContent.trim() : ''; }"),
+                10.0,
+            ) or ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    async def close_reference_picker(self) -> bool:
+        ok = await self._js_click("close_reference_picker", "#reference-close", 10.0)
+        await asyncio.sleep(0.3)
+        return bool(ok)
         if not ok:
             raise TimeoutError(f"AppDriver: click_selector: no element matching {selector}.")
         return True
