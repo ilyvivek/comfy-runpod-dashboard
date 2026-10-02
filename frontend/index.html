@@ -91,6 +91,10 @@
                             <button class="btn btn-ghost btn-small" id="assistant-close" title="Close" hidden>✕</button>
                         </div>
                     </div>
+                    <!-- TOKEN USAGE (Mods_to_make.md line 23, 2026-10-02): the
+                         running total for this chat + the current context size,
+                         exact from OpenRouter. Hidden until the first reply. -->
+                    <div class="assistant-token-line" id="assistant-token-line" hidden></div>
 
                     <!-- ===================== POD STATUS CARD — HIDDEN TEMPLATE (UI refinement 2026-09-26) =====================
                          This is NO LONGER shown directly. It is a TEMPLATE that app.js
@@ -510,6 +514,19 @@
     <!-- The old edge-notch tab: kept in the DOM (hidden) so existing click
          wiring and harness helpers never crash — the chat is now always open. -->
     <button class="assistant-tab" id="assistant-tab" title="AI Assistant" hidden>✦</button>
+
+    <!-- TIME-LOCK OVERLAY (Mods_to_make.md line 9, 2026-10-02): shown when the
+         app is outside 6:00pm-9:00pm America/Chicago. The backend refuses API
+         calls (HTTP 423) while locked; this covers the whole window. -->
+    <div class="time-lock-overlay" id="time-lock-overlay" hidden>
+        <div class="time-lock-card">
+            <div class="time-lock-icon">🔒</div>
+            <h2>The app is time-locked</h2>
+            <p>It is available only between <b>6:00pm and 9:00pm</b> America/Chicago (Des Moines).</p>
+            <p class="time-lock-now" id="time-lock-now"></p>
+            <p class="time-lock-hint">Close the app and come back during the window.</p>
+        </div>
+    </div>
 
     <!-- LAUNCH SETTINGS DRAWER REMOVED (UI refinement 2026-09-26): its contents
          MOVED into the System view's "Launch settings" card, next to the GPU

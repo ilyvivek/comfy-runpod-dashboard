@@ -97,6 +97,52 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# TIME-LOCK ENFORCEMENT (user mandate 2026-10-02, Mods_to_make.md line 9): the
+# app is usable ONLY 6:00pm-9:00pm America/Chicago. When locked, every API call
+# is refused with HTTP 423 EXCEPT the lock-status endpoint, so the UI can show
+# the lock screen and the countdown. The desktop shell also gates at startup;
+# this middleware covers a window left open past 9:00pm. It uses the CACHED
+# lock state (no network call) so a request is never delayed by a time lookup.
+_LOCK_ALLOWLIST = ("/api/time-lock/status",)
+
+
+@app.middleware("http")
+async def _time_lock_middleware(request, call_next):
+    path = request.url.path
+    if path.startswith("/api/") and not any(path.startswith(p) for p in _LOCK_ALLOWLIST):
+        try:
+            from backend import time_lock
+            st = time_lock.cached_status()
+            if st.get("locked"):
+                from fastapi.responses import JSONResponse
+                return JSONResponse(
+                    status_code=423,
+                    content={"ok": False, "locked": True,
+                             "error": "The app is time-locked outside 6:00pm-9:00pm America/Chicago.",
+                             "time_lock": st},
+                )
+        except Exception as exc:
+            logger.warning("[Server] Time-lock check failed (allowing request): %s", exc)
+    return await call_next(request)
+
+
+@app.get("/api/time-lock/status")
+async def time_lock_status() -> dict[str, Any]:
+    """Current time-lock state (always reachable, even when locked)."""
+    from backend import time_lock
+    return await time_lock.status()
+
+
+@app.post("/api/pods/terminate-all")
+async def pods_terminate_all() -> dict[str, Any]:
+    """Terminate EVERY pod on the account (app close / 9:00pm lock)."""
+    logger.info("[Server] Terminate-ALL requested (app close or time-lock).")
+    try:
+        return await runpod_manager.terminate_all_pods(reason="terminate-all endpoint")
+    except Exception as exc:
+        logger.error("[Server] Terminate-all failed: %s", exc)
+        return {"ok": False, "error": str(exc)}
+
 # Active generation session (one at a time — the pod is a single session).
 _active_client: ComfyClient | None = None
 _generation_task: asyncio.Task | None = None
@@ -622,15 +668,30 @@ async def on_startup() -> None:
     except Exception as exc:
         logger.warning("[Server] Model-knowledge sweep could not start: %s", exc)
 
+    # TIME-LOCK (user mandate 2026-10-02, Mods_to_make.md line 9): pre-warm the
+    # time cache and start the watchdog that unlocks at 6:00pm and, at 9:00pm,
+    # locks the app AND terminates every pod on the account.
+    try:
+        from backend import time_lock
+        st = await time_lock.status(force=True)
+        logger.info(
+            "[Server] Time-lock: %s (source=%s, window=%s).",
+            "LOCKED" if st.get("locked") else "unlocked", st.get("source"), st.get("window"),
+        )
+        asyncio.create_task(time_lock.watchdog(runpod_manager.terminate_all_pods))
+    except Exception as exc:
+        logger.warning("[Server] Time-lock watchdog could not start: %s", exc)
+
 
 @app.on_event("shutdown")
 async def on_shutdown() -> None:
     """Server shutting down — kill any live pod so idle cost is $0.00, cancel
     any in-flight agent runs, and back up the user's live data files so a
     lost/corrupt file never costs them their library."""
-    logger.info("[Server] Shutdown event: firing pod termination failsafe...")
+    logger.info("[Server] Shutdown event: firing pod termination failsafe (ALL pods on the account)...")
     try:
-        await runpod_manager.terminate_pod(reason="server shutdown")
+        result = await asyncio.wait_for(runpod_manager.terminate_all_pods(reason="server shutdown"), timeout=25.0)
+        logger.info("[Server] Shutdown terminate-all result: %s", result)
     except Exception as exc:
         logger.error("[Server] Shutdown failsafe terminate FAILED: %s — check the RunPod console manually!", exc)
     try:
@@ -3958,10 +4019,11 @@ async def assistant_clear_context() -> dict[str, Any]:
       - the last-generation error.
     Called by the frontend's Clear Chat button and on pod termination.
     """
-    from backend.assistant import clear_recent_logs, set_last_generation_error
+    from backend.assistant import clear_recent_logs, set_last_generation_error, clear_thinking_history
     from backend.agent_loop import reset_agent_context
 
     clear_recent_logs()
+    clear_thinking_history()
     reset_agent_context()
     set_last_generation_error("")
     logger.info("[Server] Assistant context cleared (log buffer + agent state + last generation error).")

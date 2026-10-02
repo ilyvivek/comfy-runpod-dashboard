@@ -2589,8 +2589,11 @@ body.resizing .topbar { transition: none; }
 }
 .chat-queue-card {
     /* Mods_to_make.md line 17 (2026-09-28): size to content (not flex:1) so the
-       panel hugs the number of queued jobs. */
-    flex: 0 0 auto;
+       panel hugs the number of queued jobs. Mods_to_make.md line 19 (2026-10-02):
+       flex: 0 1 auto (NOT 0 0 auto) so the card can SHRINK inside the panel's
+       max-height — otherwise a long queue overflowed and was clipped while the
+       inner #queue-list's overflow-y:auto never engaged (no scrollbar). */
+    flex: 0 1 auto;
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -2602,6 +2605,51 @@ body.resizing .topbar { transition: none; }
     overflow-y: auto;
     overscroll-behavior: contain;
 }
+
+/* TOKEN USAGE (Mods_to_make.md line 23, 2026-10-02): the running total for this
+   chat + the current context size, exact from OpenRouter. */
+.assistant-token-line {
+    margin: 2px 0 6px;
+    padding: 0 2px;
+    font-size: 11px;
+    color: var(--muted, #8b98a5);
+    letter-spacing: 0.02em;
+    text-align: right;
+}
+.msg-token-line {
+    align-self: flex-start;
+    margin: 2px 0 8px;
+    font-size: 11px;
+    color: var(--muted, #8b98a5);
+    letter-spacing: 0.02em;
+}
+
+/* TIME-LOCK OVERLAY (Mods_to_make.md line 9, 2026-10-02): covers the whole
+   window when the app is outside 6:00pm-9:00pm America/Chicago. */
+.time-lock-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(6, 10, 14, 0.96);
+    backdrop-filter: blur(6px);
+}
+.time-lock-card {
+    max-width: 520px;
+    padding: 40px 48px;
+    border-radius: 18px;
+    text-align: center;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+.time-lock-icon { font-size: 40px; margin-bottom: 8px; }
+.time-lock-card h2 { margin: 0 0 12px; color: var(--text-0, #e6edf3); }
+.time-lock-card p { color: var(--text-2, #9fb0c0); line-height: 1.6; margin: 8px 0; }
+.time-lock-now { color: #7dd3fc; font-size: 14px; }
+.time-lock-hint { font-size: 12.5px; }
 @media (prefers-reduced-motion: reduce) {
     .chat-queue-panel { transition: none; }
 }
@@ -3738,6 +3786,44 @@ body.resizing .topbar { transition: none; }
     word-break: break-all;
 }
 .msg-image .msg-image-caption .saved-note { color: var(--accent); white-space: nowrap; }
+
+/* INLINE IMAGE MENU (Mods_to_make.md line 11, 2026-10-02): the gallery tile
+   menu, placed OUTSIDE the image card at the RIGHT border of the message. */
+.msg-image-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    align-self: stretch;
+}
+.msg-image-row .msg-image { margin-left: 0; }
+.msg-image-menu {
+    margin-left: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding-top: 4px;
+    flex: 0 0 auto;
+}
+.msg-image-menu-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.04);
+    color: #cbd5e1;
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.msg-image-menu-btn:hover { background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.20); }
+.msg-image-menu-btn.starred { color: #fbbf24; border-color: rgba(251, 191, 36, 0.4); }
+.msg-image-check { width: 16px; height: 16px; accent-color: #7dd3fc; cursor: pointer; }
 
 /* ---------- Fetch receipt ---------- */
 .fetch-receipt {

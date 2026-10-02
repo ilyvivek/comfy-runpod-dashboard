@@ -2007,6 +2007,43 @@ def clear_recent_logs() -> None:
     logger.info("[Assistant] Recent-log ring buffer cleared.")
 
 
+# THINKING HISTORY (user mandate 2026-10-02, Mods_to_make.md line 25): the AI's
+# own reasoning blocks for the ACTIVE session, kept in memory so the AI can
+# OPTIONALLY fetch them when it decides it needs them. They are NEVER fed back
+# automatically (that caused a self-reinforcing refusal loop — see the
+# AI-behavior filter below); the fetch is strictly opt-in. Cleared on Clear Chat.
+_thinking_history: list[dict[str, Any]] = []
+_THINKING_HISTORY_MAX = 40
+
+
+def record_thinking(reasoning: str, reply: str = "") -> None:
+    """Append one turn's reasoning block to the active-session thinking history."""
+    text = (reasoning or "").strip()
+    if not text:
+        return
+    _thinking_history.append({
+        "turn": len(_thinking_history) + 1,
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "reasoning": text,
+        "reply_excerpt": (reply or "").strip()[:280],
+    })
+    if len(_thinking_history) > _THINKING_HISTORY_MAX:
+        del _thinking_history[: len(_thinking_history) - _THINKING_HISTORY_MAX]
+
+
+def get_thinking_history(limit: int = 0) -> list[dict[str, Any]]:
+    """Return the active-session thinking blocks (oldest first). limit=0 -> all."""
+    if limit and limit > 0:
+        return _thinking_history[-limit:]
+    return list(_thinking_history)
+
+
+def clear_thinking_history() -> None:
+    """Empty the thinking history (Clear Chat starts a truly fresh session)."""
+    _thinking_history.clear()
+    logger.info("[Assistant] Thinking history cleared.")
+
+
 def build_debug_state(ui_state: dict[str, Any] | None = None) -> dict[str, Any]:
     """Collect a secret-free snapshot of the whole app's live state.
 
@@ -2470,7 +2507,10 @@ add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
   queue_state in the FINAL fetch round — the LAST thing you fetch, immediately before you emit the
   plan, AFTER all model/settings fetches — so the plan is built on the FRESHEST app state (the state
   can change between an early fetch and the plan). Do this before EVERY plan you create, not just
-  the first one in a conversation. You then know whether a pod is ALREADY RUNNING and what is
+  the first one in a conversation. If you fetch ANYTHING ELSE after pod_state/queue_state (a model,
+  a setting, a guideline), you MUST re-fetch pod_state AND queue_state again so they are once more
+  the LAST thing you fetched — the app state must always be the final data you saw before the plan.
+  You then know whether a pod is ALREADY RUNNING and what is
   already queued. If a pod is already running, do NOT add a launch_pod step — the pod is up; go
   straight to add_model (for any missing models) → build_workflow → enqueue_generation. Adding
   launch_pod while a pod is running is the exact failure that stalls a run. Include launch_pod ONLY
@@ -4759,6 +4799,44 @@ def _reasoning_effort_payload() -> dict[str, Any]:
     return {"reasoning": {"effort": "low"}}
 
 
+def _usage_summary(usage: Any) -> dict[str, Any]:
+    """Normalize OpenRouter's `usage` object into the fields the UI shows.
+
+    OpenRouter returns exact token counts on every response (and, for streaming,
+    in a final chunk when `stream_options.include_usage` is set). This keeps the
+    numbers the user sees EXACT rather than estimated.
+    """
+    if not isinstance(usage, dict):
+        return {}
+    details = usage.get("completion_tokens_details") or {}
+    return {
+        "prompt_tokens": usage.get("prompt_tokens"),
+        "completion_tokens": usage.get("completion_tokens"),
+        "total_tokens": usage.get("total_tokens"),
+        "reasoning_tokens": details.get("reasoning_tokens") if isinstance(details, dict) else None,
+    }
+
+
+def _add_usage(acc: dict[str, Any], usage: Any) -> dict[str, Any]:
+    """Accumulate OpenRouter usage across the calls of ONE turn.
+
+    A turn can make several calls (one per fetch round), so the per-turn number
+    the user sees is the SUM of every call's tokens. `context_tokens` is the
+    LAST call's prompt_tokens (the current conversation size), NOT a sum.
+    """
+    u = _usage_summary(usage)
+    if not u:
+        return acc
+    out = dict(acc or {})
+    for k in ("prompt_tokens", "completion_tokens", "total_tokens", "reasoning_tokens"):
+        v = u.get(k)
+        if isinstance(v, (int, float)):
+            out[k] = int(out.get(k) or 0) + int(v)
+    if isinstance(u.get("prompt_tokens"), (int, float)):
+        out["context_tokens"] = int(u["prompt_tokens"])
+    return out
+
+
 def _build_user_content(message: str, image_data: str | list | None) -> Any:
     """Build the user message content for OpenRouter — text-only, or multimodal
     (text + one or more attached images) when `image_data` carries data URL(s).
@@ -4882,6 +4960,8 @@ async def chat(
     # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of each fetch round, so the
     # caller can persist the RESULTS into the conversation history for later turns.
     _fetch_results_texts: list[str] = []
+    # Mods_to_make.md line 23 (2026-10-02): exact token usage from OpenRouter.
+    _last_usage: dict[str, Any] = {}
     async with httpx.AsyncClient(timeout=90.0) as client:
         # NETWORK-RETRY loop. In-turn round-trips (context-fetch / web-tool /
         # JSON retry / empty retry) decrement `attempt` before continuing so
@@ -4919,6 +4999,7 @@ async def chat(
                 logger.error("[Assistant] OpenRouter returned HTTP %d (expected 200). Body: %s", resp.status_code, resp.text[:800])
                 raise RuntimeError(f"OpenRouter error {resp.status_code}: {resp.text[:300]}")
             data = resp.json()
+            _last_usage = _add_usage(_last_usage, data.get("usage"))
             if "error" in data:
                 err = data.get("error") or {}
                 last_error = err.get("message", str(err)) if isinstance(err, dict) else str(err)
@@ -5068,11 +5149,13 @@ async def chat(
                 continue
             _log_ai_behavior(clean_reply, reasoning, actions, plan)
             _scan_reply_for_confusion(clean_reply)
+            record_thinking(reasoning, clean_reply)
             result: dict[str, Any] = {
                 "reply": clean_reply,
                 "actions": actions,
                 "plan": plan,
                 "reasoning": reasoning,
+                "usage": _last_usage,
                 "fetch_receipts": _all_receipts,
                 # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of every fetch
                 # round this turn, so the frontend can persist the RESULTS (not just
@@ -5175,6 +5258,9 @@ async def chat_stream(
         "model": _active_model,
         "messages": messages,
         "stream": True,
+        # Mods_to_make.md line 23 (2026-10-02): ask OpenRouter to send a final
+        # chunk carrying the EXACT token usage for this call.
+        "stream_options": {"include_usage": True},
         "temperature": CREATIVE_TEMPERATURE,
         **_reasoning_effort_payload(),
     }
@@ -5191,6 +5277,8 @@ async def chat_stream(
     # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of each fetch round, so the
     # caller can persist the RESULTS into the conversation history for later turns.
     _fetch_results_texts: list[str] = []
+    # Mods_to_make.md line 23 (2026-10-02): exact token usage from OpenRouter.
+    _last_usage: dict[str, Any] = {}
     async with httpx.AsyncClient(timeout=120.0) as client:
         # NETWORK-RETRY loop. In-turn round-trips (context-fetch / web-tool /
         # JSON retry / empty retry) decrement `attempt` before continuing so
@@ -5239,6 +5327,10 @@ async def chat_stream(
                             last_error = err.get("message", str(err)) if isinstance(err, dict) else str(err)
                             logger.warning("[Assistant] OpenRouter stream error: %s", last_error)
                             break
+                        # Mods_to_make.md line 23 (2026-10-02): the final chunk
+                        # carries the exact usage (choices is empty on it).
+                        if chunk.get("usage"):
+                            _last_usage = _add_usage(_last_usage, chunk.get("usage"))
                         try:
                             delta = chunk["choices"][0]["delta"] or {}
                         except (KeyError, IndexError):
@@ -5391,6 +5483,7 @@ async def chat_stream(
                         continue
                     _log_ai_behavior(clean_reply, reasoning, actions, plan)
                     _scan_reply_for_confusion(clean_reply)
+                    record_thinking(reasoning, clean_reply)
                     done_event: dict[str, Any] = {
                         "type": "done",
                         "reply": clean_reply,
@@ -5404,6 +5497,7 @@ async def chat_stream(
                         "actions": actions,
                         "plan": plan,
                         "reasoning": reasoning,
+                        "usage": _last_usage,
                         "fetch_receipts": _all_receipts,
                         # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of every
                         # fetch round this turn, so the frontend can persist the

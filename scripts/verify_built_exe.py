@@ -147,7 +147,19 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # class_type so the dashboard shows "Running node 3 (KSampler)".
         ("node class name on executing (2026-09-26)", "node_class", "string"),
     ],
+    "backend.time_lock": [
+        # 2026-10-02 (Mods_to_make.md line 9): the app is usable only
+        # 6:00pm-9:00pm America/Chicago; internet time first, native clock
+        # fallback, FAIL-OPEN when unverifiable, plus a watchdog.
+        ("time-lock window (2026-10-02)", "America/Chicago", "string"),
+        ("time-lock fail-open (2026-10-02)", "staying unlocked (fail-open)", "string"),
+        ("time-lock watchdog (2026-10-02)", "terminating every pod", "string"),
+    ],
     "backend.runpod_manager": [
+        # 2026-10-02 (Mods_to_make.md line 17): terminate EVERY pod on the
+        # account (session + strays) on app close / the 9pm lock.
+        ("terminate-all-pods (2026-10-02)", "terminate_all_pods", "name"),
+        ("terminate-all-pods log (2026-10-02)", "terminate_all_pods (%s): terminated", "string"),
         # 2026-09-28 (Mods_to_make.md line 5): the GPU launch-order report for the
         # generation card's GPU button (the exact attempt order + the full ranked
         # catalog).
@@ -408,6 +420,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall history success resets chain (2026-09-26)", "consecutive-stall chain is reset", "string"),
     ],
     "backend.main": [
+        # 2026-10-02 (Mods_to_make.md line 9): the time-lock middleware refuses
+        # API calls (HTTP 423) outside the window; the status endpoint stays open.
+        ("time-lock middleware (2026-10-02)", "The app is time-locked outside 6:00pm-9:00pm America/Chicago.", "string"),
+        ("time-lock status endpoint (2026-10-02)", "/api/time-lock/status", "string"),
+        # 2026-10-02 (Mods_to_make.md line 17): terminate-all endpoint.
+        ("terminate-all endpoint (2026-10-02)", "/api/pods/terminate-all", "string"),
         # 2026-10-02 (reference-image feature): the reference-image endpoints.
         ("reference-image endpoints (2026-10-02)", "Reference images listed", "string"),
         # 2026-09-28 (Mods_to_make.md line 5): the GPU launch-order endpoint.
@@ -496,6 +514,16 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("character name resolution in chat (2026-09-27)", "_with_character_refs", "name"),
     ],
     "backend.assistant": [
+        # 2026-10-02 (Mods_to_make.md line 23): exact OpenRouter token usage.
+        ("usage summary (2026-10-02)", "_usage_summary", "name"),
+        ("usage accumulate (2026-10-02)", "_add_usage", "name"),
+        ("stream usage request (2026-10-02)", "include_usage", "string"),
+        # 2026-10-02 (Mods_to_make.md line 25): opt-in thinking history.
+        ("thinking history store (2026-10-02)", "record_thinking", "name"),
+        ("thinking history clear (2026-10-02)", "clear_thinking_history", "name"),
+        # 2026-10-02 (Mods_to_make.md lines 3/5): app/pod state must be the FINAL
+        # fetch; re-fetch it if anything follows.
+        ("app-state re-fetch rule (2026-10-02)", "you MUST re-fetch pod_state AND queue_state again", "string"),
         # 2026-09-30 (Approve-All failure, seen live 16:57): the AI anchored a
         # model-knowledge edit's `find` on the head-line `url:` segment — the
         # head line (filename | url | strength | loader) is app plumbing and
@@ -979,6 +1007,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("which images to analyze rule (2026-09-30)", "WHICH IMAGES TO ANALYZE (direct action)", "string"),
     ],
     "backend.context_fetchers": [
+        # 2026-10-02 (Mods_to_make.md line 25): the opt-in thinking_history fetcher.
+        ("thinking_history fetcher (2026-10-02)", "thinking_history", "string"),
+        # 2026-10-02 (Mods_to_make.md lines 3/5): re-fetch app/pod state if
+        # anything is fetched after it.
+        ("app-state re-fetch map (2026-10-02)", "re-fetch pod_state AND queue_state so they", "string"),
         # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
         # before every plan (moved out of ROUND 1).
         ("app-state final fetch round (2026-09-28)", "FINAL ROUND (immediately", "string"),

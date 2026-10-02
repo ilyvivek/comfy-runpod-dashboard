@@ -738,6 +738,32 @@ async def _f_logs_tail(query: str, seen: set[str]) -> FetcherResult:
     return "\n".join(lines), len(recent), []
 
 
+async def _f_thinking_history(query: str, seen: set[str]) -> FetcherResult:
+    """The AI's OWN reasoning blocks for the ACTIVE session (opt-in).
+
+    User mandate 2026-10-02 (Mods_to_make.md line 25): the AI may fetch these
+    when it decides it needs to recall how it reasoned earlier in THIS
+    conversation. They are NEVER fed back automatically (that caused a
+    self-reinforcing refusal loop); the fetch is strictly opt-in. The query is
+    an optional count of the most recent blocks (0/empty = all).
+    """
+    from backend.assistant import get_thinking_history
+    try:
+        n = int(str(query).strip()) if str(query).strip() else 0
+    except ValueError:
+        n = 0
+    blocks = get_thinking_history(n)
+    if not blocks:
+        return ("(no thinking blocks recorded yet this session — 0)", 0, [])
+    lines = [f"Your own thinking blocks this session ({len(blocks)} block(s), oldest first):"]
+    for b in blocks:
+        lines.append(f"  --- turn {b.get('turn')} ({b.get('ts')}) ---")
+        lines.append(f"  {b.get('reasoning')}")
+        if b.get("reply_excerpt"):
+            lines.append(f"  [reply excerpt] {b.get('reply_excerpt')}")
+    return "\n".join(lines), len(blocks), []
+
+
 async def _f_pod_logs(query: str, seen: set[str]) -> FetcherResult:
     from backend.pod_logs_archive import _archive_root
     root = _archive_root()
@@ -1130,6 +1156,7 @@ FETCHERS: dict[str, Fetcher] = {
     "favorites_recipes": _f_favorites_recipes,
     "queue_state": _f_queue_state,
     "logs_tail": _f_logs_tail,
+    "thinking_history": _f_thinking_history,
     "pod_logs": _f_pod_logs,
     "image_metadata": _f_image_metadata,
     "images_recent": _f_images_recent,
@@ -1156,6 +1183,7 @@ FETCHERS: dict[str, Fetcher] = {
 # re-sends an item already sent this turn), so a repeat is always safe.
 CATALOG_LINES: list[str] = [
     "pod_state — pod status, GPU, cost, runtime, ComfyUI URL, last generation error [repeat: yes — live data]",
+    "thinking_history — your OWN reasoning blocks from earlier in THIS session (opt-in; fetch only when you need to recall how you reasoned before) [repeat: yes — live data]",
     "gpu_catalog — GPU list + prices (informational; you have NO GPU control) [repeat: yes — new query]",
     "gpu_preferences — blacklisted GPU+cloud pairs (USER-OWNED, informational) [repeat: no — complete set]",
     "models_library — the FULL model library, all types, shuffled, with URLs + knowledge lines (LAST-RESORT fallback — prefer models_search) [repeat: no — complete set]",
@@ -1216,6 +1244,8 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "together and put the queries you need into the round you are already in. FINAL ROUND (immediately "
     "before the plan): fetch pod_state AND queue_state LAST — after every model/settings fetch — so the "
     "plan is built on the FRESHEST app state; do this before EVERY plan you create, not just the first. "
+    "If you fetch ANYTHING ELSE after pod_state/queue_state, re-fetch pod_state AND queue_state so they "
+    "are once more the LAST thing you fetched. "
     "Do NOT fetch open_questions for a normal generation — it is the experiment queue and is fetched ONLY when the user asks for an experiment. "
     "If a needed guidelines "
     "section is not listed, fetch "

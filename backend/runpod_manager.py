@@ -640,6 +640,53 @@ class RunPodManager:
             return {"ok": True}
         return {"ok": False, "error": f"Both termination attempts failed for pod {pod_id} — check the RunPod console."}
 
+    async def terminate_all_pods(self, reason: str = "app close") -> dict[str, Any]:
+        """Terminate EVERY pod on the account (session + strays) — best effort.
+
+        USER MANDATE 2026-10-02 (Mods_to_make.md line 17): when the app closes
+        (or the 9:00pm time-lock fires) NO pod may be left running anywhere on
+        the account, so no money is spent while the user is not using the app.
+        The session pod goes through terminate_pod (full state cleanup); every
+        other pod goes through _delete_one_pod. Bounded and best-effort: a
+        failure on one pod never stops the others.
+        """
+        terminated: list[str] = []
+        failed: list[str] = []
+        # 1) The session pod (if any) — full state cleanup.
+        if self.state.pod_id:
+            try:
+                await self.terminate_pod(reason=reason)
+                terminated.append(self.state.pod_id)
+            except Exception as exc:
+                logger.error("[PodManager] terminate_all_pods: session pod %s failed: %s", self.state.pod_id, exc)
+                failed.append(self.state.pod_id)
+        # 2) Every other pod on the account.
+        try:
+            listing = await self.list_all_pods()
+        except Exception as exc:
+            logger.error("[PodManager] terminate_all_pods: could not list pods: %s", exc)
+            return {"ok": False, "terminated": terminated, "failed": failed, "error": str(exc)}
+        if not listing.get("ok"):
+            return {"ok": False, "terminated": terminated, "failed": failed, "error": listing.get("error")}
+        for p in listing.get("pods", []):
+            pid = str(p.get("id") or "")
+            if not pid or pid == str(self.state.pod_id or ""):
+                continue
+            # Skip pods that are already gone.
+            if str(p.get("desired_status", "")).upper() in ("EXITED", "TERMINATED"):
+                continue
+            try:
+                ok = await self._delete_one_pod(pid)
+                (terminated if ok else failed).append(pid)
+            except Exception as exc:
+                logger.error("[PodManager] terminate_all_pods: pod %s failed: %s", pid, exc)
+                failed.append(pid)
+        logger.warning(
+            "[PodManager] terminate_all_pods (%s): terminated %d pod(s) %s; %d failed %s.",
+            reason, len(terminated), terminated, len(failed), failed,
+        )
+        return {"ok": not failed, "terminated": terminated, "failed": failed, "error": None}
+
     # ------------------------------------------------------------------ Bootstrap script
 
     async def generate_bootstrap_script(

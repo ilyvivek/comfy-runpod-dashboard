@@ -48,7 +48,40 @@ const state = {
     // generation starts FROM it (img2img); "face" = its face is swapped onto
     // the generated image (ReActor post-process). Toggled on the chip.
     referenceMode: "start",
+    // TOKEN USAGE (Mods_to_make.md line 23, 2026-10-02): exact from OpenRouter.
+    chatTokensTotal: 0,
+    lastContextTokens: 0,
 };
+
+/* ---------------- Token usage (Mods_to_make.md line 23, 2026-10-02) ----------------
+   Exact token counts from OpenRouter. `formatUsage` renders ONE turn's usage;
+   `updateTokenLine` keeps the AI-panel running total + context size current. */
+function formatUsage(usage) {
+    if (!usage || typeof usage !== "object") return "";
+    const p = Number(usage.prompt_tokens) || 0;
+    const c = Number(usage.completion_tokens) || 0;
+    const t = Number(usage.total_tokens) || (p + c);
+    const r = Number(usage.reasoning_tokens) || 0;
+    if (!t) return "";
+    let s = `${t.toLocaleString()} tokens (${p.toLocaleString()} in + ${c.toLocaleString()} out`;
+    if (r) s += `, ${r.toLocaleString()} reasoning`;
+    s += ")";
+    return s;
+}
+
+function updateTokenLine(usage) {
+    if (!usage || typeof usage !== "object") return;
+    const t = Number(usage.total_tokens) || 0;
+    const ctx = Number(usage.context_tokens) || Number(usage.prompt_tokens) || 0;
+    if (t) state.chatTokensTotal = (state.chatTokensTotal || 0) + t;
+    if (ctx) state.lastContextTokens = ctx;
+    const el = $("assistant-token-line");
+    if (!el) return;
+    const parts = [];
+    if (state.lastContextTokens) parts.push(`Context: ${state.lastContextTokens.toLocaleString()} tokens`);
+    if (state.chatTokensTotal) parts.push(`This chat: ${state.chatTokensTotal.toLocaleString()} tokens`);
+    if (parts.length) { el.textContent = parts.join("  ·  "); el.hidden = false; }
+}
 
 /* ---------------- Reference image (user request 2026-10-02) ----------------
    The user attaches a picture the generator should start from (img2img). The
@@ -721,14 +754,51 @@ async function api(path, options = {}) {
     });
     if (!resp.ok) {
         let detail = `HTTP ${resp.status}`;
+        let parsed = null;
         try {
-            const parsed = await resp.json();
+            parsed = await resp.json();
             const raw = parsed.detail ?? parsed;
             detail = typeof raw === "string" ? raw : JSON.stringify(raw);
         } catch { /* keep status */ }
+        // TIME-LOCK (Mods_to_make.md line 9, 2026-10-02): the backend refuses
+        // API calls with HTTP 423 while locked — show the overlay.
+        if (resp.status === 423 && parsed && parsed.locked) {
+            showTimeLock(parsed.time_lock || {});
+        }
         throw new Error(detail);
     }
     return resp.json();
+}
+
+/* ---------------- Time-lock overlay (Mods_to_make.md line 9, 2026-10-02) ----------------
+   The app is usable only 6:00pm-9:00pm America/Chicago. The backend refuses API
+   calls (HTTP 423) while locked; this overlay covers the whole window and shows
+   the current time + source. */
+function showTimeLock(st) {
+    const ov = $("time-lock-overlay");
+    if (!ov) return;
+    const nowEl = $("time-lock-now");
+    if (nowEl) {
+        const now = (st && st.now) ? st.now : "unknown";
+        const src = (st && st.source) ? st.source : "unknown";
+        nowEl.textContent = `Current time: ${now}  ·  time source: ${src}`;
+    }
+    ov.hidden = false;
+}
+
+function hideTimeLock() {
+    const ov = $("time-lock-overlay");
+    if (ov) ov.hidden = true;
+}
+
+async function checkTimeLock() {
+    try {
+        const st = await api("/api/time-lock/status");
+        if (st && st.locked) showTimeLock(st);
+        else hideTimeLock();
+    } catch (err) {
+        // Never let a status check break the app; leave the overlay as-is.
+    }
 }
 
 /* ---------------- Clipboard & keyboard shortcuts ----------------
@@ -7220,6 +7290,11 @@ async function refreshGpuStats() {
     }
     card.hidden = false;
     pairs = gpuStatsSortPairs(pairs);
+    // Mods_to_make.md line 27 (2026-10-02): a pair recorded with no GPU id
+    // (e.g. a failed launch with missing metadata) renders a BLANK row — drop
+    // those so the panel never shows an empty line.
+    pairs = pairs.filter((p) => String(p.label || p.gpu_id || "").trim() !== "");
+    if (!pairs.length) { card.hidden = true; return; }
     for (const p of pairs) {
         const row = document.createElement("div");
         row.className = "gpu-stat-row";
@@ -7754,10 +7829,43 @@ function appendInlineImageCards(files) {
         cap.appendChild(right);
         card.appendChild(img);
         card.appendChild(cap);
+        // MENU (Mods_to_make.md line 11, 2026-10-02): the gallery tile menu,
+        // placed OUTSIDE the image card, at the RIGHT border of the message.
+        const menu = document.createElement("div");
+        menu.className = "msg-image-menu";
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.className = "msg-image-check";
+        chk.title = "Select";
+        menu.appendChild(chk);
+        const isFav = galleryFavorites.has(name);
+        const starBtn = document.createElement("button");
+        starBtn.type = "button";
+        starBtn.className = "msg-image-menu-btn" + (isFav ? " starred" : "");
+        starBtn.textContent = isFav ? "★" : "☆";
+        starBtn.title = isFav ? "Remove from favorites" : "Add to favorites";
+        starBtn.addEventListener("click", async () => {
+            await toggleGalleryFavorite(name);
+            const nowFav = galleryFavorites.has(name);
+            starBtn.textContent = nowFav ? "★" : "☆";
+            starBtn.classList.toggle("starred", nowFav);
+        });
+        menu.appendChild(starBtn);
+        const folderBtn = document.createElement("button");
+        folderBtn.type = "button";
+        folderBtn.className = "msg-image-menu-btn";
+        folderBtn.textContent = "📁";
+        folderBtn.title = "Open in File Explorer";
+        folderBtn.addEventListener("click", () => openOutputFolder(name));
+        menu.appendChild(folderBtn);
+        const row = document.createElement("div");
+        row.className = "msg-image-row";
+        row.appendChild(card);
+        row.appendChild(menu);
         // Group the result image into the current generation block when one is
         // active (UI refinement 2026-09-26) so plan → progress → image read as
         // ONE discrete generation.
-        (activeGenBlock || box).appendChild(card);
+        (activeGenBlock || box).appendChild(row);
         // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): remember this
         // conversation's generated images (name + URL) so the option can attach
         // them without a gallery lookup.
@@ -7924,6 +8032,10 @@ function initShell() {
 
 async function init() {
     log("Dashboard starting — loading GPU catalog, workflows, and gallery...");
+    // TIME-LOCK (Mods_to_make.md line 9, 2026-10-02): check the window now and
+    // every 30 s so a window left open past 9:00pm shows the lock overlay.
+    checkTimeLock();
+    setInterval(checkTimeLock, 30000);
     installKeyboardShortcuts();
     await loadFeedbackCriteria();
 
@@ -8666,6 +8778,12 @@ async function init() {
         // agent state are cleared too, so no prior-turn log line or stale
         // form/workflow/recipe state can leak into the next request.
         try { api("/api/assistant/clear-context", { method: "POST" }); } catch (e) { /* best-effort */ }
+        // TOKEN USAGE (Mods_to_make.md line 23, 2026-10-02): a fresh chat resets
+        // the running total + context size.
+        state.chatTokensTotal = 0;
+        state.lastContextTokens = 0;
+        const _tokEl = $("assistant-token-line");
+        if (_tokEl) { _tokEl.textContent = ""; _tokEl.hidden = true; }
         log("Chat cleared — history, transcript, pending cards, and backend context reset.", "ok");
         toast("Chat cleared — starting fresh.", "success");
     });
@@ -10580,6 +10698,7 @@ async function init() {
             let planError = "";
             let fetchReceipts = [];
             let done = false;
+            let turnUsage = null;   // Mods_to_make.md line 23 (2026-10-02): exact tokens for this turn
 
             // SMART AUTO-SCROLL (user report 2026-08-25): only follow the
             // stream while the user is ALREADY at the bottom. If they scroll
@@ -10678,6 +10797,12 @@ async function init() {
                         if (Array.isArray(evt.fetch_results) && evt.fetch_results.length) {
                             fetchResultsText = evt.fetch_results.filter((t) => typeof t === "string" && t.trim()).join("\n\n");
                         }
+                        // TOKEN USAGE (Mods_to_make.md line 23, 2026-10-02): exact
+                        // counts from OpenRouter — update the panel + remember this turn.
+                        if (evt.usage && typeof evt.usage === "object") {
+                            turnUsage = evt.usage;
+                            updateTokenLine(evt.usage);
+                        }
                         // Safety: any fetch card that never received its receipts.
                         for (const card of pendingFetchCards) {
                             card.classList.remove("streaming");
@@ -10709,6 +10834,14 @@ async function init() {
                 box.appendChild(el);
             }
             statusEl.remove();
+            // TOKEN USAGE (Mods_to_make.md line 23, 2026-10-02): a small line under
+            // this turn showing exactly how many tokens it used.
+            if (turnUsage) {
+                const uEl = document.createElement("div");
+                uEl.className = "msg-token-line";
+                uEl.textContent = formatUsage(turnUsage);
+                if (uEl.textContent) box.appendChild(uEl);
+            }
             // Finalize every per-round thinking block (keep them when reasoning
             // was streamed; drop them all when there was none).
             for (const t of thinkingBlocks) t.toggle.classList.remove("streaming");

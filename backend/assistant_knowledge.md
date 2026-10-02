@@ -1547,7 +1547,10 @@ set_prompt → set_negative_prompt → add_model (real URLs) → build_workflow 
 - BE APP-STATE-AWARE BEFORE YOU PLAN (user mandate 2026-09-28 — HARD RULE):
   immediately BEFORE you design a generation plan, fetch `pod_state` AND
   `queue_state` so you know whether a pod is ALREADY RUNNING and what is already
-  queued. If a pod is already running, do NOT add a `launch_pod` step — the pod
+  queued. Fetch them LAST — after every model/settings fetch — and if you fetch
+  ANYTHING ELSE afterward, re-fetch `pod_state` AND `queue_state` so they are
+  once more the LAST thing you fetched. Do this before EVERY plan, not just the
+  first in a conversation. If a pod is already running, do NOT add a `launch_pod` step — the pod
   is up; go straight to add_model (for any missing models) → build_workflow →
   enqueue_generation. Adding launch_pod while a pod is running is the exact
   failure that stalls a run. Include launch_pod ONLY when NO pod is running.

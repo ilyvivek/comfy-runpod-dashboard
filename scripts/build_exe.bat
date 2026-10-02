@@ -72,6 +72,7 @@ REM are untouched.
     --hidden-import backend.gpu_stats ^
     --hidden-import backend.gpu_cooldowns ^
     --hidden-import backend.gallery_favorites ^
+    --hidden-import backend.time_lock ^
     --hidden-import json_repair ^
     --hidden-import boto3 ^
     --hidden-import botocore ^

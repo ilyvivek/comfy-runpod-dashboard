@@ -160,15 +160,21 @@ def _kill_lingering_instance() -> None:
 
 
 def _terminate_pod_on_exit() -> None:
-    """Best-effort safety net: kill any live pod when the app closes."""
+    """Best-effort safety net: kill EVERY pod on the account when the app closes.
+
+    USER MANDATE 2026-10-02 (Mods_to_make.md line 17): no pod may be left
+    running anywhere on the account when the user is not using the app. This
+    calls the terminate-ALL endpoint (session pod + every stray pod) while the
+    server is still alive, so the sweep completes before the process exits.
+    """
     try:
         import httpx
 
-        httpx.post(
-            f"http://{APP_HOST}:{APP_PORT}/api/pod/terminate",
-            timeout=15.0,
+        resp = httpx.post(
+            f"http://{APP_HOST}:{APP_PORT}/api/pods/terminate-all",
+            timeout=30.0,
         )
-        logger.info("[DesktopApp] Exit failsafe fired: pod termination requested.")
+        logger.info("[DesktopApp] Exit failsafe fired: terminate-all returned HTTP %d.", resp.status_code)
     except Exception as exc:
         # Never crash on exit because of this; the endpoint itself is idempotent.
         logger.warning("[DesktopApp] Exit failsafe could not reach the server (%s) — if a pod was running, verify at runpod.io/console.", exc)
@@ -515,8 +521,56 @@ class AppApi:
         self.files = FilesApi()
 
 
+def _show_locked_window(st: dict) -> None:
+    """Show a small native window explaining the app is time-locked, then exit.
+
+    Used by the startup gate (user mandate 2026-10-02, Mods_to_make.md line 9):
+    outside 6:00pm-9:00pm America/Chicago the app must not be usable, so the
+    server is never started and this window is all the user sees.
+    """
+    now = st.get("now") or "unknown"
+    window = st.get("window") or "18:00-21:00 America/Chicago"
+    source = st.get("source") or "unknown"
+    html = (
+        "<!doctype html><html><head><meta charset='utf-8'><style>"
+        "body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;"
+        "background:#0b0f14;color:#e6edf3;font-family:Segoe UI,system-ui,sans-serif;text-align:center}"
+        ".card{max-width:560px;padding:40px 48px;border-radius:18px;background:rgba(255,255,255,0.04);"
+        "border:1px solid rgba(255,255,255,0.08);box-shadow:0 20px 60px rgba(0,0,0,0.5)}"
+        "h1{font-size:22px;margin:0 0 12px}p{color:#9fb0c0;line-height:1.6;margin:8px 0}"
+        ".big{font-size:15px;color:#7dd3fc}"
+        "</style></head><body><div class='card'>"
+        "<h1>&#128274; The app is time-locked</h1>"
+        "<p>It is available only between <b>6:00pm and 9:00pm</b> America/Chicago (Des Moines).</p>"
+        f"<p class='big'>Current time: {now}<br>Time source: {source}<br>Window: {window}</p>"
+        "<p>Close this window and come back during the window.</p>"
+        "</div></body></html>"
+    )
+    webview.create_window("Comfy RunPod Dashboard - Locked", html=html, width=640, height=440)
+    webview.start(private_mode=False, storage_path=str(WEBVIEW_DATA_DIR))
+
+
 def main() -> None:
     logger.info("[DesktopApp] Launching Comfy RunPod Dashboard...")
+
+    # TIME-LOCK STARTUP GATE (user mandate 2026-10-02, Mods_to_make.md line 9):
+    # the app is usable ONLY 6:00pm-9:00pm America/Chicago. Check the time
+    # (internet first, native clock fallback, fail-open) BEFORE starting the
+    # server; if locked, show a locked window and exit without starting anything.
+    try:
+        import asyncio as _asyncio
+        from backend import time_lock
+        st = _asyncio.run(time_lock.status(force=True))
+        logger.info(
+            "[DesktopApp] Time-lock check: %s (source=%s, window=%s).",
+            "LOCKED" if st.get("locked") else "unlocked", st.get("source"), st.get("window"),
+        )
+        if st.get("locked"):
+            logger.warning("[DesktopApp] App is time-locked — showing the locked window and exiting.")
+            _show_locked_window(st)
+            return
+    except Exception as exc:
+        logger.warning("[DesktopApp] Time-lock check failed (continuing unlocked): %s", exc)
 
     # SINGLE-INSTANCE PORT GUARD (user mandate 2026-09-27): a previous copy of
     # the app can still be shutting down (its exit failsafe fires pod
