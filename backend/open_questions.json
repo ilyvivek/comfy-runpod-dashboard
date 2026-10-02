@@ -63,10 +63,6 @@
       },
       {
         "kind": "visual",
-        "text": "Does the head-crop on standing full-body shots disappear entirely once the canvas is portrait? TEST: same camera-first wording, portrait canvas, several seeds. (queued 2026-10-01)"
-      },
-      {
-        "kind": "visual",
         "text": "Establish a SOFT resolution upper limit with hard evidence: how far above the model's clean range can the canvas go before quality visibly degrades? TEST: a size ladder on the same prompt, judged on realism. (queued 2026-10-01)"
       }
     ],

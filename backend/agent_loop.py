@@ -1001,12 +1001,23 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         from backend.main import _relay_boot_stage, _relay_live_download, _relay_pod_launch_started
         await _relay_pod_launch_started("ai-agent")
         logger.info("[AgentLoop] launch_pod: shared UI relays wired (boot lights + live downloads now track agent launches too).")
+        # FACE SWAP (Stage 2, 2026-10-02): when this run (or a pending queue
+        # job) carries a face reference, the pod needs the ReActor node pack +
+        # the two face-swap model files AT BOOT (the bootstrap downloads them;
+        # a post-boot live-download would work but wastes pod minutes).
+        _launch_custom_nodes = _server_custom_nodes()
+        _face_wanted = bool(_server_face_reference) or any(
+            j.get("face_reference") for j in generation_queue.list_jobs()
+        )
+        if _face_wanted:
+            from backend.face_swap import augment_launch_for_face_swap
+            models, _launch_custom_nodes = augment_launch_for_face_swap(models, _launch_custom_nodes)
         state = await runpod_manager.create_pod(
             gpu_id=chosen["id"],
             gpu_label=chosen.get("label") or chosen["id"],
             cost_per_hr=chosen.get("cost_per_hr") or 0,
             models=models,
-            custom_nodes=_server_custom_nodes(),
+            custom_nodes=_launch_custom_nodes,
             # FIX (live-confirmed BUG-#5, e2e 2026-09-02): _server_disk_gb is a
             # function (def rebinds the int 30). Use the int value the
             # set_disk action updated, or the module default.
@@ -1319,6 +1330,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             workflow=str(action.get("workflow") or ""),
             run_id=_active_run_id,
             reference_image=str(action.get("reference_image") or _server_reference_image or ""),
+            face_reference=str(action.get("face_reference") or _server_face_reference or ""),
         )
         return f"Enqueued generation job {job.job_id} (position {generation_queue.pending_count()}) — the pod will generate it when its turn comes."
 
@@ -1699,6 +1711,12 @@ _server_strict_gpu: bool = False
 # one (img2img). Empty = normal text2img.
 _server_reference_image: str = ""
 
+# FACE REFERENCE (Stage 2, user request 2026-10-02): the stored filename of a
+# picture whose FACE is swapped onto the generated image (ReActor post-process).
+# Sent with every agent run; a generation action may name its own. Empty = no
+# face swap.
+_server_face_reference: str = ""
+
 
 def reset_agent_context() -> None:
     """Reset the server-side agent launch state (fix 2026-09-22, user mandate).
@@ -2067,6 +2085,7 @@ async def start_agent_run(
     use_baked_image: bool = False,
     strict_gpu: bool = False,
     reference_image: str = "",
+    face_reference: str = "",
 ) -> dict[str, Any]:
     """Create and start an AgentLoop run. Returns {ok, run_id}.
 
@@ -2084,11 +2103,12 @@ async def start_agent_run(
     that pick — a sold-out pick fails honestly instead of silently deploying
     another GPU. The AI has NO control over it.
     """
-    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_reference_image
+    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_reference_image, _server_face_reference
     _server_user_gpu_id = str(user_gpu_id or "").strip()
     _server_use_baked_image = bool(use_baked_image)
     _server_strict_gpu = bool(strict_gpu)
     _server_reference_image = str(reference_image or "").strip()
+    _server_face_reference = str(face_reference or "").strip()
     run_id = f"ag_{uuid.uuid4().hex[:12]}"
     session = AgentSession(
         run_id=run_id,

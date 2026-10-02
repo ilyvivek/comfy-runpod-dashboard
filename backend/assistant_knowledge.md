@@ -524,11 +524,9 @@ NOT acceptable for this quality bar unless the user explicitly demands a
 legacy workflow. Use these as a rough guide only — the exact requirement
 depends on the selected model and resolution.
 
-**RESOLUTION FOLLOWS THE FRAMING (user decision 2026-10-01):** you MAY set
-`width` and `height` in the build_workflow / enqueue_generation params to match
-the framing — portrait (e.g. 1152×2048) for standing / full-body / low-angle
-shots, landscape (e.g. 2048×1152) for wide environmental shots, square (e.g.
-1440×1440) for balanced medium shots. Each dimension must be a multiple of 16
+**CANVAS SIZE (user decision 2026-10-02):** you MAY set `width` and `height` in
+the build_workflow / enqueue_generation params to any canvas you want. Each
+dimension must be a multiple of 16
 and the canvas must be at least 2 MP (2,000,000 pixels); there is NO upper cap
 yet — a soft limit will be established later by a real experiment with hard
 evidence, never hardcoded. If you omit width/height, the app uses the SELECTED
@@ -1515,11 +1513,9 @@ minutes from the user's prompt. Keep your reply SHORT so the plan streams fast:
 - Queue as many LoRAs as the image needs — there is NO limit (user mandate
   2026-09-21). The diffusion model + text encoder + vae are required; LoRAs
   are optional flavor — use the ones that best serve the image.
-- RESOLUTION FOLLOWS THE FRAMING (user decision 2026-10-01): set `width` and
-  `height` in the build_workflow / enqueue_generation params to match the
-  framing — portrait (e.g. 1152×2048) for standing / full-body / low-angle
-  shots, landscape (e.g. 2048×1152) for wide environmental shots, square (e.g.
-  1440×1440) for balanced medium shots. Each dimension must be a multiple of 16
+- CANVAS SIZE (user decision 2026-10-02): you MAY set `width` and `height` in
+  the build_workflow / enqueue_generation params to any canvas you want. Each
+  dimension must be a multiple of 16
   and the canvas must be at least 2 MP (2,000,000 pixels); there is NO upper
   cap yet (a soft limit will be set later from real evidence). If you omit
   width/height the workflow builder uses the SELECTED model's max resolution at
@@ -1569,8 +1565,8 @@ set_prompt → set_negative_prompt → add_model (real URLs) → build_workflow 
   build_workflow and fails.
 - THE ENQUEUE JOB IS SELF-CONTAINED: the enqueue_generation params MUST repeat
   the prompt, the negative_prompt, AND the numeric settings you chose (steps /
-  cfg / sampler / scheduler; plus width / height when you chose a canvas for
-  the framing) — the queue worker builds the graph from the JOB's params ALONE,
+  cfg / sampler / scheduler; plus width / height if you set a canvas size) —
+  the queue worker builds the graph from the JOB's params ALONE,
   so anything omitted falls back to generic defaults.
 
 ### PLAN FORMAT (HARD RULE, 2026-09-21)

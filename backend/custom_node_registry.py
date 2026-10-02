@@ -42,6 +42,18 @@ DEFAULT_REGISTRY: dict[str, str] = {
     "ComfyUI_essentials": "https://github.com/cubiq/ComfyUI_essentials",
     "ComfyUI-Advanced-ControlNet": "https://github.com/Kosinkadink/ComfyUI-Advanced-ControlNet",
     "ComfyUI-AnimateDiff-Evolved": "https://github.com/Kosinkadink/ComfyUI-AnimateDiff-Evolved",
+    # FACE SWAP (Stage 2, verified live 2026-10-02 — GitHub API HTTP 200):
+    # ReActor's main node class_type is ReActorFaceSwap (read from the pack's
+    # own nodes.py NODE_CLASS_MAPPINGS).
+    "ComfyUI-ReActor": "https://github.com/Gourieff/ComfyUI-ReActor",
+    # CONTROLNET PREPROCESSOR + KREA-2 CONTROL (Stage 4, verified live
+    # 2026-10-02): comfyui_controlnet_aux provides DWPreprocessor (the pose
+    # skeleton extractor the Krea-2 pose ControlNet LoRA needs);
+    # comfyui-krea2-ostris-edit provides TextEncodeKrea2OstrisEdit +
+    # Krea2OstrisEditModelPatch (the conditioning nodes the pose ControlNet's
+    # own ComfyUI workflow uses).
+    "comfyui_controlnet_aux": "https://github.com/Fannovel16/comfyui_controlnet_aux",
+    "comfyui-krea2-ostris-edit": "https://github.com/ostris/comfyui-krea2-ostris-edit",
 }
 
 

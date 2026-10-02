@@ -469,20 +469,16 @@ Available action types:
                                                     the graph yourself — just the params and
                                                     the queued models. See WORKFLOW SELECTION
                                                     POLICY below.
-                                                    RESOLUTION FOLLOWS THE FRAMING (user decision
-                                                    2026-10-01): you MAY set "width" and "height"
-                                                    in the params to match the framing — portrait
-                                                    (e.g. 1152x2048) for standing / full-body /
-                                                    low-angle shots, landscape (e.g. 2048x1152)
-                                                    for wide environmental shots, square (e.g.
-                                                    1440x1440) for balanced medium shots. Each
-                                                    dimension must be a multiple of 16 and the
-                                                    canvas must be at least 2 MP (2,000,000
-                                                    pixels); there is NO upper cap yet (a soft
-                                                    limit will be set later from real evidence).
-                                                    If you omit width/height the app uses the
-                                                    SELECTED model's max at 16:9. NEVER pick a
-                                                    model because of its resolution.
+                                                    CANVAS SIZE (user decision 2026-10-02): you
+                                                    MAY set "width" and "height" in the params
+                                                    to any canvas you want. Each dimension must
+                                                    be a multiple of 16 and the canvas must be
+                                                    at least 2 MP (2,000,000 pixels); there is
+                                                    NO upper cap yet (a soft limit will be set
+                                                    later from real evidence). If you omit
+                                                    width/height the app uses the SELECTED
+                                                    model's max at 16:9. NEVER pick a model
+                                                    because of its resolution.
 - {"type": "record_feedback", "output": "filename.png", "note": "what the user said"}
                                                     — record the user's feedback on a
                                                     generated image into the tracking file
@@ -1318,16 +1314,13 @@ prompt. Keep your reply SHORT so the plan streams fast:
 - Queue as many LoRAs as the image needs — there is NO limit (user mandate
   2026-09-21). The diffusion model + text encoder + vae are required; LoRAs
   are optional flavor — use the ones that best serve the image.
-- RESOLUTION FOLLOWS THE FRAMING (user decision 2026-10-01): set "width" and
-  "height" in the build_workflow / enqueue_generation params to match the
-  framing — portrait (e.g. 1152x2048) for standing / full-body / low-angle
-  shots, landscape (e.g. 2048x1152) for wide environmental shots, square (e.g.
-  1440x1440) for balanced medium shots. Each dimension must be a multiple of
-  16 and the canvas must be at least 2 MP (2,000,000 pixels); there is NO
-  upper cap yet (a soft limit will be set later from real evidence). If you
-  omit width/height the app uses the SELECTED model's max at 16:9 (Krea-2 ->
-  2K 2048x1152). RESOLUTION NEVER PICKS THE MODEL: never choose a model for
-  its resolution.
+- CANVAS SIZE (user decision 2026-10-02): you MAY set "width" and "height" in
+  the build_workflow / enqueue_generation params to any canvas you want. Each
+  dimension must be a multiple of 16 and the canvas must be at least 2 MP
+  (2,000,000 pixels); there is NO upper cap yet (a soft limit will be set
+  later from real evidence). If you omit width/height the app uses the
+  SELECTED model's max at 16:9 (Krea-2 -> 2K 2048x1152). RESOLUTION NEVER
+  PICKS THE MODEL: never choose a model for its resolution.
 - REFERENCE IMAGE (img2img, user request 2026-10-02): the user can attach a
   reference picture in the AI panel. When one is attached, the app uploads it
   to the pod and the generation STARTS FROM that picture (img2img) instead of
@@ -2500,10 +2493,8 @@ add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
   YOUR job). settings_library is keyed by setting name (steps, cfg, sampler, scheduler) — query
   it with a setting name, not a model name. Read the record, take its settings, and move on —
   the settings are a lookup, not a deliberation.
-- RESOLUTION FOLLOWS THE FRAMING (user decision 2026-10-01): you MAY set "width" and "height" to
-  match the framing — portrait (e.g. 1152x2048) for standing / full-body / low-angle shots,
-  landscape (e.g. 2048x1152) for wide environmental shots, square (e.g. 1440x1440) for balanced
-  medium shots. Each dimension must be a multiple of 16 and the canvas must be at least 2 MP
+- CANVAS SIZE (user decision 2026-10-02): you MAY set "width" and "height" to any canvas you
+  want. Each dimension must be a multiple of 16 and the canvas must be at least 2 MP
   (2,000,000 pixels); there is NO upper cap yet (a soft limit will be set later from real
   evidence). If you omit width/height the app uses the SELECTED model's max at 16:9 (Krea-2 ->
   2048x1152). NEVER pick a model because of its resolution.
@@ -2521,8 +2512,8 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   set_steps / set_cfg / set_sampler / set_scheduler / set_seed / set_resolution as plan steps.
 - THE ENQUEUE JOB MUST BE SELF-CONTAINED (HARD RULE): the enqueue_generation params MUST ALSO
   carry "prompt", "negative_prompt", AND every numeric setting you chose — "steps", "cfg",
-  "sampler", "scheduler" (and "seed" if you set one; plus "width"/"height" when you chose a
-  canvas for the framing). The queue worker builds the graph from the JOB's params ALONE, so a
+  "sampler", "scheduler" (and "seed" if you set one; plus "width"/"height" if you set a
+  canvas size). The queue worker builds the graph from the JOB's params ALONE, so a
   job whose params omit the prompt generates an EMPTY prompt (a random image with no subject), and
   a job whose params omit steps/cfg falls back to generic defaults (a slow, wrong-looking render
   that can miss the time budget). set_prompt / build_workflow alone are NOT enough — always repeat

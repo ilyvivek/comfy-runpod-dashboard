@@ -760,6 +760,27 @@ def cmd_server():
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            # LORA TRAINING STATUS (Stage 3, 2026-10-02): the dashboard polls
+            # this while a training run is active. running = the trainer is
+            # still going; done = the trainer exited; log_tail = the last lines
+            # of /tmp/train.log so progress is visible without SSH.
+            if self.path.startswith("/train_status"):
+                import json as _json
+                running = os.path.isfile("/tmp/train_running")
+                done = os.path.isfile("/tmp/train_done")
+                tail = ""
+                try:
+                    with open("/tmp/train.log", "r", errors="replace") as f:
+                        tail = "".join(f.readlines()[-40:])
+                except Exception:
+                    tail = ""
+                data = _json.dumps({"running": running, "done": done, "log_tail": tail[-4000:]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             try:
                 data = open(STATUS_FILE, "rb").read()
             except Exception:
@@ -814,6 +835,59 @@ def cmd_server():
                     except Exception as exc:
                         errors.append({"type": mtype, "filename": name, "error": str(exc)})
                 data = _json.dumps({"ok": True, "deleted": deleted, "errors": errors}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            # LORA TRAINING (Stage 3, 2026-10-02): the dashboard asks the pod to
+            # START a LoRA training run. The body carries the FULL ai-toolkit
+            # config (YAML text) + the trainer command. The config is written to
+            # /tmp/train_config.yaml and the trainer is spawned DETACHED (it
+            # outlives this HTTP request) with its output teed to /tmp/train.log
+            # (the dashboard tails that file through /train_status). A wrapper
+            # script clears /tmp/train_running and touches /tmp/train_done when
+            # the trainer exits, so completion is detectable without polling the
+            # process. NOTHING here spends money — the pod is already running.
+            if self.path.startswith("/train"):
+                import json as _json
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    body = _json.loads(self.rfile.read(length) or b"{}")
+                except Exception:
+                    body = {}
+                config_yaml = str(body.get("config_yaml") or "")
+                train_cmd = str(body.get("train_cmd") or "")
+                if not config_yaml or not train_cmd:
+                    data = _json.dumps({"ok": False, "error": "missing config_yaml or train_cmd"}).encode()
+                else:
+                    try:
+                        # Path safety: the command is executed via bash -c with a
+                        # fixed wrapper; the config is written by python (never a
+                        # shell), so neither value can inject shell metachars
+                        # into a path. The command itself is app-generated.
+                        with open("/tmp/train_config.yaml", "w") as f:
+                            f.write(config_yaml)
+                        wrapper = (
+                            "#!/bin/bash\n"
+                            "rm -f /tmp/train_done /tmp/train_running\n"
+                            "touch /tmp/train_running\n"
+                            f"{train_cmd} > /tmp/train.log 2>&1\n"
+                            "rc=$?\n"
+                            "rm -f /tmp/train_running\n"
+                            "touch /tmp/train_done\n"
+                            "echo \"[train] trainer exited with code $rc\" >> /tmp/train.log\n"
+                            "exit $rc\n"
+                        )
+                        with open("/tmp/train_wrapper.sh", "w") as f:
+                            f.write(wrapper)
+                        os.chmod("/tmp/train_wrapper.sh", 0o755)
+                        import subprocess as _subprocess
+                        _subprocess.Popen(["bash", "/tmp/train_wrapper.sh"])
+                        data = _json.dumps({"ok": True, "started": True}).encode()
+                    except Exception as exc:
+                        data = _json.dumps({"ok": False, "error": str(exc)}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))

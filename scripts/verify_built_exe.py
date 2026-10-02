@@ -880,9 +880,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the agent emitted launch_pod-first, build_workflow-last plans. These
         # markers prove the restored rules are in the bundled Tier 0 prompt.
         # 2026-10-01 (user decision): the AI may now CHOOSE the canvas size per
-        # image (portrait/landscape/square, multiples of 16, >= 2 MP, no hard
-        # cap) — the old "RESOLUTION IS NOT YOURS TO SET" mandate is replaced.
-        ("tier0 resolution-follows-framing rule (2026-10-01)", "RESOLUTION FOLLOWS THE FRAMING (user decision", "string"),
+        # image (multiples of 16, >= 2 MP, no hard cap).
+        # 2026-10-02 (user decision): the resolution-follows-framing rule is
+        # REMOVED — the canvas size has NO connection to framing.
+        ("tier0 canvas-size rule (2026-10-02)", "CANVAS SIZE (user decision 2026-10-02)", "string"),
+        ("resolution-follows-framing rule REMOVED (2026-10-02)", "RESOLUTION FOLLOWS THE FRAMING", "absent"),
         # 2026-10-01 (user decision): the AI learns WHERE each kind of knowledge
         # is recorded (general lessons -> guidelines; model-specific -> model
         # record) instead of a "check both files" rule.
@@ -1332,16 +1334,19 @@ def main() -> int:
     data_file_markers = [
         # 2026-09-28 (Mods_to_make.md lines 7 + 9): the knowledge mirror carries
         # the same two rules.
-        # 2026-10-01 (user decision): the knowledge mirror carries the
-        # resolution-follows-framing rule + the where-knowledge-is-recorded rule.
-        ("dist/assistant_knowledge.md", "RESOLUTION FOLLOWS THE FRAMING (user decision 2026-10-01)"),
+        # 2026-10-02 (user decision): the framing experiments were REVERTED — the
+        # knowledge mirror carries the canvas-size rule (no framing connection)
+        # + the where-knowledge-is-recorded rule; the framing learnings are gone
+        # from both guidelines files and the old text must be ABSENT.
+        ("dist/assistant_knowledge.md", "CANVAS SIZE (user decision 2026-10-02)"),
         ("dist/assistant_knowledge.md", "WHERE KNOWLEDGE IS RECORDED (user decision 2026-10-01"),
-        # 2026-10-01 (user decision): the guidelines files carry the framing
-        # learnings in Composition & camera (general wording, no model named).
-        ("dist/assistant_guidelines.md", "The canvas ORIENTATION must"),
-        ("dist/assistant_guidelines.md", "Camera-first wording beats trailing framing clauses"),
-        ("backend/assistant_guidelines.md", "The canvas ORIENTATION must"),
-        ("backend/assistant_guidelines.md", "Camera-first wording beats trailing framing clauses"),
+        ("dist/assistant_knowledge.md", "RESOLUTION FOLLOWS THE FRAMING", "absent"),
+        ("dist/assistant_guidelines.md", "The canvas ORIENTATION must", "absent"),
+        ("dist/assistant_guidelines.md", "Camera-first wording beats trailing framing clauses", "absent"),
+        ("backend/assistant_guidelines.md", "The canvas ORIENTATION must", "absent"),
+        ("backend/assistant_guidelines.md", "Camera-first wording beats trailing framing clauses", "absent"),
+        ("dist/assistant_guidelines.md", "16:9 LANDSCAPE PREFERRED (user mandate, standing rule)"),
+        ("dist/assistant_guidelines.md", "COMPOSE THE FRAME ON PURPOSE (user directive)"),
         # 2026-10-01 session 225 (edits failed AGAIN, seen live 11:30): the
         # verbatim rule now states PUNCTUATION INCLUDED in the knowledge manual
         # and both guidelines files.
@@ -1444,9 +1449,10 @@ def main() -> int:
         # 2026-09-26 (instruction fix): the companion-fetch rule in the
         # knowledge manual's context-fetch protocol section.
         ("dist/assistant_knowledge.md", "COMPANION FETCH (HARD"),
-        # 2026-10-01 (user decision): the knowledge mirror carries the
-        # resolution-follows-framing rule (backend + dist synced).
-        ("dist/assistant_knowledge.md", "RESOLUTION FOLLOWS THE FRAMING (user decision 2026-10-01)"),
+        # 2026-10-02 (user decision): the framing experiments were REVERTED — the
+        # knowledge mirror carries the canvas-size rule (no framing connection).
+        ("dist/assistant_knowledge.md", "CANVAS SIZE (user decision 2026-10-02)"),
+        ("dist/assistant_knowledge.md", "RESOLUTION FOLLOWS THE FRAMING", "absent"),
         # 2026-09-26 (user mandate): the write-once + search-efficiency rules in
         # the dist copies (backend + dist synced).
         ("dist/assistant_guidelines.md", "WRITE EACH THING ONCE"),
@@ -1551,7 +1557,9 @@ def main() -> int:
         "dist/assistant_knowledge.md": "backend/assistant_knowledge.md",
         "dist/assistant_guidelines.md": "backend/assistant_guidelines.md",
     }
-    for path, marker in data_file_markers:
+    for entry in data_file_markers:
+        path, marker = entry[0], entry[1]
+        kind = entry[2] if len(entry) > 2 else "string"
         try:
             text = open(path, encoding="utf-8").read()
         except OSError:
@@ -1564,7 +1572,12 @@ def main() -> int:
                     text = ""
             else:
                 text = ""
-        present = marker in text
+        if kind == "absent":
+            # NEGATIVE data-file check (2026-10-02): the text must NOT appear —
+            # proves a stale pre-revert data copy can never pass the gate.
+            present = marker not in text
+        else:
+            present = marker in text
         print(f"  {'PASS' if present else 'FAIL'}: data-file marker '{marker}' in {path}", flush=True)
         if not present:
             failures += 1

@@ -552,6 +552,12 @@ class GenerateRequest(BaseModel):
     # reference picture to start from (img2img). The app uploads it to the pod
     # and the fresh-workflow builder references it with a LoadImage node.
     reference_image: str = ""
+    # FACE REFERENCE (Stage 2, user request 2026-10-02): the stored filename of
+    # a picture whose FACE is swapped onto the generated image (ReActor
+    # post-process — works with any model). Separate from reference_image so a
+    # job can do img2img AND a face swap, or a face swap alone on a normal
+    # text2img.
+    face_reference: str = ""
 
 
 # ------------------------------------------------------------------ Lifecycle failsafes
@@ -1429,6 +1435,24 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     )
                 else:
                     logger.warning("[Server] Could not read the reference image's dimensions — using the AI's canvas %sx%s (the reference may be stretched).", _p.get("width"), _p.get("height"))
+            # FACE REFERENCE (Stage 2, user request 2026-10-02): upload the face
+            # picture to the pod too; the fresh-workflow builder puts it into a
+            # ReActorFaceSwap node after the VAE decode. The face-swap model
+            # files + node pack must be on the pod — the queue path adds them to
+            # the job's model set (live-download), and the launch path adds them
+            # to the bootstrap (see backend/face_swap.py).
+            face_pod_name = ""
+            if req.face_reference:
+                from backend.reference_images import reference_image_path as _fip
+                _face_local = _fip(req.face_reference)
+                if not _face_local:
+                    raise HTTPException(status_code=400, detail=f"Face reference image '{req.face_reference}' was not found in the local store.")
+                _face_client = ComfyClient(runpod_manager.state.proxy_base_url)
+                try:
+                    face_pod_name = await _face_client.upload_image(_face_local)
+                finally:
+                    await _face_client.close()
+                logger.info("[Server] Face reference '%s' uploaded to the pod as '%s' (ReActor face swap).", req.face_reference, face_pod_name)
             queued = [dict(m) for m in queued_source]
             if not queued:
                 logger.error("[Server] No workflow selected and no models queued — cannot build a workflow. Queue models first (add_model / use_recipe).")
@@ -1472,6 +1496,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 seed=int(_p.get("seed") or 0),
                 denoise=float(_p.get("denoise") or 1.0),
                 reference_image=ref_pod_name,
+                face_swap_reference=face_pod_name,
             )
             logger.info("[Server] Generation from FRESH WORKFLOW built from the %d queued model(s) (no pre-existing workflow selected).", len(queued))
         else:
@@ -2644,6 +2669,10 @@ class AgentRunStartRequest(BaseModel):
     # reference picture the user attached in the AI panel. The agent uses it for
     # img2img when a generation action does not name its own. "" = text2img.
     reference_image: str = ""
+    # FACE REFERENCE (Stage 2, user request 2026-10-02): the stored filename of
+    # a picture whose FACE is swapped onto the generated image (ReActor
+    # post-process). "" = no face swap.
+    face_reference: str = ""
 
 
 class AgentApprovalRequest(BaseModel):
@@ -2683,6 +2712,7 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
         use_baked_image=req.use_baked_image,
         strict_gpu=req.strict_gpu,
         reference_image=req.reference_image,
+        face_reference=req.face_reference,
     )
     logger.info("[Server] Agent run started: %s (plan=%d step(s) — %s, goal=%.60s, user GPU: %s, pre-built image: %s, strict GPU: %s).",
                 result.get("run_id"), len(req.plan),

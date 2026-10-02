@@ -73,6 +73,10 @@ class GenerationJob:
     # REFERENCE IMAGE (user request 2026-10-02): the stored filename of a
     # reference picture to start from (img2img). "" = normal text2img.
     reference_image: str = ""
+    # FACE REFERENCE (Stage 2, user request 2026-10-02): the stored filename of
+    # a picture whose FACE is swapped onto the generated image (ReActor
+    # post-process). "" = no face swap.
+    face_reference: str = ""
     # AI SELF-CORRECT (user mandate 2026-09-22): how many times the AI has been
     # asked to fix this job after a failure (capped at MAX_JOB_SELF_CORRECT).
     self_correct_attempts: int = 0
@@ -94,6 +98,7 @@ class GenerationJob:
             "finished_at": self.finished_at,
             "run_id": self.run_id,
             "reference_image": self.reference_image,
+            "face_reference": self.face_reference,
             "self_correct_attempts": self.self_correct_attempts,
         }
 
@@ -131,17 +136,27 @@ class GenerationQueue:
         workflow: str = "",
         run_id: str = "",
         reference_image: str = "",
+        face_reference: str = "",
     ) -> GenerationJob:
         """Append a job to the queue and wake the worker. Returns the job."""
+        job_models = [dict(m) for m in (models or [])]
+        # FACE-SWAP MODELS (Stage 2, 2026-10-02): a job with a face reference
+        # needs the two ReActor model files on the pod. Add them to the job's
+        # model set so _ensure_models live-downloads them on a running pod (and
+        # the launch path can size the disk for them).
+        if str(face_reference or "").strip():
+            from backend.face_swap import augment_launch_for_face_swap
+            job_models, _ = augment_launch_for_face_swap(job_models, [])
         job = GenerationJob(
             job_id=f"qj_{uuid.uuid4().hex[:12]}",
             source=source,
-            models=[dict(m) for m in (models or [])],
+            models=job_models,
             params=dict(params or {}),
             recipe_id=str(recipe_id or ""),
             workflow=str(workflow or ""),
             run_id=str(run_id or ""),
             reference_image=str(reference_image or ""),
+            face_reference=str(face_reference or ""),
         )
         # DUPLICATE-JOB GUARD REMOVED (user mandate 2026-09-24, Mods_to_make.md
         # "Now"): the app must NEVER block a generation for reusing a prompt +
@@ -514,6 +529,7 @@ class GenerationQueue:
             "params": dict(job.params),
             "models": [dict(m) for m in job.models],
             "reference_image": job.reference_image,
+            "face_reference": job.face_reference,
         }
         req = GenerateRequest(**payload)
         result = await generate_endpoint(req)

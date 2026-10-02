@@ -44,6 +44,10 @@ const state = {
     // with every agent run so the generator starts from it (img2img).
     referenceImage: "",
     referenceDenoise: 0.6,
+    // HOW the attached picture is used (Stage 2, 2026-10-02): "start" = the
+    // generation starts FROM it (img2img); "face" = its face is swapped onto
+    // the generated image (ReActor post-process). Toggled on the chip.
+    referenceMode: "start",
 };
 
 /* ---------------- Reference image (user request 2026-10-02) ----------------
@@ -128,6 +132,24 @@ function updateReferenceChip() {
     if (thumb) thumb.src = `/api/reference-images/${encodeURIComponent(state.referenceImage)}`;
     const name = $("assistant-reference-name");
     if (name) name.textContent = state.referenceImage;
+    const modeBtn = $("assistant-reference-mode");
+    if (modeBtn) {
+        modeBtn.textContent = state.referenceMode === "face" ? "Swap this face" : "Start from it";
+        modeBtn.title = state.referenceMode === "face"
+            ? "This picture's FACE will be swapped onto the generated image (ReActor). Click to switch to starting the generation FROM it (img2img)."
+            : "The generation will START FROM this picture (img2img). Click to switch to swapping this picture's FACE onto the result (ReActor).";
+    }
+}
+
+function toggleReferenceMode() {
+    state.referenceMode = state.referenceMode === "face" ? "start" : "face";
+    updateReferenceChip();
+    log(
+        state.referenceMode === "face"
+            ? `Reference '${state.referenceImage}' will now be used as a FACE SWAP (its face goes onto the generated image).`
+            : `Reference '${state.referenceImage}' will now be used as the SCENE START (img2img — the generation begins from this picture).`,
+        "ok",
+    );
 }
 
 async function uploadReferenceFile(file) {
@@ -188,6 +210,8 @@ function initReferenceImage() {
     if (file) file.addEventListener("change", () => { uploadReferenceFile(file.files && file.files[0]); file.value = ""; });
     const clr = $("assistant-reference-clear");
     if (clr) clr.addEventListener("click", clearReference);
+    const modeBtn = $("assistant-reference-mode");
+    if (modeBtn) modeBtn.addEventListener("click", toggleReferenceMode);
     const den = $("reference-denoise");
     if (den) den.addEventListener("change", () => { state.referenceDenoise = parseFloat(den.value) || 0.6; });
     updateReferenceChip();
@@ -10322,7 +10346,10 @@ async function init() {
                     // REFERENCE IMAGE (user request 2026-10-02): the attached
                     // reference picture rides with the chat turn so the AI KNOWS
                     // a picture is attached and plans the generation from it.
-                    ...(state.referenceImage ? { reference_image: state.referenceImage } : {}),
+                    // Stage 2: the chip's mode decides whether the picture is
+                    // the SCENE START (img2img) or the FACE SWAP source.
+                    ...(state.referenceImage && state.referenceMode === "start" ? { reference_image: state.referenceImage } : {}),
+                    ...(state.referenceImage && state.referenceMode === "face" ? { face_reference: state.referenceImage } : {}),
                 }),
             });
             pendingAssistantImageData = null;
@@ -10670,7 +10697,8 @@ async function init() {
                             user_gpu_id: userGpuId,
                             use_baked_image: useBakedImage,
                             strict_gpu: strictGpu,
-                            reference_image: state.referenceImage || "",
+                            reference_image: state.referenceMode === "start" ? (state.referenceImage || "") : "",
+                            face_reference: state.referenceMode === "face" ? (state.referenceImage || "") : "",
                         }),
                     });
                     if (res && res.run_id) {

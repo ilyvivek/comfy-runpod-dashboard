@@ -1,0 +1,111 @@
+"""Face swap (ReActor) — the verified constants + helpers for Stage 2 of the
+reference-image plan (plans/reference_image_and_identity_plan.md).
+
+Every identifier here was VERIFIED LIVE on 2026-10-02 (read-only HTTP probes,
+no pods, no money) before being written down — AGENTS.md rule 13 (never invent
+external identifiers):
+
+- Node pack: https://github.com/Gourieff/ComfyUI-ReActor (GitHub API HTTP 200,
+  1372 stars, default branch "main"). Its main node class_type is
+  "ReActorFaceSwap" (read from the repo's nodes.py NODE_CLASS_MAPPINGS).
+- inswapper_128.onnx: https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/inswapper_128.onnx
+  (HEAD HTTP 200, 554,253,681 bytes ~ 529 MB) -> ComfyUI/models/insightface/
+- buffalo_l.zip (the insightface face-DETECTION models): https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/buffalo_l.zip
+  (HEAD HTTP 200, 288,621,354 bytes ~ 275 MB) -> unzipped into
+  ComfyUI/models/insightface/models/buffalo_l (the path ReActor's README
+  documents; the bootstrap unzips it after the downloads).
+- The pack's own requirements.txt (insightface, onnxruntime-gpu, ...) is
+  installed by the pod bootstrap's per-pack pip step — no extra pip line needed.
+
+The face swap is a POST-process on the FINISHED image: the generated picture
+and the reference face picture both go into one ReActorFaceSwap node, and the
+swapped result is what gets saved. It works with ANY diffusion model (it does
+not care which model made the image).
+
+All log messages are prefixed [FaceSwap] and written in plain English.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+logger = logging.getLogger("FaceSwap")
+
+# ---- VERIFIED identifiers (see the module docstring) ----
+
+REACTOR_PACK_URL = "https://github.com/Gourieff/ComfyUI-ReActor"
+REACTOR_PACK_NAME = "ComfyUI-ReActor"
+
+FACE_SWAP_CLASS = "ReActorFaceSwap"
+SWAP_MODEL_NAME = "inswapper_128.onnx"
+
+INSWAPPER_URL = (
+    "https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/inswapper_128.onnx"
+)
+INSWAPPER_SIZE_MB = 554253681 / (1024.0 * 1024.0)
+
+BUFFALO_URL = (
+    "https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/buffalo_l.zip"
+)
+BUFFALO_SIZE_MB = 288621354 / (1024.0 * 1024.0)
+
+# The ComfyUI models subfolder both files land in (the bootstrap downloads a
+# model to models/<type>/<filename>, so type == folder name).
+FACE_MODEL_TYPE = "insightface"
+
+
+def face_swap_models() -> list[dict[str, str]]:
+    """The two face-swap model files as launch/job model entries.
+
+    The bootstrap downloads each entry to models/<type>/<filename>, so these
+    land in models/insightface/ where ReActor reads them.
+    """
+    return [
+        {
+            "type": FACE_MODEL_TYPE,
+            "url": INSWAPPER_URL,
+            "filename": SWAP_MODEL_NAME,
+        },
+        {
+            "type": FACE_MODEL_TYPE,
+            "url": BUFFALO_URL,
+            "filename": "buffalo_l.zip",
+        },
+    ]
+
+
+def face_swap_custom_nodes() -> list[str]:
+    """The git URL(s) the pod bootstrap must clone for the face swap."""
+    return [REACTOR_PACK_URL]
+
+
+def graph_needs_face_swap(graph: dict[str, Any]) -> bool:
+    """True when a workflow graph contains the ReActor face-swap node."""
+    for node in (graph or {}).values():
+        if isinstance(node, dict) and node.get("class_type") == FACE_SWAP_CLASS:
+            return True
+    return False
+
+
+def augment_launch_for_face_swap(
+    models: list[dict[str, Any]],
+    custom_nodes: list[str],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Add the face-swap models + node pack to a launch set (idempotent).
+
+    Called wherever a pod is launched and a face swap is in play, so the
+    bootstrap downloads the two face files and clones the ReActor pack at
+    boot (instead of a slow live-download after the pod is up).
+    """
+    models = list(models or [])
+    custom_nodes = list(custom_nodes or [])
+    have = {(str(m.get("type")), str(m.get("filename"))) for m in models}
+    for fm in face_swap_models():
+        key = (fm["type"], fm["filename"])
+        if key not in have:
+            models.append(dict(fm))
+            logger.info("[FaceSwap] Added %s (%.0f MB) to the launch downloads.", fm["filename"], INSWAPPER_SIZE_MB if fm["filename"] == SWAP_MODEL_NAME else BUFFALO_SIZE_MB)
+    if REACTOR_PACK_URL not in custom_nodes:
+        custom_nodes.append(REACTOR_PACK_URL)
+        logger.info("[FaceSwap] Added the ReActor node pack to the launch custom nodes.")
+    return models, custom_nodes

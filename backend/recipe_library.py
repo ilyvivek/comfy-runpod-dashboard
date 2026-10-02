@@ -1390,10 +1390,9 @@ def model_max_resolution(model: dict[str, Any] | None) -> tuple[int, int]:
     return (2048, 1152)
 
 
-# AI-CHOSEN RESOLUTION (user decision 2026-10-01): the AI may now choose the
-# canvas size of each image to match the framing — portrait for standing /
-# full-body shots, landscape for wide environmental shots, square for balanced
-# medium shots. Rules: each dimension must be a multiple of 16 (latent-safe
+# AI-CHOSEN RESOLUTION (user decision 2026-10-01; de-framed 2026-10-02): the AI
+# may choose the canvas size of each image freely — the size has NO connection
+# to framing or composition. Rules: each dimension must be a multiple of 16 (latent-safe
 # for ComfyUI) and the canvas must be at least 2 MP (2,000,000 pixels). There
 # is deliberately NO hard upper cap — a soft limit will be established later
 # by a real experiment with hard evidence, never hardcoded. An invalid size
@@ -1447,6 +1446,7 @@ def build_workflow_from_models(
     seed: int = 0,
     denoise: float = 1.0,
     reference_image: str = "",
+    face_swap_reference: str = "",
     validate_resolution: bool = True,
 ) -> dict[str, Any]:
     """Build a FRESH text2img API-format graph from the EXACT queued model files.
@@ -1471,7 +1471,9 @@ def build_workflow_from_models(
     Node ids: 3=KSampler, 4=model loader, 5=latent, 6/7=text encode,
     8=VAEDecode, 9=SaveImage; LoRA nodes use high ids (9001+) that never
     collide. img2img (a reference image was provided) uses 20=LoadImage,
-    21=ImageScale, 22=VAEEncode instead of the empty latent.
+    21=ImageScale, 22=VAEEncode instead of the empty latent. A face swap
+    (a face-reference picture was provided) uses 30=LoadImage (the face) +
+    31=ReActorFaceSwap between the decode and the save.
     """
     graph: dict[str, Any] = {}
     by_type: dict[str, list[dict[str, Any]]] = {}
@@ -1503,8 +1505,8 @@ def build_workflow_from_models(
     vaes = by_type.get("vae", [])
     loras = by_type.get("loras", [])
 
-    # RESOLUTION (user decision 2026-10-01): the AI MAY choose the canvas size
-    # per image to match the framing (portrait / landscape / square). When it
+    # RESOLUTION (user decision 2026-10-01; de-framed 2026-10-02): the AI MAY
+    # choose the canvas size per image freely (no framing connection). When it
     # provides BOTH dimensions, the size is validated (multiples of 16, at
     # least 2 MP — no hard upper cap) and used verbatim. When it does not,
     # the canvas follows the SELECTED model's max resolution at 16:9
@@ -1673,9 +1675,39 @@ def build_workflow_from_models(
         },
     }
 
-    # VAE decode + save.
+    # VAE decode.
     graph["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": vae_ref}}
-    graph["9"] = {"class_type": "SaveImage", "inputs": {"filename_prefix": "ComfyRunPod", "images": ["8", 0]}}
+
+    # FACE SWAP (Stage 2, user request 2026-10-02): when a face-reference
+    # picture is provided, the DECODED image goes through ReActor's
+    # ReActorFaceSwap node together with the reference face, and the SWAPPED
+    # image is what gets saved. This is a POST-process on the finished image —
+    # it works with ANY diffusion model. The node's input names were read from
+    # the pack's own source (see backend/face_swap.py — nothing invented).
+    if face_swap_reference:
+        from backend.face_swap import FACE_SWAP_CLASS, SWAP_MODEL_NAME
+        graph["30"] = {"class_type": "LoadImage", "inputs": {"image": face_swap_reference}}
+        graph["31"] = {
+            "class_type": FACE_SWAP_CLASS,
+            "inputs": {
+                "enabled": True,
+                "input_image": ["8", 0],
+                "source_image": ["30", 0],
+                "swap_model": SWAP_MODEL_NAME,
+                "facedetection": "retinaface_resnet50",
+                "face_restore_model": "none",
+                "face_restore_visibility": 1,
+                "codeformer_weight": 0.5,
+                "detect_gender_input": "no",
+                "detect_gender_source": "no",
+                "input_faces_index": "0",
+                "source_faces_index": "0",
+                "console_log_level": 1,
+            },
+        }
+        graph["9"] = {"class_type": "SaveImage", "inputs": {"filename_prefix": "ComfyRunPod", "images": ["31", 0]}}
+    else:
+        graph["9"] = {"class_type": "SaveImage", "inputs": {"filename_prefix": "ComfyRunPod", "images": ["8", 0]}}
 
     logger.info(
         "[RecipeLib] Built a workflow FROM THE QUEUED MODELS: diffusion=%s checkpoint=%s text_encoder=%s vae=%s, %d LoRA(s), %dx%d, steps=%s, cfg=%s, sampler=%s/%s.",
@@ -1689,6 +1721,11 @@ def build_workflow_from_models(
         logger.info(
             "[RecipeLib] img2img: starting from reference image '%s' (denoise=%.2f) — LoadImage -> ImageScale -> VAEEncode.",
             reference_image, denoise,
+        )
+    if face_swap_reference:
+        logger.info(
+            "[RecipeLib] FACE SWAP: the generated image's face is replaced with the face from reference '%s' (ReActorFaceSwap -> SaveImage).",
+            face_swap_reference,
         )
     return graph
 

@@ -960,7 +960,7 @@ class RunPodManager:
             # CLIPLoader (models/text_encoders). Without these dirs the files
             # were downloaded to models/checkpoints/ and ComfyUI rejected the
             # graph with "unet_name/clip_name not in []".
-            f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,diffusion_models,text_encoders,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings}}",
+            f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,diffusion_models,text_encoders,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings,insightface}}",
             "",
             "# ---- Download models at datacenter speed (aria2c, 16 connections) ----",
             'echo "$(date +%s)|Downloading models" > "$COMFY_PHASE_FILE"',
@@ -1089,6 +1089,18 @@ class RunPodManager:
             # downloads above silently failed and ComfyUI cannot start.
             'echo "[bootstrap] Disk space after downloads:"; df -h / 2>/dev/null || true; du -sh /ComfyUI 2>/dev/null || true',
             'echo "[bootstrap] TIMING: models downloaded at $(( $(date +%s) - BOOT_T0 )) s"',
+            # FACE-SWAP UNZIP (Stage 2, 2026-10-02): the insightface face-DETECTION
+            # models ship as buffalo_l.zip (downloaded to models/insightface/).
+            # ReActor reads them from models/insightface/models/buffalo_l/ (the
+            # path its README documents), so unzip the archive once when the
+            # folder is not there yet. Non-fatal on failure — the face-swap node
+            # reports a clear error if the detection models are missing.
+            f'if [ -f {COMFYUI_DIR}/models/insightface/buffalo_l.zip ] && [ ! -d {COMFYUI_DIR}/models/insightface/models/buffalo_l ]; then\n'
+            f'  echo "[bootstrap] Unzipping the insightface face-detection models (buffalo_l)..."\n'
+            f'  mkdir -p {COMFYUI_DIR}/models/insightface/models\n'
+            f'  (cd {COMFYUI_DIR}/models/insightface && unzip -q -o buffalo_l.zip -d models/ || echo "[bootstrap] WARNING: buffalo_l unzip FAILED — the face-swap node will report a missing detection model")\n'
+            f'  ls {COMFYUI_DIR}/models/insightface/models/buffalo_l/ 2>/dev/null || true\n'
+            f'fi',
             # AWAIT THE BACKGROUNDED PIP INSTALL (see the overlap note above).
             # It ran concurrently with the downloads; ComfyUI cannot start until
             # its Python deps are in place, so this is the last gate.
@@ -1280,6 +1292,7 @@ class RunPodManager:
         on_live_download: Optional[Any] = None,
         per_job_sets: list[list[dict[str, Any]]] | None = None,
         per_job_resolutions: list[tuple[int, int] | None] | None = None,
+        bootstrap_override: Optional[str] = None,
     ) -> PodState:
         """Deploy a fresh on-demand pod. Refuses if a pod is already active.
 
@@ -1362,7 +1375,16 @@ class RunPodManager:
                 "(scripts\\build_image.bat or the Rebuild button) to use the pre-built image."
             )
         try:
-            bootstrap = await self.generate_bootstrap_script(models, custom_nodes, baked_manifest=baked_manifest)
+            if bootstrap_override:
+                # LORA TRAINING (Stage 3, 2026-10-02): a training pod runs a
+                # DIFFERENT startup script (the trainer install + run) instead
+                # of the generation bootstrap. Everything else (deploy ladder,
+                # template, env vars, termination) is identical, so the
+                # $0-idle guarantee and the exit failsafe still own this pod.
+                logger.info("[PodManager] Using a CUSTOM bootstrap script (%d bytes) — training pod.", len(bootstrap_override))
+                bootstrap = bootstrap_override
+            else:
+                bootstrap = await self.generate_bootstrap_script(models, custom_nodes, baked_manifest=baked_manifest)
         except Exception:
             self._creating = False
             self.state.status = "error"
@@ -2071,6 +2093,18 @@ class RunPodManager:
                         continue
                 except Exception:
                     pass  # queue module unavailable — fall through to the limit
+                # LORA TRAINING (Stage 3, 2026-10-02): never kill a pod that is
+                # actively TRAINING — a training run is a long paid session the
+                # USER deliberately started, and killing it mid-training would
+                # waste everything. The training driver terminates the pod
+                # itself when the run finishes (or fails), so $0-idle still holds.
+                try:
+                    from backend.lora_training import is_training_active
+                    if is_training_active():
+                        await asyncio.sleep(check_interval)
+                        continue
+                except Exception:
+                    pass  # training module unavailable — fall through to the limit
                 logger.warning("[PodManager] IDLE LIMIT REACHED: no activity for %.1f minutes (limit %d minutes) — auto-terminating pod %s to stop billing.", idle_for / 60, IDLE_TERMINATE_MINUTES, self.state.pod_id)
                 await self.terminate_pod(reason="idle watchdog")
                 return
