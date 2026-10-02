@@ -726,6 +726,40 @@ def cmd_server():
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if self.path.startswith("/download"):
+                # POST-LAUNCH MODEL DOWNLOAD (user mandate 2026-08-25): the
+                # dashboard asks the pod to download ONE model file onto the
+                # ALREADY-RUNNING pod (a model added after launch). The backend
+                # (runpod_manager.download_models_live) calls this route.
+                # WITHOUT this route the request fell through to the catch-all
+                # below, which returned the boot-status JSON with HTTP 200 — so
+                # the app logged a FALSE "Queued live download ... (reporter
+                # HTTP 200)" while NOTHING downloaded, and a job that needed a
+                # new model waited forever (seen live 2026-10-01: the second
+                # generation in a conversation needed a new LoRA and never
+                # generated). NOTE: this MUST come AFTER the "/downloads"
+                # handler above, because "/downloads" also starts with
+                # "/download".
+                import json as _json
+                import urllib.parse
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                name = (q.get("name") or [""])[0]
+                mtype = (q.get("type") or ["checkpoints"])[0]
+                url = (q.get("url") or [""])[0]
+                if name and url:
+                    try:
+                        cmd_download(name, mtype, url)
+                        data = _json.dumps({"ok": True, "queued": name}).encode()
+                    except Exception as exc:
+                        data = _json.dumps({"ok": False, "error": str(exc)}).encode()
+                else:
+                    data = _json.dumps({"ok": False, "error": "missing name/url"}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             try:
                 data = open(STATUS_FILE, "rb").read()
             except Exception:

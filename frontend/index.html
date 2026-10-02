@@ -221,8 +221,14 @@
                         <!-- UI refinement (2026-09-26): the Manual-mode ⚙ button was
                              REMOVED at the user's request (they will never use manual
                              mode). The manual drawer + its code are KEPT. -->
+                        <button class="btn btn-ghost btn-small" id="assistant-reference-btn" title="Attach a reference image — the generator starts from this picture (img2img)">🖼</button>
                         <textarea class="input" id="assistant-input" rows="1" placeholder="Ask the agent... (Enter to send, Shift+Enter for a new line)"></textarea>
                         <button class="btn btn-primary" id="assistant-send">Send</button>
+                    </div>
+                    <div class="assistant-reference-chip" id="assistant-reference-chip" hidden>
+                        <img id="assistant-reference-thumb" alt="reference" />
+                        <span id="assistant-reference-name"></span>
+                        <button class="btn btn-ghost btn-small" id="assistant-reference-clear" title="Remove the reference image">✕</button>
                     </div>
                 </div>
 
@@ -612,6 +618,32 @@
             <div class="prompt-subtitle" id="prompt-subtitle"></div>
             <div class="feedback-main prompt-main">
                 <div class="prompt-parts" id="prompt-parts"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===================== REFERENCE IMAGE PICKER (user request 2026-10-02) =====================
+         Choose a stored reference picture or upload a new one. The selected
+         picture is sent with the next generation so the generator starts from
+         it (img2img). -->
+    <div class="feedback-overlay" id="reference-overlay" hidden>
+        <div class="feedback-modal glass reference-modal">
+            <div class="feedback-header">
+                <h2 class="card-title" style="margin:0"><span class="title-accent"></span>Reference image</h2>
+                <div class="prompt-header-actions">
+                    <button class="btn btn-ghost btn-small" id="reference-close" title="Close">✕</button>
+                </div>
+            </div>
+            <div class="feedback-main reference-main">
+                <p class="hint">Pick a picture the generator should start from. It is uploaded to the pod and used as the starting point (img2img). Lower strength keeps more of the original; higher lets the prompt change more.</p>
+                <div class="reference-upload-row">
+                    <input type="file" id="reference-file" accept="image/*" hidden>
+                    <button class="btn btn-ghost btn-small" id="reference-upload-btn">⬆ Upload a picture</button>
+                    <label class="field-label" for="reference-denoise" style="margin-left:auto">Strength</label>
+                    <input id="reference-denoise" class="input input-inline" type="number" min="0.1" max="1" step="0.05" value="0.6">
+                </div>
+                <div class="reference-grid" id="reference-grid"></div>
+                <p class="hint" id="reference-empty" hidden>No reference pictures yet — upload one above.</p>
             </div>
         </div>
     </div>

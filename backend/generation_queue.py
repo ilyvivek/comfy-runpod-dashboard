@@ -70,6 +70,9 @@ class GenerationJob:
     started_at: float = 0.0
     finished_at: float = 0.0
     run_id: str = ""                 # agent run that enqueued it (attribution)
+    # REFERENCE IMAGE (user request 2026-10-02): the stored filename of a
+    # reference picture to start from (img2img). "" = normal text2img.
+    reference_image: str = ""
     # AI SELF-CORRECT (user mandate 2026-09-22): how many times the AI has been
     # asked to fix this job after a failure (capped at MAX_JOB_SELF_CORRECT).
     self_correct_attempts: int = 0
@@ -90,6 +93,7 @@ class GenerationJob:
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "run_id": self.run_id,
+            "reference_image": self.reference_image,
             "self_correct_attempts": self.self_correct_attempts,
         }
 
@@ -126,6 +130,7 @@ class GenerationQueue:
         recipe_id: str = "",
         workflow: str = "",
         run_id: str = "",
+        reference_image: str = "",
     ) -> GenerationJob:
         """Append a job to the queue and wake the worker. Returns the job."""
         job = GenerationJob(
@@ -136,6 +141,7 @@ class GenerationQueue:
             recipe_id=str(recipe_id or ""),
             workflow=str(workflow or ""),
             run_id=str(run_id or ""),
+            reference_image=str(reference_image or ""),
         )
         # DUPLICATE-JOB GUARD REMOVED (user mandate 2026-09-24, Mods_to_make.md
         # "Now"): the app must NEVER block a generation for reusing a prompt +
@@ -507,6 +513,7 @@ class GenerationQueue:
             "recipe_id": job.recipe_id,
             "params": dict(job.params),
             "models": [dict(m) for m in job.models],
+            "reference_image": job.reference_image,
         }
         req = GenerateRequest(**payload)
         result = await generate_endpoint(req)

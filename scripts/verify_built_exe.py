@@ -22,6 +22,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     # new agent_loop/assistant markers were added to the FIRST entry and the
     # build gate never ran them). Each module key now appears EXACTLY ONCE.
     "backend.generation_queue": [
+        # 2026-10-02 (reference-image feature): a job carries a reference image.
+        ("reference-image job field (2026-10-02)", "reference_image", "string"),
         # 2026-09-27 (fix, seen live): the queue no longer treats "the file never
         # appeared on a pod that is gone" as a dead URL — it skips the repair
         # entirely when no pod is running.
@@ -116,6 +118,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("body type physique lora normalization (2026-09-27)", "normalize_physique_loras", "name"),
     ],
     "backend.comfy_client": [
+        # 2026-10-02 (reference-image feature): the client can upload a local
+        # picture to the pod's ComfyUI input folder for img2img.
+        ("reference-image upload (2026-10-02)", "Uploaded reference image", "string"),
         # 2026-09-25 (bug fix, seen live run ag_49b75d7b711d): the AI wrote
         # scheduler 'sgmuniform' (ComfyUI requires 'sgm_uniform') and the whole
         # workflow was rejected with HTTP 400. submit_workflow now normalizes
@@ -157,6 +162,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # the pod is SKIPPED instead of queued again (the same 8 models were
         # queued 3x, restarting in-flight downloads).
         ("duplicate download skip (2026-10-01)", "is ALREADY downloading on pod", "string"),
+        # 2026-10-01 (second-generation failure, seen live 18:58 run pod
+        # 2587nl17iwjrpq): the live-download request now VERIFIES the pod
+        # actually accepted it (the pod's /download route was missing, so the
+        # request fell through to a catch-all that returned HTTP 200 and the
+        # app logged a FALSE success) + an in-flight dedupe stops the same file
+        # being queued several times within milliseconds.
+        ("live download accepted check (2026-10-01)", "was NOT accepted by the pod", "string"),
+        ("live download in-flight dedupe (2026-10-01)", "skipped (in-flight dedupe)", "string"),
         # 2026-09-29 (speed): the resolved-URL cache (the bootstrap pass and the
         # size pass share ONE resolution) and the measured-size persistence
         # (future launches skip the size HEAD). Markers are the getattr string
@@ -323,6 +336,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("raw-UNET source reclassification (2026-09-26)", "classifying it as diffusion_models", "string"),
     ],
     "backend.agent_loop": [
+        # 2026-10-02 (reference-image feature): the agent carries the user's
+        # attached reference image into every generation.
+        ("reference-image server state (2026-10-02)", "_server_reference_image", "name"),
         # 2026-09-25 (user-approved plan): visual-taste actions refused inside
         # autonomous plans (they are approval-gated cards).
         ("visual-taste plan refusal (2026-09-25)", "cannot run inside an autonomous plan", "string"),
@@ -392,6 +408,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall history success resets chain (2026-09-26)", "consecutive-stall chain is reset", "string"),
     ],
     "backend.main": [
+        # 2026-10-02 (reference-image feature): the reference-image endpoints.
+        ("reference-image endpoints (2026-10-02)", "Reference images listed", "string"),
         # 2026-09-28 (Mods_to_make.md line 5): the GPU launch-order endpoint.
         ("gpu launch-order endpoint (2026-09-28)", "/api/gpu/launch-order", "string"),
         # 2026-09-27 (fix, seen live): the stall relay is deduped per pod session
@@ -1129,6 +1147,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("experiment PNG chunk writer (2026-09-24)", "write_experiment_metadata", "name"),
         ("experiment PNG chunk reader (2026-09-24)", "read_experiment_metadata", "name"),
     ],
+    "backend.reference_images": [
+        # 2026-10-02 (reference-image feature): the local store for pictures
+        # the user feeds the generator.
+        ("reference-image store (2026-10-02)", "Saved reference image", "string"),
+    ],
     "backend.recipe_library": [
         # 2026-09-27 (fix, seen live): the CLIPLoader type test is now
         # punctuation-insensitive (a "Qwen3-VL" variant fell through to sd3 and
@@ -1158,6 +1181,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # resolution (multiples of 16, >= 2 MP) and falls back to the model's
         # max 16:9 on an invalid size.
         ("ai-resolution validation helper (2026-10-01)", "Using the AI-chosen resolution", "string"),
+        # 2026-10-02 (reference-image feature): the builder emits an img2img
+        # graph (LoadImage -> ImageScale -> VAEEncode) when a reference image
+        # is provided.
+        ("img2img reference-image builder (2026-10-02)", "img2img: starting from reference image", "string"),
         ("ai-resolution invalid fallback (2026-10-01)", "is INVALID (each dimension must be a multiple of 16", "string"),
         # 2026-09-29 (speed): persist measured model sizes so future launches
         # skip the size HEAD.
@@ -1341,6 +1368,12 @@ def main() -> int:
         # control file so a re-download starts clean (source bundled as data).
         ("backend/pod_status_helper.py", "POD DISK GROUND TRUTH (2026-10-01)"),
         ("backend/pod_status_helper.py", "ARIA2 CONTROL-FILE CLEANUP (2026-10-01)"),
+        # 2026-10-01 (second-generation failure, seen live 18:58 run pod
+        # 2587nl17iwjrpq): the pod-side helper now SERVES the /download route
+        # that triggers a post-launch model download — it was MISSING, so every
+        # live download silently did nothing and a job needing a new model
+        # waited forever. Source bundled as data.
+        ("backend/pod_status_helper.py", "POST-LAUNCH MODEL DOWNLOAD (user mandate 2026-08-25)"),
         ("dist/assistant_knowledge.md", "NO EXAMPLES IN THE INSTRUCTIONS"),
         # 2026-09-30 (Approve-All failure, seen live 16:57): the knowledge
         # manual carries the head-line-not-editable rule (falls back to the

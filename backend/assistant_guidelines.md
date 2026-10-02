@@ -641,6 +641,20 @@ approves each change). Rules for the notes:
 - Never let a note contradict the skeleton coverage rule — the notes refine
   HOW you fill the skeleton, never WHETHER you fill it.
 
+## Reference images (img2img) (user request 2026-10-02)
+
+- When the user attaches a reference picture in the AI panel, the app starts the
+  generation from that picture (img2img). You do not name it — the app applies
+  it automatically.
+- Control how much changes with the "denoise" value in the enqueue_generation
+  params: LOW (about 0.4-0.6) keeps the picture's look, pose, and composition;
+  HIGH (about 0.7-0.9) lets the prompt change more. To copy a face, body, or
+  pose, use a low denoise and describe the scene in the prompt.
+- Krea-2 is a 12-billion-parameter diffusion transformer (a DiT), NOT a Flux
+  model. img2img works with any model; ControlNet / IPAdapter / PuLID / Redux
+  need a version built for the model's architecture — never assume a Flux or
+  SDXL tool runs on Krea-2.
+
 ## Speed discipline (user mandate 2026-09-23: fast answers, no minute-long deliberation, accuracy never sacrificed)
 
 Guidelines:

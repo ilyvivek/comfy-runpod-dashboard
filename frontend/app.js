@@ -39,7 +39,159 @@ const state = {
     sampler: "",
     scheduler: "",
     resolution: "",
+    // REFERENCE IMAGE (user request 2026-10-02): the stored filename of the
+    // reference picture the user attached in the AI panel ("" = none). Sent
+    // with every agent run so the generator starts from it (img2img).
+    referenceImage: "",
+    referenceDenoise: 0.6,
 };
+
+/* ---------------- Reference image (user request 2026-10-02) ----------------
+   The user attaches a picture the generator should start from (img2img). The
+   picture is stored locally (the backend reference_images store) and its
+   filename rides with every agent run; the backend uploads it to the pod and
+   the workflow builder starts from it. */
+let referenceImagesCache = [];
+
+async function loadReferenceImages() {
+    try {
+        const res = await api("/api/reference-images");
+        referenceImagesCache = Array.isArray(res && res.images) ? res.images : [];
+    } catch (err) {
+        referenceImagesCache = [];
+        log(`Could not load reference images: ${err?.message || err}`, "warn");
+    }
+    return referenceImagesCache;
+}
+
+function renderReferenceGrid() {
+    const grid = $("reference-grid");
+    if (!grid) return;
+    grid.innerHTML = "";
+    const empty = $("reference-empty");
+    if (empty) empty.hidden = referenceImagesCache.length > 0;
+    for (const item of referenceImagesCache) {
+        const tile = document.createElement("div");
+        tile.className = "reference-tile" + (item.filename === state.referenceImage ? " selected" : "");
+        tile.title = item.filename;
+        const img = document.createElement("img");
+        img.src = `/api/reference-images/${encodeURIComponent(item.filename)}`;
+        img.alt = item.filename;
+        tile.appendChild(img);
+        const del = document.createElement("button");
+        del.className = "reference-del";
+        del.textContent = "✕";
+        del.title = "Delete this reference picture";
+        del.addEventListener("click", async (ev) => {
+            ev.stopPropagation();
+            await deleteReferenceImage(item.filename);
+        });
+        tile.appendChild(del);
+        tile.addEventListener("click", () => {
+            selectReference(item.filename);
+            closeReferencePicker();
+        });
+        grid.appendChild(tile);
+    }
+}
+
+async function openReferencePicker() {
+    await loadReferenceImages();
+    renderReferenceGrid();
+    const ov = $("reference-overlay");
+    if (ov) ov.hidden = false;
+}
+
+function closeReferencePicker() {
+    const ov = $("reference-overlay");
+    if (ov) ov.hidden = true;
+}
+
+function selectReference(filename) {
+    state.referenceImage = filename || "";
+    updateReferenceChip();
+    log(`Reference image set: ${state.referenceImage || "(none)"}.`, "ok");
+}
+
+function clearReference() {
+    state.referenceImage = "";
+    updateReferenceChip();
+    log("Reference image cleared.", "ok");
+}
+
+function updateReferenceChip() {
+    const chip = $("assistant-reference-chip");
+    if (!chip) return;
+    if (!state.referenceImage) { chip.hidden = true; return; }
+    chip.hidden = false;
+    const thumb = $("assistant-reference-thumb");
+    if (thumb) thumb.src = `/api/reference-images/${encodeURIComponent(state.referenceImage)}`;
+    const name = $("assistant-reference-name");
+    if (name) name.textContent = state.referenceImage;
+}
+
+async function uploadReferenceFile(file) {
+    if (!file) return;
+    try {
+        const dataUrl = await new Promise((resolve, reject) => {
+            const fr = new FileReader();
+            fr.onload = () => resolve(String(fr.result || ""));
+            fr.onerror = () => reject(new Error("could not read the file"));
+            fr.readAsDataURL(file);
+        });
+        const b64 = dataUrl.includes(",") ? dataUrl.split(",", 2)[1] : dataUrl;
+        const res = await api("/api/reference-images", {
+            method: "POST",
+            body: JSON.stringify({ filename: file.name, data_base64: b64 }),
+        });
+        if (res && res.ok && res.filename) {
+            toast("Reference picture uploaded.", "ok");
+            log(`Reference picture uploaded: ${res.filename}.`, "ok");
+            await loadReferenceImages();
+            renderReferenceGrid();
+            selectReference(res.filename);
+            closeReferencePicker();
+        } else {
+            toast(`Upload failed: ${(res && res.error) || "unknown"}`, "error");
+        }
+    } catch (err) {
+        toast(`Upload failed: ${err?.message || err}`, "error");
+    }
+}
+
+async function deleteReferenceImage(filename) {
+    try {
+        const res = await api("/api/reference-images", { method: "DELETE", body: JSON.stringify({ filename }) });
+        if (res && res.ok) {
+            if (state.referenceImage === filename) clearReference();
+            await loadReferenceImages();
+            renderReferenceGrid();
+            log(`Reference picture deleted: ${filename}.`, "ok");
+        } else {
+            toast(`Delete failed: ${(res && res.error) || "unknown"}`, "error");
+        }
+    } catch (err) {
+        toast(`Delete failed: ${err?.message || err}`, "error");
+    }
+}
+
+function initReferenceImage() {
+    const btn = $("assistant-reference-btn");
+    if (btn) btn.addEventListener("click", openReferencePicker);
+    const close = $("reference-close");
+    if (close) close.addEventListener("click", closeReferencePicker);
+    const ov = $("reference-overlay");
+    if (ov) ov.addEventListener("click", (ev) => { if (ev.target === ov) closeReferencePicker(); });
+    const up = $("reference-upload-btn");
+    const file = $("reference-file");
+    if (up && file) up.addEventListener("click", () => file.click());
+    if (file) file.addEventListener("change", () => { uploadReferenceFile(file.files && file.files[0]); file.value = ""; });
+    const clr = $("assistant-reference-clear");
+    if (clr) clr.addEventListener("click", clearReference);
+    const den = $("reference-denoise");
+    if (den) den.addEventListener("change", () => { state.referenceDenoise = parseFloat(den.value) || 0.6; });
+    updateReferenceChip();
+}
 
 // BRIDGES to init()-scoped functions (fix 2026-09-22, seen live): submitFeedback
 // lives at the TOP level but sendAssistantMessage / setPanelOpen are nested
@@ -10514,6 +10666,7 @@ async function init() {
                             user_gpu_id: userGpuId,
                             use_baked_image: useBakedImage,
                             strict_gpu: strictGpu,
+                            reference_image: state.referenceImage || "",
                         }),
                     });
                     if (res && res.run_id) {
@@ -10655,6 +10808,8 @@ async function init() {
         box.scrollTop = box.scrollHeight;
     }
     $("assistant-send").addEventListener("click", sendAssistantMessage);
+    // REFERENCE IMAGE (user request 2026-10-02): wire the picker + chip.
+    initReferenceImage();
 
     // ---- Experimentation (manual batch mode, user mandate 2026-08-25) ----
     // REWORKED (user mandate 2026-09-23): clicking 🧪 opens a small textbox for

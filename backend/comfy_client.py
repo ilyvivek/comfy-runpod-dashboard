@@ -754,6 +754,48 @@ class ComfyClient:
             logger.info("[ComfyClient] Enum validation normalized %d sampler/scheduler value(s) against the pod's real enums.", fixed)
         return workflow
 
+    async def upload_image(self, local_path: Path, name: str | None = None) -> str:
+        """Upload a local image to the pod's ComfyUI input folder.
+
+        ComfyUI's built-in /upload/image endpoint accepts a multipart form with
+        the file under the field "image" (plus optional "subfolder", "type",
+        "overwrite") and returns {"name", "subfolder", "type"}. The returned
+        "name" (with its subfolder prefix when present) is the value a
+        LoadImage node's "image" input must use.
+
+        Used by the reference-image feature (user request 2026-10-02): the
+        picture the user wants to mimic is uploaded here, then referenced by a
+        LoadImage node in the built graph.
+        """
+        local_path = Path(local_path)
+        if not local_path.is_file():
+            raise RuntimeError(f"Reference image not found on disk: {local_path}")
+        upload_name = name or local_path.name
+        try:
+            with local_path.open("rb") as fh:
+                files = {"image": (upload_name, fh, "application/octet-stream")}
+                data = {"overwrite": "true", "type": "input"}
+                resp = await self._http.post(f"{self.base_url}/upload/image", files=files, data=data)
+        except Exception as exc:
+            logger.error("[ComfyClient] Reference-image upload FAILED for %s: %s", upload_name, exc)
+            raise RuntimeError(f"Could not upload the reference image to the pod: {exc}") from exc
+        if resp.status_code != 200:
+            logger.error("[ComfyClient] /upload/image returned HTTP %d (expected 200). Body: %s", resp.status_code, resp.text[:1000])
+            raise RuntimeError(f"ComfyUI rejected the reference-image upload (HTTP {resp.status_code}).")
+        try:
+            body = resp.json()
+        except ValueError:
+            body = {}
+        stored = str(body.get("name") or upload_name)
+        subfolder = str(body.get("subfolder") or "")
+        # LoadImage's "image" input is the name WITH the subfolder prefix when present.
+        ref = f"{subfolder}/{stored}" if subfolder else stored
+        logger.info(
+            "[ComfyClient] Uploaded reference image '%s' to the pod (stored as '%s', type=%s).",
+            upload_name, ref, body.get("type") or "input",
+        )
+        return ref
+
     async def submit_workflow(self, workflow: dict[str, Any]) -> str:
         """POST the workflow to /prompt and return the prompt_id."""
         # ENUM VALIDATION (fix 2026-09-25, seen live run ag_49b75d7b711d): a

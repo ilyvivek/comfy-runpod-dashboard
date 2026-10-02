@@ -548,6 +548,10 @@ class GenerateRequest(BaseModel):
     # When absent, the endpoint falls back to the global queued_models (the
     # manual/legacy path).
     models: list[dict[str, Any]] | None = None
+    # REFERENCE IMAGE (user request 2026-10-02): the stored filename of a
+    # reference picture to start from (img2img). The app uploads it to the pod
+    # and the fresh-workflow builder references it with a LoadImage node.
+    reference_image: str = ""
 
 
 # ------------------------------------------------------------------ Lifecycle failsafes
@@ -1394,6 +1398,21 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         if not req.workflow:
             from backend.recipe_library import build_workflow_from_models
             _p = dict(req.params or {})
+            # REFERENCE IMAGE (user request 2026-10-02): upload the attached
+            # picture to the pod's ComfyUI input folder so the fresh-workflow
+            # builder can reference it with a LoadImage node (img2img).
+            ref_pod_name = ""
+            if req.reference_image:
+                from backend.reference_images import reference_image_path
+                _ref_local = reference_image_path(req.reference_image)
+                if not _ref_local:
+                    raise HTTPException(status_code=400, detail=f"Reference image '{req.reference_image}' was not found in the local store.")
+                _ref_client = ComfyClient(runpod_manager.state.proxy_base_url)
+                try:
+                    ref_pod_name = await _ref_client.upload_image(_ref_local)
+                finally:
+                    await _ref_client.close()
+                logger.info("[Server] Reference image '%s' uploaded to the pod as '%s' (img2img).", req.reference_image, ref_pod_name)
             queued = [dict(m) for m in queued_source]
             if not queued:
                 logger.error("[Server] No workflow selected and no models queued — cannot build a workflow. Queue models first (add_model / use_recipe).")
@@ -1436,6 +1455,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 height=int(_p.get("height") or 0),
                 seed=int(_p.get("seed") or 0),
                 denoise=float(_p.get("denoise") or 1.0),
+                reference_image=ref_pod_name,
             )
             logger.info("[Server] Generation from FRESH WORKFLOW built from the %d queued model(s) (no pre-existing workflow selected).", len(queued))
         else:
@@ -2024,6 +2044,9 @@ class QueueAddRequest(BaseModel):
     recipe_id: str = ""
     workflow: str = ""
     source: str = "user"  # "ai" | "user" | "experiment"
+    # REFERENCE IMAGE (user request 2026-10-02): stored filename of a reference
+    # picture to start from (img2img). "" = normal text2img.
+    reference_image: str = ""
 
 
 @app.post("/api/queue")
@@ -2038,6 +2061,7 @@ async def queue_add(req: QueueAddRequest) -> dict[str, Any]:
         params=req.params,
         recipe_id=req.recipe_id,
         workflow=req.workflow,
+        reference_image=req.reference_image,
     )
     return {"ok": True, "job_id": job.job_id, "position": generation_queue.pending_count()}
 
@@ -2573,6 +2597,10 @@ class AgentRunStartRequest(BaseModel):
     # When ON, a sold-out pick FAILS instead of silently deploying another GPU.
     # The AI has NO control over it.
     strict_gpu: bool = False
+    # REFERENCE IMAGE (user request 2026-10-02): the stored filename of a
+    # reference picture the user attached in the AI panel. The agent uses it for
+    # img2img when a generation action does not name its own. "" = text2img.
+    reference_image: str = ""
 
 
 class AgentApprovalRequest(BaseModel):
@@ -2611,6 +2639,7 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
         user_gpu_id=req.user_gpu_id,
         use_baked_image=req.use_baked_image,
         strict_gpu=req.strict_gpu,
+        reference_image=req.reference_image,
     )
     logger.info("[Server] Agent run started: %s (plan=%d step(s) — %s, goal=%.60s, user GPU: %s, pre-built image: %s, strict GPU: %s).",
                 result.get("run_id"), len(req.plan),
@@ -3334,6 +3363,61 @@ class ModelBrowseRequest(BaseModel):
     limit: int = 10  # per source
     min_rating: float = 0.0  # minimum rating (Civitai)
     nsfw_ok: bool = True  # include NSFW results
+
+
+class ReferenceImageUploadRequest(BaseModel):
+    """A reference picture sent as base64 (mirrors the recipe-import pattern)."""
+    filename: str = Field(description="Original file name, for display and logging")
+    data_base64: str = Field(description="The image bytes, base64-encoded")
+
+
+class ReferenceImageDeleteRequest(BaseModel):
+    filename: str = Field(description="The stored reference-image filename to delete")
+
+
+@app.get("/api/reference-images")
+async def reference_images_list() -> dict[str, Any]:
+    """List the locally stored reference pictures (user request 2026-10-02)."""
+    from backend.reference_images import list_reference_images
+    items = list_reference_images()
+    logger.info("[Server] Reference images listed: %d stored.", len(items))
+    return {"images": items}
+
+
+@app.post("/api/reference-images")
+async def reference_images_upload(req: ReferenceImageUploadRequest) -> dict[str, Any]:
+    """Save an uploaded reference picture to the local store (user request 2026-10-02)."""
+    import base64 as _b64
+    from backend.reference_images import save_reference_image
+    try:
+        raw = _b64.b64decode(req.data_base64 or "", validate=False)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Reference image data was not valid base64: {exc}")
+    stored = save_reference_image(raw, req.filename)
+    if not stored:
+        raise HTTPException(status_code=400, detail="The reference image could not be saved (empty or unsupported file type).")
+    return {"ok": True, "filename": stored}
+
+
+@app.get("/api/reference-images/{filename}")
+async def reference_image_file(filename: str):
+    """Serve one stored reference picture so the UI can preview it."""
+    from fastapi.responses import FileResponse
+    from backend.reference_images import reference_image_path
+    p = reference_image_path(filename)
+    if not p:
+        raise HTTPException(status_code=404, detail=f"Reference image '{filename}' was not found.")
+    return FileResponse(str(p))
+
+
+@app.delete("/api/reference-images")
+async def reference_images_delete(req: ReferenceImageDeleteRequest) -> dict[str, Any]:
+    """Delete a stored reference picture (user request 2026-10-02)."""
+    from backend.reference_images import delete_reference_image
+    ok = delete_reference_image(req.filename)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"Reference image '{req.filename}' was not found.")
+    return {"ok": True}
 
 
 @app.get("/api/models/library")

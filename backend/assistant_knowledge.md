@@ -3536,3 +3536,31 @@ the change — the test images come first, then the confirmation. If the user ha
 already seen images that show the change works and explicitly tells the AI to
 save it, that counts as the confirmation. A change that images cannot prove (a
 name, a URL fact, a wording fix) does not need this flow.
+
+## 21. Reference images — img2img (user request 2026-10-02)
+
+The user can attach a REFERENCE PICTURE in the AI panel (the 🖼 button next to
+the chat box). The picture is stored locally (the app's reference_images store)
+and its filename rides with every agent run. When a reference picture is
+attached, the app uploads it to the pod and the generation STARTS FROM that
+picture (img2img) instead of an empty canvas.
+
+- The AI does NOT need to name the attached picture — the app applies it
+  automatically to every generation in the run.
+- The AI controls HOW MUCH changes with the "denoise" value in the
+  enqueue_generation params: a LOW value (about 0.4-0.6) keeps the picture's
+  look, pose, and composition; a HIGH value (about 0.7-0.9) lets the prompt
+  change more. When the user asks to copy a face, body, or pose, use a low
+  denoise and describe the scene in the prompt.
+- To use a DIFFERENT stored reference picture for one job, put its stored
+  filename in the action's top-level "reference_image" field.
+- The app builds the img2img graph as LoadImage -> ImageScale -> VAEEncode ->
+  KSampler (the sampler starts from the encoded picture). The canvas follows
+  the same resolution rules as text2img.
+
+WHAT THIS CAN AND CANNOT DO (architecture fact, verified 2026-10-02): Krea-2 is
+a 12-billion-parameter diffusion transformer (a DiT), NOT a Flux model — it
+pairs with a Qwen3-VL text encoder and a Qwen-Image VAE. Reference-image tools
+are architecture-specific: img2img works with ANY model (including Krea-2), but
+ControlNet / IPAdapter / PuLID / Redux need a version built for the model's
+architecture. Do NOT assume a Flux or SDXL tool runs on Krea-2.

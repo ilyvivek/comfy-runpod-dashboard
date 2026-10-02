@@ -4109,6 +4109,49 @@ body.resizing .topbar { transition: none; }
     flex: 0 0 auto;
 }
 
+/* ---------- Reference image (user request 2026-10-02) ---------- */
+#assistant-reference-btn { flex: 0 0 auto; font-size: 16px; line-height: 1; padding: 8px 10px; }
+.assistant-reference-chip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    padding: 6px 10px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+}
+.assistant-reference-chip[hidden] { display: none; }
+.assistant-reference-chip img {
+    width: 34px; height: 34px; object-fit: cover; border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.assistant-reference-chip span { flex: 1; font-size: 12px; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reference-modal { width: min(760px, 94vw); max-height: 86vh; }
+.reference-main { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
+.reference-upload-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.reference-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 10px;
+}
+.reference-tile {
+    position: relative;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 2px solid transparent;
+    cursor: pointer;
+    background: rgba(255, 255, 255, 0.04);
+    aspect-ratio: 1 / 1;
+}
+.reference-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.reference-tile.selected { border-color: rgba(52, 211, 153, 0.85); box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.25); }
+.reference-tile .reference-del {
+    position: absolute; top: 4px; right: 4px;
+    background: rgba(0, 0, 0, 0.55); color: #fff; border: none;
+    border-radius: 8px; width: 22px; height: 22px; cursor: pointer; font-size: 12px; line-height: 1;
+}
+
 /* PLAN / GENERATION CARDS MATCH THE GLASS PANEL (user request 2026-09-28).
    Only the surface is changed — the existing borders (incl. the red
    plan-dropped border and the green approved border) are left intact. */

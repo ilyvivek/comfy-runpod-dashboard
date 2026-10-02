@@ -1318,6 +1318,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             recipe_id=str(action.get("recipe_id") or ""),
             workflow=str(action.get("workflow") or ""),
             run_id=_active_run_id,
+            reference_image=str(action.get("reference_image") or _server_reference_image or ""),
         )
         return f"Enqueued generation job {job.job_id} (position {generation_queue.pending_count()}) — the pod will generate it when its turn comes."
 
@@ -1692,6 +1693,12 @@ _server_use_baked_image: bool = False
 # deploying another GPU. The AI can NEVER change it.
 _server_strict_gpu: bool = False
 
+# REFERENCE IMAGE (user request 2026-10-02): the stored filename of a reference
+# picture the user attached in the AI panel, sent with every agent run. When a
+# generation action does not name its own reference image, the agent uses this
+# one (img2img). Empty = normal text2img.
+_server_reference_image: str = ""
+
 
 def reset_agent_context() -> None:
     """Reset the server-side agent launch state (fix 2026-09-22, user mandate).
@@ -2059,6 +2066,7 @@ async def start_agent_run(
     user_gpu_id: str = "",
     use_baked_image: bool = False,
     strict_gpu: bool = False,
+    reference_image: str = "",
 ) -> dict[str, Any]:
     """Create and start an AgentLoop run. Returns {ok, run_id}.
 
@@ -2076,10 +2084,11 @@ async def start_agent_run(
     that pick — a sold-out pick fails honestly instead of silently deploying
     another GPU. The AI has NO control over it.
     """
-    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu
+    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_reference_image
     _server_user_gpu_id = str(user_gpu_id or "").strip()
     _server_use_baked_image = bool(use_baked_image)
     _server_strict_gpu = bool(strict_gpu)
+    _server_reference_image = str(reference_image or "").strip()
     run_id = f"ag_{uuid.uuid4().hex[:12]}"
     session = AgentSession(
         run_id=run_id,

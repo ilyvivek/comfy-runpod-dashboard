@@ -1446,6 +1446,7 @@ def build_workflow_from_models(
     height: int = 0,
     seed: int = 0,
     denoise: float = 1.0,
+    reference_image: str = "",
     validate_resolution: bool = True,
 ) -> dict[str, Any]:
     """Build a FRESH text2img API-format graph from the EXACT queued model files.
@@ -1469,7 +1470,8 @@ def build_workflow_from_models(
 
     Node ids: 3=KSampler, 4=model loader, 5=latent, 6/7=text encode,
     8=VAEDecode, 9=SaveImage; LoRA nodes use high ids (9001+) that never
-    collide.
+    collide. img2img (a reference image was provided) uses 20=LoadImage,
+    21=ImageScale, 22=VAEEncode instead of the empty latent.
     """
     graph: dict[str, Any] = {}
     by_type: dict[str, list[dict[str, Any]]] = {}
@@ -1629,8 +1631,26 @@ def build_workflow_from_models(
         model_ref = [nid, 0]
         clip_ref = [nid, 1]
 
-    # Empty latent (resolution).
-    graph["5"] = {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+    # LATENT SOURCE (user request 2026-10-02): text2img uses an empty latent;
+    # img2img (a reference image was provided) loads the picture, scales it to
+    # the target canvas, and encodes it to a latent the sampler starts from.
+    if reference_image:
+        graph["20"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
+        graph["21"] = {
+            "class_type": "ImageScale",
+            "inputs": {
+                "image": ["20", 0],
+                "upscale_method": "lanczos",
+                "width": width,
+                "height": height,
+                "crop": "disabled",
+            },
+        }
+        graph["22"] = {"class_type": "VAEEncode", "inputs": {"pixels": ["21", 0], "vae": vae_ref}}
+        latent_ref = ["22", 0]
+    else:
+        graph["5"] = {"class_type": "EmptyLatentImage", "inputs": {"width": width, "height": height, "batch_size": 1}}
+        latent_ref = ["5", 0]
 
     # Positive / negative text encode.
     graph["6"] = {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": clip_ref}}
@@ -1649,7 +1669,7 @@ def build_workflow_from_models(
             "model": model_ref,
             "positive": ["6", 0],
             "negative": ["7", 0],
-            "latent_image": ["5", 0],
+            "latent_image": latent_ref,
         },
     }
 
@@ -1665,6 +1685,11 @@ def build_workflow_from_models(
         vaes[0]["filename"] if vaes else "-",
         len(loras), width, height, steps, cfg, sampler, scheduler,
     )
+    if reference_image:
+        logger.info(
+            "[RecipeLib] img2img: starting from reference image '%s' (denoise=%.2f) — LoadImage -> ImageScale -> VAEEncode.",
+            reference_image, denoise,
+        )
     return graph
 
 

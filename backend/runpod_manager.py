@@ -26,6 +26,17 @@ from backend.civitai import is_civitai_url, resolve_final_download_url
 from backend.agent_loop import _sanitize as _sanitize_payload  # session 67: defense-in-depth for httpx json=
 
 
+# IN-FLIGHT LIVE-DOWNLOAD DEDUPE (fix 2026-10-01, seen live 18:58 run pod
+# 2587nl17iwjrpq): the queue's prefetch + the job's own model check + the
+# agent's add_model can all ask for the SAME file within milliseconds, and each
+# request started ANOTHER aria2c for a file already downloading (the log showed
+# the same model queued 5x in 2 ms). Re-queuing a file that is already in flight
+# can restart/clobber it. Track recently-requested files per pod and skip a
+# repeat within a short window. Keyed "<pod_id>|<filename-lower>".
+_LIVE_DL_INFLIGHT: dict[str, float] = {}
+_LIVE_DL_INFLIGHT_WINDOW_S = 15.0
+
+
 class PodSoldOutError(RuntimeError):
     """Raised when the user's selected GPU is sold out and the app must ask the
     user which fallback strategy to use (fix 2026-08-27). Carries the sold-out
@@ -3072,17 +3083,55 @@ class RunPodManager:
                     filename, self.state.pod_id,
                 )
                 continue
+            # IN-FLIGHT DEDUPE (fix 2026-10-01): a repeat request for the same
+            # file within a few seconds is the SAME download being asked for
+            # again (the pod's /downloads store has not updated yet) — skip it
+            # so a second aria2c cannot clobber the first.
+            _inflight_key = f"{self.state.pod_id}|{filename.lower()}"
+            _now = time.time()
+            _last = _LIVE_DL_INFLIGHT.get(_inflight_key, 0.0)
+            if _now - _last < _LIVE_DL_INFLIGHT_WINDOW_S:
+                started.append(filename)
+                logger.info(
+                    "[PodManager] %s was requested on pod %s %.1f s ago — skipped (in-flight dedupe).",
+                    filename, self.state.pod_id, _now - _last,
+                )
+                continue
             from urllib.parse import urlencode
             dl_url = f"{status_url}/download?{urlencode({'type': mtype, 'name': filename, 'url': url})}"
             try:
                 resp = await self._client.get(dl_url, timeout=20.0)
+                # VERIFY THE POD ACTUALLY ACCEPTED THE DOWNLOAD (fix 2026-10-01,
+                # seen live 18:58 run pod 2587nl17iwjrpq): the pod's status
+                # server used to have NO /download route, so this request fell
+                # through to its catch-all and returned the boot-status JSON
+                # with HTTP 200 — the app logged a FALSE "Queued live download"
+                # while NOTHING downloaded, and the job waited forever for a
+                # model that never arrived. The pod now answers with a JSON body
+                # {"ok": true, "queued": "<filename>"}; require that body so a
+                # missing/broken route can NEVER silently pass again.
+                _accepted = False
                 if resp.status_code == 200:
+                    try:
+                        _body = resp.json()
+                    except Exception:
+                        _body = {}
+                    _accepted = bool(_body.get("ok")) and str(_body.get("queued") or "") == filename
+                if _accepted:
+                    _LIVE_DL_INFLIGHT[_inflight_key] = _now
                     started.append(filename)
                     logger.info("[PodManager] Queued live download on pod %s: %s -> %s/models/%s/ (reporter HTTP %d).",
                                 self.state.pod_id, filename, mtype, filename, resp.status_code)
                 else:
-                    errors.append(f"{filename}: reporter returned HTTP {resp.status_code}")
-                    logger.warning("[PodManager] Live download request for %s returned HTTP %d (expected 200).", filename, resp.status_code)
+                    errors.append(
+                        f"{filename}: the pod did not accept the download "
+                        f"(HTTP {resp.status_code}, body={str(resp.text)[:120]!r}) — the pod's /download route may be missing."
+                    )
+                    logger.warning(
+                        "[PodManager] Live download request for %s was NOT accepted by the pod "
+                        "(HTTP %d, body=%r) — the pod's /download route may be missing or broken.",
+                        filename, resp.status_code, str(resp.text)[:200],
+                    )
             except Exception as exc:
                 errors.append(f"{filename}: {exc}")
                 logger.warning("[PodManager] Live download request for %s FAILED: %s", filename, exc)
