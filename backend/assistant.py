@@ -21,6 +21,7 @@ import re
 import shutil
 import sys
 import time
+import uuid
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,12 @@ except Exception:  # pragma: no cover - app still works without the optional dep
 from backend.config import CIVITAI_API_KEY, HF_TOKEN, OPENROUTER_MODEL
 from backend.config import openrouter_api_key as _openrouter_api_key  # FRESH re-read of dist\.env (fix 2026-09-24)
 from backend.runpod_manager import runpod_manager
+from backend.model_catalog import (
+    estimate_tokens_for_request,
+    get_catalog,
+    price_usage,
+)
+from backend.assistant_usage import record_usage, reconcile_generation
 
 logger = logging.getLogger("Assistant")
 
@@ -48,6 +55,28 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 # Kept in a module-level mutable so the chat() function always uses the
 # currently-selected model without a restart.
 _active_model: str = OPENROUTER_MODEL
+
+# ENDPOINT SELECTION (user request 2026-11-01): the model selector now also
+# chooses the PROVIDER ENDPOINT. `mode` is "auto" (the app picks the cheapest
+# usable endpoint per request) or "pinned" (the user chose one endpoint).
+# `provider` is the endpoint slug OpenRouter accepts ("baidu/fp8"). Kept in a
+# module-level mutable so chat()/chat_stream() always use the current choice.
+_active_selection: dict[str, Any] = {
+    "model": OPENROUTER_MODEL,
+    "mode": "auto",
+    "provider": None,
+    "quantization": None,
+    "allow_fallbacks": True,
+}
+
+# Last exact usage per model, used to estimate the NEXT request's token mix so
+# the cheapest-endpoint comparison reflects real workload, not a fixed guess.
+_last_usage_by_model: dict[str, dict[str, Any]] = {}
+# Last endpoint chosen per model, so a turn does not throw away the provider's
+# prompt cache for a marginal price win.
+_last_endpoint_by_model: dict[str, dict[str, Any]] = {}
+# How long an endpoint is kept for cache continuity before it is reconsidered.
+ENDPOINT_STICKY_SECONDS = 600.0
 
 # CREATIVE TEMPERATURE (user mandate 2026-09-22): slightly above the default
 # (1.0) so the model produces more varied, less repetitive prompts. Applied to
@@ -76,12 +105,51 @@ def get_active_model() -> str:
     return _active_model
 
 
+def get_active_selection() -> dict[str, Any]:
+    """Return a copy of the active model+endpoint selection (safe to mutate)."""
+    return dict(_active_selection)
+
+
+def set_active_selection(
+    model_id: str,
+    mode: str = "auto",
+    provider: str | None = None,
+    quantization: str | None = None,
+    allow_fallbacks: bool | None = None,
+) -> dict[str, Any]:
+    """Set the active model AND endpoint choice (used by the dashboard).
+
+    `mode="auto"` lets the app pick the cheapest usable endpoint per request;
+    `mode="pinned"` uses exactly `provider` (an endpoint slug like "baidu/fp8").
+    """
+    global _active_model, _active_selection
+    model = (model_id or "").strip() if isinstance(model_id, str) else ""
+    if not model:
+        return dict(_active_selection)
+    chosen_mode = "pinned" if str(mode or "auto").strip().lower() == "pinned" else "auto"
+    chosen_provider = (provider or "").strip() or None
+    if chosen_mode == "pinned" and not chosen_provider:
+        chosen_mode = "auto"
+    if allow_fallbacks is None:
+        allow_fallbacks = chosen_mode == "auto"
+    _active_model = model
+    _active_selection = {
+        "model": model,
+        "mode": chosen_mode,
+        "provider": chosen_provider,
+        "quantization": (quantization or "").strip() or None,
+        "allow_fallbacks": bool(allow_fallbacks),
+    }
+    logger.info(
+        "[Assistant] Active selection set to: model=%s mode=%s endpoint=%s",
+        model, chosen_mode, chosen_provider or "(auto)",
+    )
+    return dict(_active_selection)
+
+
 def set_active_model(model_id: str) -> None:
-    """Set the active OpenRouter model id (used by the dashboard selector)."""
-    global _active_model
-    if model_id and isinstance(model_id, str):
-        _active_model = model_id.strip()
-        logger.info("[Assistant] Active OpenRouter model set to: %s", _active_model)
+    """Set the active model id, resetting the endpoint choice to AUTO."""
+    set_active_selection(model_id, "auto", None, None, True)
 
 KNOWLEDGE_FILENAME = "assistant_knowledge.md"
 GUIDELINES_FILENAME = "assistant_guidelines.md"
@@ -4887,21 +4955,44 @@ def _reasoning_effort_payload() -> dict[str, Any]:
     return {"reasoning": {"effort": "low"}}
 
 
+def _fnum(value: Any) -> float | None:
+    """Best-effort float (OpenRouter costs can be int/float/string)."""
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _usage_summary(usage: Any) -> dict[str, Any]:
-    """Normalize OpenRouter's `usage` object into the fields the UI shows.
+    """Normalize OpenRouter's `usage` object into the fields the UI + ledger use.
 
     OpenRouter returns exact token counts on every response (and, for streaming,
-    in a final chunk when `stream_options.include_usage` is set). This keeps the
-    numbers the user sees EXACT rather than estimated.
+    in a final chunk when `stream_options.include_usage` is set). Cached tokens
+    are a SUBSET of prompt_tokens, and reasoning is a subset of
+    completion_tokens — the cost engine relies on that.
     """
     if not isinstance(usage, dict):
         return {}
-    details = usage.get("completion_tokens_details") or {}
+    completion_details = usage.get("completion_tokens_details") or {}
+    prompt_details = usage.get("prompt_tokens_details") or {}
+    cached = None
+    cache_write = usage.get("cache_write_tokens")
+    if isinstance(prompt_details, dict):
+        cached = prompt_details.get("cached_tokens")
+        if cache_write is None:
+            cache_write = prompt_details.get("cache_write_tokens")
     return {
         "prompt_tokens": usage.get("prompt_tokens"),
         "completion_tokens": usage.get("completion_tokens"),
         "total_tokens": usage.get("total_tokens"),
-        "reasoning_tokens": details.get("reasoning_tokens") if isinstance(details, dict) else None,
+        "reasoning_tokens": completion_details.get("reasoning_tokens") if isinstance(completion_details, dict) else None,
+        "cached_tokens": cached,
+        "cache_write_tokens": cache_write,
+        "cost": _fnum(usage.get("cost")),
+        "total_cost": _fnum(usage.get("total_cost")),
+        "cost_details": usage.get("cost_details") if isinstance(usage.get("cost_details"), dict) else {},
     }
 
 
@@ -4909,20 +5000,201 @@ def _add_usage(acc: dict[str, Any], usage: Any) -> dict[str, Any]:
     """Accumulate OpenRouter usage across the calls of ONE turn.
 
     A turn can make several calls (one per fetch round), so the per-turn number
-    the user sees is the SUM of every call's tokens. `context_tokens` is the
-    LAST call's prompt_tokens (the current conversation size), NOT a sum.
+    the user sees is the SUM of every call's tokens/cost. `context_tokens` is
+    the LAST call's prompt_tokens (the current conversation size), NOT a sum.
     """
     u = _usage_summary(usage)
     if not u:
         return acc
     out = dict(acc or {})
-    for k in ("prompt_tokens", "completion_tokens", "total_tokens", "reasoning_tokens"):
+    for k in ("prompt_tokens", "completion_tokens", "total_tokens", "reasoning_tokens", "cached_tokens", "cache_write_tokens"):
         v = u.get(k)
         if isinstance(v, (int, float)):
             out[k] = int(out.get(k) or 0) + int(v)
+    for k in ("cost", "total_cost"):
+        v = u.get(k)
+        if isinstance(v, (int, float)):
+            out[k] = float(out.get(k) or 0) + float(v)
+    cost_details = u.get("cost_details")
+    if isinstance(cost_details, dict) and cost_details:
+        agg = dict(out.get("cost_details") or {})
+        for key, value in cost_details.items():
+            fv = _fnum(value)
+            if fv is not None:
+                agg[key] = float(agg.get(key) or 0) + fv
+        out["cost_details"] = agg
     if isinstance(u.get("prompt_tokens"), (int, float)):
         out["context_tokens"] = int(u["prompt_tokens"])
     return out
+
+
+def _apply_usage_meta(usage: dict[str, Any], data: Any, selection_info: dict[str, Any]) -> None:
+    """Attach the actual model/provider/endpoint + cost to the turn's usage."""
+    resolved_model = None
+    actual_provider = None
+    generation_id = None
+    if isinstance(data, dict):
+        resolved_model = data.get("model")
+        actual_provider = data.get("provider") or data.get("provider_name")
+        generation_id = data.get("id")
+    usage["model"] = _active_model
+    usage["model_resolved"] = resolved_model or _active_model
+    usage["provider"] = actual_provider or selection_info.get("provider")
+    usage["provider_slug"] = selection_info.get("provider_slug")
+    usage["quantization"] = selection_info.get("quantization")
+    usage["endpoint"] = selection_info.get("endpoint")
+    usage["selection_mode"] = selection_info.get("mode") or _active_selection.get("mode")
+    usage["expected_cost"] = selection_info.get("expected_cost")
+    usage["generation_id"] = generation_id
+    if usage.get("total_cost") is None and usage.get("cost") is not None:
+        usage["total_cost"] = usage.get("cost")
+
+
+async def _resolve_provider_for_request(
+    messages: list[dict[str, Any]],
+    image_count: int,
+    *,
+    stream: bool,
+    api_key: str,
+    selection: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return (provider_object_for_payload, selection_info) for this request.
+
+    AUTO: price every usable endpoint of the active model with the expected
+    token mix and pin the cheapest (sticky to the previous endpoint when the
+    difference is within STICKY_TOLERANCE so the provider cache survives).
+    PINNED: use exactly the user's endpoint.
+
+    Any catalogue failure degrades to an empty provider object, which lets
+    OpenRouter route normally — the chat must never break because pricing data
+    was unavailable.
+    """
+    sel = dict(selection or get_active_selection())
+    mode = sel.get("mode") or "auto"
+    if mode == "pinned":
+        provider = (sel.get("provider") or "").strip()
+        if not provider:
+            return {}, {**sel, "note": "Pinned endpoint missing; letting OpenRouter route."}
+        quant = sel.get("quantization") or (provider.split("/", 1)[1] if "/" in provider else "")
+        return (
+            {"only": [provider], "allow_fallbacks": bool(sel.get("allow_fallbacks", False))},
+            {**sel, "endpoint": provider, "provider_slug": provider.split("/", 1)[0], "quantization": quant, "pricing": {}, "expected_cost": None, "note": "Pinned by user."},
+        )
+
+    estimate = estimate_tokens_for_request(messages, image_count, _last_usage_by_model.get(_active_model))
+    last = _last_endpoint_by_model.get(_active_model)
+    if last and (time.time() - float(last.get("ts") or 0)) > ENDPOINT_STICKY_SECONDS:
+        last = None
+    try:
+        result = await get_catalog().choose_endpoint(
+            _active_model,
+            estimate,
+            {"stream": bool(stream), "vision": image_count > 0},
+            api_key,
+            last_endpoint=last,
+            allow_free=False,
+            allow_fallbacks=bool(sel.get("allow_fallbacks", True)),
+        )
+    except Exception as exc:
+        logger.warning("[Assistant] Auto endpoint selection failed (%s) — letting OpenRouter route.", exc)
+        return {}, {**sel, "mode": "auto", "note": f"Auto selection failed: {exc}"}
+
+    endpoint = result.get("endpoint") or {}
+    info = {
+        **sel,
+        "mode": "auto",
+        "provider": endpoint.get("provider_name"),
+        "provider_slug": endpoint.get("provider_slug"),
+        "quantization": endpoint.get("quantization"),
+        "endpoint": endpoint.get("slug"),
+        "pricing": endpoint.get("pricing") or {},
+        "rates": endpoint.get("rates") or {},
+        "uptime": endpoint.get("uptime"),
+        "latency": endpoint.get("latency"),
+        "expected_cost": result.get("expected_cost"),
+        "breakdown": result.get("breakdown"),
+        "estimate": estimate,
+        "candidates": result.get("candidates") or [],
+        "source": result.get("source"),
+        "note": result.get("note") or "",
+    }
+    return result.get("provider_obj") or {}, info
+
+
+def _record_call_usage(
+    data: Any,
+    selection_info: dict[str, Any],
+    *,
+    attempt: int,
+    turn_id: str,
+    latency_ms: int,
+    stream: bool,
+    image_count: int,
+    status: str = "success",
+    error: str = "",
+) -> None:
+    """Write ONE ledger row for a single OpenRouter call and update estimates."""
+    usage = data.get("usage") if isinstance(data, dict) else None
+    if not isinstance(usage, dict):
+        usage = {}
+    tokens = _usage_summary(usage)
+    actual_provider = None
+    resolved_model = None
+    generation_id = None
+    if isinstance(data, dict):
+        actual_provider = data.get("provider") or data.get("provider_name")
+        resolved_model = data.get("model")
+        generation_id = data.get("id")
+    pricing = selection_info.get("pricing") or {}
+    modelled = price_usage(tokens, pricing) if pricing and tokens else None
+    actual_cost = usage.get("total_cost") if usage.get("total_cost") is not None else usage.get("cost")
+    prompt_tokens = int(_fnum(tokens.get("prompt_tokens")) or 0)
+    cached_tokens = int(_fnum(tokens.get("cached_tokens")) or 0)
+    row = {
+        "source": "dashboard-assistant",
+        "record_type": "request",
+        "request_id": generation_id or uuid.uuid4().hex,
+        "turn_id": turn_id,
+        "attempt": attempt,
+        "stream": bool(stream),
+        "status": status,
+        "error": error,
+        "model_requested": _active_model,
+        "model_resolved": resolved_model or _active_model,
+        "provider": actual_provider or selection_info.get("provider"),
+        "provider_slug": selection_info.get("provider_slug"),
+        "provider_source": "response" if actual_provider else "selection",
+        "endpoint": selection_info.get("endpoint"),
+        "quantization": selection_info.get("quantization"),
+        "selection_mode": selection_info.get("mode"),
+        "image_count": int(image_count),
+        "latency_ms": int(latency_ms),
+        "tokens": tokens,
+        "cache_hit_rate": (cached_tokens / prompt_tokens) if prompt_tokens else 0.0,
+        "cost_actual": _fnum(actual_cost),
+        "cost_modelled": (modelled or {}).get("total"),
+        "cost_breakdown_modelled": modelled,
+        "cost_details": usage.get("cost_details") or {},
+        "pricing_snapshot": pricing,
+        "expected_cost": selection_info.get("expected_cost"),
+        "blended_per_1m": (
+            (float(_fnum(actual_cost)) / int(_fnum(tokens.get("total_tokens")) or 1)) * 1e6
+            if _fnum(actual_cost) and _fnum(tokens.get("total_tokens"))
+            else None
+        ),
+    }
+    record_usage(row)
+    if status == "success":
+        if tokens:
+            _last_usage_by_model[resolved_model or _active_model] = dict(tokens)
+        endpoint = selection_info.get("endpoint")
+        if endpoint:
+            _last_endpoint_by_model[_active_model] = {"slug": endpoint, "ts": time.time()}
+    if status == "success" and generation_id:
+        try:
+            asyncio.get_running_loop().create_task(reconcile_generation(generation_id, _openrouter_api_key()))
+        except RuntimeError:
+            pass
 
 
 def _build_user_content(message: str, image_data: str | list | None) -> Any:
@@ -5030,8 +5302,30 @@ async def chat(
         _attach_chars = sum(len(u) for u in image_data) if isinstance(image_data, list) else len(image_data)
         logger.info("[Assistant] Chat carries %d ATTACHED IMAGE(S) (%d chars of data-URL) so the AI can look at them directly.", _attach_count, _attach_chars)
     _log_payload_size(system, messages)
-    payload = {"model": _active_model, "messages": messages, "temperature": CREATIVE_TEMPERATURE, **_reasoning_effort_payload()}
-    logger.info("[Assistant] Sending chat to OpenRouter (model=%s, %d turns of history, user message: %.80s).", _active_model, len(history), message)
+    # ENDPOINT SELECTION (user request 2026-11-01): resolve the provider
+    # endpoint for THIS request from the active selection and the expected token
+    # mix, then pin it in the payload. AUTO picks the cheapest usable endpoint;
+    # PINNED uses the user's choice. An empty provider object means "let
+    # OpenRouter route" (catalogue unavailable) so chat never breaks.
+    _image_count = len(image_data) if isinstance(image_data, list) else (1 if image_data else 0)
+    _turn_id = uuid.uuid4().hex
+    _selection = get_active_selection()
+    _provider_obj, _selection_info = await _resolve_provider_for_request(
+        messages, _image_count, stream=False, api_key=_api_key, selection=_selection,
+    )
+    payload = {
+        "model": _active_model,
+        "messages": messages,
+        "temperature": CREATIVE_TEMPERATURE,
+        "usage": {"include": True},
+        **_reasoning_effort_payload(),
+    }
+    if _provider_obj:
+        payload["provider"] = _provider_obj
+    logger.info(
+        "[Assistant] Sending chat to OpenRouter (model=%s, endpoint=%s, mode=%s, %d turns of history, user message: %.80s).",
+        _active_model, _selection_info.get("endpoint") or "(auto)", _selection_info.get("mode"), len(history), message,
+    )
 
     # OpenRouter sometimes returns HTTP 200 with an error BODY instead of a
     # completion (e.g. free models report "upstream overloaded" this way).
@@ -5058,18 +5352,22 @@ async def chat(
         attempt = 0
         while attempt < 3:
             attempt += 1
+            _t0 = time.monotonic()
+            latency_ms = 0
             try:
                 resp = await client.post(
                     OPENROUTER_URL,
                     json=payload,
                     headers={"Authorization": f"Bearer {_api_key}"},
                 )
+                latency_ms = int((time.monotonic() - _t0) * 1000)
             except httpx.TimeoutException as exc:
                 last_error = f"the AI service timed out (attempt {attempt}/3)"
                 logger.warning("[Assistant] OpenRouter attempt %d/3 timed out: %s", attempt, exc)
                 if attempt < 3:
                     await asyncio.sleep(2 * attempt)
                     continue
+                _record_call_usage(None, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=int((time.monotonic() - _t0) * 1000), stream=False, image_count=_image_count, status="error", error=last_error)
                 raise RuntimeError(
                     f"The AI model ({_active_model}) is taking too long to respond ({last_error}). "
                     "Try again in a moment, or pick a different model in the assistant settings."
@@ -5080,11 +5378,13 @@ async def chat(
                 if attempt < 3:
                     await asyncio.sleep(2 * attempt)
                     continue
+                _record_call_usage(None, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=int((time.monotonic() - _t0) * 1000), stream=False, image_count=_image_count, status="error", error=last_error)
                 raise RuntimeError(
                     f"Could not reach the AI service ({last_error}). Check your internet connection and try again."
                 )
             if resp.status_code != 200:
                 logger.error("[Assistant] OpenRouter returned HTTP %d (expected 200). Body: %s", resp.status_code, resp.text[:800])
+                _record_call_usage({"error": resp.text[:300]}, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=latency_ms, stream=False, image_count=_image_count, status="error", error=f"HTTP {resp.status_code}")
                 raise RuntimeError(f"OpenRouter error {resp.status_code}: {resp.text[:300]}")
             data = resp.json()
             _last_usage = _add_usage(_last_usage, data.get("usage"))
@@ -5092,9 +5392,12 @@ async def chat(
                 err = data.get("error") or {}
                 last_error = err.get("message", str(err)) if isinstance(err, dict) else str(err)
                 logger.warning("[Assistant] OpenRouter attempt %d/3 reports an error: %s", attempt, last_error)
+                _record_call_usage(data, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=latency_ms, stream=False, image_count=_image_count, status="error", error=last_error)
                 if attempt < 3:
                     await asyncio.sleep(2 * attempt)
                 continue
+            _apply_usage_meta(_last_usage, data, _selection_info)
+            _record_call_usage(data, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=latency_ms, stream=False, image_count=_image_count)
             try:
                 msg = data["choices"][0]["message"]
                 reply = msg.get("content") or ""
@@ -5244,6 +5547,7 @@ async def chat(
                 "plan": plan,
                 "reasoning": reasoning,
                 "usage": _last_usage,
+                "selection": _selection_info,
                 "fetch_receipts": _all_receipts,
                 # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of every fetch
                 # round this turn, so the frontend can persist the RESULTS (not just
@@ -5342,6 +5646,15 @@ async def chat_stream(
         _attach_chars = sum(len(u) for u in image_data) if isinstance(image_data, list) else len(image_data)
         logger.info("[Assistant] Streaming chat carries %d ATTACHED IMAGE(S) (%d chars of data-URL) so the AI can look at them directly.", _attach_count, _attach_chars)
     _log_payload_size(system, messages)
+    # ENDPOINT SELECTION (user request 2026-11-01): resolve the provider
+    # endpoint for THIS request (AUTO = cheapest usable, PINNED = user's pick)
+    # and pin it in the streaming payload.
+    _image_count = len(image_data) if isinstance(image_data, list) else (1 if image_data else 0)
+    _turn_id = uuid.uuid4().hex
+    _selection = get_active_selection()
+    _provider_obj, _selection_info = await _resolve_provider_for_request(
+        messages, _image_count, stream=True, api_key=_api_key, selection=_selection,
+    )
     payload = {
         "model": _active_model,
         "messages": messages,
@@ -5349,10 +5662,16 @@ async def chat_stream(
         # Mods_to_make.md line 23 (2026-10-02): ask OpenRouter to send a final
         # chunk carrying the EXACT token usage for this call.
         "stream_options": {"include_usage": True},
+        "usage": {"include": True},
         "temperature": CREATIVE_TEMPERATURE,
         **_reasoning_effort_payload(),
     }
-    logger.info("[Assistant] Streaming chat to OpenRouter (model=%s, %d turns of history, user message: %.80s).", _active_model, len(history), message)
+    if _provider_obj:
+        payload["provider"] = _provider_obj
+    logger.info(
+        "[Assistant] Streaming chat to OpenRouter (model=%s, endpoint=%s, mode=%s, %d turns of history, user message: %.80s).",
+        _active_model, _selection_info.get("endpoint") or "(auto)", _selection_info.get("mode"), len(history), message,
+    )
 
     last_error = "unknown error"
     retried_invalid_json = False
@@ -5374,6 +5693,10 @@ async def chat_stream(
         attempt = 0
         while attempt < 3:
             attempt += 1
+            _t0 = time.monotonic()
+            latency_ms = 0
+            _stream_meta = {"id": None, "model": None, "provider": None}
+            _last_call_usage = {}
             yield {"type": "status", "message": "API Request..."}
             try:
                 async with client.stream(
@@ -5383,6 +5706,7 @@ async def chat_stream(
                     if resp.status_code != 200:
                         body = (await resp.aread()).decode("utf-8", "replace")
                         logger.error("[Assistant] OpenRouter returned HTTP %d (expected 200). Body: %s", resp.status_code, body[:800])
+                        _record_call_usage({"error": body[:300]}, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=int((time.monotonic() - _t0) * 1000), stream=True, image_count=_image_count, status="error", error=f"HTTP {resp.status_code}")
                         raise RuntimeError(f"OpenRouter error {resp.status_code}: {body[:300]}")
                     reply_parts: list[str] = []
                     reasoning_parts: list[str] = []
@@ -5417,7 +5741,14 @@ async def chat_stream(
                             break
                         # Mods_to_make.md line 23 (2026-10-02): the final chunk
                         # carries the exact usage (choices is empty on it).
+                        if chunk.get("id") and not _stream_meta["id"]:
+                            _stream_meta["id"] = chunk.get("id")
+                        if chunk.get("model") and not _stream_meta["model"]:
+                            _stream_meta["model"] = chunk.get("model")
+                        if (chunk.get("provider") or chunk.get("provider_name")) and not _stream_meta["provider"]:
+                            _stream_meta["provider"] = chunk.get("provider") or chunk.get("provider_name")
                         if chunk.get("usage"):
+                            _last_call_usage = chunk.get("usage")
                             _last_usage = _add_usage(_last_usage, chunk.get("usage"))
                         try:
                             delta = chunk["choices"][0]["delta"] or {}
@@ -5437,15 +5768,20 @@ async def chat_stream(
                             yield {"type": "content", "delta": c}
                     reply = "".join(reply_parts)
                     reasoning = "".join(reasoning_parts).strip()
+                    latency_ms = int((time.monotonic() - _t0) * 1000)
                     if not reply and not reasoning:
                         # Possibly an error body was streamed; retry.
                         if attempt < 3:
                             await asyncio.sleep(2 * attempt)
                             continue
+                        _record_call_usage({"id": _stream_meta.get("id"), "usage": _last_call_usage}, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=latency_ms, stream=True, image_count=_image_count, status="error", error="empty response")
                         raise RuntimeError(
                             f"The AI model ({_active_model}) returned an empty response ({last_error}). "
                             "Try again in a moment, or pick a different model in the assistant settings."
                         )
+                    _call_data = {"id": _stream_meta.get("id"), "model": _stream_meta.get("model"), "provider": _stream_meta.get("provider"), "usage": _last_call_usage}
+                    _apply_usage_meta(_last_usage, _call_data, _selection_info)
+                    _record_call_usage(_call_data, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=latency_ms, stream=True, image_count=_image_count)
                     clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
                     logger.info("[Assistant] Streamed reply received (%d characters, %d proposed action(s), %d plan step(s), %d reasoning chars) on attempt %d.", len(clean_reply), len(actions), len(plan), len(reasoning), attempt)
                     # CONTEXT-FETCH LOOP (context-fetch redesign, user-approved
@@ -5586,6 +5922,7 @@ async def chat_stream(
                         "plan": plan,
                         "reasoning": reasoning,
                         "usage": _last_usage,
+                        "selection": _selection_info,
                         "fetch_receipts": _all_receipts,
                         # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of every
                         # fetch round this turn, so the frontend can persist the
@@ -5635,6 +5972,7 @@ async def chat_stream(
                 if attempt < 3:
                     await asyncio.sleep(2 * attempt)
                     continue
+                _record_call_usage({"id": _stream_meta.get("id"), "usage": _last_call_usage}, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=int((time.monotonic() - _t0) * 1000), stream=True, image_count=_image_count, status="error", error=last_error)
                 yield {"type": "error", "message": f"The AI model ({_active_model}) is taking too long to respond ({last_error}). Try again in a moment, or pick a different model in the assistant settings."}
                 return
             except httpx.HTTPError as exc:
@@ -5643,6 +5981,7 @@ async def chat_stream(
                 if attempt < 3:
                     await asyncio.sleep(2 * attempt)
                     continue
+                _record_call_usage({"id": _stream_meta.get("id"), "usage": _last_call_usage}, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=int((time.monotonic() - _t0) * 1000), stream=True, image_count=_image_count, status="error", error=last_error)
                 yield {"type": "error", "message": f"Could not reach the AI service ({last_error}). Check your internet connection and try again."}
                 return
             except RuntimeError as exc:

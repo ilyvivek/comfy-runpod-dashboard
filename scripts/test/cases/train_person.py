@@ -49,7 +49,7 @@ async def setup(harness: dict) -> None:
     await driver.connect(timeout_s=60.0)
     harness["driver"] = driver
     await asyncio.sleep(1.5)
-    rc.shot(harness, "train_01_boot")
+    await rc.shot(harness, "train_01_boot")
 
 
 async def teardown(harness: dict) -> None:
@@ -95,7 +95,7 @@ async def _check_train_button_exists(harness: dict):
     driver = harness["driver"]
     await driver.switch_view("library")
     await asyncio.sleep(0.8)
-    rc.shot(harness, "train_02_library")
+    await rc.shot(harness, "train_02_library")
     found = await driver._bounded(
         "find_train_btn",
         driver.page.evaluate(
@@ -142,7 +142,7 @@ async def _check_photos_upload(harness: dict):
         after = set(rc._stored(harness))
         if len(after) >= len(before) + len(paths):
             break
-    rc.shot(harness, "train_03_photos")
+    await rc.shot(harness, "train_03_photos")
     added = len(after - before)
     return {
         "ok": added >= len(paths),
@@ -208,7 +208,7 @@ async def _check_training_started(harness: dict):
             break
         if s in ("failed", "cancelled"):
             return {"ok": False, "evidence": f"Training went straight to '{s}'. Details: {st}"}
-    rc.shot(harness, "train_04_started")
+    await rc.shot(harness, "train_04_started")
     return {
         "ok": saw_active,
         "evidence": (
@@ -234,7 +234,7 @@ async def _check_training_finished(harness: dict):
             break
     after = {str(m.get("filename")) for m in _library_loras(harness)}
     new = sorted(after - before)
-    rc.shot(harness, "train_05_finished")
+    await rc.shot(harness, "train_05_finished")
     ok = final_status == "done" and bool(new)
     return {
         "ok": ok,

@@ -54,3 +54,14 @@ Thumbs.db
 "test_push_tmp/"  
 dist_onedir/  
 *.pre-openq-migration 
+
+# --- Copied MST behavior rules ---
+# The user's personal scratch file (never read/reference/commit unless asked)
+mods_to_make.md
+Mods_to_make.md
+mods-backups/
+reports/
+
+# Token-usage ledger + its rotation backups (machine-local cost data)
+scripts/token-usage.jsonl
+scripts/ledger-backups/

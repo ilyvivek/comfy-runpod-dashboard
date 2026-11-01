@@ -1,14 +1,17 @@
-Comfy RunPod Dashboard Test Harness - 2026-10-02 17:53:55 Central Daylight Time
+Comfy RunPod Dashboard Test Harness - 2026-11-01 15:50:40 Central Standard Time
 ========================================================================
-PASS  refimg_store.py -> 9/9 checks passed
-   OK   App boots and the AI panel opens - The AI assistant panel is open and the chat box is reachable.
-   OK   The reference picker opens - The ? button opened the reference picker.
-   OK   Photos upload into the local store - Uploaded 3 photo(s) through the real file input; the store grew by 3: ['1790981608_20260620_211258.jpg', '1790981608_252916604_588807972378352_8159624906104962109_n.jpg', '1790981608_IMG-20250702-WA0004.jpg']. Male face 1 stored as '1790980202_IMG-20250702-WA0004.jpg', female face stored as '1790980202_252916604_588807972378352_8159624906104962109_n.jpg'.
-   OK   Excluded photos stay out of the store - None of the excluded photos reached the store, so they cannot poison a generation or a training set.
-   OK   The chip switches to Use these people - The chip switched to the fourth mode, 'Use these people'.
-   OK   Two people are kept in the picked order - Picked two photos in order and the people list is EXACTLY [1790980202_IMG-20250702-WA0004.jpg, 1790980202_252916604_588807972378352_8159624906104962109_n.jpg] - first picked goes on face 1, second on face 2. The chip reads: '2 people in this image'.
-   OK   The chip shows a numbered face per person - The chip shows a row of 2 mini face(s) each with a number badge (2 badge(s)), and the label reads '2 people in this image'.
-   OK   The picker numbers each chosen photo - The picker shows numbered slot badges ['2', '1'] on exactly the two chosen photos, so the face order is never a guess.
-   OK   Deselecting renumbers the face slots - Removing the first person left [['1790980202_252916604_588807972378352_8159624906104962109_n.jpg']] and the chip renumbered to '1 person in this image' - face slots stay contiguous (the surviving person is face 1, not face 2).
+PASS  ai_agent_generate.py -> 12/12 checks passed
+   OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
+   OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
+   OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: deepseek/deepseek-v4.1-flash (server active=deepseek/deepseek-v4.1-flash).
+   OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model deepseek/deepseek-v4.1-flash (5:00 timer running, 5 min).
+   OK   Endpoint auto-selected for the image turn (cheapest) - Auto endpoint selected for the image turn: model=deepseek/deepseek-v4.1-flash, endpoint=open-inference/fp4, mode=auto.
+   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_725d4bc49f7d.
+   OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
+   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 69 s (target: under 240 s).
+   OK   Agent runs the plan autonomously (no approval cards) - Run ag_725d4bc49f7d finished autonomously: [AgentLoop] Run ag_725d4bc49f7d finished but the generation queue still has 1 job(s) - pod stays up until the queue drains.
+   OK   Image generated and saved to outputs/ - Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\outputs\2026-11-01\155008_ComfyRunPod_00002_.png | Image landed in 287 s (within the 5-min cap).
+   OK   Agent run finished with status 'done' - Run ag_725d4bc49f7d finished with status 'done'.
+   OK   Diagnostic: the AI explains any improper context-fetch format - DIAGNOSTIC: no improper context-fetch format was emitted this run.
 
 Overall: 1/1 passed, 0 failed. Exit code 0.

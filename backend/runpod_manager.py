@@ -2162,16 +2162,34 @@ class RunPodManager:
         self.state.last_activity = time.time()
 
     async def _delete_one_pod(self, pod_id: str) -> bool:
-        """DELETE one pod from RunPod. Returns True on success (with one retry)."""
+        """DELETE one pod from RunPod. Returns True on success (with one retry).
+
+        A POD THAT IS ALREADY GONE IS A SUCCESS, NOT A FAILURE (verified live
+        2026-10-02): RunPod answers DELETE /v1/pods/{id} for an unknown or
+        already-removed pod with HTTP 404 and the body
+        {"error":"pod not found to terminate","status":404} — and GET on that
+        same id answers 404 too, so the pod cannot be billing. The old code
+        retried twice and then logged "BOTH terminate attempts failed ...
+        MANUAL CHECK REQUIRED at runpod.io/console!", which cried wolf over a
+        pod that was safely gone (seen live in the 18:11 harness run) and
+        trains everyone to ignore the REAL $0-idle warning.
+        """
         # DELETE /v1/pods/{id} verified live (2026-08): HTTP 204 on success.
         for attempt in (1, 2):
             try:
                 async with httpx.AsyncClient(timeout=30.0) as client:
                     resp = await client.delete(f"{REST_URL}/pods/{pod_id}", headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"})
-                if resp.status_code not in (200, 202, 204):
-                    raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
-                logger.info("[PodManager] Pod %s terminated successfully (HTTP %d). Billing stopped for this pod.", pod_id, resp.status_code)
-                return True
+                if resp.status_code in (200, 202, 204):
+                    logger.info("[PodManager] Pod %s terminated successfully (HTTP %d). Billing stopped for this pod.", pod_id, resp.status_code)
+                    return True
+                if resp.status_code in (404, 410):
+                    logger.info(
+                        "[PodManager] Pod %s was already gone (RunPod HTTP %d: %s). Nothing was billing, "
+                        "so this counts as terminated — no manual check needed.",
+                        pod_id, resp.status_code, resp.text[:200],
+                    )
+                    return True
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:300]}")
             except Exception as exc:
                 logger.error("[PodManager] Terminate attempt %d/2 FAILED for pod %s: %s", attempt, pod_id, exc)
         logger.error("[PodManager] BOTH terminate attempts failed for pod %s — MANUAL CHECK REQUIRED at runpod.io/console!", pod_id)
@@ -2198,18 +2216,36 @@ class RunPodManager:
         logger.info("[PodManager] Terminating %d pod(s) (reason: %s) to stop billing: %s", len(pod_ids), reason, pod_ids)
         self.state.terminate_requested = True
         self.state.status = "terminating"
-        # POD-SIDE LOG ARCHIVE FLUSH (2026-09-01, user mandate): the pod is
-        # about to disappear. One final snapshot now, then stop the poller,
-        # so the archive holds the pod's last words even when the DELETE
-        # response comes back in <1 s. See backend/pod_logs_archive.py.
-        try:
-            from backend.pod_logs_archive import flush_now as _archive_flush, stop as _archive_stop
-            await _archive_flush()
-            await _archive_stop()
-        except Exception as exc:
-            logger.warning("[PodManager] Could not flush/stop pod-side log archive before terminate: %s (archive is best-effort; rest of the app is unaffected).", exc)
+        # STOP BILLING FIRST, ARCHIVE SECOND (2026-10-02, $0-idle fix). The
+        # archive flush used to run BEFORE the DELETE and it makes several
+        # sequential HTTP calls to the pod's log reporter (10 s each). On a pod
+        # that is still booting, the reporter is slow or not answering yet, so
+        # the whole terminate budget was spent archiving and the DELETE was
+        # never sent. Seen live 18:22:52: the harness asked to terminate pod
+        # c1dwa2nkctfiz0, the app logged "Terminating 1 pod(s)", then the app
+        # was killed 21 s later with NO "terminated successfully" line — and the
+        # pod was still RUNNING and billing $0.49/hr afterwards.
+        # The archive keeps polling continuously, so its last snapshot is
+        # already on disk; losing a few final lines of pod logs is a far better
+        # outcome than leaking a paying pod. The DELETE now goes out FIRST, and
+        # the archive flush afterwards is capped so it can never delay anything.
         for pod_id in pod_ids:
             await self._delete_one_pod(pod_id)
+
+        # POD-SIDE LOG ARCHIVE FLUSH (2026-09-01, user mandate): one last
+        # snapshot + stop the poller, now that billing is already stopped.
+        # Hard-capped: this is a nicety, never a blocker.
+        try:
+            from backend.pod_logs_archive import flush_now as _archive_flush, stop as _archive_stop
+            await asyncio.wait_for(_archive_flush(), timeout=5.0)
+            await asyncio.wait_for(_archive_stop(), timeout=5.0)
+        except asyncio.TimeoutError:
+            logger.warning(
+                "[PodManager] Pod-side log archive did not finish within 5 s; skipping it. "
+                "Billing is already stopped, so this is harmless."
+            )
+        except Exception as exc:
+            logger.warning("[PodManager] Could not flush/stop pod-side log archive after terminate: %s (archive is best-effort; rest of the app is unaffected).", exc)
 
         # Delete this launch's ephemeral template so nothing accumulates.
         template_id = self.state.template_id

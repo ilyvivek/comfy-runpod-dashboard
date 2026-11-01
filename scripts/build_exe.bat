@@ -66,6 +66,8 @@ REM are untouched.
     --hidden-import backend.body_types ^
     --hidden-import backend.memory_edit ^
     --hidden-import backend.data_paths ^
+    --hidden-import backend.model_catalog ^
+    --hidden-import backend.assistant_usage ^
     --hidden-import backend.context_fetchers ^
     --hidden-import backend.open_questions ^
     --hidden-import backend.gpu_preferences ^

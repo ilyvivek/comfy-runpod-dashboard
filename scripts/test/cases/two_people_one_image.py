@@ -55,11 +55,11 @@ async def setup(harness: dict) -> None:
     await asyncio.sleep(1.5)
     await driver.switch_view("chat")
     await driver.open_assistant()
-    rc.shot(harness, "two_01_panel")
+    await rc.shot(harness, "two_01_panel")
     # Face 1 = the man, face 2 = the woman. The order matters.
     ids = await rc.attach_people(harness, [rc.MALE_FACE_1, rc.FEMALE_FACE_1], _log)
     harness["identities"] = ids
-    rc.shot(harness, "two_02_two_attached")
+    await rc.shot(harness, "two_02_two_attached")
 
 
 async def teardown(harness: dict) -> None:
@@ -83,7 +83,7 @@ async def _check_two_attached_in_order(harness: dict):
         "badges", harness["driver"].page.locator(
             "#assistant-reference-people .assistant-reference-person-badge").all_text_contents(), 5.0
     )
-    rc.shot(harness, "two_03_two_people_closeup")
+    await rc.shot(harness, "two_03_two_people_closeup")
     good = len(ids) == 2 and sorted(str(b).strip() for b in (n_badges or [])) == ["1", "2"]
     return {
         "ok": good,
@@ -98,9 +98,22 @@ async def _check_two_attached_in_order(harness: dict):
 
 
 async def _check_generated(harness: dict):
+    # FAIL FAST, NEVER SPEND POD MONEY ON A PLAIN IMAGE: with no identity attached
+    # the AI would still build and generate an ordinary two-person picture, the
+    # run would cost a pod rental, and checks 4 and 5 would then fail while testing
+    # nothing at all (seen live 2026-10-02 18:11).
+    if len(harness.get("identities") or []) != 2:
+        return {
+            "ok": False,
+            "evidence": (
+                f"NOT RUN — only {len(harness.get('identities') or [])} real person(s) were "
+                "attached, so a generation here would cost a pod rental to produce an "
+                "ordinary picture with strangers in it. Fix the attach step first."
+            ),
+        }
     result = await rc.run_generation(harness, PROMPT, _log, minutes=MINUTES)
     harness["result"] = result
-    rc.shot(harness, "two_04_finished")
+    await rc.shot(harness, "two_04_finished")
     return {
         "ok": bool(result.get("ok")),
         "evidence": (

@@ -518,6 +518,7 @@ checks = [
     {"name": "AI Assistant panel opens", "fn": (lambda harness: _check_panel(harness))},
     {"name": "AI model set to the env-file default (OPENROUTER_MODEL)", "fn": (lambda harness: _check_set_model(harness))},
     {"name": "Prompt sent to the AI agent (5-minute timer starts here)", "fn": (lambda harness: _check_send(harness))},
+    {"name": "Endpoint auto-selected for the image turn (cheapest)", "fn": (lambda harness: _check_endpoint_auto(harness))},
     {"name": "AI proposes a plan and the agent run starts", "fn": (lambda harness: _check_plan(harness))},
     {"name": "Pod launched with the plain base image (pre-built image OFF)", "fn": (lambda harness: _check_plain_image(harness))},
     {"name": "Pod booted quickly (ComfyUI ready)", "fn": (lambda harness: _check_boot_time(harness))},
@@ -648,6 +649,23 @@ async def _check_send(harness: dict) -> dict:
     except Exception:
         _log(harness, "Prompt sent (AI reply line not seen yet — waiting for the plan).")
         return {"ok": True, "evidence": "Prompt sent (the AI reply line not seen yet — waiting for the plan)."}
+
+
+async def _check_endpoint_auto(harness: dict) -> dict:
+    """ENDPOINT SELECTION (user request 2026-11-01): the image turn must have
+    AUTO-selected a real provider endpoint. The assistant now logs
+    'Streaming chat to OpenRouter (model=..., endpoint=<slug>, mode=...)'."""
+    for e in harness["log_watcher"].events:
+        m = re.search(
+            r"Streaming chat to OpenRouter \(model=([^,]+), endpoint=([^,]+), mode=([^,)]+)",
+            e["message"],
+        )
+        if m:
+            model, endpoint, mode = m.group(1).strip(), m.group(2).strip(), m.group(3).strip()
+            if mode == "auto" and endpoint and endpoint != "(auto)":
+                return {"ok": True, "evidence": f"Auto endpoint selected for the image turn: model={model}, endpoint={endpoint}, mode={mode}."}
+            return {"ok": False, "evidence": f"Endpoint was not auto-selected: model={model}, endpoint={endpoint!r}, mode={mode!r}."}
+    return {"ok": False, "evidence": "No 'Streaming chat to OpenRouter' log line with endpoint= was found."}
 
 
 async def _check_plan(harness: dict) -> dict:

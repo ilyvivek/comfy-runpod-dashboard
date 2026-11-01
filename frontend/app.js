@@ -55,6 +55,9 @@ const state = {
     // TOKEN USAGE (Mods_to_make.md line 23, 2026-10-02): exact from OpenRouter.
     chatTokensTotal: 0,
     lastContextTokens: 0,
+    // ENDPOINT SELECTION (user request 2026-11-01): running real spend for
+    // this chat, accumulated from OpenRouter's exact usage.cost.
+    chatCostTotal: 0,
 };
 
 /* ---------------- Token usage (Mods_to_make.md line 23, 2026-10-02) ----------------
@@ -66,10 +69,21 @@ function formatUsage(usage) {
     const c = Number(usage.completion_tokens) || 0;
     const t = Number(usage.total_tokens) || (p + c);
     const r = Number(usage.reasoning_tokens) || 0;
+    const cached = Number(usage.cached_tokens) || 0;
+    const cacheWrite = Number(usage.cache_write_tokens) || 0;
     if (!t) return "";
     let s = `${t.toLocaleString()} tokens (${p.toLocaleString()} in + ${c.toLocaleString()} out`;
     if (r) s += `, ${r.toLocaleString()} reasoning`;
+    if (cached) s += `, ${cached.toLocaleString()} cached`;
+    if (cacheWrite) s += `, ${cacheWrite.toLocaleString()} cache write`;
     s += ")";
+    // ENDPOINT SELECTION (user request 2026-11-01): show the endpoint that
+    // actually served the turn and OpenRouter's exact charge.
+    const provider = usage.provider || usage.provider_slug || "";
+    const quant = usage.quantization || "";
+    const cost = Number(usage.cost ?? usage.total_cost) || 0;
+    if (provider) s += ` · ${provider}${quant ? " " + quant : ""}`;
+    if (cost) s += ` · $${cost.toFixed(6)}`;
     return s;
 }
 
@@ -77,13 +91,16 @@ function updateTokenLine(usage) {
     if (!usage || typeof usage !== "object") return;
     const t = Number(usage.total_tokens) || 0;
     const ctx = Number(usage.context_tokens) || Number(usage.prompt_tokens) || 0;
+    const cost = Number(usage.cost ?? usage.total_cost) || 0;
     if (t) state.chatTokensTotal = (state.chatTokensTotal || 0) + t;
     if (ctx) state.lastContextTokens = ctx;
+    if (cost) state.chatCostTotal = (state.chatCostTotal || 0) + cost;
     const el = $("assistant-token-line");
     if (!el) return;
     const parts = [];
     if (state.lastContextTokens) parts.push(`Context: ${state.lastContextTokens.toLocaleString()} tokens`);
     if (state.chatTokensTotal) parts.push(`This chat: ${state.chatTokensTotal.toLocaleString()} tokens`);
+    if (state.chatCostTotal) parts.push(`cost $${state.chatCostTotal.toFixed(6)}`);
     if (parts.length) { el.textContent = parts.join("  ·  "); el.hidden = false; }
 }
 
@@ -9086,6 +9103,7 @@ async function init() {
         // the running total + context size.
         state.chatTokensTotal = 0;
         state.lastContextTokens = 0;
+        state.chatCostTotal = 0;
         const _tokEl = $("assistant-token-line");
         if (_tokEl) { _tokEl.textContent = ""; _tokEl.hidden = true; }
         log("Chat cleared — history, transcript, pending cards, and backend context reset.", "ok");
@@ -11540,7 +11558,12 @@ async function init() {
        Favorites are remembered in localStorage and shown at the top. */
     const modelRow = $("assistant-model-row");
     const modelSelect = $("assistant-model-select");
+    const endpointSelect = $("assistant-endpoint-select");
+    const endpointInfo = $("assistant-endpoint-info");
     const FAV_KEY = "assistant_favorite_models";
+    // ENDPOINT SELECTION (user request 2026-11-01): remember the model + chosen
+    // endpoint across restarts so a pinned provider survives a reboot.
+    const SELECTION_KEY = "assistant_model_selection";
 
     function getFavorites() {
         try { return JSON.parse(localStorage.getItem(FAV_KEY) || "[]"); }
@@ -11549,12 +11572,40 @@ async function init() {
     function saveFavorites(favs) {
         try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch {}
     }
+    function getStoredSelection() {
+        try { return JSON.parse(localStorage.getItem(SELECTION_KEY) || "null"); }
+        catch { return null; }
+    }
+    function saveStoredSelection(sel) {
+        try { localStorage.setItem(SELECTION_KEY, JSON.stringify(sel || {})); } catch {}
+    }
+    function selectionMatches(a, b) {
+        if (!a || !b) return false;
+        return (a.model || "") === (b.model || "")
+            && (a.mode || "auto") === (b.mode || "auto")
+            && (a.provider || "") === (b.provider || "")
+            && (a.quantization || "") === (b.quantization || "");
+    }
+    function selectionPayload(sel) {
+        return {
+            model: sel.model,
+            mode: sel.mode || "auto",
+            provider: sel.provider || null,
+            quantization: sel.quantization || null,
+            allow_fallbacks: sel.allow_fallbacks,
+        };
+    }
 
     async function loadAssistantModels() {
         try {
             const res = await api("/api/assistant/models");
             const models = Array.isArray(res.models) ? res.models : [];
-            const active = res.active || "";
+            const backendActive = res.active || "";
+            const backendSelection = res.active_selection || { model: backendActive, mode: "auto" };
+            const stored = getStoredSelection();
+            const storedValid = stored && stored.model && models.some((m) => m.id === stored.model);
+            const selection = storedValid ? stored : backendSelection;
+            const active = selection.model || backendActive || "";
             const favs = getFavorites();
             modelSelect.replaceChildren();
             if (!models.length) {
@@ -11565,6 +11616,7 @@ async function init() {
                 // Unknown model list — do not grey out the option.
                 assistantModelVision = true;
                 updateIncludeImagesOption();
+                renderEndpointOptions(active, selection, null);
                 return;
             }
             // Favorites first, then the rest.
@@ -11587,9 +11639,92 @@ async function init() {
             const activeModel = models.find((m) => m.id === active);
             assistantModelVision = activeModel ? !!activeModel.vision : true;
             updateIncludeImagesOption();
+            // Restore a stored endpoint selection only when it differs from the
+            // backend's current one (avoids a needless POST on every load).
+            if (storedValid && !selectionMatches(stored, backendSelection)) {
+                try {
+                    const saved = await api("/api/assistant/model", { method: "POST", body: JSON.stringify(selectionPayload(stored)) });
+                    if (saved && saved.selection) saveStoredSelection(saved.selection);
+                } catch (err) {
+                    log(`[Dashboard] Could not restore stored endpoint selection: ${err?.message || err}`, "warn");
+                    saveStoredSelection(backendSelection);
+                }
+            }
             log(`[Dashboard] Loaded ${models.length} OpenRouter model(s); active=${active} (vision=${assistantModelVision}).`);
+            await loadAssistantEndpoints(active, selection);
         } catch (err) {
             log(`[Dashboard] Could not load OpenRouter models: ${err?.message || err}`, "err");
+        }
+    }
+
+    async function loadAssistantEndpoints(model, selection, force) {
+        if (!model || !endpointSelect) { renderEndpointOptions(model, selection, null); return; }
+        endpointSelect.disabled = true;
+        try {
+            const res = await api(`/api/assistant/endpoints?model=${encodeURIComponent(model)}${force ? "&force=1" : ""}`);
+            renderEndpointOptions(model, selection, res);
+            if (res && res.note) log(`[Dashboard] Endpoint list for ${model}: ${res.note}`, "warn");
+        } catch (err) {
+            log(`[Dashboard] Could not load endpoints for ${model}: ${err?.message || err}`, "err");
+            renderEndpointOptions(model, selection, null);
+        } finally {
+            endpointSelect.disabled = false;
+        }
+    }
+
+    function renderEndpointOptions(model, selection, res) {
+        if (!endpointSelect) return;
+        endpointSelect.replaceChildren();
+        const rec = res && res.recommended ? res.recommended : null;
+        const recEndpoint = rec && rec.endpoint ? rec.endpoint : null;
+        const recCost = rec && rec.expected_cost != null ? Number(rec.expected_cost) : null;
+        const autoOpt = document.createElement("option");
+        autoOpt.value = "__auto__";
+        if (recEndpoint) {
+            const quant = recEndpoint.quantization ? ` ${recEndpoint.quantization}` : "";
+            const cost = recCost != null ? ` — est $${recCost.toFixed(6)}` : "";
+            autoOpt.textContent = `Auto (cheapest: ${recEndpoint.provider_name || recEndpoint.provider_slug || "?"}${quant}${cost})`;
+        } else {
+            autoOpt.textContent = "Auto (cheapest at send time)";
+        }
+        endpointSelect.appendChild(autoOpt);
+        const endpoints = res && Array.isArray(res.endpoints) ? res.endpoints : [];
+        const pinned = selection && selection.mode === "pinned" ? (selection.provider || "") : "";
+        for (const e of endpoints) {
+            const opt = document.createElement("option");
+            opt.value = e.slug;
+            const rates = e.rates || {};
+            const inRate = Number(rates.prompt_per_1m) || 0;
+            const outRate = Number(rates.completion_per_1m) || 0;
+            const up = e.uptime != null ? `${Math.round(Number(e.uptime))}%` : "?";
+            const lat = e.latency != null ? `${Math.round(Number(e.latency))}ms` : "?";
+            const quant = e.quantization || "default";
+            const free = e.is_free ? " (free)" : "";
+            opt.textContent = `${e.provider_name || e.provider_slug || "?"} ${quant}${free} — $${inRate.toFixed(2)}/$${outRate.toFixed(2)} per 1M · ${up} up · ${lat}`;
+            if (pinned && e.slug === pinned) opt.selected = true;
+            endpointSelect.appendChild(opt);
+        }
+        if (pinned && !endpoints.some((e) => e.slug === pinned)) {
+            const opt = document.createElement("option");
+            opt.value = pinned;
+            opt.textContent = `${pinned} (pinned — not in current list)`;
+            opt.selected = true;
+            endpointSelect.appendChild(opt);
+        }
+        if (!pinned) autoOpt.selected = true;
+        if (!endpointInfo) return;
+        if (recEndpoint) {
+            const rates = recEndpoint.rates || {};
+            const inRate = Number(rates.prompt_per_1m) || 0;
+            const outRate = Number(rates.completion_per_1m) || 0;
+            const cache = rates.cache_read_per_1m != null ? ` · cache $${Number(rates.cache_read_per_1m).toFixed(2)}` : "";
+            const up = recEndpoint.uptime != null ? `${Math.round(Number(recEndpoint.uptime))}%` : "?";
+            const lat = recEndpoint.latency != null ? `${Math.round(Number(recEndpoint.latency))}ms` : "?";
+            const quant = recEndpoint.quantization ? ` ${recEndpoint.quantization}` : "";
+            const cost = recCost != null ? ` · est $${recCost.toFixed(6)}` : "";
+            endpointInfo.textContent = `Auto: ${recEndpoint.provider_name || recEndpoint.provider_slug || "?"}${quant} — $${inRate.toFixed(2)}/$${outRate.toFixed(2)} per 1M${cache} · ${up} up · ${lat}${cost}`;
+        } else {
+            endpointInfo.textContent = res && res.note ? res.note : "Endpoint pricing unavailable — OpenRouter will route automatically.";
         }
     }
 
@@ -11604,23 +11739,59 @@ async function init() {
     modelSelect.addEventListener("change", async () => {
         const chosen = modelSelect.value;
         if (!chosen) return;
+        const selection = { model: chosen, mode: "auto", provider: null, quantization: null, allow_fallbacks: true };
+        saveStoredSelection(selection);
         try {
-            const res = await api("/api/assistant/model", {
-                method: "POST",
-                body: JSON.stringify({ model: chosen }),
-            });
+            const res = await api("/api/assistant/model", { method: "POST", body: JSON.stringify(selectionPayload(selection)) });
+            const applied = (res && res.selection) || selection;
+            saveStoredSelection(applied);
             const favs = getFavorites();
             if (!favs.includes(chosen)) {
                 favs.push(chosen);
                 saveFavorites(favs.slice(-10));  // keep at most 10 favorites
             }
-            log(`[Dashboard] Assistant model set to: ${chosen}`, "ok");
+            log(`[Dashboard] Assistant model set to: ${chosen} (auto endpoint)`, "ok");
             toast(`AI model set to ${chosen}`, "success");
-            loadAssistantModels();  // re-render with the new favorite starred
+            await loadAssistantEndpoints(chosen, applied);
         } catch (err) {
             log(`[Dashboard] Could not set assistant model: ${err?.message || err}`, "err");
             toast(`Could not set model: ${err?.message || err}`, "error");
         }
+    });
+
+    endpointSelect?.addEventListener("change", async () => {
+        const chosen = endpointSelect.value;
+        const model = modelSelect.value;
+        if (!chosen || !model) return;
+        const isAuto = chosen === "__auto__";
+        const selection = {
+            model,
+            mode: isAuto ? "auto" : "pinned",
+            provider: isAuto ? null : chosen,
+            quantization: isAuto ? null : (chosen.includes("/") ? chosen.split("/").slice(1).join("/") : null),
+            allow_fallbacks: isAuto,
+        };
+        saveStoredSelection(selection);
+        try {
+            const res = await api("/api/assistant/model", { method: "POST", body: JSON.stringify(selectionPayload(selection)) });
+            const applied = (res && res.selection) || selection;
+            saveStoredSelection(applied);
+            log(`[Dashboard] Assistant endpoint set to: ${isAuto ? "Auto (cheapest)" : chosen}`, "ok");
+            toast(`Endpoint: ${isAuto ? "Auto (cheapest)" : chosen}`, "success");
+            if (res && res.warning) log(`[Dashboard] Endpoint warning: ${res.warning}`, "warn");
+            await loadAssistantEndpoints(model, applied);
+        } catch (err) {
+            log(`[Dashboard] Could not set endpoint: ${err?.message || err}`, "err");
+            toast(`Could not set endpoint: ${err?.message || err}`, "error");
+            const fallback = { model, mode: "auto" };
+            saveStoredSelection(fallback);
+            await loadAssistantEndpoints(model, fallback);
+        }
+    });
+
+    $("assistant-endpoint-refresh")?.addEventListener("click", () => {
+        const sel = getStoredSelection() || { model: modelSelect.value, mode: "auto" };
+        loadAssistantEndpoints(modelSelect.value, sel, true);
     });
 
     // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): the menu checkbox

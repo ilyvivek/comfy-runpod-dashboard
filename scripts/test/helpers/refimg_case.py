@@ -26,8 +26,12 @@ from pathlib import Path
 
 HEADLESS = os.getenv("CRD_TEST_HEADLESS", "1") in ("1", "true", "yes")
 
-# __file__ = <project>/scripts/test/helpers/refimg_case.py -> project root is 3 up.
-PROJECT = Path(__file__).resolve().parent.parent.parent
+# __file__ = <project>/scripts/test/helpers/refimg_case.py, so the project root is
+# FOUR levels up (helpers -> test -> scripts -> project root). With only three the
+# root resolved to <project>/scripts, every photo path was wrong, and every
+# generation case failed to find its photos (seen live 2026-10-02 18:11 — the case
+# then spent pod money generating a text2img image with NO people in it).
+PROJECT = Path(__file__).resolve().parents[3]
 DOWNLOADS = PROJECT / "citivai-red-downloads"
 
 MALE_FACE_1 = DOWNLOADS / "Guy_Pics" / "IMG-20250702-WA0004.jpg"
@@ -83,11 +87,35 @@ def outputs(harness: dict) -> list[dict]:
 
 
 async def terminate_pod(harness: dict) -> None:
-    """The $0-idle guarantee — always called from teardown."""
+    """The $0-idle guarantee — always called from teardown.
+
+    It also VERIFIES the result. Seen live 2026-10-02 18:22: the app logged
+    "Terminating 1 pod(s)", was killed before the DELETE went out, and the pod
+    was still RUNNING and billing $0.49/hr after the run. A terminate that is
+    only requested is not a terminate that happened, so re-list the account and
+    shout if anything is still up.
+    """
     try:
         await asyncio.wait_for(asyncio.to_thread(harness["terminate_pod"]), timeout=25.0)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        print(f"[harness] terminate call raised: {exc}", flush=True)
+
+    await asyncio.sleep(4.0)
+    try:
+        listing = harness["http_get"]("/api/runpod/pods", timeout=25)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[harness] could not re-check the pod list after terminate: {exc}", flush=True)
+        return
+    pods = (listing or {}).get("pods") if isinstance(listing, dict) else None
+    if not pods:
+        print("[harness] $0-idle check: 0 pods on the account. Nothing is billing.", flush=True)
+        return
+    for p in pods:
+        print(
+            f"[harness] $0-idle WARNING: pod {p.get('id')} is still "
+            f"{p.get('desired_status')} at ${p.get('cost_per_hr')}/hr — IT IS STILL BILLING.",
+            flush=True,
+        )
 
 
 async def attach_people(harness: dict, photos: list[Path], log) -> list[str]:
@@ -96,6 +124,19 @@ async def attach_people(harness: dict, photos: list[Path], log) -> list[str]:
     Returns the ORDERED stored filenames (face slot 1, 2, ...). An empty list
     means the attach failed — the caller must FAIL rather than generate a plain
     text2img image that would pass while testing nothing.
+
+    ORDER OF OPERATIONS IS THE WHOLE POINT (fixed 2026-10-02, seen live 18:19):
+    switch to "Use these people" FIRST, then upload. This is what a user does,
+    and it is the only order that works:
+      * uploading while the chip is in another mode SELECTS the picture as a
+        single reference and CLOSES the picker, so only the LAST upload wins;
+      * switching afterwards carries exactly ONE carried-over picture into the
+        people list;
+      * picking a tile then TOGGLES that person, so the carried-over person was
+        switched back out and two photos ended up as ONE (the 18:19 run attached
+        a man and a woman and the chip ended with just the man).
+    In "Use these people" mode every upload joins the people list in upload
+    order and the picker stays open, which is exactly the real user flow.
     """
     driver = harness["driver"]
     paths = [p for p in photos if p.is_file()]
@@ -109,6 +150,10 @@ async def attach_people(harness: dict, photos: list[Path], log) -> list[str]:
     await driver._js_click("clear_ref", "#assistant-reference-clear", 10.0)
     await asyncio.sleep(0.3)
 
+    if not await driver.set_reference_mode("person"):
+        log(harness, "FATAL: could not switch the chip to 'Use these people'.")
+        return []
+
     before = set(_stored(harness))
     ok = await driver.upload_reference_files([str(p) for p in paths], timeout_s=120.0)
     if not ok:
@@ -116,29 +161,34 @@ async def attach_people(harness: dict, photos: list[Path], log) -> list[str]:
         return []
     after = set(_stored(harness))
 
-    if not await driver.set_reference_mode("person"):
-        log(harness, "FATAL: could not switch the chip to 'Use these people'.")
-        return []
-
     ordered: list[str] = []
     for p in paths:
         stored = _match(after - before, p.name)
         if not stored:
             log(harness, f"FATAL: '{p.name}' uploaded but no stored filename matched it.")
             return []
-        if not await driver.pick_reference_tiles([stored]):
-            log(harness, f"FATAL: could not pick '{stored}' in the picker.")
-            return []
         ordered.append(stored)
 
     identities = await driver.reference_identities()
+    if identities != ordered:
+        # The uploads did not all land in the people list in order. Rebuild it
+        # from an EMPTY list so every tile click is an ADD and never a toggle.
+        log(harness, f"People list {identities} != requested {ordered}; rebuilding it by picking the tiles.")
+        await driver._js_click("clear_ref", "#assistant-reference-clear", 10.0)
+        await asyncio.sleep(0.3)
+        for stored in ordered:
+            if not await driver.pick_reference_tiles([stored]):
+                log(harness, f"FATAL: could not pick '{stored}' in the picker.")
+                return []
+        identities = await driver.reference_identities()
+
     chip = await driver.reference_chip_text()
     log(harness, f"Attached people (face order): {identities} — chip reads '{chip}'")
     if identities != ordered:
         log(harness, f"FATAL: people list order {identities} != requested order {ordered}.")
         return []
     await driver.close_reference_picker()
-    return ordered
+    return identities
 
 
 def _stored(harness: dict) -> list[str]:
@@ -171,16 +221,26 @@ async def run_generation(harness: dict, prompt: str, log, minutes: float = 8.0) 
     deadline = time.time() + minutes * 60.0
     log(harness, f"Prompt sent. Waiting up to {minutes:.0f} min for the image...")
 
-    # The server AgentLoop runs the plan; approve it when the card appears.
+    # The server AgentLoop runs the plan ITSELF — for a server-driven run the
+    # plan card is marked `agent-readonly` and its buttons are deliberately
+    # hidden (frontend/app.js), so there is often NO "Approve Plan" button to
+    # click at all. Approving is therefore BEST-EFFORT: clicking one when it
+    # exists is still useful, but its absence must never fail the case. Seen
+    # live 2026-10-02 18:22: the AI proposed a 13-step plan and the run was
+    # progressing, but the harness died on a 25 s "Approve Plan" click timeout.
     approved = False
     new_names: list[str] = []
     while time.time() < deadline:
         await asyncio.sleep(5)
         if not approved:
-            if await driver.has_selector(".action-card:not(.agent-readonly) button", 3.0):
-                if await driver.click_approve_plan(timeout_s=25.0):
-                    approved = True
-                    log(harness, "Approved the server plan card.")
+            try:
+                if await driver.has_selector(".action-card:not(.agent-readonly) button", 3.0):
+                    if await driver.click_approve_plan(timeout_s=8.0):
+                        approved = True
+                        log(harness, "Approved the server plan card.")
+            except Exception as exc:  # noqa: BLE001
+                # No approval button (the server is running the plan itself).
+                log(harness, f"No 'Approve Plan' button to click ({exc}); the server AgentLoop runs the plan itself.")
         for it in outputs(harness):
             if it.get("name") not in before:
                 new_names.append(it.get("name"))

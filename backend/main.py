@@ -2717,84 +2717,150 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
 
 
 @app.get("/api/assistant/models")
-async def assistant_models() -> dict[str, Any]:
-    """List available OpenRouter models (for the assistant model selector).
+async def assistant_models(force: int = 0) -> dict[str, Any]:
+    """List available OpenRouter models + the active model/endpoint selection.
 
-    Returns the currently-active model plus the list of models OpenRouter
-    exposes. The list is filtered to chat-capable models. No API key is ever
-    returned to the frontend.
+    The list is cached by the shared ModelCatalog (backend.model_catalog), which
+    also owns endpoint pricing/health. No API key is ever returned to the
+    frontend.
     """
-    import httpx
-    # FRESH KEY READ (fix 2026-09-24, Mods_to_make.md line 9): re-reads
-    # dist\.env per request so an edited key lands without a restart.
     from backend.config import openrouter_api_key as _openrouter_api_key
-    from backend.assistant import get_active_model
+    from backend.assistant import get_active_model, get_active_selection
+    from backend.model_catalog import get_catalog
 
     active = get_active_model()
+    selection = get_active_selection()
     _api_key = _openrouter_api_key()
     if not _api_key:
-        return {"ok": True, "active": active, "models": [], "note": "OPENROUTER_API_KEY not set."}
+        return {"ok": True, "active": active, "active_selection": selection, "models": [], "note": "OPENROUTER_API_KEY not set."}
+    result = await get_catalog().fetch_models(_api_key, force=bool(force))
+    logger.info("[Server] OpenRouter model list: %d chat-capable model(s), active=%s.", len(result.get("models") or []), active)
+    return {
+        "ok": True,
+        "active": active,
+        "active_selection": selection,
+        "models": result.get("models") or [],
+        "source": result.get("source"),
+        "fetched_at": result.get("fetched_at"),
+        "note": result.get("note"),
+    }
 
+
+@app.get("/api/assistant/endpoints")
+async def assistant_endpoints(model: str, force: int = 0, vision: int = 0, stream: int = 1) -> dict[str, Any]:
+    """List every provider endpoint for one model, with rates + health, and a
+    CHEAPEST recommendation for a representative request.
+
+    `model` is a query parameter (model ids contain slashes). `force=1` bypasses
+    the price cache; `vision=1`/`stream=0` shape the recommendation.
+    """
+    from backend.config import openrouter_api_key as _openrouter_api_key
+    from backend.model_catalog import get_catalog, estimate_tokens_for_request
+
+    model = (model or "").strip()
+    if not model:
+        raise HTTPException(status_code=400, detail="model is required.")
+    _api_key = _openrouter_api_key()
+    if not _api_key:
+        return {"ok": True, "model": model, "endpoints": [], "note": "OPENROUTER_API_KEY not set."}
+
+    catalog = get_catalog()
+    result = await catalog.fetch_endpoints(model, _api_key, force=bool(force))
+    estimate = {
+        "prompt_tokens": 4000,
+        "completion_tokens": 800,
+        "reasoning_tokens": 0,
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
+        "images": 1 if vision else 0,
+        "basis": "ui-default",
+    }
+    recommended: dict[str, Any] = {}
     try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.get(
-                "https://openrouter.ai/api/v1/models",
-                headers={"Authorization": f"Bearer {_api_key}"},
-            )
-            if resp.status_code != 200:
-                logger.warning("[Server] OpenRouter models list returned HTTP %d", resp.status_code)
-                return {"ok": True, "active": active, "models": [], "note": f"OpenRouter returned HTTP {resp.status_code}."}
-            data = resp.json()
+        rec = await catalog.choose_endpoint(
+            model, estimate, {"stream": bool(stream), "vision": bool(vision)},
+            _api_key, allow_free=False, allow_fallbacks=True,
+        )
+        recommended = {
+            "endpoint": rec.get("endpoint"),
+            "expected_cost": rec.get("expected_cost"),
+            "breakdown": rec.get("breakdown"),
+            "candidates": rec.get("candidates") or [],
+            "note": rec.get("note") or "",
+        }
     except Exception as exc:
-        logger.warning("[Server] OpenRouter models list network error: %s", exc)
-        return {"ok": True, "active": active, "models": [], "note": f"Could not reach OpenRouter: {exc}"}
-
-    models = []
-    for m in data.get("data", []):
-        mid = m.get("id", "")
-        if not mid:
-            continue
-        _arch = m.get("architecture") or {}
-        # OpenRouter exposes the accepted input modalities as a LIST under
-        # "input_modalities" (e.g. ["text", "image"]). The old code read the
-        # singular "input_modality" (which does not exist), so the chat-capable
-        # filter never fired. Read the real field (accept a bare string too).
-        _inputs = _arch.get("input_modalities") or _arch.get("input_modality") or []
-        if isinstance(_inputs, str):
-            _inputs = [_inputs]
-        # Only chat-capable models (skip embeddings etc.).
-        if _inputs and "text" not in _inputs:
-            continue
-        # VISION CAPABILITY (user request 2026-09-27): a model can SEE images
-        # only when "image" is among its input modalities. The frontend greys
-        # out the "Include images in messages" option for non-vision models so
-        # the user can never try to send pictures to a model that cannot see.
-        _vision = "image" in _inputs
-        models.append({
-            "id": mid,
-            "name": m.get("name") or mid,
-            "pricing": m.get("pricing") or {},
-            "context_length": m.get("context_length"),
-            "vision": _vision,
-        })
-    logger.info("[Server] OpenRouter model list: %d chat-capable model(s), active=%s.", len(models), active)
-    return {"ok": True, "active": active, "models": models}
+        logger.warning("[Server] Endpoint recommendation failed for %s: %s", model, exc)
+        recommended = {"note": f"recommendation failed: {exc}"}
+    return {
+        "ok": True,
+        "model": model,
+        "endpoints": result.get("endpoints") or [],
+        "recommended": recommended,
+        "source": result.get("source"),
+        "fetched_at": result.get("fetched_at"),
+        "note": result.get("note"),
+    }
 
 
 class AssistantModelSetRequest(BaseModel):
     model: str
+    # ENDPOINT SELECTION (user request 2026-11-01): "auto" (app picks the
+    # cheapest usable endpoint per request) or "pinned" (use `provider`).
+    mode: str = "auto"
+    provider: str | None = None
+    quantization: str | None = None
+    allow_fallbacks: bool | None = None
 
 
 @app.post("/api/assistant/model")
 async def assistant_model_set(req: AssistantModelSetRequest) -> dict[str, Any]:
-    """Set the active OpenRouter model for the assistant (runtime, no restart)."""
-    from backend.assistant import set_active_model, get_active_model
+    """Set the active OpenRouter model AND endpoint for the assistant.
 
-    if not req.model.strip():
+    `mode="auto"` lets the app price every endpoint per request and pick the
+    cheapest usable one; `mode="pinned"` uses exactly `provider` (an endpoint
+    slug like "baidu/fp8"), validated against the live endpoint list when it is
+    available. Runtime only — no restart.
+    """
+    from backend.assistant import get_active_model, get_active_selection, set_active_selection
+    from backend.config import openrouter_api_key as _openrouter_api_key
+    from backend.model_catalog import get_catalog
+
+    model = (req.model or "").strip()
+    if not model:
         raise HTTPException(status_code=400, detail="Model id is empty.")
-    set_active_model(req.model.strip())
-    logger.info("[Server] Assistant model set to: %s", req.model.strip())
-    return {"ok": True, "active": get_active_model()}
+    mode = (req.mode or "auto").strip().lower()
+    if mode not in ("auto", "pinned"):
+        raise HTTPException(status_code=400, detail="mode must be 'auto' or 'pinned'.")
+    provider = (req.provider or "").strip() or None
+    if mode == "pinned" and not provider:
+        raise HTTPException(status_code=400, detail="provider is required when mode is 'pinned'.")
+    allow_fallbacks = req.allow_fallbacks if req.allow_fallbacks is not None else (mode == "auto")
+
+    warning = None
+    if mode == "pinned":
+        _api_key = _openrouter_api_key()
+        if _api_key:
+            try:
+                result = await get_catalog().fetch_endpoints(model, _api_key)
+                slugs = {e.get("slug") for e in (result.get("endpoints") or [])}
+                if slugs and provider not in slugs:
+                    raise HTTPException(status_code=400, detail=f"Unknown endpoint '{provider}' for {model}.")
+            except HTTPException:
+                raise
+            except Exception as exc:
+                warning = f"Could not verify endpoint: {exc}"
+
+    set_active_selection(model, mode, provider, req.quantization, allow_fallbacks)
+    logger.info("[Server] Assistant selection set: model=%s mode=%s endpoint=%s", model, mode, provider or "(auto)")
+    return {"ok": True, "active": get_active_model(), "selection": get_active_selection(), "warning": warning}
+
+
+@app.get("/api/assistant/usage/summary")
+async def assistant_usage_summary(days: int = 7, limit: int = 50) -> dict[str, Any]:
+    """Aggregate the assistant usage ledger (real charges, per model/provider)."""
+    from backend.assistant_usage import summarize_usage
+
+    return {"ok": True, **summarize_usage(days=days, limit=limit)}
 
 
 # ------------------------------------------------------------------ Agent runs

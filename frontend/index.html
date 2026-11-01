@@ -79,6 +79,11 @@
                                         <label class="assistant-model-label" for="assistant-model-select">AI model</label>
                                         <select class="input" id="assistant-model-select"></select>
                                     </div>
+                                    <div class="assistant-model-row" id="assistant-endpoint-row">
+                                        <label class="assistant-model-label" for="assistant-endpoint-select">Endpoint <button type="button" class="btn btn-ghost btn-small" id="assistant-endpoint-refresh" title="Refresh endpoint prices">&#8635;</button></label>
+                                        <select class="input" id="assistant-endpoint-select"></select>
+                                    </div>
+                                    <div class="hint" id="assistant-endpoint-info" style="margin:-2px 0 6px 0;"></div>
                                     <button class="assistant-menu-item" id="assistant-experiment">🧪 Experiment</button>
                                     <button class="assistant-menu-item" id="assistant-copy">⧉ Copy conversation transcript</button>
                                     <button class="assistant-menu-item" id="assistant-clear">🗑 Clear</button>
@@ -1365,6 +1370,6 @@
         </div>
     </div>
 
-    <script src="/static/app.js"></script>
+    <script src="/static/app.js?v=2026-11-01"></script>
 </body>
 </html>

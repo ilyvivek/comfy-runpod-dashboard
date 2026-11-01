@@ -46,10 +46,10 @@ async def setup(harness: dict) -> None:
     await asyncio.sleep(1.5)
     await driver.switch_view("chat")
     await driver.open_assistant()
-    rc.shot(harness, "male_01_panel")
+    await rc.shot(harness, "male_01_panel")
     ids = await rc.attach_people(harness, [rc.MALE_FACE_1], _log)
     harness["identities"] = ids
-    rc.shot(harness, "male_02_attached")
+    await rc.shot(harness, "male_02_attached")
 
 
 async def teardown(harness: dict) -> None:
@@ -70,7 +70,7 @@ async def _check_attached(harness: dict):
     ids = harness.get("identities") or []
     ok = len(ids) == 1
     chip = await harness["driver"].reference_chip_text()
-    rc.shot(harness, "male_03_attached_closeup")
+    await rc.shot(harness, "male_03_attached_closeup")
     return {
         "ok": ok,
         "evidence": (
@@ -83,9 +83,21 @@ async def _check_attached(harness: dict):
 
 
 async def _check_generated(harness: dict):
+    # FAIL FAST, NEVER SPEND POD MONEY ON A PLAIN IMAGE: with no identity attached
+    # the AI would still generate an ordinary picture of a stranger, the run would
+    # cost a pod rental, and the face check would then fail while testing nothing.
+    if len(harness.get("identities") or []) != 1:
+        return {
+            "ok": False,
+            "evidence": (
+                f"NOT RUN — {len(harness.get('identities') or [])} real person(s) were attached "
+                "instead of 1, so a generation here would cost a pod rental to produce an "
+                "ordinary picture with a stranger in it. Fix the attach step first."
+            ),
+        }
     result = await rc.run_generation(harness, PROMPT, _log, minutes=MINUTES)
     harness["result"] = result
-    rc.shot(harness, "male_04_finished")
+    await rc.shot(harness, "male_04_finished")
     return {
         "ok": bool(result.get("ok")),
         "evidence": (
