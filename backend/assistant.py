@@ -568,6 +568,15 @@ Available action types:
                                                     (e.g. 144408_ComfyRunPod_00001_.png). A
                                                     record_feedback with no "output" cannot be
                                                     matched to an image and is rejected.
+                                                    EXPERIMENT FEEDBACK EXCEPTION (user mandate
+                                                    2026-11-02): when the message carries an
+                                                    [EXPERIMENT FEEDBACK ...] block the app has
+                                                    ALREADY saved the note on every image in the
+                                                    batch - do NOT emit record_feedback cards for
+                                                    it. Generalize the verdict into guidelines /
+                                                    model:<filename> edits instead (see the
+                                                    EXPERIMENT FEEDBACK LOOP in the Preference
+                                                    guidelines section).
 - {"type": "collect_feedback", "output": "filename.png"}
                                                     — ask the user for feedback on a
                                                     just-generated image. The app opens
@@ -716,6 +725,37 @@ PROPOSE {"type": "edit", "target": "guidelines", ...} action(s) in the SAME repl
    the rule (contested) and add an open question to the experiment queue.
 The META-GUIDELINES header of the guidelines file governs all of this — read
 and follow it exactly.
+
+EXPERIMENT FEEDBACK LOOP (user mandate 2026-11-02): when a message contains an
+[EXPERIMENT FEEDBACK ...] block, the user reviewed a whole run batch in the
+Experiment Viewer and wrote ONE shared verdict about it. The app ALREADY saved
+that note against every image in the batch before the message was sent, so do
+NOT emit record_feedback cards for it - they duplicate work the app has done.
+The REQUIRED actions are EDIT cards in the SAME reply:
+1. Give the TWO-PART verdict the experiment rules require: did the tested
+   variable visibly move the quality it was meant to move, AND did it damage a
+   liked quality the user already prefers (see A TEST IS A TWO-PART CHECK and
+   PREFERENCE-REGRESSION LESSONS)? Report BOTH halves, including when the
+   variable succeeded on its target while regressing something else.
+2. Generalize the lesson into a QUALITY statement that would still hold for a
+   completely different subject or setting, and MERGE it into the existing
+   guideline line that already speaks to it (a running weighted average -
+   never append a contradictory duplicate and never delete prior evidence).
+3. Emit {"type": "edit", "target": "guidelines"} for the generalizable lesson.
+   Add {"type": "edit", "target": "model:<filename>"} when the batch produced a
+   head-to-head verdict about a model or LoRA (strength, comparison, or a
+   preference regression it caused). Use target "open_questions" to REMOVE the
+   question this batch answered and to ADD the new future-experiment ideas.
+4. Carry the "episodes" field naming the batch's image files so they are marked
+   consumed when the user approves the edit.
+5. DISCUSS-BEFORE-EDIT DOES NOT APPLY to this marker - the experiment WAS the
+   discussion. A reply with only conversation text and no edit card is a
+   FAILURE. ONE BATCH AT A TIME still applies: after recording the results and
+   any future ideas, STOP - never design or launch the next batch on your own.
+6. The pictures are attached ONLY when the user ticked "Include the pictures"
+   in the Experiment Viewer. When the message does not say they are attached,
+   judge from the listed recipes and details only - NEVER claim you looked at
+   pixels you were not given.
 
 CHAT FEEDBACK DETECTION: the user often gives feedback casually IN CHAT
 ("that one's too dark", "the face is perfect", "I hate how stiff she looks").
@@ -2341,6 +2381,14 @@ def _visual_analysis_protocol() -> str:
         "conversation: restate what you understood they liked/disliked in your own words, ask the short\n"
         "questions needed to pin down exactly what they want, and ask whether they want you to record\n"
         "it. Edit cards come ONLY after that discussion (see DISCUSS BEFORE YOU EDIT).\n\n"
+        "EXPERIMENT FEEDBACK EXCEPTION (user mandate 2026-11-02): the discuss-first rule above does NOT\n"
+        "apply when the message carries an [EXPERIMENT FEEDBACK ...] block. That block IS the discussion -\n"
+        "the user already reviewed the whole run batch and wrote ONE shared verdict on it. For that marker\n"
+        "ONLY, emit the edit cards in the SAME reply (target: guidelines for the generalizable lesson,\n"
+        "model:<filename> for a head-to-head verdict, open_questions to remove answered questions and add\n"
+        "new ideas). Do NOT emit record_feedback cards there: the app already saved the note on every\n"
+        "image in the batch. The experiment-feedback loop in the Preference guidelines section governs the\n"
+        "required content.\n\n"
         "ANALYSIS FORMAT (per attached image; label each image when several are attached; used ONLY when\n"
         "the user explicitly requested an analysis).\n"
         "Three parts, in this exact order — concise yet thorough, readable beside the image. EVERY fact\n"
@@ -4236,6 +4284,17 @@ def _normalize_plan_steps(plan: list[Any]) -> tuple[bool, str]:
                         idx + 1, _atype, _alias,
                     )
                     break
+            if not action.get("value"):
+                # EMPTY-PROMPT GUARD (2026-11-02, seen live with Gemma 4): a
+                # set_prompt / set_negative_prompt step with NO text (no "value"
+                # and no alias) used to pass validation and RUN, which CLEARED
+                # the prompt box instead of setting it. Refuse the plan so the
+                # caller re-asks the model for a well-formed step.
+                return False, (
+                    f"plan step {idx + 1} action '{_atype}' carries NO text (no 'value' "
+                    f"and no 'prompt'/'text'/'content' alias) — it would CLEAR the prompt "
+                    f"box. Re-send the plan with the text in the action's \"value\" field."
+                )
     return True, ""
 
 
@@ -4816,6 +4875,19 @@ def _fetch_results_message(results_text: str) -> str:
     )
 
 
+def _fetch_round_had_no_progress(receipts: list[dict[str, Any]]) -> bool:
+    """True when a context-fetch round added NOTHING new.
+
+    The dedupe is per-turn: a model that re-requests fetchers it has already
+    received gets back "0 new result(s)". A round where EVERY receipt is 0
+    means the model learned nothing new — continuing to fetch only burns
+    model calls and wall-clock time. Callers stop fetching and force a final
+    answer (2026-11-02; seen live with Gemma 4, which burned 8 rounds x 3
+    attempts re-requesting the same four fetchers and never emitted a fix).
+    """
+    return bool(receipts) and all(int(r.get("count") or 0) == 0 for r in receipts)
+
+
 async def autocomplete_recipe(draft: dict[str, Any]) -> dict[str, Any]:
     """Use the OpenRouter AI to find missing download URLs for an import draft.
 
@@ -5338,6 +5410,7 @@ async def chat(
     _fetch_rounds = 0             # context-fetch rounds this turn (capped at 8)
     _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     _fetch_finalize_forced = False       # set once we have forced a final, fetch-free answer
+    _fetch_no_progress = False           # set when a fetch round added nothing new (stop fetching)
     _all_receipts: list[dict[str, Any]] = []
     # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of each fetch round, so the
     # caller can persist the RESULTS into the conversation history for later turns.
@@ -5426,11 +5499,12 @@ async def chat(
             # is always produced.
             _reply_wo_fetch, _fetches = _extract_context_fetches(reply)
             if _fetches:
-                if _fetch_rounds < 8:
+                if _fetch_rounds < 8 and not _fetch_no_progress:
                     _fetch_rounds += 1
                     results, receipts = await _run_context_fetches(_fetches, _sent_items)
                     _all_receipts.extend(receipts)
                     _fetch_results_texts.append(results)
+                    _fetch_no_progress = _fetch_round_had_no_progress(receipts)
                     logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
                     messages.append({"role": "assistant", "content": reply})
                     _prompt_labels.append(f"AI reply — before fetch (round {_fetch_rounds})")
@@ -5445,7 +5519,8 @@ async def chat(
                 clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
                 if not actions and not plan and not _fetch_finalize_forced:
                     _fetch_finalize_forced = True
-                    _why = "you have used all 8 fetch rounds"
+                    _why = ("your last fetch round added nothing new" if _fetch_no_progress
+                            else "you have used all 8 fetch rounds")
                     logger.warning("[ContextFetch] forcing a final answer (%s) — the reply had no plan/actions.", _why)
                     messages.append({"role": "assistant", "content": _reply_wo_fetch})
                     _prompt_labels.append("AI reply — fetch cap reached")
@@ -5680,6 +5755,7 @@ async def chat_stream(
     _fetch_rounds = 0             # context-fetch rounds this turn (capped at 8)
     _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     _fetch_finalize_forced = False       # set once we have forced a final, fetch-free answer
+    _fetch_no_progress = False           # set when a fetch round added nothing new (stop fetching)
     _all_receipts: list[dict[str, Any]] = []
     # Mods_to_make.md line 5 (2026-09-27): the raw TEXT of each fetch round, so the
     # caller can persist the RESULTS into the conversation history for later turns.
@@ -5798,11 +5874,12 @@ async def chat_stream(
                     # one final fetch-free answer so a plan is always produced.
                     _reply_wo_fetch, _fetches = _extract_context_fetches(reply)
                     if _fetches:
-                        if _fetch_rounds < 8:
+                        if _fetch_rounds < 8 and not _fetch_no_progress:
                             _fetch_rounds += 1
                             results, receipts = await _run_context_fetches(_fetches, _sent_items)
                             _all_receipts.extend(receipts)
                             _fetch_results_texts.append(results)
+                            _fetch_no_progress = _fetch_round_had_no_progress(receipts)
                             logger.info("[ContextFetch] round %d/8: executed %d fetch(es); feeding results back to the model.", _fetch_rounds, len(_fetches))
                             yield {"type": "fetch", "receipts": receipts}
                             messages.append({"role": "assistant", "content": reply})
@@ -5818,7 +5895,8 @@ async def chat_stream(
                         clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
                         if not actions and not plan and not _fetch_finalize_forced:
                             _fetch_finalize_forced = True
-                            _why = "you have used all 8 fetch rounds"
+                            _why = ("your last fetch round added nothing new" if _fetch_no_progress
+                                    else "you have used all 8 fetch rounds")
                             logger.warning("[ContextFetch] forcing a final answer (%s) — the reply had no plan/actions.", _why)
                             messages.append({"role": "assistant", "content": _reply_wo_fetch})
                             _prompt_labels.append("AI reply — fetch cap reached")

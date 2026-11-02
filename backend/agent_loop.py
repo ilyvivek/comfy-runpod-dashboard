@@ -309,6 +309,7 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
         _extract_context_fetches,
         _extract_web_tools,
         _fetch_results_message,
+        _fetch_round_had_no_progress,
         _run_context_fetches,
         _run_web_tools,
         build_system_prompt,
@@ -368,6 +369,8 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
 
     web_calls = 0
     fetch_rounds = 0
+    _fetch_no_progress = False        # set when a fetch round added nothing new
+    _fetch_finalize_forced = False    # set once a final, fetch-free answer was forced
     _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     try:
         async with httpx.AsyncClient(timeout=OPENROUTER_TIMEOUT) as client:
@@ -391,15 +394,38 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                 except (KeyError, IndexError):
                     return {"error": "Unexpected OpenRouter response."}
                 # Context-fetch loop (context-fetch redesign): execute local
-                # fetchers, feed results back, re-call. Capped at 8 rounds.
-                if fetch_rounds < 8:
-                    _clean, fetches = _extract_context_fetches(reply)
-                    if fetches:
+                # fetchers, feed results back, re-call. Capped at 8 rounds, AND
+                # a round that adds NOTHING NEW also stops the fetching.
+                _reply_wo_fetch, fetches = _extract_context_fetches(reply)
+                if fetches:
+                    if fetch_rounds < 8 and not _fetch_no_progress:
                         fetch_rounds += 1
                         results, _receipts = await _run_context_fetches(fetches, _sent_items)
+                        _fetch_no_progress = _fetch_round_had_no_progress(_receipts)
                         logger.info("[ContextFetch] agent round %d/8: executed %d fetch(es); feeding results back.", fetch_rounds, len(fetches))
                         messages.append({"role": "assistant", "content": reply})
                         messages.append({"role": "user", "content": _fetch_results_message(results)})
+                        _attempt -= 1
+                        continue
+                    # Cap / no-progress reached: strip the fetch block and keep any
+                    # actions or plan the reply ALSO carried. If it carried neither,
+                    # force ONE final, fetch-free answer (mirrors the chat path).
+                    # Without this a fetch-only reply became "no actions and no
+                    # plan" and the SAME failed step was retried to failure —
+                    # seen live 2026-11-01 with Gemma 4 in a self-correct loop.
+                    reply = _reply_wo_fetch
+                    clean, actions, _invalid, _jerr, plan, _raw_plan = _extract_actions(reply)
+                    if not actions and not plan and not _fetch_finalize_forced:
+                        _fetch_finalize_forced = True
+                        _why = ("your last fetch round added nothing new" if _fetch_no_progress
+                                else "you have used all 8 fetch rounds")
+                        logger.warning("[ContextFetch] agent: forcing a final answer (%s) — the reply had no fix actions/plan.", _why)
+                        messages.append({"role": "assistant", "content": reply})
+                        messages.append({"role": "user", "content": (
+                            f"You may NOT fetch again ({_why}). Give your FINAL answer NOW — emit the "
+                            "app-actions (or app-plan) block with the fix step(s) to continue, or the "
+                            "text 'give up'. Do NOT emit another ```context-fetch block."
+                        )})
                         _attempt -= 1
                         continue
                 # Read-only web-tool loop (research may loop until confident).
@@ -1065,6 +1091,25 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
 
     if action_type == "add_model":
         url = str(action.get("url") or "").strip()
+        # REPAIRED-LINK RETRY (2026-11-02, seen live with Gemma 4): a dead URL
+        # kicks off a BACKGROUND repair that SAVES the working link to the
+        # recipe library, but a retry of this same step used to replay the
+        # step's ORIGINAL (dead) link — the run then failed after four
+        # consecutive failures even though a working link existed. When this
+        # step's URL is a known-dead link and the library now holds a
+        # DIFFERENT, non-dead URL for the same file, use the repaired link.
+        _repair_fn = str(action.get("filename") or "").strip()
+        if _repair_fn and url in _KNOWN_DEAD_URLS:
+            try:
+                from backend.recipe_library import load_library as _load_lib
+                _lib_url = str(((_load_lib().get("models", {}) or {}).get(_repair_fn) or {}).get("url") or "").strip()
+            except Exception as _lib_exc:
+                _lib_url = ""
+                logger.debug("[AgentLoop] repaired-URL lookup failed for '%s': %s", _repair_fn, _lib_exc)
+            if (_lib_url and _lib_url != url and _lib_url.startswith(("http://", "https://"))
+                    and _lib_url not in _KNOWN_DEAD_URLS):
+                logger.info("[AgentLoop] add_model '%s': the step URL is known dead — retrying with the repaired library URL instead: %.100s", _repair_fn, _lib_url)
+                url = _lib_url
         if not url.startswith(("http://", "https://")):
             raise RuntimeError(f"'{url[:60]}' is not a real download link. Never queue a placeholder.")
         # PLACEHOLDER-URL GUARD (live-confirmed BUG-#2, e2e 2026-09-02): the
