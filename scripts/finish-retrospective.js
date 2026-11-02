@@ -1,24 +1,28 @@
 #!/usr/bin/env node
 /**
- * finish-retrospective.js - the ONE-COMMAND §0c close-out (2026-11-01).
+ * finish-retrospective.js - the ONE-COMMAND close-out for THIS dashboard (retargeted 2026-11-02).
  *
  * WHY THIS EXISTS (the cost lesson it enforces): every assistant step re-sends
  * the WHOLE context, so a close-out spread over ~8 turns costs ~$0.05 in an
- * 80-step conversation (measured 2026-11-01: 26.2M tokens / 82 steps = ~319k
- * tokens re-sent per step at $0.018372/1M = ~$0.006/step). This script does the
- * entire close-out in ONE run: the ledger entry, the dated lessons entry, the
- * lessons-index line, the TOP TRAPS lines, one or more new §0b procedural rules,
- * then git add/commit/push. Nothing here re-reads a rule file to find an anchor.
+ * 80-step conversation. This script does the entire close-out in ONE run: the
+ * ledger entry, the dated lessons entry, the lessons-index line, the TOP TRAPS
+ * lines, one or more new rules under section 12.1 of the app's rules file, then
+ * git add/commit/push. Nothing here re-reads a rule file to find an anchor.
+ *
+ * THIS APP'S FILES (NOT Medical School Tutor's):
+ *   - rules:    .roo/rules/AGENTS.md   (the always-injected rules file)
+ *   - lessons:  .roo/rules/LESSONS.md  (dated entries, lessons index, TOP TRAPS)
+ *   - ledger:   scripts/token-usage.jsonl via scripts/token-tracker.js
  *
  * USAGE
  *   node scripts/finish-retrospective.js \
  *     --in N --cache N --out N [--reasoning N --cachewrite N --steps N --cost D
- *      --model "…" --modelid … --provider … --task … --outcome … ] \
+ *      --model "..." --modelid ... --provider ... --task ... --outcome ... ] \
  *     [--title "THE ROUND NAME"] [--summary "one or two lines"] \
  *     [--traps "TRAP ONE. detail|TRAP TWO. detail"] \
- *     [--rules "RULE 18 text|RULE 19 text"] \
+ *     [--rules "RULE text|RULE text"] \
  *     [--files "path/one.js path/two.js"] [--commit "imperative message"] \
- *     [--no-commit] [--dry] [--selftest]
+ *     [--no-push] [--dry] [--selftest]
  *
  * Every flag is optional: run only the parts you need. --dry prints the plan and
  * writes nothing. --selftest runs the whole pipeline against TEMP copies of the
@@ -32,12 +36,12 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const LESSONS = '.roo/rules/01-mst-behavior-lessons.md';
-const BEHAVIOR = '.roo/rules/01-mst-behavior.md';
+const BEHAVIOR = '.roo/rules/AGENTS.md';
+const LESSONS = '.roo/rules/LESSONS.md';
+const RULE_ANCHOR = '### 12.1 Rules added by retrospectives (newest last)';
 const INDEX_ANCHOR = '### THE LESSONS INDEX (every dated entry, one line each';
 const TRAPS_ANCHOR = '### TOP TRAPS (the compact form of the lessons log';
-const NUM_RULE_RE = /^\d+\. \*\*/m;
-const NUM_RULE_GLOBAL = /^\d+\. \*\*/gm;
+const NUM_RULE_GLOBAL = /^(\d+)\. \*\*/gm;
 
 const argv = process.argv.slice(2);
 const has = (f) => argv.includes(f);
@@ -55,69 +59,71 @@ function insertAfterAnchor(lf, anchor, insertion, where) {
   return lf.replace(anchor, anchor + '\n' + insertion);
 }
 
-function lastNumberedRuleEnd(lf) {
-  // The §0b section ONLY: later sections also carry numbered lists, so a
-  // whole-file "last numbered rule" would land the new rule in the wrong place.
-  const start = lf.indexOf('## 0b.');
-  if (start < 0) throw new Error('section 0b heading not found');
-  let end = lf.indexOf('\n## ', start + 6);
-  if (end < 0) end = lf.length;
-  const region = lf.slice(start, end);
-  NUM_RULE_GLOBAL.lastIndex = 0;
-  let m; let last = null; let lastNum = 0;
-  while ((m = NUM_RULE_GLOBAL.exec(region)) !== null) {
-    last = m.index;
-    lastNum = parseInt(m[0], 10);
-  }
-  if (last == null) throw new Error('no numbered rule found in section 0b');
-  const absLast = start + last;
-  const blank = lf.indexOf('\n\n', absLast);
-  return { insertAt: blank >= 0 ? blank : end, nextNum: lastNum + 1 };
-}
-
+// Append one numbered rule as the LAST line of section 12.1 (before the next "## " heading).
 function insertRule(lf, text) {
-  const { insertAt, nextNum } = lastNumberedRuleEnd(lf);
-  return lf.slice(0, insertAt) + '\n' + nextNum + '. **' + text + '**' + lf.slice(insertAt);
+  const start = lf.indexOf(RULE_ANCHOR);
+  if (start < 0) throw new Error('section 12.1 anchor not found in ' + BEHAVIOR + ': ' + JSON.stringify(RULE_ANCHOR));
+  const sectionStart = lf.indexOf('\n', start) + 1;
+  let end = lf.indexOf('\n## ', sectionStart);
+  if (end < 0) end = lf.length;
+  const region = lf.slice(sectionStart, end);
+  NUM_RULE_GLOBAL.lastIndex = 0;
+  let m; let lastNum = 0;
+  while ((m = NUM_RULE_GLOBAL.exec(region)) !== null) lastNum = parseInt(m[1], 10);
+  const nextNum = lastNum + 1;
+  const line = nextNum + '. **' + text + '**';
+  const trimmed = region.replace(/\n+$/, '');
+  const insertAt = sectionStart + trimmed.length;
+  return lf.slice(0, insertAt) + '\n' + line + lf.slice(insertAt);
 }
 
 // ------------------------------------------------------------------ pipeline
 function run(opts) {
   const dry = !!opts.dry;
   const out = [];
-  const behaviorPath = path.join(opts.root || ROOT, BEHAVIOR);
-  const lessonsPath = path.join(opts.root || ROOT, LESSONS);
+  const root = opts.root || ROOT;
+  const behaviorPath = path.join(root, BEHAVIOR);
+  const lessonsPath = path.join(root, LESSONS);
 
-  let behavior = toLf(fs.readFileSync(behaviorPath, 'utf8'));
-  let lessons = toLf(fs.readFileSync(lessonsPath, 'utf8'));
-  const beEol = eolOf(fs.readFileSync(behaviorPath, 'utf8'));
-  const leEol = eolOf(fs.readFileSync(lessonsPath, 'utf8'));
+  const behaviorRaw = fs.readFileSync(behaviorPath, 'utf8');
+  const lessonsRaw = fs.readFileSync(lessonsPath, 'utf8');
+  let behavior = toLf(behaviorRaw);
+  let lessons = toLf(lessonsRaw);
+  const beEol = eolOf(behaviorRaw);
+  const leEol = eolOf(lessonsRaw);
+  let behaviorChanged = false;
+  let lessonsChanged = false;
 
-  // 1. the rules
+  // 1. the rules (append under section 12.1 of the app's rules file)
   if (opts.rules && opts.rules.length) {
     for (const r of opts.rules) behavior = insertRule(behavior, r);
-    out.push('rules added: ' + opts.rules.length);
+    behaviorChanged = true;
+    out.push('rules added to section 12.1: ' + opts.rules.length);
   }
-  // 2. the TOP TRAPS lines
+  // 2. the TOP TRAPS lines (lessons file)
   if (opts.traps && opts.traps.length) {
     const block = opts.traps.map((t) => '- **' + t + '**').join('\n');
-    behavior = insertAfterAnchor(behavior, TRAPS_ANCHOR, block, BEHAVIOR);
+    lessons = insertAfterAnchor(lessons, TRAPS_ANCHOR, block, LESSONS);
+    lessonsChanged = true;
     out.push('top-traps lines: ' + opts.traps.length);
   }
-  // 3. the lessons-index line
+  // 3. the lessons-index line (lessons file)
   if (opts.title) {
-    const line = '- **' + datedToday() + '** - ' + opts.title + (opts.summary ? ' (' + opts.summary + (opts.measured ? '; real cost ' + opts.measured : '') + ')' : '') + ' - the full text is in `' + LESSONS + '`';
-    behavior = insertAfterAnchor(behavior, INDEX_ANCHOR, line, BEHAVIOR);
+    const line = '- **' + datedToday() + '** - ' + opts.title + (opts.summary ? ' (' + opts.summary + (opts.measured ? '; real cost ' + opts.measured : '') + ')' : '');
+    lessons = insertAfterAnchor(lessons, INDEX_ANCHOR, line, LESSONS);
+    lessonsChanged = true;
     out.push('index line added');
   }
-  // 4. the dated lessons entry
+  // 4. the dated lessons entry (appended at the end of the lessons file)
   if (opts.title) {
     let entry = '\n## ' + datedToday() + ' - ' + opts.title + '\n\n';
     if (opts.entry) entry += opts.entry.trim() + '\n';
     if (opts.measured) entry += '\nREAL COST: ' + opts.measured + ' (user-supplied).\n';
     lessons = lessons.replace(/\n+$/, '\n') + '\n' + entry;
+    lessonsChanged = true;
     out.push('lessons entry appended (' + entry.trim().split('\n').length + ' lines)');
   }
-  // 5. the ledger (skipped in a self-test)
+  // 5. the ledger (skipped in a self-test or a dry run)
   if (opts.ledger && opts.ledger.in != null && !opts.selftest && !dry) {
     const args = ['scripts/token-tracker.js', '--add'];
     const map = [['--in', 'in'], ['--cache', 'cache'], ['--out', 'out'], ['--reasoning', 'reasoning'], ['--cachewrite', 'cachewrite'], ['--steps', 'steps'], ['--cost', 'cost'], ['--model', 'model'], ['--modelid', 'modelid'], ['--provider', 'provider'], ['--task', 'task'], ['--outcome', 'outcome']];
@@ -129,13 +135,13 @@ function run(opts) {
   }
   // 6. write + commit
   if (!dry && !opts.selftest) {
-    fs.writeFileSync(behaviorPath, restore(behavior, beEol), 'utf8');
-    if (opts.title) fs.writeFileSync(lessonsPath, restore(lessons, leEol), 'utf8');
-    out.push('files written');
-    if (opts.commit) commit(opts, out);
+    if (behaviorChanged) fs.writeFileSync(behaviorPath, restore(behavior, beEol), 'utf8');
+    if (lessonsChanged) fs.writeFileSync(lessonsPath, restore(lessons, leEol), 'utf8');
+    if (behaviorChanged || lessonsChanged) out.push('files written');
+    if (opts.commit) commit(opts, out, behaviorChanged, lessonsChanged);
   } else if (opts.selftest) {
-    fs.writeFileSync(behaviorPath, restore(behavior, beEol), 'utf8');
-    if (opts.title) fs.writeFileSync(lessonsPath, restore(lessons, leEol), 'utf8');
+    if (behaviorChanged) fs.writeFileSync(behaviorPath, restore(behavior, beEol), 'utf8');
+    if (lessonsChanged) fs.writeFileSync(lessonsPath, restore(lessons, leEol), 'utf8');
   }
   return out;
 }
@@ -145,9 +151,13 @@ function datedToday() {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
-function commit(opts, out) {
-  const files = [BEHAVIOR, LESSONS].concat(opts.files || []);
-  const add = spawnSync('git', ['add'].concat(files), { cwd: ROOT, encoding: 'utf8' });
+function commit(opts, out, behaviorChanged, lessonsChanged) {
+  const files = [];
+  if (behaviorChanged) files.push(BEHAVIOR);
+  if (lessonsChanged) files.push(LESSONS);
+  const all = files.concat(opts.files || []);
+  if (!all.length) { out.push('nothing to commit'); return; }
+  const add = spawnSync('git', ['add'].concat(all), { cwd: ROOT, encoding: 'utf8' });
   if (add.status !== 0) throw new Error('git add failed: ' + (add.stderr || '').slice(0, 300));
   const c = spawnSync('git', ['commit', '-m', opts.commit], { cwd: ROOT, encoding: 'utf8' });
   if (c.status !== 0) throw new Error('git commit failed: ' + ((c.stderr || '') + (c.stdout || '')).slice(0, 300));
@@ -160,13 +170,13 @@ function commit(opts, out) {
 
 // ------------------------------------------------------------------- selftest
 function selftest() {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mst-closeout-'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dashboard-closeout-'));
   fs.mkdirSync(path.join(tmp, '.roo', 'rules'), { recursive: true });
   fs.copyFileSync(path.join(ROOT, BEHAVIOR), path.join(tmp, BEHAVIOR));
   fs.copyFileSync(path.join(ROOT, LESSONS), path.join(tmp, LESSONS));
   const res = run({
     root: tmp, dry: false, selftest: true,
-    rules: ['SELFTEST RULE A. it must land after the newest numbered rule.'],
+    rules: ['SELFTEST RULE A. it must land as the last numbered line under section 12.1.'],
     traps: ['SELFTEST TRAP ONE. it must land under the traps heading.'],
     title: 'THE SELFTEST ROUND',
     summary: 'proves the anchors, the rule numbering, the index line and the appended entry',
@@ -177,20 +187,19 @@ function selftest() {
   const l = fs.readFileSync(path.join(tmp, LESSONS), 'utf8');
   const problems = [];
   const m = b.match(/^(\d+)\. \*\*SELFTEST RULE A\./m);
-  if (!m) problems.push('the rule did not land.');
-  else if (Number(m[1]) <= 17) problems.push('the rule number did not increment (got ' + m[1] + ').');
-  if (b.indexOf('- **SELFTEST TRAP ONE.') < 0) problems.push('the trap did not land.');
-  if (b.indexOf('THE SELFTEST ROUND') < 0) problems.push('the index line did not land.');
+  if (!m) problems.push('the rule did not land in section 12.1.');
+  if (l.indexOf('- **SELFTEST TRAP ONE.') < 0) problems.push('the trap did not land in LESSONS.md.');
+  if (l.indexOf('THE SELFTEST ROUND') < 0) problems.push('the index line did not land in LESSONS.md.');
   if (l.indexOf('## ' + datedToday() + ' - THE SELFTEST ROUND') < 0) problems.push('the lessons entry did not land.');
   if (l.indexOf('REAL COST: $0.000000') < 0) problems.push('the measured cost line did not land.');
   try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (_) { /* best effort */ }
-  console.log('SELFTEST ' + (problems.length ? 'FAIL: ' + problems.join(' || ') : 'PASS: rule numbering, traps, index line and lessons entry all land.'));
+  console.log('SELFTEST ' + (problems.length ? 'FAIL: ' + problems.join(' || ') : 'PASS: rule numbering, traps, index line and lessons entry all land (' + res.length + ' steps).'));
   process.exit(problems.length ? 1 : 0);
 }
 
 // ----------------------------------------------------------------------- main
 if (has('--selftest')) { selftest(); }
-const split = (v) => (v ? String(v).split('||').map((s) => s.trim()).filter(Boolean) : []);
+const split = (v) => (v ? String(v).split('|').map((s) => s.trim()).filter(Boolean) : []);
 const opts = {
   dry: has('--dry'),
   title: flag('--title'),

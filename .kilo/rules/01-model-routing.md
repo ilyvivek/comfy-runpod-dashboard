@@ -1,8 +1,9 @@
 # Kilo Model & Provider Routing (ALWAYS APPLY)
 
 This file governs HOW the model and provider are chosen, and is the companion to
-the cost & quality mandate in `.roo/rules/01-mst-behavior.md` §0b. It is loaded
-automatically in every session, in every agent.
+the cheapest-model trigger and the cost & quality confirmation sentence in
+`.roo/rules/AGENTS.md` §25.1–§25.2. It is NOT injected automatically — read it on
+demand when a task needs the full routing procedure.
 
 ---
 

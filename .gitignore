@@ -64,6 +64,7 @@ reports/
 
 # Token-usage ledger + its rotation backups (machine-local cost data)
 scripts/token-usage.jsonl
+scripts/token-usage.jsonl.bak-*
 scripts/ledger-backups/
 
 # Copied MST screen-recorder run output (gnb/d2l/aistudio artifacts — 266 MB,

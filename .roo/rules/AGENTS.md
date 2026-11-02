@@ -59,6 +59,7 @@ The user is **NOT a coder**. Every explanation, log message, test instruction, e
 - **REBUILD AFTER CHANGES (standing rule, 2026-08; HARDENED 2026-08-31, user mandate):** the user runs the PACKAGED EXE, not the source. After ANY change to backend/, frontend/, workflows/, or anything the exe bundles, RUN `scripts\build_exe.bat` IN THE SAME TASK before reporting completion — pushing code alone leaves the user running stale behavior. Verify the build finished OK; if it cannot run (e.g. no PyInstaller in this environment), say so explicitly in the completion summary.
 - **REBUILD IS A COMPLETION GATE (added 2026-08-31, user mandate — "always rebuild the exe whenever you make a mod"):** the exe rebuild is a NON-OPTIONAL step of EVERY task that modifies any bundled file. It is NOT a "nice to have" that can be skipped or deferred. The completion summary MUST state the build result explicitly (e.g. "exe rebuilt OK: dist\ComfyRunPodDashboard.exe"). If the completion summary does not mention the rebuild, the task is NOT complete. Treat "did I rebuild the exe?" as a mandatory checklist item alongside "did I commit and push?" — both must be answered YES before reporting done.
 - **BUILD ONCE, AT THE END (added 2026-08-28, user mandate):** the exe bundles backend/, frontend/, workflows/, AND the assistant knowledge/guidelines files. To avoid rebuilding the exe multiple times per task, make ALL code + knowledge + doc edits FIRST, then run `scripts\build_exe.bat` exactly ONCE at the end (just before commit/push). Do NOT build mid-task and then edit a bundled file (e.g. `assistant_knowledge.md`) afterward — that forces a second build. If you catch yourself about to edit a bundled file after already building, finish the edit and rebuild once more, but avoid this pattern going forward.
+- **LONG-RUNNING COMMANDS USE THE `background_process` TOOL, NOT THE SHELL (user mandate 2026-11-01, seen live):** this environment's `bash` call hard-caps at about 120 s and IGNORES its own `timeout` value — a PyInstaller build ran with no timeout and died, and a run that DID pass `timeout: 1200000` still died at 120 s. Anything that may exceed ~100 s — `scripts\build_exe.bat`, the test harness, long test runs, long downloads — starts with `background_process` `start` (servers/watchers) or `monitor` (builds and runs that finish on their own) from the FIRST attempt, or is split into under-two-minute groups. A killed run is NOT evidence: do not quote a partial build or a partial harness run. Every kill is followed immediately by an app + pod cleanup check (a killed harness can orphan the app AND a billing RunPod pod). Never block on a sleep to wait for a build — use `background_process monitor`.
 - **NUKE build\ AND THE EXE BEFORE REBUILDING (added 2026-09-01, user mandate — stale-pyc bug seen live on ag_ac2c63b0041f):** PyInstaller 6.x `--clean` does NOT always evict the per-module .pyc cache under `build\ComfyRunPodDashboard\localpycs\`. A patch was in source, committed, and the build reported `[OK] Build complete` with a fresh 20 MB exe — but the bundled `backend.agent_loop` STILL contained the OLD bytecode. The user hit the exact same `Object of type function is not JSON serializable` crash on the rebuilt exe. **Mandatory rebuild sequence:** (1) delete `build\` and `dist\ComfyRunPodDashboard.exe`, (2) run `scripts\build_exe.bat`, (3) confirm `scripts\verify_built_exe.py` printed its MARKERS IN BUNDLE line. If a rebuild looks successful but a behavior does not change, suspect a stale-pyc cache bug FIRST and run `scripts\verify_built_exe.py` manually before debugging any other code. **CRITICAL CLARIFICATION (added 2026-09-21, seen live):** NEVER delete the WHOLE `dist\` folder — it holds the user's LIVE data (`.env` with API keys, `recipe_library.json`, `model_tracking.json`, `model_blacklist.json`, `custom_node_registry.json`, the live `assistant_guidelines.md`/`assistant_knowledge.md`, `outputs/`, `civitai-red-downloads/`, `recipe_sources/`). Only `build\` (the PyInstaller cache where the stale .pyc lives) and the exe itself need deleting; PyInstaller recreates the exe. Deleting all of `dist\` would destroy the user's recipes, tracking, and secrets.
 
 - **BUILD-VERIFY MARKERS: the walker must recurse into TUPLE constants (added 2026-09-22, seen live):** `scripts/verify_built_exe.py` extracts string constants from the bundled module to prove the exe is not stale. CPython compiles a LIST LITERAL of constants as a single TUPLE constant + `BUILD_LIST`, so a marker whose string sits in a `lines += [...]` list (e.g. the bootstrap's `df -h` lines) is NOT directly in `co_consts` — the old walker skipped tuples and reported a FALSE "STALE BUNDLE" for a perfectly fresh exe. The walker now recurses into tuples/frozensets/lists. If a marker fails, check the walker BEFORE deleting `build/` and rebuilding.
@@ -102,6 +103,25 @@ Priority order: correctness first, future-AI visibility second, token savings th
 - After editing, re-read the edited region to verify what actually landed.
 - In long sessions with many prior edits, treat remembered content as STALE: re-read affected regions before editing near them again.
 - Account for every function, activity, and feature that exists currently — never remove anything without explicit instruction.
+
+## 6a. Read before you touch — the dashboard's own trigger table (replaces the deleted read-before-touch.ps1)
+
+The MST script `scripts/read-before-touch.ps1` was hard-wired to MST trigger tables and always returned no matches here, so it is DELETED. The requirement it enforced still applies, in words:
+
+**Before the first edit to a feature, name the feature in your reasoning, read its real source fully (not a remembered or truncated view), read the matching known facts in §18 and the matching TOP TRAPS in [`.roo/rules/LESSONS.md`](LESSONS.md), and say in the response which files and which traps you read.** "No matches" is not a reason to skip the read — it means you looked in the wrong place.
+
+Dashboard feature → what to read before touching it:
+
+- **Pod deploy, GPU ladder, terminate, idle watchdog, cooldowns** → [`backend/runpod_manager.py`](../backend/runpod_manager.py) + §18 RunPod facts; check `gpu_cooldowns.py`, `gpu_preferences.py`, `stall_history.py` when the change touches selection or stalls.
+- **Pod boot progress, stall thresholds, downloads** → [`backend/pod_status_helper.py`](../backend/pod_status_helper.py) + §5a (stall thresholds are FINAL) + §18 boot-progress facts.
+- **Generation queue, LoRA wiring, workflow submission** → [`backend/generation_queue.py`](../backend/generation_queue.py), [`backend/comfy_client.py`](../backend/comfy_client.py), and the template under [`workflows/`](../workflows/) that the queue loads.
+- **Assistant chat, snapshots, fetchers, action blocks** → [`backend/assistant.py`](../backend/assistant.py), [`backend/context_fetchers.py`](../backend/context_fetchers.py), [`backend/agent_loop.py`](../backend/agent_loop.py) + §19.6 (no Tier-0 size cap) + §21 (instruction-first).
+- **Anything the built-in AI reads** → [`backend/assistant_knowledge.md`](../backend/assistant_knowledge.md), [`backend/assistant_guidelines.md`](../backend/assistant_guidelines.md) and their live `dist/` copies + §18's LIVE-DATA and NO-EXAMPLES facts.
+- **Any UI change** → [`frontend/app.js`](../frontend/app.js), [`frontend/index.html`](../frontend/index.html), [`frontend/style.css`](../frontend/style.css) + the CSS pitfalls and overlay `[hidden]` facts in §6.
+- **Civitai lookups and the browser bridge** → [`backend/civitai.py`](../backend/civitai.py), [`frontend/civitai_red_bridge.js`](../frontend/civitai_red_bridge.js) + §18's Civitai API facts.
+- **Builds and the harness** → [`scripts/build_exe.bat`](../scripts/build_exe.bat), [`scripts/test/`](../scripts/test/) + §4, §19, and §22–§23.
+
+If the feature you are about to touch is not on this list, treat that as a gap: read the files first, then add its row here in the same task so the next session has the pointer.
 
 ## 7. Diagnosis BEFORE planning — 100% confidence required
 
@@ -176,6 +196,12 @@ Whenever you complete a task, you MUST automatically look back through the conve
 2. Did your behavior deviate from what the user expected? Did anything cause confusion?
 3. If you had difficulty with ANYTHING, adjust THIS rules file in the same task so it does not happen again — add a rule, tighten an existing one, or record a new known fact (Section 13).
 4. Report briefly in the completion summary: what was reviewed, what (if anything) was changed in these rules, and what remains uncertain for future sessions to watch.
+5. **MEASURE (mandatory, user mandate 2026-11-02):** end the review with ONE `MEASURE:` line carrying the REAL numbers from the user's pasted usage block — steps, input, cache-read, cache-write, output, reasoning, cache-hit rate and dollars — then one sentence on what went well and one on what to change. The same numbers go into the ledger entry in §25.3. NEVER invent or estimate them; if the user has not pasted a usage block, ASK for it and say the MEASURE is pending. A review without the MEASURE line is incomplete.
+
+### 12.1 Rules added by retrospectives (newest last)
+
+The close-out script (§25.4) appends a rule here when a retrospective decides one is needed. Keep each entry one numbered line naming the behavior and the evidence date. This list is empty on 2026-11-02 — the MST-era retrospective rules were not carried over.
+1. **A PORTED BEHAVIOR'S MST SCRIPT IS DEAD WEIGHT ONCE THIS FILE CARRIES THE BEHAVIOR - delete the script in the same task instead of leaving a second copy to drift.**
 
 ## 13. External identifiers — verify before relying on them
 
@@ -258,6 +284,7 @@ The Playwright UI test harness lives in [`scripts/test/`](../scripts/test/) (mir
 - **Driver modes:** (A) WebView2 CDP — the harness launches the app with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 --remote-allow-origins=*` and Playwright attaches to the ACTUAL app window via `chromium.connect_over_cdp` (note: `connect_over_cdp`, NOT `connect_over_endpoint` — that method does not exist in this Playwright version). (B) Browser fallback — a Chromium browser at `http://127.0.0.1:8777/` (same UI the exe serves). The report states which mode was used.
 - **Log watching:** the app logs to `dist/dashboard.log` (exe) or `dashboard.log` (source). The `LogWatcher` tails the file (polling, Windows file-lock safe), parses `YYYY-MM-DD HH:MM:SS,mmm TZ [Logger] LEVEL: message`, and exposes `wait_for(substring)`, `wait_for_any([...])`, `dump_last(n)`.
 - **The 5-minute cap** starts the moment the prompt is sent (click Send) and is the OUTER bound. On timeout the harness terminates the pod and FAILS with evidence.
+- **EVERY HARNESS RUN GOES THROUGH `background_process` (user mandate 2026-11-01, seen live):** a harness run is minutes long and this environment's `bash` call hard-caps at about 120 s regardless of the `timeout` value passed. Start the run with `background_process` `monitor` — `.\venv\Scripts\python.exe scripts\test\run.py [case-name]` — and read the retained output when it exits. A run killed at 120 s leaves the app launched and the pod billing, and a partial run is NOT evidence: never quote one. After ANY kill, check for a leftover app process and a leftover RunPod pod before doing anything else. The same rule covers a single long case: split the case list into under-two-minute groups rather than letting the shell kill the run mid-case.
 
 ### 19.2 CRITICAL WebView2 UI quirks (each caused a real failure — do not re-diagnose)
 
@@ -378,3 +405,66 @@ More detailed per-item information (evidence excerpts, test steps, explanations)
 - **STATUS: NO EDITING WINDOW. The AI may edit, build, and push at any hour.** The previous rule told the AI to REFUSE app edits outside 6:00pm–9:00pm America/Chicago. The user removed that restriction on 2026-11-02 because it was blocking daytime mods and slowing every task.
 - **The app's own time-lock code is unchanged and currently 24-hour.** `backend/time_lock.py` has `WINDOW_START_HOUR = 0` and `WINDOW_END_HOUR = 24`, so the app never locks and the end-of-window pod sweep never fires. Setting those two constants back to `18` and `21` restores the 6pm–9pm app lock; nothing else changes.
 - **To restore the removed AI editing rule**, recover the previous text from git history: commit `99e427e` added it (also present in every commit up to and including the commit that precedes this removal). `git show 99e427e:.roo/rules/AGENTS.md` prints the original section. Re-paste it here to bring the rule back.
+
+---
+
+## 25. Cheapest-model trigger, cost tracking and retrospective close-out — MST's behaviors rewritten in THIS project's own files (user mandate 2026-11-02)
+
+The user copied the Medical School Tutor BEHAVIORS over in spirit, not in wording. They must happen here, in Kilo's own tools and in this app's own files. Nothing in this section points at an MST file.
+
+### 25.1 CHEAPEST-MODEL TRIGGER — runs ONLY when the user asks (exact)
+
+Trigger phrases: "cheapest model", "find the cheapest model", "what's the cheapest endpoint", or a clear variant. When the user does NOT say one of those, skip this whole block: no price check, no config write, no model name, no stop-and-wait. Do the requested work and give the confirmation sentence in §25.2.
+
+When the user DOES ask, do exactly this and nothing else until step 6:
+
+1. Run `bash` → `powershell -ExecutionPolicy Bypass -File .kilo/tools/cheapest-model.ps1` from the project root. It prices every listed model against the REAL per-conversation averages in `scripts/token-usage.jsonl`.
+2. Run `bash` → `node scripts/model-probe.js` for the live endpoint prices and capability flags.
+3. Report the winner under BOTH bases — the RATE basis (price per 1M tokens) and the MEASURED basis (real dollars per conversation from the ledger). Recommend the model that wins both; when they split, say which wins which and why. For the full routing procedure, `read` `.kilo/rules/01-model-routing.md` §3 at that point — it is NOT injected, so open it on demand.
+4. If the winner changed, write the winning model + provider into BOTH `.kilo/kilo.jsonc` and `kilo.json` at the project root. Keep those two files byte-identical — the VS Code extension reads `kilo.json`.
+5. In the first visible response state the model, the endpoint slug, the $/1M input and output prices, and this sentence exactly: "pick it in the model picker (Ctrl+P → Models, or /models) to use it now."
+6. STOP and WAIT for the user to confirm the selection. Do NOT read files, search, plan, or edit before that confirmation — the work must not run on the old, more expensive model while the user is still switching.
+
+**THE MODEL PICKER IS USER-INTERACTIVE.** You wrote the config; the user picks the model in the interface. Never claim you switched the model.
+
+### 25.2 COST & QUALITY CONFIRMATION — one sentence, every conversation
+
+Every conversation opens with one short plain-English sentence confirming: batched reads, one planned pass, batched verification, one rebuild/commit, correctness always ahead of token savings, and that you will read and NAME the read-before-touching material (§6a) for every feature you touch. Cost is always second to quality. This sentence is required whether or not the cheapest-model check ran.
+
+### 25.3 END-OF-TASK LEDGER ENTRY — where the numbers come from
+
+The AI cannot see the real token meter. The ONLY valid source is the usage block the user pastes, which looks like:
+`128 steps · $0.44617 · In 4,328,286 · Out 39,528 · Reason 169,866 · Cache R 44,329,994 · W 0 · Hit Rate 91.1%`
+Read it as: steps = 128, dollars = 0.44617, input = 4328286, output = 39528, reasoning = 169866, cache-read = 44329994, cache-write = 0. NEVER invent, estimate or round these numbers — a guessed number poisons every later "cheapest model" answer. If the user has not pasted a block, ASK for the tokens and the price before writing anything. A task with no usage block gets NO ledger entry and the close-out says so.
+
+**TWO SEPARATE SETS OF RECORDS — NEVER MIX THE PROJECTS.** This project's cost ledger is [`scripts/token-usage.jsonl`](../scripts/token-usage.jsonl) with backups in `scripts/ledger-backups/`; both are gitignored and machine-local. This project's dated lessons and TOP TRAPS live in [`.roo/rules/LESSONS.md`](LESSONS.md); known project facts stay in §18 of this file. NEVER read from or write to the MST project's ledger or its `.roo/rules/01-mst-behavior-lessons.md` — those records describe a different app and would corrupt both sets of averages.
+
+**WRITE THE LEDGER ENTRY WITH THE TRACKER** (one entry per task):
+
+```
+node scripts/token-tracker.js --add --in N --cache N --out N --reasoning N --cachewrite N --steps N --cost D --model "DeepSeek V4.1 Flash" --modelid deepseek/deepseek-v4.1-flash --provider <endpoint slug> --task "<short task label>" --outcome <success|pending-verification|verified> --note "<one line: what shipped>"
+```
+
+The tracker reads the model from `.kilo/kilo.jsonc` when `--model` is omitted and backs the ledger up before every write. Reasoning is billed at the completion rate — always pass it. Get the endpoint slug from the provider column of the price check or the `--report` output; combine provider + quantization (`streamlake/fp8`, not `streamlake`).
+
+- **NEVER CLEAR THE LEDGER** unless the user explicitly says so ("clear the token tracking", "start the ledger fresh"). `--clear` refuses without `--confirm` for this reason. Size is never a reason to wipe it.
+
+- **READ IT BACK WHEN THE USER ASKS ABOUT COST.** `node scripts/token-tracker.js --report` prints the per-model averages (tokens, steps, dollars per conversation). Answer "what's cheapest" from those REAL numbers plus the live endpoint prices from `node scripts/model-probe.js` — never from a guess. Compare like-for-like with `--by-task`, because a model used for only one kind of work has an average that reflects the tasks, not the model.
+
+### 25.4 THE ONE-COMMAND CLOSE-OUT — do not spread it across turns
+
+Run the close-out ONCE per task, as ONE `bash` call, from the project root:
+
+```
+node scripts/finish-retrospective.js --in N --cache N --out N --reasoning N --cachewrite N --steps N --cost D --model "…" --modelid … --provider … --task "…" --outcome … --title "THE ROUND NAME" --summary "one or two lines" --traps "TRAP ONE|TRAP TWO" --rules "the new rule text" --files "path/one.js path/two.js" --commit "<imperative message>"
+```
+
+It writes the ledger entry, the dated lessons entry, the index line and the TOP TRAPS lines into `.roo/rules/LESSONS.md`, appends any new rule to §12.1 of this file, then commits and pushes. Every flag is optional — run only the parts you need. `--dry` prints the plan and writes nothing; `--selftest` proves the anchors against temp copies without touching the ledger or git. WHY ONE CALL: cost is steps times context size — a close-out spread over ~8 turns costs about $0.05 in an 80-step conversation. Keep the chat receipt under about 150 words; the detail belongs in the lessons file.
+
+### 25.5 RETROSPECTIVE AND LESSONS — §12 carries the MEASURE, LESSONS.md carries the history
+
+- **THE RETROSPECTIVE IS §12 AND IT ENDS WITH THE MEASURE.** The §12 self-review must end with a MEASURE line carrying the same real numbers — steps, input, cache-read, cache-write, output, reasoning, hit rate, dollars — plus one sentence on what went well and one on what to change. It is the same usage block as the ledger entry; write it once and use it twice.
+- **DATED LESSONS AND TOP TRAPS LIVE IN [`.roo/rules/LESSONS.md`](LESSONS.md)** — read its TOP TRAPS section before touching a feature that has a recorded trap, and append through the close-out script. Known project facts stay in §18 of this file. LESSONS.md is NOT in the instructions array (not every task needs it); open it on demand, exactly like `.kilo/rules/01-model-routing.md`.
+- **IF SOMETHING WENT WRONG, ADJUST THIS FILE IN THE SAME TASK (§12 item 3):** add a rule under §12.1, tighten an existing rule, or record a known fact in §18.
+
+- **RULES-ONLY CHANGES NEED NO REBUILD.** A change to this file, `AGENTS.md`, `kilo.json`, `.kilo/kilo.jsonc`, or `.gitignore` is not bundled into the exe. Only `frontend/`, `backend/assistant_knowledge.md`, `backend/assistant_guidelines.md`, `backend/open_questions.json`, `backend/custom_node_registry.json`, and `backend/pod_status_helper.py` are bundled — those require the rebuild gate in §4.
