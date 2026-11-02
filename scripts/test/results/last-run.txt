@@ -1,17 +1,10 @@
-Comfy RunPod Dashboard Test Harness - 2026-11-01 15:50:40 Central Standard Time
+Comfy RunPod Dashboard Test Harness - 2026-11-02 11:03:46 Central Standard Time
 ========================================================================
-PASS  ai_agent_generate.py -> 12/12 checks passed
-   OK   App boots and the frontend loads - Frontend logged 'Dashboard ready.'
-   OK   AI Assistant panel opens - Assistant panel opened (driver mode: webview2).
-   OK   AI model set to the env-file default (OPENROUTER_MODEL) - AI model set to the env default: deepseek/deepseek-v4.1-flash (server active=deepseek/deepseek-v4.1-flash).
-   OK   Prompt sent to the AI agent (5-minute timer starts here) - Prompt sent; AI replying with model deepseek/deepseek-v4.1-flash (5:00 timer running, 5 min).
-   OK   Endpoint auto-selected for the image turn (cheapest) - Auto endpoint selected for the image turn: model=deepseek/deepseek-v4.1-flash, endpoint=open-inference/fp4, mode=auto.
-   OK   AI proposes a plan and the agent run starts - Plan card appeared; agent run id: ag_725d4bc49f7d.
-   OK   Pod launched with the plain base image (pre-built image OFF) - Log shows 'Baked image DISABLED by the user toggle' - the plain base image was used (fast path).
-   OK   Pod booted quickly (ComfyUI ready) - ComfyUI booted in 69 s (target: under 240 s).
-   OK   Agent runs the plan autonomously (no approval cards) - Run ag_725d4bc49f7d finished autonomously: [AgentLoop] Run ag_725d4bc49f7d finished but the generation queue still has 1 job(s) - pod stays up until the queue drains.
-   OK   Image generated and saved to outputs/ - Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\Users\epicv\Documents\comfy-runpod-dashboard\dist\outputs\2026-11-01\155008_ComfyRunPod_00002_.png | Image landed in 287 s (within the 5-min cap).
-   OK   Agent run finished with status 'done' - Run ag_725d4bc49f7d finished with status 'done'.
-   OK   Diagnostic: the AI explains any improper context-fetch format - DIAGNOSTIC: no improper context-fetch format was emitted this run.
+PASS  assistant_recovery_guards.py -> 5/5 checks passed
+   OK   empty prompt steps rejected (fix 1) - empty prompt steps rejected; valid + aliased plans accepted
+   OK   no-progress helper (fix 3) - empty / all-zero / mixed / absent-count rounds classified correctly
+   OK   agent forced-final guard (fix 2) - agent _call_model has the cap/no-progress forced-final guard
+   OK   repaired-URL retry (fix 4) - add_model retries with the repaired library URL for a known-dead link
+   OK   chat loops gate on no-progress (fix 3) - both chat fetch loops gate and record no-progress
 
 Overall: 1/1 passed, 0 failed. Exit code 0.

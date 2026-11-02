@@ -145,7 +145,18 @@ async def _resolve_model_url(filename: str, model_type: str, old_url: str = "") 
     red_old = red_variant_url(old_url)
     if red_old:
         logger.info("[RecipeAuto] civitai.red variant of the old URL for '%s': %s", filename, red_old)
-        return {"url": red_old, "filename": filename}
+        try:
+            from backend.url_repair import verify_download_url
+            _red_check = await verify_download_url(red_old, model_type)
+        except Exception as exc:
+            logger.warning("[RecipeAuto] civitai.red variant verification for '%s' failed: %s", filename, exc)
+            _red_check = {"ok": True}
+        if _red_check.get("ok"):
+            return {"url": red_old, "filename": filename}
+        logger.warning(
+            "[RecipeAuto] civitai.red variant for '%s' is DEAD (%s) — continuing to the next source.",
+            filename, _red_check.get("detail"),
+        )
 
     # 1. A bare integer is a Civitai model id — resolve THAT model directly,
     #    returned as its civitai.red variant (red first, user mandate).

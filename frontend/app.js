@@ -2566,7 +2566,7 @@ function handleProgressEvent(event) {
         // appears right in the conversation as a card. It is ALREADY saved to
         // the gallery (every generation lands in the outputs folder) — the
         // card is a live preview that opens the full viewer on click.
-        appendInlineImageCards(data.files);
+        appendInlineImageCards(data.files, data.experiment_image_ids);
         pollStatus();
         // VIEWER FOCUS GUARD (user mandate 2026-09-24, Mods_to_make.md line 5):
         // when an image generates while the viewer is ALREADY open (e.g. the
@@ -5180,11 +5180,15 @@ async function sendExperimentFeedback() {
     }
     // 2) Fetch EVERY episode (the recipes behind the images).
     const parts = [
-        `[EXPERIMENT FEEDBACK — the user just reviewed this experiment's run batch in the Experiment Viewer and is giving ONE shared feedback on ${entries.length} image(s) at once. This is a conversation about the experiment, NOT a generation request — analyze ALL the listed images together, weigh their differences against the tested variable, and answer/propose guideline edits accordingly.]`,
+        `[EXPERIMENT FEEDBACK — the user just reviewed this experiment's run batch in the Experiment Viewer and is giving ONE shared feedback on ${entries.length} image(s) at once. This is a conversation about the experiment, NOT a generation request — weigh the listed recipes and per-image details against the tested variable, then answer and propose the guideline/model edits the results call for.]`,
     ];
     parts.push(`experiment group: ${group.group_id}${group.variable ? ` | variable tested: ${group.variable}` : ""}`);
     parts.push(`user feedback on this experiment (applies to ALL ${entries.length} listed images): "${note}"`);
-    if (entries.some((e) => e.dataUrl)) parts.push("the pictures are ATTACHED below, in the same order as listed here");
+    if (entries.some((e) => e.dataUrl)) {
+        parts.push("the pictures are ATTACHED below, in the same order as listed here - judge the pixels too");
+    } else {
+        parts.push("the pictures are NOT attached (the user did not tick \"Include the pictures\") - reason from the listed recipes and details ONLY and do not claim to have seen the images");
+    }
     let idx = 1;
     for (const e of entries) {
         parts.push(`--- IMAGE ${idx} of ${entries.length} (ID ${e.exp.image_id || "?"}${e.exp.role ? `, role: ${e.exp.role}` : ""}) ---`);
@@ -8123,11 +8127,21 @@ function initGpuOrderWindow() {
     if (ov) ov.addEventListener("click", (e) => { if (e.target === ov) ov.hidden = true; });
 }
 
-function appendInlineImageCards(files) {
+function appendInlineImageCards(files, imageIds) {
     const box = $("assistant-messages");
     if (!box || !Array.isArray(files) || !files.length) return;
+    // SHORT IMAGE ID IN THE CAPTION (user request 2026-11-02): when the
+    // generation carried experiment tags the backend assigns a 4-character
+    // image ID and broadcasts it alongside the file list, in the SAME order
+    // (backend/main.py generation_done -> experiment_image_ids). Show THAT in
+    // the bottom-left of the card instead of the long filename. The filename
+    // stays in the img alt/title and remains the gallery + viewer key, so
+    // nothing downstream changes. Ordinary generations send no IDs and keep
+    // showing the filename.
+    const ids = (Array.isArray(imageIds) && imageIds.length === files.length) ? imageIds : null;
     let added = 0;
-    for (const f of files) {
+    for (let fi = 0; fi < files.length; fi += 1) {
+        const f = files[fi];
         const path = String(f || "");
         const name = path.replace(/\\/g, "/").split("/").pop() || "";
         const url = outputUrlFromPath(path);
@@ -8142,7 +8156,9 @@ function appendInlineImageCards(files) {
         const cap = document.createElement("div");
         cap.className = "msg-image-caption";
         const left = document.createElement("span");
-        left.textContent = name;
+        const shortId = ids ? String(ids[fi] || "") : "";
+        left.textContent = shortId || name;
+        left.title = shortId ? `${shortId} - ${name}` : name;
         const right = document.createElement("span");
         right.className = "saved-note";
         right.textContent = "✓ saved to gallery";

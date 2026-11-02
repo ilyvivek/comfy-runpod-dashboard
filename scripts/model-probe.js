@@ -88,31 +88,43 @@ async function fetchCheapestEndpoint(model) {
     cwd: ROOT,
     encoding: 'utf8',
   });
-  // Output contains lines like:
-  // winner: deepseek/deepseek-v4-flash-0731 -> Baidu | deepseek/deepseek-v4-flash-20260731 [fp8]
-  // Need to extract the endpoint slug (e.g., "baidu/fp8")
+  // The winner line is:
+  //   winner: <model> -> <Provider Display Name> [<quant>]  ~$<cost>/conv ...
+  // The price check prints a DISPLAY name (e.g. "OpenInference"), which is NOT
+  // always the OpenRouter `tag` slug (it must be "open-inference"). Resolve the
+  // authoritative slug from the endpoints API by matching provider name +
+  // quantization, and only fall back to a normalized name if the API has no tag.
   const lines = out.toString().split('\n');
   for (const line of lines) {
-    if (line.includes('winner:') && line.includes('[') && line.includes(']')) {
-      const match = line.match(/\[([^\]]+)\]/);
-      if (match) {
-        // Convert "Baidu | model [fp8]" format to "baidu/fp8" slug
-        // The price check shows "Provider | model [quant]"
-        const providerPart = line.split('|')[0]?.trim().toLowerCase().replace(/\s+/g, '');
-        const quantMatch = line.match(/\[([^\]]+)\]/);
-        if (providerPart && quantMatch) {
-          return providerPart + '/' + quantMatch[1];
-        }
-      }
+    const win = line.match(/winner:\s*\S+\s*->\s*(.*?)\s*\[([^\]]+)\]/);
+    if (win) {
+      const providerName = win[1].trim();
+      const quant = win[2].trim();
+      try {
+        const eps = await fetchEndpoints(model);
+        const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+        const wantName = norm(providerName);
+        const wantQuant = String(quant).toLowerCase();
+        const byName = eps.filter((e) => norm(e.provider_name || e.name) === wantName);
+        const exact = byName.find((e) => String(e.quantization || '').toLowerCase() === wantQuant);
+        const chosen = exact || byName[0];
+        if (chosen && chosen.tag) return chosen.tag;
+      } catch (_) { /* fall through to the name-based slug */ }
+      const base = providerName.toLowerCase().replace(/[^a-z0-9]+/g, '');
+      const slug = base === 'openinference' ? 'open-inference' : base;
+      return slug + '/' + quant;
     }
   }
   return null;
 }
 
 async function fetchEndpoints(model) {
-  const r = await fetch('https://openrouter.ai/api/v1/models/' + model + '/endpoints', { headers: { Authorization: 'Bearer ' + KEY } });
+  // Encode the model id PER SEGMENT (a raw slash is the path separator, but
+  // encoding the WHOLE id 404s — .kilo/rules/01-model-routing.md §2).
+  const encoded = String(model).split('/').map(encodeURIComponent).join('/');
+  const r = await fetch('https://openrouter.ai/api/v1/models/' + encoded + '/endpoints', { headers: { Authorization: 'Bearer ' + KEY } });
   if (!r.ok) throw new Error('endpoints HTTP ' + r.status);
-  return (await r.json()).data.endpoints || [];
+  return ((await r.json()).data || {}).endpoints || [];
 }
 
 async function call(model, endpoint, messages, maxTokens) {

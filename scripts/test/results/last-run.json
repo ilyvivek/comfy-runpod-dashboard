@@ -1,72 +1,37 @@
 {
   "cases": [
     {
-      "name": "ai_agent_generate",
+      "name": "assistant_recovery_guards",
       "ok": true,
       "status": "PASS",
       "results": [
         {
-          "name": "App boots and the frontend loads",
+          "name": "empty prompt steps rejected (fix 1)",
           "ok": true,
-          "evidence": "Frontend logged 'Dashboard ready.'"
+          "evidence": "empty prompt steps rejected; valid + aliased plans accepted"
         },
         {
-          "name": "AI Assistant panel opens",
+          "name": "no-progress helper (fix 3)",
           "ok": true,
-          "evidence": "Assistant panel opened (driver mode: webview2)."
+          "evidence": "empty / all-zero / mixed / absent-count rounds classified correctly"
         },
         {
-          "name": "AI model set to the env-file default (OPENROUTER_MODEL)",
+          "name": "agent forced-final guard (fix 2)",
           "ok": true,
-          "evidence": "AI model set to the env default: deepseek/deepseek-v4.1-flash (server active=deepseek/deepseek-v4.1-flash)."
+          "evidence": "agent _call_model has the cap/no-progress forced-final guard"
         },
         {
-          "name": "Prompt sent to the AI agent (5-minute timer starts here)",
+          "name": "repaired-URL retry (fix 4)",
           "ok": true,
-          "evidence": "Prompt sent; AI replying with model deepseek/deepseek-v4.1-flash (5:00 timer running, 5 min)."
+          "evidence": "add_model retries with the repaired library URL for a known-dead link"
         },
         {
-          "name": "Endpoint auto-selected for the image turn (cheapest)",
+          "name": "chat loops gate on no-progress (fix 3)",
           "ok": true,
-          "evidence": "Auto endpoint selected for the image turn: model=deepseek/deepseek-v4.1-flash, endpoint=open-inference/fp4, mode=auto."
-        },
-        {
-          "name": "AI proposes a plan and the agent run starts",
-          "ok": true,
-          "evidence": "Plan card appeared; agent run id: ag_725d4bc49f7d."
-        },
-        {
-          "name": "Pod launched with the plain base image (pre-built image OFF)",
-          "ok": true,
-          "evidence": "Log shows 'Baked image DISABLED by the user toggle' \u2014 the plain base image was used (fast path)."
-        },
-        {
-          "name": "Pod booted quickly (ComfyUI ready)",
-          "ok": true,
-          "evidence": "ComfyUI booted in 69 s (target: under 240 s)."
-        },
-        {
-          "name": "Agent runs the plan autonomously (no approval cards)",
-          "ok": true,
-          "evidence": "Run ag_725d4bc49f7d finished autonomously: [AgentLoop] Run ag_725d4bc49f7d finished but the generation queue still has 1 job(s) \u2014 pod stays up until the queue drains."
-        },
-        {
-          "name": "Image generated and saved to outputs/",
-          "ok": true,
-          "evidence": "Log: [Frontend] Generation finished: 1 file(s) downloaded. | New output file: C:\\Users\\epicv\\Documents\\comfy-runpod-dashboard\\dist\\outputs\\2026-11-01\\155008_ComfyRunPod_00002_.png | Image landed in 287 s (within the 5-min cap)."
-        },
-        {
-          "name": "Agent run finished with status 'done'",
-          "ok": true,
-          "evidence": "Run ag_725d4bc49f7d finished with status 'done'."
-        },
-        {
-          "name": "Diagnostic: the AI explains any improper context-fetch format",
-          "ok": true,
-          "evidence": "DIAGNOSTIC: no improper context-fetch format was emitted this run."
+          "evidence": "both chat fetch loops gate and record no-progress"
         }
       ]
     }
   ],
-  "generated": "2026-11-01 15:50:40 Central Standard Time"
+  "generated": "2026-11-02 11:03:46 Central Standard Time"
 }

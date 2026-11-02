@@ -1311,6 +1311,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # holds the working official URL. Candidates are now verified and a
         # dead one falls through to the next source.
         ("resolver verify-and-continue (2026-09-25)", "continuing to HuggingFace/Civitai", "string"),
+        # 2026-11-01 (bug fix, seen live 13:33-13:34): the civitai.red twin was
+        # returned WITHOUT verification, so a dead red twin of a dead URL
+        # short-circuited the whole repair (the HF step that holds the working
+        # link was never reached). The red twin is now verified and a dead one
+        # falls through to the next source.
+        ("resolver red-variant verify-and-continue (2026-11-01)", "continuing to the next source", "string"),
     ],
     # 2026-09-24 (user request): GPU blacklist + boot-failure threshold.
     # 2026-09-27 (user mandate): the favorites list was REMOVED.
