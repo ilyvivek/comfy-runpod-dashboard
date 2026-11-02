@@ -1,0 +1,61 @@
+{
+  "key": "gnb-artifact-library-load",
+  "label": "NotebookLM - what the Studio artifact library looks like WHILE IT IS STILL LOADING",
+  "scriptKey": "gnb-artifact-library-load",
+  "summary": "A DIAGNOSTIC recording, run on 2026-10-21 for the user's report: \"A lot of the times, when the app starts or I click refresh and it opens GNB to download artifacts, it will close the page too early. Is it on a specific delay? It should not do this. Instead, it should wait until it sees that the studio/artifact library was loaded in DOM before closing.\" The log proves the app reads the artifact list 12-112 ms after the notebook page loads and routinely sees ZERO rows on a library that actually holds six - then it concludes \"nothing to download\" and kills Chrome. The fix needs to know what the Studio panel looks like WHILE the library is still loading, versus a library that has loaded and is genuinely empty. Every click here is a click on the Studio PANEL (the container), so the recorder captures that container's full markup at that instant - which is where the loading skeleton and the empty-state message live. NOTHING is downloaded, renamed or deleted in this session, and no artifact is ever clicked (clicking an artifact clears its unseen dot, which would hide new lecture files from the app's sweep).",
+  "tabs": [
+    {
+      "id": "gnb",
+      "label": "NotebookLM",
+      "url": "https://notebook.google.com/",
+      "match": "notebook\\.google\\.com",
+      "manualSendGate": false,
+      "note": "manualSendGate=false: this flow never sends anything. It only watches the page load."
+    }
+  ],
+  "setup": [
+    {
+      "id": "open-notebook",
+      "tab": "gnb",
+      "short": "Open the Medical School Tutor notebook",
+      "instruction": "Open the \"Medical School Tutor\" notebook from the list. Wait until the notebook chat is on the left and the Studio panel is on the right.",
+      "expectedOutcome": "The notebook is open: chat on the left, Studio panel on the right."
+    },
+    {
+      "id": "studio-panel-visible",
+      "tab": "gnb",
+      "short": "Make sure the Studio panel is open and note what it shows",
+      "instruction": "Make sure the Studio panel on the right is OPEN (not collapsed). Look at the area under the row of buttons (Audio Overview, Slide Deck, Video Overview, Mind Map, Reports, Flashcards, Quiz, Infographic, Data Table): it either shows a LIST of artifacts or a short message saying the output will be saved there. Do NOT click an artifact and do NOT open any three-dot menu - clicking an artifact clears its unseen dot, which is how the app finds lecture files that still need downloading. Just look, note which of the two you are seeing, then press \"Start Recording\" and carry on with step 1.",
+      "expectedOutcome": "You know whether the area shows a list of artifacts or the empty message."
+    }
+  ],
+  "steps": [
+    {
+      "id": "reload-and-click-during-load",
+      "tab": "gnb",
+      "short": "Reload the page, then click the Studio panel WHILE the list is still loading",
+      "instruction": "Press F5 to reload the notebook. The recording survives the reload - the little panel comes back by itself, so you do NOT press \"Start Recording\" again. The MOMENT the page starts drawing again - before the artifact list has appeared - CLICK ONCE on the Studio panel on the right, in the area under the row of buttons (on the grey placeholder shapes if they are there). If the list has already appeared by the time your click lands, click once more anyway: an extra click is harmless and we need as many moments as we can get.",
+      "expectedOutcome": "The page reloads and at least one click is captured on the Studio panel while the artifact list is still empty or loading."
+    },
+    {
+      "id": "click-one-second-later",
+      "tab": "gnb",
+      "short": "Click the panel again a moment later",
+      "instruction": "About one second later, CLICK ONCE more on the same Studio panel, in the same area.",
+      "expectedOutcome": "A second click is captured a moment after the reload."
+    },
+    {
+      "id": "click-when-loaded",
+      "tab": "gnb",
+      "short": "Click the panel again once the area has finished drawing",
+      "instruction": "Now wait until the area under the buttons has FULLY drawn (either the list of artifacts, or the \"output will be saved here\" message), then CLICK ONCE more on the Studio panel, in that same area. This click is the \"the library is loaded\" moment we want on the record.",
+      "expectedOutcome": "The artifact area is fully drawn and a click is captured on the panel with the settled state."
+    }
+  ],
+  "notes": [
+    "NO CLICK EVER LANDS ON AN ARTIFACT. Clicking an artifact clears its unseen dot, and the dot is how the app finds lecture files that still need downloading. Clearing them would hide real work from the app's sweep.",
+    "NO DOWNLOAD, NO RENAME, NO DELETE. This session only observes.",
+    "Every click is on the Studio PANEL on purpose: the recorder captures the clicked element's full markup and its ancestor chain, so a click on the panel records the panel's entire contents at that instant - which is where the loading skeleton and the empty-state message live.",
+    "The clicks are spread across the load on purpose: the recording has to catch the moment the list is still loading AND the moment it has settled. The first two runs of this flow on 2026-10-21 lost the DOM capture to the reload (the tool could not survive one); the tool now survives a reload, and scripts/recorder/selftest-reload.js proves it."
+  ]
+}

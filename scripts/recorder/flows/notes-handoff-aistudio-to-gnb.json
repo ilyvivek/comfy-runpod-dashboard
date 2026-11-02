@@ -1,0 +1,79 @@
+{
+  "key": "notes-handoff-aistudio-to-gnb",
+  "label": "Copy the finished notes from AI Studio into NotebookLM",
+  "scriptKey": "notes-handoff",
+  "summary": "A sequence that genuinely spans TWO pages: the notes are produced in AI Studio, then carried across to NotebookLM. This is why the recorder had to become multi-tab. Every action is stamped with which page it happened on, and the report groups them per page, so the handoff reads as one sequence instead of two unrelated ones.",
+  "tabs": [
+    {
+      "id": "aistudio",
+      "label": "AI Studio",
+      "url": "https://aistudio.google.com/",
+      "match": "aistudio\\.google\\.com",
+      "manualSendGate": true
+    },
+    {
+      "id": "gnb",
+      "label": "NotebookLM",
+      "url": "https://notebooklm.google.com/",
+      "match": "notebooklm\\.google\\.com",
+      "manualSendGate": false
+    }
+  ],
+  "setup": [
+    {
+      "id": "gnb-open",
+      "tab": "gnb",
+      "instruction": "Make sure NotebookLM is open in your MST notebook.",
+      "expectedOutcome": "The chat and source list are visible."
+    },
+    {
+      "id": "aistudio-has-notes",
+      "tab": "aistudio",
+      "instruction": "Make sure AI Studio already shows a finished notes response (run the aistudio-notes-generation session first if not).",
+      "expectedOutcome": "A completed notes response is visible in the conversation."
+    }
+  ],
+  "steps": [
+    {
+      "id": "open-notes-box",
+      "tab": "aistudio",
+      "instruction": "Hover over the finished notes response so its toolbar appears, then click Edit.",
+      "expectedOutcome": "The response becomes an editable box holding the notes."
+    },
+    {
+      "id": "select-and-copy",
+      "tab": "aistudio",
+      "instruction": "Select ALL the text in that box (Ctrl+A inside it) and copy it (Ctrl+C).",
+      "expectedOutcome": "The full notes are on your clipboard."
+    },
+    {
+      "id": "switch-to-gnb",
+      "tab": "gnb",
+      "instruction": "Switch to the NotebookLM tab (Ctrl+Tab or click its tab).",
+      "expectedOutcome": "The NotebookLM notebook is in front."
+    },
+    {
+      "id": "open-add-source",
+      "tab": "gnb",
+      "instruction": "Open the 'Add source' control and choose 'Copied text'.",
+      "expectedOutcome": "The Copied text dialog is open with its big text box."
+    },
+    {
+      "id": "paste-into-gnb",
+      "tab": "gnb",
+      "instruction": "Click inside the text box and paste (Ctrl+V), then press Insert.",
+      "expectedOutcome": "A new source card appears, titled with the first line of the notes."
+    },
+    {
+      "id": "wait-processed",
+      "tab": "gnb",
+      "instruction": "WAIT until the spinner on that card stops.",
+      "expectedOutcome": "The card settles and shows the notes' first line as its title.",
+      "isWait": true
+    }
+  ],
+  "notes": [
+    "Watch the report: the first actions say 'On page: AI Studio' and the later ones say 'On page: NotebookLM'. That is the handoff, captured as one ordered sequence.",
+    "The pasted notes are long, so the recorder stores only their length and a fingerprint, never the text."
+  ]
+}

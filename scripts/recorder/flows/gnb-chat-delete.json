@@ -1,0 +1,63 @@
+{
+  "key": "gnb-chat-delete",
+  "label": "NotebookLM - clear the conversation after the artifacts start",
+  "scriptKey": "gnb-chat-delete",
+  "summary": "The app wipes the /create_lecture command from the GNB chat once the shimmers confirm the artifacts started, so a long chat never piles up stale commands. On 2026-10-03 this step FAILED: the app looked for button[aria-label=\"Chat options\"], a live page probe confirmed that control no longer exists at all, and the log then wrongly claimed the chat had been wiped. The button only appears when the chat area is interacted with, so it CANNOT be found by reading the page - it has to be recorded by hand.",
+  "tabs": [
+    {
+      "id": "gnb",
+      "label": "NotebookLM",
+      "url": "https://notebook.google.com/",
+      "match": "notebook\\.google\\.com",
+      "manualSendGate": false,
+      "note": "Nothing here sends anything; it only clears the conversation."
+    }
+  ],
+  "setup": [
+    {
+      "id": "chat-has-content",
+      "tab": "gnb",
+      "short": "Make sure the chat has content",
+      "instruction": "Make sure the conversation on the left actually holds something - the /create_lecture command and its reply. If the chat is empty there is nothing to delete and this session cannot be recorded, so stop and tell Roo.",
+      "expectedOutcome": "The conversation shows at least one exchange."
+    }
+  ],
+  "steps": [
+    {
+      "id": "hover-chat",
+      "tab": "gnb",
+      "short": "Hover the top of the chat",
+      "instruction": "Move your mouse over the TOP-LEFT area of the conversation panel - near where the conversation's own menu button would live. Do not click yet. If a three-dot button appears there, that is the one we want.",
+      "expectedOutcome": "A small three-dot button appears near the top of the conversation.",
+      "isWait": true
+    },
+    {
+      "id": "open-chat-menu",
+      "tab": "gnb",
+      "short": "Click that three-dot button",
+      "instruction": "Click the three-dot button you just revealed (the small real button, not any wrapper around it).",
+      "expectedOutcome": "A menu opens with options such as 'Delete chat history'.",
+      "script": "gnb-chat-delete"
+    },
+    {
+      "id": "click-delete-history",
+      "tab": "gnb",
+      "short": "Choose Delete chat history",
+      "instruction": "In that menu, click the item that deletes the conversation history.",
+      "expectedOutcome": "A confirmation popup appears asking you to confirm.",
+      "script": "gnb-chat-delete"
+    },
+    {
+      "id": "confirm-delete",
+      "tab": "gnb",
+      "short": "Confirm the deletion",
+      "instruction": "Click the confirm button in the popup.",
+      "expectedOutcome": "The conversation is emptied - the /create_lecture command is gone.",
+      "script": "gnb-chat-delete"
+    }
+  ],
+  "notes": [
+    "This is the step whose failure is currently HIDDEN: the app logs \"the /create_lecture command is now wiped from GNB\" even when the deletion returned NO_CHAT_OPTIONS_BTN. A log that says the opposite of what happened is worse than no log.",
+    "If the three-dot button is nowhere near the top of the chat, say so when you are done - that tells us the control moved somewhere else entirely, which is exactly the kind of thing only a human recording can reveal."
+  ]
+}

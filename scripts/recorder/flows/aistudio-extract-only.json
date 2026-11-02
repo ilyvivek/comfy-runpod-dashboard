@@ -1,0 +1,74 @@
+{
+  "key": "aistudio-extract-only",
+  "label": "AI Studio - get the notes out (targeted re-record)",
+  "scriptKey": "aistudio-extract",
+  "summary": "A narrow re-record of the EXTRACTION step only, done because the 2026-10-03 full run could not see it: that run recorded ZERO key presses, so Ctrl+A and Ctrl+C were invisible, and the tool could not show WHERE the selected text came from. The tool now records every key with its modifiers, the selection size at that moment, and which element holds the actual content. SETUP gets a finished notes response on screen; RECORD covers hovering, Edit, click, select-all and copy.",
+  "tabs": [
+    {
+      "id": "aistudio",
+      "label": "AI Studio",
+      "url": "https://aistudio.google.com/",
+      "match": "aistudio\\.google\\.com",
+      "manualSendGate": true
+    }
+  ],
+  "setup": [
+    {
+      "id": "have-response",
+      "tab": "aistudio",
+      "short": "Get a finished notes response on screen",
+      "instruction": "Make sure the AI Studio conversation already shows a FINISHED notes response (the long one, fully rendered). Run the aistudio-notes-generation session first if there isn't one.",
+      "expectedOutcome": "A completed notes response is visible in the conversation."
+    },
+    {
+      "id": "find-the-last-one",
+      "tab": "aistudio",
+      "short": "Scroll to the FINAL response",
+      "instruction": "Scroll to the last (finalised) response. That is the one we are recording.",
+      "expectedOutcome": "The final notes response is on screen."
+    }
+  ],
+  "steps": [
+    {
+      "id": "hover-response",
+      "tab": "aistudio",
+      "short": "Hover the final response",
+      "instruction": "Move your mouse over that response so its toolbar appears.",
+      "expectedOutcome": "Small buttons appear on the response (Rerun, Edit, and so on).",
+      "script": "aistudio-extract"
+    },
+    {
+      "id": "click-edit",
+      "tab": "aistudio",
+      "short": "Click Edit",
+      "instruction": "Click the Edit button on that response.",
+      "expectedOutcome": "The response turns into an editable text box holding the notes.",
+      "script": "aistudio-extract"
+    },
+    {
+      "id": "click-into-box",
+      "tab": "aistudio",
+      "short": "Click into the notes box",
+      "instruction": "Click once inside the notes text box to put the cursor in it (a second click, which selects a word, is fine too — we want to see both).",
+      "expectedOutcome": "A text cursor is inside the notes."
+    },
+    {
+      "id": "select-all",
+      "tab": "aistudio",
+      "short": "Ctrl+A to select all",
+      "instruction": "Press Ctrl+A to select ALL the text in that box.",
+      "expectedOutcome": "The whole notes text becomes highlighted."
+    },
+    {
+      "id": "copy",
+      "tab": "aistudio",
+      "short": "Ctrl+C to copy",
+      "instruction": "Press Ctrl+C to copy the selection.",
+      "expectedOutcome": "The notes are on your clipboard."
+    }
+  ],
+  "notes": [
+    "Steps 4 and 5 are the ones the 2026-10-03 run could NOT capture — the old recorder only logged a bare Enter, so Ctrl+A and Ctrl+C never appeared. The tool now records every key with its modifiers plus the size of the selection and the element holding the content.",
+    "Step 3 matters too: the app has to click the SAME place you do, and only a recording can say exactly which box that is."
+  ]
+}

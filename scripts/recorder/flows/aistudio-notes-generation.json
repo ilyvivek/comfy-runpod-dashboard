@@ -1,0 +1,132 @@
+{
+  "key": "aistudio-notes-generation",
+  "label": "AI Studio - the whole notes generation, start to finish",
+  "scriptKey": "aistudio-notes-generation",
+  "summary": "The entire notes generation, from an empty page to the finished notes in your hands. SETUP gets you to a clean playground with a real lecture's files to hand. RECORD covers preparing the page (model, instructions, grounding, files, prompt), the manual Send, the doublecheck, and pulling the notes back out. Because the app is never allowed to press Send for you, the Send click is recorded as a BARRIER and never becomes a script step.",
+  "tabs": [
+    {
+      "id": "aistudio",
+      "label": "AI Studio",
+      "url": "https://aistudio.google.com/prompts/new_chat",
+      "match": "aistudio\\.google\\.com",
+      "manualSendGate": true,
+      "note": "manualSendGate=true because the app must never press Send in AI Studio (contract #87)"
+    }
+  ],
+  "setup": [
+    {
+      "id": "load-playground",
+      "tab": "aistudio",
+      "instruction": "Wait for the AI Studio playground to finish loading (the page with the big prompt box at the bottom). If you land on a menu or the model picker instead, click through to the playground itself.",
+      "expectedOutcome": "An empty prompt box is visible at the bottom of the page."
+    },
+    {
+      "id": "confirm-signed-in",
+      "tab": "aistudio",
+      "instruction": "Confirm you are signed in to Google (your account icon is visible in the corner). If a sign-in page appears, sign in now - the rest of the session depends on it.",
+      "expectedOutcome": "The playground is usable and you are signed in."
+    },
+    {
+      "id": "find-lecture-folder",
+      "tab": "aistudio",
+      "instruction": "Open the file picker the Attach step will use and look at the folder the app would send. Pick any real lecture folder under Course_Files so the file names in the recording are realistic.",
+      "expectedOutcome": "You can see the files the app will attach (a transcript .txt, sometimes a converted .pdf)."
+    }
+  ],
+  "steps": [
+    {
+      "id": "choose-model",
+      "tab": "aistudio",
+      "instruction": "Open the model picker and choose the model to use (Gemini Flash Latest is fine for recording). IMPORTANT: if a search box appears, TYPE the model name into it FIRST - do not click one of the generic category cards.",
+      "expectedOutcome": "The model's name shows in the picker, and the picker closes on its own or when you click away.",
+      "script": "aistudio-prepare"
+    },
+    {
+      "id": "set-instructions",
+      "tab": "aistudio",
+      "instruction": "Open Run settings, find System instructions, and paste the instructions text into that box.",
+      "expectedOutcome": "The instructions box now holds the text you pasted.",
+      "script": "aistudio-prepare"
+    },
+    {
+      "id": "turn-off-grounding",
+      "tab": "aistudio",
+      "instruction": "In the same Run settings panel, turn Grounding OFF if it is on. If it is already off, skip this line.",
+      "expectedOutcome": "The Grounding toggle reads off.",
+      "optional": true,
+      "script": "aistudio-prepare"
+    },
+    {
+      "id": "close-settings",
+      "tab": "aistudio",
+      "instruction": "Close the Run settings panel so the playground is visible again.",
+      "expectedOutcome": "You are back on the main playground view with the prompt box.",
+      "script": "aistudio-prepare"
+    },
+    {
+      "id": "attach-files",
+      "tab": "aistudio",
+      "instruction": "Attach the lecture files using the paperclip / plus control, and pick the same folder you looked at during setup.",
+      "expectedOutcome": "File chips appear under the prompt box.",
+      "script": "aistudio-prepare"
+    },
+    {
+      "id": "paste-prompt",
+      "tab": "aistudio",
+      "instruction": "Click in the prompt box and paste the notes prompt text.",
+      "expectedOutcome": "The prompt text appears in the prompt box and a Send button becomes active.",
+      "script": "aistudio-prepare"
+    },
+    {
+      "id": "press-send",
+      "tab": "aistudio",
+      "instruction": "Press Send. This is the step the app is NOT allowed to do for you, so it will be recorded as a barrier and will never appear inside a script.",
+      "expectedOutcome": "The prompt is posted and the model starts thinking.",
+      "isBarrier": true
+    },
+    {
+      "id": "wait-first-response",
+      "tab": "aistudio",
+      "instruction": "WAIT until the model has finished the first long response and the notes appear. Do not click anything.",
+      "expectedOutcome": "A full notes response has rendered in the conversation."
+    },
+    {
+      "id": "doublecheck-prompt",
+      "tab": "aistudio",
+      "instruction": "Click the prompt box and send the doublecheck command (the one that makes the model audit and finalise its own notes).",
+      "expectedOutcome": "The doublecheck prompt is posted and a second response starts.",
+      "note": "This IS a script step: the app sends this one itself, so it is allowed to click here."
+    },
+    {
+      "id": "wait-doublecheck",
+      "tab": "aistudio",
+      "instruction": "WAIT until the doublecheck response has finished rendering, ending with the doublecheck sentence.",
+      "expectedOutcome": "A second, finalised notes response is visible."
+    },
+    {
+      "id": "hover-response",
+      "tab": "aistudio",
+      "instruction": "Move your mouse over that FINAL response so its toolbar appears. Make sure you hover over the actual response and not over the model's thinking block - the thinking block looks similar but has no Edit button.",
+      "expectedOutcome": "Small buttons appear on the response (Rerun, Edit, and so on).",
+      "script": "aistudio-extract"
+    },
+    {
+      "id": "click-edit",
+      "tab": "aistudio",
+      "instruction": "Click the Edit button on that response.",
+      "expectedOutcome": "The response turns into an editable text box holding the notes.",
+      "script": "aistudio-extract"
+    },
+    {
+      "id": "read-notes",
+      "tab": "aistudio",
+      "instruction": "WAIT while the complete notes load in that box, then select all of the text and copy it. Do not click anything else.",
+      "expectedOutcome": "The box fills with the complete notes and you have copied them.",
+      "isWait": true
+    }
+  ],
+  "notes": [
+    "This session's RECORDED steps split into two scripts: the page preparation (aistudio-prepare) and the notes extraction (aistudio-extract). The doublecheck send is recorded between them.",
+    "The manual Send is a barrier. That is deliberate - the app must never press Send in AI Studio on your behalf, so it can never be captured inside a script."
+  ]
+}

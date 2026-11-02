@@ -1,0 +1,91 @@
+{
+  "key": "gnb-artifact-library-settled",
+  "label": "NotebookLM - the artifact library WITH artifacts, and the SAME library after every artifact is deleted",
+  "scriptKey": "gnb-artifact-library-settled",
+  "summary": "A DIAGNOSTIC recording, run on 2026-10-21 (evening) for the user's second report of the same defect: \"I checked in a separate browser before the sweep by the app and I CONFIRMED manually that there were completed artifacts with the unseen dot. Yet, GNB closed before the artifacts were even rendered. I watched it happen with my own eyes.\" The app's rule today is 'the library is loaded when it has rows OR the empty marker', and the pass then ends when a scan finds no unseen dot. That can fire while the list is still drawing: a partially rendered list (or a list whose rows have appeared but whose unseen-dot markup has not) reads as 'no new artifacts', and the app closes Chrome. This session captures the TWO states the app must be able to tell apart, from the live page: (1) the library WITH its artifacts - the row markup, the unseen dot, the three-dot menu, the container that holds them all; (2) the SAME library after every artifact has been deleted - the exact empty state. The app may close Chrome ONLY after it has positively read one of those two states, and never on a timer.",
+  "tabs": [
+    {
+      "id": "gnb",
+      "label": "NotebookLM",
+      "url": "https://notebook.google.com/",
+      "match": "notebook\\.google\\.com",
+      "manualSendGate": false,
+      "note": "manualSendGate=false: this flow never sends anything. It only reads the Studio panel and deletes artifacts at the user's request."
+    }
+  ],
+  "setup": [
+    {
+      "id": "open-notebook",
+      "tab": "gnb",
+      "short": "Open the Medical School Tutor notebook",
+      "instruction": "Open the \"Medical School Tutor\" notebook from the list. Wait until the notebook chat is on the left and the Studio panel is on the right.",
+      "expectedOutcome": "The notebook is open: chat on the left, Studio panel on the right."
+    },
+    {
+      "id": "studio-panel-open",
+      "tab": "gnb",
+      "short": "Make sure the Studio panel is OPEN and shows the artifacts",
+      "instruction": "Make sure the Studio panel on the right is OPEN (not collapsed) and that the artifact list UNDER the row of buttons (Audio Overview, Slide Deck, Video Overview, Mind Map, Reports, Flashcards, Quiz, Infographic, Data Table) is showing. Do NOT click an artifact, do NOT open a three-dot menu, and do NOT delete anything yet - the artifacts must still be there when the recording starts. Then press \"Start Recording\".",
+      "expectedOutcome": "The Studio panel is open and at least one artifact is listed. Nothing has been clicked or deleted."
+    }
+  ],
+  "steps": [
+    {
+      "id": "click-the-library-with-artifacts",
+      "tab": "gnb",
+      "short": "Click the BLANK space just below the last artifact",
+      "instruction": "CLICK ONCE on the blank space in the Studio panel just BELOW the last artifact (or in the gap between the panel's border and the list). Do NOT click an artifact, its title, or its three-dot button. The click is only a pointer: what we need is the recorder's capture of the whole artifact list at this moment.",
+      "expectedOutcome": "A click is captured while the library is showing its artifacts. The panel's list must be untouched."
+    },
+    {
+      "id": "hover-the-first-artifact",
+      "tab": "gnb",
+      "short": "Hover the FIRST artifact so its menu button appears",
+      "instruction": "Move your mouse over the FIRST artifact in the list and leave it there. Do NOT click yet. We want the row's three-dot button to appear, and we want to see whether that artifact carries a small coloured UNSEEN DOT.",
+      "expectedOutcome": "The first artifact shows its three-dot menu button, and you can see whether it has an unseen dot.",
+      "isWait": true
+    },
+    {
+      "id": "open-the-first-artifacts-menu",
+      "tab": "gnb",
+      "short": "Click that three-dot button",
+      "instruction": "Click the small three-dot button that just appeared on that first artifact (the small real button, not any wrapper around it). A menu opens over the artifact.",
+      "expectedOutcome": "A small menu is open over the first artifact with items such as Download, Rename, Delete."
+    },
+    {
+      "id": "choose-delete",
+      "tab": "gnb",
+      "short": "Click Delete in that menu",
+      "instruction": "In the menu that is open, click the item that DELETES the artifact (usually \"Delete\"). A confirmation dialog may pop up.",
+      "expectedOutcome": "The delete confirmation (or the artifact is gone) is on screen."
+    },
+    {
+      "id": "confirm-delete",
+      "tab": "gnb",
+      "short": "Confirm the deletion",
+      "instruction": "Click the confirm button in the confirmation popup (the one that says \"Delete\"). If there is NO popup and the artifact just disappeared, that is fine too - nothing to click.",
+      "expectedOutcome": "The first artifact is deleted and the list has one fewer entry."
+    },
+    {
+      "id": "delete-the-rest",
+      "tab": "gnb",
+      "short": "Delete EVERY remaining artifact the same way",
+      "instruction": "Now delete ALL the remaining artifacts in the list, one at a time, exactly the same way: hover the artifact, click its three-dot button, click Delete, click the confirm button. Keep going until the list is EMPTY and the area under the buttons shows the message saying the output will be saved there. Do NOT click on the area where the artifacts used to be - that comes next.",
+      "expectedOutcome": "Every artifact is deleted and the Studio panel shows the empty message instead of a list."
+    },
+    {
+      "id": "click-the-empty-library",
+      "tab": "gnb",
+      "short": "Click the EMPTY library area once",
+      "instruction": "CLICK ONCE on the area under the buttons where the artifacts used to be - on the \"Studio output will be saved here\" message itself, or on the blank space right next to it. This click captures what a genuinely EMPTY library looks like, which is the other state the app must be able to recognise.",
+      "expectedOutcome": "A click is captured on the empty library, showing the empty-state message and the library container with no artifacts in it."
+    }
+  ],
+  "notes": [
+    "THE POINT OF THIS SESSION IS THE EMPTY STATE AT THE END. The app may close Chrome only after it has positively read one of two states: (1) the library is EXACTLY empty (the 'Studio output will be saved here' message with no artifact rows), or (2) the library has artifacts and NOT ONE of them carries an unseen dot. Anything else - a list that is still drawing, a list whose dots have not been applied yet, a page that has not rendered at all - must NOT end the pass.",
+    "THE DELETION IS THE USER'S OWN REQUEST (2026-10-21): the artifacts are being cleared out of the notebook on purpose, so the empty state can be captured on the same page, in the same session. The app's sweep is not running during the recording (the launcher closes the app first), so nothing is downloaded behind the user's back.",
+    "DO NOT CLICK AN ARTIFACT ROW ITSELF except through its three-dot menu. Clicking a row opens the artifact and clears its unseen dot; the delete path goes through the menu, which keeps the capture honest.",
+    "The recorder captures the clicked element's full markup PLUS its ancestor chain, so clicking the blank space below the list still records the whole artifact list, and clicking the three-dot button still records the row that holds it (including the 'has-unseen-dot' class if it is there).",
+    "This is a DIAGNOSTIC recording. It produces a report, not a script - the app never runs these steps; it only reads the page."
+  ]
+}

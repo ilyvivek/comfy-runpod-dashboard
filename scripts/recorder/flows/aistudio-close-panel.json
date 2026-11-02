@@ -1,0 +1,39 @@
+{
+  "key": "aistudio-close-panel",
+  "label": "AI Studio - closing the System instructions panel (the one broken step)",
+  "scriptKey": "aistudio-prepare",
+  "summary": "ONLY the close step. Do NOT walk the whole notes journey - everything else in that flow is proven working and must not be touched. Open the System instructions card, then press its Close button exactly as you normally would. That single click is the entire recording.",
+  "tabs": [
+    {
+      "id": "aistudio",
+      "label": "AI Studio",
+      "url": "https://aistudio.google.com/prompts/new_chat",
+      "match": "aistudio\\.google\\.com",
+      "manualSendGate": true,
+      "note": "manualSendGate=true because the app must never press Send in AI Studio (contract #87). This flow never reaches Send at all."
+    }
+  ],
+  "setup": [
+    {
+      "id": "open-the-card",
+      "tab": "aistudio",
+      "instruction": "In the Run settings panel on the right, click 'System instructions' to open the card. Do NOT change anything inside it - we only care about closing it.",
+      "expectedOutcome": "The System instructions card is open, with its Close button visible at the top right of the card."
+    },
+    {
+      "id": "first-close-does-nothing",
+      "tab": "aistudio",
+      "instruction": "Now click the card's Close button (the little X / 'Close panel' button in the card's own top-right corner). This is the click the app gets wrong, so it is the only thing being recorded.",
+      "expectedOutcome": "The System instructions card is gone and the plain playground is visible again."
+    }
+  ],
+  "steps": [
+    {
+      "id": "close-the-card",
+      "tab": "aistudio",
+      "instruction": "Press the Close button on the System instructions card again (if the card is already closed, open it once more first, then close it). This is THE step.",
+      "expectedOutcome": "The card has closed and its instructions text box is no longer on screen.",
+      "script": "aistudio-prepare"
+    }
+  ]
+}

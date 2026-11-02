@@ -1,0 +1,103 @@
+{
+  "key": "gnb-artifact-browse",
+  "label": "NotebookLM - inspect an AI Lecture artifact (the row, its dot, its prompt, its menu)",
+  "scriptKey": "gnb-download-artifact",
+  "summary": "A DELIBERATELY PARTIAL recording of the artifact flow, done on 2026-10-03. The app's artifact stage is the one the user calls 'doing nonsense at startup': it must find the artifact whose Traceability prompt matches the topic, open that row's menu and click Download. Nothing about that is known for certain since NotebookLM moved to notebook.google.com. This session records the ANATOMY of the artifacts already on screen - the row, the unseen dot, what opening one shows, and the three-dot menu - and deliberately STOPS before Download, because a Download during a recording writes a real file to the user's disk for no diagnostic gain. The Download click itself is recorded separately, once the pieces above are understood.",
+  "tabs": [
+    {
+      "id": "gnb",
+      "label": "NotebookLM",
+      "url": "https://notebook.google.com/",
+      "match": "notebook\\.google\\.com",
+      "manualSendGate": false,
+      "note": "manualSendGate=false: this flow never sends anything. NotebookLM moved from notebooklm.google.com to notebook.google.com (recorded 2026-10-03), so the tab URL and match pattern changed with it."
+    }
+  ],
+  "setup": [
+    {
+      "id": "artifacts-exist",
+      "tab": "gnb",
+      "short": "Make sure the artifacts exist",
+      "instruction": "Open the Studio panel on the right and check that the AI Lecture artifacts are there - the slide deck AND the audio overview - and that they still carry the small UNSEEN DOT (the coloured dot that marks something you have not looked at yet). If they are already open and dot-free, this session has nothing to record, so stop and tell Roo.",
+      "expectedOutcome": "Two artifacts are listed in the Studio panel, each showing an unseen dot."
+    },
+    {
+      "id": "know-which-is-which",
+      "tab": "gnb",
+      "short": "Note which is the deck, which the audio",
+      "instruction": "Look at the two artifacts and remember which one is the slide deck and which one is the audio overview. You will open the slide deck first, then the audio.",
+      "expectedOutcome": "You can tell the two artifacts apart before you start."
+    }
+  ],
+  "steps": [
+    {
+      "id": "open-slide-deck",
+      "tab": "gnb",
+      "short": "Click the slide deck artifact",
+      "instruction": "In the Studio panel on the right, CLICK ON THE SLIDE DECK artifact (the one showing slides). Click the artifact itself, not its three-dot menu. If a dot is showing on it, the click should also clear that dot - that is exactly what we want to see.",
+      "expectedOutcome": "The artifact opens (a detail view or a preview appears) and its unseen dot is gone.",
+      "script": "gnb-download-artifact"
+    },
+    {
+      "id": "read-slide-deck-prompt",
+      "tab": "gnb",
+      "short": "Read the slide deck's prompt",
+      "instruction": "Do NOT click anything. Just LOOK at what opened. We want to read the text it shows - especially any line that says which topic and which lecture part this artifact belongs to. Leave it on screen and count to five.",
+      "expectedOutcome": "The artifact's details, including its prompt/traceability text, are visible.",
+      "isWait": true
+    },
+    {
+      "id": "menu-slide-deck",
+      "tab": "gnb",
+      "short": "Open the slide deck's menu",
+      "instruction": "Hover over the slide deck artifact until its three-dot menu button appears, then click that three-dot button. IMPORTANT: if a WRAPPER surrounds the button, click the small real button inside it - clicking the wrapper does nothing (that exact trap cost us a whole afternoon once).",
+      "expectedOutcome": "A small menu opens over the artifact with items such as Download, Rename, Delete.",
+      "script": "gnb-download-artifact"
+    },
+    {
+      "id": "close-menu",
+      "tab": "gnb",
+      "short": "Close that menu without downloading",
+      "instruction": "IMPORTANT: press Escape or click on empty space to close the menu. DO NOT click Download. We are not downloading anything in this recording.",
+      "expectedOutcome": "The menu closes and the artifact list is visible again.",
+      "optional": true
+    },
+    {
+      "id": "open-audio",
+      "tab": "gnb",
+      "short": "Click the audio artifact",
+      "instruction": "Now click the AUDIO OVERVIEW artifact (the other one). Click the artifact itself, not its menu. Its unseen dot should clear too.",
+      "expectedOutcome": "The audio artifact opens and its unseen dot is gone.",
+      "script": "gnb-download-artifact"
+    },
+    {
+      "id": "read-audio-prompt",
+      "tab": "gnb",
+      "short": "Read the audio's prompt",
+      "instruction": "Do NOT click anything. Just LOOK at what opened and read the text, especially the line naming the topic and lecture part. Leave it on screen and count to five.",
+      "expectedOutcome": "The audio artifact's details, including its prompt/traceability text, are visible.",
+      "isWait": true
+    },
+    {
+      "id": "menu-audio",
+      "tab": "gnb",
+      "short": "Open the audio's menu",
+      "instruction": "Hover over the audio artifact until its three-dot menu button appears, then click that three-dot button (the small real button, not any wrapper around it).",
+      "expectedOutcome": "A small menu opens over the audio artifact with items such as Download, Rename, Delete.",
+      "script": "gnb-download-artifact"
+    },
+    {
+      "id": "close-menu-2",
+      "tab": "gnb",
+      "short": "Close that menu too",
+      "instruction": "Press Escape or click empty space to close the menu. DO NOT click Download.",
+      "expectedOutcome": "The menu closes.",
+      "optional": true
+    }
+  ],
+  "notes": [
+    "NO DOWNLOAD IN THIS SESSION ON PURPOSE. A Download writes a real file into the user's Downloads folder and proves nothing extra for recording purposes; the click is recorded separately once the menu itself is understood.",
+    "The three-dot button is the risky part: it was the outer element once and is now a WRAPPER around a real button. The recorder captures both layers in full - the element, its ancestors, and the control it belongs to - so we can see exactly what it is today.",
+    "The unseen dot clearing is a real, provable change on the page, so it becomes this session's own post-condition rather than something a human has to invent."
+  ]
+}

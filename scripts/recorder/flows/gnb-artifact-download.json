@@ -1,0 +1,67 @@
+{
+  "key": "gnb-artifact-download",
+  "label": "NotebookLM - download one AI Lecture file",
+  "scriptKey": "gnb-download-artifact",
+  "summary": "This is the flow that broke when NotebookLM changed its layout. It needs an artifact to ALREADY EXIST, so most of the work is SETUP: create the lecture, wait for the audio and slides to be generated, then press Record and perform only the download. That is exactly the problem the setup/record split exists to solve.",
+  "tabs": [
+    {
+      "id": "gnb",
+      "label": "NotebookLM",
+      "url": "https://notebooklm.google.com/",
+      "match": "notebooklm\\.google\\.com",
+      "manualSendGate": false
+    }
+  ],
+  "setup": [
+    {
+      "id": "make-sure-source-exists",
+      "tab": "gnb",
+      "instruction": "Confirm the notes source is already in the notebook (run the 'gnb-paste-notes' session first if it is not).",
+      "expectedOutcome": "The notes source card is in the sources list."
+    },
+    {
+      "id": "ask-for-lecture",
+      "tab": "gnb",
+      "instruction": "Click the chat box and send: /create_lecture <topic name> with 1 lectures",
+      "expectedOutcome": "NotebookLM acknowledges the command and starts working."
+    },
+    {
+      "id": "wait-for-artifacts",
+      "tab": "gnb",
+      "instruction": "WAIT until the audio overview and the slide deck have actually finished generating in the Studio panel on the right. This can take several minutes. Do not click anything while you wait.",
+      "expectedOutcome": "Finished audio and slide deck cards with real titles, not shimmering placeholders."
+    }
+  ],
+  "steps": [
+    {
+      "id": "hover-artifact",
+      "tab": "gnb",
+      "instruction": "In the Studio panel on the right, hover over the artifact you want to download so its menu button appears.",
+      "expectedOutcome": "A small three-dot menu button appears on that artifact row."
+    },
+    {
+      "id": "open-artifact-menu",
+      "tab": "gnb",
+      "instruction": "Click that menu button.",
+      "expectedOutcome": "A menu opens with options such as Download, Rename, Delete."
+    },
+    {
+      "id": "click-download",
+      "tab": "gnb",
+      "instruction": "Click 'Download' in that menu.",
+      "expectedOutcome": "A file begins downloading to your computer."
+    },
+    {
+      "id": "wait-download",
+      "tab": "gnb",
+      "instruction": "WAIT until the download finishes. Do not click anything.",
+      "expectedOutcome": "The download completes and Chrome shows it as finished.",
+      "isWait": true
+    }
+  ],
+  "notes": [
+    "THIS IS THE SESSION THAT MOTIVATED THE SETUP/RECORD SPLIT. You cannot record a download when there is nothing to download, so the lecture-creation steps are setup: they are captured and kept in the report as context, but they never enter the download script.",
+    "The menu button is the risky part. It used to be the outer element and is now a wrapper around a real button, so the recorder captures BOTH so we can see exactly what it is today.",
+    "Recording more than one artifact in a row is fine. Each one becomes its own set of steps."
+  ]
+}

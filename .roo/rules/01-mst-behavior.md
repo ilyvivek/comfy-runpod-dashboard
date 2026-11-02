@@ -27,30 +27,6 @@ conflicts with these rules, these rules win unless the user explicitly says
 
 ---
 
-## 0. THE "NEW CHAT" COMMAND (user mandate 2026-11-01)
-
-When the user says **"New chat"** (or "new conversation", "start a new chat", or
-a clear variant), this is a HARD STOP that **ENDS the current conversation**. Do
-not treat it as a pause or a prompt to keep working.
-
-1. **STOP immediately.** Perform NO further tool calls of any kind — no reads,
-   no searches, no tests, no builds, no edits, no commands, and no polling or
-   following of running jobs. Do not finish or continue whatever was in flight.
-2. Do NOT keep testing, do NOT summarize routine progress, and do NOT ask
-   follow-up questions.
-3. Output **ONE detailed handoff paragraph** — a fully self-contained prompt the
-   user can copy-paste into a NEW conversation to continue exactly where this one
-   left off. It MUST state: the task, the exact current state (every file
-   created/changed, every command run with its result, and what is verified vs
-   unverified), what remains to be done next, and any open questions, caveats or
-   blockers. Make it detailed enough that a fresh AI with no memory of this
-   conversation can resume without re-discovery.
-4. The **ONLY** other thing allowed after that is the §0c token-count/price ask.
-5. **Nothing else may be performed in this conversation afterwards.** The
-   "New chat" command ends the conversation; it is not permission to continue.
-
----
-
 ## 0a. The user's personal scratch file (`mods_to_make.md`) + the Reports section
 
 `mods_to_make.md` in the workspace root is the USER'S OWN reference file — a
@@ -2315,3 +2291,26 @@ unmistakable equivalent) at ANY point during a conversation, the AI MUST:
    rules-and-lessons change is committed on its own (it is not task code);
    only implementation of the NEXT task is deferred. A completion that ends
    with the hand-off and no lessons write is INCOMPLETE.
+
+---
+
+## 21. THE REBUILD MANDATE (user mandate, 2026-11-01)
+
+When a change touches anything that ships inside the packaged app — backend
+Python, frontend HTML/JS/CSS, bundled data files, `desktop_app.py`, or any file
+the build script bundles — the app MUST be rebuilt as part of the SAME task,
+immediately after the edits are verified and BEFORE the task is reported
+complete. Editing source alone is NOT a finished change: the running app and
+the packaged exe still contain the OLD code until `scripts/build_exe.bat`
+succeeds.
+
+- ALWAYS run `scripts/build_exe.bat` yourself. Do NOT ask whether to rebuild;
+  do NOT stop at "the fix is implemented — rebuild to take effect"; do NOT
+  leave the rebuild to the user. If a rebuild is required, perform it.
+- Rebuild ONCE per task, after ALL related source edits are verified — not once
+  per file.
+- If the build fails, fix the cause and rebuild again. A task whose build
+  failed is NOT complete.
+- Report the build result (success/failure and the exe path) in the completion.
+- The Pending Verification no-code rule (§0a.9) still applies: a PV check runs
+  NO build. This mandate applies to implementation tasks only.

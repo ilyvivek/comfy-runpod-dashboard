@@ -1,0 +1,66 @@
+{
+  "key": "aistudio-model-select",
+  "label": "AI Studio - choose the model (targeted re-record)",
+  "scriptKey": "aistudio-model-select",
+  "summary": "A narrow re-record of ONE step, done because the full recording could not tell us what the selectable model row looks like today. On 2026-10-03 the full run typed the model name into the search box and then clicked something that opened an INFO panel rather than choosing the model, and the class the script relies on ('content-button') never appeared anywhere in the capture. This session forces the exact sequence the script performs: open the picker, TYPE the name into the search box, click the MAIN result row.",
+  "tabs": [
+    {
+      "id": "aistudio",
+      "label": "AI Studio",
+      "url": "https://aistudio.google.com/prompts/new_chat",
+      "match": "aistudio\\.google\\.com",
+      "manualSendGate": true
+    }
+  ],
+  "setup": [
+    {
+      "id": "playground-ready",
+      "tab": "aistudio",
+      "short": "Wait for the playground to load",
+      "instruction": "Wait for the AI Studio playground to load (the page with the big prompt box). Make sure the model card at the top shows some model.",
+      "expectedOutcome": "A model card is visible showing a model name."
+    },
+    {
+      "id": "be-ready",
+      "tab": "aistudio",
+      "short": "Get the model name ready",
+      "instruction": "Have the model name ready to type. We are recording the model picker only.",
+      "expectedOutcome": "You know which model name you will type (use exactly the same name the app uses, e.g. 'Gemini Flash Latest')."
+    }
+  ],
+  "steps": [
+    {
+      "id": "open-picker",
+      "tab": "aistudio",
+      "short": "Click the model card",
+      "instruction": "Click the model card (the wide button at the top that shows the current model's name).",
+      "expectedOutcome": "The model picker opens and you see a list of models plus a search box."
+    },
+    {
+      "id": "type-into-search",
+      "tab": "aistudio",
+      "short": "Type the model name",
+      "instruction": "TYPE the model name into the search box at the top of the picker. Do not click any result yet.",
+      "expectedOutcome": "The list narrows to show the model you typed."
+    },
+    {
+      "id": "click-result-row",
+      "tab": "aistudio",
+      "short": "Click the big result row (not a tiny line)",
+      "instruction": "IMPORTANT: click the MAIN result row - the big clickable row whose TITLE is the model name. Do NOT click any small text or detail line inside it (those tiny lines, like a release date or an alias note, open an information panel instead of actually choosing the model).",
+      "expectedOutcome": "The picker CLOSES and the model card now shows the model you chose."
+    },
+    {
+      "id": "confirm-chosen",
+      "tab": "aistudio",
+      "short": "Wait — the card must show your model",
+      "instruction": "WAIT and look at the model card. It must now show the model you picked. Do not click anything.",
+      "expectedOutcome": "The model card reads the name you selected.",
+      "isWait": true
+    }
+  ],
+  "notes": [
+    "This is a deliberate, narrow re-record. Only the model picker is in the RECORD phase; getting to a loaded playground is SETUP.",
+    "Step 3 is the whole point. The full recording on 2026-10-03 clicked a detail line ('Points to gemini-3.8-flash') which opened an info panel instead of choosing, so we never learned what the real selectable row is."
+  ]
+}

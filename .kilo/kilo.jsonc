@@ -2,11 +2,8 @@
   "$schema": "https://app.kilo.ai/config.json",
   "model": "openrouter/deepseek/deepseek-v4.1-flash",
   "instructions": [
-    ".roo/rules/01-mst-behavior.md",
-    ".kilo/rules/00-kilo-tool-map.md",
-    ".kilo/rules/01-model-routing.md",
-    ".roo/rules/02-mst-architecture.md",
-    ".roo/rules/03-mst-contracts.md"
+    ".roo/rules/AGENTS.md",
+    ".kilo/rules/00-kilo-tool-map.md"
   ],
   "provider": {
     "openrouter": {

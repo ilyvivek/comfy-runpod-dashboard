@@ -1,0 +1,40 @@
+{
+  "key": "aistudio-instructions-dropdown",
+  "label": "AI Studio - the System instructions panel: open its dropdown, then close it (the two broken steps)",
+  "scriptKey": "aistudio-prepare",
+  "summary": "ONLY the two broken steps. Do NOT walk the whole notes journey - everything else in that flow is proven working and must not be touched. (1) Open the System instructions card and open ITS OWN instruction dropdown - we need to see exactly which dropdown the app is grabbing, because AI Studio now also has a 'Thinking level' dropdown (Low/Medium/High) on the page and the app has been opening that one by mistake. (2) Close the card.",
+  "tabs": [
+    {
+      "id": "aistudio",
+      "label": "AI Studio",
+      "url": "https://aistudio.google.com/prompts/new_chat",
+      "match": "aistudio\\.google\\.com",
+      "manualSendGate": true,
+      "note": "manualSendGate=true because the app must never press Send in AI Studio (contract #87). This flow never reaches Send at all."
+    }
+  ],
+  "setup": [],
+  "steps": [
+    {
+      "id": "open-instructions-card",
+      "tab": "aistudio",
+      "instruction": "In the Run settings panel on the right, click 'System instructions' to open the card.",
+      "expectedOutcome": "The System instructions card is open. Leave everything inside it alone - do not type or change anything yet.",
+      "script": "aistudio-prepare"
+    },
+    {
+      "id": "open-its-own-dropdown",
+      "tab": "aistudio",
+      "instruction": "*** THE KEY STEP. *** Click the dropdown INSIDE the System instructions card (the one that lists your saved instructions - it should show 'NBLM Notes Generation Algorithm' and a '+ Create new instruction' entry). Do NOT touch the separate 'Thinking level' dropdown that also exists on the page. Just click your instruction dropdown open and leave it open.",
+      "expectedOutcome": "A list appears showing your saved instructions. Leave it open - the recorder captures what is on screen.",
+      "script": "aistudio-prepare"
+    },
+    {
+      "id": "close-the-dropdown-and-card",
+      "tab": "aistudio",
+      "instruction": "Press Escape to close the instruction list (NOT the card), then click the card's own Close button - the little X / 'Close panel' button in the card's top-right corner.",
+      "expectedOutcome": "The System instructions card is gone and the plain playground is visible again.",
+      "script": "aistudio-prepare"
+    }
+  ]
+}
