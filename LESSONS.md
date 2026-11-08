@@ -125,6 +125,5 @@ WHAT WENT WELL - COST: the gap list was verified in two batched calls; SPEED: on
 
 ## 2026-11-07 - KREA-2 GENERATION FIXES (VIDEO-VAE + LIVE-DL AUTH)
 
-
-## 2026-11-07 - KREA-2 GENERATION FIXES (VIDEO-VAE + LIVE-DL AUTH)
+WHAT WENT WELL - COST: the diagnosis was made with batched `grep`+`read` pairs and a handful of targeted line-range reads, not a full-file scan; the final edit was one block. SPEED: the two root causes were found in a few turns. WHAT COULD HAVE BEEN OPTIMIZED - COST (the user's explicit feedback: 96 steps / $0.71 is TOO EXPENSIVE): this session sent FAR too many tiny single-line investigation reads and re-reads — the `read` tool ignored `offset` here, so a small `read` of a range silently returned the file head and forced repeat calls; each `read`/`grep`/`bash` call is an API request. The fix for every future session: (1) batch ALL investigation reads/greps into ONE parallel message; (2) use `grep -C <n>` or a full-function `read` instead of many small single-line reads; (3) when a `read` with `offset` returns the head instead of the requested range, STOP and use `bash` line-range printing (`$lines[$i..$j]`) or `Select-String -Context` — do not keep re-calling `read`; (4) do not re-verify already-seen state. THE MEASURE: 96 steps · $0.705837 · In 2,386,070 · Out 54,737 · Reason 23,303 · Cache R 16,539,136 · W 0 · Hit Rate 87.4% (DeepSeek V4 Flash 0731). The investigation (not the fix) was the cost; batch every read and grep.
 
