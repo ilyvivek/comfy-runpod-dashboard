@@ -238,6 +238,8 @@ def _render_model(kind: str, m: dict[str, Any]) -> list[str]:
     elif kind == "lora":
         head = f"lora: {fn} | url: {url}{_flag} | strength: {m.get('strength') or 'default'} | loader: LoraLoader (applies to MODEL+CLIP)"
     elif kind == "vae":
+        if fn == "Qwen_Image-VAE.safetensors":
+            _flag += " | VIDEO-FORMAT VAE (5-D conv weights) - DO NOT USE for a Krea-2 image generation (ComfyUI's image decoder crashes with a size mismatch); use the image VAE qwen_image_vae.safetensors instead"
         head = f"vae: {fn} | url: {url}{_flag} | loader: VAELoader (VAE only)"
     else:
         head = f"{kind}: {fn} | url: {url}{_dead_flag(m.get('url'), fn)}"

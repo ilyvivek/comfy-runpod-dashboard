@@ -1455,6 +1455,10 @@ def main() -> int:
         # from both guidelines files and the old text must be ABSENT.
         ("dist/assistant_knowledge.md", "CANVAS SIZE (user decision 2026-10-02)"),
         ("dist/assistant_knowledge.md", "WHERE KNOWLEDGE IS RECORDED (user decision 2026-10-01"),
+        # 2026-11-07 (Krea-2 VAE crash, seen live Nov 7): the knowledge mirror
+        # carries the pick-time rule that queues the 2-D image VAE, never the
+        # 5-D video VAE.
+        ("dist/assistant_knowledge.md", "KREA-2 IMAGE VAE RULE (user mandate 2026-11-07"),
         ("dist/assistant_knowledge.md", "RESOLUTION FOLLOWS THE FRAMING", "absent"),
         ("dist/assistant_guidelines.md", "The canvas ORIENTATION must", "absent"),
         ("dist/assistant_guidelines.md", "Camera-first wording beats trailing framing clauses", "absent"),

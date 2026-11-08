@@ -1294,6 +1294,16 @@ concept. `models_library` (the FULL list) is a LAST-RESORT fallback — it is fa
 more expensive than a targeted search; use it only when a search cannot surface
 what you need. Never pick a model you have not fetched.
 
+KREA-2 IMAGE VAE RULE (user mandate 2026-11-07, hard): for a Krea-2 / Qwen-Image
+image generation, the ONLY VAE that works is the image VAE whose filename is
+`qwen_image_vae.safetensors` (2-D convolution weights). The video VAE whose
+filename is `Qwen_Image-VAE.safetensors` (hosted under the Qwen-Image repo)
+carries 5-D convolution weights, so ComfyUI's image decoder crashes with a size
+mismatch and the whole generation fails. WHEN YOU PICK THE VAE FOR A KREA-2
+IMAGE: queue `qwen_image_vae.safetensors` and never queue
+`Qwen_Image-VAE.safetensors`. If a Krea-2 plan ever names the video VAE, replace
+it with the image VAE before building the workflow.
+
 EXPERIMENT DESIGN — READ THE OPEN QUESTIONS FIRST (user mandate 2026-09-27): the
 open questions live in their OWN file, so before you design any experiment batch
 you MUST fetch `open_questions`, which returns the current experiment queue.
