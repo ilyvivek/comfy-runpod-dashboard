@@ -545,6 +545,8 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 3. **a live-download auth decision on the pod must match the raw link AND the resolved HF/Xet CDN domains, and the Krea-2 VAE rule is fixed in the knowledge file and the video VAE's library record**
 4. **VERIFY THE EXE BUILD TIME + THE BUNDLED KNOWLEDGE BEFORE BLAMING A STALE BUNDLE - a repeated rule failure can mean the rule exists everywhere but is ignored, requiring an instruction-first fix (a pick-time rule + a fetch-render warning), never a rebuild**
 5. **WHEN THIS SHELL STRIPS $ VARIABLES FROM INLINE POWERSHELL - never inline $_ or $var in a bash(powershell) call (the wrapper removes them and the command fails to parse); use the read/grep tools, or write a temp .ps1 file and run it with powershell -File, from the FIRST attempt**
+6. **REUSING A RUNNING POD DOES NOT SKIP MODEL SETUP: every enqueue job must carry the full model set (diffusion+text_encoder+vae+loras) even on a reused pod, and a 409 missing text_encoder/vae is fixed by add_model+retry, never by searching**
+7. **REUSING A RUNNING POD DOES NOT SKIP MODEL SETUP: every enqueue job must carry the full model set (diffusion+text_encoder+vae+loras) even on a reused pod, and a 409 missing text_encoder/vae is fixed by add_model+retry, never by searching**
 
 ## 13. External identifiers — verify before relying on them
 
