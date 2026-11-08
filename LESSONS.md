@@ -29,8 +29,6 @@ reading the whole entry.
 ### THE LESSONS INDEX (every dated entry, one line each
 - **2026-11-07** - KREA-2 VIDEO-VAE CRASH ROUND 2 (instruction + fetch flag) (19:28 generation crashed on the video VAE despite the existing rule. Added pick-time KREA-2 IMAGE VAE RULE to assistant_knowledge.md + a loud VIDEO-FORMAT VAE warning in the model-search renderer (context_fetchers.py) + a build-verify data-file marker. Exe rebuilt ALL MARKERS IN BUNDLE, commit 551c911 pushed. Pending user verification.)
 - **2026-11-07** - ComfyUI not-launched diagnosis (node pip-install variability) (Diagnosed: ComfyUI did not launch because the bootstrap gate waits on a backgrounded pip install that ran slow on this node; same model set/bootstrap as 2 prior fast runs today. Read-only.)
-- **2026-11-07** - ComfyUI not-launched diagnosis (node pip-install variability) (Diagnosed: ComfyUI did not launch because the bootstrap gate waits on a backgrounded pip install that ran slow on this node; same model set/bootstrap as 2 prior fast runs today. Read-only.)
-- **2026-11-07** - KREA-2 GENERATION FIXES (VIDEO-VAE + LIVE-DL AUTH) (Fixed AI picking the video VAE for Krea-2 and the live-download Bearer-header gap on resolved Xet CDN URLs; exe rebuild interrupted, pending)
 - **2026-11-07** - KREA-2 GENERATION FIXES (VIDEO-VAE + LIVE-DL AUTH) (Fixed AI picking the video VAE for Krea-2 and the live-download Bearer-header gap on resolved Xet CDN URLs; exe rebuild interrupted, pending)
 - **2026-11-07** - BEHAVIOR RULES RESTRUCTURE + MST-STYLE ADOPTION (Split operating rules from facts/post-mortems into LESSONS.md; adopted 9 MST-style behavioral rules; fixed the §22/§23 harness-commit inconsistency; verified tracking data is fully separate from MST)
 - **2026-11-02** - THE PART 2 MIGRATION CLOSE-OUT (ported the MST cost/quality behaviors into the dashboard's own rules; deleted six dead MST scripts; ignored the ledger backup))
@@ -39,8 +37,6 @@ reading the whole entry.
 
 ### TOP TRAPS (the compact form of the lessons log
 - **THE EXE NEED NOT BE STALE FOR A REPEATED RULE FAILURE - verify the exe build time + the bundled knowledge BEFORE assuming a stale bundle; a rule can exist in source AND bundle yet be ignored by the model**
-- **A RESOLVED HF CDN URL (us.aws.cdn.hf.co) IS NOT huggingface.co - a url-string auth check silently drops the Bearer header; use an is_hf flag or match the resolved domains**
-- **THE KREA-2 VAE MUST BE THE 2-D IMAGE VAE, NEVER THE 5-D VIDEO VAE - the wrong pick crashes AutoencoderKL with a size-mismatch RuntimeError**
 - **A RESOLVED HF CDN URL (us.aws.cdn.hf.co) IS NOT huggingface.co - a url-string auth check silently drops the Bearer header; use an is_hf flag or match the resolved domains**
 - **THE KREA-2 VAE MUST BE THE 2-D IMAGE VAE, NEVER THE 5-D VIDEO VAE - the wrong pick crashes AutoencoderKL with a size-mismatch RuntimeError**
 - **A PORTED RULE CAN CONTRADICT THE RULE IT MERGES INTO - after merging a new rule, re-read every cross-reference that named the old behavior (the §22 brief still said commit/push after §23 made the subtask NOT commit)**

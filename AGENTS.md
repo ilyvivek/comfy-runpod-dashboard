@@ -1153,6 +1153,16 @@ ONE CALL: cost is steps times context size — a close-out spread over ~8 turns 
 $0.05 in an 80-step conversation. Keep the chat receipt under about 150 words; the detail
 belongs in the lessons file.
 
+**THE ALWAYS-LOADED CONTEXT GUARD (2026-11-08, MST port) runs FIRST in this close-out:** the
+always-loaded set (`AGENTS.md` + `.kilo/rules/00-kilo-tool-map.md`) is re-sent on every step of
+every conversation, so it must not silently regrow. `scripts/_verify_rules_size.js` enforces a
+byte budget on it, verifies no dated history leaked back into `AGENTS.md` (it belongs in
+`LESSONS.md`), and confirms the operating sentinels are intact. If the guard fails, the close-out
+ABORTS (nothing written, nothing committed) so the AI is forced to trim before declaring done.
+Run it standalone any time with `node scripts/_verify_rules_size.js`. The `instructions` array of
+`kilo.json` / `.kilo/kilo.jsonc` stays EMPTY — `AGENTS.md` + the tool map are the auto-discovered
+set, and nothing may be added to the array (a file added there double-loads).
+
 ### 25.5 RETROSPECTIVE AND LESSONS — §12 carries the MEASURE, LESSONS.md carries the history
 
 - **THE RETROSPECTIVE IS §12 AND IT ENDS WITH THE MEASURE.** The §12 self-review must end

@@ -85,6 +85,19 @@ function run(opts) {
   const behaviorPath = path.join(root, BEHAVIOR);
   const lessonsPath = path.join(root, LESSONS);
 
+  // 0. the always-loaded context guard (MST port, 2026-11-08): the close-out must
+  //    not bless a conversation whose always-loaded rules set has silently regrown or
+  //    leaked dated history back into AGENTS.md. This is the enforcement loop that
+  //    keeps the per-request cost down; a breach aborts the whole close-out (nothing
+  //    written, nothing committed) so the AI is forced to trim before declaring done.
+  if (!dry && !opts.selftest) {
+    const guard = spawnSync('node', ['scripts/_verify_rules_size.js'], { cwd: root, encoding: 'utf8' });
+    out.push('context guard: ' + (guard.stdout || '').split('\n')[0]);
+    if (guard.status !== 0) {
+      throw new Error('ALWAYS-LOADED CONTEXT GUARD FAILED - trim AGENTS.md / the tool map before closing out. ' + (guard.stdout || guard.stderr || '').trim().split('\n').slice(0, 3).join(' | '));
+    }
+  }
+
   const behaviorRaw = fs.readFileSync(behaviorPath, 'utf8');
   const lessonsRaw = fs.readFileSync(lessonsPath, 'utf8');
   let behavior = toLf(behaviorRaw);
