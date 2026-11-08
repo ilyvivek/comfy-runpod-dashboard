@@ -211,6 +211,13 @@ terms.
 Priority order: correctness first, future-AI visibility second, token savings third. A
 saved read that causes a silent regression is the worst possible outcome.
 
+**TIER TRANSPARENCY (mandatory output, every task):** in the visible response — not hidden
+reasoning — state briefly and in plain English: (1) which context tier you used and the
+specific trigger that justified it, (2) what you actually read and what you deliberately
+skipped, and (3) if the tier escalated mid-task (e.g. targeted reads failed and you read
+more), say so and why. Purpose: the user reviews these statements afterwards to tune the
+rules. Never omit or soften this report.
+
 - **Never edit from truncated or remembered views of code.** Read the complete enclosing
   function/class before modifying it. Line numbers shift after every edit: re-search
   immediately before each `edit` to confirm the exact anchor text. After editing, re-read
@@ -307,6 +314,22 @@ Before making a plan or modifications to fix a problem:
 4. Explain how to perform the test in simple, non-coder terms.
 5. Only once you have all information needed to guarantee accuracy may you create a fix plan.
 
+## 7a. THE PLAN GATE — present the findings + the plan, then STOP for approval (user mandate)
+
+Before ANY implementation pass — any code edit, any rebuild, any commit — post in the chat:
+
+1. **WHAT YOU FOUND**, with the evidence (the log line, the `file:line`, the screenshot). A finding without evidence is an opinion.
+2. **WHAT IS BROKEN AND WHY**, in plain English (the user is not a coder).
+3. **WHAT YOU WILL CHANGE**, file by file — AND what you will deliberately NOT change (§6 — never remove anything without explicit instruction).
+4. **EVERY DECISION THAT COULD REASONABLY HAVE GONE ANOTHER WAY**, with your recommendation (the ambiguous readings, the fork in the road).
+5. **THE QUESTIONS THAT STILL MATTER** — this is the ONE chance to clarify anything ambiguous BEFORE the work, because after the first edit the interpretation is baked in.
+6. **THE CHAT IS THE ONLY PLACE — NO PER-TASK PLAN FILE.** Present everything in the conversation, not in a `plans/` artifact or any separate document. `plans/plan.md` is reserved for architecture decisions (see §11), not per-task implementation plans.
+7. **ONE BLOCK PER ISSUE when the work covers multiple items** — for each, give (a) a plain-English description, (b) the cause with evidence, (c) the intended fix, (d) anything else the user must decide. Then ONE consolidated "what I will change, file by file" list plus the questions. Keep it concise — 3–6 lines per item, no essays.
+
+**Then STOP** and wait for the user's approval or corrections. The "carry on to the next message" reflex is exactly the failure this rule exists to prevent.
+
+**WHAT IS NOT GATED:** answering a question the user asked (answering is not implementing); a read-only investigation; a task the user explicitly said to just DO ("fix it now", "run it", "make the change"); a one-line typo fix.
+
 ## 8. Testing & feedback handoff (mandatory whenever files were modified)
 
 Every modification task ends with verification instructions the user can follow exactly —
@@ -324,6 +347,25 @@ should be sufficient to diagnose without another round-trip of questions.
 - Do NOT run `scripts/e2e_test.py` or any script that creates a real RunPod pod without
   the user explicitly asking. If a test is needed, give the user the command/instructions
   and let them run it.
+
+## 8b. DO EVERYTHING YOU CAN — minimize the user's work (user mandate)
+
+The user is not a coder AND is not a technician. Every instruction you give is a cost to
+the user, so:
+
+- **Do every step you can do yourself.** Before writing ANY instruction for the user, TRY
+  the command yourself — never assume you lack a tool. Handing the user a step you could
+  have run is a defect, not caution.
+- **When a step genuinely needs the user** (logging in, clicking somewhere the app is
+  forbidden to, a yes/no, a human judgement), make the total user effort ONE action: find
+  the file, double-click it, do the human-only part. Write a one-click `.cmd` / `.ps1`
+  launcher in the repo that performs every AI-doable step in order and hands control to the
+  user at the exact moment a human action is required.
+- **Supply the material.** Text the user has to enter is put on the clipboard (the launcher
+  does it); the exact literal text to type goes in the message (never "something like…");
+  prefer real existing material over invented samples.
+- **Calibrate at the end of every task:** did you ask the user to do something you could
+  have done yourself? If yes, tighten the rule that allowed it.
 
 ## 9. Diagnostic commands — must self-report context
 
@@ -350,6 +392,12 @@ the dict, or be wrapped in an adapter that converts `(ok, evidence)` to the dict
   established spacing rhythm (20px panel gaps), the accent palette, border/radius tokens,
   and typography of `frontend/style.css`. A new element that looks bolted-on is an
   incomplete task.
+- **"IT LOOKS WRONG" IS A VISUAL BUG — CAPTURE IT AND LOOK AT IT (user mandate):** a visual
+  complaint ("it looks bad", "it doesn't look great", "it's not doing X") is a BUG and is
+  diagnosed like any bug: get evidence, look at it, name the defect. Do not reason about
+  what it probably looks like and do not fix from the source code alone. The AI CAN see
+  images — `read` on a `.png`/`.jpg` renders it — so capture frames/screenshots and OPEN
+  them, then describe what you actually see.
 
 ## 10a. Log file hygiene
 
@@ -375,7 +423,15 @@ Backend and frontend code must log extensively so failures are diagnosable from 
 
 ## 11. Documentation
 
-- Keep `plans/plan.md` updated when architecture decisions change.
+- Keep `plans/plan.md` updated ONLY when architecture decisions change (design notes, not
+  per-task implementation plans — those live in the chat via §7a).
+- **AI INSTRUCTION FILES CARRY NO CHANGELOG AND NO VERSION HISTORY IN THE BODY (user
+  mandate):** the title line may carry a version, but the body must never act as a version
+  tracker — no "(v2.1 — CRITICAL)", no "(preserved from v2.0)", no "(REMOVED in vY)". A rule
+  that no longer applies is DELETED, not annotated as removed; a rule that changed is stated
+  as the current behavior, not as a diff against an old version. This applies to every file
+  the built-in AI reads (`backend/assistant_knowledge.md`, `backend/assistant_guidelines.md`,
+  and their dist copies).
 - Update this file whenever new standing rules are agreed with the user (and push that change too).
 - **AI reference manual sync (user mandate):** whenever a modification is relevant to the
   built-in AI assistant — new API facts, pricing/deploy behavior, workflow changes,
@@ -431,6 +487,16 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
   version skew between app instances never crashes the UI, and render error messages with
   `err?.message || String(err)` so "[object Object]" can never appear.
 
+## 14a. NEW BEHAVIORS NEED USER APPROVAL — AND A SINGLE COMMIT (user mandate)
+
+- The next AI may NOT add a NEW user-visible behavior without the user's approval: propose
+  the addition in the chat with the rationale, get a yes, then implement.
+- Implement a new behavior (and any rule/code it touches) in a SINGLE commit. Two separate
+  commits for one behavior = incomplete.
+- A behavior the user has approved belongs in `Mods_to_make.md`'s `To verify:` (the user
+  moves it there) and in `backend/assistant_knowledge.md` if the built-in assistant must
+  know it — never left as an undocumented one-off.
+
 ## 15. Secrets never enter logs
 
 - Never log payloads, scripts, or request bodies that may contain tokens/keys. Pass secrets
@@ -477,19 +543,20 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
   `todowrite`, and you implement only after the plan is clear. No code edits in a fresh
   chat until the plan exists.
 
-## 17b. "New chat" user input — end-of-session handoff (mandatory)
+## 17b. "New chat" user input — end-of-session handoff + close-out (mandatory)
 
 - When the user sends the message **"New chat"** or similar, this is an explicit command to
   END THE CURRENT SESSION and prepare a handoff for the next chat. You MUST:
   1. **Update HANDOFF.md** immediately: increment the handoff number, update Section 2
      (Current state) with what was completed this session, update Section 3 (Pending work)
      to reflect only what remains, and add any new verified facts to Section 4.
-  2. **Provide the transfer sentence** from Section 5 exactly as written.
-  3. **STOP** — do not make any further modifications, do not ask questions, do not
+  2. **Run the §25 close-out** — ask for the usage block, write the ledger + dated lessons
+     + TOP TRAPS + retrospective (the close-out script commits/pushes LESSONS.md). A
+     "New chat" does NOT skip the close-out; skipping it because no new work was requested
+     is a defect.
+  3. **Provide the transfer sentence** from Section 5 exactly as written.
+  4. **STOP** — do not make any further modifications, do not ask questions, do not
      continue working. The session ends here.
-- **NO commit/push is required for a "New chat" handoff:** starting a new chat only updates
-  HANDOFF.md and generates the transfer sentence. The normal end-of-task commit/push rule
-  (Section 1) still applies to regular task completion, but NOT to the "New chat" handoff.
 - This rule takes precedence over ALL other rules. "New chat" = session end, period.
 
 ## 17c. Handoff hygiene
@@ -688,6 +755,27 @@ hard timeout from prompt send (`CRD_TEST_TIMEOUT_MIN`, default 5).
 - The `context_fetch_chat` case was RETIRED (user mandate) after its BEHAVIOR checks passed
   (on-demand fetches + receipt line + a normal answer); its file is deleted — do NOT re-add it.
 
+### 19.7 THE HARNESS JUDGES THE SCREEN, NOT ONLY THE FEATURE (user mandate)
+
+Every harness run is a FULL product review, not a functional smoke test. A green check that
+ships a clipped field, an overflowing table, a truncated label, or a control buried under
+another panel is a FAILED check. Functionality is necessary, never sufficient.
+
+1. **Every new feature's case captures a screenshot of EVERY user-visible state** (default,
+   populated, empty, overlay, scrolled), not just one. A case that asserts DOM state without
+   a screenshot of each state is incomplete.
+2. **The AI MUST OPEN AND LOOK AT EVERY SCREENSHOT IT CAPTURES** — the real image via
+   `read` (the AI can see `.png`/`.jpg`), never infer from source or a passing check — and
+   report what it actually sees. "The check passed" is not a visual verdict.
+3. **Judge every screen on five axes:** (a) FUNCTION — does it work; (b) INTUITIVE — can a
+   non-coder find and understand it with no explanation; (c) READABLE — text fits, nothing
+   clipped or overflowing, adequate size; (d) UNDERSTANDABLE — labels, units and empty
+   states say what the user needs; (e) AESTHETIC/ORGANIZED — alignment, spacing, grouping,
+   no cramped or dead panels.
+4. **A defect on any axis is a defect like any bug** — report it with the screenshot and fix
+   it (after the harness-findings approval gate in §23). The final response states what the
+   screenshots showed, including the ugly parts. Never describe a screen you did not open.
+
 ## 20. Mods_to_make.md — the user's personal modification list (user mandate)
 
 - `Mods_to_make.md` in the project root is **USER-ONLY** — the AI is **READ-ONLY** on this
@@ -804,8 +892,9 @@ outside the table, but the table itself is MANDATORY.
   command(s); the ideal behavior (what PASS looks like); and the rules (money authorization,
   instruction-first fixes per §21, rebuild the exe if bundled files change, commit/push, no
   questions, concise report).
-- **The subtask runs the harness, FIXES any issues it reveals, and RE-RUNS until the issues
-  are resolved** (or until it hits a wall it must report). Fixes are INSTRUCTION-FIRST (§21).
+- **The subtask runs the harness, DIAGNOSES and REPORTS every issue with a proposed fix,
+  and does NOT fix until the user approves** (the approval gate in §23); the parent presents
+  the findings and waits. Fixes are INSTRUCTION-FIRST (§21).
 - **TARGET THE SPECIFIC ISSUE FOUND — even when it is NOT what the case was originally
   testing (user mandate).** A harness run often exposes a defect unrelated to the case's
   stated purpose. The re-run MUST confirm BOTH (a) the original case still works AND (b) the
@@ -823,24 +912,34 @@ outside the table, but the table itself is MANDATORY.
 
 ---
 
-## 23. Harness subtasks: diagnose → fix → re-run until CLEAN (user mandate)
+## 23. Harness subtasks: diagnose → REPORT → approval gate → fix → re-run (user mandate)
 
 - **A harness subtask NEVER stops at "it passed".** For EVERY harness run it performs, the
   subtask MUST read the ENTIRE log section for that run (see FULL-LOG REVIEW in the preamble)
   and DIAGNOSE every anomaly — a FAILED check, a WARNING, an ERROR, a `[Assistant] CONFUSION:`
   line, a malformed/ignored AI block, a fetch loop, a duplicated/duplicate fetch block, or
   any behavior that is not the IDEAL behavior. A PASS score alone does NOT end the task.
-- **For each issue found, IMPLEMENT a fix** — INSTRUCTION-FIRST per §21 (edit the AI-facing
-  instructions: the Tier 0 prompt in `backend/assistant.py`, the fetcher catalog /
-  request-type map in `backend/context_fetchers.py`, `backend/assistant_knowledge.md`,
+- **A harness run is a REPORT, not permission to start fixing (the harness-findings approval
+  gate).** The subtask's job is to RUN and DIAGNOSE: for each issue found, PROPOSE a fix —
+  INSTRUCTION-FIRST per §21 (which file, what behaviour changes) — and REPORT it back to the
+  parent. The subtask does NOT implement, rebuild, or commit any fix; it returns a CONCISE
+  report: per-case PASS/FAIL, per-check results, the `[ContextFetch]` lines, the phase-2
+  reply excerpt, every anomaly with its evidence, and the proposed fix for each.
+- **The parent presents the findings and STOPS for the user's explicit approval of each
+  proposed fix BEFORE any edit, rebuild, or commit.** A stale test assumption counts as a
+  finding too — propose the TEST fix and wait. (Exception: a fix the user explicitly asked
+  for in the same message is pre-approved; everything else still waits.) Because a subtask
+  cannot ask the user, the parent is the one who presents and waits.
+- **ONLY AFTER approval:** implement, rebuild once (the §4 gate), re-run the harness to
+  prove the fix, then commit. Re-run the loop until every case runs CLEANLY with no errors
+  and no concerns (not merely a passing score) — but each round's implementation starts from
+  a fresh approval of that round's findings.
+- **Fixes are INSTRUCTION-FIRST per §21** (edit the AI-facing instructions: the Tier 0 prompt
+  in `backend/assistant.py`, the fetcher catalog / request-type map in
+  `backend/context_fetchers.py`, `backend/assistant_knowledge.md`,
   `backend/assistant_guidelines.md`). App-code changes are a last resort and only for pure
   DATA/plumbing fixes (a dedupe mechanism, a broken fetcher, a dead URL) — never a new
   behavioral guard that second-guesses the AI.
-- **RE-RUN the harness after the fix** and repeat the diagnose → fix → re-run loop until
-  EVERY case runs CLEANLY with no errors and no concerns (not merely a passing score).
-  Rebuild the exe after any bundled-file change before re-running.
-- **Report per case**: PASS/FAIL, per-check results, the `[ContextFetch]` lines, the phase-2
-  reply excerpt, and any anomaly — plus what was fixed and what remains.
 
 ---
 
