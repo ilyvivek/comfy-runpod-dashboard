@@ -543,6 +543,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 1. **A PORTED BEHAVIOR'S MST SCRIPT IS DEAD WEIGHT ONCE THIS FILE CARRIES THE BEHAVIOR - delete the script in the same task instead of leaving a second copy to drift.**
 2. **WHEN MERGING A PORTED RULE, RE-READ EVERY CROSS-REFERENCE THAT NAMED THE OLD BEHAVIOR - a merged rule that contradicts its own callers silently breaks the workflow (the §22/§23 commit-vs-report mismatch)**
 3. **a live-download auth decision on the pod must match the raw link AND the resolved HF/Xet CDN domains, and the Krea-2 VAE rule is fixed in the knowledge file and the video VAE's library record**
+4. **VERIFY THE EXE BUILD TIME + THE BUNDLED KNOWLEDGE BEFORE BLAMING A STALE BUNDLE - a repeated rule failure can mean the rule exists everywhere but is ignored, requiring an instruction-first fix (a pick-time rule + a fetch-render warning), never a rebuild**
 
 ## 13. External identifiers — verify before relying on them
 
