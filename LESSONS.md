@@ -52,6 +52,7 @@ These are the verified reference facts of this app. `AGENTS.md` §6a's read-befo
 table routes the AI to these before the first edit of a feature. Add a new verified fact
 here (and a one-line note in the AI-facing knowledge if the built-in assistant needs it).
 
+- **AS OF SESSION 236 (2026-11-07/08): THE PACKAGED EXE IS ABSENT/STALE — REBUILD BEFORE TESTING.** The Krea-2 VAE + live-download auth fixes are in the SOURCE files (`backend/pod_status_helper.py`, `backend/assistant_knowledge.md`, the live `dist/recipe_library.json`), but `dist\ComfyRunPodDashboard.exe` was deleted and the rebuild was interrupted. A future chat touching the build (§6a → §4) must delete `build\` and the exe, run `scripts\build_exe.bat` via `background_process`, confirm `scripts\verify_built_exe.py` prints MARKERS IN BUNDLE, and only then have the user test against the exe. Do NOT delete `dist\` (live data).
 - **Backend default port `8777`** (from `APP_PORT` in `.env`); desktop app opens at `http://127.0.0.1:8777/`.
 - **Python venv is `venv/`** (Python 3.14); always invoke via `.\venv\Scripts\python.exe`; all pip installs use the venv executable, never global pip.
 - **The exe build bundles `frontend/` and `workflows/` via `--add-data`**; if new static asset folders are added, update `scripts/build_exe.bat` AND the backend path-resolution logic so paths work from source and frozen (PyInstaller `sys._MEIPASS`).

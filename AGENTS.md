@@ -49,9 +49,10 @@ Only the user may modify it. Do not copy its mods-file procedure, read-before-to
 tables, or build paths (`npm run dist`, `Medical School Tutor.exe`). This app builds with
 `scripts\build_exe.bat`.
 
-**HANDOFF:** at the start of every NEW chat, after ingesting this file, read `HANDOFF.md`
-in the project root — it lists the current state and exact pending work (Section 3).
-Continue from there unless the user says otherwise.
+**HANDOFF:** at the start of every NEW chat, after ingesting this file, continue from the
+paste-ready continuation paragraph the previous chat wrote (the user pastes it as the first
+message) — or from the user's opening message if no paragraph was provided. There is no
+handoff file; the paragraph is the handoff.
 
 **FULL-LOG REVIEW AFTER EVERY HARNESS RUN (user mandate 2026-09-22):** after EVERY harness
 run — PASS or FAIL — read the ENTIRE `dist/dashboard.log` section for that run (from the
@@ -267,10 +268,10 @@ rules. Never omit or soften this report.
   or repair every one — a deleted definition whose USE remains causes a runtime
   ReferenceError that `node --check` does NOT catch (it is a runtime error, not a syntax
   error, so the build gate and syntax checks all pass).
-- **For NON-code files with very long lines** (e.g. `HANDOFF.md` session entries thousands
-  of chars on ONE line), anchor the SEARCH on a SHORT unique line — do NOT include the
-  long line in the SEARCH block. If a multi-line SEARCH fails, retry with a single short
-  unique line.
+- **For NON-code files with very long lines** (e.g. `LESSONS.md` dated entries thousands of
+  chars on ONE line), anchor the SEARCH on a SHORT unique line — do NOT include the long
+  line in the SEARCH block. If a multi-line SEARCH fails, retry with a single short unique
+  line.
 - **When a SEARCH targets a very long line** (e.g. a one-line JSON action shape in
   `backend/assistant.py`), you MUST supply the ENTIRE line — `read` truncates lines >2000
   chars, so obtain the full line from the `edit` error dump (it prints the whole line) or
@@ -553,11 +554,11 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
   PROJECT FACTS so it never has to be re-diagnosed.
 - When the live API rejects a request, its error message usually names the correct field
   ("Did you mean ...") — probe iteratively until the request validates.
-- **HANDOFF CLAIMS ARE NOT FACTS (seen live):** a claim in HANDOFF.md is a PRIOR SESSION'S
-  GUESS, not a verified fact. Before repeating ANY specific claim from the handoff (token
-  lengths, API field names, URL formats, enum values), verify it against the live service
-  or the actual data FIRST. When in doubt, test it empirically (a whoami call, a HEAD
-  request, a length check) before telling the user.
+- **HANDOFF CLAIMS ARE NOT FACTS (seen live):** a claim in a previous session's continuation
+  paragraph is a PRIOR SESSION'S GUESS, not a verified fact. Before repeating ANY specific
+  claim from the handoff (token lengths, API field names, URL formats, enum values), verify
+  it against the live service or the actual data FIRST. When in doubt, test it empirically
+  (a whoami call, a HEAD request, a length check) before telling the user.
 
 ## 14. API contract changes — update every caller in the same task
 
@@ -592,7 +593,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
   metacharacters (this failed twice). Write a temporary test file in `scripts/`, run it,
   verify, then delete it in the same task.
 
-## 17. Context-window management — handoff procedure
+## 17. Context-window management — handoff via a paste-ready paragraph (no handoff file)
 
 - The AI cannot see an exact token meter or API request latencies, but it CAN detect the
   symptoms of a filling context window: a very long conversation with many large tool
@@ -600,56 +601,62 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
   same files. When these symptoms appear, PROACTIVELY suggest starting a new chat — do not
   wait for the user to notice slowness.
 - **Suggest, never auto-transfer:** detecting the symptoms only triggers a SUGGESTION to
-  the user. The handoff happens ONLY if the user approves. Never write the handoff or end
-  the session unilaterally.
+  the user. The handoff happens ONLY if the user approves.
 - **User-initiated handoffs:** if the user asks to start a new chat at ANY time — with or
-  without symptoms — run the same handoff procedure immediately: write the handoff file,
-  provide the transfer sentence, and stop making further modifications.
-- **Handoff file contents:** a written handoff file (e.g. `HANDOFF.md`) containing: project
-  summary, verified facts, exact pending modifications with file locations, and open watch
-  items — everything the NEXT chat needs, EXCLUDING anything already covered by this rules
-  file (the next chat loads it automatically). The handoff is written FOR a future chat,
-  not the current one.
-- **Transfer sentence:** the suggestion must end with an exact, copy-paste transfer
-  sentence, of the form: "Read HANDOFF.md and AGENTS.md in the project root, then continue
-  with the pending modifications in HANDOFF.md section 3." — adapted to the current handoff
-  file and pending work. The sentence must never include information this rules file already
-  covers (e.g. pushing to GitHub).
+  without symptoms — run the §17b procedure immediately and stop making further modifications.
 
 ## 17a. New-chat startup mode (mandatory)
 
-- Every NEW chat in this project MUST plan first: read the handoff/rules files, ingest the
-  current state, and produce a planned todo list BEFORE making any code edit. Kilo has no
+- Every NEW chat in this project MUST plan first: read this rules file, and if the user's
+  opening message is the paste-ready continuation paragraph from the previous chat, continue
+  from it; produce a planned todo list BEFORE making any code edit. Kilo has no
   "Architect mode" or "Code mode" switch — the plan lives in your reasoning and in
   `todowrite`, and you implement only after the plan is clear. No code edits in a fresh
   chat until the plan exists.
 
-## 17b. "New chat" user input — end-of-session handoff + close-out (mandatory)
+## 17b. "New chat" — the STOP rule and the paste-ready paragraph (user mandate)
 
-- When the user sends the message **"New chat"** or similar, this is an explicit command to
-  END THE CURRENT SESSION and prepare a handoff for the next chat. You MUST:
-  1. **Update HANDOFF.md** immediately: increment the handoff number, update Section 2
-     (Current state) with what was completed this session, update Section 3 (Pending work)
-     to reflect only what remains, and add any new verified facts to Section 4.
-  2. **Run the §25 close-out** — ask for the usage block, write the ledger + dated lessons
-     + TOP TRAPS + retrospective (the close-out script commits/pushes LESSONS.md). A
-     "New chat" does NOT skip the close-out; skipping it because no new work was requested
-     is a defect.
-  3. **Provide the transfer sentence** from Section 5 exactly as written.
-  4. **STOP** — do not make any further modifications, do not ask questions, do not
-     continue working. The session ends here.
+When the user types **"New Chat"** (or "new chat", "start a new chat", or an
+unmistakable equivalent) at ANY point during a conversation, the AI MUST:
+
+1. **STOP ALL NEW TASK WORK IMMEDIATELY.** Stop implementation, edits, tests, builds,
+   commits, searches, and every other task in progress. Do not start or continue any other
+   work. The phrase signals THE END OF THE CURRENT TASK; the §25 close-out in item 5 is the
+   ONLY remaining action.
+2. **WRITE ONE DETAILED, PASTE-READY CONTINUATION PARAGRAPH** in the chat, for the NEXT
+   conversation. It must be self-contained and precise enough that a fresh AI can continue
+   without reading this conversation. Include:
+   - the original goal and the exact scope;
+   - every file changed or still to change, with the specific functions / anchors touched;
+   - what is DONE and verified (with the exact commands and their results);
+   - what is IN PROGRESS or NOT STARTED, in order;
+   - every decision, assumption and ambiguity that still matters;
+   - any blockers, failed attempts, and the reason they failed;
+   - the exact next action to take first;
+   - any user approval or constraint that still applies.
+3. **DO NOT START ANY NEW TASK WORK** after writing that paragraph. The paragraph is the
+   hand-off for the NEXT task; the close-out in item 5 is the receipt for THIS one, not new
+   work.
+4. **DO NOT LOSE UNCOMMITTED WORK SILENTLY.** If files are already modified, say so plainly
+   in the paragraph (which files, and that they are uncommitted) so the next session knows
+   the working tree is dirty.
+5. **THE CURRENT CONVERSATION'S CLOSE-OUT STILL HAPPENS (§25).** "New Chat" hands off the
+   NEXT task; it does NOT cancel the conversation that just ended. The AI MUST still ASK for
+   this conversation's tokens and price, write the ledger entry from the numbers supplied,
+   write the dated entry in `LESSONS.md`, the one-line TOP TRAPS entry, and any §12.1
+   tightening. These belong to the ended conversation, not to the next task. A completion
+   that ends with the hand-off and no lessons write is INCOMPLETE.
+6. **THE BOUNDARY IS STICKY — A LATER "CONTINUE" DOES NOT REOPEN THE DEFERRED TASK.** Once
+   the user has said "New Chat" (or "in a new chat"), the deferred task is OUT OF SCOPE for
+   the rest of THIS conversation. A later "Continue", "go ahead", "proceed", "do it", "run
+   it", or any similar word in the SAME conversation does NOT authorize starting the deferred
+   task, and the AI MUST NOT run any read-only diagnosis, file read, script, or tool call for
+   it. The only permitted actions after the boundary are: the hand-off paragraph, the §25
+   close-out, and answering questions about the hand-off. If the user wants the deferred task
+   done in the current conversation, they must say so explicitly ("do it in this chat",
+   "forget the new chat", "run it here"); absent that, the AI restates that the task is
+   deferred and stops. A "new chat" request is a SCOPE BOUNDARY, not a task instruction.
 - This rule takes precedence over ALL other rules. "New chat" = session end, period.
-
-## 17c. Handoff hygiene
-
-- When a task completes and the work in HANDOFF.md Section 3 is DONE and user-verified, the
-  completed items MUST be removed from the handoff file and replaced with the new pending
-  work. The handoff file must always reflect ONLY what remains to be done — never accumulate
-  stale "implemented" sections. This keeps the next chat's context clean and focused.
-- **At the end of EVERY task, you MUST update HANDOFF.md** to reflect: (1) what was
-  completed this session, (2) what remains pending for the next chat, and (3) any new
-  verified facts. Then commit and push the updated HANDOFF.md. The transfer sentence in
-  Section 5 must always be accurate for the next chat.
 
 ## 18. Known project facts — READ THEM FROM `LESSONS.md`
 
@@ -892,7 +899,7 @@ or similar — triggers this EXACT sequence in that same conversation:
 
 0. **BEFORE implementing anything, check each `Now:` mod for ALREADY-IMPLEMENTED status:** the
    user may have forgotten to move a completed mod out of `Now:`. For each mod: inspect the
-   ACTUAL code (not memory, not HANDOFF claims) to confirm the implementation exists, is
+   ACTUAL code (not memory, not a prior session's paragraph claims) to confirm the implementation exists, is
    sound and complete, AND that the exe was rebuilt and the work committed. If a mod is
    fully done → do NOT re-implement it; instead inform the user it is already implemented
    and prompt them to move it to the `To verify:` section. Only implement mods that are
