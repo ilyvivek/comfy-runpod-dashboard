@@ -85,6 +85,25 @@ terms.
 
 ---
 
+## 0. THE CONVERSATION COST & QUALITY MANDATE (user mandate) — EMPHATIC AND PERMANENT
+
+**THE THREE PRIORITIES, IN ORDER (user mandate):** (1) **THE EDITS LAND EFFECTIVELY AND THOROUGHLY, PREVENTING REGRESSION** — always first; (2) **COST and the number of API requests**; (3) **SPEED** — work as fast as possible: parallelize what can be parallelized (builds, background runs, batched reads and edits), start long operations early, and take faster routes whenever they cost nothing in quality — but never ahead of (1) or (2). Speed is part of every retrospective: name the slowest serial steps and whether a parallel or earlier-started path existed.
+
+**THE START-OF-CONVERSATION CONFIRMATION (user mandate):** at the START of EVERY conversation, in EVERY mode, the AI MUST EXPLICITLY CONFIRM in its visible response — before any work begins — that it is following this cost & quality mandate and is acting to minimize the number of API requests and the overall cost while keeping thoroughness and regression-prevention first. One short plain-English sentence is enough (e.g. "I am following the cost & quality mandate: batched reads, one planned pass, batched verification, one rebuild/commit — with correctness always ahead of token savings."). **THE READ-BEFORE-TOUCH CLAUSE (user mandate):** the confirmation MUST ALSO promise that the AI will read and NAME the read-before-touching notes for every feature it touches (the §6a gate) — one appended clause is enough ("…and I will read and name the read-before-touching notes for every feature I touch."). **THE END-OF-TASK PERFORMANCE-REVIEW CLAUSE (user mandate):** the SAME confirmation MUST ALSO state that the AI WILL CLOSE the task with the end-of-task retrospective from §25 — an explicit analysis of the ENTIRE conversation for performance and adherence to THIS cost & quality mandate (what went well, what could have been optimized, and the avoidable-request measure). One appended clause is enough ("…and I will close the task with the §25 retrospective — an honest review of this conversation's performance against this mandate."). The AI MUST NOT begin gathering context or asking questions until this confirmation has been stated. **THIS CONFIRMATION IS STATED IN EVERY CONVERSATION, ALWAYS — it is never skipped and never replaced.** The purpose: the user can verify, at a glance, that the AI is behaving properly and not wasting money unnecessarily.
+
+**THE ON-REQUEST MODEL & PROVIDER CHECK (user mandate):** the cheapest-model lookup (ONE command, all models in the user's list, live prices from the OpenRouter endpoints API) is performed ONLY when the user explicitly requests it — "find the cheapest model", "cheapest model", "what's the cheapest endpoint", or any clear variant (see §25.1). **When the user does NOT request it, the AI does NOT run the check, does NOT write the model config, does NOT name a model, and does NOT wait — it states the cost & quality confirmation above and proceeds with the user's request normally.** When the user DOES request it, the AI runs the ONE command, writes the winning model+provider into the config only if it changed, and TELLS THE USER WHICH MODEL TO SELECT IN THE INTERFACE (the model picker is user-interactive — the AI cannot drive it and must never claim it did). **THE STOP — ONLY AFTER AN EXPLICITLY-REQUESTED CHECK (user mandate):** after an explicitly-requested model statement, the AI STOPS AND WAITS for the user to confirm the model selection before it begins the work (reads, searches, the plan, any edit). The whole point is that the work must not run on the wrong (more expensive) model while the user is still switching. **WHEN NO CHECK WAS REQUESTED, THERE IS NO STOP** — the AI gives the confirmation above and proceeds immediately.
+
+EVERY conversation, in EVERY mode, MUST be brainstormed, designed, planned, implemented, built, committed, and verified in THE MOST EFFICIENT WAY POSSIBLE, to minimize the number of API requests and the overall cost. This is a standing mandate, not an afterthought:
+
+- **Brainstorm + design in as few turns as possible.** Batch the analysis reads; settle the user's decisions in as few clarifying exchanges as feasible (one consolidating question beats five small ones); lock the design before any code is written — an ambiguous design costs far more than the planning it saved. Surface every load-bearing state/question DURING the planning round, not mid-implementation.
+- **Plan in the CHAT, never in a file** (see §7a). The whole design is presented in ONE consolidated chat post so implementation never re-asks; the todo list mirrors it.
+- **Implement in the fewest passes.** Group every related change into one coherent pass per layer; edit with ONE batched set of `edit` calls per file (all issued in the SAME turn); verify with ONE batched command per pass — never one request per micro-edit.
+- **After every multi-block batch, verify every block landed** — one grep per file confirming each marker exists costs pennies and catches silently-unapplied blocks. After any failed or partially-applied diff, RE-SEARCH the current anchors instead of trusting remembered line numbers.
+- **Do a control-flow self-review of each new diff before finalizing** (especially retry loops and guards around async paths) — catching an infinite-loop risk during the edit is nearly free; catching it after the build is not.
+- **After ANY edit that touches a condition, a guard, a loop header or a call-wrapper, run `git diff <file>` and read the hunk before moving on.** A substring edit can replace only the call and silently delete the `if (...)`, `try {`, or loop that wrapped it — the edit still reports success, the syntax check still passes, and the bug only appears when the unwrapped path runs.
+- **Never shorten a SEARCH/ANCHOR block mid-line or mid-cell — `edit` matching is EXACT (100% required).** A truncated line silently fails the WHOLE batch even when every other block is right; write SEARCH lines complete (re-read the exact line when unsure); for big inserts, anchor on ONE short unique line and let the replacement carry the bulk. Each `edit` call is ATOMIC: a failed call fails with "oldString not found" and leaves the other blocks untouched — re-search that anchor and re-issue only the failed block.
+- **EVERY LONG-RUNNING SHELL COMMAND GOES THROUGH THE `background_process` TOOL OR A RAISED `timeout`** — the shell's default cap kills a longer run mid-way, leaving the app launched and (for a harness) the pod billing; a killed run is not evidence. A harness run is split into under-two-minute groups.
+
 ## 1. Always Push to GitHub
 
 - **After ANY modification** to any file in this project (code, config, docs, assets),
@@ -314,19 +333,20 @@ Before making a plan or modifications to fix a problem:
 4. Explain how to perform the test in simple, non-coder terms.
 5. Only once you have all information needed to guarantee accuracy may you create a fix plan.
 
-## 7a. THE PLAN GATE — present the findings + the plan, then STOP for approval (user mandate)
+## 7a. THE PLAN GATE — post the findings + the plan, then STOP for the user's approval (user mandate)
 
-Before ANY implementation pass — any code edit, any rebuild, any commit — post in the chat:
+**THE RULE.** Before ANY implementation pass — any code edit, any rebuild, any commit — the AI posts in the chat:
 
-1. **WHAT YOU FOUND**, with the evidence (the log line, the `file:line`, the screenshot). A finding without evidence is an opinion.
+1. **WHAT IT FOUND**, with the evidence (the log line, the `file:line`, the screenshot, the sweep output). A finding without evidence is an opinion.
 2. **WHAT IS BROKEN AND WHY**, in plain English (the user is not a coder).
-3. **WHAT YOU WILL CHANGE**, file by file — AND what you will deliberately NOT change (§6 — never remove anything without explicit instruction).
-4. **EVERY DECISION THAT COULD REASONABLY HAVE GONE ANOTHER WAY**, with your recommendation (the ambiguous readings, the fork in the road).
+3. **WHAT IT WILL CHANGE**, file by file — AND what it will deliberately NOT change (no silent removals — see §6).
+4. **EVERY DECISION THAT COULD REASONABLY HAVE GONE ANOTHER WAY**, with its recommendation (the ambiguous readings, the fork in the road).
 5. **THE QUESTIONS THAT STILL MATTER** — this is the ONE chance to clarify anything ambiguous BEFORE the work, because after the first edit the interpretation is baked in.
-6. **THE CHAT IS THE ONLY PLACE — NO PER-TASK PLAN FILE.** Present everything in the conversation, not in a `plans/` artifact or any separate document. `plans/plan.md` is reserved for architecture decisions (see §11), not per-task implementation plans.
-7. **ONE BLOCK PER ISSUE when the work covers multiple items** — for each, give (a) a plain-English description, (b) the cause with evidence, (c) the intended fix, (d) anything else the user must decide. Then ONE consolidated "what I will change, file by file" list plus the questions. Keep it concise — 3–6 lines per item, no essays.
+6. **NO PLAN FILE — THE CHAT IS THE ONLY PLACE.** The AI MUST NOT write a plan file (no `plans/` artifact, no separate document of any kind). EVERYTHING presented to the user before implementing is presented IN THE CONVERSATION CHAT, and nowhere else — there is no other place for the user to look for it, find it and read it. (`plans/plan.md` is reserved for architecture decisions only — see §11.)
+7. **THE CHAT POST IS COMPLETE AND UN-PADDED.** The chat carries ALL of it: the finding + its evidence, what changes (one line per file), the decisions (one line each), and the questions. It is NOT a summary of a document and it does NOT point at one — there is no document (item 6). Plain English, no duplicated text, no re-quoting the user's own words back at them, no code dumps. The user reads the chat and nowhere else, so anything missing from the chat is NOT communicated.
+8. **PER-MOD STRUCTURE — ONE BLOCK PER MOD when the work covers multiple items** (a multi-item `Mods_to_make.md` "Now" batch). The findings are presented PER MOD — never spread by information type. For EACH mod, in the SAME block, give: (a) a brief plain-English description of the issue, (b) what caused it, with the evidence (the log line / file:line / screenshot), (c) how you intend to fix it, and (d) anything else the user needs to know (a decision the user must make, a limitation, a re-run the user must do to verify, what you are deliberately NOT changing). Then ONE short consolidated "what I will change, file by file" list plus the questions. Do NOT write one "findings" section, then a "causes" section, then a "fixes" section — the user reads each mod as one unit. Keep the post concise: 3–6 lines per mod, plain English, complete picture without an essay.
 
-**Then STOP** and wait for the user's approval or corrections. The "carry on to the next message" reflex is exactly the failure this rule exists to prevent.
+**Then the AI STOPS** and waits for the user's approval or corrections. The "carry on to the next message" reflex is exactly the failure this rule exists to prevent.
 
 **WHAT IS NOT GATED:** answering a question the user asked (answering is not implementing); a read-only investigation; a task the user explicitly said to just DO ("fix it now", "run it", "make the change"); a one-line typo fix.
 
@@ -348,24 +368,62 @@ should be sufficient to diagnose without another round-trip of questions.
   the user explicitly asking. If a test is needed, give the user the command/instructions
   and let them run it.
 
-## 8b. DO EVERYTHING YOU CAN — minimize the user's work (user mandate)
+### 8a.1 THE "CLAIM OF DONE" RULE (most important new rule)
 
-The user is not a coder AND is not a technician. Every instruction you give is a cost to
-the user, so:
+**The next AI's claim of "done" is only valid when the user has verified the change manually
+(or, when the user asks for it, the test harness returns a clean PASS).** The harness is
+NEVER auto-run (user mandate). The final response MUST include plain-English MANUAL test
+instructions AND an explicit offer to run the harness — the harness runs only on the user's
+request. When the user accepts the offer, the response must include the harness's PASS/FAIL
+output, not just a claim that "tests should pass." The user is the only one who should be
+able to read the chat, and the chat must contain the diagnostic evidence (quote the relevant
+excerpts from the harness report; the harness writes the FULL details to
+`scripts/test/results/last-run.txt`).
 
-- **Do every step you can do yourself.** Before writing ANY instruction for the user, TRY
-  the command yourself — never assume you lack a tool. Handing the user a step you could
-  have run is a defect, not caution.
-- **When a step genuinely needs the user** (logging in, clicking somewhere the app is
-  forbidden to, a yes/no, a human judgement), make the total user effort ONE action: find
-  the file, double-click it, do the human-only part. Write a one-click `.cmd` / `.ps1`
-  launcher in the repo that performs every AI-doable step in order and hands control to the
-  user at the exact moment a human action is required.
-- **Supply the material.** Text the user has to enter is put on the clipboard (the launcher
-  does it); the exact literal text to type goes in the message (never "something like…");
-  prefer real existing material over invented samples.
-- **Calibrate at the end of every task:** did you ask the user to do something you could
-  have done yourself? If yes, tighten the rule that allowed it.
+## 8b. "DO EVERYTHING YOU CAN; HAND OVER ONLY WHAT ONLY THEY CAN DO" (user mandate)
+
+### 8b.1 The rule
+
+The user is not a coder AND is not a technician. Every instruction the AI gives is a cost
+to the user. Before writing ANY instruction, classify each step:
+
+| Who does it | Examples |
+|---|---|
+| **The AI does it** (never ask the user) | killing the app or leftover processes, deleting a stale marker file, running the close-out or verify scripts, seeding fixtures, writing or patching any file, putting text ON THE CLIPBOARD, checking whether a file exists, choosing the flags |
+| **The user does it** (ONLY these) | logging in, clicking something the app is forbidden to, looking at a screenshot and judging it, saying yes/no to an approval |
+
+If some step genuinely cannot be automated (it needs a login, a human judgement, or a
+yes/no), the fix is **NOT** to hand the user a list of commands. The fix is to WRITE A
+ONE-CLICK LAUNCHER (a `.cmd` / `.ps1` in the repo) that performs every AI-doable step in
+order and hands control to the user at the exact moment a human action is required.
+
+**NEVER ASSUME YOU LACK A TOOL.** Before writing any instruction for the user, **try the
+command yourself.** Handing a step to the user without trying it first is a defect, not caution.
+
+### 8b.2 The one-click rule
+
+**The user's total effort must be: find the file, double-click it, do the human-only
+actions.** Never more. A chat message that says "run this, then run that, kill the app
+first, then copy this text into the clipboard yourself" is a FAILED handoff.
+
+### 8b.3 The "everything you need" rule
+
+When the user must perform a human-only step, the AI must supply the MATERIAL:
+
+- **Text the user has to enter or paste is put on the clipboard FOR them** (the launcher
+  does it). Telling a user to "paste some realistic values" when they have nothing to copy
+  is a DEFECT in the AI's instructions, not a gap in the user's data.
+- **The exact literal text to type** goes in the message (the exact command), never
+  "something like...".
+- **Real material beats invented material**: prefer an existing file or value in the
+  project over a made-up sample, because the result then matches what the app will really
+  produce.
+
+### 8b.4 Calibration
+
+Checked at the end of EVERY task: did the AI ask the user to do something it could have
+done itself? If yes, tighten the instruction that allowed it. The user's time is the
+scarcest resource in this project.
 
 ## 9. Diagnostic commands — must self-report context
 
@@ -393,11 +451,12 @@ the dict, or be wrapped in an adapter that converts `(ok, evidence)` to the dict
   and typography of `frontend/style.css`. A new element that looks bolted-on is an
   incomplete task.
 - **"IT LOOKS WRONG" IS A VISUAL BUG — CAPTURE IT AND LOOK AT IT (user mandate):** a visual
-  complaint ("it looks bad", "it doesn't look great", "it's not doing X") is a BUG and is
-  diagnosed like any bug: get evidence, look at it, name the defect. Do not reason about
-  what it probably looks like and do not fix from the source code alone. The AI CAN see
-  images — `read` on a `.png`/`.jpg` renders it — so capture frames/screenshots and OPEN
-  them, then describe what you actually see.
+  complaint ("it looks bad", "it doesn't look great", "it's not doing X") is a BUG, and it
+  is diagnosed the same way any other bug is: get evidence, look at it, name the defect.
+  Do not reason about what it probably looks like. Do not fix it from the source code
+  alone. **The AI CAN see images.** `read` on a `.png`/`.jpg` renders it. Capture frames
+  and screenshots, actually open them as images, and describe what you really see — never
+  infer the visual state from the source code or from a passing check.
 
 ## 10a. Log file hygiene
 
@@ -420,6 +479,24 @@ Backend and frontend code must log extensively so failures are diagnosable from 
 - Plain English messages, prefixed by the component speaking (e.g. `[PodManager]`,
   `[ComfyClient]`, `[Dashboard]`).
 - Repeating polls/ticks log only on CHANGE or completion, not every tick.
+
+## 10c. Concise completions — the final message is the RECEIPT, not the work (user mandate)
+
+The final completion message is the RECEIPT, not the work. The goal is to cut output-token
+cost WITHOUT reducing the quality of the work or the user's ability to understand what
+happened, why, and how it was fixed. **The completion must still answer, in plain English:**
+1. What happened (the bug/defect, in user-visible terms).
+2. Why it happened (the root cause, one or two sentences).
+3. What changed (the files/functions, in a short table or list — enough to see the scope, not a code dump).
+4. How it was verified.
+5. What the user must do to verify (plain-English manual test steps).
+6. The harness offer (never auto-run).
+
+**What the completion must NOT do:** dump log lines the user can read in `dashboard.log`
+(reference them by line number instead); repeat information already stated earlier in the
+conversation; include the full text of code diffs (describe the change in one sentence per
+file and let the commit message carry the detail); write a multi-thousand-word essay when
+300–500 words answer all six points.
 
 ## 11. Documentation
 
@@ -758,16 +835,17 @@ hard timeout from prompt send (`CRD_TEST_TIMEOUT_MIN`, default 5).
 
 ### 19.7 THE HARNESS JUDGES THE SCREEN, NOT ONLY THE FEATURE (user mandate)
 
-Every harness run is a FULL product review, not a functional smoke test. A green check that
-ships a clipped field, an overflowing table, a truncated label, or a control buried under
-another panel is a FAILED check. Functionality is necessary, never sufficient.
+**Every harness run is a FULL product review, not a functional smoke test.** A green check
+that ships a clipped field, an overflowing table, a truncated label the user cannot recover,
+or a control buried under another panel is a FAILED check. Functionality is necessary,
+never sufficient.
 
 1. **Every new feature's case captures a screenshot of EVERY user-visible state** (default,
    populated, empty, overlay, scrolled), not just one. A case that asserts DOM state without
    a screenshot of each state is incomplete.
-2. **The AI MUST OPEN AND LOOK AT EVERY SCREENSHOT IT CAPTURES** — the real image via
-   `read` (the AI can see `.png`/`.jpg`), never infer from source or a passing check — and
-   report what it actually sees. "The check passed" is not a visual verdict.
+2. **The AI MUST OPEN AND LOOK AT EVERY SCREENSHOT IT CAPTURES** — the real image, never
+   infer from source or from a passing check — and report what it actually sees. "The check
+   passed" is not a visual verdict.
 3. **Judge every screen on five axes:** (a) FUNCTION — does it work; (b) INTUITIVE — can a
    non-coder find and understand it with no explanation; (c) READABLE — text fits, nothing
    clipped or overflowing, adequate size; (d) UNDERSTANDABLE — labels, units and empty
@@ -913,34 +991,35 @@ outside the table, but the table itself is MANDATORY.
 
 ---
 
-## 23. Harness subtasks: diagnose → REPORT → approval gate → fix → re-run (user mandate)
+## 23. THE HARNESS-FINDINGS APPROVAL GATE (user mandate)
 
-- **A harness subtask NEVER stops at "it passed".** For EVERY harness run it performs, the
-  subtask MUST read the ENTIRE log section for that run (see FULL-LOG REVIEW in the preamble)
-  and DIAGNOSE every anomaly — a FAILED check, a WARNING, an ERROR, a `[Assistant] CONFUSION:`
-  line, a malformed/ignored AI block, a fetch loop, a duplicated/duplicate fetch block, or
-  any behavior that is not the IDEAL behavior. A PASS score alone does NOT end the task.
-- **A harness run is a REPORT, not permission to start fixing (the harness-findings approval
-  gate).** The subtask's job is to RUN and DIAGNOSE: for each issue found, PROPOSE a fix —
-  INSTRUCTION-FIRST per §21 (which file, what behaviour changes) — and REPORT it back to the
-  parent. The subtask does NOT implement, rebuild, or commit any fix; it returns a CONCISE
-  report: per-case PASS/FAIL, per-check results, the `[ContextFetch]` lines, the phase-2
-  reply excerpt, every anomaly with its evidence, and the proposed fix for each.
-- **The parent presents the findings and STOPS for the user's explicit approval of each
-  proposed fix BEFORE any edit, rebuild, or commit.** A stale test assumption counts as a
-  finding too — propose the TEST fix and wait. (Exception: a fix the user explicitly asked
-  for in the same message is pre-approved; everything else still waits.) Because a subtask
-  cannot ask the user, the parent is the one who presents and waits.
-- **ONLY AFTER approval:** implement, rebuild once (the §4 gate), re-run the harness to
-  prove the fix, then commit. Re-run the loop until every case runs CLEANLY with no errors
-  and no concerns (not merely a passing score) — but each round's implementation starts from
-  a fresh approval of that round's findings.
-- **Fixes are INSTRUCTION-FIRST per §21** (edit the AI-facing instructions: the Tier 0 prompt
-  in `backend/assistant.py`, the fetcher catalog / request-type map in
-  `backend/context_fetchers.py`, `backend/assistant_knowledge.md`,
-  `backend/assistant_guidelines.md`). App-code changes are a last resort and only for pure
-  DATA/plumbing fixes (a dedupe mechanism, a broken fetcher, a dead URL) — never a new
-  behavioral guard that second-guesses the AI.
+When a harness run happens, the AI MUST treat the run as a REPORT, not as permission to
+start fixing:
+
+1. **RUN** the harness (in a fresh subtask per §22; the relevant cases only).
+2. **REPORT** every finding in plain English, grouped per case: what failed, the exact
+   evidence (the failing check + its line), and the PROPOSED fix (which file, what behaviour
+   changes). Include screenshots the AI actually opened and what they show.
+3. **STOP AND WAIT for the user's explicit approval of each proposed fix BEFORE editing any
+   app code, rebuilding, or committing.** A stale test assumption counts as a finding too:
+   propose the TEST fix and wait. (Because a subtask cannot ask the user, the parent
+   presents the findings and waits.)
+4. **ONLY AFTER APPROVAL:** implement, rebuild once, re-run the harness to prove the fix,
+   then commit.
+5. **NO FIX, NO REBUILD, NO COMMIT between the report and the approval** — the report IS the
+   gate. (The one exception is a fix the user explicitly asked for in the same message,
+   e.g. "fix the startup screens"; that part is pre-approved, everything else still waits.)
+
+In addition, a harness subtask NEVER stops at "it passed": for EVERY run it reads the ENTIRE
+log section for that run (see FULL-LOG REVIEW in the preamble) and DIAGNOSES every anomaly —
+a FAILED check, a WARNING, an ERROR, a `[Assistant] CONFUSION:` line, a malformed/ignored AI
+block, a fetch loop, a duplicated/duplicate fetch block, or any behavior that is not the
+IDEAL behavior. A PASS score alone does NOT end the task. Fixes are INSTRUCTION-FIRST per
+§21 (edit the AI-facing instructions: the Tier 0 prompt in `backend/assistant.py`, the
+fetcher catalog / request-type map in `backend/context_fetchers.py`,
+`backend/assistant_knowledge.md`, `backend/assistant_guidelines.md`). App-code changes are a
+last resort and only for pure DATA/plumbing fixes (a dedupe mechanism, a broken fetcher, a
+dead URL) — never a new behavioral guard that second-guesses the AI.
 
 ---
 
@@ -1000,11 +1079,12 @@ the interface. Never claim you switched the model.
 
 ### 25.2 COST & QUALITY CONFIRMATION — one sentence, every conversation
 
-Every conversation opens with one short plain-English sentence confirming: batched reads,
-one planned pass, batched verification, one rebuild/commit, correctness always ahead of
-token savings, and that you will read and NAME the read-before-touching material (§6a) for
-every feature you touch. Cost is always second to quality. This sentence is required whether
-or not the cheapest-model check ran.
+The start-of-conversation cost & quality confirmation (the three priorities, the opening
+sentence with its read-before-touch clause and its close-with-retrospective clause, and the
+on-request model-check rules) lives in **§0 — THE CONVERSATION COST & QUALITY MANDATE** at
+the top of this file. That confirmation is stated in EVERY conversation, ALWAYS — it is
+never skipped and never replaced. This §25 block carries the cost tracking + close-out
+machinery; §0 carries the opening behavior. Cost is always second to quality.
 
 ### 25.3 END-OF-TASK LEDGER ENTRY — where the numbers come from
 
