@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-07** - ALWAYS-LOADED CONTEXT GUARD (MST PORT) (Port _verify_rules_size budget guard into the close-out; no rebuild (rules-only); real cost .169063 / 36 steps / 90.0% cache hit)
 - **2026-11-07** - KREA-2 VIDEO-VAE CRASH ROUND 2 (instruction + fetch flag) (19:28 generation crashed on the video VAE despite the existing rule. Added pick-time KREA-2 IMAGE VAE RULE to assistant_knowledge.md + a loud VIDEO-FORMAT VAE warning in the model-search renderer (context_fetchers.py) + a build-verify data-file marker. Exe rebuilt ALL MARKERS IN BUNDLE, commit 551c911 pushed. Pending user verification.)
 - **2026-11-07** - ComfyUI not-launched diagnosis (node pip-install variability) (Diagnosed: ComfyUI did not launch because the bootstrap gate waits on a backgrounded pip install that ran slow on this node; same model set/bootstrap as 2 prior fast runs today. Read-only.)
 - **2026-11-07** - KREA-2 GENERATION FIXES (VIDEO-VAE + LIVE-DL AUTH) (Fixed AI picking the video VAE for Krea-2 and the live-download Bearer-header gap on resolved Xet CDN URLs; exe rebuild interrupted, pending)
@@ -137,3 +138,9 @@ WHAT WENT WELL - COST: the diagnosis was made with batched `grep`+`read` pairs a
 
 ## 2026-11-07 - KREA-2 VIDEO-VAE CRASH ROUND 2 (instruction + fetch flag)
 
+
+## 2026-11-07 - ALWAYS-LOADED CONTEXT GUARD (MST PORT)
+
+WHAT WENT WELL - COST: one batched investigation (glob + size read + read of the MST operating rules and its size-guard script), one guard script written, one close-out wire-in, one selftest, one commit/push. SPEED: parallel glob/read calls; no rebuild needed (rules-only per section 25). RECORDED LEARNINGS: the MST rules were read before porting, and the guard now proves the always-loaded set stays under budget instead of assuming it. WHAT COULD HAVE BEEN OPTIMIZED - COST: three inline PowerShell attempts failed because this shell's wrapper strips every $ variable (so  /  vanish and the command fails to parse), wasting ~3 steps before falling back to temp .ps1 files and the read/grep tools. THE MEASURE: 36 steps - .169063 - In 441,599 - Out 11,909 - Reason 24,997 - Cache R 3,966,464 - W 0 - Hit Rate 90.0%.
+
+REAL COST: .169063 / 36 steps / 90.0% cache hit (user-supplied).
