@@ -1,16 +1,30 @@
 Now: 
 
-You mentioned that the agent plan is not stored as chat history, but I think this is problematic. Instead, anything that the AI outputs should be considered part of the chat history and any subsequent requests should also send that along. This includes the text for fetches that the app parses out, agent plans, edits, etc. This is so that the AI has access to all of its previous outputs for context. 
+I've noticed sometimes that the AI agent sometimes does not fetch the app and pod state as the last thing. In its last fetch, it must always fetch the app and pod state. If after it fetches the app and pod state, it realizes that it needs to do another fetch for something else, it must re-fetch the app and pod state so that it always has the latest state. 
 
-When updating the open questions for experiments, it should only do so AFTER the experiment results are back. It should not try to update the open notes or remove/change any guidelines while the experiment is still running. The ONLY exception to this that the AI is allowed is designing more experiments for the future. While the AI is planning out the current experiments, questions might arise that the AI decides not to test in the current experiment. In that case, it should write open questions and edits to track that for future experiments as long as it does not modify the existing data. 
+I also noticed sometimes that the agent does not re-fetch the app and pod state before generating subsequent generations in the same conversation. Before EVERY TIME if generates a plan and image, even if it already got the app and pod state for a previous generation, it must always re-fetch the app and pod state to make sure it creates the appropriate plan. 
 
-In the generation status card in the AI panel, the top right GPU info should have the same font and style as the time/cost info under it. Also, let's split it into separate lines with the GPU on the first line, VRAM and price on second, current time and spent cost on third line. The first line with GPU should be a little bigger. 
+Clean up the handoff file to only include things that still need to be in it. 
 
-Does the current structure of the project allow the ability for the AI agent to write and identify which info in the fetched context was a user's preference or written by the AI (notes) in the past? I realized that we made a change that states that the AI agent should consider its past notes and user preferences as priority over the model author's notes, but this implies that there is a structure to separate them. Does this work as intended? The reason I ask this is because I have been doing experiments with loras and I realized that if the AI agent updates a model's notes, it needs to do so in a way that distinguishes those notes from the author's notes so that in future generations, it can identify that info as part of the user's preferences and experiment results and place a higher emphasis on that info. 
+I have been wasting a lot of time on this app, so I want to implement a strict time limit. I want the app to be accessible only between 6-9pm Des Moines/Chicago time. This also means that I cannot use you (Roo) to make any edits or modifications to the app and you need to always enforce that. 
 
-Add a "Cancel all" button in the queue panel. 
+Let's add a menu right next to the in line images in the AI panel. Copy the menu from the gallery page. 
+
+Let's refine the structure for the AI's output for experiments. Let's first brainstorm. 
+
+Get it to automatically terminate any pods that are still running when the app is closed. This includes any pods running on the app and any other pods running on the account. Zero pods should be left running and no money should be being spent when the user is not running the app. 
+
+The queue panel is not scrollable when the height gets too tall. 
+
+I want to add to the AI instructions that the experiment feature is allowed to change the seed when it is trying to test the consistency of specific settings in various conditions to make sure the settings work across various contexts. 
+
+Is it possible to indicate how many tokens are being used in the conversation exactly? How would we do this? Is it possible to get it from OpenRouter instead of guessing? 
+
+First of all, is the AI agent able to see and have access to its old thinking blocks already? If not, I want to create a feature where the AI has the option to fetch its past thinking blocks if it feels like it needs it to answer the user's question. It can only fetch for the active session, so do you think it needs to actually be written to a file or can the app just pull from the temporary storage wherever it is now?
 
 To verify: 
+
+Perform a look through of the quality-vs-taste knowledge design and the favorites/recipe knowledge fetchers to make sure everything is working as intended. The INTENDED PURPOSE AND GOAL: the AI must keep a stable QUALITY floor (how well images are made) while keeping the TASTE space open (what is made), so images stay attractive AND diverse, and it must be able to learn proven tool knowledge from the user's own data without ever copying a stored design. Specifically: (a) the AI keeps two kinds of knowledge apart — QUALITY (correct anatomy, realistic skin, believable lighting, no artifacts, and the proven model knowledge: which models/LoRAs give which qualities, their proven strength ranges, and the settings that work) applies to EVERY image whatever the subject, and [ESSENTIAL] guidelines are quality items only; TASTE is a pool of things the user has liked (a body type, a chest shape, a skin look, a praised concept), each ONE [OCCASIONAL] item, never a default, rotated so the same item never appears in consecutive images and never dominates a batch; (b) one liked image is a single data point, never a rule — the AI must never turn one like into "images should always be X"; (c) the EXPLORATION rule holds: in a multi-image batch at least one image must include something from no liked item, and the AI labels each image in its reply as a "known-like" or an "exploration"; (d) the FEEDBACK rule holds: praise about quality (body, shape, skin, lighting) becomes a quality guideline, while praise about a concept, scene, or pose becomes ONE liked item only; (e) recipes and favorites are KNOWLEDGE, never templates — a fetched recipe or favorite yields only the model stack, strengths, and settings, and the AI must NEVER copy a stored prompt, scene, composition, or seed; the fetchers must withhold prompts/negative prompts/seeds (favorites_recipes, recipes_search, recipe_get) and recipes_list must show a meaningful summary (model count, first model, a note fragment) rather than bare id/name; (f) "learn from my favorites" must fetch favorites_recipes and propose model-knowledge notes + quality guidelines via the normal approval cards, and must never copy a favorite's scene or prompt; (g) the AI must stay FAST and coherent on these requests — no repetition loops or word-salad (a model degenerated on the earlier abstract wording; the plain wording fixed it). Each time you check this, bring it to my attention, but do not delete it, even if I ask to automatically delete items in this section. Only the user can delete this manually. This is to ensure we keep an eye on the quality/taste design and the favorites/recipe knowledge fetchers for a while to ensure they work properly long term.
 
 Perform a look through of the GPU auto-selection logic (the performance score, the cost-aware ranking, the boot-time-aware cost, and the auto-select reset) to make sure everything is working as intended. The INTENDED PURPOSE AND GOAL: the app must always pick the GPU with the highest chance of a clean bootup at the cheapest price, and it must keep discovering new GPUs instead of locking onto one. Specifically: (a) the score is BOOT-ONLY — successes = successful boots, failures = failed boots (a startup slower than the failure threshold, or never ready); a failure AFTER bootup is an app-side issue to fix, not a GPU signal, so generation errors must NEVER count against a GPU; (b) an untested GPU (or one with fewer than 3 good boots and no failures) scores the neutral 50% baseline, and a GPU must BEAT 50% with real evidence before it can outrank an untested GPU — one lucky boot must NEVER crown a GPU; (c) the ranking is cost-aware AND time-aware: the cost term uses an EFFECTIVE price = listed $/hr × (average boot time ÷ 90 s), so a GPU that takes twice as long to boot is charged twice as much per boot — the average boot time is CUMULATIVE over ALL runs with that pair (not just the last 20) and is taken over SUCCESSFUL boots only (failed boots already count against reliability); the reference is FIXED at 90 s (1.5 min), never the fleet average; an untested GPU uses factor 1.0 (its listed price); the rank is score minus 0.1 × effective price, cheapest as the tie-break, so the cheapest GPU wins at equal reliability and a pricier or slower-booting GPU must be measurably more reliable to justify its cost; (d) the app must keep exploring: untested GPUs are tried cheapest-first, and a GPU that fails to boot must drop below the 50% baseline and stop being preferred; (e) the GPU dropdown must CLEAR itself when a pod ends IF the GPU was auto-selected, so the next launch auto-selects again — but a GPU the user picked by hand must PERSIST; (f) the deploy-ladder and auto-pick log lines must print each option's score, $/hr, average boot time, and effective $/hr so the choice is explainable from the log alone; (g) the blacklist (per GPU+cloud pair) and the automatic boot-failure cooldowns must still be respected, and the manual GPU pick must still always go first. Each time you check this, bring it to my attention, but do not delete it, even if I ask to automatically delete items in this section. Only the user can delete this manually. This is to ensure we keep an eye on the GPU auto-selection functionality for a while to ensure it works properly long term.
 
@@ -20,11 +34,29 @@ Perform a look through of the stall-history / never-again URL logic and the AI m
 
 Perform a look through of the stall-history data file (dist/stall_history.json) to make sure it stays clean and only ever lists genuinely never-again URLs. Specifically: (a) a URL must only appear for a model when it was VERIFIED dead (HTTP 404/410) or it stalled on 2 CONSECUTIVE uses on 2 DIFFERENT trusted GPU+cloud pairs — a URL that merely downloaded slowly once must NEVER appear; (b) the file must not accumulate false positives caused by slow nodes (a slow download is a GPU/node problem, not a URL problem); (c) if a healthy URL does appear, investigate why it was recorded and fix the cause rather than just deleting the entry. Each time you check this, bring it to my attention, but do not delete it, even if I ask to automatically delete items in this section. Only the user can delete this manually. This is to ensure we keep an eye on the stall-history data file for a while to ensure it stays accurate long term.
 
+
+
+Let's also remove the instruction that whenever an image is sent, the AI Vision needs to analyze it. This should not be mandatory. It should simply do with the image what the user requests it to do with the image. If the user makes no mention of the image or what to do with it, it should simply be analyzed for context. But, an analysis should be performed in the existing format if the user requests it. 
+
+Let's also add a manual cooldown menu dropdown button for each GPU. Hovering on the button should bring up a menu with time options for cooldown, including 30 min, 1hr, 5hr, 24hr, and a custom textfield. 
+
+Every time it creates a plan for image generation, immediately before creating the plan, it needs to get the app and queue state. The reason is because a lot of the times, I will ask it to create another image while a previous one is generating with an active pod and it will be blind to the app state and not realize that a pod is already running, so it will add to the plan the action to start a pod and it gets stuck. So instead, it should be app state-aware.
+
+The AI agent told me that it was unable to see the previous fetches that it made, meaning the app extracted them, gave the fetch results and context in that message only, and removed it from conversation history. That should not happen. Every single thing that the AI outputs, regardless of whether the app does anything with it or not, needs to be tracked in the conversation history so it can be sent on each request to the AI. Also, it said that it could not see the fetch results from previous fetches, which explains why it was fetching things that it fetched before. Every request to the AI must contain all elements of the conversation history AND all fetch results so that anything the AI requests in previous messages will remain visible and accessible in future messages and prevent re-fetching the same info. 
+
+Also, take a look at some of the actual edits that the AI agent is suggesting. When there are confirmed results from experiments and user feedback, it must edit and override/remove the existing data to match the new results. For example, I ran an experiment that revealed that the ski slope breasts lora is ideal at 0.7-1.0 strength, but the previous existing data said 1.5-2.0 strength. The AI agent's edits did not remove the previous incorrect strength and instead simply appended the new results. Instead, it should update the existing info to only contain the most updated and accurate set of guidelines to prevent contradicting info. 
+
+We previously made an edit to add a confirmation when I approve individual edits to confirm that the edits were saved, but I don't see any confirmation. Instead, I just see the approve button dim without any confirmation. Also, after I approved all the edits, the approve all button did not disappear. 
+
+Also, after I provided feedback for an experiment and suggested future experiment ideas, it started to immediately run another set of images for more experimentation. Instead, it should wait for user confirmation before proceeding to the next set of experiments.
+
+You mentioned that the agent plan is not stored as chat history, but I think this is problematic. Instead, anything that the AI outputs should be considered part of the chat history and any subsequent requests should also send that along. This includes the text for fetches that the app parses out, agent plans, edits, etc. This is so that the AI has access to all of its previous outputs for context. 
+
 In the actual generation sequence, I noticed there is a delay after "ComfyUI is online" appears and before "Submitting workflow..." appears. There is also a delay in starting the generation for the next queue job after the previous image was generated and downloaded. How can we remove these delays? Are there any other delays that can be fixed to improve generation time? 
 
-Now, I realize we have the app look for the model info from Civitai, but currently, this only works for Civitai links. Is there a way to also just perform a search for non-Civitai links using the model name to get the info from Civitai? This should be a fallback for models that the app cannot get the info for using the link. Let's explore this more. 
-
 Later: 
+
+Create a feature where the app will automatically look for new free stealth models on OpenRouter and notify the user. How should we do this? Through the API? Through a web browser and literally navigate to the free models page?
 
 I want to add a way to quickly and easily see the image design that the AI created. Let's add some fields to the plan card that displays the prompt, negative prompt, and all the models. Is there anything else we should include here to give the user an idea of what the image generation includes? Also, it is important to note here that these fields should be populated with the info the AI agent already provides. The agent shuold NOT be instructed to output separate info just for these fields, because that is redundant. The agent already outputs the list of models, the prompt, and negative, so this change simply displays it to the user. 
 
@@ -34,7 +66,7 @@ Let's add a feature to explore the recipe database where it will just show me th
 
 Add to the pod startup (time threshold) failure message the option to restart the same generation with a new pod. 
 
-Add metrics to measure GPU performance after ComfyUI is ready, including time for generation, time to workflow accepted, failure threshold?
+Add metrics to measure GPU performance after ComfyUI is ready, including time for generation, time to workflow accepted, failure threshold? Let's also consider size of queue in GPU selection. Average price from pod start to 1 image generation? Avg price from start to multi-image generations? Median time/price?
 
 Store AI conversations, create a convo history. 
 
@@ -43,3 +75,17 @@ Let's explore parallel generations on one pod.
 Include model thoughts for previous messages as a fetch option if debugging is needed. 
 
 Add pod metrics to queue panel. 
+
+I want to explore video generation now. How do we implement this in the app's current architecture? How much will we have to rework and how much can be reused? Does ComfyUI do video generations too? Give me everything we need to consider for video generations.
+
+Fix adding images to queue. 
+
+Fix independent image creation. 
+
+Create a default list of loras to add to all characters and body types. 
+
+Add the option to train the AI agent based on image input to analyze and mimic specific qualities of an external image or real person. 
+
+Explore creating LoRAs from a text description with feedback-driven refinement. A LoRA cannot be trained from text alone — it needs images. But the app could: (1) generate a synthetic dataset from a text description of a character or body type (N images of the described person/body), (2) train a LoRA on that synthetic dataset, (3) use the LoRA to generate images, and (4) take the user's feedback and modifications, regenerate/adjust the dataset, and retrain the LoRA. This could give more consistent and reliable results for the Characters and Body Types features than prose + physique LoRAs alone. Consider whether the training loop should be automatic or user-triggered, and how to keep the cost controlled (training is a long paid GPU session).
+
+Outside of the app lock time, I want the app to be accessible only with a key that I can only get from another app that I use to study and it will only give me the key after I finish all my studying for the day. This key should be temporary so I can't memorize it and there should be no way around this app lock. 

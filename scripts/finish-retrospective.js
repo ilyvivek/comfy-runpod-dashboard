@@ -9,9 +9,9 @@
  * lines, one or more new rules under section 12.1 of the app's rules file, then
  * git add/commit/push. Nothing here re-reads a rule file to find an anchor.
  *
- * THIS APP'S FILES (NOT Medical School Tutor's):
- *   - rules:    .roo/rules/AGENTS.md   (the always-injected rules file)
- *   - lessons:  .roo/rules/LESSONS.md  (dated entries, lessons index, TOP TRAPS)
+ * THIS APP'S FILES:
+ *   - rules:    AGENTS.md              (auto-discovered at the project root)
+ *   - lessons:  LESSONS.md             (dated entries, lessons index, TOP TRAPS)
  *   - ledger:   scripts/token-usage.jsonl via scripts/token-tracker.js
  *
  * USAGE
@@ -36,8 +36,8 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const BEHAVIOR = '.roo/rules/AGENTS.md';
-const LESSONS = '.roo/rules/LESSONS.md';
+const BEHAVIOR = 'AGENTS.md';
+const LESSONS = 'LESSONS.md';
 const RULE_ANCHOR = '### 12.1 Rules added by retrospectives (newest last)';
 const INDEX_ANCHOR = '### THE LESSONS INDEX (every dated entry, one line each';
 const TRAPS_ANCHOR = '### TOP TRAPS (the compact form of the lessons log';
@@ -171,7 +171,6 @@ function commit(opts, out, behaviorChanged, lessonsChanged) {
 // ------------------------------------------------------------------- selftest
 function selftest() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dashboard-closeout-'));
-  fs.mkdirSync(path.join(tmp, '.roo', 'rules'), { recursive: true });
   fs.copyFileSync(path.join(ROOT, BEHAVIOR), path.join(tmp, BEHAVIOR));
   fs.copyFileSync(path.join(ROOT, LESSONS), path.join(tmp, LESSONS));
   const res = run({

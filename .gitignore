@@ -1,4 +1,4 @@
-﻿# Secrets
+# Secrets
 .env
 ComfyRunPod_tokens.txt
 *.tokens.txt
@@ -55,7 +55,7 @@ Thumbs.db
 dist_onedir/  
 *.pre-openq-migration 
 
-# --- Copied MST behavior rules ---
+# --- Personal scratch + machine-local cost data ---
 # The user's personal scratch file (never read/reference/commit unless asked)
 mods_to_make.md
 Mods_to_make.md
@@ -67,6 +67,3 @@ scripts/token-usage.jsonl
 scripts/token-usage.jsonl.bak-*
 scripts/ledger-backups/
 
-# Copied MST screen-recorder run output (gnb/d2l/aistudio artifacts — 266 MB,
-# Medical School Tutor material, never belongs to this dashboard)
-scripts/recorder/out/
