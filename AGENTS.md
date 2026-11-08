@@ -890,8 +890,8 @@ outside the table, but the table itself is MANDATORY.
 - **The parent MUST hand the subtask a COMPLETE brief:** the user's original request; the
   brainstorming/design intent; exactly what was changed (files + a summary); the exact test
   command(s); the ideal behavior (what PASS looks like); and the rules (money authorization,
-  instruction-first fixes per §21, rebuild the exe if bundled files change, commit/push, no
-  questions, concise report).
+  instruction-first fixes per §21, rebuild the exe if bundled files change, report findings
+  and do NOT commit until the user approves per §23, no questions, concise report).
 - **The subtask runs the harness, DIAGNOSES and REPORTS every issue with a proposed fix,
   and does NOT fix until the user approves** (the approval gate in §23); the parent presents
   the findings and waits. Fixes are INSTRUCTION-FIRST (§21).
