@@ -27,6 +27,8 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-07** - ComfyUI not-launched diagnosis (node pip-install variability) (Diagnosed: ComfyUI did not launch because the bootstrap gate waits on a backgrounded pip install that ran slow on this node; same model set/bootstrap as 2 prior fast runs today. Read-only.)
+- **2026-11-07** - ComfyUI not-launched diagnosis (node pip-install variability) (Diagnosed: ComfyUI did not launch because the bootstrap gate waits on a backgrounded pip install that ran slow on this node; same model set/bootstrap as 2 prior fast runs today. Read-only.)
 - **2026-11-07** - KREA-2 GENERATION FIXES (VIDEO-VAE + LIVE-DL AUTH) (Fixed AI picking the video VAE for Krea-2 and the live-download Bearer-header gap on resolved Xet CDN URLs; exe rebuild interrupted, pending)
 - **2026-11-07** - KREA-2 GENERATION FIXES (VIDEO-VAE + LIVE-DL AUTH) (Fixed AI picking the video VAE for Krea-2 and the live-download Bearer-header gap on resolved Xet CDN URLs; exe rebuild interrupted, pending)
 - **2026-11-07** - BEHAVIOR RULES RESTRUCTURE + MST-STYLE ADOPTION (Split operating rules from facts/post-mortems into LESSONS.md; adopted 9 MST-style behavioral rules; fixed the §22/§23 harness-commit inconsistency; verified tracking data is fully separate from MST)
@@ -127,4 +129,10 @@ WHAT WENT WELL - COST: the gap list was verified in two batched calls; SPEED: on
 ## 2026-11-07 - KREA-2 GENERATION FIXES (VIDEO-VAE + LIVE-DL AUTH)
 
 WHAT WENT WELL - COST: the diagnosis was made with batched `grep`+`read` pairs and a handful of targeted line-range reads, not a full-file scan; the final edit was one block. SPEED: the two root causes were found in a few turns. WHAT COULD HAVE BEEN OPTIMIZED - COST (the user's explicit feedback: 96 steps / $0.71 is TOO EXPENSIVE): this session sent FAR too many tiny single-line investigation reads and re-reads — the `read` tool ignored `offset` here, so a small `read` of a range silently returned the file head and forced repeat calls; each `read`/`grep`/`bash` call is an API request. The fix for every future session: (1) batch ALL investigation reads/greps into ONE parallel message; (2) use `grep -C <n>` or a full-function `read` instead of many small single-line reads; (3) when a `read` with `offset` returns the head instead of the requested range, STOP and use `bash` line-range printing (`$lines[$i..$j]`) or `Select-String -Context` — do not keep re-calling `read`; (4) do not re-verify already-seen state. THE MEASURE: 96 steps · $0.705837 · In 2,386,070 · Out 54,737 · Reason 23,303 · Cache R 16,539,136 · W 0 · Hit Rate 87.4% (DeepSeek V4 Flash 0731). The investigation (not the fix) was the cost; batch every read and grep.
+
+
+## 2026-11-07 - ComfyUI not-launched diagnosis (node pip-install variability)
+
+
+## 2026-11-07 - ComfyUI not-launched diagnosis (node pip-install variability)
 
