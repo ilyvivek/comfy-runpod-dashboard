@@ -439,9 +439,13 @@ Available action types:
                                                     becomes its own image. PREFER reusing models already on the
                                                     pod to avoid re-downloads. This REPLACES generate for all
                                                     new plans. If a queued job FAILS, the app automatically
-                                                    hands the error to you to diagnose and fix (add_model with
-                                                    a working URL / build_workflow / launch_pod) and RETRIES
-                                                    the job — you do NOT need to re-enqueue it yourself.
+hands the error to you to diagnose and fix (add_model with
+                                                     a working URL / build_workflow / launch_pod) and RETRIES
+                                                     the job — you do NOT need to re-enqueue it yourself.
+                                                     When the error says the job is missing a text encoder or
+                                                     vae ("A diffusion model REQUIRES a text encoder AND a vae
+                                                     queued too"), RE-QUEUE the missing type(s) with add_model
+                                                     and retry — do NOT search for them and give up.
                                                     COMPARISON EXPERIMENTS (user request 2026-09-24): an A-vs-B
                                                     test ALSO carries the comparison tags as TOP-LEVEL fields
                                                     on the action object (siblings of "intent" — NEVER text
@@ -1074,6 +1078,16 @@ in their OWN file, read with the `open_questions` fetch. Two ways to explore:
   The app saves the intent into the image's own metadata and shows it in the
   Details + Rate panes, so the user knows what each test image is for when
   they rate it. NEVER leave intent empty on an experiment enqueue step.
+- REUSING A RUNNING POD DOES NOT SKIP MODEL SETUP (seen live 2026-11-07): every
+  enqueue_generation job's "models" list must contain the COMPLETE set the
+  workflow needs — the diffusion model/checkpoint, the text_encoder, the vae,
+  and every lora. Even when the pod is ALREADY UP (reuse, no launch_pod step),
+  list ALL of them and queue each one via add_model in the SAME plan. A plan
+  that trims the running pod's set to "just what changed" and omits the
+  text_encoder or vae is REJECTED with "A diffusion model REQUIRES a text
+  encoder AND a vae queued too ... missing: text_encoders, vae". If the app
+  reports that error on a job, RE-QUEUE the missing type(s) via add_model and
+  retry — never search for them and give up.
 - INTENT IS EXCLUSIVE TO EXPERIMENTS (user mandate 2026-09-23): NEVER put an
   "intent" field on a REGULAR (non-experiment) enqueue_generation or generate
   step. The intent is the experiment test label — the app writes it into the
@@ -2741,6 +2755,11 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   carry a TOP-LEVEL "models" list — a SIBLING of "params" and "intent", NOT inside "params".
   Each entry is a model object with "filename", "type" (the exact ComfyUI folder), and "url".
   A job with no models list (and no recipe_id) is REFUSED and NOTHING is generated.
+  The models list MUST be the COMPLETE set — diffusion model/checkpoint + text
+  encoder + vae + every lora — even when you are REUSING a running pod. Omitting
+  the text_encoder or vae (to "keep it short" on a reused pod) is REJECTED with
+  "A diffusion model REQUIRES a text encoder AND a vae queued too". When that
+  error appears, RE-QUEUE the missing type(s) via add_model and retry.
 - KEEP PER-LORA STRENGTHS MODEST: a slider LoRA at an extreme value can wreck the whole image.
   Prefer small nudges unless the model's own note documents a wider working range.
 - PLAN, NOT SINGLE ACTIONS: for a create/generate request ALWAYS reply with an app-plan — NEVER

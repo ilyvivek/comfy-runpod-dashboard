@@ -3019,7 +3019,16 @@ realismByStableYogi FAMILY (any filename starting with it) as raw Krea-2
 UNETs, the same way as `krea2*` files. Treat every realismByStableYogi file
 exactly like a Krea-2 diffusion model: ALWAYS queue its text encoder
 (`qwen3vl_4b_fp8_scaled.safetensors`) + vae (`qwen_image_vae.safetensors`)
-alongside it, and build a fresh UNETLoader workflow.
+  alongside it, and build a fresh UNETLoader workflow.
+
+- REUSING A RUNNING POD DOES NOT SKIP MODEL SETUP (seen live 2026-11-07): every
+  enqueue_generation job must carry the COMPLETE model set — the diffusion
+  model/checkpoint + the text encoder + the vae + every lora — EVEN when the
+  pod is already up and you emit no launch_pod. A plan that trims the reused
+  pod's set to "just what changed" and omits the text encoder or vae is rejected
+  with "A diffusion model REQUIRES a text encoder AND a vae queued too". When
+  the app reports that error, RE-QUEUE the missing type(s) via add_model and
+  retry — never search for them and give up.
 
 ALSO FIXED 2026-09-24 (error surfacing): an instant pod-side failure used to
 reach you as a vague "Progress stalled" because ComfyUI's execution_error
