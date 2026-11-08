@@ -27,11 +27,14 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-07** - BEHAVIOR RULES RESTRUCTURE + MST-STYLE ADOPTION (Split operating rules from facts/post-mortems into LESSONS.md; adopted 9 MST-style behavioral rules; fixed the §22/§23 harness-commit inconsistency; verified tracking data is fully separate from MST)
 - **2026-11-02** - THE PART 2 MIGRATION CLOSE-OUT (ported the MST cost/quality behaviors into the dashboard's own rules; deleted six dead MST scripts; ignored the ledger backup))
 
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A PORTED RULE CAN CONTRADICT THE RULE IT MERGES INTO - after merging a new rule, re-read every cross-reference that named the old behavior (the §22 brief still said commit/push after §23 made the subtask NOT commit)**
+- **TRACKING SEPARATION IS ONLY AS GOOD AS THE SCRIPT PATHS - verify each project's ledger/lessons resolve relative to its own folder; a project-name string in a probe file is filler text, not a data link**
 - **A DEAD MST SCRIPT LEFT IN THE DASHBOARD REPO IS A SECOND COPY OF A BEHAVIOR - delete it in the same task once the rules carry the behavior. (2026-11-02)**
 - **VERIFY A HANDOFF GAP AGAINST THE LIVE FILE BEFORE ACTING - the tool-map dead-reference gap was already fixed when the work started. (2026-11-02)** — read this before touching a feature)
 
@@ -79,3 +82,7 @@ touches the named subsystem so a fixed bug does not come back.
 ## 2026-11-02 - THE PART 2 MIGRATION CLOSE-OUT
 
 WHAT WENT WELL - COST: the gap list was verified in two batched calls; SPEED: one diff/status/read batch answered every open question; RECORDED LEARNINGS: sections 25.1-25.5 and 6a were read before acting. WHAT COULD HAVE BEEN OPTIMIZED - COST: the handoff repeated a tool-map gap already fixed in the working tree; SPEED: AGENTS.md was read in four slices instead of one; RECORDED LEARNINGS: the dead-reference note was stale, so verify against the live file first. MEASURE: pending - the user has not pasted a usage block; no numbers invented.
+
+
+## 2026-11-07 - BEHAVIOR RULES RESTRUCTURE + MST-STYLE ADOPTION
+

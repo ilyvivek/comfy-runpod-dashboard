@@ -461,6 +461,7 @@ your own behavior and performance:
 The close-out script (§25.4) appends a rule here when a retrospective decides one is
 needed. Keep each entry one numbered line naming the behavior and the evidence date.
 1. **A PORTED BEHAVIOR'S MST SCRIPT IS DEAD WEIGHT ONCE THIS FILE CARRIES THE BEHAVIOR - delete the script in the same task instead of leaving a second copy to drift.**
+2. **WHEN MERGING A PORTED RULE, RE-READ EVERY CROSS-REFERENCE THAT NAMED THE OLD BEHAVIOR - a merged rule that contradicts its own callers silently breaks the workflow (the §22/§23 commit-vs-report mismatch)**
 
 ## 13. External identifiers — verify before relying on them
 
