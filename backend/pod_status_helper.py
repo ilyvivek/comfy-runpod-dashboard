@@ -394,7 +394,23 @@ def cmd_download(name, mtype, url):
     except Exception:
         pass
     headers = []
-    if "huggingface.co" in url:
+    # HF AUTH ON RESOLVED CDN URLS (fix 2026-11-07, seen live: the live-download
+    # of a HuggingFace model silently failed with "Unrecognized URI or
+    # unsupported protocol: Bearer" because the app had already resolved the
+    # `huggingface.co` link to its Xet CDN address (us.aws.cdn.hf.co /
+    # cas-bridge.xethub.hf.co), which does NOT contain "huggingface.co", so the
+    # Bearer header was dropped and the un-authed CDN rejected the download.
+    # Match the raw link AND every resolved HF/Xet CDN domain — same rule the
+    # bootstrap uses via its is_hf flag (survives resolution).
+    _hf = (
+        "huggingface.co" in url
+        or ".cdn.hf.co" in url
+        or ".xethub.hf.co" in url
+        or "cas-bridge.xethub.hf.co" in url
+        or url.startswith("https://")
+        and "hf.co" in url
+    )
+    if _hf:
         headers.append("--header=Authorization: Bearer $HF_TOKEN")
     elif "civitai.com" in url or "civitai.red" in url:
         # Match ANY Civitai domain (civitai.com, civitai.red, ...). VERIFIED

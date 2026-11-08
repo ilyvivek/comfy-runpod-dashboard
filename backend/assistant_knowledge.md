@@ -1789,6 +1789,16 @@ loader, and some loaders REQUIRE companion types to be queued too:
     "vae_name not in []".
   - text_encoders → CLIPLoader (clip only).
   - vae → VAELoader (vae only).
+  - **FOR A KREA-2 / QWEN-IMAGE IMAGE GENERATION, QUEUE THE 2-D IMAGE VAE (fix
+    2026-11-07, seen live Oct 2 / Nov 2 / Nov 7):** the ONLY VAE that works for
+    a Krea-2 image workflow is the image VAE record whose filename is
+    `qwen_image_vae.safetensors` (2-D convolution weights). Do NOT queue the
+    video-format VAE record named `Qwen_Image-VAE.safetensors` (hosted under
+    the Qwen-Image repo): it carries 5-D convolution weights, so ComfyUI's
+    `AutoencoderKL` image decoder crashes with a size-mismatch
+    (`Error(s) in loading state_dict for AutoencoderKL`) and the whole
+    generation fails. If a Krea-2 plan ever names the video VAE, replace it
+    with the image VAE record before building the workflow.
   - loras → LoraLoader (optional, but must be queued if the workflow
     references them).
   - **CLIPLoader `type` MUST match the text encoder (fix 2026-09-07; hardened

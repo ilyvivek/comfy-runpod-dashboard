@@ -27,12 +27,18 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-07** - KREA-2 GENERATION FIXES (VIDEO-VAE + LIVE-DL AUTH) (Fixed AI picking the video VAE for Krea-2 and the live-download Bearer-header gap on resolved Xet CDN URLs; exe rebuild interrupted, pending)
+- **2026-11-07** - KREA-2 GENERATION FIXES (VIDEO-VAE + LIVE-DL AUTH) (Fixed AI picking the video VAE for Krea-2 and the live-download Bearer-header gap on resolved Xet CDN URLs; exe rebuild interrupted, pending)
 - **2026-11-07** - BEHAVIOR RULES RESTRUCTURE + MST-STYLE ADOPTION (Split operating rules from facts/post-mortems into LESSONS.md; adopted 9 MST-style behavioral rules; fixed the §22/§23 harness-commit inconsistency; verified tracking data is fully separate from MST)
 - **2026-11-02** - THE PART 2 MIGRATION CLOSE-OUT (ported the MST cost/quality behaviors into the dashboard's own rules; deleted six dead MST scripts; ignored the ledger backup))
 
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A RESOLVED HF CDN URL (us.aws.cdn.hf.co) IS NOT huggingface.co - a url-string auth check silently drops the Bearer header; use an is_hf flag or match the resolved domains**
+- **THE KREA-2 VAE MUST BE THE 2-D IMAGE VAE, NEVER THE 5-D VIDEO VAE - the wrong pick crashes AutoencoderKL with a size-mismatch RuntimeError**
+- **A RESOLVED HF CDN URL (us.aws.cdn.hf.co) IS NOT huggingface.co - a url-string auth check silently drops the Bearer header; use an is_hf flag or match the resolved domains**
+- **THE KREA-2 VAE MUST BE THE 2-D IMAGE VAE, NEVER THE 5-D VIDEO VAE - the wrong pick crashes AutoencoderKL with a size-mismatch RuntimeError**
 - **A PORTED RULE CAN CONTRADICT THE RULE IT MERGES INTO - after merging a new rule, re-read every cross-reference that named the old behavior (the §22 brief still said commit/push after §23 made the subtask NOT commit)**
 - **TRACKING SEPARATION IS ONLY AS GOOD AS THE SCRIPT PATHS - verify each project's ledger/lessons resolve relative to its own folder; a project-name string in a probe file is filler text, not a data link**
 - **A DEAD MST SCRIPT LEFT IN THE DASHBOARD REPO IS A SECOND COPY OF A BEHAVIOR - delete it in the same task once the rules carry the behavior. (2026-11-02)**
@@ -60,6 +66,24 @@ here (and a one-line note in the AI-facing knowledge if the built-in assistant n
 - **A GRAPH LOADS ONE TEXT ENCODER (2026-09-27):** the queued-model workflow builder uses ONE text encoder; it prefers a Krea-2 / Qwen3-VL one when a Krea-2 diffusion model is in the set and logs "Text encoder choice: using '<file>'". The Krea-2 encoder family test is case- AND punctuation-insensitive, so any Qwen3-VL variant (abliterated, bf16, fp8) loads with CLIPLoader type 'krea2'. A non-Krea-2 encoder on a Krea-2 diffusion model logs a loud pre-spend WARNING.
 - **URL AUTO-REPAIR IS VERIFY-BEFORE-REPAIR (2026-09-27):** a model URL is replaced ONLY when the CURRENT url is proven dead (HTTP 404/410). "The file never appeared on the pod" is NOT evidence about the URL (the pod may have been terminated mid-wait) — the queue skips the repair entirely when no pod is running. Seen live 2026-09-27 10:06: a pod termination caused the app to silently rewrite the gold standard's URL, both companion URLs and four working civitai.com LoRA links; all three restored originals answered HTTP 200.
 - **PER-RUN BUILDING-BLOCKS SHUFFLE (2026-09-24):** the snapshot's checkpoint/diffusion/text-encoder/LoRA/VAE lists are SHUFFLED fresh on every snapshot build (`backend/assistant.py` `_build_state_snapshot`) so no model can win by list position. Never "optimize" the shuffle away or sort the lists before rendering.
+- **KREA-2 VAE: USE THE 2-D IMAGE VAE, NOT THE 5-D VIDEO VAE (2026-11-07, seen
+  live Oct 2 / Nov 2 / Nov 7):** the only VAE that loads in a Krea-2/Qwen-Image
+  image workflow is the image VAE record `qwen_image_vae.safetensors` (2-D conv
+  weights). The video-format VAE record `Qwen_Image-VAE.safetensors` (hosted
+  under the Qwen-Image repo) carries 5-D conv weights and crashes ComfyUI's
+  image `AutoencoderKL` with a size-mismatch RuntimeError. A direct fix is in
+  the AI knowledge file; the video VAE's library record carries a weaknesses
+  note telling the AI to use the image VAE instead.
+- **LIVE-DOWNLOAD AUTH DETECTS HF BY URL STRING, WHICH FAILS AFTER RESOLUTION
+  (2026-11-07, seen live Nov 2 / Nov 7):** the pod-side live-download command
+  (`pod_status_helper.py` `cmd_download`) decided whether to attach the
+  `Authorization: Bearer $HF_TOKEN` header by testing `"huggingface.co" in
+  url`. Once the app pre-resolves a HF link to its Xet CDN address
+  (`us.aws.cdn.hf.co` / `cas-bridge.xethub.hf.co`), that substring is gone, the
+  header is dropped, and the un-authed CDN download fails
+  (`Unrecognized URI or unsupported protocol: Bearer`). The bootstrap path uses
+  the `is_hf` FLAG (survives resolution); the live path now recognizes the raw
+  link AND the resolved Xet domains so a live HF download gets the header.
 - **PYLANCE FALSE POSITIVE ON A UTF-8 TEMP FILE (seen live 2026-09-27):** Pylance reported "String literal is unterminated" for a temp test file whose docstring contained an em-dash; `py_compile` passed and the file ran correctly. When an editor diagnostic contradicts a clean `py_compile`/run, trust the run — do not rewrite working code to chase the editor.
 
 ## POST-MORTEMS (why the operating rules look the way they do — read on demand)
@@ -72,6 +96,18 @@ touches the named subsystem so a fixed bug does not come back.
 - **STALE-PYC / EXE FLATTEN (2026-09-01 / 09-27 / 10-01):** (a) PyInstaller 6.x `--clean` does NOT always evict the per-module `.pyc` cache under `build\ComfyRunPodDashboard\localpycs\` — a patch can be committed, the build reports `[OK] Build complete`, yet the bundled module still runs OLD bytecode (a stale `Object of type function is not JSON serializable` crash). Nuke `build\` AND the exe before rebuilding. (b) The flatten is stage-then-swap: the new `_internal` MUST move to a STAGING name (`dist\_internal.new`) FIRST, then remove the old `dist\_internal`, then rename — deleting the working `_internal` first means a single locked file leaves the exe with NO `_internal` → "Failed to load Python DLL ... python314.dll". (c) STEP 3 (the final `dist\_internal.new` → `dist\_internal` rename) previously had no retry and caused REPEATED "Access is denied" failures while antivirus/indexer scanned the freshly-moved files — it now retries up to 8 times, then falls back to `robocopy /MOVE`, before failing loudly. (d) **A STEP-3 failure also SKIPS STEP 4** (moving the fresh exe from `dist_onedir\ComfyRunPodDashboard\` into `dist\`), so `dist\ComfyRunPodDashboard.exe` is the OLD build while `dist\_internal` is fresh; repairing only the rename leaves a STALE exe. After repairing the rename ALSO run `move /Y "dist_onedir\ComfyRunPodDashboard\ComfyRunPodDashboard.exe" "dist\ComfyRunPodDashboard.exe"`. On any flatten error the app is NOT broken — close it fully and re-run the script.
 - **CSS FLEX + OVERLAY `[hidden]` + SCREENSHOTS (2026-09-27 / 10-02):** (a) `align-self: flex-start` on a COLUMN flex item SHRINKS it to content — use `align-self: stretch` + `max-width` to fill a percentage; a flex item's default `min-width: auto` keeps a "collapsed" panel a visible slim strip until `min-width: 0`; never resize an unrelated element to make room for a new one. (b) SIDE panels must never resize the main panel — no `flex-shrink`, position the new panel ABSOLUTELY in the empty gap and animate with `transform` + `opacity` ONLY (a first attempt animated five properties incl. `margin-left` and was reverted as janky). (c) A CSS rule setting `display:flex/grid/block` BEATS the HTML `hidden` attribute, so a toggled element stays painted and blocks clicks — every overlay/drawer toggled with `el.hidden` needs a matching `.thing[hidden] { display: none; }` rule AND `el.style.display` set in the show/hide function, and never hardcode a fact on screen — fill it from the server. (d) Screenshots: switch to the view you are photographing and take a close-up; a full-window shot of a 3840x2020 window makes a chip/badge impossible to judge and an element in an INACTIVE view photographs what is behind it.
 - **EDIT-DISCIPLINE POST-MORTEMS (2026-09-20 / 21 / 26 / 27):** these shaped the `AGENTS.md` §6 edit rules: a SEARCH that matches only a function's signature/docstring while REPLACE holds the full body DUPLICATES the body; a SEARCH/REPLACE whose REPLACE is long fails when a second block's separator is misread — split into one block per call; the matcher is LINE-BASED (100% whole-line similarity) — a partial-line SEARCH always fails; a REPLACE ending with a trailing blank line (or omitting the closing marker) fails the parse; inserting a new module-level function before a class METHOD silently ENDS the class and nests every later method inside the helper (verify structure with `ast.parse` / the build gate after any structural edit); deleting a definition and leaving its USE causes a runtime ReferenceError that `node --check` does NOT catch (grep for the name after deleting); for files with very long lines anchor the SEARCH on a short unique line.
+- **KREA-2 VIDEO-VAE CRASH + LIVE-DOWNLOAD AUTH GAP (2026-11-07):** the AI's
+  Krea-2 plans queued the video-format VAE (`Qwen_Image-VAE.safetensors`) for
+  image generation; ComfyUI's image `AutoencoderKL` refused its 5-D weights
+  (size-mismatch RuntimeError) and every job failed. The assistant self-corrected
+  to the image VAE (`qwen_image_vae.safetensors`), but that live download
+  silently failed because `cmd_download`'s `"huggingface.co" in url` test is
+  false once the app resolves the link to a Xet CDN URL, so the Bearer header
+  was dropped and the CDN rejected the download. Fixes: (1) the video VAE's
+  library record now carries a weaknesses note steering the AI to the image
+  VAE; (2) the AI knowledge file has an explicit rule to queue the 2-D image
+  VAE for Krea-2; (3) `cmd_download` now recognizes the raw HF link AND the
+  resolved Xet domains so live HF downloads always get the Bearer header.
 - **HARNESS APP-CLOSE DETECTION (2026-09-21 / 22):** closing the pywebview window leaves the EXE running with the backend still serving, so watching the app PROCESS, `page.is_closed()` AND an HTTP probe ALL look healthy — the harness must use TWO signals: (1) the WebView2 CDP debug port (`--remote-debugging-port=9334`) closes within ~1 s of the window closing (probe every 0.5 s, abort after two failed connects); (2) fallback: no new log line for 20 s. This is a property of the HARNESS CORE (`_run_check_with_app_watch` / `_watch_app_exit` in `scripts/test/harness.py`), never of an individual case, and it must be present in every future case. The report must say "THE USER CLOSED THE APP WINDOW (detected at HH:MM:SS, signal: ...)".
 
 ## DATED ENTRIES
@@ -85,4 +121,10 @@ WHAT WENT WELL - COST: the gap list was verified in two batched calls; SPEED: on
 
 
 ## 2026-11-07 - BEHAVIOR RULES RESTRUCTURE + MST-STYLE ADOPTION
+
+
+## 2026-11-07 - KREA-2 GENERATION FIXES (VIDEO-VAE + LIVE-DL AUTH)
+
+
+## 2026-11-07 - KREA-2 GENERATION FIXES (VIDEO-VAE + LIVE-DL AUTH)
 
