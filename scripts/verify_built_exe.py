@@ -278,6 +278,13 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("ladder progress relay (2026-09-28)", "Trying ", "string"),
         ("exhausted launch stage (2026-09-28)", "No GPU available (", "string"),
         ("sold-out launch stage (2026-09-28)", "sold out (no capacity)", "string"),
+        # 2026-11-21 (RunPod REST v1 retired 2026-11-15; its DNS answers NXDOMAIN
+        # and broke every launch with "getaddrinfo failed"): the app now talks to
+        # REST v2 — the v2 base URL and the nested pod create body
+        # (gpu{id,count}/cloud/disk/env/startJupyter; no volume/public-IP fields;
+        # list responses wrapped+paged; status/startedAt renames).
+        ("REST API v2 base URL (2026-11-21)", "https://api.runpod.io/v2", "string"),
+        ("REST v2 pod deploy body (2026-11-21)", "startJupyter", "string"),
     ],
     "backend.image_builder": [
         ("GHCR image size query (2026-09-22)", "_ghcr_image_size_gb", "name"),

@@ -1127,10 +1127,11 @@ def _generate_dockerfile(baked_entries: list[dict[str, Any]]) -> str:
         "COPY image_manifest.json /opt/image_manifest.json",
         "",
         # CRITICAL (2026-08-28, seen live): the runpod/pytorch base image ships an
-        # ENTRYPOINT wrapper. RunPod overrides CMD with our bootstrap (dockerStartCmd)
-        # but the ENTRYPOINT still runs FIRST and conflicts, so the container EXITS
-        # immediately (pod reports desiredStatus=EXITED ~2s after create). Clearing
-        # the entrypoint lets our bootstrap run as the container's main process.
+        # ENTRYPOINT wrapper. RunPod overrides CMD with our bootstrap (the template's
+        # cmd field) but the ENTRYPOINT still runs FIRST and conflicts, so the
+        # container EXITS immediately (pod reports status=EXITED ~2s after create).
+        # Clearing the entrypoint lets our bootstrap run as the container's main
+        # process.
         "ENTRYPOINT []",
         "",
         "WORKDIR /ComfyUI",

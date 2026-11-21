@@ -81,7 +81,12 @@ async def resolve_hf_download_url(download_url: str) -> str:
 logger = logging.getLogger("PodManager")
 
 GRAPHQL_URL = "https://api.runpod.io/graphql"
-REST_URL = "https://rest.runpod.io/v1"
+# REST API v2 base (runpod.io retired REST v1 on 2026-11-15 — rest.runpod.io has
+# NO DNS record anymore; verified live 2026-11-21 from this machine, 1.1.1.1 and
+# 8.8.8.8, and it broke every launch with "getaddrinfo failed" since 11-21 14:24).
+# v2 base + schemas per docs.runpod.io/api-reference-v2/overview.md; auth is the
+# SAME Bearer API key as v1.
+REST_URL = "https://api.runpod.io/v2"
 
 # Private template (docker image + ports) created once via the REST API and
 # reused for every pod deploy. The per-launch bootstrap script is passed as
@@ -90,22 +95,19 @@ REST_URL = "https://rest.runpod.io/v1"
 TEMPLATE_NAME = "Comfy RunPod Ephemeral"
 BASE_IMAGE = "runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404"
 
-# GPU ids the REST deploy API's gpuTypeIds enum does NOT accept (fix 2026-09-01,
-# seen live 08:50 run): the GraphQL gpuTypes catalog returns ids like
-# 'NVIDIA RTX PRO 4500 Blackwell Server Edition' that the REST
-# PodCreateInput.gpuTypeIds enum REJECTS with HTTP 400 ("value must be one of
-# ..."), killing the whole deploy ladder. These ids must be filtered out of the
-# catalog AND the deploy ladder so the ladder only tries GPUs the REST API
-# accepts. VERIFIED LIVE 2026-09-01 against the REST OpenAPI enum.
+# LEGACY v1 GPU filter (kept unchanged on the v2 migration, 2026-11-21): REST v1's
+# PodCreateInput.gpuTypeIds enum rejected these ids. REST v2's CreatePodRequest
+# gpu.id accepts the catalog ids — VERIFIED LIVE 2026-11-21 via GET
+# /v2/catalog/gpus (the v2 catalog lists the SAME id strings as the GraphQL
+# gpuTypes catalog the app already fetches, e.g. 'NVIDIA GeForce RTX 3090').
+# This set is therefore only a conservative guard: it does not limit the ladder
+# beyond these few ids and cannot block a launch. Revisit removal with the user.
 REST_INVALID_GPU_IDS = {
     "NVIDIA RTX PRO 4500 Blackwell Server Edition",
     "NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 1g.24gb",
     "NVIDIA RTX PRO 6000 Blackwell Server Edition MIG 2g.48gb",
     "unknown",
-    # VERIFIED LIVE 2026-09-21 (11:47 run): the GraphQL catalog lists
-    # 'AMD Instinct MI350X OAM' but the REST gpuTypeIds enum does NOT include
-    # it — the deploy body was rejected with HTTP 400 "value must be one of
-    # ..." and the ladder wasted an attempt on it.
+    # v1-era fact (2026-09-21): GraphQL listed it but REST v1's enum did not.
     "AMD Instinct MI350X OAM",
 }
 
@@ -450,11 +452,11 @@ class RunPodManager:
             if not types:
                 logger.warning("[PodManager] RunPod GPU query returned 0 types, expected a list — using fallback catalog.")
                 return FALLBACK_GPU_CATALOG
-            # REST-ENUM FILTER (fix 2026-09-01, seen live 08:50 run): the
-            # GraphQL catalog returns GPU ids the REST deploy API's gpuTypeIds
-            # enum REJECTS (HTTP 400 "value must be one of ..."), killing the
-            # whole deploy ladder. Drop them here so the UI never offers a GPU
-            # that cannot be deployed.
+            # LEGACY v1 GPU FILTER (2026-11-21): REST v1's gpuTypeIds enum
+            # rejected a few GraphQL catalog ids. REST v2's gpu.id accepts the
+            # catalog ids, so this filter is now a conservative guard only —
+            # kept unchanged on the v2 migration; remove it with user approval.
+            # The ladder still tries every OTHER GPU, so nothing is blocked.
             types = [g for g in types if g.get("id") not in REST_INVALID_GPU_IDS]
             if len(types) < len(data.get("gpuTypes") or []):
                 logger.warning(
@@ -579,8 +581,8 @@ class RunPodManager:
         USER MANDATE 2026-09-24 (Mods_to_make.md line 19): the user must be
         able to see — without opening the RunPod console — whether any pod is
         still running on the account (e.g. left by an app crash) so stray
-        billing can be stopped. This lists pods via the REST API
-        (GET https://rest.runpod.io/v1/pods — the same route family the
+        billing can be stopped. This lists pods via the REST API v2
+        (GET https://api.runpod.io/v2/pods — the same route family the
         deploy ladder uses; verified in this repo's history) and returns a
         plain dict per pod. MONEY IS READ-ONLY: this only LISTS pods;
         termination goes through the existing DELETE route the app already
@@ -595,25 +597,48 @@ class RunPodManager:
                     logger.warning("[PodManager] Pod list returned HTTP %d (expected 200).", resp.status_code)
                     return {"ok": False, "pods": [], "error": f"RunPod returned HTTP {resp.status_code}."}
                 raw = resp.json()
+                # v2 wraps the list AND paginates: {"pods": [...], "pagination":
+                # {"nextCursor", "hasNextPage"}} — v1's bare array never comes
+                # back. Walk cursor pages (safety cap 20 pages of up to 1000).
+                collected: list[dict[str, Any]] = []
+                page_raw = raw
+                for _page in range(20):
+                    items = page_raw.get("pods") if isinstance(page_raw, dict) else page_raw
+                    if isinstance(items, list):
+                        collected.extend(items)
+                    pag = page_raw.get("pagination") if isinstance(page_raw, dict) else {}
+                    if not pag.get("hasNextPage") or not pag.get("nextCursor"):
+                        break
+                    resp = await client.get(
+                        f"{REST_URL}/pods", params={"cursor": pag["nextCursor"]},
+                        headers={"Authorization": f"Bearer {RUNPOD_API_KEY}"},
+                    )
+                    if resp.status_code != 200:
+                        break
+                    page_raw = resp.json()
+                raw = collected
         except Exception as exc:
             logger.warning("[PodManager] Pod list network error: %s", exc)
             return {"ok": False, "pods": [], "error": str(exc)}
         pods: list[dict[str, Any]] = []
         if not isinstance(raw, list):
-            # The REST route returns a JSON list; a dict means an unexpected
-            # shape — log it loudly and return nothing rather than crash.
+            # A non-list means an unexpected shape — log it loudly and return
+            # nothing rather than crash.
             logger.warning("[PodManager] Pod list returned an unexpected shape (%s) — expected a list.", type(raw).__name__)
             return {"ok": True, "pods": [], "error": None}
         for p in raw:
             if not isinstance(p, dict):
                 continue
-            desired = str(p.get("desiredStatus", ""))
+            # v2 renamed desiredStatus -> status and gpuTypeDisplayName -> gpu.id;
+            # v2 cost is the `cost` number (per-hour $). Accept both defensively.
+            desired = str(p.get("status") or p.get("desiredStatus") or "")
+            gpu_id = (p.get("gpu") or {}).get("id") if isinstance(p.get("gpu"), dict) else None
             pods.append({
                 "id": str(p.get("id", "")),
                 "name": str(p.get("name") or p.get("podName") or "unnamed pod"),
                 "desired_status": desired,
-                "gpu": str(p.get("gpuTypeDisplayName") or p.get("gpuType") or "?"),
-                "cost_per_hr": p.get("costPerHr"),
+                "gpu": str(gpu_id or p.get("gpuTypeDisplayName") or p.get("gpuType") or "?"),
+                "cost_per_hr": p.get("cost") if isinstance(p.get("cost"), (int, float)) else p.get("costPerHr"),
                 "is_mine": bool(self.state.pod_id and str(p.get("id")) == self.state.pod_id),
             })
         running = [p for p in pods if p["desired_status"] == "RUNNING"]
@@ -1246,10 +1271,11 @@ class RunPodManager:
     async def _create_ephemeral_template(self, bootstrap: str, container_disk_gb: int, image_name: Optional[str] = None) -> str:
         """Create a ONE-OFF template carrying THIS launch's bootstrap script.
 
-        Verified live against RunPod's REST API (2026-08): the current
-        POST /v1/pods schema has NO dockerArgs field, so the per-launch
-        bootstrap script travels inside the template's dockerStartCmd —
-        which is an ARRAY (Docker exec form), e.g. ["bash", "-lc", script].
+        Verified live against RunPod's REST API v2 (2026-11-21): the per-launch
+        bootstrap script travels inside the template's cmd field (exec form
+        array, ["bash", "-lc", script]). v2 REQUIRES name + image and REJECTS
+        unknown fields with HTTP 422, so the payload carries only v2 field
+        names.
         The template is deleted again when the pod terminates (see
         terminate_pod), so nothing accumulates on the account.
 
@@ -1259,21 +1285,26 @@ class RunPodManager:
         the default BASE_IMAGE. Falls back to BASE_IMAGE when None.
         """
         # SCHEMA-TYPE GUARD (live-confirmed BUG-#4, e2e 2026-09-02): RunPod's
-        # /v1/templates REST API rejects the request with HTTP 400
-        # "containerDiskInGb/type: got string, want integer" when the value
-        # is serialized as a JSON string. Defensive int() coercion
-        # guarantees a literal JSON number — even if a string leaked in
-        # from the agent's set_disk action.
+        # templates REST API rejects the request with HTTP 400
+        # "disk/type: got string, want integer" when the value is serialized
+        # as a JSON string. Defensive int() coercion guarantees a literal
+        # JSON number — even if a string leaked in from the agent's set_disk
+        # action.
         _container_disk_gb = int(container_disk_gb) if container_disk_gb is not None else 30
+        # v2 CreateTemplateRequest (verified against api.runpod.io/v2/openapi.json
+        # 2026-11-21): ContainerConfig compose {name, image, disk, env, ports,
+        # cmd, ...} + {name, image required}. There are NO volume fields —
+        # omitting mounts means no persistent storage, which IS the $0-idle
+        # ephemeral guarantee. startJupyter=False keeps the bootstrap as the
+        # container's only process (the app never used Jupyter).
         payload = {
             "name": f"Comfy Ephemeral {int(time.time())}",
-            "imageName": image_name or BASE_IMAGE,
+            "image": image_name or BASE_IMAGE,
             "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
-            "containerDiskInGb": _container_disk_gb,
-            "volumeInGb": int(0),            # NO network volume — ever.
-            "volumeMountPath": "/ComfyUI",
+            "disk": _container_disk_gb,
             "env": {},
-            "dockerStartCmd": ["bash", "-lc", bootstrap],
+            "cmd": ["bash", "-lc", bootstrap],
+            "startJupyter": False,
         }
         logger.info("[PodManager] Calling RunPod API (machine-to-machine): creating ephemeral template at %s/templates (carries the %d-line bootstrap script) ...",
                     REST_URL, bootstrap.count(chr(10)) + 1)
@@ -1475,11 +1506,10 @@ class RunPodManager:
         for cand in (gpu_candidates or []):
             if cand.get("id") and cand["id"] != gpu_id and all(c["id"] != cand["id"] for c in attempts):
                 attempts.append(cand)
-        # REST-ENUM FILTER (fix 2026-09-01, seen live 08:50 run): drop any GPU
-        # whose id the REST deploy API's gpuTypeIds enum rejects (HTTP 400
-        # "value must be one of ..."). This covers a user manually picking a
-        # GPU with an invalid id, or a stale catalog entry. The ladder must
-        # only try GPUs the REST API accepts.
+        # LEGACY v1 GPU FILTER (2026-11-21): REST v1's gpuTypeIds enum rejected
+        # a few GraphQL catalog ids (kept on the v2 migration as a conservative
+        # guard). This covers a user manually picking one of those ids, or a
+        # stale catalog entry. The ladder tries every other GPU.
         _before = len(attempts)
         attempts = [a for a in attempts if a.get("id") not in REST_INVALID_GPU_IDS]
         if len(attempts) < _before:
@@ -1492,17 +1522,18 @@ class RunPodManager:
             self._creating = False
             self.state.status = "error"
             raise RuntimeError(
-                "The selected GPU cannot be deployed via RunPod's REST API (its id is not in the gpuTypeIds enum). "
+                "The selected GPU's id is not accepted by RunPod's deploy API. "
                 "Pick a different GPU."
             )
         logger.info("[PodManager] GPU attempt order: %s", [a["label"] for a in attempts])
 
-        # Field names verified live against RunPod's REST API (2026-08):
-        # gpuTypeIds (ARRAY), ports (ARRAY), env (DICT). The old GraphQL
-        # mutation podFindAndDeployOnDemand rejects EVERY deploy with a bogus
-        # SUPPLY_CONSTRAINT (while the RunPod console deploys fine) — the REST
-        # route POST /v1/pods is the only working deploy path. Tokens travel
-        # as pod env vars — NEVER inside the script or logs.
+        # Field names verified live against RunPod's REST API v2 (2026-11-21):
+        # gpu {id, count}, cloud (SECURE|COMMUNITY), ports (ARRAY), env (DICT),
+        # disk (int). The old GraphQL mutation podFindAndDeployOnDemand rejects
+        # EVERY deploy with a bogus SUPPLY_CONSTRAINT (while the console deploys
+        # fine via REST) — the REST route POST /v2/pods is the only working
+        # deploy path. Tokens travel as pod env vars — NEVER inside the script
+        # or logs.
         env_map: dict[str, str] = {}
         if HF_TOKEN:
             env_map["HF_TOKEN"] = HF_TOKEN
@@ -1869,16 +1900,22 @@ class RunPodManager:
                     )
                 except Exception as exc:
                     logger.warning("[PodManager] Boot-progress callback failed for a ladder attempt: %s", exc)
+            # v2 CreatePodRequest (verified against api.runpod.io/v2/openapi.json
+            # 2026-11-21): {name (required), templateId, cloud (SECURE|COMMUNITY
+            # enum), gpu: {id, count}, disk, ports ("port/protocol"), env (dict),
+            # startJupyter}. v2 has NO volumeInGb / supportPublicIp fields and
+            # REJECTS unknown fields with 422 — the ephemeral guarantee is
+            # simply "omit mounts" (no persistent storage). gpu.id takes the
+            # catalog id strings (same as the GraphQL gpuTypes catalog).
             body = {
                 "name": f"comfy-ephemeral-{int(time.time())}",
                 "templateId": template_id,
-                "gpuTypeIds": [gpu["id"]],
-                "cloudType": cloud_type,
-                "containerDiskInGb": disk_gb,
-                "volumeInGb": 0,             # NO network volume — ever.
+                "gpu": {"id": gpu["id"], "count": 1},
+                "cloud": cloud_type,
+                "disk": disk_gb,
                 "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
                 "env": env_map,
-                "supportPublicIp": True,
+                "startJupyter": False,
             }
             logger.info("[PodManager] Deploy attempt %d/%d: cloud=%s, gpu=%s ($%.2f/hr for this cloud), disk=%d GB, %d model(s), %d custom node(s), volume=0 GB (ephemeral), %d env var(s).",
                         attempt_idx, total_attempts, cloud_type, gpu["label"], _pair_price(gpu, cloud_type), disk_gb, len(models), len(custom_nodes), len(env_map))
@@ -1919,7 +1956,7 @@ class RunPodManager:
                 pod = resp.json()
                 self.state.pod_id = pod["id"]
                 self._all_pod_ids.add(pod["id"])
-                self.state.cost_per_hr = pod.get("costPerHr") or gpu.get("cost_per_hr", 0)
+                self.state.cost_per_hr = pod.get("cost") if isinstance(pod.get("cost"), (int, float)) else gpu.get("cost_per_hr", 0)
                 self.state.proxy_base_url = f"https://{pod['id']}-{COMFYUI_PORT}.proxy.runpod.net"
                 self.state.status = "starting"
                 # GPU STATS ATTRIBUTION (2026-09-24): remember WHICH GPU type +
@@ -1959,7 +1996,7 @@ class RunPodManager:
                     continue
                 if "HTTP 400" in last_error:
                     # SCHEMA REJECTION (fix 2026-09-01, seen live 08:50 run):
-                    # RunPod rejected the deploy body (e.g. gpuTypeIds enum).
+                    # RunPod rejected the deploy body (e.g. a bad gpu.id).
                     # The enum filter above should prevent this, but if a NEW
                     # invalid GPU id appears, SKIP it and try the next option
                     # instead of killing the whole ladder. The full error is
@@ -2062,8 +2099,9 @@ class RunPodManager:
     async def _poll_loop(self, interval: float = 10.0) -> None:
         """Poll pod status via REST until RUNNING or gone. Logs only on change.
 
-        GET /v1/pods/{id} verified live (2026-08): returns desiredStatus and
-        lastStartedAt (there is NO uptimeSeconds field on this route).
+        GET /v2/pods/{id} (schema verified 2026-11-21): returns status
+        (PodStatus enum: PROVISIONING/STARTING/RUNNING/EXITED/ERROR/TERMINATED)
+        and startedAt (ISO-8601 string; may be null before the pod starts).
         """
         last_status = ""
         while self.state.pod_id and self.state.status in ("creating", "starting", "running"):
@@ -2076,31 +2114,35 @@ class RunPodManager:
                     break
                 resp.raise_for_status()
                 pod = resp.json()
-                desired = pod.get("desiredStatus", "")
+                # v2 renamed desiredStatus -> status; accept both defensively.
+                desired = str(pod.get("status") or pod.get("desiredStatus") or "")
                 if desired == "RUNNING":
                     if self.state.status != "running":
                         self.state.status = "running"
-                        started_at = pod.get("lastStartedAt")
+                        started_at = pod.get("startedAt") or pod.get("lastStartedAt")
                         running_since = time.time()
                         if isinstance(started_at, str) and started_at:
-                            # Format verified live: "YYYY-MM-DD HH:MM:SS.ffffff +0000 UTC".
-                            # TIMEZONE FIX (user report 2026-08-25): the old
-                            # `mktime(...) - time.timezone` math treated the
-                            # UTC timestamp as LOCAL time and then shifted it
-                            # by the STANDARD offset (wrong during DST), which
-                            # landed running_since ~1 hour IN THE PAST — so
-                            # "Session" started at exactly one hour of billing
-                            # (i.e. at the Rate) instead of $0. Parse as UTC
-                            # explicitly instead.
+                            # v2 startedAt is ISO-8601 (may end in Z); v1 used
+                            # "YYYY-MM-DD HH:MM:SS.ffffff +0000 UTC". Parse both.
+                            # TIMEZONE FIX (user report 2026-08-25): parse as
+                            # UTC explicitly — the old mktime-with-local-offset
+                            # math landed running_since ~1 hour IN THE PAST,
+                            # so "Session" started at exactly one hour of
+                            # billing instead of $0.
                             try:
-                                from datetime import datetime as _dt, timezone as _tz
-                                running_since = _dt.strptime(started_at[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=_tz.utc).timestamp()
-                            except ValueError:
-                                pass
+                                from datetime import datetime as _dt
+                                _s = started_at.strip().replace("Z", "+00:00")
+                                running_since = _dt.fromisoformat(_s).timestamp()
+                            except (ValueError, TypeError):
+                                try:
+                                    from datetime import datetime as _dt, timezone as _tz
+                                    running_since = _dt.strptime(started_at[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=_tz.utc).timestamp()
+                                except (ValueError, TypeError):
+                                    pass
                         self.state.running_since = running_since
                         logger.info("[PodManager] Pod %s is RUNNING. Billing is active at $%.4f/hr.", self.state.pod_id, self.state.cost_per_hr)
-                elif desired in ("EXITED", "FAILED"):
-                    logger.error("[PodManager] Pod %s reports desiredStatus=%s (expected RUNNING) — marking error.", self.state.pod_id, desired)
+                elif desired in ("EXITED", "FAILED", "ERROR", "TERMINATED"):
+                    logger.error("[PodManager] Pod %s reports status=%s (expected RUNNING) — marking error.", self.state.pod_id, desired)
                     self.state.status = "error"
                     self.state.error = f"Pod entered {desired} state"
                     break
@@ -2165,16 +2207,17 @@ class RunPodManager:
         """DELETE one pod from RunPod. Returns True on success (with one retry).
 
         A POD THAT IS ALREADY GONE IS A SUCCESS, NOT A FAILURE (verified live
-        2026-10-02): RunPod answers DELETE /v1/pods/{id} for an unknown or
-        already-removed pod with HTTP 404 and the body
-        {"error":"pod not found to terminate","status":404} — and GET on that
-        same id answers 404 too, so the pod cannot be billing. The old code
-        retried twice and then logged "BOTH terminate attempts failed ...
-        MANUAL CHECK REQUIRED at runpod.io/console!", which cried wolf over a
-        pod that was safely gone (seen live in the 18:11 harness run) and
-        trains everyone to ignore the REAL $0-idle warning.
+        2026-10-02 on v1; the "already gone" semantics are unchanged on v2,
+        where errors use the RFC 9457 problem format): RunPod answers
+        DELETE /v2/pods/{id} for an unknown or already-removed pod with HTTP
+        404/410, and GET on that same id answers 404 too, so the pod cannot be
+        billing. The old code retried twice and then logged "BOTH terminate
+        attempts failed ... MANUAL CHECK REQUIRED at runpod.io/console!",
+        which cried wolf over a pod that was safely gone (seen live in the
+        18:11 harness run) and trains everyone to ignore the REAL $0-idle
+        warning.
         """
-        # DELETE /v1/pods/{id} verified live (2026-08): HTTP 204 on success.
+        # DELETE /v2/pods/{id} (schema verified 2026-11-21): HTTP 204 on success.
         for attempt in (1, 2):
             try:
                 async with httpx.AsyncClient(timeout=30.0) as client:

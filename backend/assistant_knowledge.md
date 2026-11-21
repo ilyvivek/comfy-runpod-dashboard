@@ -112,15 +112,21 @@ desktop_app.py (pywebview window)
 ## 3. Pod lifecycle (backend/runpod_manager.py)
 
 1. **Ephemeral template** — before deploying, the app creates a ONE-OFF
-   private template via `POST https://rest.runpod.io/v1/templates` carrying
-   this launch's bootstrap script in `dockerStartCmd` (an ARRAY, Docker exec
-   form: `["bash", "-lc", script]`). Base image:
+   private template via the RunPod REST API v2
+   (`POST https://api.runpod.io/v2/templates`), carrying this launch's
+   bootstrap script in the template's `cmd` field (exec-form array: `bash`
+   with the `-lc` flags and the script as one string). Base image:
    `runpod/pytorch:1.0.2-cu1281-torch280-ubuntu2404` (verified to exist on
    Docker Hub). The template is DELETED when the pod terminates, so nothing
    accumulates on the account.
-2. **Create** — `POST https://rest.runpod.io/v1/pods` with `gpuTypeIds`
-   (array), `ports` (array, `["8188/http"]`), `env` (dict), `cloudType`
-   (`COMMUNITY` or `SECURE`), `volumeInGb: 0` — **no network volume, ever**.
+2. **Create** — `POST https://api.runpod.io/v2/pods` with a nested `gpu`
+   object (the catalog id string and count 1), `cloud` set to `COMMUNITY` or
+   `SECURE`, container `disk` in GB, `ports` as an array of port/protocol
+   strings, `env` as a dict, and `templateId` pointing at the ephemeral
+   template — **no persistent volume is ever attached** (v2 has no volume
+   fields; omitting `mounts` IS the no-storage guarantee). REST API v1
+   (`rest.runpod.io`) was retired on 2026-11-15, and v2 rejects unknown
+   request fields with HTTP 422.
    - **Deploy ladder:** every (GPU, cloud) pair is ranked on ONE global
      cheapest-first ladder (Community and Secure combined, per-cloud prices
      from the `gpuTypes` query); the user's manually-picked GPU goes first.
@@ -453,9 +459,13 @@ desktop_app.py (pywebview window)
 ## 5. Services used
 
 - **RunPod** (GPU rental)
-  - REST `https://rest.runpod.io/v1` — pod deploy (`POST /pods`), status
-    (`GET /pods/{id}`), terminate (`DELETE /pods/{id}`), templates
-    (`POST/GET/DELETE /templates`). This is the ONLY working deploy path.
+  - REST v2 `https://api.runpod.io/v2` (v1 `rest.runpod.io` retired
+    2026-11-15) — pod deploy (`POST /pods`), status (`GET /pods/{id}`),
+    terminate (`DELETE /pods/{id}`), templates (`POST/GET/DELETE
+    /templates`). This is the ONLY working deploy path. v2 list responses are
+    wrapped and cursor-paginated, pod status lives in a `status` field
+    (PROVISIONING/STARTING/RUNNING/EXITED/ERROR/TERMINATED), and the GPU id
+    in the deploy body is the catalog id string.
   - GraphQL `https://api.runpod.io/graphql` — GPU catalog (`gpuTypes` with
     `securePrice`/`communityPrice`) and account check (`myself`).
   - Auth for both: `Authorization: Bearer <key>` header ONLY (adding the

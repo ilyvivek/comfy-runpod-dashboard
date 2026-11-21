@@ -48,7 +48,7 @@ apply_tz_formatter()
 # 500). This reconfigures the console streams to UTF-8 and stops a handler
 # failure from ever propagating into application code.
 harden_stream_encoding()
-# Silence httpx/httpcore's raw "HTTP Request: POST https://rest.runpod.io/..."
+# Silence httpx/httpcore's raw "HTTP Request: POST https://api.runpod.io/..."
 # lines (they mention "mozilla" and look like browser navigation — they are
 # not; they are machine-to-machine API calls). Our own code logs every RunPod
 # API call clearly with a "Calling RunPod API:" prefix instead.
