@@ -64,6 +64,14 @@
       {
         "kind": "visual",
         "text": "Establish a SOFT resolution upper limit with hard evidence: how far above the model's clean range can the canvas go before quality visibly degrades? TEST: a size ladder on the same prompt, judged on realism. (queued 2026-10-01)"
+      },
+      {
+        "kind": "visual",
+        "text": "SCENE-STYLE AXIS (queued 2026-11-21): the user's favorited experiment images came from scene/style/camera tests. Hold the subject, physique, settings and seed on a liked baseline and vary ONLY the photographed scene and photo kind (candid outdoor daylight, editorial boudoir, unpolished phone snapshot, film-like golden-hour light) to map which scenes and photo kinds the user enjoys most and which read most believably."
+      },
+      {
+        "kind": "visual",
+        "text": "CAMERA-LANGUAGE DENSITY (queued 2026-11-21): the favorites' prompts name the lens, film grain, pores and subsurface scattering, while recent prompts mostly dropped them. Hold subject, physique, settings and seed and vary ONLY the camera/skin clause density - rich lens + surface wording versus plain - to confirm whether the realism wording itself restores believability."
       }
     ],
     "Mood, lighting & atmosphere": [
@@ -84,6 +92,16 @@
       {
         "kind": "visual",
         "text": "Tolerance for anatomical imperfection when other qualities excel? TEST: observe naturally occurring trade-offs rather than forcing bad outputs."
+      }
+    ],
+    "Vulva shape & anatomy": [
+      {
+        "kind": "lora",
+        "text": "SHAPE-LORA HUNT FOR VULVA TYPES FIRST (queued, user direction): word-level shape labels on the gold stack render near-identical vulvas (innie, puffy, meaty, long labia, butterfly all read the same), so BEFORE further wording experiments, search the model library AND the web for dedicated labia/vulva shape or slider LoRAs for the Krea 2 family; a purpose-built shape LoRA would outrank all wording work. The one named shape LoRA in the library (Epic Pussy) is an SD 1.5 model - one cheap isolation test on the gold stack to see whether it loads and shifts labia geometry without wrecking realism."
+      },
+      {
+        "kind": "lora",
+        "text": "VULVA SHAPE VIA LORA ONLY (queued 2026-11-21): geometry wording does NOT render at low CFG, so do NOT run wording tests on vulva shape - test shape ONLY through a proven shape/slider LoRA once one is found (see SHAPE-LORA HUNT). Any wording attempt on vulva geometry is a blind re-run of a known non-lever."
       }
     ]
   }

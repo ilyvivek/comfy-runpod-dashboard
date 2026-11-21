@@ -49,15 +49,16 @@ Fetcher = Callable[[str, set[str]], Awaitable[FetcherResult]]
 # fetcher can render them alongside the grading criteria (user decision
 # 2026-09-27: both are ALWAYS used to design a prompt, delivered together).
 PROMPT_SKELETON_CATEGORIES: list[tuple[str, str]] = [
-    ("Subject and anatomy", "who/what is in the image and their physical form"),
+    ("Photo kind", "what kind of picture this is (candid, editorial, real photo, snapshot) and the lens when it fits"),
+    ("Environment", "where and when it happens, the space around the subject"),
+    ("Lighting", "its character (window light, golden hour, hard flash, overcast)"),
+    ("Subject", "age, hair styled and interacting with the scene, face and gaze toward the lens"),
     ("Pose and action", "what the subject is doing, body positioning"),
-    ("Camera and composition", "shot distance, angle, framing"),
-    ("Lighting", "its character (you pick the kind)"),
-    ("Environment", "where it happens and what surrounds the subject"),
-    ("Color and grade", "the palette and tone direction"),
-    ("Skin, texture and material detail", "surface realism cues"),
-    ("Style and render quality", "the fidelity or medium feel"),
-    ("Mood and story", "the emotional or narrative thread"),
+    ("Anatomy", "the user's physique qualities woven into prose, never the opening and never a list"),
+    ("Explicit detail", "visible genital detail when the scene is explicit"),
+    ("Camera and composition", "shot distance, angle, framing, headroom, depth of field"),
+    ("Skin, texture and surface realism", "pores, subsurface scattering, droplets, natural surface texture"),
+    ("Color grade and mood", "the palette and the feeling"),
 ]
 
 
@@ -1303,7 +1304,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- debug a failure: pod_state, logs_tail, queue_state (and model_get if the failure looks model-related)",
     "- app status: pod_state, queue_state",
     "- brainstorm/discuss: none required",
-    "- experiment design: prompt_blueprint, guidelines_essential, guidelines_section \"Subject & anatomy priorities\", guidelines_section \"LoRA usage\", guidelines_section \"Model selection\", models_search (or models_library fallback), taste_profile, guidelines_section Experimentation strategy, open_questions (the current experiment queue — read it BEFORE designing so you can append only NEW future-experiment ideas), and characters_and_body_types (+ character_get / body_type_get ONLY when the user references a saved one to anchor the baseline) — the CONSTANTS of the batch are the user's STANDING PREFERENCES (the [ESSENTIAL] items + the pinned gold-standard family + the locked physique LoRAs + the filter-bypass LoRA), so fetch them and hold them identical across every test; the VARIABLE comes from the CURRENT request + the open questions ONLY; do NOT fetch or reuse a PAST experiment's subject, character, model, seed, prompt, or baseline (an experiment is INDEPENDENT; comparability lives WITHIN a batch) — and EVERY enqueue_generation step MUST carry the structured experiment_group / experiment_role / experiment_variable tags as TOP-LEVEL fields (never inside the intent text)",
+    "- experiment design: prompt_blueprint, guidelines_essential, guidelines_section \"Subject & anatomy priorities\", guidelines_section \"LoRA usage\", guidelines_section \"Model selection\", models_search (or models_library fallback), taste_profile, guidelines_section Experimentation strategy, open_questions (the current experiment queue — read it BEFORE designing so you can append only NEW future-experiment ideas), and characters_and_body_types (+ character_get / body_type_get ONLY when the user references a saved one to anchor the baseline) — the CONSTANTS of the batch are the user's STANDING PREFERENCES (the [ESSENTIAL] items + the pinned gold-standard family + the locked physique LoRAs + the filter-bypass LoRA), so fetch them and hold them identical across every test; the VARIABLE comes from the CURRENT request + the open questions ONLY; do NOT fetch or reuse a PAST experiment's subject, character, model, seed, prompt, or baseline (an experiment is INDEPENDENT in subject/seed/baseline; comparability lives WITHIN a batch — but before re-testing a variable, check the verdict on its LAST test in tracking; a variable whose last test has no verdict must NOT be re-run) — and EVERY enqueue_generation step MUST carry the structured experiment_group / experiment_role / experiment_variable tags as TOP-LEVEL fields (never inside the intent text)",
     "- feedback episode: guidelines_section (META-GUIDELINES), taste_profile",
     "- reproduce a named recipe: recipe_get, pod_state (recipe_get returns TOOL KNOWLEDGE only — the design is still built fresh from the request; never copy a stored prompt/seed)",
     "- learn from my favorites: favorites_recipes (the model stack, strengths and settings of the user's starred images — never the prompts). Propose model-knowledge notes + quality guidelines from it; never copy a favorite's scene or prompt.",

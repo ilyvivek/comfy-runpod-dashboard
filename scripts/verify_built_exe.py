@@ -1074,8 +1074,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("body type reference image render (2026-10-02)", "reference image (a picture of this physique)", "string"),
         # 2026-09-27 (user mandate): the experiment-design map no longer fetches
         # past experiment groups — design from the current request + open
-        # questions only (an experiment is independent).
-        ("experiment design independence (2026-09-27)", "an experiment is INDEPENDENT; comparability lives WITHIN a batch", "string"),
+        # questions only, and the verdict on a variable's LAST test gates
+        # whether it may be re-run (user mandate 2026-11-21).
+        ("experiment design independence (2026-09-27)", "an experiment is INDEPENDENT in subject/seed/baseline", "string"),
         # 2026-09-27 (user mandate): the experiment-design map now fetches the
         # user's preference constants (guidelines_essential + the anatomy / LoRA /
         # model sections) so the baseline is the user's preferred image.

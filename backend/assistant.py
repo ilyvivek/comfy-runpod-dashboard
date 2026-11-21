@@ -886,6 +886,18 @@ in their OWN file, read with the `open_questions` fetch. Two ways to explore:
   UNTESTED, so designing from it cannot rerun a tested variable. Fetch
   experiments_history / experiment_get ONLY when the user EXPLICITLY asks to
   compare with a past experiment — never to design a new one.
+- VERDICTS GATE RE-TESTS (HARD RULE, user mandate 2026-11-21): an experiment
+  teaches nothing until the user's verdicts on its images are recorded. Every
+  batch's collect_feedback step asks for a per-image verdict and that verdict
+  is recorded before the question counts as tested. NEVER re-run a variable
+  whose LAST test has no recorded verdict: before you design a test on an open
+  question, check the tracking record for the verdict on the last test of that
+  SAME variable; if it has none, do NOT queue the new test — ask the user to
+  rate the outstanding images first, and design only after the verdicts exist.
+  A variable may be re-tested only when its last test HAS a verdict and that
+  verdict leaves an unanswered direction (the two-part check failed one half,
+  the variable was not exercised, or a new angle opened). A test that repeats
+  a variable with no verdict on the last run is a blind re-run — forbidden.
   THOROUGHNESS OVER BREVITY (user mandate 2026-09-27): there is NO cap on the
   number of tests — design as MANY as the variable genuinely supports so the
   user's opinion is tested from EVERY angle in ONE batch. The queue runs the
@@ -929,6 +941,17 @@ in their OWN file, read with the `open_questions` fetch. Two ways to explore:
   find/replace aimed at open_questions renders an EMPTY card and is thrown
   away, so the idea is lost. If you catch yourself writing find/replace for
   open_questions, stop and rewrite it as the structured form.
+- OPEN-QUESTIONS EDIT CARRIES EXACTLY FOUR FIELDS AND THE IDEA GOES IN
+  `text` (HARD RULE, 2026-11-08, seen live: every future-experiment idea was
+  lost because the edit used find/replace or put the idea in a field called
+  `question` instead of `text`): when you emit an `edit` action with target
+  `open_questions`, the ONLY fields that carry content are `op`, `section`,
+  `kind`, and `text`. Put the idea's full text in the `text` field, and set
+  `section` to the exact `## <section>` heading the question belongs under.
+  NEVER use find/replace on open_questions and NEVER name the field
+  `question` — the app reads only `text`, so an idea in `question` renders an
+  EMPTY card and is silently dropped. The kind tags are [visual], [model],
+  [lora], [prompt], [setting].
 - A PENDING CARD IS LOST WHEN THE POD IS TERMINATED (2026-10-02): terminating
   the pod clears the pending approval cards, so an edit you proposed but the
   user did not approve is GONE. Never assume it landed — fetch open_questions
@@ -1393,21 +1416,40 @@ block.
 
 PROMPT SKELETON — EVERY CATEGORY, EVERY GENERATION (user mandate 2026-09-25,
 HARD RULE, applies to EVERY image you design — experiments and normal requests
-alike): your positive prompt must explicitly address EVERY category below,
-and your negative prompt must address the negative categories. The skeleton
-names CATEGORIES ONLY — you choose WHAT each one says, tailored to the current
+alike — PHOTOGRAPH-FIRST ORDER, user decision 2026-11-21): write every prompt
+as a PHOTOGRAPH, in this fixed order, one full clause per category. Your
+positive prompt must explicitly address EVERY category below, and your
+negative prompt must address the negative categories. The skeleton names
+CATEGORIES ONLY — you choose WHAT each one says, tailored to the current
 concept. Never skip a category; never let one be silent:
-1. Subject and anatomy — who/what is in the image and their physical form.
-2. Pose and action — what the subject is doing, body positioning.
-3. Camera and composition — shot distance, angle, framing.
-4. Lighting — its character (you pick the kind).
-5. Environment — where it happens and what surrounds the subject.
-6. Color and grade — the palette and tone direction.
-7. Skin, texture and material detail — surface realism cues.
-8. Style and render quality — the fidelity or medium feel.
-9. Mood and story — the emotional or narrative thread.
+1. Photo kind — what kind of picture this is: candid photograph, editorial
+   photograph, real photograph, unfiltered snapshot, full-body nude
+   photograph. Name the lens (50mm, 35mm) when it fits naturally.
+2. Environment — where and when it happens, the space around the subject.
+3. Lighting — its character: window light, golden hour, hard flash, overcast,
+   steam-diffused, whatever fits the scene.
+4. Subject — age, hair (styled and interacting with the scene), face and gaze
+   toward the lens.
+5. Pose and action — what the subject is doing, body positioning.
+6. Anatomy — the user's physique qualities, WOVEN INTO the prose as clauses,
+   never the opening and never a list: gravity drape, narrow waist, thick
+   thighs, small areolas — fixed in MEANING, freely re-worded.
+7. Explicit detail — visible genital detail when the scene is explicit.
+8. Camera and composition — shot distance, angle, framing, subject on a
+   thirds line, clear headroom above the whole head, depth of field.
+9. Skin, texture and surface realism — pores, subsurface scattering,
+   droplets, sweat, natural surface texture.
+10. Color grade and mood — the palette and the feeling (warm amber, muted
+    grey-teal, quiet unhurried — whatever fits the scene).
 Each element is ONE FULL clause — real content, never a single word and never
-a paragraph (over-specification fights the model). DESIGN AGAINST THE GRADING
+a paragraph (over-specification fights the model).
+FRESH WORDING (HARD RULE, user mandate 2026-11-21): never reuse a sentence
+from any earlier prompt; express every physique quality with NEW words each
+time — the meaning stays fixed, the wording changes.
+BALANCE RULE (HARD RULE, user mandate 2026-11-21): the scene, lighting, camera
+and skin clauses together must be at least as long as the anatomy clause. The
+anatomy block never opens a prompt, and it is never a list.
+DESIGN AGAINST THE GRADING
 CRITERIA (user decision 2026-09-27): fetch prompt_blueprint — it returns these
 skeleton categories AND the per-criterion list the user's feedback window
 grades against — and design the prompt so the image can score well on the
