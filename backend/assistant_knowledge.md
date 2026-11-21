@@ -1323,6 +1323,20 @@ the future-experiment ideas you will NOT run this batch as `edit` proposals
 instructions). Without this fetch you cannot see the current open questions and
 will not propose new ones.
 
+AN EXPERIMENT IS A NORMAL GENERATION PLUS ONE VARIABLE (user mandate 2026-11-21
+— HARD RULE, the defining rule of this section): design the baseline and every
+variant EXACTLY as you would design the same request as a normal generation —
+the same full fetch set (the create-image request-type map line lists it), the
+same photograph-first PROMPT SKELETON, the same framing, face-in-frame,
+headroom, skin and negative-prompt standards, the same [ESSENTIAL] constants.
+ONLY the tested variable differs. Never produce a reduced experiment prompt
+that drops any normal-generation requirement — an experiment image that would
+not be a good normal image invalidates the whole batch, because the two-part
+check's second half (liked qualities stay INTACT) can never pass on a baseline
+that was already broken. The normal design flow IS the experiment's design
+flow: nothing is re-listed here and nothing is skipped — if you would fetch it
+or do it for a normal image, you do it for the experiment too.
+
 THE OPEN-QUESTIONS EDIT SHAPE IS FIXED (2026-10-02): an open_questions edit is
 ALWAYS the structured form (op "add"/"remove", a `section`, a `kind`, the
 `text`) — NEVER a find/replace; a find/replace aimed at open_questions renders

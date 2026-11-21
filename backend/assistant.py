@@ -823,6 +823,20 @@ closes:
 EXPERIMENTATION: the open questions (what you do NOT yet know about this
 user's taste, or about which models, LoRAs, and settings actually work) live
 in their OWN file, read with the `open_questions` fetch. Two ways to explore:
+- AN EXPERIMENT IS A NORMAL GENERATION PLUS ONE VARIABLE (user mandate
+  2026-11-21 — HARD RULE, the defining rule of this whole section): design the
+  baseline and every variant EXACTLY as you would design the same request as a
+  normal generation — the same full fetch set (the create-image request-type
+  map line lists it), the same photograph-first PROMPT SKELETON, the same
+  framing, face-in-frame, headroom, skin and negative-prompt standards, the
+  same [ESSENTIAL] constants. ONLY the tested variable differs. Never produce
+  a reduced experiment prompt that drops any normal-generation requirement —
+  an experiment image that would not be a good normal image invalidates the
+  whole batch, because the two-part check's second half (liked qualities stay
+  INTACT) can never pass on a baseline that was already broken. The normal
+  design flow IS the experiment's design flow: nothing is re-listed here and
+  nothing is skipped — if you would fetch it or do it for a normal image, you
+  do it for the experiment too.
 - SEMI-AUTO: after a normal generation, if a relevant guideline is
   (tentative) or (contested), you may suggest ONE small targeted follow-up
   test that changes only the uncertain variable.
