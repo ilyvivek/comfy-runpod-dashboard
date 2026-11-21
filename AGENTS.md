@@ -547,6 +547,8 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 5. **WHEN THIS SHELL STRIPS $ VARIABLES FROM INLINE POWERSHELL - never inline $_ or $var in a bash(powershell) call (the wrapper removes them and the command fails to parse); use the read/grep tools, or write a temp .ps1 file and run it with powershell -File, from the FIRST attempt**
 6. **REUSING A RUNNING POD DOES NOT SKIP MODEL SETUP: every enqueue job must carry the full model set (diffusion+text_encoder+vae+loras) even on a reused pod, and a 409 missing text_encoder/vae is fixed by add_model+retry, never by searching**
 7. **REUSING A RUNNING POD DOES NOT SKIP MODEL SETUP: every enqueue job must carry the full model set (diffusion+text_encoder+vae+loras) even on a reused pod, and a 409 missing text_encoder/vae is fixed by add_model+retry, never by searching**
+8. **NEVER run inline python -c through bash(powershell) when the code contains \/\$-variables or quotes - the wrapper strips them (repeat of rule 12.1#5, seen again 2026-11-21 when two schema dumps silently emptied every \$\ field); write the code to a temp .py and run it with the venv python from the FIRST attempt**
+9. **COMMIT-SCOPE DISCIPLINE (2026-11-21): commit only the files your task touched - stage explicit paths, never git add -A, so the close-out or any commit can never sweep the user's unrelated uncommitted WIP (kilo.json, .kilo/kilo.jsonc, backend/assistant.py, frontend/app.js, backend/open_questions.json)**
 
 ## 13. External identifiers — verify before relying on them
 
