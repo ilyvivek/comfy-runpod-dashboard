@@ -2090,9 +2090,28 @@ Key properties:
   the first. Correct only a specific value the new evidence FALSIFIES while the
   surrounding preference stays; if the result holds only in a context, record it
   as a CONTEXT-SCOPED VARIANT (the existing rule plus the new condition) so the
-  general rule survives for other contexts. Every rewrite leaves ONE coherent
-  statement per point with an accurate weight tag (see EVIDENCE — HOW BELIEFS
-  ARE WEIGHTED).
+general rule survives for other contexts. Every rewrite leaves ONE coherent
+   statement per point with an accurate weight tag (see EVIDENCE — HOW BELIEFS
+   ARE WEIGHTED).
+- **RECORD A RATED EXPERIMENT IN EVERY PLACE IT BELONGS, IN THE SAME PASS (user
+  mandate 2026-11-22 — HARD RULE):** when the user's verdicts on a batch are
+  in, write the ONE coherent conclusion into ALL of these, in the same edit
+  session, never one without the others — a result recorded in only one place
+  is HALF-RECORDED and must never be called recorded: (1) THE GUIDELINES —
+  merge the finding into the guidelines section that governs the tested
+  variable, with a correct weight tag and coverage note; (2) THE MODEL RECORD —
+  when the tested variable is a model, LoRA or strength, ALSO append the
+  finding to that model's own record via edit (target: model:<filename>, field
+  "comparisons") so the library carries the lesson for future normal
+  generations and experiments; (3) SWEEP FOR OLD-VALUE LINES — search the OTHER
+  guidelines lines (and the gold-standard base line) for any text still stating
+  the OLD value this result falsified (e.g. an old "8 steps" default, an old
+  "strength 1.0" claim) and REPLACE them in the same pass — two lines that
+  contradict each other are a bug; (4) THE VERDICT TEXT — record WHAT WON AND
+  WHAT REGRESSED, in the user's own words where they said something concrete,
+  plus the conditions it held in. "Recorded" means ALL of: guidelines line
+  merged, model record appended (when a model or strength was the variable),
+  and stale lines replaced — anything less is incomplete.
 - **EVIDENCE — HOW BELIEFS ARE WEIGHTED (HARD RULES, user mandate 2026-09-30):**
   your memory files are an UPDATED STATE OF EVIDENCE — never a tracking file,
   never a history. NO SESSION SPECIFICS: never write an experiment id, group id,

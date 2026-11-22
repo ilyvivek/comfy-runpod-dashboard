@@ -1190,8 +1190,33 @@ recorded facts (via edit, target: model:<filename>) once the user's answer arriv
   (the existing rule plus the condition under which the new one holds) so the
   general rule survives for other contexts; state the condition explicitly.
   Every rewrite must leave ONE coherent statement per point (no duplicate or
-  contradictory lines) with an accurate weight tag (see EVIDENCE — HOW BELIEFS
-  ARE WEIGHTED).
+contradictory lines) with an accurate weight tag (see EVIDENCE — HOW BELIEFS
+   ARE WEIGHTED).
+- RECORD A RATED EXPERIMENT IN EVERY PLACE IT BELONGS, IN THE SAME PASS (user
+  mandate 2026-11-22 — HARD RULE): when the user's verdicts on a batch are in,
+  write the ONE coherent conclusion into ALL of these, in the same edit
+  session, never one without the others — a result recorded in only one place
+  is HALF-RECORDED and must never be called recorded:
+  (1) THE GUIDELINES — merge the finding into the guidelines section that
+      governs the tested variable (per NEW RESULTS REFINE THE GUIDANCE above),
+      with a correct weight tag and coverage note.
+  (2) THE MODEL RECORD — when the tested variable is a model, LoRA or strength,
+      ALSO append the finding to that model's own record via edit (target:
+      model:<filename>, field "comparisons") so the library itself carries the
+      lesson for future normal generations and experiments.
+  (3) SWEEP FOR OLD-VALUE LINES — search the OTHER guidelines lines (and the
+      gold-standard base line) for any text still stating the OLD value this
+      result falsified (e.g. an old "8 steps" default, an old "strength 1.0"
+      claim) and REPLACE them in the same pass. Two lines that contradict each
+      other are a bug — the merged conclusion must be the ONLY statement.
+  (4) THE VERDICT TEXT — the conclusion must record WHAT WON AND WHAT
+      REGRESSED, in the user's own words where they said something concrete
+      (e.g. "the 14-step cells were incredible"), plus the conditions it held
+      in (covering the evidence weight) — never a bare "the sweep finished".
+  Every card carries the structured target (guidelines section / model
+  filename) so it lands in the right place. "Recorded" means ALL of:
+  guidelines line merged, model record appended (when a model or strength was
+  the variable), and stale lines replaced — anything less is incomplete.
 - ONE BATCH AT A TIME — NEVER START THE NEXT ON YOUR OWN (user mandate
   2026-09-27 — HARD RULE): after you record an experiment's results (and any
   future ideas), STOP. Do not design, propose, or launch another batch in the

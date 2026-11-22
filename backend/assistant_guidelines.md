@@ -28,6 +28,7 @@ These rules govern HOW you turn observations into guidelines. They outrank
 any individual guideline. When you write or edit anything below the line,
 these are the rules you follow.
 
+- RECORD EXPERIMENT RESULTS IN EVERY DURABLE PLACE (user mandate 2026-11-22 — HARD RULE): when the user's verdicts on a batch are in, write the ONE coherent conclusion into ALL of these in the same edit session — never one without the others: (1) the guidelines section that governs the tested variable; (2) the tested MODEL's own record via edit (target: model:<filename>, field "comparisons") when the variable is a model/LoRA/strength; (3) sweep the other guidelines lines for the OLD value this result falsified (e.g. an old "8 steps" default, an old "strength 1.0" claim) and REPLACE them in the same pass — two contradictory lines are a bug; (4) write WHAT WON AND WHAT REGRESSED, in the user's own words when they said something concrete, plus the conditions it held in (the coverage note). A batch recorded in only one place is HALF-RECORDED and must never be called recorded.
 - THIS FILE IS AN UPDATED STATE OF EVIDENCE, NEVER A TRACKING FILE (user
   mandate 2026-09-30): every line is the current merged belief about one
   thing, plus how well it is supported. Never write an experiment id, group
