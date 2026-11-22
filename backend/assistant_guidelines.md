@@ -609,6 +609,17 @@ Guidelines:
   into an experiment — a group id written inside the intent does NOT tag it,
   and the user then gets no Experiment Viewer. Self-check every step before
   finishing the reply. (standing method rule, hardened 2026-09-27)
+- FAVORITE REPLAY is an experiment type: when a favorite exists, replay its
+  RECIPE as the baseline - the same base model, the same LoRAs and strengths,
+  the same settings and the same STYLE wording (lighting, camera, surface
+  realism) - then vary ONE thing. Use a fresh seed; the subject, scene and seed
+  stay withheld. The replay is the ALTERNATIVE baseline for experiments only;
+  the default recipe stays the settled realism default (CFG 1, the realism LoRA
+  at its usual strength). (user mandate 2026-11-22)
+- AFTER a favorite-replay experiment, report the DELTA against the favorite in
+  the visible reply: what changed in the tested variable and what stayed as the
+  favorite's liked quality. Judge the pixels first, then ask the user to
+  confirm. (user mandate 2026-11-22)
 
 ## Prompting notes (user mandate 2026-09-25 — YOUR OWN prompting lessons)
 

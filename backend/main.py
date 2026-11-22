@@ -3198,6 +3198,7 @@ async def pod_models_sync(req: PodModelsRequest) -> dict[str, Any]:
 class BlacklistRequest(BaseModel):
     filename: str
     reason: str = ""
+    added_by: str = "user"
 
 
 class ReplaceUrlRequest(BaseModel):
@@ -3225,10 +3226,16 @@ class UploadToHostRequest(BaseModel):
 async def pod_models_blacklist_add(req: BlacklistRequest) -> dict[str, Any]:
     """Add a model to the blacklist (advisory — hides it from the AI, warns the user)."""
     from backend.model_blacklist import add
-    result = add(req.filename, req.reason, added_by="user")
+    result = add(req.filename, req.reason, added_by=req.added_by)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=result.get("error", "Could not blacklist the model."))
-    logger.info("[Server] Model blacklisted: '%s' (reason: %s).", req.filename, result["entry"]["reason"])
+    if req.added_by != "user":
+        logger.warning(
+            "[Server] Model blacklisted AUTOMATICALLY by %s (not the user): '%s' (reason: %s).",
+            req.added_by, req.filename, result["entry"]["reason"],
+        )
+    else:
+        logger.info("[Server] Model blacklisted by the user: '%s' (reason: %s).", req.filename, result["entry"]["reason"])
     return result
 
 

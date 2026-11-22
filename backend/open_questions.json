@@ -72,6 +72,10 @@
       {
         "kind": "visual",
         "text": "CAMERA-LANGUAGE DENSITY (queued 2026-11-21): the favorites' prompts name the lens, film grain, pores and subsurface scattering, while recent prompts mostly dropped them. Hold subject, physique, settings and seed and vary ONLY the camera/skin clause density - rich lens + surface wording versus plain - to confirm whether the realism wording itself restores believability."
+      },
+      {
+        "kind": "visual",
+        "text": "REALISM GAP (queued 2026-11-22): replay a favorite's recipe as the baseline and vary ONLY the camera/skin wording density - rich lens + surface clauses versus plain - to see whether the wording itself closes the realism gap. Keep the lighting moody and cinematic; judge on pore-level skin and believability, not on how easy the subject is to see."
       }
     ],
     "Mood, lighting & atmosphere": [

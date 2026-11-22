@@ -2209,7 +2209,7 @@ async function onStallBlacklist() {
     try {
         const res = await api("/api/pod/models/blacklist", {
             method: "POST",
-            body: JSON.stringify({ filename: currentStallModel.filename, reason: "Download stalled/failed repeatedly" }),
+            body: JSON.stringify({ filename: currentStallModel.filename, reason: "Download stalled/failed repeatedly", added_by: "stall" }),
         });
         if (res && res.ok) {
             showStallStatus(`'${currentStallModel.filename}' blacklisted — hidden from the AI.`, "success");
@@ -9504,6 +9504,21 @@ async function init() {
                 const section = String(action.section || "");
                 const kind = String(action.kind || "");
                 const text = String(action.text || "");
+                // LOUD MALFORMED-CARD GUARD (fix 2026-11-08, seen live: the AI
+                // emitted find/replace or a `question` field, so the card came
+                // back with empty text and every future-experiment idea was
+                // silently dropped). If the idea text is missing, render a
+                // visible red warning instead of a blank unapprovable card.
+                if (!text.trim()) {
+                    const info = document.createElement("div");
+                    info.className = "diff-box";
+                    info.style.borderColor = "rgba(248, 113, 113, 0.55)";
+                    info.textContent = `⚠ Malformed open-question edit — no question text. The AI put the idea in the wrong field (find/replace or 'question' instead of 'text'). Nothing was saved.`;
+                    card.appendChild(info);
+                    card._summary = "malformed open-question edit — skipped (empty text)";
+                    log(`[Dashboard] Edit card rendered (MALFORMED open question): op=${op}, section=${section}, kind=${kind}, text=${text.length} chars.`);
+                    return card;
+                }
                 if (op === "remove") {
                     card._summary = `remove an open question from '${section}'`;
                     addEditableDiff(card, edits, "text",

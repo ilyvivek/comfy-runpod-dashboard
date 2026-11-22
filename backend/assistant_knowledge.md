@@ -847,6 +847,11 @@ models/LoRAs/settings for the AI — never browse these APIs for model selection
 - Negative prompt: always include a comprehensive quality-booster baseline
   (bad anatomy, bad hands, extra fingers, lowres, jpeg artifacts, watermark,
   blurry, deformed, mutated, and similar terms).
+- NEGATIVE PROMPT IS IGNORED AT CFG 1 (verified 2026-11-22): the Krea 2 Turbo
+  stack runs at CFG 1, and at CFG 1 the negative prompt has no effect — the
+  model does not steer away from the listed terms. Write the negative prompt
+  anyway for workflows that use higher CFG, but never rely on it to remove a
+  trait at CFG 1. Put the unwanted-trait fix in the POSITIVE prompt instead.
 - LoRAs: stack as many as the prompt needs at 0.6–0.8 weight (skin/detail,
   lighting, anatomy fixes). There is NO limit on the number of models, LoRAs,
   or resources the workflow may use (user mandate 2026-08-31) — queue whatever
@@ -2773,14 +2778,17 @@ an expert. Read it before proposing any plan that generates an image.
 - **PROMPT SKELETON (user mandate 2026-09-25, HARD RULE — every generation, PHOTOGRAPH-FIRST ORDER user decision 2026-11-21):**
   write every prompt as a PHOTOGRAPH in this fixed order, one FULL clause per
   category (real content, never a single word; you choose the content):
-  photo kind (candid/editorial/real photo/snapshot, name the lens when it
-  fits); environment; lighting (its character); subject (age, hair, face,
-  gaze); pose and action; anatomy (the user's physique qualities woven into
-  the prose — NEVER the opening, NEVER a list; fixed in meaning, freely
-  re-worded); explicit detail when the scene is explicit; camera and
-  composition (distance, angle, framing, headroom, depth of field); skin,
-  texture and surface realism (pores, subsurface scattering, natural
-  texture); color grade and mood. The negative prompt likewise always
+  photo kind (a RAW PHOTOGRAPH, never a render or retouched illustration;
+  candid/editorial/real photo/snapshot, name the lens when it fits; no glow,
+  sheen or airbrushed look); environment; lighting (its character); subject
+  (age, hair, face, gaze); pose and action; anatomy (the user's physique
+  qualities woven into the prose — NEVER the opening, NEVER a list; fixed in
+  meaning, freely re-worded); explicit detail when the scene is explicit;
+  camera and composition (distance, angle, framing, headroom, depth of field);
+  skin, texture and surface realism (MATTE skin, visible pores, subsurface
+  scattering, fine vellus hair, natural texture; never shiny, glossy or
+  airbrushed; never write "glowing skin" or "skin sheen"); color grade and
+  mood. The negative prompt likewise always
   addresses its own set of categories (you pick the terms). FRESH WORDING
   (user mandate 2026-11-21): never reuse a sentence from an earlier prompt —
   the physique meaning stays fixed, the words change. BALANCE RULE (user

@@ -636,6 +636,42 @@ async def _f_recipes_search(query: str, seen: set[str]) -> FetcherResult:
     return _render_items(f"{len(items)} recipe(s) matching '{query}' (tool knowledge only):", items, seen)
 
 
+_STYLE_CLAUSE_RE = re.compile(
+    r"\b(?:lens|mm|camera|photograph|photo|lighting|lit|light|shadow|window|flash|"
+    r"softbox|overcast|grain|film|pores?|skin|subsurface|matte|texture|realism|"
+    r"depth of field|exposure|highlights?)\b",
+    re.IGNORECASE,
+)
+_SUBJECT_CLAUSE_RE = re.compile(
+    r"\b(?:hair|woman|man|body|nude|naked|thigh|thighs|hip|hips|breast|breasts|"
+    r"areola|areolas|pose|posing|standing|sitting|lying|kneeling|bedroom|room|"
+    r"street|beach|background|wearing|dress|scene)\b",
+    re.IGNORECASE,
+)
+
+
+def _style_clauses_from_prompt(prompt: str) -> list[str]:
+    """Return ONLY the lighting / camera / surface-realism clauses of a prompt.
+
+    A favorite's DESIGN (subject, scene, pose) must never reach the AI, but its
+    STYLE wording is craft knowledge: how the light, lens and skin are described.
+    Split the positive prompt into clauses and keep the ones that name a style
+    element and name no subject or scene element.
+    """
+    clauses: list[str] = []
+    for raw in re.split(r"[,;]\s*", prompt or ""):
+        clause = " ".join(raw.split()).strip()
+        if not clause or len(clause) < 6 or len(clause) > 240:
+            continue
+        if not _STYLE_CLAUSE_RE.search(clause):
+            continue
+        if _SUBJECT_CLAUSE_RE.search(clause):
+            continue
+        if clause not in clauses:
+            clauses.append(clause)
+    return clauses[:8]
+
+
 async def _f_favorites_recipes(query: str, seen: set[str]) -> FetcherResult:
     """The user's FAVORITED images as TOOL KNOWLEDGE ONLY (user mandate 2026-09-30).
 
@@ -643,8 +679,9 @@ async def _f_favorites_recipes(query: str, seen: set[str]) -> FetcherResult:
     folder, and renders the embedded generation metadata as a model / strength /
     settings view. Prompts and negative prompts are WITHHELD — the favorites'
     DESIGNS must never reach the AI (that is the anti-bias guarantee); only the
-    tool knowledge (which models, what strengths, what settings recur) is shown,
-    so the AI can distill a craft floor without copying any design.
+    STYLE wording (lighting, camera/lens, surface realism) and the tool knowledge
+    (which models, what strengths, what settings recur) are shown, so the AI can
+    distill a craft floor without copying any design.
     """
     from backend.config import OUTPUT_DIR
     from backend.data_paths import data_dir
@@ -696,7 +733,12 @@ async def _f_favorites_recipes(query: str, seen: set[str]) -> FetcherResult:
             f"sampler={summary.get('sampler')} scheduler={summary.get('scheduler')} "
             f"resolution={summary.get('resolution')}"
         )
-        lines.append("  (prompt / negative prompt / seed WITHHELD — designs are never shown)")
+        style = _style_clauses_from_prompt(str(summary.get("positive") or ""))
+        if style:
+            lines.append("  style wording from this favorite (lighting / camera / surface realism only):")
+            for clause in style:
+                lines.append(f"    {clause}")
+        lines.append("  (subject, scene and seed WITHHELD — only the style wording above is shared; the design is never copied)")
         items.append((name, lines))
     header = f"{len(items)} favorited image(s) — TOOL KNOWLEDGE ONLY (designs withheld):"
     text, count, keys = _render_items(header, items, seen)
@@ -1230,7 +1272,7 @@ CATALOG_LINES: list[str] = [
     "recipes_list — recipe ids/names only [repeat: no — complete set]",
     "recipe_get — one recipe's TOOL KNOWLEDGE by id/name: model stack + strengths + settings + the user's notes (prompt/negative/seed WITHHELD — knowledge, never a template) [repeat: yes — new recipe]",
     "recipes_search — fuzzy search of recipe NAMES; each match's model stack + strengths + settings + notes (prompt/negative/seed WITHHELD) [repeat: yes — new query]",
-    "favorites_recipes — the user's FAVORITED images as tool knowledge only: base, LoRAs + strengths, settings, plus recurrence across favorites (prompt/negative/seed WITHHELD — designs are never shown) [repeat: no — complete set]",
+    "favorites_recipes — the user's FAVORITED images as tool knowledge only: base, LoRAs + strengths, settings, recurrence across favorites, plus the STYLE wording only (lighting/camera/surface realism); subject, scene and seed are WITHHELD — designs are never shown [repeat: no — complete set]",
     "queue_state — generation queue jobs [repeat: yes — live data]",
     "logs_tail — recent app log lines (your own prior turns are filtered out) [repeat: yes — live data]",
     "pod_logs — archived pod-side logs for a pod [repeat: yes — new pod]",
@@ -1307,7 +1349,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- experiment design: DESIGN IT AS A NORMAL GENERATION FIRST — fetch the SAME full set as a create-image request (prompt_blueprint, guidelines_essential, guidelines_section \"Model selection\", guidelines_section \"Prompt design\", guidelines_section \"Negative prompt design\", guidelines_section \"Workflow settings (steps / CFG / sampler / resolution)\", guidelines_section \"LoRA usage\", guidelines_section \"Composition & camera\", guidelines_section \"Mood, lighting & atmosphere\", guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Prompting notes\", guidelines_section \"Speed discipline\", taste_profile, characters_and_body_types, reference_images) so the baseline and every variant are normal-quality images meeting EVERY normal-image standard (framing, face-in-frame, headroom, skin, negatives) — then ALSO fetch open_questions (the current experiment queue — read it BEFORE designing so you can append only NEW future-experiment ideas), guidelines_section Experimentation strategy, and models_search (or models_library fallback) for the tested variable; characters_and_body_types (+ character_get / body_type_get when the user references a saved one to anchor the baseline) is already in the create-image set — the CONSTANTS of the batch are the user's STANDING PREFERENCES (the [ESSENTIAL] items + the pinned gold-standard family + the locked physique LoRAs + the filter-bypass LoRA), so fetch them and hold them identical across every test; the VARIABLE comes from the CURRENT request + the open questions ONLY; do NOT fetch or reuse a PAST experiment's subject, character, model, seed, prompt, or baseline (an experiment is INDEPENDENT in subject/seed/baseline; comparability lives WITHIN a batch — but before re-testing a variable, check the verdict on its LAST test in tracking; a variable whose last test has no verdict must NOT be re-run) — and EVERY enqueue_generation step MUST carry the structured experiment_group / experiment_role / experiment_variable tags as TOP-LEVEL fields (never inside the intent text)",
     "- feedback episode: guidelines_section (META-GUIDELINES), taste_profile",
     "- reproduce a named recipe: recipe_get, pod_state (recipe_get returns TOOL KNOWLEDGE only — the design is still built fresh from the request; never copy a stored prompt/seed)",
-    "- learn from my favorites: favorites_recipes (the model stack, strengths and settings of the user's starred images — never the prompts). Propose model-knowledge notes + quality guidelines from it; never copy a favorite's scene or prompt.",
+    "- learn from my favorites: favorites_recipes (the model stack, strengths, settings and STYLE wording of the user's starred images — never the design, subject or seed). Propose model-knowledge notes + quality guidelines from it; never copy a favorite's scene or prompt.",
     "- physique-focused design / body type: recipes_search (physique/body recipes — tool knowledge only), guidelines_section \"Subject & anatomy priorities\", guidelines_section \"LoRA usage\", models_search",
     "- general chat: none",
 ]
