@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-21** - Realism & experiment engineering round (2026-11-21) (Root-caused the realism decline (template collapse + reduced experiment fetch set + half-applied recordings), shipped the photograph-first prompt skeleton, made experiments run as normal generation plus one variable, added record-everywhere rules, and set the 12-step settled default.)
 - **2026-11-21** - RUNPOD REST V1->V2 MIGRATION (v1 retired 2026-11-15) (App migrated to api.runpod.io/v2; live-verified template round-trip; user's 7-image run succeeded; exe rebuilt + pushed 22472bf; real cost .046493 / 47 steps / in 587,587 / out 26,883 / reason 58,571 / cacheR 6,685,184 / cacheW 0 / hit 91.9%)
 - **2026-11-07** - REUSE-POD PLAN OMITTED TEXT ENCODER + VAE (Experiment plan on a running pod queued only diffusion+LoRAs; app 409'd missing text_encoders/vae and self-correct gave up searching. Added instruction-first rules: reuse does not skip model setup, and re-queue missing TE/VAE via add_model.)
 - **2026-11-07** - REUSE-POD PLAN OMITTED TEXT ENCODER + VAE (Experiment plan on a running pod queued only diffusion+LoRAs; app 409'd missing text_encoders/vae and self-correct gave up searching. Added instruction-first rules: reuse does not skip model setup, and re-queue missing TE/VAE via add_model.)
@@ -40,6 +41,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **REWORDED LINES MUST KEEP VERIFY-MARKER SUBSTRINGS CONTIGUOUS (or update the marker in the same edit pass) - a reworded 'CONFIRMED REALISM LoRA' line broke the bundle verify**
+- **FOLLOWING UP A BACKGROUND BUILD WITH ANOTHER monitor START IS FORBIDDEN - it spawns a SECOND concurrent build and the two collide on the _internal flatten (Access is denied); use status/logs instead**
 - **RunPod retired REST v1 (rest.runpod.io) on 2026-11-15 - its DNS answers NXDOMAIN so every launch died with getaddrinfo failed; v2 lives at api.runpod.io/v2 with REJECTS-unknown-fields (HTTP 422), nested gpu{id,count} deploy bodies, wrapped+cursor-paginated list responses, and status/startedAt renames**
 - **REST v2 OpenAPI schemas compose via allOf (ContainerConfig + inline part); the bash(powershell) wrapper strips /$-variables from inline python -c the same way it strips \ - write schema dump code to a temp .py and run it with the venv python from the FIRST attempt (repeat of rule 12.1#5, seen again 2026-11-21)**
 - **A reused running pod makes the AI trim the job's models list and omit the text_encoder+vae; reusing must not skip listing the full model set**
@@ -166,3 +169,7 @@ REAL COST: .169063 / 36 steps / 90.0% cache hit (user-supplied).
 WHAT: RunPod retired REST v1 (rest.runpod.io) on 2026-11-15; its DNS answers NXDOMAIN, so every launch died with 'getaddrinfo failed' from 11-21 14:24 (3-resolver NXDOMAIN + live probe proved it was server-side). FIX: migrated backend/runpod_manager.py to REST v2 (https://api.runpod.io/v2) - REST_URL, template create (image/disk/cmd/startJupyter, v1 volume fields removed), pod deploy (gpu{id,count}/cloud/disk/env, no supportPublicIp), wrapped+paged pod-list parse, status/startedAt poll renames, cost field; synced assistant_knowledge.md (+dist mirror), LESSONS.md fact, main.py + image_builder.py comments; two new build-verify markers. VERIFIED: live template create+delete round-trip via the app's own code (ifb0r5jpkb, delete 204), py_compile + ast, gate ALL MARKERS IN BUNDLE, pushed 22472bf; user ran 7 image generations - pod created attempt 3, RUNNING, queue drained, terminated HTTP 204, 0 stray pods, template deleted. WHAT WENT WELL: one research pass with live-verified facts only (no guessed identifiers); user's run confirmed end-to-end. WHAT COULD HAVE BEEN OPTIMIZED: the first two PowerShell schema dumps were wasted - the bash(powershell) wrapper strips dollar-signs/variables from inline python -c, so every referenced field came back empty; a temp .py file from the FIRST attempt would have saved both calls.
 
 REAL COST: .046493 / 47 steps / in 587,587 / out 26,883 / reason 58,571 / cacheR 6,685,184 / cacheW 0 / hit 91.9% (user-supplied).
+
+
+## 2026-11-21 - Realism & experiment engineering round (2026-11-21)
+
