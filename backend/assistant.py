@@ -1211,7 +1211,7 @@ contradictory lines) with an accurate weight tag (see EVIDENCE — HOW BELIEFS
       other are a bug — the merged conclusion must be the ONLY statement.
   (4) THE VERDICT TEXT — the conclusion must record WHAT WON AND WHAT
       REGRESSED, in the user's own words where they said something concrete
-      (e.g. "the 14-step cells were incredible"), plus the conditions it held
+      (e.g. "the 12-step cells were incredible"), plus the conditions it held
       in (covering the evidence weight) — never a bare "the sweep finished".
   Every card carries the structured target (guidelines section / model
   filename) so it lands in the right place. "Recorded" means ALL of:
