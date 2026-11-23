@@ -5173,17 +5173,33 @@ def _fetch_results_message(results_text: str) -> str:
     )
 
 
-def _fetch_round_had_no_progress(receipts: list[dict[str, Any]]) -> bool:
+def _fetch_round_had_no_progress(
+    receipts: list[dict[str, Any]],
+    fetch_keys: set[str] | None = None,
+    previous_keys: set[str] | None = None,
+) -> bool:
     """True when a context-fetch round added NOTHING new.
 
-    The dedupe is per-turn: a model that re-requests fetchers it has already
-    received gets back "0 new result(s)". A round where EVERY receipt is 0
-    means the model learned nothing new — continuing to fetch only burns
-    model calls and wall-clock time. Callers stop fetching and force a final
-    answer (2026-11-02; seen live with Gemma 4, which burned 8 rounds x 3
-    attempts re-requesting the same four fetchers and never emitted a fix).
+    Two signals, OR'd:
+    1. The dedupe is per-turn: a model that re-requests fetchers it has
+       already received gets back "0 new result(s)". A round where EVERY
+       receipt is 0 means the model learned nothing new.
+    2. The round re-requested THE SAME fetcher list as the previous round
+       (fix 2026-11-23, seen live: logs_tail ALWAYS returns "new result(s)"
+       because the live log file keeps growing, so signal 1 never fired and a
+       self-correct model burned all 8 rounds re-fetching pod_state /
+       queue_state / logs_tail / model_get and never emitted a fix).
+
+    Continuing to fetch only burns model calls and wall-clock time. Callers
+    stop fetching and force a final answer (2026-11-02; seen live with Gemma
+    4, which burned 8 rounds x 3 attempts re-requesting the same four
+    fetchers and never emitted a fix).
     """
-    return bool(receipts) and all(int(r.get("count") or 0) == 0 for r in receipts)
+    if bool(receipts) and all(int(r.get("count") or 0) == 0 for r in receipts):
+        return True
+    if fetch_keys is not None and previous_keys is not None:
+        return bool(fetch_keys) and fetch_keys == previous_keys
+    return False
 
 
 async def autocomplete_recipe(draft: dict[str, Any]) -> dict[str, Any]:

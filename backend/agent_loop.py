@@ -310,9 +310,11 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
         _extract_web_tools,
         _fetch_results_message,
         _fetch_round_had_no_progress,
+        _reasoning_effort_payload,
         _run_context_fetches,
         _run_web_tools,
         build_system_prompt,
+        record_thinking,
     )
     # FRESH KEY READ (fix 2026-09-24, Mods_to_make.md line 9): the key comes
     # from dist\.env re-read per request, so an edited key lands without a
@@ -365,12 +367,13 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     # kwarg WITHOUT a `default=` hook, so _safe_json (which only wraps
     # explicit json.dumps calls) cannot help here. Wrapping the payload in
     # _sanitize str()s any non-serializable value before httpx sees it.
-    payload = _sanitize({"model": _active_model, "messages": messages})
+    payload = _sanitize({"model": _active_model, "messages": messages, **_reasoning_effort_payload()})
 
     web_calls = 0
     fetch_rounds = 0
     _fetch_no_progress = False        # set when a fetch round added nothing new
     _fetch_finalize_forced = False    # set once a final, fetch-free answer was forced
+    _prev_fetch_keys: set[str] = set()  # fetcher names the previous round requested (fix 2026-11-23)
     _sent_items: dict[str, set[str]] = {}  # per-fetcher item keys already sent (dedupe)
     try:
         async with httpx.AsyncClient(timeout=OPENROUTER_TIMEOUT) as client:
@@ -390,7 +393,15 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                 if "error" in data:
                     return {"error": str(data.get("error"))}
                 try:
-                    reply = data["choices"][0]["message"].get("content") or ""
+                    _msg = data["choices"][0]["message"]
+                    reply = _msg.get("content") or ""
+                    # Capture the model's reasoning (seen live 2026-11-23: the
+                    # self-correct reply was "(empty)" and the cause was invisible
+                    # because reasoning was never logged). This mirrors the chat
+                    # path (assistant.py "reasoning" or "reasoning_content").
+                    _reasoning = _msg.get("reasoning") or _msg.get("reasoning_content") or ""
+                    if isinstance(_reasoning, list):
+                        _reasoning = "".join(str(part) for part in _reasoning)
                 except (KeyError, IndexError):
                     return {"error": "Unexpected OpenRouter response."}
                 # Context-fetch loop (context-fetch redesign): execute local
@@ -398,10 +409,18 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                 # a round that adds NOTHING NEW also stops the fetching.
                 _reply_wo_fetch, fetches = _extract_context_fetches(reply)
                 if fetches:
+                    _fetch_keys = {next(iter(f.keys())) for f in fetches if isinstance(f, dict)}
                     if fetch_rounds < 8 and not _fetch_no_progress:
                         fetch_rounds += 1
                         results, _receipts = await _run_context_fetches(fetches, _sent_items)
-                        _fetch_no_progress = _fetch_round_had_no_progress(_receipts)
+                        # Fix 2026-11-23 (seen live): logs_tail ALWAYS returns new
+                        # lines, so receipts never read all-zero and a re-fetching
+                        # model burned all 8 rounds. Re-requesting the SAME fetcher
+                        # set as the previous round now also counts as no progress.
+                        _fetch_no_progress = _fetch_round_had_no_progress(
+                            _receipts, _fetch_keys, _prev_fetch_keys
+                        )
+                        _prev_fetch_keys = set(_fetch_keys)
                         logger.info("[ContextFetch] agent round %d/8: executed %d fetch(es); feeding results back.", fetch_rounds, len(fetches))
                         messages.append({"role": "assistant", "content": reply})
                         messages.append({"role": "user", "content": _fetch_results_message(results)})
@@ -442,6 +461,34 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                         _attempt -= 1
                         continue
                 clean, actions, _invalid, _jerr, plan, _raw_plan = _extract_actions(reply)
+                # REASONING CAPTURE (fix 2026-11-23, seen live: the self-correct
+                # reply was "(empty)" and the cause was invisible because the
+                # reasoning was never logged). Mirror the chat path: record the
+                # reasoning so a pasted log shows WHAT the model was thinking.
+                if _reasoning:
+                    try:
+                        record_thinking(str(_reasoning), reply)
+                    except Exception:
+                        pass
+                    logger.info(
+                        "[AgentLoop] self-correct reasoning (%d chars): %.1200s",
+                        len(str(_reasoning)), str(_reasoning),
+                    )
+                if not actions and not plan and _fetch_finalize_forced and fetches:
+                    # The model was told "you may NOT fetch again" yet replied
+                    # with ONLY fetch blocks — the stripped reply is "" and the
+                    # raw cause is the re-fetching itself. Return the raw reply
+                    # + an explicit error so the queue reports WHY, not "(empty)".
+                    logger.warning(
+                        "[AgentLoop] self-correct kept re-fetching after the forced final answer (raw reply, first 800 chars): %.800s",
+                        reply or "(empty)",
+                    )
+                    return {
+                        "reply": reply,
+                        "actions": [],
+                        "plan": [],
+                        "error": "The AI kept requesting context fetches after being told to stop — reply carried no fix actions.",
+                    }
                 return {"reply": clean, "actions": actions, "plan": plan}
     except Exception as exc:
         logger.warning("[AgentLoop] Model call failed: %s", exc)
@@ -488,6 +535,11 @@ async def self_correct_generation_failure(job: dict[str, Any], error: str) -> di
         "- A DEAD model URL (HTTP 404/410): replace it with a working URL from the snapshot's "
         "BUILDING BLOCKS section (add_model), then build_workflow.\n"
         "- A model missing on the pod: add_model the missing file, then build_workflow.\n"
+        "- The error names required companion models (e.g. 'queue the text encoder "
+        "'qwen3vl_32b_minimax_h3_int8_convrot.safetensors' and the vae "
+        "'minimax_h3_video_vae_fp16.safetensors' for a MiniMax H3 video): add_model "
+        "each named file (they are already in the library), then build_workflow — "
+        "do NOT re-fetch them.\n"
         "- A workflow/model mismatch: build_workflow from the queued models.\n"
         "- ComfyUI is missing a custom node the workflow needs (the error names "
         "VHS_VideoCombine or another class): emit ONE add_custom_node with the pack "

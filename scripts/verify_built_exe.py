@@ -375,6 +375,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # AI to fix a missing custom node with add_custom_node + launch_pod instead
         # of looping on fetches (the empty-reply failure, seen live).
         ("self-correct missing-node fix (2026-11-23)", "ComfyUI is missing a custom node the workflow needs", "string"),
+        # 2026-11-23 (seen live twice): the self-correct loop must capture + log
+        # the model's reasoning (the "(empty)" reply had an invisible cause) and
+        # must act on the named companion models instead of burning fetch rounds.
+        ("self-correct reasoning capture (2026-11-23)", "self-correct reasoning", "string"),
+        ("self-correct companion fix (2026-11-23)", "The error names required companion models", "string"),
         # 2026-10-02 ("images with other people"): the agent carries the ORDERED
         # list of real people into every generation of the run.
         ("face-identities server state (2026-10-02)", "_server_face_identities", "name"),
@@ -552,6 +557,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.assistant": [
         # 2026-10-02 (Mods_to_make.md line 23): exact OpenRouter token usage.
         ("usage summary (2026-10-02)", "_usage_summary", "name"),
+        # 2026-11-23: re-requesting the SAME fetcher set as the previous round now
+        # counts as no-progress (logs_tail always reports new lines, so the
+        # all-zero-receipts check alone let a model burn all 8 rounds).
+        ("no-progress same-fetcher check (2026-11-23)", "logs_tail ALWAYS returns", "string"),
         # 2026-11-23 (video first-try fix): the Tier 0 VIDEO PACK REQUIREMENT now
         # states the app always installs the pack and gives the exact self-correct
         # action (add_custom_node + launch_pod + STOP) for a reused pod.
