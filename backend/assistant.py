@@ -4098,6 +4098,104 @@ def _escape_unescaped_quotes(s: str) -> str:
     return "".join(out)
 
 
+def _plan_step_list(obj: Any) -> list[Any] | None:
+    """Return the step list of a parsed plan/actions container, or None."""
+    if isinstance(obj, dict):
+        for key in ("plan", "steps", "actions"):
+            value = obj.get(key)
+            if isinstance(value, list):
+                return value
+    elif isinstance(obj, list):
+        return obj
+    return None
+
+
+def _salvage_step_objects(raw: str) -> list[dict[str, Any]]:
+    """Recover standalone step objects from a broken plan payload.
+
+    Seen live 2026-11-22 19:29:15: the plan JSON broke at an early delimiter
+    ("Expecting ',' delimiter" at char 1273) while the remaining step objects
+    were individually well-formed. raw_decode/json_repair return only the
+    leading fragment (2 of 16 steps), so the model downloads, the workflow
+    build and the generation itself were silently dropped. Scan for every
+    '{"step"' / '{"action"' opening, brace-match to its close, and repair each
+    object on its own so the merge can put the missing steps back.
+    """
+    out: list[dict[str, Any]] = []
+    for match in re.finditer(r'\{\s*"(?:step|action)"\s*:', raw):
+        start = match.start()
+        depth = 0
+        in_str = False
+        esc = False
+        end = -1
+        for i in range(start, len(raw)):
+            ch = raw[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+        if end == -1:
+            continue
+        chunk = raw[start:end]
+        obj: Any = None
+        try:
+            obj, _ = json.JSONDecoder().raw_decode(chunk)
+        except (json.JSONDecodeError, ValueError):
+            if _repair_json is not None:
+                try:
+                    obj = _repair_json(chunk, return_objects=True)
+                except Exception:  # pragma: no cover - repair_json is defensive
+                    obj = None
+        if isinstance(obj, dict) and ("step" in obj or "action" in obj):
+            out.append(obj)
+    return out
+
+
+def _merge_salvaged_steps(obj: Any, salvaged: list[dict[str, Any]]) -> Any:
+    """Append salvaged step objects the parser dropped, keyed by step number."""
+    steps = _plan_step_list(obj)
+    if steps is None:
+        return obj
+    seen: set[int] = set()
+    for step in steps:
+        if isinstance(step, dict):
+            try:
+                seen.add(int(step.get("step")))
+            except (TypeError, ValueError):
+                pass
+    added = 0
+    for step in salvaged:
+        try:
+            num = int(step.get("step"))
+        except (TypeError, ValueError):
+            num = None
+        if num is not None and num in seen:
+            continue
+        steps.append(step)
+        if num is not None:
+            seen.add(num)
+        added += 1
+    if added:
+        logger.info(
+            "[Assistant] Plan JSON SPLIT-PLAN MERGE: recovered %d dangling step(s) the parser dropped (plan now %d step(s)).",
+            added, len(steps),
+        )
+    return obj
+
+
 def _repair_actions_json(raw: str):
     """Best-effort repair of a malformed ```app-actions / ```app-plan payload.
 
@@ -4109,55 +4207,72 @@ def _repair_actions_json(raw: str):
         2026-09-08: "Expecting property name enclosed in double quotes:
         line 3 column 3" — the model writes `"huge firm breasts"` in the
         prompt, terminating the JSON string early),
-      - trailing commas before `}` / `]` (JSON rejects them).
+      - trailing commas before `}` / `]` (JSON rejects them),
+      - a SPLIT PLAN: the leading JSON breaks at an early delimiter while the
+        trailing step objects are individually valid (live 2026-11-22 19:29:15:
+        "Expecting ',' delimiter" at char 1273, 2 of 16 steps recovered).
 
     Returns the parsed Python object, or None when nothing parseable remains.
     """
     s = raw.strip()
     s = re.sub(r"^`{3,}(?:json|app-actions)?\s*", "", s)
     s = re.sub(r"`{3,}\s*$", "", s)
+    candidate: Any = None
     # raw_decode parses the FIRST complete JSON value and ignores whatever
     # comes after it — precisely the "Extra data" failure mode.
     try:
-        obj, _ = json.JSONDecoder().raw_decode(s)
-        return obj
+        candidate, _ = json.JSONDecoder().raw_decode(s)
     except (json.JSONDecodeError, ValueError):
-        pass
-    # Fallback: truncate to the last closing brace/bracket and retry.
-    cut = max(s.rfind("}"), s.rfind("]"))
-    if cut != -1:
-        s = s[:cut + 1]
-    try:
-        obj, _ = json.JSONDecoder().raw_decode(s)
-        return obj
-    except (json.JSONDecodeError, ValueError):
-        pass
-    # Live failure shape (2026-09-08): unescaped double quotes inside string
-    # values. Escape embedded quotes, then drop trailing commas, then retry.
-    # Best-effort on already-broken JSON — if this corrupts anything the parse
-    # still fails and the caller's "never drop silently" layer catches it.
-    repaired_s = _escape_unescaped_quotes(s)
-    repaired_s = re.sub(r",\s*([}\]])", r"\1", repaired_s)
-    try:
-        obj, _ = json.JSONDecoder().raw_decode(repaired_s)
-        return obj
-    except (json.JSONDecodeError, ValueError):
-        pass
-    # FINAL FALLBACK (2026-09-21, generation-queue multi-image plans): the model
-    # writes prompt text containing literal double quotes (e.g. `"oiled"` /
-    # `"perfect"`), and the hand-rolled repair above fails when a prompt ENDS
-    # with a quoted word (the embedded closing quote is indistinguishable from
-    # the real one — seen live 11:21 + 11:23, the 3-image queue plan). Use the
-    # battle-tested json_repair library as the LAST resort so a valid plan is
-    # NEVER silently dropped.
-    if _repair_json is not None:
+        candidate = None
+    if candidate is None:
+        # Fallback: truncate to the last closing brace/bracket and retry.
+        cut = max(s.rfind("}"), s.rfind("]"))
+        if cut != -1:
+            try:
+                candidate, _ = json.JSONDecoder().raw_decode(s[:cut + 1])
+            except (json.JSONDecodeError, ValueError):
+                candidate = None
+    if candidate is None:
+        # Live failure shape (2026-09-08): unescaped double quotes inside string
+        # values. Escape embedded quotes, then drop trailing commas, then retry.
+        # Best-effort on already-broken JSON — if this corrupts anything the parse
+        # still fails and the caller's "never drop silently" layer catches it.
+        repaired_s = _escape_unescaped_quotes(s)
+        repaired_s = re.sub(r",\s*([}\]])", r"\1", repaired_s)
         try:
-            repaired = _repair_json(s, return_objects=True)
-            if isinstance(repaired, (dict, list)):
-                return repaired
-        except Exception:  # pragma: no cover - repair_json is defensive
-            pass
-    return None
+            candidate, _ = json.JSONDecoder().raw_decode(repaired_s)
+        except (json.JSONDecodeError, ValueError):
+            candidate = None
+    if candidate is None:
+        # FINAL FALLBACK (2026-09-21, generation-queue multi-image plans): the model
+        # writes prompt text containing literal double quotes (e.g. `"oiled"` /
+        # `"perfect"`), and the hand-rolled repair above fails when a prompt ENDS
+        # with a quoted word (the embedded closing quote is indistinguishable from
+        # the real one — seen live 11:21 + 11:23, the 3-image queue plan). Use the
+        # battle-tested json_repair library as the LAST resort so a valid plan is
+        # NEVER silently dropped.
+        if _repair_json is not None:
+            try:
+                repaired = _repair_json(s, return_objects=True)
+                if isinstance(repaired, (dict, list)):
+                    candidate = repaired
+            except Exception:  # pragma: no cover - repair_json is defensive
+                pass
+    # SPLIT-PLAN MERGE (2026-11-23, seen live): a partially parseable plan is NOT
+    # good enough — the dropped trailing steps are the model downloads, the
+    # workflow build and the generation itself. Salvage every standalone step
+    # object and merge the ones the parser lost.
+    salvaged = _salvage_step_objects(raw)
+    if salvaged:
+        if candidate is None or _plan_step_list(candidate) is None:
+            logger.info(
+                "[Assistant] Plan JSON SPLIT-PLAN MERGE: no usable plan container survived — rebuilt one from %d salvaged step(s).",
+                len(salvaged),
+            )
+            candidate = {"plan": salvaged}
+        else:
+            candidate = _merge_salvaged_steps(candidate, salvaged)
+    return candidate
 
 
 def _resolve_models_from_urls(urls: list[str]) -> list[dict[str, Any]]:
@@ -4370,20 +4485,45 @@ def _normalize_plan_steps(plan: list[Any]) -> tuple[bool, str]:
             return False, f"plan step {idx + 1} is not an object (got {type(step).__name__})"
         action = step.get("action")
         if action is None:
-            if step.get("type"):
+            # NESTED-ACTION SALVAGE (2026-11-23, seen live): the model emitted
+            # {"step": {"type": "set_prompt", ...}} — the action object sits under
+            # the "step" key. The old code rejected the WHOLE plan, the retry
+            # returned a 2-step fragment (set_prompt + set_negative_prompt), and
+            # NO image was ever generated. Promote the nested object to "action".
+            _nested = step.get("step")
+            if isinstance(_nested, dict) and str(_nested.get("type") or "").strip():
+                step["action"] = _nested
+                action = _nested
+                logger.info(
+                    "[Assistant] Plan step %d carried its action object under the 'step' key (type=%s) — promoted it to the action.",
+                    idx + 1, _nested.get("type"),
+                )
+            elif isinstance(_nested, str) and _nested.strip():
+                # NAME-ONLY SALVAGE: {"step": "launch_pod", ...} — the action name
+                # sits under "step" with no action object. Wrap it so the step runs.
+                _extra = {k: v for k, v in step.items() if k not in ("step", "note", "notes", "action")}
+                _extra["type"] = _nested.strip()
+                step["action"] = _extra
+                action = _extra
+                logger.info(
+                    "[Assistant] Plan step %d carried its action name under the 'step' key (type=%s) — wrapped it into an action object.",
+                    idx + 1, _nested.strip(),
+                )
+            elif step.get("type"):
                 # SALVAGE: action fields at the top level of the step — wrap
                 # everything except the step/note bookkeeping keys.
-                wrapped = {k: v for k, v in step.items() if k not in ("step", "note")}
+                wrapped = {k: v for k, v in step.items() if k not in ("step", "note", "notes")}
                 step["action"] = wrapped
+                action = wrapped
                 logger.info(
                     "[Assistant] Plan step %d carried its action fields at the top level (type=%s) — wrapped them into an action object.",
                     idx + 1, step.get("type"),
                 )
-                continue
-            return False, (
-                f"plan step {idx + 1} has NO action object with a type "
-                f"(raw step: {json.dumps(step, ensure_ascii=False)[:200]})"
-            )
+            else:
+                return False, (
+                    f"plan step {idx + 1} has NO action object with a type "
+                    f"(raw step: {json.dumps(step, ensure_ascii=False)[:200]})"
+                )
         if not isinstance(action, dict) or not str(action.get("type") or "").strip():
             return False, (
                 f"plan step {idx + 1} has an action without a type "
@@ -6058,7 +6198,7 @@ async def chat_stream(
                             "Your previous reply ended with an app-actions or app-plan block that could not be used"
                             + (f" — it was NOT valid JSON (the parser said: {json_error})" if json_error else " — it was valid JSON but did NOT follow the required shape (ONE JSON object whose top-level key is \"actions\" or \"plan\" and whose value is a LIST of step objects; never invented top-level keys like app_plan / launch_pod / model_queue_downloads / comfyui_workflow_build)")
                             + ", so it was dropped. Send your reply "
-                            "again: keep the same explanation and the same proposals, and make sure the "
+                            "again: keep the same explanation and the same proposals — and if the block was an app-plan, resend the COMPLETE plan from the first step to the final generate_image; NEVER send a shortened or partial plan. Make sure the "
                             + (
                                 "```app-plan fenced block contains exactly ONE complete JSON object like "
                                 '{"plan": [ {"step": 1, "action": {"type": "<action type>", ...}, "note": "..."} ]} '
