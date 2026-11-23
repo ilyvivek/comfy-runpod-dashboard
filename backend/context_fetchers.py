@@ -230,8 +230,26 @@ def _render_model(kind: str, m: dict[str, Any]) -> list[str]:
     fn = m.get("filename")
     url = m.get("url") or "MISSING"
     _flag = _dead_flag(m.get("url"), fn)
+    # MINIMAX H3 PRUNED CHECKPOINT (fix 2026-11-23, seen live): a minimax-named
+    # checkpoint carries NO clip/vae inside despite its checkpoint type — the
+    # general "checkpoint supplies MODEL+CLIP+VAE itself" line is FALSE for it,
+    # and the agent queued only checkpoint + LoRA and the job failed at build.
+    # Render the loud companion requirement wherever the record surfaces
+    # (models_search, models_library, model_get), mirroring the Krea-2 flags.
+    _mm_pruned = (
+        (kind == "checkpoint" or kind == "checkpoints")
+        and fn and "minimax" in str(fn).lower()
+    )
     if kind == "checkpoint":
-        head = f"checkpoint: {fn} | url: {url}{_flag} | max_resolution: {_max_res(m)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself)"
+        if _mm_pruned:
+            head = (f"checkpoint: {fn} | url: {url}{_flag} | max_resolution: {_max_res(m)} | "
+                    "PRUNED MINIMAX H3 CHECKPOINT — carries NO clip/vae inside, so it CANNOT "
+                    "generate alone (ComfyUI crashes with 'NoneType' object has no attribute "
+                    "'tokenize'). MUST queue the text encoder "
+                    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors AND the video VAE "
+                    "minimax_h3_video_vae_fp16.safetensors alongside it.")
+        else:
+            head = f"checkpoint: {fn} | url: {url}{_flag} | max_resolution: {_max_res(m)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself)"
     elif kind == "diffusion model":
         head = f"diffusion model: {fn} | url: {url}{_flag} | max_resolution: {_max_res(m)} | loader: UNETLoader (MODEL only — REQUIRES a text_encoder + vae queued too)"
     elif kind == "text encoder":
@@ -243,7 +261,13 @@ def _render_model(kind: str, m: dict[str, Any]) -> list[str]:
             _flag += " | VIDEO-FORMAT VAE (5-D conv weights) - DO NOT USE for a Krea-2 image generation (ComfyUI's image decoder crashes with a size mismatch); use the image VAE qwen_image_vae.safetensors instead"
         head = f"vae: {fn} | url: {url}{_flag} | loader: VAELoader (VAE only)"
     else:
-        head = f"{kind}: {fn} | url: {url}{_dead_flag(m.get('url'), fn)}"
+        if _mm_pruned:
+            head = (f"{kind}: {fn} | url: {url}{_flag} | PRUNED MINIMAX H3 CHECKPOINT — carries "
+                    "NO clip/vae inside; MUST queue text encoder "
+                    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors AND video VAE "
+                    "minimax_h3_video_vae_fp16.safetensors alongside it.")
+        else:
+            head = f"{kind}: {fn} | url: {url}{_dead_flag(m.get('url'), fn)}"
     return [head, *_knowledge_lines(m)]
 
 
@@ -1329,6 +1353,10 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "verbatim (two rounds, model/settings fetches, then pod_state + queue_state LAST), plus: models_search "
     "targeting a video-capable family (Wan 2.1 / Wan 2.2, MiniMax H3, or LTX-Video — detect the family "
     "from the model FILENAME) with its companion text encoder + VAE when it is a diffusion model; "
+    "a MINIMAX H3 PRUNED CHECKPOINT is typed checkpoints, NOT a diffusion model, but it ALSO needs "
+    "its own text encoder qwen3vl_32b_minimax_h3_int8_convrot.safetensors AND video VAE "
+    "minimax_h3_video_vae_fp16.safetensors queued alongside (its record's PRUNED MINIMAX H3 warning "
+    "says so — models_search 'minimax h3' finds all three files); "
     "guidelines_section \"Workflow settings (steps / CFG / sampler / resolution)\" (the user's saved "
     "VIDEO parameter preferences live there); "
     "and models_search for video-capable LoRAs. VIDEO PARAMETER RULE (HARD RULE): use the user's SAVED "

@@ -367,7 +367,12 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
     # kwarg WITHOUT a `default=` hook, so _safe_json (which only wraps
     # explicit json.dumps calls) cannot help here. Wrapping the payload in
     # _sanitize str()s any non-serializable value before httpx sees it.
-    payload = _sanitize({"model": _active_model, "messages": messages, **_reasoning_effort_payload()})
+    # GENEROUS max_tokens (fix 2026-11-23, seen live: self-correct replies came
+    # back "(empty)"): the active OpenRouter model is a REASONING model that can
+    # spend the whole budget on thinking and emit content=null. A generous cap
+    # (1200) fits reasoning + the fix actions; without it the queue sees an
+    # empty reply and the job stays failed (AGENTS.md 18 known fact).
+    payload = _sanitize({"model": _active_model, "messages": messages, "max_tokens": 1200, **_reasoning_effort_payload()})
 
     web_calls = 0
     fetch_rounds = 0

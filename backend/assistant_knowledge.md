@@ -1844,6 +1844,14 @@ set is COMPLETE for the graph. Each model TYPE loads through a specific ComfyUI
 loader, and some loaders REQUIRE companion types to be queued too:
   - checkpoints → CheckpointLoaderSimple (supplies model + clip + vae itself —
     no companions required).
+    **EXCEPTION — MINIMAX H3 PRUNED VIDEO CHECKPOINTS (fix 2026-11-23, seen
+    live):** a MiniMax H3 checkpoint (filename contains "minimax") is PRUNED —
+    despite its checkpoint type it carries NO clip/vae inside, so this
+    "supplies it itself" line does NOT apply to it. A MiniMax H3 video REQUIRES
+    its own text encoder AND video VAE queued alongside, exactly like a
+    reclassified diffusion model (see the MiniMax H3 rule in the VIDEO MODELS
+    section for the exact files; used alone ComfyUI crashes with "NoneType
+    object has no attribute 'tokenize'").
   - diffusion_models → UNETLoader (model ONLY) — REQUIRES a text_encoders
     (CLIPLoader) AND a vae (VAELoader) queued too. A diffusion-model-only set
     CANNOT generate — ComfyUI rejects it with "clip_name not in []" /
