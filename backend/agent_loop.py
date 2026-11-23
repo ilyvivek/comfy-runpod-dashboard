@@ -800,15 +800,32 @@ def _min_vram_for_models(models: list[dict[str, Any]]) -> float:
     return concurrent + 2.0 if concurrent > 0 else 0.0
 
 
-def _min_vram_for_job_sets(job_sets: list[list[dict[str, Any]]]) -> float:
+def _min_vram_for_job_sets(
+    job_sets: list[list[dict[str, Any]]],
+    resolutions: list[tuple[int, int] | None] | None = None,
+    frames_list: list[int | None] | None = None,
+) -> float:
     """Per-job VRAM floor (user mandate 2026-09-21): the generation queue runs
     jobs ONE AT A TIME, so the GPU only ever needs to hold the LARGEST SINGLE
     job's concurrent load — NOT the sum of every queued model (seen live
     2026-09-21 11:47: a 3-image plan summed 3 diffusion models -> 72 GB floor
-    -> 96 GB+ machines, while each image only needs ~22 GB). Returns the max
-    floor over the job sets (0 when nothing concrete is known)."""
-    floors = [_min_vram_for_models(s) for s in job_sets if s]
-    floors = [f for f in floors if f > 0]
+    -> 96 GB+ machines, while each image only needs ~22 GB). Since 2026-11-23
+    this delegates to the authoritative _vram_floor_for_set, so a video job's
+    FRAME COUNT enters the floor exactly like the deploy ladder (a 360-frame
+    1080p clip demands an 80 GB card, not the 24 GB the old formula allowed).
+    Returns the max floor over the job sets (0 when nothing concrete is known)."""
+    from backend.runpod_manager import _vram_floor_for_set
+    _res = resolutions or []
+    _fr = frames_list or []
+    floors = [
+        _vram_floor_for_set(
+            s,
+            resolution=(_res[i] if i < len(_res) else None),
+            frames=(_fr[i] if i < len(_fr) else None),
+        )
+        for i, s in enumerate(job_sets) if s
+    ]
+    floors = [f[0] for f in floors if f and f[0] > 0]
     return max(floors) if floors else 0.0
 
 
@@ -906,6 +923,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # 2026-09-21 11:47: a 3-image plan forced a 72 GB floor -> 96 GB+).
         per_job_sets: list[list[dict[str, Any]]] | None = None
         per_job_resolutions: list[tuple[int, int] | None] | None = None
+        per_job_frames: list[int | None] | None = None
         try:
             session = get_session(_active_run_id) if _active_run_id else None
             if session and session.plan:
@@ -914,6 +932,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 # model sets so the GPU is sized for the ACTUAL canvas per job.
                 _sets: list[list[dict[str, Any]]] = []
                 _res: list[tuple[int, int] | None] = []
+                _frl: list[int | None] = []
                 for step in session.plan:
                     _a = step.get("action") or {}
                     if str(_a.get("type") or "") != "enqueue_generation":
@@ -924,13 +943,16 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     _p = _a.get("params") or {}
                     try:
                         _w, _h = int(_p.get("width") or 0), int(_p.get("height") or 0)
+                        _fr = int(_p.get("frames") or 0)
                     except (TypeError, ValueError):
-                        _w = _h = 0
+                        _w = _h = _fr = 0
                     _sets.append(_s)
                     _res.append((_w, _h) if _w > 0 and _h > 0 else None)
+                    _frl.append(_fr if _fr > 0 else None)
                 if _sets:
                     per_job_sets = _sets
                     per_job_resolutions = _res
+                    per_job_frames = _frl
                     logger.info(
                         "[AgentLoop] launch_pod: %d enqueue_generation job(s) in the plan — GPU sized for the largest single job.",
                         len(_sets),
@@ -1022,7 +1044,11 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             # PERFORMANCE ORDER (2026-09-27): among the eligible GPUs, order by
             # the measured boot-success score — proven pairs first, untested
             # pairs cheapest-first, poor pairs last; price breaks ties.
-            min_vram = _min_vram_for_job_sets(per_job_sets) if per_job_sets else _min_vram_for_models(models)
+            try:
+                await runpod_manager._resolve_floor_sizes([models] + [s for s in (per_job_sets or []) if s])
+            except Exception:
+                pass
+            min_vram = _min_vram_for_job_sets(per_job_sets, resolutions=per_job_resolutions, frames_list=per_job_frames) if per_job_sets else _min_vram_for_models(models)
             eligible = [g for g in candidates if (g.get("vram_gb") or 0) >= min_vram] if min_vram > 0 else list(candidates)
 
             def _type_price(g: dict[str, Any]) -> float:
@@ -1139,6 +1165,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             use_baked_image=_server_use_baked_image,
             per_job_sets=per_job_sets,
             per_job_resolutions=per_job_resolutions,
+            per_job_frames=per_job_frames,
         )
         # AI-STARTED FLAG (generation queue, 2026-09-21): remember that the AI
         # launched this pod so the queue worker can auto-terminate it when the

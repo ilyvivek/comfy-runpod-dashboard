@@ -267,9 +267,20 @@ def _merge_model_sets(primary: list[dict[str, Any]], extra: list[dict[str, Any]]
     return merged
 
 
+# VIDEO VRAM CALIBRATION (measured 2026-11-23): the working set of a video DiT
+# sampler scales with the token count frames × (W/16) × (H/16). Calibrated
+# from the MiniMax H3 failure: 360 frames @ 1920x1088 (2.94 M tokens) OOM'd a
+# 48 GB A40, while 120 frames fits — ~15 KB per token (x1.25 safety) with a
+# 4 GB floor. This pushes 15 s/1080p to an 80 GB card and lets 5 s/1080p stay
+# on 48 GB, both matching the real behavior.
+_VIDEO_BYTES_PER_TOKEN = 15_000.0
+_VIDEO_EXTRA_FLOOR_GB = 4.0
+
+
 def _vram_floor_for_set(
     model_set: list[dict[str, Any]],
     resolution: tuple[int, int] | None = None,
+    frames: int | None = None,
 ) -> tuple[float, float, float]:
     """Compute the VRAM floor (GB) for ONE model set, mirroring the deploy
     ladder's CONCURRENT-LOAD floor (2026-08-27): only the models that load
@@ -282,6 +293,11 @@ def _vram_floor_for_set(
     ACTUAL chosen (width, height) — the AI may now pick the canvas size per
     image — the bump is computed from THAT size instead of the base model's
     max, so a larger-than-max canvas still gets a big enough GPU.
+
+    `frames` (video, 2026-11-23): when the caller knows the job's total frame
+    count, the floor sizes the DiT sampler's working set from
+    frames × (W/16) × (H/16) tokens (calibrated ~15 KB/token) — a 360-frame
+    1080p clip demands an 80 GB card instead of OOM'ing a 48 GB one.
 
     Returns (min_vram, concurrent, bump). Used by create_pod for BOTH the
     per-job floor (generation queue — user mandate 2026-09-21) and the
@@ -346,7 +362,24 @@ def _vram_floor_for_set(
             else:
                 _mw, _mh = model_max_resolution(_base)
             _ratio = ((_mw / 8.0) * (_mh / 8.0)) / (128.0 * 128.0)
-            if _ratio > 1.0:
+            _frames = int(frames or 0)
+            if _frames > 0:
+                # VIDEO BRANCH (2026-11-23): a video DiT samples a latent of
+                # frames × (W/16) × (H/16) tokens — the working set grows with
+                # FRAMES, which the image bump never saw (that is why 360 frames
+                # @ 1080p OOM'd a 48 GB A40 while the floor said 24 GB). Floor =
+                # max(concurrent weights, checkpoint + video working set).
+                _tokens = _frames * (_mw // 16) * (_mh // 16)
+                _video_extra = max(_tokens * _VIDEO_BYTES_PER_TOKEN / (1024 ** 3), _VIDEO_EXTRA_FLOOR_GB)
+                _ckpt_gb = _model_vram_gb(_base)
+                _sampler_need = _ckpt_gb + _video_extra + 2.0
+                min_vram = max(min_vram, _sampler_need)
+                bump = _video_extra
+                logger.info(
+                    "[PodManager] Video VRAM floor: %d frame(s) at %dx%d -> %d token(s), +%.0f GB working set (checkpoint %.0f GB) — floor now %.0f GB.",
+                    _frames, _mw, _mh, _tokens, _video_extra, _ckpt_gb, min_vram,
+                )
+            elif _ratio > 1.0:
                 # RESOLUTION BUMP (recalibrated 2026-09-21): the bump covers the
                 # EXTRA activation VRAM for a larger latent — only activations
                 # scale with latent pixels, the model weights do not. 2K
@@ -1370,6 +1403,7 @@ class RunPodManager:
         on_live_download: Optional[Any] = None,
         per_job_sets: list[list[dict[str, Any]]] | None = None,
         per_job_resolutions: list[tuple[int, int] | None] | None = None,
+        per_job_frames: list[int | None] | None = None,
         bootstrap_override: Optional[str] = None,
     ) -> PodState:
         """Deploy a fresh on-demand pod. Refuses if a pod is already active.
@@ -1731,16 +1765,31 @@ class RunPodManager:
         # caller knows the per-job model sets (generation queue / agent plan),
         # size for the LARGEST SINGLE JOB's concurrent load. Fall back to the
         # global-queue sum when no job sets are known (manual single launches).
+        # REAL SIZES BEFORE THE FLOOR (fix 2026-11-23, seen live): the floor
+        # used per-type defaults when a model had no stored size_mb — the
+        # 26 GB H3 text encoder was estimated at 5 GB, the floor said 24 GB,
+        # and a 48 GB pod OOM'd. HEAD every concurrent-load model first so the
+        # floor sees the actual file sizes (cached by _model_download_size_mb).
+        try:
+            await self._resolve_floor_sizes([models] + [s for s in (per_job_sets or []) if s])
+        except Exception as _rs_exc:
+            logger.warning("[PodManager] Floor size resolution failed (%s) — using stored/per-type sizes.", _rs_exc)
         if models:
             if per_job_sets:
                 # PER-JOB RESOLUTIONS (user decision 2026-10-01): when the
                 # caller knows each job's chosen (width, height), the floor for
                 # that job is computed from ITS canvas — a portrait or larger
-                # canvas gets the VRAM it actually needs.
+                # canvas gets the VRAM it actually needs. PER-JOB FRAMES
+                # (2026-11-23): a video job's frame count enters the same floor.
                 _res_list = per_job_resolutions or []
+                _fr_list = per_job_frames or []
                 _live_sets = [s for s in per_job_sets if s]
                 floors = [
-                    _vram_floor_for_set(s, resolution=(_res_list[i] if i < len(_res_list) else None))
+                    _vram_floor_for_set(
+                        s,
+                        resolution=(_res_list[i] if i < len(_res_list) else None),
+                        frames=(_fr_list[i] if i < len(_fr_list) else None),
+                    )
                     for i, s in enumerate(_live_sets)
                 ]
                 floors = [f for f in floors if f[0] > 0]
@@ -1786,8 +1835,19 @@ class RunPodManager:
                 # downgrade). The user's pick is attempts[0] (gpu_id).
                 options = [(g, c) for (g, c) in options if g.get("id") == gpu_id]
             before = len(options)
+            _max_avail = max(((g.get("vram_gb") or 0) for g, _ in options), default=0.0)
             options = [(g, c) for (g, c) in options if (g.get("vram_gb") or 0) >= min_vram]
             dropped = before - len(options)
+            if not options and min_vram > 0:
+                # LOUD REFUSAL BEFORE ANY SPEND (user mandate 2026-11-23): a
+                # job that needs more VRAM than the biggest available GPU is a
+                # GUARANTEED OOM — refuse now instead of deploying a doomed pod.
+                raise RuntimeError(
+                    "No GPU in your account can run the queued job: it needs >= %.0f GB of VRAM "
+                    "(video jobs count frames, so a long/high-res clip can need far more than an image) "
+                    "but the largest available GPU has %.0f GB. Shorten the clip, lower the resolution, "
+                    "or use a bigger GPU." % (min_vram, _max_avail)
+                )
             if dropped:
                 logger.warning(
                     "[PodManager] VRAM floor: %d GPU/cloud option(s) dropped (need >= %.0f GB VRAM for the queued models; %.1f GB loads at once; user's pick was %.0f GB). "
@@ -2579,6 +2639,32 @@ class RunPodManager:
             except Exception:
                 pass
         return size_mb
+
+    async def _resolve_floor_sizes(self, model_sets: list[list[dict[str, Any]]]) -> None:
+        """Patch REAL file sizes into concurrent-load models that lack size_mb so
+        the VRAM floor never falls back to per-type defaults (a 26 GB text
+        encoder used to be estimated at 5 GB — seen live 2026-11-23 with the
+        MiniMax H3 stack). HEADs run in parallel; each result is cached by
+        _model_download_size_mb, so the later disk/boot passes are free."""
+        _tasks: list[tuple[dict[str, Any], Any]] = []
+        _concurrent = ("diffusion_models", "checkpoints", "text_encoders", "vae")
+        for _set in model_sets:
+            for _m in _set or []:
+                if (str(_m.get("type") or "")).lower() not in _concurrent:
+                    continue
+                if (_m.get("size_mb") or 0) > 0:
+                    continue
+                _tasks.append((_m, self._model_download_size_mb(_m)))
+        if not _tasks:
+            return
+        _results = await asyncio.gather(*(t[1] for t in _tasks), return_exceptions=True)
+        for (_m, _), _res in zip(_tasks, _results):
+            if isinstance(_res, Exception):
+                logger.debug("[PodManager] Floor size resolution failed for %s: %.80s", _m.get("filename") or "?", _res)
+                continue
+            if _res and _res > 0:
+                _m["size_mb"] = float(_res)
+        logger.info("[PodManager] Floor sizes resolved: %d concurrent-load model(s) HEADed for the VRAM floor.", len(_tasks))
 
     async def _estimate_total_download_mb(self) -> float:
         """Estimate the total MB of model downloads queued for this pod.

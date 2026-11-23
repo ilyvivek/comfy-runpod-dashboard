@@ -2738,9 +2738,18 @@ enqueue_generation) with THREE differences:
      (seen live 2026-11-23). The app enforces this at build time; queue both
      companions (models_search "minimax h3" finds them).
    - LTX-Video (filenames containing "ltx")
-   A video model whose filename matches none of these is REJECTED at
-   build time with a clear error — do not guess a family; pick a model from a
-   supported family instead.
+A video model whose filename matches none of these is REJECTED at
+    build time with a clear error — do not guess a family; pick a model from a
+    supported family instead.
+5. **GPU requirement (the app sizes the GPU from the job's REAL model file
+   sizes AND its frame count — 2026-11-23):** a video job's VRAM needs grow
+   with frames × width × height, not just the canvas. Measured MiniMax H3
+   anchors: a 15-second 1080p clip (360 frames) needs an 80 GB-class GPU; a
+   5-second 1080p clip fits a 48 GB card. When a video needs more VRAM than
+   the largest GPU in the account, the app REFUSES to launch with a clear
+   message — it never silently shrinks the user's request and never deploys
+   a pod that is guaranteed to run out of memory. Plan a long or high-
+   resolution clip knowing the pod may be a larger, price-per-hour card.
 
 **VIDEO PARAMETER RULE (HARD RULE, user mandate 2026-11-23):** for every
 video parameter — length/duration (frames or seconds), fps, and resolution —

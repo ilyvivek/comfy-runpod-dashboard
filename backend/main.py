@@ -1112,6 +1112,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
     # 2026-09-21 11:47: a 3-image plan forced a 72 GB floor -> 96 GB+ machines).
     per_job_sets: list[list[dict[str, Any]]] | None = None
     per_job_resolutions: list[tuple[int, int] | None] | None = None
+    per_job_frames: list[int | None] | None = None
     try:
         from backend.generation_queue import generation_queue
         _jobs = generation_queue.list_jobs()
@@ -1122,6 +1123,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             # sets so the GPU is sized for the ACTUAL canvas of each job.
             _sets: list[list[dict[str, Any]]] = []
             _res: list[tuple[int, int] | None] = []
+            _frl: list[int | None] = []
             for _j in _pending:
                 _s = list(_j.get("models") or [])
                 if not _s:
@@ -1129,13 +1131,16 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
                 _p = _j.get("params") or {}
                 try:
                     _w, _h = int(_p.get("width") or 0), int(_p.get("height") or 0)
+                    _fr = int(_p.get("frames") or 0)
                 except (TypeError, ValueError):
-                    _w = _h = 0
+                    _w = _h = _fr = 0
                 _sets.append(_s)
                 _res.append((_w, _h) if _w > 0 and _h > 0 else None)
+                _frl.append(_fr if _fr > 0 else None)
             if _sets:
                 per_job_sets = _sets
                 per_job_resolutions = _res
+                per_job_frames = _frl
                 logger.info("[Server] Pod start with %d queued job(s) — GPU will be sized for the largest single job.", len(per_job_sets))
     except Exception as exc:
         logger.warning("[Server] Could not read the generation queue for the per-job VRAM floor (falling back to the global-queue sum): %s", exc)
@@ -1155,6 +1160,7 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
             on_live_download=_on_live_download,
             per_job_sets=per_job_sets,
             per_job_resolutions=per_job_resolutions,
+            per_job_frames=per_job_frames,
         )
     except PodSoldOutError as exc:
         # The selected GPU is sold out and the user hasn't chosen a fallback

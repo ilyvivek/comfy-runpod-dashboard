@@ -503,7 +503,18 @@ class GenerationQueue:
             _h = job.params.get("height")
             if _w and _h:
                 _res = (int(_w), int(_h))
-            _min_vram, _concurrent, _bump = _vram_floor_for_set(job.models, resolution=_res)
+            try:
+                _fr = int(job.params.get("frames") or 0) or None
+            except (TypeError, ValueError):
+                _fr = None
+            try:
+                # REAL SIZES FIRST (fix 2026-11-23): the running-GPU warning must
+                # not under-state a video job — a 26 GB H3 text encoder estimated
+                # at the 5 GB default would hide an imminent OOM.
+                await runpod_manager._resolve_floor_sizes([job.models])
+            except Exception:
+                pass
+            _min_vram, _concurrent, _bump = _vram_floor_for_set(job.models, resolution=_res, frames=_fr)
             _label = runpod_manager.state.gpu_label or ""
             _m = re.search(r"(\d+(?:\.\d+)?)\s*GB", _label)
             _gpu_vram = float(_m.group(1)) if _m else 0.0
