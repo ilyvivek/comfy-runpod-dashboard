@@ -6353,7 +6353,7 @@ async function refreshRecipes() {
         box.innerHTML = "";
         $("recipe-empty").hidden = recipes.length > 0;
         for (const recipe of recipes) {
-            const isVideo = (recipe.custom_nodes || []).some((p) => /video/i.test(p)) || recipeKindOf(recipe.source_png) === "video";
+            const isVideo = (recipe.custom_nodes || []).some((p) => /video/i.test(p)) || recipeKindOf(recipe.source_png) === "video" || recipeKindOf(recipe.source_image) === "video";
             const missing = (recipe.missing_links || []).length;
             const item = document.createElement("div");
             item.className = "recipe-item";
@@ -6948,7 +6948,23 @@ function applyConflictChoice(c, side) {
 function showImportImageFromBase64(dataBase64, mime = "image/png") {
     const wrap = $("recipe-import-image-wrap");
     const img = $("recipe-import-image");
-    if (!wrap || !img) return;
+    const vid = $("recipe-import-video");
+    if (!wrap) return;
+    const isVideo = String(mime || "").startsWith("video/");
+    if (isVideo) {
+        // VIDEO SOURCE (2026-11-23): a video import previews in the <video>
+        // element, never an <img> (an <img> with an MP4 src silently fails).
+        if (vid) {
+            img.hidden = true;
+            vid.onloadedmetadata = () => { wrap.hidden = false; };
+            vid.src = `data:${mime || "video/mp4"};base64,${dataBase64}`;
+            vid.hidden = false;
+        }
+        return;
+    }
+    if (!img) return;
+    img.hidden = false;
+    if (vid) vid.hidden = true;
     img.onload = () => {
         wrap.hidden = false;
         const { w, h } = sizeImageToFit(img, 560);
@@ -6977,8 +6993,24 @@ function mimeFromFilename(filename) {
 function showImportImage(file) {
     const wrap = $("recipe-import-image-wrap");
     const img = $("recipe-import-image");
-    if (!wrap || !img) return;
+    const vid = $("recipe-import-video");
+    if (!wrap) return;
     const url = URL.createObjectURL(file);
+    const isVideo = /\.(mp4|webm|mov|m4v)$/i.test(file.name || "");
+    if (isVideo) {
+        // VIDEO SOURCE (2026-11-23): a video import previews in the <video>
+        // element, never an <img> (an <img> with an MP4 src silently fails).
+        if (vid) {
+            img.hidden = true;
+            vid.onloadedmetadata = () => { wrap.hidden = false; };
+            vid.src = url;
+            vid.hidden = false;
+        }
+        return;
+    }
+    if (!img) return;
+    img.hidden = false;
+    if (vid) vid.hidden = true;
     img.onload = () => {
         wrap.hidden = false;
         const { w, h } = sizeImageToFit(img, 560);

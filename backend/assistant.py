@@ -473,6 +473,20 @@ hands the error to you to diagnose and fix (add_model with
                                                     model FILENAME): Wan 2.1 / Wan 2.2, MiniMax H3, LTX-Video.
                                                     Text-to-video ONLY for now — image-to-video is not supported
                                                     yet, so never attach a reference picture to a video job.
+                                                    VIDEO PACK REQUIREMENT (HARD RULE, 2026-11-23 — seen live:
+                                                    a video job failed because the pod lacked the pack): every
+                                                    text-to-video graph ends in VHS_VideoCombine, which the
+                                                    ComfyUI-VideoHelperSuite custom-node pack provides. That
+                                                    pack is NOT guaranteed on a new pod, so ANY video plan MUST
+                                                    carry it: include "ComfyUI-VideoHelperSuite" in the
+                                                    build_workflow custom_nodes list AND ensure the Custom
+                                                    Nodes box has it (use add_custom_node with the pack name
+                                                    "ComfyUI-VideoHelperSuite" and url
+                                                    https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite
+                                                    when the launch/pre-flight asks). When a video job fails
+                                                    with "ComfyUI is missing ... VHS_VideoCombine", do NOT
+                                                    stop — add the pack (or confirm it is in the Custom Nodes
+                                                    box) and re-launch the pod.
                                                     VIDEO PARAMETER RULE (user mandate 2026-11-23 — HARD RULE):
                                                     for every video parameter — length/duration (frames or
                                                     seconds), fps, and resolution (width/height) — use the

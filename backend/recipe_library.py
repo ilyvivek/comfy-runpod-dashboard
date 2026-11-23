@@ -1764,10 +1764,13 @@ def build_workflow_from_models(
     # TEXT-TO-VIDEO BRANCH (user mandate 2026-11-23; text-to-video only — no
     # image-to-video yet). Triggered by `frames` > 0 in the generation params.
     # The graph mirrors the image branch (same model loaders + LoRA chain) but
-    # samples a VIDEO latent and writes an MP4 with VHS_VideoCombine (baked
-    # into every pod image) instead of SaveImage. The pod's downloader already
-    # fetches "gifs"/"videos" outputs, and the gallery + chat card already
-    # render .mp4 — only this graph was missing.
+    # samples a VIDEO latent and writes an MP4 with VHS_VideoCombine instead of
+    # SaveImage. The pod's downloader already fetches "gifs"/"videos" outputs,
+    # and the gallery + chat card already render .mp4 — only this graph was
+    # missing. The VHS_VideoCombine node comes from the ComfyUI-VideoHelperSuite
+    # custom-node pack — NOT guaranteed baked on a new pod, so the AI plan must
+    # carry that pack in the workflow's custom_nodes (seen live 2026-11-23: a
+    # video job failed pre-flight with VHS_VideoCombine missing).
     #
     # EVERY node name and input below was verified 2026-11-23 against ComfyUI
     # master + VideoHelperSuite source (AGENTS.md 13 — never invent

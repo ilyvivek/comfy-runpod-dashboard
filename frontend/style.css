@@ -1897,6 +1897,18 @@ body.resizing .topbar { transition: none; }
     background: rgba(0, 0, 0, 0.3);
 }
 
+/* VIDEO IMPORT PREVIEW (2026-11-23): the <video> pane mirrors the image pane —
+   max-width so it can never overflow the modal, max-height so a long landscape
+   clip is fully visible inside the split-screen. */
+#recipe-import-video.recipe-import-image {
+    max-width: 100%;
+    max-height: 60vh;
+    width: auto;
+    height: auto;
+}
+#recipe-import-video[hidden],
+#recipe-import-image[hidden] { display: none; }
+
 /* ---------- In-window import message (fix 2026-08-28) ---------- */
 .recipe-import-message {
     /* .recipe-body has padding:0 for the split-screen, so the message carries

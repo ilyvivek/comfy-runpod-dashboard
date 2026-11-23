@@ -2700,11 +2700,22 @@ enqueue_generation) with THREE differences:
    presence of frames is what makes the job a video. The backend builds the
    text-to-video graph and returns an MP4 that appears in the chat and gallery
    like an image would.
-2. **Model set:** the same required-set rules apply — a diffusion model
+2. **The VideoHelperSuite pack is REQUIRED (HARD RULE, 2026-11-23 — seen
+   live):** every text-to-video graph ends in VHS_VideoCombine, which the
+   ComfyUI-VideoHelperSuite custom-node pack provides (URL
+   https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite). That pack is NOT
+   guaranteed on a new pod, even when the app's bake list includes it — the
+   boot only installs exactly the packs in the Custom Nodes box. A video plan
+   MUST therefore include "ComfyUI-VideoHelperSuite" in the build_workflow
+   custom_nodes list and confirm it is in the Custom Nodes box (add_custom_node
+   with that pack name and URL) before/at launch. When a video job fails with
+   "ComfyUI is missing ... VHS_VideoCombine", ADD the pack or confirm it is in
+   the Custom Nodes box, then re-launch the pod — never abandon the retry.
+3. **Model set:** the same required-set rules apply — a diffusion model
    REQUIRES its text encoder AND vae queued; or a full checkpoint alone.
    LoRAs are optional. Do NOT attach a reference picture — image-to-video is
    not supported yet.
-3. **Supported video families** (detected from the model FILENAME, like the
+4. **Supported video families** (detected from the model FILENAME, like the
    Krea-2 reclassification):
    - Wan 2.1 and Wan 2.2 (filenames containing "wan"; 2.2 names contain "2.2")
    - MiniMax H3 (filenames containing "minimax")

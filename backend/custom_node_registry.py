@@ -437,6 +437,25 @@ def _match_class(class_cache: list[tuple[Any, str]], cls: str) -> str:
     to a literal substring match for patterns that are not valid regexes.
     """
     import re
+    # LOCAL VERIFIED FALLBACK (2026-11-23, video generation): the Manager
+    # registry fetch can fail or lag behind a pack, and a video job then fails
+    # with "no known pack" while the pack IS known locally. These class→URL
+    # mappings are verified facts in this repo (the pack's own node file and
+    # the registry seed agree). They are tried FIRST so a missing video node
+    # always resolves to its pack, even offline:
+    #   - VideoHelperSuite's nodes all carry the VHS_ prefix (verified in the
+    #     pack's own nodes.py, 2026-11-23; VHS_VideoCombine is the MP4 writer
+    #     every text-to-video workflow ends in).
+    local_verified = [
+        ("^VHS_", "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite"),
+    ]
+    for pat, url in local_verified:
+        try:
+            if re.search(pat, cls):
+                return url
+        except re.error:
+            if pat in cls:
+                return url
     for pat, url in class_cache:
         try:
             if re.search(str(pat), cls):
