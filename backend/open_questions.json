@@ -120,6 +120,10 @@
       {
         "kind": "lora",
         "text": "VULVA SHAPE VIA LORA ONLY (queued 2026-11-21): geometry wording does NOT render at low CFG, so do NOT run wording tests on vulva shape - test shape ONLY through a proven shape/slider LoRA once one is found (see SHAPE-LORA HUNT). Any wording attempt on vulva geometry is a blind re-run of a known non-lever."
+      },
+      {
+        "kind": "visual",
+        "text": "FINGERING / FINGER-ON-VULVA ANATOMICAL ACCURACY (queued, user direction): the user reports that fingering-a-pussy renders are NOT anatomically accurate, and that this fails beyond just multi-figure contact, so treat finger-on-genital accuracy as UNSOLVED (the old memory line claiming single-figure explicit scenes render fine has been removed). Explore: finger and hand pose wording (how many fingers, which fingers, wrist and knuckle angle), geometry phrasing for the contact point, reduced occlusion (fewer fingers over the labia, hand partly out of frame), a dedicated vulva or hand accuracy LoRA (see SHAPE-LORA HUNT), a hand or genital-region detail/inpaint pass, and step or sampler variants above the current 12-step CFG-1 default. Judge on finger count and joint believability, how the fingers meet the labia, whether the vulva stays legible, and whether realism plus the user's breast/skin/body preferences all hold."
       }
     ]
   }

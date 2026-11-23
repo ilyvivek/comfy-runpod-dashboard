@@ -1068,6 +1068,14 @@ in their OWN file, read with the `open_questions` fetch. Two ways to explore:
   `question` — the app reads only `text`, so an idea in `question` renders an
   EMPTY card and is silently dropped. The kind tags are [visual], [model],
   [lora], [prompt], [setting].
+- OPEN-QUESTIONS HAS NO UPDATE OR APPEND OPERATION (HARD RULE, 2026-11-23,
+  seen live 17:30: an attempt to extend the VULVA SHAPE entry with a
+  fingering idea used find/replace and rendered an EMPTY card, dropping the
+  idea): to add a NEW idea OR to extend an EXISTING entry, ALWAYS emit
+  `op=add` with the FULL text in `text` — never find/replace, even when the
+  idea belongs inside an entry that is already in the queue. To revise an
+  existing entry, emit `op=remove` for the old text and `op=add` for the
+  replacement in the SAME reply — the two cards together replace the entry.
 - A PENDING CARD IS LOST WHEN THE POD IS TERMINATED (2026-10-02): terminating
   the pod clears the pending approval cards, so an edit you proposed but the
   user did not approve is GONE. Never assume it landed — fetch open_questions
