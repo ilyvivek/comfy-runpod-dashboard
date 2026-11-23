@@ -254,6 +254,19 @@ async def _relay_boot_progress(data: dict[str, Any]) -> None:
         # SUCCESS OBSERVATION (redesign 2026-09-26): a completed download breaks
         # the consecutive-stall chain for this URL.
         _record_download_observation(data.get("current_file"), False)
+        # PERSIST THE REAL SIZE (fix 2026-11-23, seen live): the pre-launch size
+        # HEAD under-stated MiniMax H3's text encoder (25.9 GB HEAD vs 50.8 GB
+        # real), so the pod disk (48-50 GB) filled mid-download and ComfyUI
+        # never started. The REAL downloaded size overwrites the HEAD guess in
+        # the recipe library so the NEXT launch sizes the disk correctly.
+        _real_mb = data.get("downloaded_mb")
+        _real_fn = data.get("current_file") or ""
+        if _real_fn and _real_fn != "-" and _real_mb and float(_real_mb) > 0:
+            try:
+                from backend.recipe_library import record_model_sizes
+                record_model_sizes({_real_fn: float(_real_mb)})
+            except Exception as _sz_exc:
+                logger.info("[Server] Could not persist the measured size for '%s' (%s) — sizing only, launch continues.", _real_fn, _sz_exc)
     if data.get("failed_files"):
         logger.error(
             "[Server] Boot progress reports FAILED download(s): %s (expected all queued models to succeed). "

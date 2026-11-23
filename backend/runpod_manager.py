@@ -1869,10 +1869,20 @@ class RunPodManager:
                 "(the old formula only allowed 3 GB for the plain base image).",
                 baked_image, baked_image_gb,
             )
-        # ComfyUI + python env + headroom ~= 3 GB for the PLAIN base image; a
-        # baked image replaces that with its own (larger) footprint + 2 GB
-        # headroom. Round up to a whole GB.
-        image_budget_gb = max(3.0, baked_image_gb + 2.0) if baked_image else 3.0
+        # ComfyUI + python env + pip deps + the video pack for the PLAIN base
+        # image (fix 2026-11-23, seen live: the old flat 3 GB was too small —
+        # a 48-50 GB disk for ~77 GB of MiniMax H3 models filled mid-boot and
+        # ComfyUI never started). A baked image replaces that with its own
+        # (larger) footprint + 2 GB headroom. Over-sizing is cheap (ephemeral
+        # disk is prorated pennies); under-sizing freezes the pod and burns
+        # money. Round up to a whole GB.
+        image_budget_gb = max(8.0, baked_image_gb + 2.0) if baked_image else 8.0
+        # MODEL-SIZE SAFETY MARGIN (fix 2026-11-23, seen live): a size HEAD can
+        # under-state the real file (MiniMax H3 text encoder: 25.9 GB HEAD vs
+        # 50.8 GB real). Add 15% so one lying HEAD cannot strand a pod
+        # mid-download again; real stored sizes (recorded at download
+        # completion) are exact and barely affected.
+        total_model_mb = total_model_mb * 1.15
         min_disk_gb = int((image_budget_gb * 1024.0 + total_model_mb) / 1024.0) + 1
         disk_gb = max(container_disk_gb, min_disk_gb)
         if disk_gb != container_disk_gb:
