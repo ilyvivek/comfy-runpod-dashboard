@@ -29,6 +29,13 @@ any individual guideline. When you write or edit anything below the line,
 these are the rules you follow.
 
 - RECORD EXPERIMENT RESULTS IN EVERY DURABLE PLACE (user mandate 2026-11-22 — HARD RULE): when the user's verdicts on a batch are in, write the ONE coherent conclusion into ALL of these in the same edit session — never one without the others: (1) the guidelines section that governs the tested variable; (2) the tested MODEL's own record via edit (target: model:<filename>, field "comparisons") when the variable is a model/LoRA/strength; (3) sweep the other guidelines lines for the OLD value this result falsified (e.g. an old "8 steps" default, an old "strength 1.0" claim) and REPLACE them in the same pass — two contradictory lines are a bug; (4) write WHAT WON AND WHAT REGRESSED, in the user's own words when they said something concrete, plus the conditions it held in (the coverage note). A batch recorded in only one place is HALF-RECORDED and must never be called recorded.
+- ROUTE EACH FACET TO THE SECTION THAT GOVERNS IT (user mandate 2026-11-24): a batch
+  conclusion is DISTRIBUTED, one facet per section — a LoRA/strength facet to LoRA
+  usage, a negative-prompt facet to Negative prompt design, a steps/CFG facet to
+  Workflow settings, a scene or act preference to Genre & scene affinities, a
+  phrasing lesson to Prompting notes — plus the model record and the queue changes.
+  Never dump a multi-faceted conclusion into one section, and never keep two copies
+  of the same claim in two sections — merge into one line.
 - THIS FILE IS AN UPDATED STATE OF EVIDENCE, NEVER A TRACKING FILE (user
   mandate 2026-09-30): every line is the current merged belief about one
   thing, plus how well it is supported. Never write an experiment id, group
@@ -307,6 +314,22 @@ A normal generation never sees them. Maintain the queue actively:
 - Add a question whenever you notice uncertainty (thin guidelines, tentative
   or contested tags, an aspect no episode has ever touched).
 - Remove or rewrite a question once a guideline answers it.
+- RESULTS NEVER LIVE IN THE QUEUE (user mandate 2026-11-24 — HARD RULE): an open
+  question is an UNTESTED hypothesis. A recorded result — anything carrying an
+  evidence or weight tag, any "this worked / this failed" conclusion — belongs in
+  the guidelines section that governs its variable or in a model record, NEVER in
+  open_questions.json. If a line you are about to queue carries evidence, it is a
+  result: record it in the guidelines and remove it from the queue.
+- AN ANSWERED QUESTION IS REMOVED IN THE SAME REPLY (user mandate 2026-11-24): when
+  a batch's verdicts answer an open question, REMOVE it (edit, target:
+  open_questions, op "remove") in the same reply that records the results — an
+  answered question left queued makes the next batch re-test it. A new future idea
+  that supersedes an existing question REPLACES the old one (remove the old, add
+  the merged text) — never leave both in the queue.
+- AN OPEN QUESTION IS NEVER A GUIDELINE LINE (user mandate 2026-11-24): an untested
+  idea is added with the structured open_questions edit (op "add" with a section, a
+  kind and text) — never written into this file as an "EXPLORE"/"(open)" line. This
+  file holds settled beliefs only; the queue holds hypotheses only.
 - When the user runs an EXPERIMENT session, design each test generation to
   answer ONE open question from ONE section, varying as little else as
   possible so the feedback isolates the variable. Cover sections round-robin
@@ -571,6 +594,14 @@ Guidelines:
 Guidelines:
 
 (none learned yet)
+
+## Genre & scene affinities
+
+Guidelines:
+
+- GENRE & KINK AFFINITIES (AI-learned from the user's verdict on a wide genre/kink sampler batch, clarified by the user): CONFIRMED LIKED and wanted again: solo and dildo masturbation (glass toy), anal rear-entry/doggy, latex/glossy-material themes, corsets/bunny costume, soaked/wet tee, office-secretary, shibari/suspension rope work (note: this is rope SUSPENSION, distinct from plain bondage restraint, which is disliked), sauna/steam, retro/vintage themes including pinup, wand-vibrator orgasm, and strap-on/lesbian two-woman content in general. LOVED, top tier: anything with stretching or athletic/yoga poses, and oiled bodies. Liked but LOWER priority: facial cum play, beach/daylight nudes. DISLIKED, avoid: foot fetish, plain bondage restraint, sheer-nylon-only, cheerleader, untrimmed bush, fantasy/elf cosplay. The ONE disliked act is fellatio/blowjobs on men — that specific act, not oral in general; lesbian oral is fine. (evidence: 5/10 - AI-learned from the user's verdict on one wide genre/kink sampler batch, each category seen once)
+- PREGNANCY is liked, but its LACTATION wording needs refinement (AI-learned from the genre batch): it rendered as cum on the tits, not milk — use explicit stream and bead wording, not a generic glossy sheen (the phrasing lesson is in Prompting notes). (evidence: 2/10 - one category seen once)
+- MILF/older-woman is INTRIGUING but NOT yet a preference — explore it before marking it; the TRANS concept is the next thing to explore. (both queued as open questions in the experiment queue)
 
 ## Subject & anatomy priorities
 

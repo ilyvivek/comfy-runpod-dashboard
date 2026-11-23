@@ -8,6 +8,10 @@
       {
         "kind": "model",
         "text": "How important is base-model generation (SDXL vs newer bases) to the user's enjoyment? TEST: comparable library checkpoints on different bases, same prompt."
+      },
+      {
+        "kind": "lora",
+        "text": "REALISM IS GOOD BUT NOT YET 100 PERCENT (queued 2026-11-23): the settled 12-step CFG-1 stack with the realism LoRA at 1.2 is the best found so far, but realism is not perfect - TEST further model, LoRA and settings combinations (a dedicated skin-detail pass, a realism-LoRA strength sweep around 1.2, or a higher-fidelity base) to find what pushes photoreal fidelity further."
       }
     ],
     "GPU selection": [
@@ -96,6 +100,16 @@
       {
         "kind": "visual",
         "text": "Tolerance for anatomical imperfection when other qualities excel? TEST: observe naturally occurring trade-offs rather than forcing bad outputs."
+      }
+    ],
+    "Genre & scene affinities": [
+      {
+        "kind": "visual",
+        "text": "MILF / OLDER-WOMAN EXPLORATION (queued 2026-11-23): the user said MILF/older-woman is intriguing but unproven - TEST mature-subject variants (age presentation, styling, scene) on a liked baseline to map whether it becomes a real preference; do NOT mark it a preference until verdicts are in."
+      },
+      {
+        "kind": "visual",
+        "text": "TRANS CONCEPT EXPLORATION (queued 2026-11-23): the user said the TRANS concept is the next thing to explore - TEST trans-subject variants on a liked baseline to map the user's reaction before recording anything as a preference."
       }
     ],
     "Vulva shape & anatomy": [

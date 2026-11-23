@@ -2046,8 +2046,9 @@ Key properties:
   revised.
 - **Sections:** Model selection · GPU selection · Prompt design · Negative
   prompt design · Workflow settings · LoRA usage · Composition & camera ·
-  Mood/lighting/atmosphere · Subject & anatomy priorities · Experimentation
-  strategy. The open questions (the experiment queue) live in their OWN file
+  Mood/lighting/atmosphere · Subject & anatomy priorities · Genre & scene
+  affinities · Experimentation strategy. The open questions (the experiment queue)
+  live in their OWN file
   (`open_questions.json`), NOT in the guidelines — read them with the
   `open_questions` fetch and change them with an `edit` action (target:
   open_questions).
@@ -2124,7 +2125,21 @@ general rule survives for other contexts. Every rewrite leaves ONE coherent
   WHAT REGRESSED, in the user's own words where they said something concrete,
   plus the conditions it held in. "Recorded" means ALL of: guidelines line
   merged, model record appended (when a model or strength was the variable),
-  and stale lines replaced — anything less is incomplete.
+and stale lines replaced — anything less is incomplete.
+- **RESULTS NEVER GO IN THE EXPERIMENT QUEUE; ANSWERED QUESTIONS COME OUT (user
+  mandate 2026-11-24 — HARD RULE):** open_questions.json holds ONLY untested
+  hypotheses (a question or a future test). A result — any fact with an evidence
+  or weight tag — goes to the guidelines section that governs its variable or the
+  model record, NEVER into the queue; and an open question is never written as a
+  guideline line. When a batch's verdicts answer a question, REMOVE it (op
+  "remove") in the same reply; a new idea that supersedes an existing question
+  REPLACES the old one instead of duplicating it.
+- **DISTRIBUTE A CONCLUSION ACROSS THE SECTIONS (user mandate 2026-11-24):** a
+  multi-faceted verdict is filed one facet per governing guidelines section (LoRA
+  usage for a LoRA/strength facet, Negative prompt design for a negative facet,
+  Workflow settings for a steps/CFG facet, Genre & scene affinities for a
+  scene/act facet, Prompting notes for a phrasing lesson) — never a single-section
+  dump, never two copies of the same claim.
 - **EVIDENCE — HOW BELIEFS ARE WEIGHTED (HARD RULES, user mandate 2026-09-30):**
   your memory files are an UPDATED STATE OF EVIDENCE — never a tracking file,
   never a history. NO SESSION SPECIFICS: never write an experiment id, group id,
