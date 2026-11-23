@@ -1321,6 +1321,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # skip the size HEAD.
         ("record measured model sizes (2026-09-29)", "record_model_sizes", "name"),
         ("record measured sizes log (2026-09-29)", "future launches skip the size HEAD", "string"),
+        # 2026-11-23 (video 400 failure, seen live): MiniMaxH3SigmaShift REQUIRES
+        # shift_video + shift_audio inputs (ComfyUI master node schema) — the graph
+        # used to send only "model", so ComfyUI rejected every minimax video job.
+        ("minimax sigma shift inputs (2026-11-23)", "MiniMax H3 sigma shift inputs set", "string"),
     ],
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),
@@ -1522,6 +1526,9 @@ def main() -> int:
         # 2026-11-23 (video first-try fix): the knowledge mirror states the app
         # ALWAYS installs the VideoHelperSuite pack on every pod launch.
         ("dist/assistant_knowledge.md", "The app ALWAYS installs this pack on every pod it launches"),
+        # 2026-11-23 (video 400 failure): the knowledge mirror records the required
+        # MiniMax H3 sigma-shift inputs.
+        ("dist/assistant_knowledge.md", "shift_video (model default 12.0)"),
         # 2026-09-30 (Approve-All failure, seen live 16:57): the knowledge
         # manual carries the head-line-not-editable rule (falls back to the
         # bundled template when the dist copy is missing).

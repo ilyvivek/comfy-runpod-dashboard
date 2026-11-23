@@ -2719,7 +2719,9 @@ enqueue_generation) with THREE differences:
 4. **Supported video families** (detected from the model FILENAME, like the
    Krea-2 reclassification):
    - Wan 2.1 and Wan 2.2 (filenames containing "wan"; 2.2 names contain "2.2")
-   - MiniMax H3 (filenames containing "minimax")
+   - MiniMax H3 (filenames containing "minimax") — its sigma-shift node
+     requires BOTH required inputs shift_video (model default 12.0) and
+     shift_audio (model default 3.0); the app sets them automatically.
    - LTX-Video (filenames containing "ltx")
    A video model whose filename matches none of these is REJECTED at
    build time with a clear error — do not guess a family; pick a model from a

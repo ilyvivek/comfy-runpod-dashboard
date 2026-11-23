@@ -1812,7 +1812,11 @@ def build_workflow_from_models(
                     "width": width, "height": height, "length": _frames,
                 },
             }
-            graph["26"] = {"class_type": "MiniMaxH3SigmaShift", "inputs": {"model": model_ref}}
+            graph["26"] = {
+                "class_type": "MiniMaxH3SigmaShift",
+                "inputs": {"model": model_ref, "shift_video": 12.0, "shift_audio": 3.0},
+            }
+            logger.info("[RecipeLib] MiniMax H3 sigma shift inputs set (shift_video=12.0 shift_audio=3.0).")
             graph["27"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["25", 0]}}
             model_ref = ["26", 0]
             _pos, _neg, _latent = ["25", 0], ["27", 0], ["25", 1]
