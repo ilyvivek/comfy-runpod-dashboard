@@ -1802,6 +1802,34 @@ def build_workflow_from_models(
             logger.info("[RecipeLib] Video %s CLIPLoader type set to '%s'.", _video_family, _clip_type)
         # Conditioning-positive/negative encoding per family:
         if _video_family == "minimax":
+            # MiniMaxH3 REQUIRES its own text encoder + video VAE (seen live
+            # 2026-11-23: the pruned checkpoint carries NO clip/vae and the
+            # video node crashed with "NoneType object has no attribute
+            # tokenize"). The app ENFORCES the companions here — if they are
+            # not queued, the build fails and names them.
+            _mm_enc = next((_te["filename"] for _te in (text_encoders or [])
+                            if "minimax" in str(_te.get("filename") or "")), None)
+            _mm_vae = next((_v["filename"] for _v in (vaes or [])
+                            if "minimax" in str(_v.get("filename") or "")
+                            and "video" in str(_v.get("filename") or "")
+                            and "audio" not in str(_v.get("filename") or "")), None)
+            if not _mm_enc or not _mm_vae:
+                raise ValueError(
+                    "MiniMax H3 video REQUIRES its own text encoder and video VAE "
+                    "(the pruned checkpoint carries NO clip/vae — ComfyUI crashes "
+                    "with 'NoneType' object has no attribute 'tokenize'). Queue the "
+                    "text encoder 'qwen3vl_32b_minimax_h3_int8_convrot.safetensors' "
+                    "and the vae 'minimax_h3_video_vae_fp16.safetensors' alongside "
+                    "the checkpoint."
+                )
+            graph["10"] = {
+                "class_type": "CLIPLoader",
+                "inputs": {"clip_name": _mm_enc, "type": "minimax"},
+            }
+            clip_ref = ["10", 0]
+            graph["11"] = {"class_type": "VAELoader", "inputs": {"vae_name": _mm_vae}}
+            vae_ref = ["11", 0]
+            logger.info("[RecipeLib] MiniMax H3 companion loaders wired: encoder=%s vae=%s.", _mm_enc, _mm_vae)
             # MiniMaxH3ImageToVideo takes the RAW PROMPT STRING (no
             # CLIPTextEncode); it builds the latent itself (joint video+audio,
             # 24 fps, 17k+5 grid).

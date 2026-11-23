@@ -1325,6 +1325,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # shift_video + shift_audio inputs (ComfyUI master node schema) — the graph
         # used to send only "model", so ComfyUI rejected every minimax video job.
         ("minimax sigma shift inputs (2026-11-23)", "MiniMax H3 sigma shift inputs set", "string"),
+        # 2026-11-23 (clip=None crash, seen live): MiniMax H3 video now REQUIRES
+        # its own text encoder + video VAE (the pruned checkpoint carries no
+        # clip/vae) and wires dedicated CLIPLoader/VAELoader nodes when queued.
+        ("minimax companion loaders (2026-11-23)", "MiniMax H3 companion loaders wired", "string"),
     ],
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),
@@ -1529,6 +1533,9 @@ def main() -> int:
         # 2026-11-23 (video 400 failure): the knowledge mirror records the required
         # MiniMax H3 sigma-shift inputs.
         ("dist/assistant_knowledge.md", "shift_video (model default 12.0)"),
+        # 2026-11-23 (clip=None crash): the knowledge mirror records that a
+        # MiniMax H3 video requires its own text encoder + video VAE.
+        ("dist/assistant_knowledge.md", "A MINIMAX H3 VIDEO ALSO REQUIRES ITS OWN text encoder"),
         # 2026-09-30 (Approve-All failure, seen live 16:57): the knowledge
         # manual carries the head-line-not-editable rule (falls back to the
         # bundled template when the dist copy is missing).

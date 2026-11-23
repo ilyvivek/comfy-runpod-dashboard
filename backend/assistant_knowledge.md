@@ -2722,6 +2722,13 @@ enqueue_generation) with THREE differences:
    - MiniMax H3 (filenames containing "minimax") — its sigma-shift node
      requires BOTH required inputs shift_video (model default 12.0) and
      shift_audio (model default 3.0); the app sets them automatically.
+     A MINIMAX H3 VIDEO ALSO REQUIRES ITS OWN text encoder
+     (qwen3vl_32b_minimax_h3_int8_convrot.safetensors) and the video VAE
+     (minimax_h3_video_vae_fp16.safetensors) queued alongside the pruned
+     checkpoint — the checkpoint carries NO clip/vae on its own, and ComfyUI
+     crashes with "NoneType object has no attribute 'tokenize'" without them
+     (seen live 2026-11-23). The app enforces this at build time; queue both
+     companions (models_search "minimax h3" finds them).
    - LTX-Video (filenames containing "ltx")
    A video model whose filename matches none of these is REJECTED at
    build time with a clear error — do not guess a family; pick a model from a
