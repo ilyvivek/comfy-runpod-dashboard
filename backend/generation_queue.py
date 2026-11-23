@@ -566,7 +566,20 @@ class GenerationQueue:
 
         # 6) WAIT for THIS job's exact prompt to finish (per-prompt event, not
         #    the fragile newest-file heuristic).
-        outcome = await wait_for_generation(job.prompt_id, timeout=900.0)
+        #    VIDEO (2026-11-23): video generation samples per-frame and takes
+        #    far longer than an image — scale the wait with the job's frame
+        #    count (users can choose any length). This is a completion WAIT,
+        #    never a stall kill — the FINAL stall thresholds in
+        #    pod_status_helper / runpod_manager are untouched (§5a).
+        _wait_s = 900.0
+        try:
+            _jf = int(job.params.get("frames") or 0)
+            if _jf > 0:
+                _wait_s = 900.0 + _jf * 12.0
+                logger.info("[GenQueue] Job %s is a %d-frame video; completion wait widened to %.0fs.", job.job_id, _jf, _wait_s)
+        except (TypeError, ValueError):
+            pass
+        outcome = await wait_for_generation(job.prompt_id, timeout=_wait_s)
         if not outcome.get("ok"):
             raise RuntimeError(str(outcome.get("error") or "Generation failed."))
 

@@ -543,6 +543,14 @@ Guidelines:
 
 Guidelines:
 
+- SAVED VIDEO PARAMETERS (user mandate 2026-11-23 — HARD RULE): the user's saved
+  VIDEO preferences (length/duration, frames-per-second, resolution) live under a
+  "Video parameters" section here, recorded ONLY when the user EXPLICITLY says to
+  save/remember them — never auto-save. For every video parameter, use the saved
+  preference when one exists; when a parameter has NO saved preference AND the
+  user did not state it in the request, ASK the user in chat and WAIT before
+  planning the generation. The user may choose any length — there is no limit.
+  (standing method rule, 2026-11-23)
 - EVERY JOB CARRIES ITS OWN SETTINGS (standing method rule, user mandate 2026-10-02): the queue worker rebuilds each job's graph from that job's own enqueue params alone — the build_workflow settings never reach the queued jobs, so every enqueue_generation step must carry its own steps, cfg, sampler and scheduler (plus seed and width/height when set). A job that omits them runs on the app's generic fallback and the plan card shows it as model defaults.
 
 ## LoRA usage

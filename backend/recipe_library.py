@@ -34,6 +34,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import sys
 import time
 from pathlib import Path
@@ -1432,6 +1433,37 @@ def validate_ai_resolution(
     return (_mw, _mh)
 
 
+def _detect_video_family(filenames: list[str]) -> str:
+    """Detect the video-model family from the queued diffusion/checkpoint
+    FILENAMES (same mechanism as the Krea-2 reclassification, fix 2026-09-01).
+
+    Video generation wiring verified 2026-11-23 against ComfyUI master's
+    comfy_extras: Wan 2.1 (WanImageToVideo), Wan 2.2 (Wan22ImageToVideoLatent),
+    MiniMax H3 (MiniMaxH3ImageToVideo + MiniMaxH3SigmaShift), LTX-Video
+    (EmptyLTXVLatentVideo + LTXVConditioning). A model whose name matches none
+    of these families gets a clear error so the AI picks a supported video
+    model instead of guessing wiring (AGENTS.md 13 — never invent identifiers).
+    """
+    blob = " ".join(str(f or "").lower() for f in filenames)
+    if "minimax" in blob:
+        return "minimax"
+    if "ltxv" in blob or "ltx" in blob:
+        return "ltx"
+    if "wan" in blob:
+        return "wan22" if "2.2" in blob else "wan"
+    return ""
+
+
+# Video-family canvas defaults + step grids (verified from each node's own
+# INPUT_TYPES defaults; the canvas follows the FAMILY, never the image model).
+_VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
+    "wan": {"width": 832, "height": 480, "fps": 16, "step": 16, "clip_type": "wan"},
+    "wan22": {"width": 1280, "height": 704, "fps": 16, "step": 32, "clip_type": "wan"},
+    "minimax": {"width": 1344, "height": 768, "fps": 24, "step": 32, "clip_type": "minimax"},
+    "ltx": {"width": 768, "height": 512, "fps": 24, "step": 32, "clip_type": "ltxv"},
+}
+
+
 def build_workflow_from_models(
     *,
     models: list[dict[str, Any]],
@@ -1450,8 +1482,11 @@ def build_workflow_from_models(
     control_reference: str = "",
     face_identities: list[str] | None = None,
     validate_resolution: bool = True,
+    frames: int = 0,
+    fps: float = 0.0,
 ) -> dict[str, Any]:
-    """Build a FRESH text2img API-format graph from the EXACT queued model files.
+    """Build a FRESH text2img (or text2video when frames>0) API-format graph
+    from the EXACT queued model files.
 
     This is the workflow↔model-match guarantee (fix 2026-08-31, seen live
     2026-08-30 23:54:31): the AI queued a checkpoint + LoRAs + VAE but selected
@@ -1507,6 +1542,27 @@ def build_workflow_from_models(
     vaes = by_type.get("vae", [])
     loras = by_type.get("loras", [])
 
+    # VIDEO FAMILY DETECTION (2026-11-23): when the generation carries a frame
+    # count (frames>0), the graph becomes a text-to-video graph. The family is
+    # detected from the queued diffusion/checkpoint FILENAME — exactly like the
+    # Krea-2 reclassification — because each family uses its OWN verified
+    # ComfyUI video node (Wan 2.1/2.2, MiniMax H3, LTX-Video). An unrecognized
+    # video model fails loudly below so the AI must pick a supported family.
+    _video_family = _detect_video_family(
+        [(m.get("filename") or "") for m in (diffusion or checkpoints)]
+    ) if frames and frames > 0 else ""
+    if frames and frames > 0 and not _video_family:
+        raise ValueError(
+            "VIDEO GENERATION needs a video-capable diffusion model or checkpoint whose FILENAME "
+            "names a supported family (Wan 2.1/2.2, MiniMax H3, LTX-Video). The queued model "
+            f"files were: {', '.join(m.get('filename') or '?' for m in (diffusion or checkpoints)) or '(none)'}."
+        )
+    if frames and frames > 0 and (reference_image or face_swap_reference or control_reference):
+        raise ValueError(
+            "IMAGE-TO-VIDEO is not supported yet (text-to-video only). Remove the reference/face/control "
+            "picture from the video job and retry."
+        )
+
     # RESOLUTION (user decision 2026-10-01; de-framed 2026-10-02): the AI MAY
     # choose the canvas size per image freely (no framing connection). When it
     # provides BOTH dimensions, the size is validated (multiples of 16, at
@@ -1514,8 +1570,33 @@ def build_workflow_from_models(
     # the canvas follows the SELECTED model's max resolution at 16:9
     # (Krea-2 -> 2K 2048x1152) exactly as before. The AI still never picks a
     # model for its resolution.
+    # VIDEO OVERRIDE (2026-11-23): video canvases are far smaller than image
+    # canvases (Wan 832x480, MiniMax 1344x768, LTX 768x512) and video models
+    # have NO 2 MP minimum — they are sampled per family grid instead. When a
+    # video is requested, resolution follows the FAMILY (not the model): given
+    # dimensions are stepped UP to the family grid with a loud warning when
+    # off-grid, otherwise the family's native canvas is used.
     _base_model = (diffusion or checkpoints or [{}])[0]
-    if width and height:
+    if _video_family:
+        _vd = _VIDEO_FAMILY_DEFAULTS.get(_video_family, {})
+        _vstep = int(_vd.get("step") or 16)
+        if width and height:
+            _ow, _oh = width, height
+            width = int(math.ceil(width / _vstep) * _vstep)
+            height = int(math.ceil(height / _vstep) * _vstep)
+            if (width, height) != (_ow, _oh):
+                logger.warning(
+                    "[RecipeLib] Video %s canvas %dx%d stepped UP to the %s pixel grid: %dx%d.",
+                    _video_family, _ow, _oh, _vstep, width, height,
+                )
+        else:
+            width = int(_vd.get("width") or 832)
+            height = int(_vd.get("height") or 480)
+        logger.info(
+            "[RecipeLib] Video %s generation canvas: %dx%d at %.1f fps (family default fps; override via the fps param).",
+            _video_family, width, height, float(_vd.get("fps") or 16),
+        )
+    elif width and height:
         # validate_resolution=False is for INTERNAL callers only (the tiny
         # 64x64 warmup graph) — never exposed to the AI.
         if validate_resolution:
@@ -1678,6 +1759,120 @@ def build_workflow_from_models(
         }
         model_ref = [nid, 0]
         clip_ref = [nid, 1]
+
+    # ------------------------------------------------------------------ VIDEO
+    # TEXT-TO-VIDEO BRANCH (user mandate 2026-11-23; text-to-video only — no
+    # image-to-video yet). Triggered by `frames` > 0 in the generation params.
+    # The graph mirrors the image branch (same model loaders + LoRA chain) but
+    # samples a VIDEO latent and writes an MP4 with VHS_VideoCombine (baked
+    # into every pod image) instead of SaveImage. The pod's downloader already
+    # fetches "gifs"/"videos" outputs, and the gallery + chat card already
+    # render .mp4 — only this graph was missing.
+    #
+    # EVERY node name and input below was verified 2026-11-23 against ComfyUI
+    # master + VideoHelperSuite source (AGENTS.md 13 — never invent
+    # identifiers):
+    #   - Wan 2.1 ......... WanImageToVideo (positive, negative, vae, width,
+    #                       height, length, batch_size -> pos/neg/latent)
+    #   - Wan 2.2 ......... Wan22ImageToVideoLatent (vae, width, height,
+    #                       length, batch_size -> latent only)
+    #   - MiniMax H3 ...... MiniMaxH3ImageToVideo (clip, vae, prompt, width,
+    #                       height, length -> positive, latent) + the model's
+    #                       own MiniMaxH3SigmaShift patch; negative via the
+    #                       core ConditioningZeroOut node
+    #   - LTX-Video ....... EmptyLTXVLatentVideo -> latent; LTXVConditioning
+    #                       carries the frame rate
+    # The video encoder CLIPLoader type is family-specific when a text encoder
+    # was queued (override below) — the image path's sd3/krea2 types are wrong
+    # for a video encoder.
+    if _video_family:
+        _vd = _VIDEO_FAMILY_DEFAULTS.get(_video_family, {})
+        _clip_type = str(_vd.get("clip_type") or "")
+        _steps = max(1, int(steps))
+        _cfg = float(cfg)
+        _fps = float(fps) if fps and fps > 0 else float(_vd.get("fps") or 16)
+        _frames = int(frames)
+        # The family CLIPLoader type must win over the image-path default.
+        if _clip_type and clip_ref and clip_ref == ["10", 0] and "10" in graph:
+            graph["10"]["inputs"]["type"] = _clip_type
+            logger.info("[RecipeLib] Video %s CLIPLoader type set to '%s'.", _video_family, _clip_type)
+        # Conditioning-positive/negative encoding per family:
+        if _video_family == "minimax":
+            # MiniMaxH3ImageToVideo takes the RAW PROMPT STRING (no
+            # CLIPTextEncode); it builds the latent itself (joint video+audio,
+            # 24 fps, 17k+5 grid).
+            graph["25"] = {
+                "class_type": "MiniMaxH3ImageToVideo",
+                "inputs": {
+                    "clip": clip_ref, "vae": vae_ref, "prompt": prompt,
+                    "width": width, "height": height, "length": _frames,
+                },
+            }
+            graph["26"] = {"class_type": "MiniMaxH3SigmaShift", "inputs": {"model": model_ref}}
+            graph["27"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["25", 0]}}
+            model_ref = ["26", 0]
+            _pos, _neg, _latent = ["25", 0], ["27", 0], ["25", 1]
+        else:
+            graph["6"] = {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": clip_ref}}
+            graph["7"] = {"class_type": "CLIPTextEncode", "inputs": {"text": negative_prompt, "clip": clip_ref}}
+            if _video_family == "ltx":
+                graph["24"] = {
+                    "class_type": "LTXVConditioning",
+                    "inputs": {"positive": ["6", 0], "negative": ["7", 0], "frame_rate": _fps},
+                }
+                graph["25"] = {
+                    "class_type": "EmptyLTXVLatentVideo",
+                    "inputs": {"width": width, "height": height, "length": _frames, "batch_size": 1},
+                }
+                _pos, _neg, _latent = ["24", 0], ["24", 1], ["25", 0]
+            elif _video_family == "wan22":
+                # Wan 2.2: the node builds ONLY the (48-channel) latent;
+                # conditioning comes from the standard CLIPTextEncode.
+                graph["25"] = {
+                    "class_type": "Wan22ImageToVideoLatent",
+                    "inputs": {"vae": vae_ref, "width": width, "height": height, "length": _frames, "batch_size": 1},
+                }
+                _pos, _neg, _latent = ["6", 0], ["7", 0], ["25", 0]
+            else:  # wan (2.1)
+                graph["25"] = {
+                    "class_type": "WanImageToVideo",
+                    "inputs": {
+                        "positive": ["6", 0], "negative": ["7", 0], "vae": vae_ref,
+                        "width": width, "height": height, "length": _frames, "batch_size": 1,
+                    },
+                }
+                _pos, _neg, _latent = ["25", 0], ["25", 1], ["25", 2]
+        graph["3"] = {
+            "class_type": "KSampler",
+            "inputs": {
+                "seed": seed, "steps": _steps, "cfg": _cfg,
+                "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0,
+                "model": model_ref, "positive": _pos, "negative": _neg, "latent_image": _latent,
+            },
+        }
+        graph["8"] = {"class_type": "VAEDecode", "inputs": {"samples": ["3", 0], "vae": vae_ref}}
+        graph["9"] = {
+            "class_type": "VHS_VideoCombine",
+            "inputs": {
+                "images": ["8", 0],
+                "frame_rate": _fps,
+                "loop_count": 0,
+                "filename_prefix": "ComfyRunPod",
+                "format": "video/h264-mp4",
+                "pingpong": False,
+                "save_output": True,
+            },
+        }
+        logger.info(
+            "[RecipeLib] Built a %s TEXT-TO-VIDEO workflow: diffusion=%s checkpoint=%s text_encoder=%s vae=%s, %d LoRA(s), %dx%d, %d frame(s) @ %.1f fps, steps=%s, cfg=%s, sampler=%s/%s.",
+            _video_family,
+            diffusion[0]["filename"] if diffusion else "-",
+            checkpoints[0]["filename"] if checkpoints else "-",
+            text_encoders[0]["filename"] if text_encoders else "-",
+            vaes[0]["filename"] if vaes else "-",
+            len(loras), width, height, _frames, _fps, steps, cfg, sampler, scheduler,
+        )
+        return graph
 
     # LATENT SOURCE (user request 2026-10-02): text2img uses an empty latent;
     # img2img (a reference image was provided) loads the picture, scales it to

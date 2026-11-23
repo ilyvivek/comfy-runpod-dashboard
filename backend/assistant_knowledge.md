@@ -2641,7 +2641,11 @@ recipe's model combination wholesale (you never see recipes anyway).
   cannot map a node to a pack.
 - **Videos too:** civitai-red MP4s carry the same embedded ComfyUI graph JSON
   (inside a `data` metadata atom) and import the same way. Video GENERATION is
-  a future feature — video recipes can be stored now but not yet run.
+  SUPPORTED (user mandate 2026-11-23) — see VIDEO GENERATION below: queue a
+  diffusion model + text encoder + vae (or a checkpoint) with the video
+  params "frames" and "fps" in enqueue_generation / build_workflow, and the
+  app builds a text-to-video graph and returns an MP4. Video recipes can be
+  stored AND run.
 - **Automatic backup:** on app close the app copies the live data files
   (`recipe_library.json`, `model_tracking.json`, `custom_node_registry.json`)
   into a timestamped folder under `backups/` next to the exe. This is a local
@@ -2684,6 +2688,44 @@ an expert. Read it before proposing any plan that generates an image.
 6. **Checkpoint resolution:** if a checkpoint was queued at launch, use that
    filename immediately; else scan `/object_info`.
 7. **Output:** saved to `outputs/YYYY-MM-DD/HHMMSS_<name>.png`, no subfolders.
+
+### 13.1a VIDEO GENERATION (text-to-video, user mandate 2026-11-23)
+Video generation uses the SAME plan shape as an image (set_prompt,
+set_negative_prompt, add_model per queued model, build_workflow, launch_pod,
+enqueue_generation) with THREE differences:
+
+1. **The video params:** the enqueue_generation / build_workflow params carry
+   "frames" (total frame count, a positive whole number) and "fps" (frames per
+   second, a positive number) IN ADDITION to the normal prompt/settings. The
+   presence of frames is what makes the job a video. The backend builds the
+   text-to-video graph and returns an MP4 that appears in the chat and gallery
+   like an image would.
+2. **Model set:** the same required-set rules apply — a diffusion model
+   REQUIRES its text encoder AND vae queued; or a full checkpoint alone.
+   LoRAs are optional. Do NOT attach a reference picture — image-to-video is
+   not supported yet.
+3. **Supported video families** (detected from the model FILENAME, like the
+   Krea-2 reclassification):
+   - Wan 2.1 and Wan 2.2 (filenames containing "wan"; 2.2 names contain "2.2")
+   - MiniMax H3 (filenames containing "minimax")
+   - LTX-Video (filenames containing "ltx")
+   A video model whose filename matches none of these is REJECTED at
+   build time with a clear error — do not guess a family; pick a model from a
+   supported family instead.
+
+**VIDEO PARAMETER RULE (HARD RULE, user mandate 2026-11-23):** for every
+video parameter — length/duration (frames or seconds), fps, and resolution —
+use the user's SAVED preference when one exists. When a parameter has NO
+saved preference AND the user did not state it in the request, ASK the user
+in chat and WAIT for the answer BEFORE planning the generation — never guess
+a value and start the pod. The user may choose any length; there is NO
+length limit. NEVER save a video parameter preference unless the user
+EXPLICITLY says to save/remember it.
+
+**Video VAE note:** a VIDEO-format VAE (5-D conv weights, e.g. filenames like
+Qwen_Image-VAE) is CORRECT for a video generation (the video decoder needs
+it) — the "DO NOT USE for a Krea-2 image" warning applies to IMAGE
+generations only. When queuing a video model, queue its matching video VAE.
 
 ### 13.2 The decision algorithm (what you assemble)
 1. **Understand the goal** → subject, style, mood, framing, aspect, quantity.

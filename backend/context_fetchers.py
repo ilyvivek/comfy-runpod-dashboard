@@ -1325,6 +1325,17 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "models_search) BEFORE concluding the route is unavailable; never abandon a diffusion route for lack "
     "of companion URLs without first checking the library, and never choose a self-contained checkpoint "
     "route MERELY to avoid the companion fetch.",
+    "- create video(s) — VIDEO GENERATION (user mandate 2026-11-23): the image-creation route applies "
+    "verbatim (two rounds, model/settings fetches, then pod_state + queue_state LAST), plus: models_search "
+    "targeting a video-capable family (Wan 2.1 / Wan 2.2, MiniMax H3, or LTX-Video — detect the family "
+    "from the model FILENAME) with its companion text encoder + VAE when it is a diffusion model; "
+    "guidelines_section \"Workflow settings (steps / CFG / sampler / resolution)\" (the user's saved "
+    "VIDEO parameter preferences live there); "
+    "and models_search for video-capable LoRAs. VIDEO PARAMETER RULE (HARD RULE): use the user's SAVED "
+    "preference for every video parameter (length/duration, fps, resolution) where one exists; for any "
+    "parameter with NO saved preference that the user did not state, ASK the user in chat and WAIT before "
+    "planning — never start a video with a guessed parameter. NEVER save a video parameter preference "
+    "unless the user explicitly says to. The video job must carry \"frames\" and \"fps\" in its params.",
     "- use a character / body type: characters_and_body_types, reference_images, then character_get / body_type_get for the one the user means. "
     "This route ALSO applies when the request merely DESCRIBES a body or person in words (a shape, build, size, or look) "
     "without naming a saved definition — fetch characters_and_body_types FIRST and check for a match; if a saved "

@@ -1616,6 +1616,8 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 face_swap_reference=face_pod_name,
                 control_reference=control_pod_name,
                 face_identities=identity_pod_names,
+                frames=int(_p.get("frames") or 0),
+                fps=float(_p.get("fps") or 0.0),
             )
             logger.info("[Server] Generation from FRESH WORKFLOW built from the %d queued model(s) (no pre-existing workflow selected).", len(queued))
         else:
@@ -5621,6 +5623,8 @@ async def build_workflow_from_models(req: BuildWorkflowRequest) -> dict[str, Any
             height=int(params.get("height") or 0),
             seed=int(params.get("seed") or 0),
             denoise=float(params.get("denoise") or 1.0),
+            frames=int(params.get("frames") or 0),
+            fps=float(params.get("fps") or 0.0),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

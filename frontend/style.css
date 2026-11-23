@@ -2895,6 +2895,15 @@ body.resizing .topbar { transition: none; }
     transition: transform 0.25s cubic-bezier(0.2, 0.9, 0.3, 1), border-color 0.25s ease;
 }
 .msg-image img:hover { transform: scale(1.015); border-color: var(--border-bright); }
+.msg-image video {
+    display: block;
+    width: 100%;
+    max-width: 420px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: #000;
+    cursor: pointer;
+}
 .msg-image .msg-image-caption {
     margin-top: 8px;
     font-size: 11.5px;

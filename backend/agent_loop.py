@@ -2084,6 +2084,10 @@ async def _observe_generation(prompt_id: str, before_error: str) -> str:
             raise RuntimeError(f"Generation failed: {get_last_generation_error()}")
         after = newest_output()
         if after and after != before:
+            # VIDEO OUTPUTS (2026-11-23): a video generation's output is an
+            # .mp4 — say so instead of calling it an image.
+            if str(after).lower().endswith((".mp4", ".webm", ".mov", ".m4v")):
+                return f"Video saved: {after}"
             return f"Image saved: {after}"
         await asyncio.sleep(5)
     raise RuntimeError("Generation did not produce an output in time.")

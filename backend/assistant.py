@@ -463,6 +463,26 @@ hands the error to you to diagnose and fix (add_model with
                                                     assigns each image a short IMAGE ID the user can type in
                                                     feedback, and keeps the experiment history. The per-image
                                                     "intent" field is STILL REQUIRED and unchanged.
+                                                    VIDEO GENERATION (user mandate 2026-11-23): a video job is an
+                                                    enqueue_generation (or build_workflow) whose params ALSO carry
+                                                    "frames" (total frame count, a positive whole number) and
+                                                    "fps" (frames per second, a positive number). The backend then
+                                                    builds a text-to-video graph — the SAME model set rules apply
+                                                    (diffusion model + text encoder + vae, or a checkpoint; plus
+                                                    any LoRAs). Supported video model families (detected from the
+                                                    model FILENAME): Wan 2.1 / Wan 2.2, MiniMax H3, LTX-Video.
+                                                    Text-to-video ONLY for now — image-to-video is not supported
+                                                    yet, so never attach a reference picture to a video job.
+                                                    VIDEO PARAMETER RULE (user mandate 2026-11-23 — HARD RULE):
+                                                    for every video parameter — length/duration (frames or
+                                                    seconds), fps, and resolution (width/height) — use the
+                                                    user's SAVED preference when one exists. When a parameter has
+                                                    NO saved preference AND the user did not state it in their
+                                                    request, ASK the user in chat and WAIT for the answer BEFORE
+                                                    planning the generation. Do not guess a value and start. The
+                                                    user decides the length freely — there is NO length limit.
+                                                    NEVER save a video parameter preference unless the user
+                                                    EXPLICITLY says to save/remember it — never auto-save.
 - {"type": "edit", "target": "guidelines | knowledge | taste_profile | model:<filename>", "find": "exact existing text", "replace": "new text", "reason": "why", "episodes": ["optional-filename1.png"], "round": {"image": "filename.png", "predictions": {"criterion_key": "what you predicted"}, "verdict": "the user's own words", "agreements": {"criterion_key": "match|partial|miss"}, "self_score_notes": "what you got wrong and why"}}
                                                     — THE ONE MEMORY-EDIT ACTION (user mandate 2026-09-25). You may
                                                     ONLY edit text you were SHOWN, and "find" must be copied

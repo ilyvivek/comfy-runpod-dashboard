@@ -8148,11 +8148,26 @@ function appendInlineImageCards(files, imageIds) {
         if (!name || !url) continue;
         const card = document.createElement("div");
         card.className = "msg msg-image";
-        const img = document.createElement("img");
-        img.src = url;
-        img.alt = name;
-        img.loading = "lazy";
-        img.addEventListener("click", () => { openViewerByFilename(name).catch(() => {}); });
+        // VIDEO OUTPUTS (2026-11-23): an .mp4/.webm inline card is a <video>
+        // player, not an <img> — the click still opens the full viewer.
+        const isVideo = /\.(mp4|webm)$/i.test(name);
+        if (isVideo) {
+            const vid = document.createElement("video");
+            vid.src = url;
+            vid.title = name;
+            vid.muted = true;
+            vid.controls = true;
+            vid.preload = "metadata";
+            vid.addEventListener("click", () => { openViewerByFilename(name).catch(() => {}); });
+            card.appendChild(vid);
+        } else {
+            const img = document.createElement("img");
+            img.src = url;
+            img.alt = name;
+            img.loading = "lazy";
+            img.addEventListener("click", () => { openViewerByFilename(name).catch(() => {}); });
+            card.appendChild(img);
+        }
         const cap = document.createElement("div");
         cap.className = "msg-image-caption";
         const left = document.createElement("span");
@@ -8164,7 +8179,6 @@ function appendInlineImageCards(files, imageIds) {
         right.textContent = "✓ saved to gallery";
         cap.appendChild(left);
         cap.appendChild(right);
-        card.appendChild(img);
         card.appendChild(cap);
         // MENU (Mods_to_make.md line 11, 2026-10-02): the gallery tile menu,
         // placed OUTSIDE the image card, at the RIGHT border of the message.
