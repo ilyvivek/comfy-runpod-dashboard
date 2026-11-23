@@ -2700,17 +2700,18 @@ enqueue_generation) with THREE differences:
    presence of frames is what makes the job a video. The backend builds the
    text-to-video graph and returns an MP4 that appears in the chat and gallery
    like an image would.
-2. **The VideoHelperSuite pack is REQUIRED (HARD RULE, 2026-11-23 — seen
-   live):** every text-to-video graph ends in VHS_VideoCombine, which the
-   ComfyUI-VideoHelperSuite custom-node pack provides (URL
-   https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite). That pack is NOT
-   guaranteed on a new pod, even when the app's bake list includes it — the
-   boot only installs exactly the packs in the Custom Nodes box. A video plan
-   MUST therefore include "ComfyUI-VideoHelperSuite" in the build_workflow
-   custom_nodes list and confirm it is in the Custom Nodes box (add_custom_node
-   with that pack name and URL) before/at launch. When a video job fails with
-   "ComfyUI is missing ... VHS_VideoCombine", ADD the pack or confirm it is in
-   the Custom Nodes box, then re-launch the pod — never abandon the retry.
+2. **The VideoHelperSuite pack (HARD RULE, 2026-11-23):** every text-to-video
+   graph ends in VHS_VideoCombine, which the ComfyUI-VideoHelperSuite
+   custom-node pack provides (URL
+   https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite). The app ALWAYS installs this pack on every pod it launches (guarantee in runpod_manager.create_pod, 2026-11-23), so it is present at boot on app-launched pods. Still include
+   "ComfyUI-VideoHelperSuite" in the build_workflow custom_nodes list — it is
+   harmless and keeps the pack list complete. WHEN a video job fails with
+   "ComfyUI is missing ... VHS_VideoCombine" (a reused pod launched before the
+   guarantee): emit ONE add_custom_node action with pack
+   "ComfyUI-VideoHelperSuite" and url
+   https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite, then ONE
+   launch_pod to relaunch the pod with the pack, then STOP — never abandon the
+   retry.
 3. **Model set:** the same required-set rules apply — a diffusion model
    REQUIRES its text encoder AND vae queued; or a full checkpoint alone.
    LoRAs are optional. Do NOT attach a reference picture — image-to-video is

@@ -1392,6 +1392,19 @@ class RunPodManager:
             logger.warning("[PodManager] Refusing to create pod: a pod is already active or being created (pod=%s, status=%s, creating=%s).",
                            self.state.pod_id, self.state.status, self._creating)
             raise RuntimeError("A pod is already running or launching. Terminate it first — never launch two pods at once (double cost).")
+        # VIDEO PACK ALWAYS-INSTALL (fix 2026-11-23, seen live): the app's own
+        # text-to-video graphs end in VHS_VideoCombine, provided by the
+        # ComfyUI-VideoHelperSuite pack. A launch that omits it used to make
+        # every video job fail the custom-node pre-flight (409) and the
+        # self-correct AI proposed no fix. GUARANTEE the pack here — on EVERY
+        # pod launch (manual button AND AI agent) — so video generation works
+        # first try with no AI memory required. Baked images already carry it
+        # (image_builder.BAKED_CUSTOM_NODES), so the bootstrap skips the clone
+        # for those; this only costs one small clone on the base-image path.
+        _VIDEO_PACK_URL = "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite"
+        if _VIDEO_PACK_URL not in custom_nodes:
+            custom_nodes = [*custom_nodes, _VIDEO_PACK_URL]
+            logger.info("[PodManager] ComfyUI-VideoHelperSuite appended to the launch custom-nodes list (video pack always installed).")
         self._creating = True
         # CONCURRENT-ADD MERGE (fix 2026-09-24, seen live 23:41 run): models can
         # be queued WHILE this launch is starting (an agent plan's add_model

@@ -1768,9 +1768,10 @@ def build_workflow_from_models(
     # SaveImage. The pod's downloader already fetches "gifs"/"videos" outputs,
     # and the gallery + chat card already render .mp4 — only this graph was
     # missing. The VHS_VideoCombine node comes from the ComfyUI-VideoHelperSuite
-    # custom-node pack — NOT guaranteed baked on a new pod, so the AI plan must
-    # carry that pack in the workflow's custom_nodes (seen live 2026-11-23: a
-    # video job failed pre-flight with VHS_VideoCombine missing).
+    # custom-node pack — the app ALWAYS appends that pack to EVERY pod launch
+    # (runpod_manager.create_pod, 2026-11-23) so it is installed at boot; seen
+    # live 2026-11-23: a video job failed pre-flight with VHS_VideoCombine
+    # missing when the pack had been omitted from the launch.
     #
     # EVERY node name and input below was verified 2026-11-23 against ComfyUI
     # master + VideoHelperSuite source (AGENTS.md 13 — never invent

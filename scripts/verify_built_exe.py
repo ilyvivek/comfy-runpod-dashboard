@@ -165,6 +165,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("time-lock 24-hour window (2026-10-02)", "WINDOW CHANGED TO 24 HOURS", "string"),
     ],
     "backend.runpod_manager": [
+        # 2026-11-23 (video first-try fix): every pod launch now appends the
+        # VideoHelperSuite pack so the video graphs' VHS_VideoCombine is always
+        # installed at boot (the 409-into-empty-self-correct failure, seen live).
+        ("video pack always-install (2026-11-23)", "video pack always installed", "string"),
         # 2026-10-02 (Mods_to_make.md line 17): terminate EVERY pod on the
         # account (session + strays) on app close / the 9pm lock.
         ("terminate-all-pods (2026-10-02)", "terminate_all_pods", "name"),
@@ -367,6 +371,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-10-02 (reference-image feature): the agent carries the user's
         # attached reference image into every generation.
         ("reference-image server state (2026-10-02)", "_server_reference_image", "name"),
+        # 2026-11-23 (video first-try fix): the self-correct prompt now tells the
+        # AI to fix a missing custom node with add_custom_node + launch_pod instead
+        # of looping on fetches (the empty-reply failure, seen live).
+        ("self-correct missing-node fix (2026-11-23)", "ComfyUI is missing a custom node the workflow needs", "string"),
         # 2026-10-02 ("images with other people"): the agent carries the ORDERED
         # list of real people into every generation of the run.
         ("face-identities server state (2026-10-02)", "_server_face_identities", "name"),
@@ -544,6 +552,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.assistant": [
         # 2026-10-02 (Mods_to_make.md line 23): exact OpenRouter token usage.
         ("usage summary (2026-10-02)", "_usage_summary", "name"),
+        # 2026-11-23 (video first-try fix): the Tier 0 VIDEO PACK REQUIREMENT now
+        # states the app always installs the pack and gives the exact self-correct
+        # action (add_custom_node + launch_pod + STOP) for a reused pod.
+        ("tier0 video pack requirement (2026-11-23)", "VIDEO PACK REQUIREMENT (HARD RULE):", "string"),
         # 2026-10-02 ("images with other people"): the LIVE Tier 0 now teaches the
         # four ways a picture can be used plus the multi-person rule. These are
         # markers for the Tier 0 text specifically (NOT the dead legacy strings).
@@ -1507,6 +1519,9 @@ def main() -> int:
         # waited forever. Source bundled as data.
         ("backend/pod_status_helper.py", "POST-LAUNCH MODEL DOWNLOAD (user mandate 2026-08-25)"),
         ("dist/assistant_knowledge.md", "NO EXAMPLES IN THE INSTRUCTIONS"),
+        # 2026-11-23 (video first-try fix): the knowledge mirror states the app
+        # ALWAYS installs the VideoHelperSuite pack on every pod launch.
+        ("dist/assistant_knowledge.md", "The app ALWAYS installs this pack on every pod it launches"),
         # 2026-09-30 (Approve-All failure, seen live 16:57): the knowledge
         # manual carries the head-line-not-editable rule (falls back to the
         # bundled template when the dist copy is missing).
