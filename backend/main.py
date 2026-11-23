@@ -435,6 +435,17 @@ async def _relay_live_download(data: dict[str, Any]) -> None:
         # the consecutive-stall chain for their URLs.
         for _d in done:
             _record_download_observation(_d.get("name"), False)
+        # PERSIST THE REAL SIZES (fix 2026-11-23, seen live): live downloads
+        # (the post-boot downloader) also carry the REAL file size — record it
+        # so the next launch sizes the disk from exact values (the checkpoint's
+        # real 20 GB was never persisted, only the boot-stage files were).
+        try:
+            from backend.recipe_library import record_model_sizes
+            _sizes = {d.get("name"): float(d.get("downloaded_mb") or 0.0) for d in done if d.get("name") and d.get("downloaded_mb") and float(d.get("downloaded_mb") or 0.0) > 0}
+            if _sizes:
+                record_model_sizes(_sizes)
+        except Exception as _sz_exc:
+            logger.info("[Server] Could not persist live-download sizes (%s) — sizing only, launch continues.", _sz_exc)
     if failed:
         logger.error("[Server] Live download FAILED: %s — these files will be MISSING on the pod.", ", ".join(f.get("name") for f in failed))
         # AUTO-URL-REPAIR (2026-09-21, user mandate): same as boot failures —
