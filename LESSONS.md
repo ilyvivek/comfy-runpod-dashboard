@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-24** - Civitai upload investigation (Verified legacy Civitai REST upload is dead; MCP upload+create_post cannot attach models (strict schema); confirmed only the real civitai.com web form can attach models. Handed off to new chat: build a TamperMonkey bridge driving the logged-in Chrome in background + one-time manual recording pass.)
 - **2026-11-23** - THE MODS NOW BATCH (Implemented the Now: mods - image-viewer preload and inline image menu (already committed in a39d39a), queue-panel scroll, and AI instructions: state video params, auto image-to-video first frame (generation-queue bridge), app/pod state always the last fetch, seed fixed for variable tests but changeable to stress-test a liked result. Exe rebuilt (ALL MARKERS IN BUNDLE); code committed 3dfd605. Reported the To verify audits; Mods_to_make.md reorganised but left uncommitted.)
 - **2026-11-23** - Approve-All skip fix + open-questions edit-shape (Stopped Approve All silently skipping open-question and model-append cards; accepted op append; tightened the open-questions edit-shape rule; manually applied the three lost experiment edits.)
 - **2026-11-23** - IMAGE-TO-VIDEO FROM GENERATED IMAGES (the animate button and the reference recipe bridge, both verified in the app; real cost $0.199394 / 86 steps / 93.7% cache hit)
@@ -46,6 +47,9 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **Legacy Civitai POST /api/v1/images is dead (returns GET feed) - use MCP upload_image+create_post**
+- **MCP create_post is strict (single modelVersionId, no meta/nsfw) - models only attach via the real web form's client parser**
+- **A1111 parameters chunk with real hashes gets dumped into the prompt field, NOT attached as models**
 - **CONCURRENT-WRITER SWEEP: a prior session's close-out --files commit swept this session's uncommitted frontend/app.js edits into a39d39a, a fresh instance of rule 12.1#15**
 - **DEEP-INDENT PROMPT EDITS: a 52-space-indent block fails on guessed whitespace - dump exact bytes first, or rewrite the block by line index in a tiny script that reuses the file's own indent**
 - **The close-out script stages EVERY path in --files and commits it, so listing a code file (e.g. frontend/app.js) sweeps a CONCURRENT writer uncommitted hunks into your close-out commit - seen live 2026-11-24 (a viewer/gallery app.js change landed in the retrospective commit)**
@@ -215,4 +219,7 @@ REAL COST: $0.199394 / 86 steps / 93.7% cache hit (user-supplied).
 
 
 ## 2026-11-23 - THE MODS NOW BATCH
+
+
+## 2026-11-24 - Civitai upload investigation
 
