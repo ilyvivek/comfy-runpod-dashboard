@@ -1441,11 +1441,13 @@ async def edit_workflow(req: WorkflowEditRequest) -> dict[str, Any]:
 
 # ------------------------------------------------------------- node schemas
 
-async def _pod_node_input_names(class_type: str) -> set[str] | None:
-    """The INPUT names the INSTALLED pod accepts for one ComfyUI node class.
+async def _pod_node_schema(class_type: str) -> tuple[set[str], dict[str, dict[str, Any]]] | None:
+    """The pod's input NAMES for one ComfyUI node class, plus its autogrow groups.
 
+    Returns (names, groups) where `groups` maps an autogrow GROUP id (e.g.
+    "ref_images") to its template {"prefix": "ref_image_", "min": 0, "max": 9}.
     Returns None when the pod cannot be asked (no pod URL / HTTP error / bad
-    JSON), and an EMPTY set when the pod does not have the node at all.
+    JSON), and an EMPTY name set when the pod does not have the node at all.
 
     WHY (seen live 2026-11-24): a pod baked from an older ComfyUI image served a
     MiniMaxH3ReferenceToVideo whose execute() had no `ref_image_1`, so a graph
@@ -1465,22 +1467,41 @@ async def _pod_node_input_names(class_type: str) -> set[str] | None:
             resp = await hc.get(f"{base}/api/object_info/{_quote(class_type, safe='')}")
         if resp.status_code == 404:
             logger.warning("[Server] The pod does NOT have the node %s — the video graph will use the fallback shape.", class_type)
-            return set()
+            return set(), {}
         if resp.status_code != 200:
             logger.warning("[Server] Node schema probe for %s returned HTTP %d — using the graph as built.", class_type, resp.status_code)
             return None
         schema = (resp.json() or {}).get(class_type) or {}
         inputs = schema.get("input") or {}
         names: set[str] = set()
+        groups: dict[str, dict[str, Any]] = {}
         for section in ("required", "optional"):
-            names.update((inputs.get(section) or {}).keys())
+            for name, spec in (inputs.get(section) or {}).items():
+                names.add(name)
+                # An autogrow input is a GROUP the pod fills from its OWN slot
+                # inputs (<prefix>1, <prefix>2, ...); the group id itself is
+                # NOT an image input (ComfyUI's Autogrow.TemplatePrefix).
+                if isinstance(spec, list) and len(spec) >= 2 and isinstance(spec[1], dict):
+                    template = spec[1].get("template")
+                    if isinstance(template, dict) and template.get("prefix"):
+                        groups[name] = {
+                            "prefix": str(template.get("prefix")),
+                            "min": int(template.get("min") or 0),
+                            "max": int(template.get("max") or 0),
+                        }
         if not names:
             logger.warning("[Server] Node schema probe for %s returned no inputs — using the graph as built.", class_type)
             return None
-        return names
+        return names, groups
     except Exception as exc:
         logger.warning("[Server] Node schema probe for %s failed (%s) — using the graph as built.", class_type, exc)
         return None
+
+
+async def _pod_node_input_names(class_type: str) -> set[str] | None:
+    """The INPUT names the INSTALLED pod accepts for one ComfyUI node class."""
+    probed = await _pod_node_schema(class_type)
+    return None if probed is None else probed[0]
 
 
 # Input names the same picture input has had across ComfyUI H3 builds, best first.
@@ -1488,6 +1509,10 @@ async def _pod_node_input_names(class_type: str) -> set[str] | None:
 # `ref_videos`/`ref_audios` beside it and an `audio_vae` input), NOT `ref_image_1`.
 _MM_REF_IMAGE_KEYS = ("ref_image_1", "reference_image_1", "ref_image", "reference_image",
                       "ref_images", "reference_images", "image_1", "image")
+# Picture inputs that are AUTOGROW GROUPS (filled from <prefix>N slot inputs),
+# never a single image connection. Passing a link to one of these passes the
+# node a raw tensor (seen live 2026-11-24).
+_MM_REF_IMAGE_GROUPS = ("ref_images", "reference_images")
 _MM_GUIDE_IMAGE_KEYS = ("image", "guide_image", "image_1")
 
 
@@ -1564,22 +1589,55 @@ async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, 
     image_key = next((k for k in ref_inputs if k in _MM_REF_IMAGE_KEYS), None)
     image_link = ref_inputs.get(image_key) if image_key else None
 
-    names = await _pod_node_input_names("MiniMaxH3ReferenceToVideo")
-    if names is not None:
+    probed = await _pod_node_schema("MiniMaxH3ReferenceToVideo")
+    if probed is not None:
+        names, groups = probed
         if not names:
             return _minimax_legacy_graph(workflow, ref_id, ref_inputs, image_link)
         if image_key and image_key in names:
             logger.info("[Server] The pod's MiniMaxH3ReferenceToVideo accepts '%s' — the video graph is unchanged.", image_key)
         else:
             target = next((k for k in _MM_REF_IMAGE_KEYS if k in names), None)
-            if target and image_link is not None:
+            group = groups.get(target) if target else None
+            if target and image_link is not None and group:
+                # The pod's picture input is an AUTOGROW GROUP: the node's
+                # execute() reads a DICT of slots (ref_images={"ref_image_1":
+                # ...}), and ComfyUI builds that dict from the group's own slot
+                # inputs (comfy_api/latest/_io.py: Autogrow.TemplatePrefix +
+                # parse_class_inputs). Handing the GROUP id a raw LoadImage
+                # link passes the node a single tensor and it crashes on
+                # `(ref_images or {})` — "Boolean value of Tensor with more than
+                # one value is ambiguous" (seen live 2026-11-24). Send the
+                # picture under the pod's OWN first slot instead.
+                if int(group.get("min") or 0) > 1:
+                    logger.warning(
+                        "[Server] The pod's MiniMaxH3ReferenceToVideo needs at least %d reference picture(s) in '%s' "
+                        "but this job supplies one — falling back to the first_frame graph so the video still generates.",
+                        group["min"], target,
+                    )
+                    return _minimax_legacy_graph(workflow, ref_id, ref_inputs, image_link)
+                slot = f"{group['prefix']}1"
+                ref_inputs[slot] = image_link
+                if image_key and image_key != slot:
+                    ref_inputs.pop(image_key, None)
+                if "audio_vae" in names:
+                    audio_loader = next(
+                        (nid for nid, n in workflow.items()
+                         if isinstance(n, dict) and n.get("class_type") == "VAELoader"
+                         and "audio_vae" in str((n.get("inputs") or {}).get("vae_name") or "")),
+                        None,
+                    )
+                    if audio_loader:
+                        ref_inputs.setdefault("audio_vae", [audio_loader, 0])
+                ref_node["inputs"] = ref_inputs
+                logger.info(
+                    "[Server] The pod's MiniMaxH3ReferenceToVideo fills '%s' from its slot '%s' (not '%s') — rewired the picture into that slot.",
+                    target, slot, image_key or "?",
+                )
+            elif target and image_link is not None and target not in _MM_REF_IMAGE_GROUPS:
                 ref_inputs[target] = image_link
                 if image_key:
                     ref_inputs.pop(image_key, None)
-                if target.endswith("images") and "audio_vae" in names:
-                    # The plural-reference build also takes the audio VAE on the
-                    # node itself; the graph already loads it at node 12.
-                    ref_inputs.setdefault("audio_vae", ["12", 0])
                 ref_node["inputs"] = ref_inputs
                 logger.info(
                     "[Server] The pod's MiniMaxH3ReferenceToVideo names the picture input '%s' (not '%s') — renamed it in the graph.",

@@ -760,6 +760,25 @@ class GenerationQueue:
         from backend.recipe_library import build_workflow_from_models
         if not job.models or not runpod_manager.state.proxy_base_url:
             return
+        # VIDEO JOBS (seen live 2026-11-24): the warmup builds a tiny
+        # text-to-image graph from the queued models, but a MiniMax H3 video
+        # checkpoint carries NO CLIP, so ComfyUI rejected the warmup with
+        # "clip input is invalid: None" — it never warmed anything. A video
+        # job's own graph loads its models, so skipping the warmup is the
+        # honest behaviour; the real generation is unaffected.
+        _frames = int((job.params or {}).get("frames") or 0)
+        _video_model = any(
+            marker in str(m.get("filename") or "").lower()
+            for m in (job.models or [])
+            for marker in ("minimax_h3", "wan2", "ltx-video", "ltxv")
+        )
+        if _frames > 0 or _video_model:
+            logger.info(
+                "[GenQueue] Warmup skipped: %s — a text-to-image warmup cannot preload a video graph "
+                "(the video checkpoint carries no CLIP); the real video graph loads its own models.",
+                f"{_frames}-frame video job" if _frames > 0 else "a video checkpoint is queued",
+            )
+            return
         try:
             graph = build_workflow_from_models(
                 models=[dict(m) for m in job.models],
