@@ -941,15 +941,35 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                     _s = list(_a.get("models") or [])
                     if not _s:
                         continue
-                    _p = _a.get("params") or {}
+                    _p = _a.get("params")
+                    if not isinstance(_p, dict):
+                        _p = {}
+                        _a["params"] = _p
                     try:
                         _w, _h = int(_p.get("width") or 0), int(_p.get("height") or 0)
                         _fr = int(_p.get("frames") or 0)
                     except (TypeError, ValueError):
                         _w = _h = _fr = 0
+                    # LONG-VIDEO SEGMENTATION (2026-11-24, user mandate): size
+                    # the GPU for ONE segment, not the whole clip, and remember
+                    # the split on the action so the enqueued job and the graph
+                    # builder use the SAME number (see backend/video_segments).
+                    _fr_eff = _fr
+                    if _fr > 0 and "_video_segment_frames" not in _p:
+                        try:
+                            from backend.video_segments import plan_segment_frames as _plan_seg
+                            await runpod_manager._resolve_floor_sizes([_s])
+                            _seg = _plan_seg(_s, _w, _h, _fr)
+                            if _seg:
+                                _p["_video_segment_frames"] = int(_seg)
+                                _fr_eff = int(_seg)
+                        except Exception as _seg_exc:
+                            logger.info("[AgentLoop] Video segmentation planning skipped (%s) — the clip generates in one shot.", _seg_exc)
+                    elif _fr > 0:
+                        _fr_eff = int(_p.get("_video_segment_frames") or _fr)
                     _sets.append(_s)
                     _res.append((_w, _h) if _w > 0 and _h > 0 else None)
-                    _frl.append(_fr if _fr > 0 else None)
+                    _frl.append(_fr_eff if _fr_eff > 0 else None)
                 if _sets:
                     per_job_sets = _sets
                     per_job_resolutions = _res

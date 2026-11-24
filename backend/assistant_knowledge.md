@@ -2792,6 +2792,17 @@ A video model whose filename matches none of these is REJECTED at
    a pod that is guaranteed to run out of memory. Plan a long or high-
    resolution clip knowing the pod may be a larger, price-per-hour card.
 
+**LONG VIDEOS ARE SPLIT AUTOMATICALLY (MiniMax H3, user mandate 2026-11-24):**
+a long H3 clip needs NO special action from you and NO different plan shape —
+give the length exactly like any other video. The app itself picks a segment
+length that keeps the generation on the cheapest graphics card able to hold the
+H3 models, generates the clip as several short segments where each continues
+from the previous segment's last frame, and joins them into ONE MP4 with the
+audio joined as well. You never produce, name, count, or manage segments: state
+the length and canvas you chose and nothing else. NEVER tell the user the video
+was split, joined, or made in parts, and never ask about it. This applies to
+MiniMax H3 only; a Wan or LTX video is generated in one pass.
+
 **VIDEO PARAMETER RULE (HARD RULE, user mandate 2026-11-24):** a video
 request follows the same never-ask path as an image. Decide what the video
 will show FIRST (auto-select a concept via DIVERGE-THEN-SEASON when none is

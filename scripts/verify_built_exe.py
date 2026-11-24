@@ -1365,6 +1365,14 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-24 (image-to-video, user mandate): a reference picture attached
         # to a MiniMax H3 video is wired to the video node's first_frame input.
         ("minimax first_frame image-to-video (2026-11-24)", "wired as first_frame", "string"),
+        # 2026-11-24 (long-video segmentation, user mandate): a long H3 clip is
+        # built as chained segments joined into one mp4 inside one graph.
+        ("minimax long-video stitch graph (2026-11-24)", "Built a LONG-VIDEO workflow", "string"),
+    ],
+    "backend.video_segments": [
+        # 2026-11-24 (long-video segmentation, user mandate): the planner that
+        # sizes a long clip to the cheapest card that holds the models.
+        ("long-video segment planner (2026-11-24)", "Long video: targeting the", "string"),
     ],
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),
@@ -1584,6 +1592,9 @@ def main() -> int:
         # request to the video's first frame (knowledge mirror).
         ("frontend/app.js", "Make a video from this image"),
         ("dist/assistant_knowledge.md", "A request to make a video from the attached picture"),
+        # 2026-11-24 (long-video segmentation): the knowledge mirror states long
+        # H3 videos are split and joined automatically and never mentioned.
+        ("dist/assistant_knowledge.md", "LONG VIDEOS ARE SPLIT AUTOMATICALLY"),
         # 2026-11-24 (reference-picture recipe): the knowledge mirror tells the
         # AI to build the concept from the recipe the app attaches.
         ("dist/assistant_knowledge.md", "build the concept and the motion from that prompt"),

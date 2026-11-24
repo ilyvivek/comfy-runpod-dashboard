@@ -194,6 +194,33 @@ class GenerationQueue:
             control_reference=str(control_reference or ""),
             face_identities=_identities,
         )
+        # LONG-VIDEO SEGMENTATION (2026-11-24, user mandate): a long H3 video is
+        # generated as several short segments that each fit a CHEAPER card (see
+        # backend/video_segments). Compute the per-segment frame count ONCE here
+        # and remember it on the job params; the launch VRAM floor and the graph
+        # builder both read this ONE value, so they can never disagree. Sizes are
+        # resolved first so the target card is based on the REAL weights (a 26 GB
+        # text encoder must not be estimated at 5 GB). Any failure leaves the
+        # clip as a normal one-shot generation.
+        try:
+            _seg_frames = int(job.params.get("frames") or 0)
+        except (TypeError, ValueError):
+            _seg_frames = 0
+        if _seg_frames > 0 and "_video_segment_frames" not in job.params:
+            try:
+                from backend.runpod_manager import runpod_manager
+                from backend.video_segments import plan_segment_frames
+                await runpod_manager._resolve_floor_sizes([job_models])
+                _seg_w = int(job.params.get("width") or 0)
+                _seg_h = int(job.params.get("height") or 0)
+                _seg = plan_segment_frames(job_models, _seg_w, _seg_h, _seg_frames)
+                if _seg:
+                    job.params["_video_segment_frames"] = int(_seg)
+            except Exception as _seg_exc:
+                logger.info(
+                    "[GenQueue] Video segmentation planning skipped for %s (%s) — the clip generates in one shot.",
+                    job.job_id, _seg_exc,
+                )
         # DUPLICATE-JOB GUARD REMOVED (user mandate 2026-09-24, Mods_to_make.md
         # "Now"): the app must NEVER block a generation for reusing a prompt +
         # model set. A duplicate when there should not be one is a failure of

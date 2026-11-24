@@ -1494,6 +1494,7 @@ def build_workflow_from_models(
     validate_resolution: bool = True,
     frames: int = 0,
     fps: float = 0.0,
+    segment_frames: int = 0,
 ) -> dict[str, Any]:
     """Build a FRESH text2img (or text2video when frames>0) API-format graph
     from the EXACT queued model files.
@@ -1932,6 +1933,100 @@ def build_workflow_from_models(
             graph["28"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["3", 0], "vae": ["12", 0]}}
             model_ref = ["26", 0]
             _pos, _neg, _latent = ["25", 0], ["27", 0], ["25", 1]
+            # LONG-VIDEO SEGMENTATION (2026-11-24, user mandate): when the app
+            # planned a per-segment frame count SMALLER than the whole clip
+            # (see backend/video_segments.plan_segment_frames), the clip is
+            # generated as N SHORT SEGMENTS CHAINED INSIDE THIS ONE GRAPH —
+            # segment 2 starts from segment 1's LAST frame, and so on — then
+            # every segment's frames (ImageBatch) and audio (AudioConcat) are
+            # concatenated and written as ONE mp4. The user asked for one long
+            # video; they see one job and one file. Each segment's sampler
+            # working set stays small, so a long clip stays on a CHEAPER card
+            # instead of being forced onto an 80 GB one. H3 only (the app's only
+            # step up below.
+            _seg = int(segment_frames or 0)
+            if _seg <= 0 and _frames > 0:
+                try:
+                    from backend.video_segments import plan_segment_frames as _plan_seg
+                    _seg = int(_plan_seg(models, width, height, _frames) or 0)
+                except Exception as _plan_exc:
+                    logger.info("[RecipeLib] Long-video planning skipped (%s) — the clip generates in one shot.", _plan_exc)
+            if 0 < _seg < _frames:
+                import math as _seg_math
+                _n = max(1, int(_seg_math.ceil(_frames / _seg)))
+                _total = _n * _seg
+                _prev_img_ref = ["20", 0] if _mm_i2v else None
+                _img_chain: list[Any] | None = None
+                _aud_chain: list[Any] | None = None
+                for _i in range(_n):
+                    _b = 200 + _i * 10
+                    _n_i2v, _n_zero, _n_smp, _n_dec, _n_aud = (
+                        str(_b), str(_b + 1), str(_b + 2), str(_b + 3), str(_b + 4),
+                    )
+                    graph[_n_i2v] = {
+                        "class_type": "MiniMaxH3ImageToVideo",
+                        "inputs": {
+                            "clip": clip_ref, "vae": vae_ref, "prompt": prompt,
+                            "width": width, "height": height, "length": _seg,
+                        },
+                    }
+                    if _prev_img_ref is not None:
+                        graph[_n_i2v]["inputs"]["first_frame"] = _prev_img_ref
+                    graph[_n_zero] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": [_n_i2v, 0]}}
+                    graph[_n_smp] = {
+                        "class_type": "KSampler",
+                        "inputs": {
+                            "seed": int(seed) + _i, "steps": _steps, "cfg": _cfg,
+                            "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0,
+                            "model": model_ref, "positive": [_n_i2v, 0], "negative": [_n_zero, 0],
+                            "latent_image": [_n_i2v, 1],
+                        },
+                    }
+                    graph[_n_dec] = {"class_type": "VAEDecode", "inputs": {"samples": [_n_smp, 0], "vae": vae_ref}}
+                    graph[_n_aud] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": [_n_smp, 0], "vae": ["12", 0]}}
+                    if _img_chain is None:
+                        _img_chain = [_n_dec, 0]
+                        _aud_chain = [_n_aud, 0]
+                    else:
+                        _ib = str(500 + _i)
+                        graph[_ib] = {
+                            "class_type": "ImageBatch",
+                            "inputs": {"image1": _img_chain, "image2": [_n_dec, 0]},
+                        }
+                        _img_chain = [_ib, 0]
+                        _ab = str(600 + _i)
+                        graph[_ab] = {
+                            "class_type": "AudioConcat",
+                            "inputs": {"audio1": _aud_chain, "audio2": [_n_aud, 0], "direction": "after"},
+                        }
+                        _aud_chain = [_ab, 0]
+                    if _i < _n - 1:
+                        _n_last = str(_b + 5)
+                        graph[_n_last] = {
+                            "class_type": "ImageFromBatch",
+                            "inputs": {"image": [_n_dec, 0], "batch_index": -1, "length": 1},
+                        }
+                        _prev_img_ref = [_n_last, 0]
+                graph["9"] = {
+                    "class_type": "VHS_VideoCombine",
+                    "inputs": {
+                        "images": _img_chain,
+                        "frame_rate": _fps,
+                        "loop_count": 0,
+                        "filename_prefix": "ComfyRunPod",
+                        "format": "video/h264-mp4",
+                        "pingpong": False,
+                        "save_output": True,
+                        "audio": _aud_chain,
+                    },
+                }
+                logger.info(
+                    "[RecipeLib] Built a LONG-VIDEO workflow: %d H3 segment(s) of %d frame(s) "
+                    "(requested %d, delivered %d) chained last-frame->first-frame; frames+audio "
+                    "concatenated and written as ONE mp4.",
+                    _n, _seg, _frames, _total,
+                )
+                return graph
         else:
             graph["6"] = {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": clip_ref}}
             graph["7"] = {"class_type": "CLIPTextEncode", "inputs": {"text": negative_prompt, "clip": clip_ref}}

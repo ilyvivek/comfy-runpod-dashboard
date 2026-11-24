@@ -1134,9 +1134,13 @@ async def pod_start(req: PodStartRequest) -> dict[str, Any]:
                     _fr = int(_p.get("frames") or 0)
                 except (TypeError, ValueError):
                     _w = _h = _fr = 0
+                # LONG-VIDEO SEGMENTATION (2026-11-24): size the GPU for ONE
+                # segment when the enqueue path stored a per-segment frame count
+                # (backend/video_segments), so a long clip stays on a cheap card.
+                _fr_eff = int(_p.get("_video_segment_frames") or 0) or _fr
                 _sets.append(_s)
                 _res.append((_w, _h) if _w > 0 and _h > 0 else None)
-                _frl.append(_fr if _fr > 0 else None)
+                _frl.append(_fr_eff if _fr_eff > 0 else None)
             if _sets:
                 per_job_sets = _sets
                 per_job_resolutions = _res
@@ -1664,6 +1668,11 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 face_identities=identity_pod_names,
                 frames=int(_p.get("frames") or 0),
                 fps=float(_p.get("fps") or 0.0),
+                # LONG-VIDEO SEGMENTATION (2026-11-24, user mandate): the
+                # per-segment frame count planned at enqueue time. The graph
+                # builder splits the clip into that many-frame segments chained
+                # last-frame->first-frame and joins them into ONE mp4.
+                segment_frames=int(_p.get("_video_segment_frames") or 0),
             )
             logger.info("[Server] Generation from FRESH WORKFLOW built from the %d queued model(s) (no pre-existing workflow selected).", len(queued))
         else:
