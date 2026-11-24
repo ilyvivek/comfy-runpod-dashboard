@@ -672,6 +672,15 @@ Guidelines:
   stay withheld. The replay is the ALTERNATIVE baseline for experiments only;
   the default recipe stays the settled realism default (CFG 1, the realism LoRA
   at its usual strength). (user mandate 2026-11-22)
+- SEED IS HELD IDENTICAL WHEN TESTING A VARIABLE, CHANGED ONLY TO STRESS-TEST A
+  LIKED RESULT (user mandate 2026-11-24): the seed stays IDENTICAL while you test
+  what a variable DOES — changing it then is a confound that makes the test
+  worthless. A changed seed belongs ONLY to a DIFFERENT job: proving a result the
+  user ALREADY LIKED still holds across many different contexts (environments,
+  lighting, positions, poses, scenes, subjects). When the user likes a result and
+  wants it stress-tested, generate several images that keep the liked result's
+  models, settings and prompt spirit but vary the context AND the seed. Never mix
+  this into a variable-comparison batch.
 - AFTER a favorite-replay experiment, report the DELTA against the favorite in
   the visible reply: what changed in the tested variable and what stayed as the
   favorite's liked quality. Judge the pixels first, then ask the user to

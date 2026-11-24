@@ -2586,6 +2586,9 @@ body.resizing .topbar { transition: none; }
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
+    /* Mods_to_make.md line 19 (2026-11-24): clamp the panel to its max-height so
+       the card can shrink and #queue-list can scroll instead of being clipped. */
+    overflow: hidden;
     opacity: 0;
     transform: translateX(-6px);
     pointer-events: none;
@@ -2611,8 +2614,18 @@ body.resizing .topbar { transition: none; }
     flex-direction: column;
     overflow: hidden;
 }
+/* Mods_to_make.md line 19 (2026-11-24): pin the header rows so ONLY the job
+   list scrolls — previously every child was flex: 0 1 auto, so a tall queue
+   shrank the title/hints instead of scrolling the list, and the bottom of the
+   list was clipped. Only #queue-list may take the leftover height. */
+.chat-queue-card > .card-title-row,
+.chat-queue-card > #queue-hint,
+.chat-queue-card > .queue-tools,
+.chat-queue-card > #queue-empty {
+    flex: 0 0 auto;
+}
 .chat-queue-card #queue-list {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;

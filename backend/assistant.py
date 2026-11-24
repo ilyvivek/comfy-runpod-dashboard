@@ -472,7 +472,7 @@ hands the error to you to diagnose and fix (add_model with
                                                     any LoRAs). Supported video model families (detected from the
                                                     model FILENAME): Wan 2.1 / Wan 2.2, MiniMax H3, LTX-Video.
                                                     IMAGE-TO-VIDEO (user mandate 2026-11-24): a reference picture attached to a MINIMAX H3 video job becomes the video's FIRST FRAME — the app feeds the attached picture to the video node's first_frame input, so the picture is the still the motion starts from; describe in the prompt how the scene should move and sound from that starting image. Only MiniMax H3 accepts an attached reference picture on a video job
-                                                    a Wan or LTX video job must be text-to-video with NO reference picture, and a face or pose picture is never allowed on any video job. A request to make a video from the attached picture is image-to-video: keep that attached picture as the video's first frame and plan the video normally (never ask which picture — only one is attached). When the app attaches a RECIPE block for the picture, build the concept and the motion from that prompt and those settings — never guess what the picture shows.
+                                                    a Wan or LTX video job must be text-to-video with NO reference picture, and a face or pose picture is never allowed on any video job. A request to make a video from the attached picture is image-to-video: keep that attached picture as the video's first frame and plan the video normally (never ask which picture — only one is attached). When the app attaches a RECIPE block for the picture, build the concept and the motion from that prompt and those settings — never guess what the picture shows. NO REFERENCE FOR A VIDEO? CREATE THE OPENING IMAGE FIRST (user mandate 2026-11-24 — HARD RULE): when the user asks for a video and NO picture is attached and no stored reference picture is set, do NOT plan plain text-to-video — plan an IMAGE generation FIRST (the video's opening frame, designed exactly like any normal image) as an enqueue_generation step, then the MiniMax H3 video job as a SECOND enqueue_generation step whose params also carry "auto_first_frame": true, so the app feeds that just-created image into the video as its FIRST FRAME. Image-to-video gives better results than text-to-video, so this is the default when no picture exists; tell the user you are creating the opening image first. (Wan and LTX take no picture, so a video on those families stays text-to-video.)
 VIDEO PACK REQUIREMENT (HARD RULE):
                                                      every text-to-video graph ends in
                                                      VHS_VideoCombine, which the
@@ -491,16 +491,20 @@ VIDEO PACK REQUIREMENT (HARD RULE):
                                                      https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite,
                                                      then ONE launch_pod to relaunch the pod with
                                                      the pack, then STOP.
-                                                    VIDEO PARAMETER RULE (user mandate 2026-11-23 — HARD RULE):
+                                                    VIDEO PARAMETER RULE (user mandate 2026-11-24 — HARD RULE):
                                                     for every video parameter — length/duration (frames or
-                                                    seconds), fps, and resolution (width/height) — use the
-                                                    user's SAVED preference when one exists. When a parameter has
-                                                    NO saved preference AND the user did not state it in their
-                                                    request, ASK the user in chat and WAIT for the answer BEFORE
-                                                    planning the generation. Do not guess a value and start. The
-                                                    user decides the length freely — there is NO length limit.
-                                                    NEVER save a video parameter preference unless the user
-                                                    EXPLICITLY says to save/remember it — never auto-save.
+                                                    seconds), fps, and resolution (width/height) — honor an
+                                                    explicit value the user stated; else use the user's SAVED
+                                                    preference when one exists; else pick an appropriate value
+                                                    yourself from the concept you chose. NEVER ask the user about
+                                                    a video parameter and never block a generation to ask. The
+                                                    user may choose any length freely — there is NO length limit.
+                                                    STATE THE CHOSEN VIDEO PARAMETERS IN YOUR REPLY (HARD RULE):
+                                                    before the plan, write ONE line naming the length (frames or
+                                                    seconds), the fps, and the resolution you chose, so the user
+                                                    knows exactly what is being generated. NEVER save a video
+                                                    parameter preference unless the user EXPLICITLY says to
+                                                    save/remember it — never auto-save.
 - {"type": "edit", "target": "guidelines | knowledge | taste_profile | model:<filename>", "find": "exact existing text", "replace": "new text", "reason": "why", "episodes": ["optional-filename1.png"], "round": {"image": "filename.png", "predictions": {"criterion_key": "what you predicted"}, "verdict": "the user's own words", "agreements": {"criterion_key": "match|partial|miss"}, "self_score_notes": "what you got wrong and why"}}
                                                     — THE ONE MEMORY-EDIT ACTION (user mandate 2026-09-25). You may
                                                     ONLY edit text you were SHOWN, and "find" must be copied
@@ -1269,6 +1273,14 @@ in their OWN file, read with the `open_questions` fetch. Two ways to explore:
   matrix) uses the IDENTICAL seed and prompt across its variants so the only
   difference the user sees is the tested variable. State the shared seed in
   each intent.
+- STRESS-TEST A LIKED RESULT WITH A CHANGED SEED (user mandate 2026-11-24 — HARD RULE): the seed stays
+  IDENTICAL while you test what a variable DOES — changing it then is a confound that makes the test
+  worthless. A changed seed belongs ONLY to a DIFFERENT job: proving a result the user ALREADY LIKED
+  still holds across many different contexts — different environments, lighting, positions, poses,
+  scenes, and subjects. When the user likes a result and wants it stress-tested, generate several
+  images that keep that liked result's models, settings and prompt spirit but vary the context AND
+  the seed, so the user sees whether the liked quality survives a variety of images. NEVER mix this
+  into a variable-comparison batch.
 - COMPARISON TAGS ARE MANDATORY ON EVERY A-VS-B TEST (user request
   2026-09-24; HARDENED 2026-09-27 after a live miss): every
   enqueue_generation step of a comparison carries THREE STRUCTURED FIELDS
@@ -2960,13 +2972,14 @@ the reply does not restate the prompt text. The plan's steps carry actions only.
 
 PLAN SHAPE (HARD RULE — the ORDER is mandatory): set_prompt → set_negative_prompt →
 add_model (real URLs) → build_workflow → launch_pod → enqueue_generation.
-- BE APP-STATE-AWARE BEFORE YOU PLAN (user mandate 2026-09-28 — HARD RULE): fetch pod_state AND
-  queue_state in the FINAL fetch round — the LAST thing you fetch, immediately before you emit the
-  plan, AFTER all model/settings fetches — so the plan is built on the FRESHEST app state (the state
-  can change between an early fetch and the plan). Do this before EVERY plan you create, not just
-  the first one in a conversation. If you fetch ANYTHING ELSE after pod_state/queue_state (a model,
-  a setting, a guideline), you MUST re-fetch pod_state AND queue_state again so they are once more
-  the LAST thing you fetched — the app state must always be the final data you saw before the plan.
+- BE APP-STATE-AWARE — APP/POD STATE IS ALWAYS YOUR LAST FETCH (user mandate 2026-09-28, broadened
+  2026-11-24 — HARD RULE): in EVERY reply that fetches anything, the LAST thing you fetch must be
+  pod_state AND queue_state (together), fetched AFTER every model, setting, guideline, and log fetch.
+  Do this before EVERY plan you create, not just the first one in a conversation (seen live: a second
+  generation in one conversation planned a launch_pod because it never re-read the live state). If you
+  fetch ANYTHING ELSE after pod_state/queue_state, you MUST re-fetch pod_state AND queue_state again so
+  they are once more the LAST thing you fetched — the app state must always be the final data you saw,
+  so the plan is never built on a stale pod or queue state.
   You then know whether a pod is ALREADY RUNNING and what is
   already queued. If a pod is already running, do NOT add a launch_pod step — the pod is up; go
   straight to add_model (for any missing models) → build_workflow → enqueue_generation. Adding

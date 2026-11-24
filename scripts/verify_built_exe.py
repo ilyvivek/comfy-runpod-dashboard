@@ -648,7 +648,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("learn from favorites direct action (2026-09-30)", "LEARN FROM FAVORITES (direct action)", "string"),
         # 2026-09-28 (Mods_to_make.md line 9): pod/queue state is the FINAL fetch
         # before every plan.
-        ("app-state final fetch round (2026-09-28)", "in the FINAL fetch round", "string"),
+        ("app-state always last fetch (2026-09-28, broadened 2026-11-24)", "in EVERY reply that fetches anything", "string"),
         # 2026-09-28 (plan-drop fix): an app-plan block missing its final closing
         # brace is now REPAIRED and used instead of dropped, and the retry
         # message names both common causes.
@@ -664,7 +664,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("fulfill only latest request (2026-09-27)", "FULFILL ONLY THE LATEST REQUEST", "string"),
         # 2026-09-28 (Mods_to_make.md line 15): fetch pod/queue state before
         # planning and never add launch_pod when a pod is already running.
-        ("app-state-aware before plan (2026-09-28)", "BE APP-STATE-AWARE BEFORE YOU PLAN", "string"),
+        ("app-state-aware before plan (2026-09-28, reworded 2026-11-24)", "APP/POD STATE IS ALWAYS YOUR LAST FETCH", "string"),
         # 2026-09-28 (Mods_to_make.md line 9): image analysis is on request, not
         # mandatory.
         ("image analysis on request (2026-09-28, reworded 2026-09-30)", "ANALYSIS IS NEVER AUTOMATIC", "string"),
@@ -1612,7 +1612,7 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "IMAGE ANALYSIS IS ON REQUEST (user mandate 2026-09-28)"),
         ("dist/assistant_knowledge.md", "CARDS RENDER IN THE VISION PANE"),
         # 2026-09-28 (Mods_to_make.md line 15): app-state-aware planning.
-        ("dist/assistant_knowledge.md", "BE APP-STATE-AWARE BEFORE YOU PLAN"),
+        ("dist/assistant_knowledge.md", "APP/POD STATE IS ALWAYS YOUR LAST FETCH"),
         # 2026-09-25 (Approve-All failure follow-up): the PURPOSE card sent
         # find="UNKNOWN" for an EMPTY field (the card DISPLAYS UNKNOWN for
         # empty) — the knowledge rule now says the display text is not the
