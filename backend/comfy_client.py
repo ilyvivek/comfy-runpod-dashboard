@@ -45,6 +45,15 @@ class ComfyClient:
         # kept so the progress stream can label each executing node with its
         # class_type (e.g. "KSampler") for the dashboard's node indicator.
         self._last_workflow: dict[str, Any] = {}
+        # PER-PIECE DOWNLOAD (user mandate 2026-11-24): a long clip is written as
+        # ONE MP4 PER SEGMENT on the pod. Finished segments are fetched the moment
+        # they appear (via the pod's 8189 reporter), so a pod failure late in a
+        # clip can no longer lose the pieces that already rendered.
+        self._prefetched_segments: dict[str, Path] = {}
+        self._segment_sizes: dict[str, int] = {}
+        self._submitted_at: float = 0.0
+        self._last_prefetch_ts: float = 0.0
+        self._has_video_output: bool = False
         logger.info("[ComfyClient] Created client for %s (browser session id %s).", self.base_url, self.client_id)
 
     # ------------------------------------------------------------------ Workflow injection
@@ -824,6 +833,16 @@ class ComfyClient:
         # Remember the graph so listen_progress can label executing nodes with
         # their class_type (user request 2026-09-26).
         self._last_workflow = workflow
+        # A new submission is a NEW run: forget the previous run's prefetched
+        # pieces and start the "finished segment" clock from now.
+        self._prefetched_segments.clear()
+        self._segment_sizes.clear()
+        self._submitted_at = time.time()
+        self._last_prefetch_ts = 0.0
+        self._has_video_output = any(
+            isinstance(node, dict) and node.get("class_type") == "VHS_VideoCombine"
+            for node in workflow.values()
+        )
         payload = {"prompt": workflow, "client_id": self.client_id}
         resp = await self._http.post(f"{self.base_url}/prompt", json=payload)
         if resp.status_code != 200:
@@ -1076,6 +1095,18 @@ class ComfyClient:
                     # and reset the long-window watchdog's clock.
                     saw_any_event = True
                     last_event_ts = time.time()
+                    # PER-PIECE DOWNLOAD (user mandate 2026-11-24): every ~15 s
+                    # while a video graph runs, fetch any segment the pod has
+                    # already finished so the completed work is safe on this PC.
+                    if self._has_video_output and time.time() - self._last_prefetch_ts >= 15.0:
+                        self._last_prefetch_ts = time.time()
+                        try:
+                            await self._prefetch_finished_segments()
+                        except Exception as _pf_exc:
+                            logger.info(
+                                "[ComfyClient] Interim segment download skipped (%s) — the end-of-run download still fetches every piece.",
+                                _pf_exc,
+                            )
 
                     if mtype == "progress" and data.get("prompt_id") in (None, prompt_id):
                         # ComfyUI's progress frames carry "value"/"max" (verified
@@ -1180,6 +1211,78 @@ class ComfyClient:
             )
         return await asyncio.to_thread(stitch_segments, [path for _, path in segments])
 
+    async def _prefetch_finished_segments(self) -> int:
+        """Download every segment this run has finished, right now.
+
+        The pod's port-8189 reporter lists the output directory with each file's
+        size and modification time, so this can run WHILE ComfyUI is still
+        generating the next segment. A file is only taken once its size has been
+        unchanged across two polls AND it has not been touched for a few seconds,
+        so a half-written mp4 is never grabbed. Returns how many were saved.
+        """
+        from backend.runpod_manager import STATUS_PORT, runpod_manager
+
+        if not self._submitted_at:
+            return 0
+        pod_id = getattr(getattr(runpod_manager, "state", None), "pod_id", "") or ""
+        if not pod_id:
+            return 0
+        base = f"https://{pod_id}-{STATUS_PORT}.proxy.runpod.net"
+        try:
+            resp = await self._http.get(f"{base}/outlist", params={"prefix": "ComfyRunPod_"}, timeout=15.0)
+            if resp.status_code != 200:
+                return 0
+            files = (resp.json() or {}).get("files") or []
+        except Exception as exc:
+            logger.debug("[ComfyClient] Segment listing unavailable (%s) — will try again later.", exc)
+            return 0
+        newest_ts = self._submitted_at - 5.0
+        saved_count = 0
+        for entry in files:
+            name = str((entry or {}).get("name") or "")
+            if not name.lower().endswith((".mp4", ".webm")):
+                continue
+            try:
+                size = int((entry or {}).get("size") or 0)
+                modified = float((entry or {}).get("modified") or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if size <= 0 or modified < newest_ts:
+                continue
+            if name in self._prefetched_segments:
+                continue
+            previous = self._segment_sizes.get(name)
+            self._segment_sizes[name] = size
+            if previous is None or previous != size:
+                continue  # not provably finished yet — never grab a half-written file
+            if time.time() - modified < 3.0:
+                continue  # still being written
+            try:
+                file_resp = await self._http.get(f"{base}/outfile", params={"name": name}, timeout=180.0)
+            except Exception as exc:
+                logger.warning("[ComfyClient] Could not fetch finished segment %s yet (%s) — will retry.", name, exc)
+                continue
+            if file_resp.status_code != 200 or not file_resp.content:
+                logger.warning(
+                    "[ComfyClient] Finished segment %s was not served yet (HTTP %d, %d bytes) — will retry.",
+                    name, file_resp.status_code, len(file_resp.content or b""),
+                )
+                continue
+            day_dir = OUTPUT_DIR / datetime.now().strftime("%Y-%m-%d")
+            day_dir.mkdir(parents=True, exist_ok=True)
+            bare_name = name.replace("\\", "/").rsplit("/", 1)[-1]
+            dest = day_dir / f"{datetime.now().strftime('%H%M%S')}_{bare_name}"
+            while dest.exists():
+                dest = dest.with_name(f"{dest.stem}_x{dest.suffix}")
+            dest.write_bytes(file_resp.content)
+            self._prefetched_segments[bare_name] = dest
+            saved_count += 1
+            logger.info(
+                "[ComfyClient] Downloaded finished segment %s (%.1f MB) while later pieces are still rendering — it is safe on this computer now.",
+                dest.name, len(file_resp.content) / (1024 * 1024),
+            )
+        return saved_count
+
     async def _salvage_segment_outputs(self, prompt_id: str, why: str) -> list[Path]:
         """Rescue finished segment files straight from the pod's disk.
 
@@ -1244,6 +1347,15 @@ class ComfyClient:
         saved: list[Path] = []
         segments: list[tuple[int, Path]] = []
         for name in names:
+            bare_name = name.replace("\\", "/").rsplit("/", 1)[-1]
+            _already = self._prefetched_segments.get(bare_name)
+            if _already is not None and Path(_already).is_file():
+                saved.append(Path(_already))
+                index = segment_index(bare_name)
+                if index is not None:
+                    segments.append((index, Path(_already)))
+                logger.info("[ComfyClient] Rescue reused the segment already saved while it rendered: %s", Path(_already).name)
+                continue
             try:
                 file_resp = await self._http.get(f"{base}/outfile", params={"name": name}, timeout=120.0)
             except Exception as exc:
@@ -1285,6 +1397,14 @@ class ComfyClient:
 
     async def download_outputs(self, prompt_id: str) -> list[Path]:
         """Fetch /history for the prompt, download every image/video to ./outputs/YYYY-MM-DD/."""
+        # FINAL PIECE FETCH (user mandate 2026-11-24): one last listing so any
+        # segment that landed between the last progress event and completion is
+        # also saved before the history request.
+        if self._has_video_output:
+            try:
+                await self._prefetch_finished_segments()
+            except Exception as exc:
+                logger.info("[ComfyClient] Final segment listing skipped (%s) — continuing with the normal download.", exc)
         try:
             history = await self._history_with_retry(prompt_id)
         except Exception as exc:
@@ -1328,6 +1448,20 @@ class ComfyClient:
                     # component from the filename (and ignore the subfolder field)
                     # so the local path is always a bare file in the date folder.
                     bare_name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+                    # ALREADY FETCHED WHILE RENDERING (user mandate 2026-11-24):
+                    # the interim prefetch saved this exact segment minutes ago;
+                    # reuse it instead of downloading the same bytes again.
+                    _prefetched = self._prefetched_segments.get(bare_name)
+                    if _prefetched is not None and Path(_prefetched).is_file():
+                        saved.append(Path(_prefetched))
+                        _pre_index = segment_index(bare_name)
+                        if _pre_index is not None:
+                            segments.append((_pre_index, Path(_prefetched)))
+                        logger.info(
+                            "[ComfyClient] Reusing the segment already saved while it rendered: %s",
+                            Path(_prefetched).name,
+                        )
+                        continue
                     if bare_name != filename or subfolder:
                         logger.warning(
                             "[ComfyClient] Stripping subfolder from pod-side output '%s' (subfolder='%s') so it saves DIRECTLY into the date folder as '%s' — never a subfolder.",

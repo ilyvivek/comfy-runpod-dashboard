@@ -27,10 +27,13 @@ with headroom left over?
 SCOPE: H3 ONLY for now (the app's only image-to-video family, which is what
 chaining by "last frame -> first frame" needs).
 
-WHERE THE NUMBER IS COMPUTED: ONCE, at enqueue time (generation_queue.add_job
-for the manual queue; the AI's launch scan for a plan), and stored on the job
-params as "_video_segment_frames". The launch VRAM floor and the graph builder
-both read that ONE stored value, so they can never disagree.
+WHERE THE NUMBER IS COMPUTED: at enqueue time (generation_queue.add_job for the
+manual queue; the AI's launch scan for a plan) to size the LAUNCH VRAM floor,
+then AGAIN at run time from the card that is actually running before the graph
+is built. The SECOND value wins and is stored on the job params as
+"_video_segment_frames"; the graph builder reads that ONE stored value, so the
+anchor the user asked for — "pieces as long as the actual card allows" — holds
+even when they picked a bigger card by hand.
 
 This module is PURE and SYNCHRONOUS: it only reads sizes already present on the
 model dicts (callers resolve the real sizes first with
@@ -120,15 +123,21 @@ def plan_segment_frames(
     width: int,
     height: int,
     total_frames: int,
+    card_vram_gb: float = 0.0,
 ) -> int:
     """Return the per-segment frame count to use for a video job.
 
+    `card_vram_gb` (2026-11-24): the nominal VRAM of the card the job will
+    ACTUALLY run on. 0 means "not known yet" — the cheapest card that holds the
+    weights is used (the launch-time estimate). Passing the real card is what
+    makes pieces as long as that card allows, so a bigger card buys fewer joins.
+
     - 0  when this is not a video (total_frames <= 0).
-    - The grid-snapped TOTAL when the whole clip already fits the cheap target
-      card's free room, or when the free room is too small to hold a useful
-      segment (the GPU floor then picks a card big enough — no segmentation).
+    - The grid-snapped TOTAL when the whole clip already fits the card's free
+      room, or when the free room is too small to hold a useful segment (the GPU
+      floor then picks a card big enough — no segmentation).
     - Otherwise the LONGEST H3-grid length whose video working set still fits
-      the target card's free room with headroom.
+      the card's free room with headroom.
 
     The caller stores this on the job params; the graph builder splits the clip
     into ceil(total / result) equal segments.
@@ -140,24 +149,26 @@ def plan_segment_frames(
     resident = _floor_gb(models, width, height, None)
     if resident <= 0:
         return snapped_total
-    target = target_card_vram_gb(models, width, height)
+    _asked = float(card_vram_gb or 0.0)
+    target = _asked if _asked > 0 else target_card_vram_gb(models, width, height)
     if target <= 0:
         return snapped_total
+    basis = "the RUNNING" if _asked > 0 else "the cheapest"
     usable = target * USABLE_VRAM_FRACTION
     budget = usable - resident - VIDEO_HEADROOM_GB
     if budget <= 0:
         logger.info(
-            "[VideoSeg] The model weights (%.0f GB) leave no free room on the cheapest %.0f GB card "
+            "[VideoSeg] The model weights (%.0f GB) leave no free room on %s %.0f GB card "
             "— keeping one shot; the GPU floor sizes the card for the whole clip.",
-            resident, target,
+            resident, basis, target,
         )
         return snapped_total
     _full = _video_extra_gb(width, height, snapped_total)
     if _full <= budget:
         logger.info(
-            "[VideoSeg] %d-frame clip (%.1f GB working set) fits the %.0f GB card's %.1f GB free room "
+            "[VideoSeg] %d-frame clip (%.1f GB working set) fits %s %.0f GB card's %.1f GB free room "
             "— no segmentation needed.",
-            snapped_total, _full, target, budget,
+            snapped_total, _full, basis, target, budget,
         )
         return snapped_total
     # Walk DOWN the grid from the full length to the longest one that fits.
@@ -171,8 +182,19 @@ def plan_segment_frames(
     seg = max(best, H3_FRAME_MIN)
     n = max(1, int(math.ceil(snapped_total / seg)))
     logger.info(
-        "[VideoSeg] Long video: targeting the %.0f GB card (%.0f GB weights + %.1f GB free room); split %d frame(s) "
-        "into %d segment(s) of %d frame(s) each (delivered %d frames) so each sampler working set fits the card.",
-        target, resident, budget, snapped_total, n, seg, n * seg,
+        "[VideoSeg] Long video: targeting the %s %.0f GB card (%.0f GB weights + %.1f GB free room); split %d frame(s) "
+        "into %d segment(s) of %d frame(s) each (delivered %d frames, %d join(s)) so each sampler working set fits the card.",
+        basis, target, resident, budget, snapped_total, n, seg, n * seg, max(0, n - 1),
     )
     return seg
+
+
+def plan_segment_frames_for_card(
+    models: list[dict[str, Any]],
+    width: int,
+    height: int,
+    total_frames: int,
+    card_vram_gb: float,
+) -> int:
+    """The pieces for the card that is actually running (see plan_segment_frames)."""
+    return plan_segment_frames(models, width, height, total_frames, card_vram_gb=float(card_vram_gb or 0.0))

@@ -2884,30 +2884,31 @@ MINIMAX H3 OPTIMAL SETTINGS (the app's own defaults; you set the parameters and
 A video model whose filename matches none of these is REJECTED at
     build time with a clear error — do not guess a family; pick a model from a
     supported family instead.
-5. **GPU requirement (the app sizes the GPU from the job's REAL model file
-   sizes AND its frame count — 2026-11-23):** a video job's VRAM needs grow
-   with frames × width × height, not just the canvas. Measured MiniMax H3
-   anchors: a 15-second 1080p clip (360 frames) needs an 80 GB-class GPU; a
-   5-second 1080p clip fits a 48 GB card. When a video needs more VRAM than
-   the largest GPU in the account, the app REFUSES to launch with a clear
-   message — it never silently shrinks the user's request and never deploys
-   a pod that is guaranteed to run out of memory. Plan a long or high-
-   resolution clip knowing the pod may be a larger, price-per-hour card.
+5. **GPU requirement (the app sizes the GPU for ONE segment — 2026-11-24):**
+   a video job's VRAM needs grow with frames × width × height, not just the
+   canvas. A LONG clip is therefore split into segments and the card only has to
+   hold the model weights plus ONE segment's working set, so a long H3 clip does
+   NOT require a big expensive card. Measured H3 anchors: on a 48 GB card the
+   app renders about 124 frames per segment; a 5-second 1080p clip fits a 48 GB
+   card in one pass. When even one short segment cannot fit any GPU in the
+   account, the app REFUSES to launch with a clear message — it never silently
+   shrinks the user's request and never deploys a pod that is guaranteed to run
+   out of memory. Plan the length you want; the app handles the card.
 
 **LONG VIDEOS ARE SPLIT AUTOMATICALLY (MiniMax H3, user mandate 2026-11-24):**
 a long H3 clip needs NO special action from you and NO different plan shape —
 give the length exactly like any other video. The app itself picks a segment
-length that keeps the generation on the cheapest graphics card able to hold the
-H3 models, generates the clip as several short segments where each continues
-from the previous segment's last frame, saves each finished segment as its own
-video file on the pod the moment it finishes, and joins them into ONE MP4 with
-the audio joined as well — the joining happens on the user's own computer, never
-on the pod. Each finished segment is downloaded as soon as it exists, so a pod
-failure during a long clip costs only the segment that was rendering, never the
-whole clip. You never produce, name, count, or manage segments: state
-the length and canvas you chose and nothing else. NEVER tell the user the video
-was split, joined, or made in parts, and never ask about it. This applies to
-MiniMax H3 only; a Wan or LTX video is generated in one pass.
+length sized for the card that is actually running (so a bigger card means longer
+pieces and fewer invisible joins), generates the clip as several short segments
+where each continues from the previous segment's last frame, saves each finished
+segment as its own video file on the pod the moment it finishes, and joins them
+into ONE MP4 with the audio joins softened — the joining happens on the user's own computer,
+never on the pod. Each finished segment is downloaded as soon as it exists, so a pod
+exists, so a pod failure during a long clip costs only the segment that was
+rendering, never the whole clip. You never produce, name, count, or manage
+segments: state the length and canvas you chose and nothing else. NEVER tell the
+user the video was split, joined, or made in parts, and never ask about it. This
+applies to MiniMax H3 only; a Wan or LTX video is generated in one pass.
 
 **VIDEO PARAMETER RULE (HARD RULE, user mandate 2026-11-24):** a video
 request follows the same never-ask path as an image. Decide what the video

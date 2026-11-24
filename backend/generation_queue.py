@@ -533,6 +533,43 @@ class GenerationQueue:
                 raise RuntimeError("ComfyUI did not become ready in time — job cancelled.")
             await _relay_pod_ready(True)
 
+        # 2c-0) CARD-SIZED PIECES (user mandate 2026-11-24): the launch estimate
+        #      sizes pieces for the CHEAPEST card that holds the weights. Once the
+        #      pod is actually running, re-plan the pieces for the REAL card so a
+        #      bigger card buys FEWER joins and a small one never over-asks. The
+        #      value written here is the one the graph builder splits with.
+        if int(job.params.get("frames") or 0) > 0:
+            try:
+                _label_now = runpod_manager.state.gpu_label or ""
+                _card_match = re.search(r"(\d+(?:\.\d+)?)\s*GB", _label_now)
+                _card_gb = float(_card_match.group(1)) if _card_match else 0.0
+                if _card_gb > 0:
+                    from backend.video_segments import grid_snap_up, plan_segment_frames as _plan_for_card
+                    await runpod_manager._resolve_floor_sizes([job.models])
+                    _job_frames = int(job.params.get("frames") or 0)
+                    _job_w = int(job.params.get("width") or 0)
+                    _job_h = int(job.params.get("height") or 0)
+                    _planned = int(job.params.get("_video_segment_frames") or 0)
+                    _actual = _plan_for_card(job.models, _job_w, _job_h, _job_frames, card_vram_gb=_card_gb)
+                    if _actual:
+                        _snap = grid_snap_up(_job_frames)
+                        _n_new = max(1, (_snap + _actual - 1) // _actual)
+                        _n_old = max(1, (_snap + _planned - 1) // _planned) if _planned else _n_new
+                        if _actual != _planned:
+                            job.params["_video_segment_frames"] = int(_actual)
+                            logger.info(
+                                "[GenQueue] Job %s: the RUNNING %s allows %d-frame pieces (launch estimate was %d) — "
+                                "%d piece(s), %d join(s) instead of %d join(s).",
+                                job.job_id, _label_now, _actual, _planned, _n_new, max(0, _n_new - 1), max(0, _n_old - 1),
+                            )
+                        else:
+                            logger.info(
+                                "[GenQueue] Job %s: the RUNNING %s keeps %d-frame pieces (%d piece(s), %d join(s)).",
+                                job.job_id, _label_now, _actual, _n_new, max(0, _n_new - 1),
+                            )
+            except Exception as exc:
+                logger.info("[GenQueue] Card-sized piece planning skipped (%s) — the launch estimate stays.", exc)
+
         # 2c) VRAM PRE-FLIGHT WARNING (user decision 2026-10-01): the GPU was
         #     picked at launch for the LAUNCH-TIME model set. A later job on a
         #     REUSED pod can need MORE VRAM than the running GPU has (a bigger

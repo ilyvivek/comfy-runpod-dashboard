@@ -7,6 +7,12 @@ HERE, on the user's own computer, with ffmpeg. Nothing is joined on the pod, so 
 pod that dies during a long clip can only cost the segment that was rendering —
 every finished segment is already saved locally.
 
+AUDIO SEAMS (user decision 2026-11-24): each segment carries its own generated
+audio, so a join would otherwise click and jump. A very short fade-out at the end
+of each piece and a fade-in at the start of the next soften every join. The
+PICTURE is never re-encoded for this — the video stream is copied exactly as the
+pod produced it; only the audio is rebuilt.
+
 Every log line is prefixed [VideoStitch] and written in plain English.
 """
 from __future__ import annotations
@@ -26,6 +32,9 @@ _SEGMENT_RE = re.compile(r"(?:^|[_-])seg(\d+)(?:[_-]|$)", re.IGNORECASE)
 
 _STITCH_TIMEOUT_S = 1200
 _TAIL_LINES = 6
+# The fade applied at each join. Short enough to be inaudible as a fade, long
+# enough to remove the click and the room-tone jump.
+_JOIN_FADE_S = 0.12
 
 
 def ffmpeg_exe() -> str:
@@ -79,8 +88,72 @@ def _unique_output(day_dir: Path, stamp: str) -> Path:
     return dest
 
 
+def _ffprobe_exe(ffmpeg: str) -> str:
+    """ffprobe beside ffmpeg, else on PATH, else ""."""
+    try:
+        beside = Path(ffmpeg).with_name(Path(ffmpeg).stem + "probe" + Path(ffmpeg).suffix)
+        if beside.is_file():
+            return str(beside)
+    except OSError:
+        pass
+    return shutil.which("ffprobe") or ""
+
+
+def _duration_s(exe: str, path: Path) -> float:
+    """The length of one piece in seconds, or 0.0 when it cannot be read."""
+    try:
+        proc = subprocess.run(
+            [exe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
+            capture_output=True, timeout=90,
+        )
+    except Exception:
+        return 0.0
+    try:
+        first = (proc.stdout or b"").decode("utf-8", "replace").strip().splitlines()[0]
+        return float(first)
+    except (IndexError, ValueError):
+        return 0.0
+
+
+def _build_faded_audio(exe: str, probe: str, segments: list[Path], out_path: Path) -> tuple[bool, str]:
+    """Build ONE audio track whose joins are softened by short fades.
+
+    The total length is preserved exactly (fade out then fade in, back to back —
+    no overlap), so the sound stays in step with the picture.
+    """
+    durations: list[float] = []
+    for path in segments:
+        length = _duration_s(probe, path)
+        if length <= 0:
+            return False, f"could not read the length of {path.name}"
+        durations.append(length)
+    args: list[str] = []
+    for path in segments:
+        args += ["-i", str(path)]
+    parts: list[str] = []
+    labels: list[str] = []
+    for index, length in enumerate(durations):
+        fade = min(_JOIN_FADE_S, max(0.02, length / 4.0))
+        fade_out_at = max(0.0, length - fade)
+        parts.append(
+            f"[{index}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+            f"afade=t=in:st=0:d={fade:.3f},afade=t=out:st={fade_out_at:.3f}:d={fade:.3f}[a{index}]"
+        )
+        labels.append(f"[a{index}]")
+    graph = ";".join(parts) + ";" + "".join(labels) + f"concat=n={len(segments)}:v=0:a=1[aout]"
+    return _run_ffmpeg([
+        exe, "-y", "-hide_banner", "-loglevel", "error", *args,
+        "-filter_complex", graph, "-map", "[aout]",
+        "-c:a", "aac", "-b:a", "192k", str(out_path),
+    ])
+
+
 def stitch_segments(paths: list[Path]) -> Path | None:
     """Join consecutive segment videos into ONE mp4 beside them.
+
+    The picture is stream-copied (never re-encoded). A rebuilt audio track with a
+    short fade at every join is then muxed underneath it; if any audio step
+    fails, the plain copy join is kept instead.
 
     Returns the joined mp4, or None when it could not be produced — the segment
     files are then left untouched, so a finished segment is never discarded.
@@ -114,6 +187,8 @@ def stitch_segments(paths: list[Path]) -> Path | None:
     day_dir = segments[0].parent
     stamp = datetime.now().strftime("%H%M%S")
     dest = _unique_output(day_dir, stamp)
+    plain_join = day_dir / f"_stitch_{stamp}_plain.mp4"
+    audio_path = day_dir / f"_stitch_{stamp}_audio.m4a"
     list_file = day_dir / f"_stitch_{stamp}_{len(segments)}.txt"
     try:
         list_file.write_text(
@@ -131,7 +206,7 @@ def stitch_segments(paths: list[Path]) -> Path | None:
     ok, detail = _run_ffmpeg([
         exe, "-y", "-hide_banner", "-loglevel", "error",
         "-f", "concat", "-safe", "0", "-i", str(list_file),
-        "-c", "copy", "-movflags", "+faststart", str(dest),
+        "-c", "copy", "-movflags", "+faststart", str(plain_join),
     ])
     if not ok:
         logger.warning(
@@ -142,22 +217,73 @@ def stitch_segments(paths: list[Path]) -> Path | None:
             exe, "-y", "-hide_banner", "-loglevel", "error",
             "-f", "concat", "-safe", "0", "-i", str(list_file),
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dest),
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(plain_join),
         ])
-    try:
-        list_file.unlink(missing_ok=True)
-    except OSError:
-        pass
     if not ok:
         logger.error(
             "[VideoStitch] Joining FAILED (%s) — the %d finished segment file(s) are kept in %s.",
             detail, len(segments), day_dir,
         )
+        for temp in (list_file, plain_join, audio_path):
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return None
+
+    # AUDIO SEAMS (user decision 2026-11-24): soften every join without touching
+    # the picture. A failure here is never fatal — the plain join is kept.
+    final_ready = False
+    probe = _ffprobe_exe(exe)
+    if probe:
+        audio_ok, audio_detail = _build_faded_audio(exe, probe, segments, audio_path)
+        if audio_ok:
+            mux_ok, mux_detail = _run_ffmpeg([
+                exe, "-y", "-hide_banner", "-loglevel", "error",
+                "-i", str(plain_join), "-i", str(audio_path),
+                "-map", "0:v:0", "-map", "1:a:0",
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-shortest", "-movflags", "+faststart", str(dest),
+            ])
+            if mux_ok:
+                final_ready = True
+                logger.info(
+                    "[VideoStitch] Added a short fade at each join and muxed the sound under the untouched picture.",
+                )
+            else:
+                logger.warning(
+                    "[VideoStitch] Could not mux the faded sound (%s) — keeping the plain join.",
+                    mux_detail,
+                )
+        else:
+            logger.warning(
+                "[VideoStitch] Could not rebuild the join audio (%s) — keeping the plain join as it is.",
+                audio_detail,
+            )
+    else:
+        logger.warning(
+            "[VideoStitch] ffprobe was not found, so the join sound could not be softened — keeping the plain join.",
+        )
+
+    if not final_ready:
         try:
-            dest.unlink(missing_ok=True)
+            if dest.exists():
+                dest.unlink(missing_ok=True)
+            shutil.move(str(plain_join), str(dest))
+        except OSError as exc:
+            logger.error("[VideoStitch] Could not place the joined video at %s (%s) — the segments are kept.", dest, exc)
+            for temp in (list_file, plain_join, audio_path):
+                try:
+                    temp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            return None
+
+    for temp in (list_file, plain_join, audio_path):
+        try:
+            temp.unlink(missing_ok=True)
         except OSError:
             pass
-        return None
 
     try:
         size_mb = dest.stat().st_size / (1024 * 1024)
