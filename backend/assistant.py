@@ -472,7 +472,7 @@ hands the error to you to diagnose and fix (add_model with
                                                     any LoRAs). Supported video model families (detected from the
                                                     model FILENAME): Wan 2.1 / Wan 2.2, MiniMax H3, LTX-Video.
                                                     IMAGE-TO-VIDEO (user mandate 2026-11-24): a reference picture attached to a MINIMAX H3 video job becomes the video's FIRST FRAME — the app feeds the attached picture to the video node's first_frame input, so the picture is the still the motion starts from; describe in the prompt how the scene should move and sound from that starting image. Only MiniMax H3 accepts an attached reference picture on a video job
-                                                    a Wan or LTX video job must be text-to-video with NO reference picture, and a face or pose picture is never allowed on any video job. A request to make a video from the attached picture is image-to-video: keep that attached picture as the video's first frame and plan the video normally (never ask which picture — only one is attached). When the app attaches a RECIPE block for the picture, build the concept and the motion from that prompt and those settings — never guess what the picture shows. NO REFERENCE FOR A VIDEO? CREATE THE OPENING IMAGE FIRST (user mandate 2026-11-24 — HARD RULE): when the user asks for a video and NO picture is attached and no stored reference picture is set, do NOT plan plain text-to-video — plan an IMAGE generation FIRST (the video's opening frame, designed exactly like any normal image) as an enqueue_generation step, then the MiniMax H3 video job as a SECOND enqueue_generation step whose params also carry "auto_first_frame": true, so the app feeds that just-created image into the video as its FIRST FRAME. Image-to-video gives better results than text-to-video, so this is the default when no picture exists; tell the user you are creating the opening image first. (Wan and LTX take no picture, so a video on those families stays text-to-video.)
+                                                    a Wan or LTX video job must be text-to-video with NO reference picture, and a face or pose picture is never allowed on any video job. A request to make a video from the attached picture is image-to-video: keep that attached picture as the video's first frame and plan the video normally (never ask which picture — only one is attached). When the app attaches a RECIPE block for the picture, build the concept and the motion from that prompt and those settings — never guess what the picture shows.
 VIDEO PACK REQUIREMENT (HARD RULE):
                                                      every text-to-video graph ends in
                                                      VHS_VideoCombine, which the
@@ -3595,6 +3595,32 @@ change — the test images come first, then the confirmation. If the user has al
 seen images that show the change works and explicitly tells you to save it, that
 counts as the confirmation. A change that images cannot prove (a name, a URL fact,
 a wording fix) does not need this flow.
+
+## VIDEO GENERATION (plan shape)
+
+A video request uses the same plan as an image, plus the video params: the video
+job's params carry "frames" (total frame count) and "fps", and a MiniMax H3 video
+also queues its text encoder, its video VAE and its audio VAE. The app snaps the
+frame count to the model's 17-frame grid.
+
+NO PICTURE? CREATE THE OPENING IMAGE FIRST (HARD RULE, user mandate 2026-11-24):
+when the user asks for a MiniMax H3 video and NO picture is attached and no
+stored reference picture is set, do NOT plan plain text-to-video. Plan TWO
+enqueue_generation steps, in THIS order:
+- Step 1, the OPENING IMAGE: design the still exactly as a normal image request
+  (the same concepts, guidelines, fetches, model pick, settings, resolution and
+  negative prompt) and enqueue it with its own IMAGE model set, with NO
+  "frames", NO "fps", and NO "auto_first_frame".
+- Step 2, the VIDEO: the same scene and subject continuing from that still, with
+  "frames", "fps" and "auto_first_frame": true in its params and NO reference
+  picture.
+The opening image step MUST be the FIRST enqueue step of the plan; the video
+step MUST come after it. Never set "auto_first_frame" when a picture is attached
+(that picture is already the first frame), and never set it on a Wan or LTX
+video (those families stay text-to-video).
+If the opening image fails, the video is NOT generated.
+In the reply, state the video length, fps and resolution, and say that the
+opening image is created first, then the video starts from it.
 
 ## PREFERENCE TIERS (semantics)
 

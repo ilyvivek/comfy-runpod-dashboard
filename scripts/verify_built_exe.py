@@ -24,6 +24,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
     "backend.generation_queue": [
         # 2026-10-02 (reference-image feature): a job carries a reference image.
         ("reference-image job field (2026-10-02)", "reference_image", "string"),
+        # 2026-11-24 (opening-image rule): a MiniMax H3 video whose opening image
+        # failed or is missing does NOT fall back to text-to-video - the job fails.
+        ("video opening-image hard fail (2026-11-24)", "but no completed image job was found", "string"),
         # 2026-10-02 ("images with other people"): a job carries an ORDERED list of
         # the real people to place in the image.
         ("face-identities job field (2026-10-02)", "face_identities", "string"),
@@ -572,6 +575,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # states the app always installs the pack and gives the exact self-correct
         # action (add_custom_node + launch_pod + STOP) for a reused pod.
         ("tier0 video pack requirement (2026-11-23)", "VIDEO PACK REQUIREMENT (HARD RULE):", "string"),
+        # 2026-11-24 (opening-image rule): the LIVE Tier 0 tail now requires the
+        # opening image step first and fails the video when no opening image exists.
+        ("video opening-image rule in live Tier 0 (2026-11-24)", "If the opening image fails, the video is NOT generated.", "string"),
         # 2026-10-02 ("images with other people"): the LIVE Tier 0 now teaches the
         # four ways a picture can be used plus the multi-person rule. These are
         # markers for the Tier 0 text specifically (NOT the dead legacy strings).

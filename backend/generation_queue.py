@@ -594,50 +594,56 @@ class GenerationQueue:
         # 4) ENSURE THIS JOB'S MODELS are on the pod (live-download + wait).
         await self._ensure_models(job)
 
-        # 4b) AUTO FIRST FRAME (Mods_to_make.md line 7, user mandate 2026-11-24):
-        #     when the AI planned an IMAGE first and then a MiniMax H3 video that
-        #     must START from that image (image-to-video beats text-to-video), the
-        #     video job carries params "auto_first_frame": true and NO reference.
-        #     Resolve it HERE, at run time, to the most recent COMPLETED image
-        #     output in this queue: copy that image into the reference store and
-        #     use it as the video's first frame. Never blocks — if no earlier
-        #     image exists the video runs as the AI planned (no first frame).
+        # 4b) AUTO FIRST FRAME (Mods_to_make.md line 45, user mandate 2026-11-24):
+        #     when the AI planned the OPENING IMAGE first and then a MiniMax H3
+        #     video that must START from it (image-to-video beats text-to-video),
+        #     the video job carries params "auto_first_frame": true and NO
+        #     reference picture. Resolve it HERE, at run time, to the most recent
+        #     COMPLETED image output in this queue: copy that image into the
+        #     reference store and use it as the video's first frame.
+        #     HARD FAIL (user decision 2026-11-24): a video whose opening image
+        #     failed, was never planned, or could not be stored is NOT generated
+        #     (no text-to-video fallback) - the job fails with a plain-English
+        #     reason and the queue's AI self-correct asks for a fix.
         if job.params.get("auto_first_frame") and not job.reference_image:
-            try:
-                from pathlib import Path as _Path
-                _image_exts = (".png", ".jpg", ".jpeg", ".webp")
-                _prev_path = ""
-                for _other in reversed(self._jobs):
-                    if _other is job or _other.status != "done":
-                        continue
-                    for _f in (_other.output_files or []):
-                        if str(_f).lower().endswith(_image_exts):
-                            _prev_path = str(_f)
-                            break
-                    if _prev_path:
+            from pathlib import Path as _Path
+            _image_exts = (".png", ".jpg", ".jpeg", ".webp")
+            _latest_ts = -1.0
+            _latest_path = ""
+            for _other in self._jobs:
+                if _other is job or _other.status != "done":
+                    continue
+                for _f in (_other.output_files or []):
+                    if str(_f).lower().endswith(_image_exts):
+                        _ts = float(_other.finished_at or 0.0)
+                        if _ts >= _latest_ts:
+                            _latest_ts = _ts
+                            _latest_path = str(_f)
                         break
-                if _prev_path:
-                    from backend.reference_images import save_reference_image
-                    _src = _Path(_prev_path)
-                    _stored = save_reference_image(_src.read_bytes(), _src.name)
-                    if _stored:
-                        job.reference_image = _stored
-                        logger.info(
-                            "[GenQueue] Job %s auto-first-frame: using the previous image '%s' as the video's first frame (stored as '%s').",
-                            job.job_id, _src.name, _stored,
-                        )
-                    else:
-                        logger.warning(
-                            "[GenQueue] Job %s auto-first-frame: '%s' is not a storable image — the video runs without a first frame.",
-                            job.job_id, _prev_path,
-                        )
-                else:
-                    logger.warning(
-                        "[GenQueue] Job %s auto-first-frame requested but NO earlier completed image was found — the video runs without a first frame.",
-                        job.job_id,
-                    )
-            except Exception as _afe:
-                logger.warning("[GenQueue] Job %s auto-first-frame resolution failed: %s", job.job_id, _afe)
+            if not _latest_path:
+                raise RuntimeError(
+                    "This video needs its opening image as the first frame, but no completed image job was found "
+                    "in the queue. The video was NOT started. Generate the opening image first, then enqueue the "
+                    "video with auto_first_frame."
+                )
+            from backend.reference_images import save_reference_image
+            _src = _Path(_latest_path)
+            try:
+                _stored = save_reference_image(_src.read_bytes(), _src.name)
+            except OSError as _exc:
+                raise RuntimeError(
+                    f"The video's opening image '{_src.name}' could not be read ({_exc}), so the video was NOT started."
+                )
+            if not _stored:
+                raise RuntimeError(
+                    f"The video's opening image '{_src.name}' is not a storable image file, so the video was NOT started."
+                )
+            job.reference_image = _stored
+            logger.info(
+                "[GenQueue] Job %s auto-first-frame: using the opening image '%s' as the video's first frame "
+                "(stored as '%s').",
+                job.job_id, _src.name, _stored,
+            )
 
         # 5) SUBMIT via the shared generate endpoint (per-job model set).
         job.status = "generating"
