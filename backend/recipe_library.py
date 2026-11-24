@@ -1818,7 +1818,8 @@ def build_workflow_from_models(
                     "MiniMax H3 video REQUIRES its own text encoder and video VAE "
                     "(the pruned checkpoint carries NO clip/vae — ComfyUI crashes "
                     "with 'NoneType' object has no attribute 'tokenize'). Queue the "
-                    "text encoder 'qwen3vl_32b_minimax_h3_int8_convrot.safetensors' "
+                    "text encoder 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors' "
+                    "(smaller, faster boot — models_search 'minimax h3' finds it) "
                     "and the vae 'minimax_h3_video_vae_fp16.safetensors' alongside "
                     "the checkpoint."
                 )

@@ -245,9 +245,11 @@ def _render_model(kind: str, m: dict[str, Any]) -> list[str]:
             head = (f"checkpoint: {fn} | url: {url}{_flag} | max_resolution: {_max_res(m)} | "
                     "PRUNED MINIMAX H3 CHECKPOINT — carries NO clip/vae inside, so it CANNOT "
                     "generate alone (ComfyUI crashes with 'NoneType' object has no attribute "
-                    "'tokenize'). MUST queue the text encoder "
-                    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors AND the video VAE "
-                    "minimax_h3_video_vae_fp16.safetensors alongside it.")
+                    "'tokenize'). MUST queue a MiniMax H3 text encoder AND the video VAE "
+                    "minimax_h3_video_vae_fp16.safetensors alongside it. Prefer the smaller, "
+                    "faster-boot encoder qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors (NVFP4 AWQ, "
+                    "no Blackwell needed); the larger qwen3vl_32b_minimax_h3_int8_convrot.safetensors "
+                    "is the higher-quality alternative. models_search 'minimax h3' finds them.")
         else:
             head = f"checkpoint: {fn} | url: {url}{_flag} | max_resolution: {_max_res(m)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself)"
     elif kind == "diffusion model":
@@ -263,9 +265,11 @@ def _render_model(kind: str, m: dict[str, Any]) -> list[str]:
     else:
         if _mm_pruned:
             head = (f"{kind}: {fn} | url: {url}{_flag} | PRUNED MINIMAX H3 CHECKPOINT — carries "
-                    "NO clip/vae inside; MUST queue text encoder "
-                    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors AND video VAE "
-                    "minimax_h3_video_vae_fp16.safetensors alongside it.")
+                    "NO clip/vae inside; MUST queue a MiniMax H3 text encoder AND video VAE "
+                    "minimax_h3_video_vae_fp16.safetensors alongside it. Prefer the smaller, "
+                    "faster-boot encoder qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors (NVFP4 AWQ, "
+                    "no Blackwell needed); the larger qwen3vl_32b_minimax_h3_int8_convrot.safetensors "
+                    "is the higher-quality alternative. models_search 'minimax h3' finds them.")
         else:
             head = f"{kind}: {fn} | url: {url}{_dead_flag(m.get('url'), fn)}"
     return [head, *_knowledge_lines(m)]
@@ -1354,9 +1358,11 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "targeting a video-capable family (Wan 2.1 / Wan 2.2, MiniMax H3, or LTX-Video — detect the family "
     "from the model FILENAME) with its companion text encoder + VAE when it is a diffusion model; "
     "a MINIMAX H3 PRUNED CHECKPOINT is typed checkpoints, NOT a diffusion model, but it ALSO needs "
-    "its own text encoder qwen3vl_32b_minimax_h3_int8_convrot.safetensors AND video VAE "
-    "minimax_h3_video_vae_fp16.safetensors queued alongside (its record's PRUNED MINIMAX H3 warning "
-    "says so — models_search 'minimax h3' finds all three files); "
+"a MiniMax H3 text encoder (prefer the smaller, faster-boot "
+                    "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors — NVFP4 AWQ, no Blackwell needed; the larger "
+                    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors is the higher-quality alternative) AND the "
+                    "video VAE minimax_h3_video_vae_fp16.safetensors queued alongside (its record's PRUNED "
+                    "MINIMAX H3 warning says so — models_search 'minimax h3' finds all three files); "
     "guidelines_section \"Workflow settings (steps / CFG / sampler / resolution)\" (the user's saved "
     "VIDEO parameter preferences live there); "
     "and models_search for video-capable LoRAs. VIDEO PARAMETER RULE (HARD RULE): use the user's SAVED "
