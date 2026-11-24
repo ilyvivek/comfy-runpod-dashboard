@@ -562,6 +562,8 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 20. **When a helper decides whether a video clip FITS a GPU, count EVERY model that stays resident while sampling (text encoder and VAEs too) plus the clip working set plus headroom - never compare against a fit test that silently omits them (seen live 2026-11-24: a 15s H3 clip 'fit' a 48GB card that it then thrashed for over 120s).**
 21. **WHEN ADAPTING A GRAPH TO A POD'S NODE SCHEMA, A GROUP ENTRY'S TEMPLATE IS NOT PROOF THAT ITS SLOT INPUTS ARE ACCEPTED - require the slot name itself to appear in the schema; otherwise fall back to the proven graph shape (seen live 2026-11-24).**
 22. **A ONE-STATEMENT ANCHOR LIKE `refreshQueue();` CAN MATCH A DIFFERENT FUNCTION'S BODY - include the surrounding line or the next statement so the match is truly unique, then grep the landed line number to confirm WHICH function received it (seen live 2026-11-24: an init wiring block landed inside `queueManualEnqueue` and would have added duplicate listeners on every queue action).**
+23. **WHEN A USER ASKS TO SEPARATE GENERATION UI FROM THE CHAT, MOVE THE EXISTING PLAN, GENERATION AND RESULT CARDS INTO A SIDE PANEL AND LEAVE THE QUEUE AND ALL OTHER PANELS BEHAVING EXACTLY AS BEFORE - do not invent new Pod or Latest panels (seen live 2026-11-24).**
+24. **NEVER KILL A RUNNING APP WHILE A POD IS UP TO FREE A BUILD LOCK - the exit failsafe terminates the paid session; wait for the user to close the app, then rebuild (seen live 2026-11-24).**
 
 ## 13. External identifiers — verify before relying on them
 

@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-24** - THE MODS-BATCH ROUND - PANEL MOVE, VIDEO RECIPES, REFERENCE SHEETS (Moved the plan, generation and result cards into a Current Generations side panel and restored the queue; added video recipe sidecars and viewer metadata; added the approved reference-sheet composition; fixed plan value-field aliases; rebuilt the exe with all markers verified.; real cost $0.112633 / 158 steps / 96.5% cache hit)
 - **2026-11-24** - MINIMAX H3 REFERENCE PICTURE FALLBACK (Node 21 failures traced to two wrong picture-input shapes; the adapter now uses the pod's autogrow slot only when the schema lists it and otherwise falls back to the proven first_frame graph. A 121-frame video completed and the pod auto-terminated.)
 - **2026-11-24** - Long H3 video: real segmentation and the stall diagnosis (Sized long H3 clips on resident weights + working set + headroom so they actually split, exempted video canvases from the 2MP image minimum, HEAD-verified real model sizes; the earlier stalls were a tight-carded H3 init crossing the 120s watchdog.; real cost \.275674)
 - **2026-11-24** - Civitai upload investigation (Verified legacy Civitai REST upload is dead; MCP upload+create_post cannot attach models (strict schema); confirmed only the real civitai.com web form can attach models. Handed off to new chat: build a TamperMonkey bridge driving the logged-in Chrome in background + one-time manual recording pass.)
@@ -49,6 +50,9 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **Killing the running app while a pod is up terminates the paid session - wait for the user to close it before rebuilding**
+- **A single-statement anchor like refreshQueue() can land in another function body - anchor with surrounding lines**
+- **The user rejected the right-column Pod and Latest cards - move only the existing plan, generation and result cards and leave the Queue behaviour untouched**
 - **A POD THAT ADVERTISES AN AUTOGROW GROUP (ref_images WITH A TEMPLATE) MAY STILL REJECT ITS SLOT (ref_image_1) WITH 'unexpected keyword argument' - require the slot name in the schema, else use the first_frame graph**
 - **THE FIRST_FRAME GRAPH IS THE PROVEN-WORKING SHAPE ON THE CURRENT POD BUILD (a 121-frame job completed after the fallback)**
 - **A long video clip must be sized by RESIDENT weights (text encoder + VAEs included) + the clip working set + headroom, never the floor's checkpoint-only fit test, or it is packed onto a card it thrashes**
@@ -239,3 +243,8 @@ REAL COST: \.275674 (user-supplied).
 
 ## 2026-11-24 - MINIMAX H3 REFERENCE PICTURE FALLBACK
 
+
+## 2026-11-24 - THE MODS-BATCH ROUND - PANEL MOVE, VIDEO RECIPES, REFERENCE SHEETS
+
+
+REAL COST: $0.112633 / 158 steps / 96.5% cache hit (user-supplied).
