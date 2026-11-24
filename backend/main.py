@@ -1526,32 +1526,66 @@ def _repoint_links(workflow: dict[str, Any], old_id: str, new_id: str) -> None:
                 node["inputs"][key] = [new_id, value[1]]
 
 
-def _minimax_legacy_graph(workflow: dict[str, Any], ref_id: str, ref_inputs: dict[str, Any], image_link: Any) -> dict[str, Any]:
-    """Rewrite a reference-to-video graph into the older first_frame shape.
+def _ref_image_input(node_inputs: dict[str, Any]) -> tuple[str | None, Any]:
+    """The picture input a reference node carries, and the link it holds."""
+    key = next((k for k in node_inputs if k in _MM_REF_IMAGE_KEYS), None)
+    return key, (node_inputs.get(key) if key else None)
 
-    Used when the pod's installed MiniMaxH3ReferenceToVideo cannot take a
-    picture: the clip still starts from the attached still, just without the
-    extra reference conditioning (the pre-2026-11-24 behaviour).
+
+def _guide_for_reference(workflow: dict[str, Any], ref_id: str) -> tuple[str | None, Any]:
+    """The frame-0 guide that belongs to ONE reference node, and its picture."""
+    for gid, node in workflow.items():
+        if not isinstance(node, dict) or node.get("class_type") != "MiniMaxH3AddGuide":
+            continue
+        inputs = node.get("inputs") or {}
+        positive = inputs.get("positive")
+        if isinstance(positive, list) and len(positive) == 2 and str(positive[0]) == str(ref_id):
+            return gid, inputs.get("image")
+    return None, None
+
+
+def _minimax_legacy_graph(workflow: dict[str, Any], ref_id: str, ref_inputs: dict[str, Any], image_link: Any) -> dict[str, Any]:
+    """Rewrite EVERY reference-to-video node into the first_frame shape, in place.
+
+    A long clip is built as one reference node PER SEGMENT, so converting only
+    the first left the rest demanding the picture slot the pod rejects (seen
+    live 2026-11-24: six segments, node 250 rejected ref_image_1). Each node
+    keeps its own id so every latent/positive link stays valid; its matching
+    guide's picture becomes first_frame, which keeps the segment chain
+    (segment N still starts on segment N-1's last frame).
     """
-    numeric_ids = [int(k) for k in workflow if str(k).isdigit()]
-    new_id = str(max(numeric_ids + [9000]) + 1)
-    new_inputs: dict[str, Any] = {}
-    for key in ("clip", "vae", "prompt", "width", "height", "length"):
-        if key in ref_inputs:
-            new_inputs[key] = ref_inputs[key]
-    if image_link is not None:
-        new_inputs["first_frame"] = image_link
-    workflow[new_id] = {"class_type": "MiniMaxH3ImageToVideo", "inputs": new_inputs}
-    _repoint_links(workflow, ref_id, new_id)
-    workflow.pop(ref_id, None)
+    ref_ids = [nid for nid, n in list(workflow.items())
+               if isinstance(n, dict) and n.get("class_type") == "MiniMaxH3ReferenceToVideo"]
+    if not ref_ids:
+        return workflow
+    converted = 0
+    for rid in ref_ids:
+        node = workflow[rid]
+        node_inputs: dict[str, Any] = dict(node.get("inputs") or {})
+        guide_id, guide_image = _guide_for_reference(workflow, rid)
+        first_frame = guide_image if guide_image is not None else image_link
+        new_inputs: dict[str, Any] = {}
+        for key in ("clip", "vae", "prompt", "width", "height", "length"):
+            if key in node_inputs:
+                new_inputs[key] = node_inputs[key]
+        if first_frame is not None:
+            new_inputs["first_frame"] = first_frame
+        node["class_type"] = "MiniMaxH3ImageToVideo"
+        node["inputs"] = new_inputs
+        if guide_id is not None:
+            _repoint_links(workflow, guide_id, rid)
+            workflow.pop(guide_id, None)
+        converted += 1
     for guide_id in [gid for gid, n in list(workflow.items())
                      if isinstance(n, dict) and n.get("class_type") == "MiniMaxH3AddGuide"]:
-        _repoint_links(workflow, guide_id, new_id)
+        source = ((workflow.get(guide_id) or {}).get("inputs") or {}).get("positive")
+        target = str(source[0]) if isinstance(source, list) and source else ref_ids[0]
+        _repoint_links(workflow, guide_id, target)
         workflow.pop(guide_id, None)
     logger.info(
-        "[Server] MiniMax H3 video graph rewritten to the first_frame fallback (node %s): the pod's "
+        "[Server] MiniMax H3 video graph rewritten to the first_frame fallback (%d node(s)): the pod's "
         "reference node cannot take a picture. The clip still starts on the attached still.",
-        new_id,
+        converted,
     )
     return workflow
 
@@ -1564,8 +1598,8 @@ def _legacy_from_current(workflow: dict[str, Any]) -> dict[str, Any] | None:
         return None
     ref_id = ref_ids[0]
     inputs = dict((workflow.get(ref_id) or {}).get("inputs") or {})
-    image_key = next((k for k in inputs if k in _MM_REF_IMAGE_KEYS), None)
-    return _minimax_legacy_graph(workflow, ref_id, inputs, inputs.get(image_key) if image_key else None)
+    image_key, image_link = _ref_image_input(inputs)
+    return _minimax_legacy_graph(workflow, ref_id, inputs, image_link)
 
 
 def _mm_group_for_input(key: str, groups: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
@@ -1594,8 +1628,7 @@ async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, 
     ref_node = workflow.get(ref_id) or {}
     ref_inputs: dict[str, Any] = dict(ref_node.get("inputs") or {})
 
-    image_key = next((k for k in ref_inputs if k in _MM_REF_IMAGE_KEYS), None)
-    image_link = ref_inputs.get(image_key) if image_key else None
+    image_key, image_link = _ref_image_input(ref_inputs)
 
     probed = await _pod_node_schema("MiniMaxH3ReferenceToVideo")
     if probed is not None:
@@ -1633,9 +1666,7 @@ async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, 
                         target, slot, ", ".join(sorted(names)) or "(none)",
                     )
                     return _minimax_legacy_graph(workflow, ref_id, ref_inputs, image_link)
-                ref_inputs[slot] = image_link
-                if image_key and image_key != slot:
-                    ref_inputs.pop(image_key, None)
+                audio_loader = None
                 if "audio_vae" in names:
                     audio_loader = next(
                         (nid for nid, n in workflow.items()
@@ -1643,21 +1674,34 @@ async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, 
                          and "audio_vae" in str((n.get("inputs") or {}).get("vae_name") or "")),
                         None,
                     )
+                for rid in ref_ids:
+                    node_i: dict[str, Any] = dict((workflow.get(rid) or {}).get("inputs") or {})
+                    old_key, old_link = _ref_image_input(node_i)
+                    if old_link is None:
+                        continue
+                    node_i[slot] = old_link
+                    if old_key and old_key != slot:
+                        node_i.pop(old_key, None)
                     if audio_loader:
-                        ref_inputs.setdefault("audio_vae", [audio_loader, 0])
-                ref_node["inputs"] = ref_inputs
+                        node_i.setdefault("audio_vae", [audio_loader, 0])
+                    workflow[rid]["inputs"] = node_i
                 logger.info(
-                    "[Server] The pod's MiniMaxH3ReferenceToVideo fills '%s' from its slot '%s' (not '%s') — rewired the picture into that slot.",
-                    target, slot, image_key or "?",
+                    "[Server] The pod's MiniMaxH3ReferenceToVideo fills '%s' from its slot '%s' (not '%s') on %d node(s) — rewired the picture into that slot.",
+                    target, slot, image_key or "?", len(ref_ids),
                 )
             elif target and image_link is not None and target not in _MM_REF_IMAGE_GROUPS:
-                ref_inputs[target] = image_link
-                if image_key:
-                    ref_inputs.pop(image_key, None)
-                ref_node["inputs"] = ref_inputs
+                for rid in ref_ids:
+                    node_i = dict((workflow.get(rid) or {}).get("inputs") or {})
+                    old_key, old_link = _ref_image_input(node_i)
+                    if old_link is None:
+                        continue
+                    node_i[target] = old_link
+                    if old_key and old_key != target:
+                        node_i.pop(old_key, None)
+                    workflow[rid]["inputs"] = node_i
                 logger.info(
-                    "[Server] The pod's MiniMaxH3ReferenceToVideo names the picture input '%s' (not '%s') — renamed it in the graph.",
-                    target, image_key or "?",
+                    "[Server] The pod's MiniMaxH3ReferenceToVideo names the picture input '%s' (not '%s') — renamed it on %d node(s).",
+                    target, image_key or "?", len(ref_ids),
                 )
             else:
                 logger.warning(

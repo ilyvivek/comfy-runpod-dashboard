@@ -547,10 +547,19 @@ class GenerationQueue:
             _h = job.params.get("height")
             if _w and _h:
                 _res = (int(_w), int(_h))
+            # SEGMENT-AWARE (seen live 2026-11-24): a long clip runs as N
+            # chained segments, so the peak sampler working set is ONE
+            # segment's frame count, not the whole clip's. Judging 720 frames as
+            # one pass made a 6x124-frame job look like 55.6 GB on a 48 GB card.
             try:
-                _fr = int(job.params.get("frames") or 0) or None
+                _fr = int(job.params.get("_video_segment_frames") or 0)
             except (TypeError, ValueError):
-                _fr = None
+                _fr = 0
+            if _fr <= 0:
+                try:
+                    _fr = int(job.params.get("frames") or 0) or None
+                except (TypeError, ValueError):
+                    _fr = None
             try:
                 # REAL SIZES FIRST (fix 2026-11-23): the running-GPU warning must
                 # not under-state a video job — a 26 GB H3 text encoder estimated
