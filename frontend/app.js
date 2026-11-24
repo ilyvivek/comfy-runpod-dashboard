@@ -1466,7 +1466,6 @@ function updatePodUi(status) {
     // Mods_to_make.md line 15 (2026-09-27): keep the active generation card's
     // GPU line in sync with the pod status.
     window.__lastPodStatus = status;
-    updateChatPodCard(status);
     _updateProgressGpuLine(status);
 
     if (status.error) log(`Pod error: ${status.error}`, "err");
@@ -1513,76 +1512,6 @@ async function pollStatus() {
    summary of the current pod. The full per-generation tracker keeps living in
    the chat as the record of each generation; this card is the at-a-glance view.
    It is filled from the same /api/pod/status poll as the top bar. */
-function updateChatPodCard(status) {
-    const st = status || {};
-    const pill = $("chat-pod-status-pill");
-    const text = $("chat-pod-status-text");
-    if (!pill || !text) return;
-    const podState = String(st.status || "offline");
-    text.textContent = STATUS_LABELS[podState] || podState.toUpperCase();
-    pill.className = "status-pill";
-    if (podState === "running") pill.classList.add("running");
-    else if (["creating", "starting", "terminating"].includes(podState)) pill.classList.add("busy");
-    else if (podState === "error") pill.classList.add("error");
-
-    const gpu = $("chat-pod-gpu");
-    if (gpu) {
-        const label = String(st.gpu_label || "").split(" · ")[0].trim();
-        gpu.textContent = label || (podState === "offline" ? "No pod running" : "Pod starting…");
-    }
-    const specs = $("chat-pod-specs");
-    if (specs) {
-        const bits = [];
-        const vram = String(st.gpu_label || "").match(/(\d+(?:\.\d+)?)\s*GB/i);
-        if (vram) bits.push(`${vram[1]} GB VRAM`);
-        else {
-            const g = (Array.isArray(state.gpus) ? state.gpus : []).find((x) => x.id === (st.gpu_id || ""));
-            if (g && g.vram_gb) bits.push(`${g.vram_gb} GB VRAM`);
-        }
-        const cloud = String(st.cloud_type || "").toLowerCase();
-        if (cloud === "secure" || cloud === "community") bits.push(cloud);
-        const cost = Number(st.cost_per_hr) || 0;
-        if (cost > 0) bits.push(`$${cost.toFixed(2)}/hr`);
-        specs.textContent = bits.join(" · ");
-    }
-    const meta = $("chat-pod-meta");
-    if (meta) {
-        const rt = Number(st.runtime_seconds) || 0;
-        const mm = String(Math.floor(rt / 60)).padStart(2, "0");
-        const ss = String(Math.floor(rt) % 60).padStart(2, "0");
-        const est = Number(st.estimated_cost) || 0;
-        const bits = [];
-        if (["running", "creating", "starting", "terminating"].includes(podState)) bits.push(`Active ${mm}:${ss}`);
-        if (est > 0) bits.push(`$${est.toFixed(4)}`);
-        if (podState === "running") bits.push(st.comfy_ready ? "ComfyUI ready" : "ComfyUI starting");
-        meta.textContent = bits.join(" · ");
-    }
-    const disk = $("chat-pod-disk");
-    if (disk) {
-        const total = Number(st.disk_total_gb) || 0;
-        const used = Number(st.disk_used_gb) || 0;
-        const free = Number(st.disk_free_gb) || 0;
-        if (total > 0) {
-            disk.textContent = `Disk ${used.toFixed(1)} / ${total.toFixed(1)} GB · ${free.toFixed(1)} GB free`;
-            disk.hidden = false;
-        } else {
-            disk.hidden = true;
-            disk.textContent = "";
-        }
-    }
-    const termBtn = $("chat-pod-terminate");
-    if (termBtn) termBtn.disabled = !["creating", "starting", "running"].includes(podState);
-    const activity = $("chat-pod-activity");
-    if (activity) {
-        if (state.generating) {
-            // A generation is running — the progress event owns this line.
-        } else if (podState === "offline") activity.textContent = "";
-        else if (podState === "running" && st.comfy_ready) activity.textContent = "ComfyUI ready — waiting for work";
-        else if (podState === "running") activity.textContent = "ComfyUI is starting…";
-        else if (podState === "creating" || podState === "starting") activity.textContent = "Pod is launching…";
-    }
-}
-
 /* ---------------- Account balance ---------------- */
 
 async function refreshBalance() {
@@ -1930,8 +1859,9 @@ function createProgressCard(anchorEl) {
     if (anchorEl && anchorEl.parentNode) {
         anchorEl.parentNode.insertBefore(card, anchorEl.nextSibling);
     } else {
-        const box = $("assistant-messages");
-        if (box) box.appendChild(card);
+        const dest = genDestination();
+        if (dest) dest.appendChild(card);
+        if (dest && dest.id === "chat-gen-list") openGenPanel();
     }
     activeProgressCard = { root: card, startedAt: Date.now(), timer: null, runId: "", jobId: "" };
     _resetSetupColumn();
@@ -1941,6 +1871,51 @@ function createProgressCard(anchorEl) {
     // from the last known pod status immediately (updatePodUi refreshes it every poll).
     _updateProgressGpuLine(window.__lastPodStatus || {});
     return card;
+}
+
+/* ---------- Current Generations panel (user request 2026-11-24) ----------
+   The Proposed Plan card, the live Generation card and each finished result
+   belong in the side panel, NOT the chat transcript. This returns where they
+   should be appended. On a window narrower than the panel's breakpoint (the
+   same 1800px the CSS hides it at) everything falls back to the chat so no card
+   can ever be lost. */
+const GEN_PANEL_MIN_WIDTH = 1800;
+function genPanelActive() {
+    return window.innerWidth >= GEN_PANEL_MIN_WIDTH && !!$("chat-gen-list");
+}
+function genDestination() {
+    if (genPanelActive()) return $("chat-gen-list");
+    return $("assistant-messages");
+}
+function openGenPanel() {
+    const panel = $("chat-gen-panel");
+    if (!panel) return;
+    panel.classList.add("open");
+    panel.setAttribute("aria-hidden", "false");
+}
+/* Keep the moved cards reachable when the window crosses the breakpoint: move
+   them into the panel when it is shown, back into the chat when it is hidden. */
+function syncGenPanelHome() {
+    const list = $("chat-gen-list");
+    const box = $("assistant-messages");
+    if (!list || !box) return;
+    const panel = $("chat-gen-panel");
+    if (genPanelActive()) {
+        for (const el of Array.from(box.querySelectorAll(".gen-block, .gen-progress-card, .action-card, .msg-image"))) {
+            if (el.parentElement === box) list.appendChild(el);
+        }
+        const has = list.querySelector(".gen-block, .gen-progress-card, .action-card, .msg-image") !== null;
+        if (panel) {
+            panel.classList.toggle("open", has);
+            panel.setAttribute("aria-hidden", has ? "false" : "true");
+        }
+    } else {
+        for (const el of Array.from(list.children)) box.appendChild(el);
+        if (panel) {
+            panel.classList.remove("open");
+            panel.setAttribute("aria-hidden", "true");
+        }
+    }
 }
 
 /* Mods_to_make.md line 7 (2026-09-27): the GPU info is THREE lines at the
@@ -2650,8 +2625,6 @@ function handleProgressEvent(event) {
         const root = activeProgressCard && activeProgressCard.root;
         const fillEl = root ? root.querySelector(".job-step-fill") : null;
         if (fillEl) fillEl.style.width = `${pct}%`;
-        const podAct = $("chat-pod-activity");
-        if (podAct) podAct.textContent = `Generating — step ${step} of ${max}${max ? ` (${pct}%)` : ""}`;
         // LOG ON CHANGE (fix 2026-09-20): the Live Progress log box must show
         // the generation steps, not just the bar — the user had no way to tell
         // if the pod was actually working. Log only when the step number
@@ -2825,9 +2798,6 @@ function handleProgressEvent(event) {
         // card uses the already-saved file URL and needs no gallery data.
         appendInlineImageCards(data.files, data.experiment_image_ids);
         refreshGallery();
-        refreshLatestGenerations();
-        const podActDone = $("chat-pod-activity");
-        if (podActDone) podActDone.textContent = "ComfyUI ready — waiting for work";
         pollStatus();
         // VIEWER FOCUS GUARD (user mandate 2026-09-24, Mods_to_make.md line 5):
         // when an image generates while the viewer is ALREADY open (e.g. the
@@ -3146,7 +3116,6 @@ function handleAgentApproval(data) {
     const action = data.action || {};
     if (!runId || !approvalId) return;
 
-    const box = $("assistant-messages");
     const card = document.createElement("div");
     card.className = "action-card";
     card.dataset.runId = runId;
@@ -3239,8 +3208,10 @@ function handleAgentApproval(data) {
         }
     });
 
-    box.appendChild(card);
-    box.scrollTop = box.scrollHeight;
+    const dest = genDestination();
+    dest.appendChild(card);
+    if (dest && dest.id === "chat-gen-list") openGenPanel();
+    else dest.scrollTop = dest.scrollHeight;
 }
 
 /* ---------------- Pod control ---------------- */
@@ -3702,14 +3673,15 @@ async function refreshQueue() {
     renderQueuePanel();
 }
 
-/* The queue lives in the right column now (user request 2026-11-24): the column
-   is always visible, so the panel is always "open" — with an empty-state line
-   when there are no jobs. Keeping the class in sync avoids a stale aria state. */
+/* Show the chat queue panel ONLY when the queue is non-empty (Mods_to_make.md
+   line 3, 2026-09-27). The panel is absolutely positioned in the right gap, so
+   toggling .open never moves the AI panel. */
 function updateQueuePanelVisibility() {
     const panel = $("chat-queue-panel");
     if (!panel) return;
-    panel.classList.add("open");
-    panel.setAttribute("aria-hidden", "false");
+    const hasJobs = Array.isArray(state.queue) && state.queue.length > 0;
+    panel.classList.toggle("open", hasJobs);
+    panel.setAttribute("aria-hidden", hasJobs ? "false" : "true");
 }
 
 function renderQueuePanel() {
@@ -3773,53 +3745,6 @@ function renderQueuePanel() {
 /* RIGHT-COLUMN LATEST GENERATIONS (user request 2026-11-24): the newest saved
    images and videos, so the column shows what was just produced. Clicking a
    tile opens the full viewer; the Gallery view stays the complete library. */
-const LATEST_VIDEO_EXTS = [".mp4", ".webm"];
-async function refreshLatestGenerations() {
-    const grid = $("chat-latest-grid");
-    if (!grid) return;
-    const empty = $("chat-latest-empty");
-    let items = [];
-    try {
-        const res = await api("/api/outputs");
-        items = Array.isArray(res) ? res.slice(0, 12) : [];
-    } catch (err) {
-        return;
-    }
-    grid.innerHTML = "";
-    if (empty) empty.hidden = items.length > 0;
-    for (const item of items) {
-        const name = String((item && item.name) || "");
-        const url = String((item && item.url) || "");
-        if (!name || !url) continue;
-        const tile = document.createElement("div");
-        tile.className = "chat-latest-tile";
-        tile.title = name;
-        tile.dataset.filename = name;
-        const stamp = `v=${(item && item.mtime) || 0}`;
-        const src = `${url}${url.includes("?") ? "&" : "?"}${stamp}`;
-        const isVideo = LATEST_VIDEO_EXTS.some((ext) => name.toLowerCase().endsWith(ext));
-        if (isVideo) {
-            const vid = document.createElement("video");
-            vid.src = src;
-            vid.muted = true;
-            vid.preload = "metadata";
-            tile.appendChild(vid);
-            const badge = document.createElement("span");
-            badge.className = "chat-latest-badge";
-            badge.textContent = "VIDEO";
-            tile.appendChild(badge);
-        } else {
-            const img = document.createElement("img");
-            img.src = src;
-            img.alt = name;
-            img.loading = "lazy";
-            tile.appendChild(img);
-        }
-        tile.addEventListener("click", () => { openViewerByFilename(name).catch(() => {}); });
-        grid.appendChild(tile);
-    }
-}
-
 function jobVramEstimate(job) {
     // PER-JOB VRAM ESTIMATE (user mandate 2026-09-21): mirrors the backend's
     // concurrent-load floor — only diffusion/checkpoint + text encoder + vae
@@ -8535,8 +8460,15 @@ function initGpuOrderWindow() {
 }
 
 function appendInlineImageCards(files, imageIds) {
-    const box = $("assistant-messages");
+    // CURRENT GENERATIONS PANEL (user request 2026-11-24): a finished result
+    // belongs with its generation in the panel, not in the chat transcript.
+    // Fall back to the chat when the panel is unavailable (narrow window).
+    const panelList = $("chat-gen-list");
+    const box = (activeGenBlock && activeGenBlock.isConnected)
+        ? activeGenBlock
+        : ((genPanelActive() && panelList) ? panelList : $("assistant-messages"));
     if (!box || !Array.isArray(files) || !files.length) return;
+    if (box === panelList) openGenPanel();
     // SHORT IMAGE ID IN THE CAPTION (user request 2026-11-02): when the
     // generation carried experiment tags the backend assigns a 4-character
     // image ID and broadcasts it alongside the file list, in the SAME order
@@ -8905,13 +8837,14 @@ async function init() {
         if (btn) queueJobAction(btn.dataset.act, btn.dataset.id);
     });
     refreshQueue();
-    // RIGHT COLUMN (user request 2026-11-24): the compact pod card's Terminate
-    // button and the latest-generations strip.
-    const chatPodTerminate = $("chat-pod-terminate");
-    if (chatPodTerminate) chatPodTerminate.addEventListener("click", terminatePod);
-    const latestRefreshBtn = $("chat-latest-refresh");
-    if (latestRefreshBtn) latestRefreshBtn.addEventListener("click", refreshLatestGenerations);
-    refreshLatestGenerations();
+    // CURRENT GENERATIONS PANEL (user request 2026-11-24): place the moved
+    // cards correctly for the current window width and keep them reachable
+    // when the window crosses the panel's breakpoint.
+    syncGenPanelHome();
+    window.addEventListener("resize", () => {
+        clearTimeout(window.__genPanelResizeT);
+        window.__genPanelResizeT = setTimeout(syncGenPanelHome, 200);
+    });
     // EXPERIMENT HISTORY (user request 2026-09-24, Mods_to_make.md "Now"):
     // load the comparison-experiment list for the homepage card.
     refreshExperiments();
@@ -11828,7 +11761,9 @@ async function init() {
                 const genBlock = document.createElement("div");
                 genBlock.className = "gen-block";
                 genBlock.appendChild(planCard);
-                box.appendChild(genBlock);
+                const genDest = genDestination();
+                genDest.appendChild(genBlock);
+                if (genDest && genDest.id === "chat-gen-list") openGenPanel();
                 activeGenBlock = genBlock;
                 // AGENT ACTIONS DROPDOWN (user request 2026-09-26): created NOW
                 // (before the run starts) so the FIRST agent step line lands in
