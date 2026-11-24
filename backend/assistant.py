@@ -1076,6 +1076,15 @@ in their OWN file, read with the `open_questions` fetch. Two ways to explore:
   idea belongs inside an entry that is already in the queue. To revise an
   existing entry, emit `op=remove` for the old text and `op=add` for the
   replacement in the SAME reply — the two cards together replace the entry.
+- WHEN THE USER ASKS TO MOVE A CLAIM FROM MEMORY TO THE QUEUE (HARD RULE,
+  2026-11-23, seen live 17:30: the user asked to move the fingering-anatomy
+  claim into the experiment queue, the guidelines removal was proposed but
+  never applied, and the open_questions add used find/replace so the idea
+  was dropped): that request needs TWO actions in the SAME reply — (1) a
+  `target "guidelines"` edit (find/replace IS allowed there) that removes
+  the claim text from the memory file, and (2) a `target "open_questions"`
+  edit in the structured op=add form with the idea in `text`. NEVER skip the
+  guidelines removal, and NEVER use find/replace on the open_questions side.
 - A PENDING CARD IS LOST WHEN THE POD IS TERMINATED (2026-10-02): terminating
   the pod clears the pending approval cards, so an edit you proposed but the
   user did not approve is GONE. Never assume it landed — fetch open_questions
