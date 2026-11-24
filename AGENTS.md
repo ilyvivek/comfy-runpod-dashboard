@@ -569,6 +569,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 23. **WHEN A USER ASKS TO SEPARATE GENERATION UI FROM THE CHAT, MOVE THE EXISTING PLAN, GENERATION AND RESULT CARDS INTO A SIDE PANEL AND LEAVE THE QUEUE AND ALL OTHER PANELS BEHAVING EXACTLY AS BEFORE - do not invent new Pod or Latest panels (seen live 2026-11-24).**
 24. **NEVER KILL A RUNNING APP WHILE A POD IS UP TO FREE A BUILD LOCK - the exit failsafe terminates the paid session; wait for the user to close the app, then rebuild (seen live 2026-11-24).**
 25. **A BLOCK KEYED BY A GENERATED LINE MUST KEEP THAT EXACT LINE ON EVERY REWRITE, AND THE GENERATED STAMP MUST BE UNIQUE** - an update that rebuilds a report block must reuse its original heading verbatim, and the stamp must be second-granular with a numeric suffix on a tie; otherwise edit/delete silently address the wrong block and the blocks glue together. Caught by the new reports store's own selftest before the build (2026-11-24).
+26. **WHEN A GRAPH REWRITE REPLACES A NODE CLASS, CONVERT EVERY NODE OF THAT CLASS AND RE-WIRE EACH ONE'S OWN LINKS - a long-video graph holds one reference node per segment; converting only the first leaves the rest with the rejected input and the last one fails (seen live 2026-11-24).**
 
 ## 13. External identifiers — verify before relying on them
 
