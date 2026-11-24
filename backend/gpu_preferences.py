@@ -48,7 +48,7 @@ def _empty_store() -> dict[str, Any]:
     # session is a BOOT FAILURE when its whole startup (deploy -> ComfyUI ready)
     # took longer than this. USER-OWNED, editable in the UI. Two consecutive
     # boot failures put a pair on an automatic cooldown (backend/gpu_cooldowns.py).
-    return {"blacklist": {}, "boot_failure_threshold_s": 180.0}
+    return {"blacklist": {}, "boot_failure_threshold_s": 180.0, "max_price_hr": 0.0}
 
 
 def load() -> dict[str, Any]:
@@ -135,6 +135,43 @@ def set_boot_failure_threshold_s(seconds: float) -> dict[str, Any]:
     save(data)
     logger.info("[GpuPrefs] Boot-failure threshold set to %.0f s (%.1f min).", seconds, seconds / 60.0)
     return {"ok": True, "boot_failure_threshold_s": seconds}
+
+
+def max_price_hr() -> float:
+    """The user's maximum allowed price per pod hour (0 = no cap).
+
+    PRICE GUARD (user mandate 2026-11-24): the deploy ladder never attempts a
+    GPU/cloud option priced above this. When every fitting option costs more,
+    the launch STOPS with a plain reason instead of silently deploying an
+    expensive card. The user sets it in the GPU panel.
+    """
+    data = load()
+    try:
+        val = float(data.get("max_price_hr") or 0.0)
+    except (TypeError, ValueError):
+        val = 0.0
+    if val <= 0:
+        return 0.0
+    # Sane bounds: anything above $100/hr is treated as "no cap" territory.
+    return min(val, 100.0)
+
+
+def set_max_price_hr(value: float) -> dict[str, Any]:
+    """Store the user's maximum price per pod hour (0 disables the guard)."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "The price cap must be a number of dollars per hour (0 = no cap)."}
+    if value < 0.0 or value > 100.0:
+        return {"ok": False, "error": "The price cap must be between $0 (no cap) and $100 per hour."}
+    data = load()
+    data["max_price_hr"] = value
+    save(data)
+    if value > 0:
+        logger.info("[GpuPrefs] Price guard set: no GPU above $%.2f/hr will ever be attempted.", value)
+    else:
+        logger.info("[GpuPrefs] Price guard OFF (no per-hour cap).")
+    return {"ok": True, "max_price_hr": value}
 
 
 def blacklisted_pairs() -> set[str]:

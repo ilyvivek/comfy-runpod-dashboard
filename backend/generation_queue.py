@@ -663,6 +663,7 @@ class GenerationQueue:
             "face_reference": job.face_reference,
             "control_reference": job.control_reference,
             "face_identities": list(job.face_identities or []),
+            "skip_model_presence_check": True,  # queue just verified visibility
         }
         req = GenerateRequest(**payload)
         result = await generate_endpoint(req)
@@ -1042,10 +1043,24 @@ class GenerationQueue:
                 if (m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]
             }
             _visible_by_type: dict[str, set[str]] = {}
-            for _t in _types_needed:
-                _vis = await client.list_models_by_type(_t)
-                _visible_by_type[_t] = {f.lower() for f in _vis}
-            logger.info("[GenQueue] Job %s: checked %d model type(s) for visibility (batched — one call per type).", job.job_id, len(_types_needed))
+            # PARALLEL VISIBILITY (speed fix 2026-11-24): the per-type probes ran
+            # one after another over the pod proxy; they are independent, so they
+            # run together (one round trip instead of N).
+            _types_list = sorted(_types_needed)
+            _vis_results = await asyncio.gather(
+                *(client.list_models_by_type(_t) for _t in _types_list),
+                return_exceptions=True,
+            )
+            for _t, _vis in zip(_types_list, _vis_results):
+                if isinstance(_vis, BaseException):
+                    logger.warning(
+                        "[GenQueue] Job %s: visibility probe for type '%s' failed (%s) - treating that type as empty.",
+                        job.job_id, _t, _vis,
+                    )
+                    _visible_by_type[_t] = set()
+                else:
+                    _visible_by_type[_t] = {f.lower() for f in _vis}
+            logger.info("[GenQueue] Job %s: checked %d model type(s) for visibility (parallel - one request per type).", job.job_id, len(_types_needed))
             missing: list[dict[str, Any]] = []
             for m in job.models:
                 mtype = (m.get("type") or "checkpoints").strip().lower()

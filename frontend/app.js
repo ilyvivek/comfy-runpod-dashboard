@@ -8961,6 +8961,46 @@ async function init() {
         });
     }
 
+    // PRICE GUARD (user mandate 2026-11-24): load the saved per-hour cap into
+    // the box and save on click. The backend enforces it on EVERY launch: the
+    // deploy ladder never attempts a GPU above the cap.
+    const priceInput = $("gpu-max-price");
+    const priceSave = $("btn-gpu-max-price-save");
+    if (priceInput) {
+        try {
+            const pricePrefs = await api("/api/gpu/preferences");
+            const cap = Number(pricePrefs?.max_price_hr) || 0;
+            priceInput.value = cap;
+            log(`Price guard loaded: ${cap > 0 ? "$" + cap.toFixed(2) + "/hr cap" : "no cap"}.`);
+        } catch (err) {
+            log(`Could not load the price guard (no cap kept): ${err?.message || String(err)}`, "err");
+        }
+    }
+    if (priceInput && priceSave) {
+        priceSave.addEventListener("click", async () => {
+            const cap = Number(priceInput.value);
+            if (!(cap >= 0)) {
+                toast("Enter a price cap in dollars per hour (0 = no cap).", "error");
+                return;
+            }
+            try {
+                const res = await api("/api/gpu/preferences", {
+                    method: "POST",
+                    body: JSON.stringify({ action: "set_max_price", value: cap }),
+                });
+                if (!res || res.ok === false) {
+                    toast(`Price cap not saved: ${res?.error || "unknown error"}`, "error");
+                    return;
+                }
+                const saved = Number(res.max_price_hr) || 0;
+                log(`Price guard saved: ${saved > 0 ? "$" + saved.toFixed(2) + "/hr - no GPU above it will be attempted" : "no cap"}.`, "ok");
+                toast("Price cap saved.", "success");
+            } catch (err) {
+                toast(`Price cap not saved: ${err?.message || String(err)}`, "error");
+            }
+        });
+    }
+
     // GPU PERFORMANCE RESET (user request 2026-09-27): wipe the reliability
     // stats + cooldowns so the app starts fresh. USER-ONLY; both files are
     // backed up first. Every GPU then becomes untested (cheapest-first).

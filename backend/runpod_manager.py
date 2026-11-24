@@ -112,6 +112,43 @@ REST_INVALID_GPU_IDS = {
 }
 
 
+# PRICE GUARD (user mandate 2026-11-24): the deploy ladder never attempts a
+# GPU/cloud option priced above the user's cap (GPU panel, dollars per pod
+# hour; 0 = no cap). When every fitting option costs more, the launch STOPS
+# with a plain reason instead of silently deploying an expensive card.
+#
+# CAPACITY RETRY (user mandate 2026-11-24): RunPod's "no longer any instances"
+# rejection is TRANSIENT capacity, not a bad GPU. A PROVEN GPU (high measured
+# boot-success score) is retried in place for up to ~45 s before the ladder
+# escalates to a pricier card, so a momentary sell-out never forces an
+# expensive GPU. Untested/poor GPUs move on immediately. This only paces
+# deploy ATTEMPTS - it never kills a pod (AGENTS.md 5a).
+CAPACITY_RETRY_S = 45.0
+CAPACITY_RETRY_PAUSE_S = 5.0
+CAPACITY_RETRY_MIN_SCORE = 0.65
+_CAPACITY_MARKERS = (
+    "no instances currently available",
+    "no longer any instances",
+    "no instances available",
+    "supply_constraint",
+    "requested specifications",
+    "sold out",
+)
+
+
+def _is_capacity_error(text: str) -> bool:
+    """True when RunPod's error says the GPU is temporarily out of capacity.
+
+    RunPod words this several ways ("There are no longer any instances
+    available with the requested specifications", "SUPPLY_CONSTRAINT", "sold
+    out"). All of them are TRANSIENT - the same GPU may deploy seconds later -
+    so they must never be treated as a bad GPU id (before 2026-11-24 they were
+    logged as schema rejections and never retried).
+    """
+    low = str(text or "").lower()
+    return any(marker in low for marker in _CAPACITY_MARKERS)
+
+
 def _redact(text: str) -> str:
     """Remove API keys/tokens from text before it goes anywhere near a log.
 
@@ -1732,6 +1769,49 @@ class RunPodManager:
             self._creating = False
             self.state.status = "error"
             raise
+        # PRICE GUARD (user mandate 2026-11-24): read the persisted cap and
+        # drop every ladder option above it. A launch that needs a pricier card
+        # STOPS with a plain reason instead of silently overspending.
+        try:
+            from backend.gpu_preferences import max_price_hr as _max_price_pref
+            _price_cap = float(_max_price_pref() or 0.0)
+        except Exception as _pg_exc:  # never let the setting break a launch
+            logger.warning("[PodManager] Price guard unavailable (%s) - launching with no cap.", _pg_exc)
+            _price_cap = 0.0
+        if _price_cap > 0:
+            _allowed: list[tuple[dict[str, Any], str]] = []
+            _too_pricey: list[str] = []
+            for _g, _c in options:
+                _opt_price = _pair_price(_g, _c)
+                if _opt_price <= _price_cap + 1e-9:
+                    _allowed.append((_g, _c))
+                else:
+                    _too_pricey.append(f"{_g['label']} @{_c}=${_opt_price:.2f}/hr")
+            if _too_pricey:
+                logger.warning(
+                    "[PodManager] Price guard: %d option(s) cost more than your $%.2f/hr cap and were NOT attempted: %s",
+                    len(_too_pricey), _price_cap, ", ".join(_too_pricey[:12]),
+                )
+                if any(_g.get("id") == gpu_id and _pair_price(_g, _c) > _price_cap + 1e-9 for _g, _c in options):
+                    logger.warning(
+                        "[PodManager] Price guard: the GPU '%s' you have selected costs more than your $%.2f/hr cap, so it will NOT be attempted. Raise the cap in the GPU panel or pick a cheaper GPU.",
+                        gpu_label, _price_cap,
+                    )
+            if not _allowed:
+                _cheapest_rejected = min((_pair_price(g, c) for g, c in options), default=0.0)
+                _msg = (
+                    f"No GPU at or below your ${_price_cap:.2f}/hr cap can run these models right now "
+                    f"(the cheapest fitting GPU costs ${_cheapest_rejected:.2f}/hr). "
+                    "Raise the cap in the GPU panel or try again later."
+                )
+                self._creating = False
+                self.state.status = "error"
+                self.state.error = _msg
+                logger.error("[PodManager] Price guard: launch REFUSED - %s", _msg)
+                raise RuntimeError(_msg)
+            options = _allowed
+
+
 
         # VRAM FLOOR (fix 2026-08-26, seen live): the ladder used to walk
         # cheapest-first across ALL GPUs with NO VRAM check. When the user's
@@ -1967,7 +2047,21 @@ class RunPodManager:
         except Exception as _lo_exc:
             logger.info("[PodManager] Could not record the launch attempt order (%s).", _lo_exc)
         last_error = "unknown error"
-        for attempt_idx, (gpu, cloud_type) in enumerate(options, start=1):
+        # CAPACITY RETRY (user mandate 2026-11-24): see CAPACITY_RETRY_S above.
+        _retry_deadline = time.time() + CAPACITY_RETRY_S
+        _pending_options = list(options)
+
+        def _option_score(g: dict[str, Any], c: str) -> float:
+            try:
+                from backend.gpu_stats import pair_score as _ps
+                return float(_ps(g.get("id", ""), c))
+            except Exception:
+                return 0.0
+
+        attempt_idx = 0
+        while _pending_options:
+            gpu, cloud_type = _pending_options.pop(0)
+            attempt_idx += 1
             # LADDER PROGRESS (fix 2026-09-28, Mods_to_make.md line 3): the boot
             # light used to sit on "Launch template created" for the WHOLE
             # ladder, so a run walking many sold-out options looked FROZEN ("it
@@ -2071,7 +2165,22 @@ class RunPodManager:
                 last_error = str(exc)
                 self.state.status = "error"
                 self.state.error = _redact(last_error)
-                if "no instances currently available" in last_error or "SUPPLY_CONSTRAINT" in last_error:
+                if _is_capacity_error(last_error):
+                    # CAPACITY RETRY (user mandate 2026-11-24): a PROVEN GPU
+                    # that is momentarily sold out keeps its place at the head
+                    # of the ladder for a short window instead of forcing an
+                    # expensive card.
+                    _opt_score = _option_score(gpu, cloud_type)
+                    if _opt_score >= CAPACITY_RETRY_MIN_SCORE and time.time() < _retry_deadline:
+                        logger.info(
+                            "[PodManager] %s @%s is a PROVEN GPU (score %.2f) that is only sold out right now - "
+                            "retrying the same option in %.0f s (%.0f s of cheap-tier retry left) instead of escalating to a pricier card.",
+                            gpu["label"], cloud_type, _opt_score, CAPACITY_RETRY_PAUSE_S,
+                            max(0.0, _retry_deadline - time.time()),
+                        )
+                        _pending_options.insert(0, (gpu, cloud_type))
+                        await asyncio.sleep(CAPACITY_RETRY_PAUSE_S)
+                        continue
                     # Log RunPod's RAW rejection so "sold out" claims are always
                     # verifiable from the log alone (user request, 2026-08).
                     logger.warning("[PodManager] Attempt %d/%d rejected (%s cloud, %s). RunPod said: %s — trying the next option.",
@@ -2515,25 +2624,67 @@ class RunPodManager:
         "custom node not installed" failure EARLY (right after boot) instead of
         only when the user clicks Generate and ComfyUI rejects the workflow
         with a 400 (seen live 2026-08-27: 'Text Multiline' / 'Patch Sage
-        Attention' missing). Uses the same fresh-per-call client pattern as
-        _probe_models_ready.
+        Attention' missing).
+
+        PARALLEL PER-CLASS PROBE (speed fix 2026-11-24, measured ~14 s): the
+        full /api/object_info payload carries every node and every model list
+        (several MB over the pod proxy). Asking for ONE class at a time is a
+        small response and the requests run together, so the check costs about
+        a second instead of fourteen.
         """
         if not required_class_types:
             return []
+        from urllib.parse import quote as _quote
         missing: list[str] = []
-        try:
-            async with httpx.AsyncClient(timeout=8.0) as hc:
-                resp = await hc.get(f"{self.state.proxy_base_url}/api/object_info")
+        unverified: list[str] = []
+
+        async def _one(hc: "httpx.AsyncClient", cls: str) -> None:
+            try:
+                resp = await hc.get(f"{self.state.proxy_base_url}/api/object_info/{_quote(cls, safe='')}")
+            except Exception:
+                unverified.append(cls)
+                return
+            if resp.status_code == 404:
+                missing.append(cls)
+                return
             if resp.status_code != 200:
-                logger.warning("[PodManager] Custom-node probe /api/object_info returned HTTP %d (expected 200) — cannot verify nodes.", resp.status_code)
-                return []
-            data = resp.json() or {}
-            for cls in required_class_types:
-                if cls not in data:
-                    missing.append(cls)
+                unverified.append(cls)
+                return
+            try:
+                data = resp.json() or {}
+            except Exception:
+                data = {}
+            if cls not in data:
+                missing.append(cls)
+
+        try:
+            async with httpx.AsyncClient(timeout=7.0) as hc:
+                await asyncio.gather(*[_one(hc, c) for c in required_class_types])
         except Exception as exc:
-            logger.warning("[PodManager] Custom-node probe failed: %s — cannot verify nodes.", exc)
+            logger.warning("[PodManager] Custom-node probe failed: %s - cannot verify nodes.", exc)
             return []
+        # SAFETY NET: if EVERY class answered 404 the pod may simply not serve
+        # the per-class route. Fall back to the full list instead of falsely
+        # reporting every node missing (that would block generation).
+        if len(missing) == len(required_class_types):
+            missing = []
+            try:
+                async with httpx.AsyncClient(timeout=8.0) as hc2:
+                    resp = await hc2.get(f"{self.state.proxy_base_url}/api/object_info")
+                if resp.status_code != 200:
+                    logger.warning("[PodManager] Custom-node probe /api/object_info returned HTTP %d (expected 200) - cannot verify nodes.", resp.status_code)
+                    return []
+                data = resp.json() or {}
+                missing = [cls for cls in required_class_types if cls not in data]
+            except Exception as exc:
+                logger.warning("[PodManager] Custom-node probe failed: %s - cannot verify nodes.", exc)
+                return []
+        if unverified:
+            logger.warning(
+                "[PodManager] %d custom node class type(s) could NOT be verified (%s) - not treated as missing.",
+                len(unverified), sorted(set(unverified)),
+            )
+        missing = sorted(set(missing))
         if missing:
             logger.error(
                 "[PodManager] ComfyUI is MISSING %d custom node class type(s) the recipe needs: %s. "
