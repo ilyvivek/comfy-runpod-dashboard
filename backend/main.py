@@ -14,8 +14,6 @@ import json
 import logging
 import re
 import sys
-import time
-import uuid
 from pathlib import Path
 from typing import Any
 
@@ -2429,6 +2427,20 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     logger.info("[Server] Wrote Civitai post title '%s' into %d image(s).", _post_title, len(saved))
                 except Exception as exc:
                     logger.warning("[Server] Could not write the Civitai post title into the image metadata: %s", exc)
+            # CIVITAI METADATA (user decision 2026-11-24): every saved image gets
+            # the A1111 "parameters" chunk with its prompt, settings and the
+            # "Civitai resources" list of exact modelVersionIds. Civitai's own
+            # parser attaches the models from that chunk on upload — the file is
+            # self-describing forever, including a manual drag-and-drop upload.
+            try:
+                from backend.civitai_metadata import embed_parameters
+                _embedded = sum(1 for _p in saved if embed_parameters(Path(_p)))
+                logger.info(
+                    "[Server] Civitai-readable metadata embedded into %d of %d saved image(s).",
+                    _embedded, len(saved),
+                )
+            except Exception as exc:
+                logger.warning("[Server] Could not embed Civitai metadata into the saved images: %s", exc)
             # EXPERIMENT COMPARISON (user request 2026-09-24, Mods_to_make.md
             # "Now"): when this generation carries the AI's comparison tags
             # (group / role / variable), assign the short user-typable IMAGE
@@ -4902,204 +4914,86 @@ async def outputs_metadata(limit: int = 10) -> list[dict[str, Any]]:
     return results
 
 
-# ------------------------------------------------- Civitai upload bridge (user decision 2026-11-24)
+# ------------------------------------------------- Civitai publishing (user decision 2026-11-24)
 
-# ONE-CLICK CIVITAI POSTS: the app cannot attach models through Civitai's API
-# (the legacy image API is dead and the MCP create_post takes no model set), so
-# the post is created by the user's OWN browser on the real civitai.red
-# create page, where Civitai's own parser reads the PNG and attaches the
-# models. A TamperMonkey userscript polls this small job list, drives the real
-# form, and reports the published link back. Jobs live in memory for the
-# lifetime of the app window; an abandoned job is dropped after ten minutes.
+# ONE-CLICK CIVITAI POSTS: a live test proved Civitai's ingestion parser reads
+# the image's own A1111 "parameters" chunk (including the "Civitai resources"
+# list of exact modelVersionIds) and attaches every Civitai-hosted model with
+# its weight, plus the prompt and settings. So publishing needs no browser
+# bridge: the app embeds that metadata when it saves each image, uploads the
+# bytes to Civitai, and creates a published post carrying the title the
+# built-in AI wrote for that image.
 
-_CIVITAI_UPLOAD_JOBS: list[dict[str, Any]] = []
-_CIVITAI_UPLOAD_TTL_S = 600.0
-_CIVITAI_UPLOAD_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+_CIVITAI_IMAGE_SUFFIXES = {".png"}
 
 
-class CivitaiUploadRequest(BaseModel):
+class CivitaiPublishRequest(BaseModel):
     """One gallery image to publish as a Civitai post."""
     name: str = Field(description="The output image's file name (e.g. 140500_abc.png)")
+    title: str = Field(default="", description="Optional title override; otherwise the image's own post_title")
 
 
-class CivitaiUploadResultRequest(BaseModel):
-    """The browser bridge's report for one upload job."""
-    job_id: str
-    ok: bool = False
-    post_url: str = ""
-    error: str = ""
-    detected_models: list[dict[str, Any]] = []
+@app.post("/api/civitai/publish")
+async def civitai_publish(req: CivitaiPublishRequest) -> dict[str, Any]:
+    """Publish one generated image to Civitai with its models and settings.
 
-
-def _civitai_upload_prune() -> None:
-    """Drop finished jobs older than the TTL and stale pending ones.
-
-    A job whose browser tab never picked it up must not pile up forever; the
-    log says each dropped job's name in plain English so a stuck upload is
-    diagnosable.
+    The image file carries the metadata (embedded as each image is saved);
+    this endpoint refreshes it with the live Civitai names and types, uploads
+    the bytes, and creates the published post. The models attach through
+    Civitai's own parser — no resource list is sent in the API call.
     """
-    now = time.time()
-    kept: list[dict[str, Any]] = []
-    for job in _CIVITAI_UPLOAD_JOBS:
-        age = now - float(job.get("created_at") or 0.0)
-        if age > _CIVITAI_UPLOAD_TTL_S:
-            logger.info(
-                "[Server] Civitai upload job %s (%s) expired after %.0f s in status '%s' — dropped.",
-                job.get("job_id"), job.get("name"), age, job.get("status"),
-            )
-            continue
-        kept.append(job)
-    _CIVITAI_UPLOAD_JOBS[:] = kept
-
-
-def _civitai_title_for(path: Path) -> str:
-    """The post title for one image: the AI's own words, else its prompt.
-
-    The built-in AI writes a 'post_title' chunk into every image it generates.
-    An image from the manual Generate button has no title, so the first words
-    of its embedded prompt stand in — the user can edit the title on the real
-    Civitai form before publishing (the draft is what the bridge fills).
-    """
-    from backend.image_metadata import read_post_title_metadata, recipe_for_path
-
-    title = read_post_title_metadata(path)
-    if title:
-        return title
-    try:
-        summary = recipe_for_path(path) or {}
-    except Exception as exc:
-        logger.warning("[Server] Could not read the recipe of %s for a fallback title: %s", path.name, exc)
-        summary = {}
-    prompt_words = str(summary.get("positive") or "").replace("\n", " ").split()
-    if not prompt_words:
-        return ""
-    fallback = " ".join(prompt_words[:6])
-    return fallback[:60]
-
-
-def _civitai_models_for(path: Path) -> list[dict[str, str]]:
-    """The model files this image used, read from its embedded recipe.
-
-    Names and types only — the library stores no Civitai model/version ids, and
-    the REAL attachment happens through Civitai's own parser reading the PNG.
-    The list rides along so the bridge can report what Civitai detected and the
-    log can show both sides.
-    """
+    from backend import civitai_metadata, civitai_mcp
     from backend.image_metadata import recipe_for_path
 
-    try:
-        summary = recipe_for_path(path) or {}
-    except Exception as exc:
-        logger.warning("[Server] Could not read the recipe of %s for its model list: %s", path.name, exc)
-        return []
-    models: list[dict[str, str]] = []
-    for m in summary.get("models") or []:
-        filename = str(m.get("name") or "").strip()
-        if filename:
-            models.append({"type": str(m.get("type") or ""), "filename": filename})
-    for l in summary.get("loras") or []:
-        filename = str(l.get("name") or "").strip()
-        if filename:
-            models.append({"type": "lora", "filename": filename})
-    return models
-
-
-@app.post("/api/civitai/upload/create")
-async def civitai_upload_create(req: CivitaiUploadRequest) -> dict[str, Any]:
-    """Queue one image for publishing as a Civitai post (images only)."""
-    _civitai_upload_prune()
     path = _resolve_output_file(req.name)
-    if path.suffix.lower() not in _CIVITAI_UPLOAD_IMAGE_SUFFIXES:
+    if path.suffix.lower() not in _CIVITAI_IMAGE_SUFFIXES:
         raise HTTPException(
             status_code=400,
-            detail=f"'{req.name}' is not a still image — only images can be uploaded now (video posts are not built yet).",
+            detail=f"'{req.name}' is not a PNG image — only still PNG images can be published now (video posts are not built yet).",
         )
-    if any(j.get("name") == req.name and j.get("status") in ("pending", "claimed") for j in _CIVITAI_UPLOAD_JOBS):
-        raise HTTPException(status_code=409, detail=f"'{req.name}' is already waiting to be uploaded.")
-    title = _civitai_title_for(path)
-    models = _civitai_models_for(path)
-    job = {
-        "job_id": f"cu_{uuid.uuid4().hex[:10]}",
-        "name": path.name,
-        "image_url": f"http://{APP_HOST}:{APP_PORT}/outputs/{path.parent.name}/{path.name}",
-        "title": title,
-        "models": models,
-        "status": "pending",
-        "created_at": time.time(),
-        "claimed_at": 0.0,
-        "post_url": "",
-        "error": "",
-        "detected_models": [],
-    }
-    _CIVITAI_UPLOAD_JOBS.append(job)
+    summary = recipe_for_path(path)
+    if not summary:
+        raise HTTPException(
+            status_code=400,
+            detail=f"'{req.name}' has no embedded generation recipe (it was not generated by this app), so Civitai could not read its models.",
+        )
+    resources = civitai_metadata.resources_from_summary(summary)
+    resources = await civitai_metadata.enrich_resources(resources)
+    # Rewrite the chunk with the live names and types, so the uploaded file
+    # carries the best metadata even though the generation-time write was
+    # best-effort (it cannot call the network while saving images).
+    civitai_metadata.embed_parameters(path, resources=resources)
+    title = str(req.title or "").strip() or civitai_metadata.title_for(path)
     logger.info(
-        "[Server] Civitai upload job %s queued for %s — title '%s' (expected from the image chunk), %d model file(s) listed for verification.",
-        job["job_id"], path.name, title or "(none — the bridge leaves the title empty)",
-        len(models),
+        "[Server] Civitai publish requested for %s — title '%s', %d Civitai resource(s): %s",
+        path.name, title or "(none)", len(resources),
+        ", ".join(str(r.get("modelVersionId")) for r in resources) or "(none — no Civitai-hosted models)",
     )
-    return {"ok": True, "job_id": job["job_id"], "title": title, "model_count": len(models)}
-
-
-@app.get("/api/civitai/upload/job")
-async def civitai_upload_job() -> dict[str, Any]:
-    """The browser bridge's poll: hand out the oldest job that nobody claimed.
-
-    The job is marked 'claimed' at hand-out so two browser tabs can never
-    publish the same image twice; a claimed job older than the TTL is dropped
-    by the prune step.
-    """
-    _civitai_upload_prune()
-    for job in _CIVITAI_UPLOAD_JOBS:
-        if job.get("status") == "pending":
-            job["status"] = "claimed"
-            job["claimed_at"] = time.time()
-            logger.info(
-                "[Server] Civitai upload job %s (%s) handed to the browser bridge — title '%s'.",
-                job["job_id"], job.get("name"), job.get("title") or "(none)",
-            )
-            return {"job": dict(job)}
-    return {"job": None}
-
-
-@app.post("/api/civitai/upload/result")
-async def civitai_upload_result(req: CivitaiUploadResultRequest) -> dict[str, Any]:
-    """The browser bridge's report: did the post go live, and at which link?"""
-    job = next((j for j in _CIVITAI_UPLOAD_JOBS if j.get("job_id") == req.job_id), None)
-    if job is None:
-        logger.warning(
-            "[Server] Civitai upload report for unknown job %s — it expired or the app restarted; the browser reported ok=%s.",
-            req.job_id, req.ok,
-        )
-        raise HTTPException(status_code=404, detail=f"No upload job '{req.job_id}' is waiting (it may have expired).")
-    job["status"] = "published" if req.ok else "failed"
-    job["post_url"] = str(req.post_url or "")
-    job["error"] = str(req.error or "")
-    job["detected_models"] = [dict(m) for m in (req.detected_models or [])]
-    job["finished_at"] = time.time()
-    if req.ok:
-        logger.info(
-            "[Server] Civitai post PUBLISHED for %s — link %s; Civitai detected %d model(s), the image listed %d.",
-            job.get("name"), job["post_url"] or "(no link reported)", len(job["detected_models"]), len(job.get("models") or []),
-        )
-    else:
-        logger.warning(
-            "[Server] Civitai upload FAILED for %s — %s",
-            job.get("name"), job["error"] or "the bridge reported no reason",
-        )
-    return {"ok": True, "job_id": req.job_id, "status": job["status"]}
-
-
-@app.get("/api/civitai/upload/status")
-async def civitai_upload_status(job_id: str = "") -> dict[str, Any]:
-    """The dashboard's poll: the latest state of one upload job (or the newest)."""
-    _civitai_upload_prune()
-    if job_id:
-        job = next((j for j in _CIVITAI_UPLOAD_JOBS if j.get("job_id") == job_id), None)
-    else:
-        job = _CIVITAI_UPLOAD_JOBS[-1] if _CIVITAI_UPLOAD_JOBS else None
-    if job is None:
-        raise HTTPException(status_code=404, detail=f"No upload job '{job_id}' is available (it may have expired).")
-    return {"job": dict(job)}
+    try:
+        facts = await civitai_mcp.publish_post(path.read_bytes(), "image/png", title)
+    except civitai_mcp.CivitaiMCPError as exc:
+        logger.error("[Server] Civitai publish FAILED for %s — %s", path.name, exc)
+        raise HTTPException(status_code=502, detail=f"Civitai could not publish the image: {exc}")
+    except Exception as exc:
+        logger.error("[Server] Civitai publish hit an unexpected error for %s — %s", path.name, exc)
+        raise HTTPException(status_code=502, detail=f"Civitai publishing hit an unexpected error: {exc}")
+    post_url = str(facts.get("url") or "")
+    logger.info(
+        "[Server] Civitai post published for %s — link %s; %d image id(s) (%s), %d model resource(s) listed.",
+        path.name, post_url or "(no link returned)", len(facts.get("imageIds") or []),
+        facts.get("imageIds") or "?", len(resources),
+    )
+    return {
+        "ok": True,
+        "name": path.name,
+        "post_url": post_url,
+        "post_id": facts.get("id"),
+        "title": title,
+        "resources": resources,
+        "image_ids": facts.get("imageIds") or [],
+        "processing_image_ids": facts.get("processingImageIds") or [],
+        "message": facts.get("text") or "",
+    }
 
 
 # ------------------------------------------------------------------ Model tracking (AI learning memory)

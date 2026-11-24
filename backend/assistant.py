@@ -424,7 +424,7 @@ Available action types:
 - {"type": "terminate_pod"}                         — same as the Terminate button (stops billing)
 - {"type": "rebuild_image"}                         — rebuild the ComfyUI base image in the background
 - {"type": "generate"}                              — same as the Generate button (LEGACY — prefer enqueue_generation)
-- {"type": "enqueue_generation", "models": [{"type": "...", "url": "...", "filename": "..."}], "params": {"prompt": "...", "steps": 28, "cfg": 7.0, "seed": 0, "sampler": "...", "scheduler": "...", "width": 0, "height": 0, "lora_strength": 0.8, "lora_strengths": {"optional-filename.safetensors": 1.5}}, "intent": "..."}
+- {"type": "enqueue_generation", "models": [{"type": "...", "url": "...", "filename": "..."}], "params": {"prompt": "...", "steps": 28, "cfg": 7.0, "seed": 0, "sampler": "...", "scheduler": "...", "width": 0, "height": 0, "lora_strength": 0.8, "lora_strengths": {"optional-filename.safetensors": 1.5}}, "post_title": "...", "intent": "..."}
                                                     — GENERATION QUEUE (user mandate 2026-09-21): add ONE image
                                                     generation to the queue. Each job is FULLY SELF-CONTAINED:
                                                     its OWN models list (type/url/filename — may differ from
@@ -1280,6 +1280,14 @@ in their OWN file, read with the `open_questions` fetch. Two ways to explore:
   normal generation makes a NON-experiment image display an experiment
   prompt. Regular generations carry NO intent field at all; describe the
   image in the prompt itself, never in an intent.
+- EVERY IMAGE GENERATION CARRIES A POST TITLE (user decision 2026-11-24):
+  every enqueue_generation step (and every legacy generate step) carries a
+  top-level "post_title" field — a few plain words naming what the picture
+  shows, written for a Civitai post title. The app writes the title into the
+  image file itself and the Civitai upload button types it into the real post
+  form. Keep it short: a handful of words that name the picture. Write it for
+  EVERY generation, experiment or not; an image with no title falls back to
+  the first words of its prompt.
 - COMPARISON TESTS MUST SHARE THE SEED (user mandate 2026-09-23): every
   A-vs-B test in a batch (model showdown, LoRA isolation, combination
   matrix) uses the IDENTICAL seed and prompt across its variants so the only

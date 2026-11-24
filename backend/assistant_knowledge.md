@@ -739,6 +739,17 @@ Resources section to reveal ALL models, and expands the prompt/negative "Show
 more" for the full text. The prompt is NEVER auto-filled from arbitrary page
 text.
 
+**One-click Civitai publishing (verified live 2026-11-24):** every image the
+app saves carries a `parameters` text chunk holding its prompt, negative
+prompt, sampler, steps, CFG, seed, size, and a `Civitai resources` list of
+exact modelVersionIds with each LoRA's weight. Civitai's own upload parser
+reads that chunk and attaches the models — no resource list is sent through
+the API. The gallery's Upload to Civitai button (`POST /api/civitai/publish`)
+uploads the image and publishes the post immediately, titled with the
+`post_title` the AI wrote on that image's generation step. A model downloaded
+from HuggingFace or a direct link has no Civitai version id and cannot be
+attached. Only PNG images can be published; video posts are not supported yet.
+
 **Import window draft list + merge:** the import window's first screen lists
 all drafts received from the bridge (via `GET /api/recipes/import-from-url/list`),
 each with an Import button, alongside the file selector. When the user imports

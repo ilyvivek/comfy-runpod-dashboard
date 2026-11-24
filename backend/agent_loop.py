@@ -1468,6 +1468,13 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         intent = str(action.get("intent") or "").strip()
         if intent:
             params["intent"] = intent
+        # CIVITAI POST TITLE (user decision 2026-11-24): the plan puts a few
+        # words on every generation step; it rides in params exactly like
+        # intent so the generate endpoint writes it into the PNG and the
+        # Civitai upload bridge can read it back.
+        post_title = str(action.get("post_title") or "").strip()
+        if post_title:
+            params["post_title"] = post_title
         # EXPERIMENT COMPARISON FIELDS (user request 2026-09-24, Mods_to_make.md
         # "Now"): a comparison test tags its jobs with a shared group id, a
         # baseline/variant role, and the one-line tested variable. BLINDING
@@ -2110,6 +2117,10 @@ async def _execute_generate(action: dict[str, Any]) -> str:
     # panes can show it when the user rates the test image.
     if action.get("intent"):
         _params["intent"] = str(action.get("intent"))
+    # CIVITAI POST TITLE (user decision 2026-11-24): the legacy generate path
+    # carries the same top-level field so the title is saved either way.
+    if action.get("post_title"):
+        _params["post_title"] = str(action.get("post_title"))
     # EXPERIMENT COMPARISON FIELDS (user request 2026-09-24): the legacy
     # generate path carries the same comparison tags as enqueue_generation
     # (group / role / variable) so a comparison run through either path

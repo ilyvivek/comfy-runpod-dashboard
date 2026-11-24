@@ -4642,6 +4642,7 @@ async function refreshGallery() {
             actions.appendChild(mkBtn("🗑", "Delete from local storage", () => deleteOutput(item.name)));
             if (!/\.(mp4|webm)$/i.test(item.name)) {
                 actions.appendChild(mkBtn("🎬", "Make a video from this image", () => animateImageToVideo(item.name)));
+                actions.appendChild(mkBtn("⬆", "Upload to Civitai (creates a public post)", () => publishToCivitai(item.name)));
             }
             wrap.appendChild(actions);
             gallery.appendChild(wrap);
@@ -4687,6 +4688,38 @@ async function openOutputFolder(name) {
         log(`[Dashboard] Opened Explorer for ${name}.`);
     } catch (err) {
         toast(`Could not open the folder: ${err?.message || err}`, "err");
+    }
+}
+
+/* UPLOAD TO CIVITAI (user decision 2026-11-24): publish one image as a public
+   Civitai post. The image file already carries its models/settings metadata
+   (the app embeds it when it saves each image), so Civitai's own parser fills
+   the post; the app only uploads and supplies the AI's title. */
+const civitaiPublishing = new Set();
+async function publishToCivitai(name) {
+    if (civitaiPublishing.has(name)) {
+        log(`[Dashboard] ${name} is already being published to Civitai — waiting for that upload.`);
+        return;
+    }
+    civitaiPublishing.add(name);
+    toast(`Uploading ${name} to Civitai…`);
+    log(`[Dashboard] Publishing ${name} to Civitai as a public post (its metadata supplies the models and settings).`);
+    try {
+        const res = await api("/api/civitai/publish", {
+            method: "POST",
+            body: JSON.stringify({ name }),
+        });
+        if (res && res.ok) {
+            toast(`Published on Civitai: ${res.post_url || "(no link returned)"}`);
+            log(`[Dashboard] Civitai post for ${name} published: ${res.post_url || "(no link)"} — ${(res.resources || []).length} model resource(s) from the image metadata.`, "ok");
+        } else {
+            toast(`Civitai upload failed: ${(res && res.error) || "unknown error"}`, "error");
+        }
+    } catch (err) {
+        toast(`Civitai upload failed: ${err?.message || String(err)}`, "error");
+        log(`[Dashboard] Civitai upload failed for ${name}: ${err?.message || err}`, "err");
+    } finally {
+        civitaiPublishing.delete(name);
     }
 }
 

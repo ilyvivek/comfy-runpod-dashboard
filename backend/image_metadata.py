@@ -196,6 +196,27 @@ def read_intent_metadata(path: Path) -> str | None:
     return str(raw).strip() if raw and str(raw).strip() else None
 
 
+def write_post_title_metadata(path: Path, title: str) -> bool:
+    """Embed the CIVITAI POST TITLE (a few words) into the PNG itself.
+
+    CIVITAI UPLOAD (user decision 2026-11-24): the dashboard's Upload to
+    Civitai button reads this title back and types it into the real Civitai
+    post form, so every generated image carries the words the built-in AI
+    picked for its post. Stored as a plain 'post_title' tEXt chunk. Returns
+    True on success.
+    """
+    if not title or not str(title).strip():
+        return False
+    return _write_png_text_chunk(path, "post_title", str(title).strip())
+
+
+def read_post_title_metadata(path: Path) -> str | None:
+    """Read the 'post_title' chunk embedded in a PNG (if any). None if absent."""
+    chunks = _read_png_text_chunks(path)
+    raw = chunks.get("post_title")
+    return str(raw).strip() if raw and str(raw).strip() else None
+
+
 def write_experiment_metadata(path: Path, data: dict[str, Any]) -> bool:
     """Embed the COMPARISON-EXPERIMENT link (user request 2026-09-24) into the
     PNG itself as a JSON 'experiment' tEXt chunk.
