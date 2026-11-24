@@ -555,6 +555,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 13. **IN THIS ENVIRONMENT background_process monitor KILLS A MULTI-MINUTE BUILD AT ~30s - run builds with start plus persistent:true and redirect output to a log, then check status/logs; never re-run monitor after a kill and never start a second build (2026-11-24, seen live 3x).**
 14. **NEVER ISSUE AN EDIT WHOSE SEARCH AND REPLACE DIFFER ONLY BY WHITESPACE - re-read the region and confirm the newString truly contains the intended new line before issuing (seen live 2026-11-24: an attachBatchApply edit landed as a trailing-newline-only change and did not add the call).**
 15. **THE CLOSE-OUT --files LIST IS STAGED AND COMMITTED - pass only paths whose current working copy is entirely your own (or omit --files); a code file another session may be editing will sweep their uncommitted hunks into the retrospective commit (seen live 2026-11-24).**
+16. **WHEN EDITING A DEEPLY-INDENTED PROMPT OR MARKDOWN BLOCK, DUMP THE EXACT BYTES FIRST (ascii) - never guess leading whitespace; for a whole-block rewrite use a tiny script that slices by line index or reuses the file's own indent, so no long line is retyped and no truncated line is lost (seen live 2026-11-24).**
 
 ## 13. External identifiers — verify before relying on them
 

@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-23** - THE MODS NOW BATCH (Implemented the Now: mods - image-viewer preload and inline image menu (already committed in a39d39a), queue-panel scroll, and AI instructions: state video params, auto image-to-video first frame (generation-queue bridge), app/pod state always the last fetch, seed fixed for variable tests but changeable to stress-test a liked result. Exe rebuilt (ALL MARKERS IN BUNDLE); code committed 3dfd605. Reported the To verify audits; Mods_to_make.md reorganised but left uncommitted.)
 - **2026-11-23** - Approve-All skip fix + open-questions edit-shape (Stopped Approve All silently skipping open-question and model-append cards; accepted op append; tightened the open-questions edit-shape rule; manually applied the three lost experiment edits.)
 - **2026-11-23** - IMAGE-TO-VIDEO FROM GENERATED IMAGES (the animate button and the reference recipe bridge, both verified in the app; real cost $0.199394 / 86 steps / 93.7% cache hit)
 - **2026-11-23** - GUIDELINE MEMORY-WRITE HARDENING (Fixed 2 untagged affinity lines; added a taste-tier rule to both guidelines files + Tier 0 and a non-blocking guideline write-time validator; rebuilt+verified the exe; manually re-applied the dropped open-questions edit.)
@@ -45,6 +46,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **CONCURRENT-WRITER SWEEP: a prior session's close-out --files commit swept this session's uncommitted frontend/app.js edits into a39d39a, a fresh instance of rule 12.1#15**
+- **DEEP-INDENT PROMPT EDITS: a 52-space-indent block fails on guessed whitespace - dump exact bytes first, or rewrite the block by line index in a tiny script that reuses the file's own indent**
 - **The close-out script stages EVERY path in --files and commits it, so listing a code file (e.g. frontend/app.js) sweeps a CONCURRENT writer uncommitted hunks into your close-out commit - seen live 2026-11-24 (a viewer/gallery app.js change landed in the retrospective commit)**
 - **Close-out --files must list only files whose working-copy content is entirely yours; never a file a concurrent session may have touched**
 - **Approve All silently skips any card whose render path returns BEFORE _applyAll is assigned (open_questions and model-append cards) - seen live 2026-11-24**
@@ -209,4 +212,7 @@ REAL COST: $0.199394 / 86 steps / 93.7% cache hit (user-supplied).
 
 
 ## 2026-11-23 - Approve-All skip fix + open-questions edit-shape
+
+
+## 2026-11-23 - THE MODS NOW BATCH
 
