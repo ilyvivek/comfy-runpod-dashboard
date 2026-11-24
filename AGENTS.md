@@ -550,6 +550,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 8. **NEVER run inline python -c through bash(powershell) when the code contains \/\$-variables or quotes - the wrapper strips them (repeat of rule 12.1#5, seen again 2026-11-21 when two schema dumps silently emptied every \$\ field); write the code to a temp .py and run it with the venv python from the FIRST attempt**
 9. **COMMIT-SCOPE DISCIPLINE (2026-11-21): commit only the files your task touched - stage explicit paths, never git add -A, so the close-out or any commit can never sweep the user's unrelated uncommitted WIP (kilo.json, .kilo/kilo.jsonc, backend/assistant.py, frontend/app.js, backend/open_questions.json)**
 10. **VERIFY-MARKER REWORDING + BUILD FOLLOW-UP: when any edit rewords text quoted by verify_built_exe.py, keep the marker substring contiguous or update the marker in the same pass (a reworded CONFIRMED-REALISM-LoRA line failed the bundle verify); after a background-process build monitor hits its line cap, follow up with status/logs - a second monitor call starts a second concurrent build that collides on the _internal flatten (Access is denied) (2026-11-21)**
+11. **OUTPUT THE NEW-CHAT CONTINUATION PARAGRAPH INSIDE ONE FENCED CODE BLOCK (a three-backtick text fence) so the user copies it in one click, never as plain prose (user mandate 2026-11-24).**
 
 ## 13. External identifiers — verify before relying on them
 
