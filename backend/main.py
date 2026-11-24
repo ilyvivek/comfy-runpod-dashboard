@@ -2713,7 +2713,56 @@ def _with_reference_image_note(message: str, reference_image: str) -> str:
         "more. For a MINIMAX H3 VIDEO generation it is the video's FIRST FRAME "
         "(image-to-video) — no denoise applies; just plan the video normally.]"
     )
-    return f"{message}\n\n{note}"
+    out = f"{message}\n\n{note}"
+    # RECIPE OF THE ATTACHED PICTURE (user mandate 2026-11-24): when the app
+    # generated this picture, its prompt + settings are embedded in the file.
+    # Hand them to the AI so the image/video concept is built from the REAL
+    # recipe instead of a guess about what the picture shows.
+    recipe = None
+    try:
+        from backend.reference_images import reference_image_path
+        from backend.image_metadata import recipe_for_path
+        _p = reference_image_path(ref)
+        recipe = recipe_for_path(_p) if _p else None
+    except Exception as exc:
+        logger.warning("[Server] Could not read the attached picture's recipe (non-fatal): %s", exc)
+    if recipe:
+        rlines = [
+            "",
+            "[RECIPE OF THE ATTACHED PICTURE — the app generated it, so its exact recipe is "
+            "embedded in the file. Build the image/video concept from THIS prompt and these "
+            "settings: keep the same subject, scene, wardrobe, and lighting; never guess what "
+            "the picture shows.",
+        ]
+        if recipe.get("positive"):
+            rlines.append(f"- prompt: {recipe['positive']}")
+        if recipe.get("negative"):
+            rlines.append(f"- negative prompt: {recipe['negative']}")
+        _models = recipe.get("models") or []
+        if _models:
+            rlines.append("- models: " + ", ".join(f"{m.get('type')}: {m.get('name')}" for m in _models))
+        _loras = recipe.get("loras") or []
+        if _loras:
+            rlines.append("- LoRAs: " + ", ".join(f"{l.get('name')} (strength {l.get('strength')})" for l in _loras))
+        _bits = []
+        if recipe.get("steps") is not None:
+            _bits.append(f"steps {recipe['steps']}")
+        if recipe.get("cfg") is not None:
+            _bits.append(f"cfg {recipe['cfg']}")
+        if recipe.get("sampler"):
+            _bits.append(f"sampler {recipe['sampler']}/{recipe.get('scheduler') or '?'}")
+        if recipe.get("resolution"):
+            _bits.append(f"size {recipe['resolution']}")
+        if _bits:
+            rlines.append("- settings: " + ", ".join(_bits))
+        rlines.append("]")
+        out = out + "\n" + "\n".join(rlines)
+    else:
+        out = out + (
+            "\n\n[The attached picture has NO embedded generation recipe (it was not made by "
+            "this app), so its prompt cannot be read — work from the user's words.]"
+        )
+    return out
 
 
 @app.post("/api/assistant/chat")

@@ -466,6 +466,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-24 (image-to-video from a generated image): the Animate button
         # copies the chosen output into the reference store via this endpoint.
         ("reference-from-output endpoint (2026-11-24)", "copied into the reference store as", "string"),
+        # 2026-11-24 (reference-picture recipe): the recipe block handed to the
+        # AI, and the note when the attached picture has no embedded recipe.
+        ("reference-picture recipe in context (2026-11-24)", "RECIPE OF THE ATTACHED PICTURE", "string"),
+        ("no-recipe note (2026-11-24)", "NO embedded generation recipe", "string"),
         # 2026-10-02 (Stage 5 gap fix): a character's stored face_reference is
         # applied to a run (the ACTIVE character, or one named in the goal) when
         # no explicit face chip is set.
@@ -1265,6 +1269,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # (group / role / variable / blinded / image_id) alongside 'intent'.
         ("experiment PNG chunk writer (2026-09-24)", "write_experiment_metadata", "name"),
         ("experiment PNG chunk reader (2026-09-24)", "read_experiment_metadata", "name"),
+        # 2026-11-24 (reference-picture recipe): read ONE file's embedded recipe
+        # so a generated reference picture's prompt can reach the AI.
+        ("reference-picture recipe reader (2026-11-24)", "recipe_for_path", "name"),
     ],
     "backend.reference_images": [
         # 2026-10-02 (reference-image feature): the local store for pictures
@@ -1577,6 +1584,9 @@ def main() -> int:
         # request to the video's first frame (knowledge mirror).
         ("frontend/app.js", "Make a video from this image"),
         ("dist/assistant_knowledge.md", "A request to make a video from the attached picture"),
+        # 2026-11-24 (reference-picture recipe): the knowledge mirror tells the
+        # AI to build the concept from the recipe the app attaches.
+        ("dist/assistant_knowledge.md", "build the concept and the motion from that prompt"),
         # 2026-09-30 (Approve-All failure, seen live 16:57): the knowledge
         # manual carries the head-line-not-editable rule (falls back to the
         # bundled template when the dist copy is missing).

@@ -340,6 +340,31 @@ def summarize_graph(graph: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
+def recipe_for_path(path: Path) -> dict[str, Any] | None:
+    """The embedded generation recipe for ONE image file, or None if it has none.
+
+    REFERENCE-PICTURE RECIPE (user mandate 2026-11-24): when the user animates or
+    feeds a picture the APP generated, the app hands the AI the prompt and the
+    settings that made it, so the image/video concept is built from the REAL
+    recipe instead of a guess about what the picture shows. Reads the ComfyUI
+    'prompt' graph embedded in the PNG; a picture that has no such graph (an
+    external photo) returns None.
+    """
+    try:
+        info = extract_generation_info(Path(path))
+    except Exception as exc:
+        logger.warning("[ImageMeta] Could not read the embedded recipe from %s: %s.", path, exc)
+        return None
+    if not info:
+        return None
+    summary = summarize_graph(info["graph"])
+    # Require at least a prompt or a base model, so an empty/foreign graph is
+    # treated as "no recipe" rather than a blank block.
+    if not any(summary.get(k) for k in ("positive", "checkpoint", "steps")):
+        return None
+    return summary
+
+
 def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict[str, Any]]:
     """Summarize the most recent saved generations (newest first).
 
