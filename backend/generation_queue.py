@@ -138,6 +138,17 @@ class GenerationQueue:
         # WARMUP (speed fix 2026-09-29, C1): pod ids already warmed (a tiny
         # 1-step generation that preloads the models into VRAM). Once per pod.
         self._warmed_pods: set[str] = set()
+        # WARM-POD MODEL CACHE (speed fix 2026-11-24): per pod id, the set of
+        # lowercased model FILENAMES already confirmed visible by ComfyUI on
+        # that pod. A warm pod with the same model set needs NO download-settle
+        # wait and NO fresh visibility re-check between jobs (that re-check
+        # measured ~36 s of pure silence on a warm pod, 11-23 run). Keyed by
+        # pod id so a NEW pod always starts empty and re-checks. A model file
+        # confirmed visible earlier on the SAME pod stays visible (models are
+        # never removed from a running pod except by disk reclaim, which only
+        # frees files NO pending job needs — this job's own models are always
+        # kept).
+        self._pod_confirmed_visible: dict[str, set[str]] = {}
 
     # ------------------------------------------------------------------ Public API
 
@@ -879,6 +890,28 @@ class GenerationQueue:
 
         client = ComfyClient(runpod_manager.state.proxy_base_url)
         try:
+            all_needed_lower = {
+                ((m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]).lower()
+                for m in job.models
+            } - {""}
+
+            # WARM-POD FAST PATH (speed fix 2026-11-24): if this job's ENTIRE
+            # model set was already confirmed visible on THIS pod (the previous
+            # job used the same models), skip both the download-settle wait AND
+            # the visibility re-check — the files are present, nothing is
+            # downloading, and re-listing them costs ~36 s of silence between
+            # jobs on a warm pod (measured 11-23 run). The full settle +
+            # visibility path below still runs whenever ANY model is new, so a
+            # genuinely missing/partial file is never trusted blindly.
+            _pod_key_now = runpod_manager.state.pod_id or ""
+            _confirmed = self._pod_confirmed_visible.get(_pod_key_now, set())
+            if all_needed_lower and all_needed_lower <= _confirmed:
+                logger.info(
+                    "[GenQueue] Job %s: all %d model(s) already confirmed visible on warm pod %s — skipping download-settle + visibility re-check (fast path).",
+                    job.job_id, len(all_needed_lower), _pod_key_now,
+                )
+                return
+
             # PARTIAL-FILE RACE GUARD, pass 1 (fix 2026-09-22, seen live pod
             # bfxc6gf2pqkwy2): the needed model may ALREADY be visible but only
             # PARTIALLY downloaded (a boot download that stalled mid-file) —
@@ -886,10 +919,6 @@ class GenerationQueue:
             # check below would pass immediately and submit a doomed workflow
             # ("The safetensors header is too large"). Wait for any in-flight
             # download of the job's models to settle FIRST.
-            all_needed_lower = {
-                ((m.get("filename") or "").strip() or (m.get("url") or "").rsplit("/", 1)[-1]).lower()
-                for m in job.models
-            } - {""}
             await self._wait_downloads_settle(all_needed_lower, job.job_id)
 
             # BATCHED VISIBILITY CHECK (speed fix 2026-09-29): the old loop asked
@@ -1017,6 +1046,12 @@ class GenerationQueue:
                         + ". The downloads may have failed or not finished."
                     )
                 logger.info("[GenQueue] Job %s model check passed: %d model(s) visible on the pod.", job.job_id, len(job.models))
+                # WARM-POD MODEL CACHE (speed fix 2026-11-24): the full check
+                # just confirmed every needed model visible — remember the set
+                # for THIS pod so the next job with the same models takes the
+                # fast path and skips the ~36 s re-check.
+                if all_needed_lower:
+                    self._pod_confirmed_visible.setdefault(_pod_key_now, set()).update(all_needed_lower)
         finally:
             await client.close()
 

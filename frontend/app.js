@@ -2561,12 +2561,14 @@ function handleProgressEvent(event) {
             freezeProgressCard("done");
         }
         log(`Generation finished: ${data.files.length} file(s) downloaded.`, "ok");
-        refreshGallery();
-        // INLINE IMAGE RESULTS (UI overhaul 2026-09-26): the finished image
-        // appears right in the conversation as a card. It is ALREADY saved to
-        // the gallery (every generation lands in the outputs folder) — the
-        // card is a live preview that opens the full viewer on click.
+        // INLINE IMAGE RESULTS (UI overhaul 2026-09-26; SPEED 2026-11-24): the
+        // finished image is appended to the conversation card FIRST, then the
+        // gallery is refreshed. The old order ran refreshGallery() (a full
+        // rescan of ~1300 outputs + favorites + experiments) before the card,
+        // so the image sat downloaded-but-invisible for several seconds. The
+        // card uses the already-saved file URL and needs no gallery data.
         appendInlineImageCards(data.files, data.experiment_image_ids);
+        refreshGallery();
         pollStatus();
         // VIEWER FOCUS GUARD (user mandate 2026-09-24, Mods_to_make.md line 5):
         // when an image generates while the viewer is ALREADY open (e.g. the
