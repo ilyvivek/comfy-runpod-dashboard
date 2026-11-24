@@ -2737,8 +2737,14 @@ enqueue_generation) with THREE differences:
    retry.
 3. **Model set:** the same required-set rules apply — a diffusion model
    REQUIRES its text encoder AND vae queued; or a full checkpoint alone.
-   LoRAs are optional. Do NOT attach a reference picture — image-to-video is
-   not supported yet.
+   LoRAs are optional. IMAGE-TO-VIDEO (user mandate 2026-11-24): a reference
+   picture attached to a MINIMAX H3 video job becomes the video's FIRST FRAME —
+   the app feeds the attached picture to the video node's first_frame input, so
+   the picture is the still the motion starts from; describe in the prompt how
+   the scene should move and sound from that starting image. Only MiniMax H3
+   accepts an attached reference picture on a video job; a Wan or LTX video must
+   be text-to-video with NO reference picture, and a face or pose picture is
+   never allowed on any video job.
 4. **Supported video families** (detected from the model FILENAME, like the
    Krea-2 reclassification):
    - Wan 2.1 and Wan 2.2 (filenames containing "wan"; 2.2 names contain "2.2")

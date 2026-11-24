@@ -1567,11 +1567,19 @@ def build_workflow_from_models(
             "names a supported family (Wan 2.1/2.2, MiniMax H3, LTX-Video). The queued model "
             f"files were: {', '.join(m.get('filename') or '?' for m in (diffusion or checkpoints)) or '(none)'}."
         )
-    if frames and frames > 0 and (reference_image or face_swap_reference or control_reference):
-        raise ValueError(
-            "IMAGE-TO-VIDEO is not supported yet (text-to-video only). Remove the reference/face/control "
-            "picture from the video job and retry."
-        )
+    if frames and frames > 0:
+        if face_swap_reference or control_reference:
+            raise ValueError(
+                "A face-swap or pose/control picture cannot be attached to a video job. Only a plain "
+                "reference picture works on a video, and only for MiniMax H3 (it becomes the first "
+                "frame). Remove the face/control picture from the video job and retry."
+            )
+        if reference_image and _video_family != "minimax":
+            raise ValueError(
+                "IMAGE-TO-VIDEO (starting a video from an attached picture) is supported only for "
+                f"MiniMax H3 videos right now; this video is a '{_video_family or 'unknown'}' model. "
+                "Remove the reference picture (text-to-video) or queue a MiniMax H3 video model."
+            )
 
     # RESOLUTION (user decision 2026-10-01; de-framed 2026-10-02): the AI MAY
     # choose the canvas size per image freely (no framing connection). When it
@@ -1782,8 +1790,9 @@ def build_workflow_from_models(
             clip_ref = [nid, 1]
 
     # ------------------------------------------------------------------ VIDEO
-    # TEXT-TO-VIDEO BRANCH (user mandate 2026-11-23; text-to-video only — no
-    # image-to-video yet). Triggered by `frames` > 0 in the generation params.
+    # VIDEO BRANCH (user mandate 2026-11-23; IMAGE-TO-VIDEO added 2026-11-24 for
+    # MiniMax H3 only — an attached reference picture becomes the first frame).
+    # Triggered by `frames` > 0 in the generation params.
     # The graph mirrors the image branch (same model loaders + LoRA chain) but
     # samples a VIDEO latent and writes an MP4 with VHS_VideoCombine instead of
     # SaveImage. The pod's downloader already fetches "gifs"/"videos" outputs,
@@ -1887,6 +1896,19 @@ def build_workflow_from_models(
             # MiniMaxH3ImageToVideo takes the RAW PROMPT STRING (no
             # CLIPTextEncode); it builds the latent itself (joint video+audio,
             # 24 fps, 17k+5 grid).
+            _mm_i2v = bool(reference_image)
+            if _mm_i2v:
+                # IMAGE-TO-VIDEO (2026-11-24, user mandate): a reference picture
+                # attached to a MiniMax H3 video is the FIRST FRAME (fl2v).
+                # Verified against Comfy-Org's official video_minimax_h3_i2v
+                # template: the node's optional `first_frame` IMAGE input takes
+                # the LoadImage output DIRECTLY (no ImageScale/VAEEncode — the
+                # node builds the latent itself from width/height/length).
+                graph["20"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
+                logger.info(
+                    "[RecipeLib] MiniMax H3 image-to-video: reference picture '%s' wired as first_frame.",
+                    reference_image,
+                )
             graph["25"] = {
                 "class_type": "MiniMaxH3ImageToVideo",
                 "inputs": {
@@ -1894,6 +1916,8 @@ def build_workflow_from_models(
                     "width": width, "height": height, "length": _frames,
                 },
             }
+            if _mm_i2v:
+                graph["25"]["inputs"]["first_frame"] = ["20", 0]
             graph["26"] = {
                 "class_type": "MiniMaxH3SigmaShift",
                 "inputs": {"model": model_ref, "shift_video": 12.0, "shift_audio": 3.0},
@@ -1963,9 +1987,10 @@ def build_workflow_from_models(
             # Mux the decoded H3 audio into the MP4 (the node's optional `audio`
             # input; it writes <name>-audio.mp4 which the /view downloader fetches).
             graph["9"]["inputs"]["audio"] = ["28", 0]
+        _mode_label = "IMAGE-TO-VIDEO" if reference_image else "TEXT-TO-VIDEO"
         logger.info(
-            "[RecipeLib] Built a %s TEXT-TO-VIDEO workflow: diffusion=%s checkpoint=%s text_encoder=%s vae=%s, %d LoRA(s), %dx%d, %d frame(s) @ %.1f fps, steps=%s, cfg=%s, sampler=%s/%s.",
-            _video_family,
+            "[RecipeLib] Built a %s %s workflow: diffusion=%s checkpoint=%s text_encoder=%s vae=%s, %d LoRA(s), %dx%d, %d frame(s) @ %.1f fps, steps=%s, cfg=%s, sampler=%s/%s.",
+            _video_family, _mode_label,
             diffusion[0]["filename"] if diffusion else "-",
             checkpoints[0]["filename"] if checkpoints else "-",
             text_encoders[0]["filename"] if text_encoders else "-",

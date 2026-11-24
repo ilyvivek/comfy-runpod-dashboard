@@ -467,12 +467,12 @@ hands the error to you to diagnose and fix (add_model with
                                                     enqueue_generation (or build_workflow) whose params ALSO carry
                                                     "frames" (total frame count, a positive whole number) and
                                                     "fps" (frames per second, a positive number). The backend then
-                                                    builds a text-to-video graph — the SAME model set rules apply
+                                                    builds a video graph — the SAME model set rules apply
                                                     (diffusion model + text encoder + vae, or a checkpoint; plus
                                                     any LoRAs). Supported video model families (detected from the
                                                     model FILENAME): Wan 2.1 / Wan 2.2, MiniMax H3, LTX-Video.
-                                                    Text-to-video ONLY for now — image-to-video is not supported
-                                                    yet, so never attach a reference picture to a video job.
+                                                    IMAGE-TO-VIDEO (user mandate 2026-11-24): a reference picture attached to a MINIMAX H3 video job becomes the video's FIRST FRAME — the app feeds the attached picture to the video node's first_frame input, so the picture is the still the motion starts from; describe in the prompt how the scene should move and sound from that starting image. Only MiniMax H3 accepts an attached reference picture on a video job
+                                                    a Wan or LTX video job must be text-to-video with NO reference picture, and a face or pose picture is never allowed on any video job.
 VIDEO PACK REQUIREMENT (HARD RULE):
                                                      every text-to-video graph ends in
                                                      VHS_VideoCombine, which the

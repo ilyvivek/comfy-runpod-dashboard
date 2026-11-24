@@ -1520,23 +1520,39 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     ref_pod_name = await _ref_client.upload_image(_ref_local)
                 finally:
                     await _ref_client.close()
-                logger.info("[Server] Reference image '%s' uploaded to the pod as '%s' (img2img).", req.reference_image, ref_pod_name)
-                # MATCH THE CANVAS TO THE REFERENCE (fix 2026-10-02, seen live):
-                # img2img must NOT stretch the reference. A tall portrait on a
-                # landscape 2048x1152 canvas produced a mangled torso close-up.
-                # Read the picture's real shape and set the canvas to it (scaled
-                # to ~2 MP, multiples of 16), overriding the AI's chosen size.
-                from backend.reference_images import image_dimensions, canvas_for_reference
-                _dims = image_dimensions(_ref_local)
-                if _dims:
-                    _cw, _ch = canvas_for_reference(_dims)
-                    _p["width"], _p["height"] = _cw, _ch
+                _ref_is_video = bool(_p.get("frames"))
+                logger.info(
+                    "[Server] Reference image '%s' uploaded to the pod as '%s' (%s).",
+                    req.reference_image, ref_pod_name,
+                    "video first frame" if _ref_is_video else "img2img",
+                )
+                if _ref_is_video:
+                    # VIDEO CANVAS (2026-11-24): a video's canvas follows the
+                    # video FAMILY grid, not the reference picture's shape — the
+                    # img2img 2 MP match below would make an off-spec video
+                    # canvas (MiniMax must be a multiple of 32, short edge up to
+                    # 768). MiniMax resizes the first frame to the canvas itself.
                     logger.info(
-                        "[Server] img2img canvas matched to the reference image %dx%d -> %dx%d (so the reference is not stretched).",
-                        _dims[0], _dims[1], _cw, _ch,
+                        "[Server] Video job with a reference picture: keeping the video canvas %sx%s (the picture is the first frame; the family grid governs the size).",
+                        _p.get("width"), _p.get("height"),
                     )
                 else:
-                    logger.warning("[Server] Could not read the reference image's dimensions — using the AI's canvas %sx%s (the reference may be stretched).", _p.get("width"), _p.get("height"))
+                    # MATCH THE CANVAS TO THE REFERENCE (fix 2026-10-02, seen live):
+                    # img2img must NOT stretch the reference. A tall portrait on a
+                    # landscape 2048x1152 canvas produced a mangled torso close-up.
+                    # Read the picture's real shape and set the canvas to it (scaled
+                    # to ~2 MP, multiples of 16), overriding the AI's chosen size.
+                    from backend.reference_images import image_dimensions, canvas_for_reference
+                    _dims = image_dimensions(_ref_local)
+                    if _dims:
+                        _cw, _ch = canvas_for_reference(_dims)
+                        _p["width"], _p["height"] = _cw, _ch
+                        logger.info(
+                            "[Server] img2img canvas matched to the reference image %dx%d -> %dx%d (so the reference is not stretched).",
+                            _dims[0], _dims[1], _cw, _ch,
+                        )
+                    else:
+                        logger.warning("[Server] Could not read the reference image's dimensions — using the AI's canvas %sx%s (the reference may be stretched).", _p.get("width"), _p.get("height"))
             # FACE REFERENCE (Stage 2, user request 2026-10-02): upload the face
             # picture to the pod too; the fresh-workflow builder puts it into a
             # ReActorFaceSwap node after the VAE decode. The face-swap model
