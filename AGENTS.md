@@ -568,6 +568,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 22. **A ONE-STATEMENT ANCHOR LIKE `refreshQueue();` CAN MATCH A DIFFERENT FUNCTION'S BODY - include the surrounding line or the next statement so the match is truly unique, then grep the landed line number to confirm WHICH function received it (seen live 2026-11-24: an init wiring block landed inside `queueManualEnqueue` and would have added duplicate listeners on every queue action).**
 23. **WHEN A USER ASKS TO SEPARATE GENERATION UI FROM THE CHAT, MOVE THE EXISTING PLAN, GENERATION AND RESULT CARDS INTO A SIDE PANEL AND LEAVE THE QUEUE AND ALL OTHER PANELS BEHAVING EXACTLY AS BEFORE - do not invent new Pod or Latest panels (seen live 2026-11-24).**
 24. **NEVER KILL A RUNNING APP WHILE A POD IS UP TO FREE A BUILD LOCK - the exit failsafe terminates the paid session; wait for the user to close the app, then rebuild (seen live 2026-11-24).**
+25. **A BLOCK KEYED BY A GENERATED LINE MUST KEEP THAT EXACT LINE ON EVERY REWRITE, AND THE GENERATED STAMP MUST BE UNIQUE** - an update that rebuilds a report block must reuse its original heading verbatim, and the stamp must be second-granular with a numeric suffix on a tie; otherwise edit/delete silently address the wrong block and the blocks glue together. Caught by the new reports store's own selftest before the build (2026-11-24).
 
 ## 13. External identifiers — verify before relying on them
 
