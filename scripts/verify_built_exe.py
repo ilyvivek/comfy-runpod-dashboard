@@ -463,6 +463,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("terminate-all endpoint (2026-10-02)", "/api/pods/terminate-all", "string"),
         # 2026-10-02 (reference-image feature): the reference-image endpoints.
         ("reference-image endpoints (2026-10-02)", "Reference images listed", "string"),
+        # 2026-11-24 (image-to-video from a generated image): the Animate button
+        # copies the chosen output into the reference store via this endpoint.
+        ("reference-from-output endpoint (2026-11-24)", "copied into the reference store as", "string"),
         # 2026-10-02 (Stage 5 gap fix): a character's stored face_reference is
         # applied to a run (the ACTIVE character, or one named in the goal) when
         # no explicit face chip is set.
@@ -1569,6 +1572,11 @@ def main() -> int:
         # 2026-11-24 (image-to-video): the knowledge mirror states a MiniMax H3
         # video can start from an attached reference picture (its first frame).
         ("dist/assistant_knowledge.md", "IMAGE-TO-VIDEO (user mandate 2026-11-24)"),
+        # 2026-11-24 (image-to-video from a generated image): the Animate button
+        # text (frontend, bundled as data) and the instruction that maps that
+        # request to the video's first frame (knowledge mirror).
+        ("frontend/app.js", "Make a video from this image"),
+        ("dist/assistant_knowledge.md", "A request to make a video from the attached picture"),
         # 2026-09-30 (Approve-All failure, seen live 16:57): the knowledge
         # manual carries the head-line-not-editable rule (falls back to the
         # bundled template when the dist copy is missing).

@@ -2705,12 +2705,13 @@ def _with_reference_image_note(message: str, reference_image: str) -> str:
     if not ref:
         return message
     note = (
-        f'[A REFERENCE IMAGE IS ATTACHED: "{ref}". The generation will START FROM '
-        "this picture (img2img) — the app uploads it to the pod automatically, so "
-        "you do NOT need to name it. Plan the generation normally. Set a low "
-        '"denoise" (about 0.4-0.6) in the enqueue_generation params to keep the '
-        "picture's look, pose, and composition, or a higher value (about 0.7-0.9) "
-        "to let the prompt change more.]"
+        f'[A REFERENCE IMAGE IS ATTACHED: "{ref}". The app uploads it to the pod '
+        "automatically, so you do NOT need to name it. For an IMAGE generation it "
+        "is the starting point (img2img) — set a low \"denoise\" (about 0.4-0.6) in "
+        "the enqueue_generation params to keep the picture's look, pose, and "
+        "composition, or a higher value (about 0.7-0.9) to let the prompt change "
+        "more. For a MINIMAX H3 VIDEO generation it is the video's FIRST FRAME "
+        "(image-to-video) — no denoise applies; just plan the video normally.]"
     )
     return f"{message}\n\n{note}"
 
@@ -3794,6 +3795,33 @@ async def reference_images_delete(req: ReferenceImageDeleteRequest) -> dict[str,
     if not ok:
         raise HTTPException(status_code=404, detail=f"Reference image '{req.filename}' was not found.")
     return {"ok": True}
+
+
+class ReferenceFromOutputRequest(BaseModel):
+    """One generated output file name, to copy into the reference store."""
+    name: str = Field(description="The generated output image's filename (e.g. 140500_abc.png)")
+
+
+@app.post("/api/reference-images/from-output")
+async def reference_images_from_output(req: ReferenceFromOutputRequest) -> dict[str, Any]:
+    """Copy a GENERATED image into the reference store (image-to-video, user mandate 2026-11-24).
+
+    The Animate button on a generated image calls this, then marks the copy as the
+    reference picture. For a MINIMAX H3 video that picture becomes the video's
+    FIRST FRAME (image-to-video). Only image files are accepted — save_reference_image
+    enforces the extension, so a video or other file is refused.
+    """
+    from backend.reference_images import save_reference_image
+    src = _resolve_output_file(req.name)
+    try:
+        raw = src.read_bytes()
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail=f"Could not read the output image '{req.name}': {exc}")
+    stored = save_reference_image(raw, src.name)
+    if not stored:
+        raise HTTPException(status_code=400, detail="That output is not an image, so it cannot be a video's first frame.")
+    logger.info("[Server] Output image '%s' copied into the reference store as '%s' (image-to-video first frame).", req.name, stored)
+    return {"ok": True, "filename": stored}
 
 
 # ------------------------------------------------------------------ LoRA training (Stage 3)

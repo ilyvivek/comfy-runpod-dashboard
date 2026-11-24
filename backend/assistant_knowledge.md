@@ -2744,7 +2744,7 @@ enqueue_generation) with THREE differences:
    the scene should move and sound from that starting image. Only MiniMax H3
    accepts an attached reference picture on a video job; a Wan or LTX video must
    be text-to-video with NO reference picture, and a face or pose picture is
-   never allowed on any video job.
+   never allowed on any video job. A request to make a video from the attached picture is image-to-video: keep that attached picture as the video's first frame and plan the video normally (never ask which picture — only one is attached).
 4. **Supported video families** (detected from the model FILENAME, like the
    Krea-2 reclassification):
    - Wan 2.1 and Wan 2.2 (filenames containing "wan"; 2.2 names contain "2.2")

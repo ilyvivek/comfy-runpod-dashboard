@@ -219,6 +219,39 @@ function clearReference() {
     log("Reference image cleared.", "ok");
 }
 
+/* ANIMATE (user mandate 2026-11-24): make a video that STARTS FROM a generated
+   image. The image is copied into the reference store, the reference chip is set
+   to it in "start" mode (so the backend feeds it to the video node as the FIRST
+   FRAME — MiniMax H3 image-to-video), and the chat is pre-filled with the request
+   so the user only has to send it. */
+async function animateImageToVideo(name) {
+    const base = String(name || "").replace(/\\/g, "/").split("/").pop();
+    if (!base) return;
+    try {
+        const res = await api("/api/reference-images/from-output", {
+            method: "POST",
+            body: JSON.stringify({ name: base }),
+        });
+        if (!res || !res.ok || !res.filename) {
+            toast(`Could not set this image as the video's start: ${(res && res.error) || "unknown error"}`, "error");
+            return;
+        }
+        state.referenceImage = res.filename;
+        state.referenceMode = "start";
+        updateReferenceChip();
+        switchView("chat");
+        if (assistantPanelBridge) assistantPanelBridge(true);
+        const input = $("assistant-input");
+        if (input) {
+            input.value = "Make a video from this image";
+            input.focus();
+        }
+        log(`Set '${base}' as the video's first frame — the chat is ready to send.`, "ok");
+    } catch (err) {
+        toast(`Could not set this image as the video's start: ${err?.message || String(err)}`, "error");
+    }
+}
+
 /* The label + tooltip for each of the four ways a picture can be used. The
    tooltip always names the NEXT mode, so the button teaches itself. */
 const REFERENCE_MODE_LABEL = {
@@ -4556,6 +4589,9 @@ async function refreshGallery() {
             actions.appendChild(mkBtn("📁", "Open in File Explorer", () => openOutputFolder(item.name)));
             actions.appendChild(mkBtn("⬇", "Save a copy…", () => saveOutputCopy(item.name)));
             actions.appendChild(mkBtn("🗑", "Delete from local storage", () => deleteOutput(item.name)));
+            if (!/\.(mp4|webm)$/i.test(item.name)) {
+                actions.appendChild(mkBtn("🎬", "Make a video from this image", () => animateImageToVideo(item.name)));
+            }
             wrap.appendChild(actions);
             gallery.appendChild(wrap);
         });
@@ -4690,6 +4726,14 @@ function viewerMedia() {
     return viewerIsVideo ? $("viewer-video") : $("viewer-image");
 }
 
+/* ANIMATE from the viewer (user mandate 2026-11-24): make a video that starts
+   from the image currently open in the viewer. */
+function viewerAnimate() {
+    const item = galleryItems[viewerIndex];
+    if (!item || viewerIsVideo) return;
+    animateImageToVideo(item.name);
+}
+
 function openViewer(index, opts = {}) {
     if (!galleryItems.length) return;
     const rateWasOpen = !$("viewer-rate-pane").hidden;
@@ -4707,6 +4751,8 @@ function openViewer(index, opts = {}) {
     const vid = $("viewer-video");
     img.hidden = viewerIsVideo;
     vid.hidden = !viewerIsVideo;
+    const animateBtn = $("viewer-animate");
+    if (animateBtn) animateBtn.hidden = viewerIsVideo;
     if (viewerIsVideo) {
         vid.src = bustUrl;
         vid.title = item.name;
@@ -8243,6 +8289,15 @@ function appendInlineImageCards(files, imageIds) {
         folderBtn.title = "Open in File Explorer";
         folderBtn.addEventListener("click", () => openOutputFolder(name));
         menu.appendChild(folderBtn);
+        if (!isVideo) {
+            const animBtn = document.createElement("button");
+            animBtn.type = "button";
+            animBtn.className = "msg-image-menu-btn";
+            animBtn.textContent = "🎬";
+            animBtn.title = "Make a video from this image";
+            animBtn.addEventListener("click", () => animateImageToVideo(name));
+            menu.appendChild(animBtn);
+        }
         const row = document.createElement("div");
         row.className = "msg-image-row";
         row.appendChild(card);
@@ -8558,6 +8613,8 @@ async function init() {
     $("viewer-strip-toggle").addEventListener("click", viewerToggleStrip);
     $("viewer-fullscreen").addEventListener("click", viewerToggleFullscreen);
     $("viewer-rate").addEventListener("click", viewerToggleRate);
+    // ANIMATE (user mandate 2026-11-24): make a video that STARTS FROM this image.
+    $("viewer-animate").addEventListener("click", viewerAnimate);
     // ASK-AI PANE listeners (user mandate 2026-09-23, Mods_to_make.md "Now").
     $("viewer-ask-ai").addEventListener("click", viewerToggleAsk);
     $("ask-ai-send").addEventListener("click", sendAskAi);
