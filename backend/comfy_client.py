@@ -23,8 +23,15 @@ import httpx
 import websockets
 
 from backend.config import OUTPUT_DIR
+from backend.video_stitch import segment_index, stitch_segments
 
 logger = logging.getLogger("ComfyClient")
+
+# RESULT-FETCH RETRY (user decision 2026-11-24): how long to keep asking the pod
+# for a finished run before calling it failed. A 502/503/504 from the pod proxy
+# is what RunPod answers while a pod's ComfyUI is restarting — a single such
+# answer used to fail a fully rendered 30-second clip and terminate its pod.
+_HISTORY_RETRY_DELAYS_S = (3.0, 5.0, 8.0, 10.0, 12.0, 15.0)
 
 
 class ComfyClient:
@@ -1123,20 +1130,184 @@ class ComfyClient:
 
     # ------------------------------------------------------------------ Output download
 
+    async def _history_with_retry(self, prompt_id: str) -> dict[str, Any]:
+        """Read /history for a prompt, retrying a pod that briefly stops answering.
+
+        A 502/503/504 from the pod's proxy (or a dropped connection) does NOT
+        mean the run is gone. One attempt used to be enough to mark a finished
+        run as failed (seen live 2026-11-24: a fully sampled 30-second clip was
+        failed on a single 502 and its pod was terminated seconds later).
+        """
+        delays = _HISTORY_RETRY_DELAYS_S
+        last_error = "(no attempt made)"
+        for attempt in range(len(delays) + 1):
+            try:
+                resp = await self._http.get(f"{self.base_url}/history/{prompt_id}", timeout=20.0)
+            except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+            else:
+                if resp.status_code == 200:
+                    if attempt:
+                        logger.info(
+                            "[ComfyClient] The pod answered on result-fetch attempt %d of %d — continuing normally.",
+                            attempt + 1, len(delays) + 1,
+                        )
+                    return resp.json().get(prompt_id, {})
+                last_error = f"HTTP {resp.status_code}"
+                if resp.status_code < 500 and resp.status_code not in (408, 429):
+                    raise RuntimeError(
+                        f"the pod rejected the result request for prompt {prompt_id} ({last_error}) — the run cannot be fetched."
+                    )
+            if attempt < len(delays):
+                logger.warning(
+                    "[ComfyClient] Result fetch for prompt %s failed on attempt %d of %d (%s) — retrying in %.0f s. The finished run is NOT being discarded.",
+                    prompt_id, attempt + 1, len(delays) + 1, last_error, delays[attempt],
+                )
+                await asyncio.sleep(delays[attempt])
+        raise RuntimeError(
+            f"the pod never returned the finished run {prompt_id} after {len(delays) + 1} attempt(s); "
+            f"the last error was {last_error}."
+        )
+
+    async def _join_segments(self, segments: list[tuple[int, Path]]) -> Path | None:
+        """Join the per-segment mp4s of one long clip into ONE local video."""
+        indices = [index for index, _ in segments]
+        missing = [n for n in range(1, max(indices) + 1) if n not in set(indices)]
+        if missing:
+            logger.warning(
+                "[ComfyClient] The clip is MISSING segment(s) %s — joining the %d finished segment(s) so the work is not lost.",
+                ", ".join(str(n) for n in missing), len(segments),
+            )
+        return await asyncio.to_thread(stitch_segments, [path for _, path in segments])
+
+    async def _salvage_segment_outputs(self, prompt_id: str, why: str) -> list[Path]:
+        """Rescue finished segment files straight from the pod's disk.
+
+        Each segment of a long clip is written as its own mp4 the moment it
+        finishes, so when ComfyUI dies mid-clip the finished segments are still
+        on the pod even though /history is gone with it. The port-8189 status
+        reporter is a SEPARATE process, so it still answers after a ComfyUI
+        crash and lists/serves those files.
+        """
+        from backend.runpod_manager import STATUS_PORT, runpod_manager
+
+        pod_id = getattr(getattr(runpod_manager, "state", None), "pod_id", "") or ""
+        if not pod_id:
+            logger.error("[ComfyClient] No pod is recorded, so nothing can be rescued (%s).", why)
+            return []
+        base = f"https://{pod_id}-{STATUS_PORT}.proxy.runpod.net"
+        try:
+            resp = await self._http.get(f"{base}/outlist", params={"prefix": "ComfyRunPod_seg"}, timeout=20.0)
+            if resp.status_code != 200:
+                logger.error(
+                    "[ComfyClient] The pod could not list its finished segment files (%s; reporter HTTP %d) — nothing can be rescued.",
+                    why, resp.status_code,
+                )
+                return []
+            files = (resp.json() or {}).get("files") or []
+        except Exception as exc:
+            logger.error(
+                "[ComfyClient] The pod could not list its finished segment files (%s; %s) — nothing can be rescued.",
+                why, exc,
+            )
+            return []
+
+        # ONE RUN'S FILES SHARE ONE COUNTER: VHS names them
+        # "ComfyRunPod_seg01_00042-audio.mp4", so the counter number identifies
+        # the run that wrote them. The highest counter is this run — older runs'
+        # segments must never be mixed into the rescue.
+        groups: dict[int, list[str]] = {}
+        for entry in files:
+            name = str((entry or {}).get("name") or "")
+            match = re.search(r"_seg(\d+)_(\d+)", name)
+            if not match:
+                continue
+            groups.setdefault(int(match.group(2)), []).append(name)
+        if not groups:
+            logger.error(
+                "[ComfyClient] The pod holds no finished segment files for this run (%s) — there is nothing to rescue.",
+                why,
+            )
+            return []
+        newest = max(groups)
+        names = sorted(
+            groups[newest],
+            key=lambda name: int(re.search(r"_seg(\d+)_", name).group(1)),
+        )
+        logger.warning(
+            "[ComfyClient] Rescuing %d finished segment(s) from the pod disk (%s): %s",
+            len(names), why, ", ".join(names),
+        )
+
+        day_dir = OUTPUT_DIR / datetime.now().strftime("%Y-%m-%d")
+        day_dir.mkdir(parents=True, exist_ok=True)
+        saved: list[Path] = []
+        segments: list[tuple[int, Path]] = []
+        for name in names:
+            try:
+                file_resp = await self._http.get(f"{base}/outfile", params={"name": name}, timeout=120.0)
+            except Exception as exc:
+                logger.error("[ComfyClient] Could not rescue segment %s (%s) — continuing with the rest.", name, exc)
+                continue
+            if file_resp.status_code != 200 or not file_resp.content:
+                logger.error(
+                    "[ComfyClient] Could not rescue segment %s (reporter HTTP %d, %d bytes) — continuing with the rest.",
+                    name, file_resp.status_code, len(file_resp.content),
+                )
+                continue
+            bare_name = name.replace("\\", "/").rsplit("/", 1)[-1]
+            dest = day_dir / f"{datetime.now().strftime('%H%M%S')}_{bare_name}"
+            while dest.exists():
+                dest = dest.with_name(f"{dest.stem}_x{dest.suffix}")
+            dest.write_bytes(file_resp.content)
+            saved.append(dest)
+            index = segment_index(bare_name)
+            if index is not None:
+                segments.append((index, dest))
+            logger.info(
+                "[ComfyClient] Rescued %s (%.1f MB) from the pod even though the run report was unavailable.",
+                dest.name, len(file_resp.content) / (1024 * 1024),
+            )
+        if len(segments) < 2:
+            logger.warning(
+                "[ComfyClient] Only %d finished segment(s) could be rescued — they are kept as they are.",
+                len(segments),
+            )
+            return saved
+        segments.sort(key=lambda pair: pair[0])
+        joined = await self._join_segments(segments)
+        if joined is None:
+            return saved
+        segment_paths = {path for _, path in segments}
+        saved = [path for path in saved if path not in segment_paths]
+        saved.append(joined)
+        return saved
+
     async def download_outputs(self, prompt_id: str) -> list[Path]:
         """Fetch /history for the prompt, download every image/video to ./outputs/YYYY-MM-DD/."""
-        resp = await self._http.get(f"{self.base_url}/history/{prompt_id}")
-        resp.raise_for_status()
-        history = resp.json().get(prompt_id, {})
+        try:
+            history = await self._history_with_retry(prompt_id)
+        except Exception as exc:
+            logger.error(
+                "[ComfyClient] Could not read the pod's report of the finished run (%s) — trying to RESCUE the finished segment files straight from the pod's disk.",
+                exc,
+            )
+            rescued = await self._salvage_segment_outputs(prompt_id, str(exc))
+            if rescued:
+                return rescued
+            raise
         outputs = history.get("outputs", {})
         if not outputs:
             logger.warning("[ComfyClient] History for prompt %s contained 0 outputs (expected at least one). Full history keys: %s", prompt_id, list(history.keys()))
-            return []
+            return await self._salvage_segment_outputs(prompt_id, "the pod reported no outputs")
 
         day_dir = OUTPUT_DIR / datetime.now().strftime("%Y-%m-%d")
         day_dir.mkdir(parents=True, exist_ok=True)
 
         saved: list[Path] = []
+        # LONG-CLIP SEGMENTS: a per-segment file carries its segment number in
+        # its name; the numbers are collected in pod order and joined at the end.
+        segments: list[tuple[int, Path]] = []
         for node_id, node_output in outputs.items():
             for kind in ("images", "gifs", "videos"):
                 for item in node_output.get(kind, []):
@@ -1163,9 +1334,27 @@ class ComfyClient:
                             filename, subfolder, bare_name,
                         )
                     params = {"filename": filename, "subfolder": subfolder, "type": folder_type}
-                    file_resp = await self._http.get(f"{self.base_url}/view", params=params)
-                    if file_resp.status_code != 200:
-                        logger.error("[ComfyClient] /view returned HTTP %d (expected 200) for %s — skipping.", file_resp.status_code, filename)
+                    file_resp = None
+                    view_error = "(no attempt made)"
+                    for view_attempt in range(3):
+                        try:
+                            file_resp = await self._http.get(f"{self.base_url}/view", params=params, timeout=120.0)
+                        except Exception as exc:
+                            file_resp = None
+                            view_error = f"{type(exc).__name__}: {exc}"
+                        else:
+                            if file_resp.status_code == 200:
+                                break
+                            view_error = f"HTTP {file_resp.status_code}"
+                            if file_resp.status_code < 500 and file_resp.status_code not in (408, 429):
+                                break
+                        if view_attempt < 2:
+                            await asyncio.sleep(2.0 * (view_attempt + 1))
+                    if file_resp is None or file_resp.status_code != 200:
+                        logger.error(
+                            "[ComfyClient] /view did not return %s after 3 attempt(s) (%s) — skipping it; the file stays on the pod.",
+                            filename, view_error,
+                        )
                         continue
                     # UNIQUE local name: every fresh pod restarts ComfyUI's file
                     # counter at _00001_, so the bare filename COLLIDED across
@@ -1178,6 +1367,17 @@ class ComfyClient:
                     dest.write_bytes(file_resp.content)
                     saved.append(dest)
                     logger.info("[ComfyClient] Saved %s (%.1f KB) from node %s (pod-side name was %s).", dest, len(file_resp.content) / 1024, node_id, filename)
+                    index = segment_index(bare_name)
+                    if index is not None:
+                        segments.append((index, dest))
+
+        if len(segments) >= 2:
+            segments.sort(key=lambda pair: pair[0])
+            joined = await self._join_segments(segments)
+            if joined is not None:
+                segment_paths = {path for _, path in segments}
+                saved = [path for path in saved if path not in segment_paths]
+                saved.append(joined)
 
         logger.info("[ComfyClient] Download complete: %d file(s) saved to %s.", len(saved), day_dir)
         return saved

@@ -156,6 +156,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-26 (user request): the executing event carries the node's
         # class_type so the dashboard shows "Running node 3 (KSampler)".
         ("node class name on executing (2026-09-26)", "node_class", "string"),
+        # 2026-11-24 (lost 30-second clip): the result fetch retries a pod that
+        # briefly answers 502 instead of failing the run on ONE answer, and a
+        # dead ComfyUI's finished segments are rescued from the pod disk.
+        ("result-fetch retry (2026-11-24)", "Result fetch for prompt %s failed on attempt", "string"),
+        ("finished-segment rescue (2026-11-24)", "Rescuing %d finished segment(s) from the pod disk", "string"),
+        ("rescued segment name prefix (2026-11-24)", "ComfyRunPod_seg", "string"),
     ],
     "backend.time_lock": [
         # 2026-10-02 (Mods_to_make.md line 9): the app is usable only
@@ -1395,9 +1401,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-24 (user decision): a reference picture is wired as the
         # frame-0 guide AND as the identity reference, never as first_frame.
         ("minimax reference-to-video log (2026-11-24)", "wired as the", "string"),
-        # 2026-11-24 (long-video segmentation, user mandate): a long H3 clip is
-        # built as chained segments joined into one mp4 inside one graph.
-        ("minimax long-video stitch graph (2026-11-24)", "Built a LONG-VIDEO workflow", "string"),
+        # 2026-11-24 (long-video loss fix): a long H3 clip is built as chained
+        # segments, EACH written as its own mp4 on the pod; the app joins them
+        # into ONE file on the user's own computer (backend.video_stitch).
+        ("minimax long-video per-segment graph (2026-11-24)", "Built a LONG-VIDEO workflow", "string"),
+        ("minimax per-segment output (2026-11-24)", "written as its own mp4 on the pod", "string"),
         # 2026-11-24 (user decision): H3's generated audio is decoded and muxed
         # into the MP4 (a user-attached track replaces it after download).
         ("minimax audio decode node (2026-11-24)", "VAEDecodeAudio", "string"),
@@ -1412,6 +1420,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-24 (long-video segmentation, user mandate): the planner that
         # sizes a long clip to the cheapest card that holds the models.
         ("long-video segment planner (2026-11-24)", "Long video: targeting the", "string"),
+    ],
+    "backend.video_stitch": [
+        # 2026-11-24 (user decision): the finished per-segment clips of a long
+        # video are joined into ONE file on the user's OWN computer with ffmpeg.
+        ("long-video local join (2026-11-24)", "Joining %d finished segment(s) into one video on this computer", "string"),
+        ("long-video ffmpeg-missing guard (2026-11-24)", "ffmpeg was not found on this computer", "string"),
     ],
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),
@@ -1610,6 +1624,11 @@ def main() -> int:
         # live download silently did nothing and a job needing a new model
         # waited forever. Source bundled as data.
         ("backend/pod_status_helper.py", "POST-LAUNCH MODEL DOWNLOAD (user mandate 2026-08-25)"),
+        # 2026-11-24 (lost 30-second clip): the reporter lists and streams the
+        # pod's finished output files, so a run can be rescued after a ComfyUI
+        # crash — it is a separate process, so it outlives ComfyUI.
+        ("backend/pod_status_helper.py", "FINISHED OUTPUT FILES (2026-11-24)"),
+        ("backend/pod_status_helper.py", "RESCUE ONE FINISHED OUTPUT FILE (2026-11-24)"),
         ("dist/assistant_knowledge.md", "NO EXAMPLES IN THE INSTRUCTIONS"),
         # 2026-11-23 (video first-try fix): the knowledge mirror states the app
         # ALWAYS installs the VideoHelperSuite pack on every pod launch.
@@ -1635,6 +1654,11 @@ def main() -> int:
         # request to the video's first frame (knowledge mirror).
         ("frontend/app.js", "Make a video from this image"),
         ("dist/assistant_knowledge.md", "A request to make a video from the attached picture"),
+        # 2026-11-24 (long-video loss fix): each finished segment is saved on the
+        # pod as its own file and the segments are joined on the user's OWN
+        # computer, so a pod failure can only cost the segment being rendered.
+        ("dist/assistant_knowledge.md", "the joining happens on the user's own computer"),
+        ("backend/assistant_knowledge.md", "the joining happens on the user's own computer"),
         # 2026-11-24 (long-video segmentation): the knowledge mirror states long
         # H3 videos are split and joined automatically and never mentioned.
         ("dist/assistant_knowledge.md", "LONG VIDEOS ARE SPLIT AUTOMATICALLY"),

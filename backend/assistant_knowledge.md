@@ -2899,8 +2899,12 @@ a long H3 clip needs NO special action from you and NO different plan shape —
 give the length exactly like any other video. The app itself picks a segment
 length that keeps the generation on the cheapest graphics card able to hold the
 H3 models, generates the clip as several short segments where each continues
-from the previous segment's last frame, and joins them into ONE MP4 with the
-audio joined as well. You never produce, name, count, or manage segments: state
+from the previous segment's last frame, saves each finished segment as its own
+video file on the pod the moment it finishes, and joins them into ONE MP4 with
+the audio joined as well — the joining happens on the user's own computer, never
+on the pod. Each finished segment is downloaded as soon as it exists, so a pod
+failure during a long clip costs only the segment that was rendering, never the
+whole clip. You never produce, name, count, or manage segments: state
 the length and canvas you chose and nothing else. NEVER tell the user the video
 was split, joined, or made in parts, and never ask about it. This applies to
 MiniMax H3 only; a Wan or LTX video is generated in one pass.

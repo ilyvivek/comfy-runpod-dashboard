@@ -616,6 +616,74 @@ def cmd_server():
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if self.path.startswith("/outlist"):
+                # FINISHED OUTPUT FILES (2026-11-24): seen live — a long clip is
+                # written as ONE FILE PER SEGMENT, so when ComfyUI dies mid-clip
+                # the finished segments are still on the pod's disk — but
+                # ComfyUI's own /history dies with it, leaving the dashboard no
+                # way to learn their names. This reporter is a SEPARATE process,
+                # so it still answers after a ComfyUI crash and lists the output
+                # directory for the dashboard's rescue pass.
+                import glob as _glob
+                import json as _json
+                import urllib.parse
+
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                prefix = (q.get("prefix") or [""])[0].replace("/", "").replace("\\", "").replace("..", "")
+                out_dir = f"{COMFYUI_DIR}/output"
+                files = []
+                try:
+                    for path in sorted(_glob.glob(f"{out_dir}/{prefix}*")):
+                        try:
+                            st = os.stat(path)
+                            files.append({
+                                "name": os.path.basename(path),
+                                "size": st.st_size,
+                                "modified": st.st_mtime,
+                            })
+                        except Exception:
+                            continue
+                    data = _json.dumps({"ok": True, "dir": out_dir, "files": files}).encode()
+                except Exception as exc:
+                    data = _json.dumps({"ok": False, "dir": out_dir, "error": str(exc)}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if self.path.startswith("/outfile"):
+                # RESCUE ONE FINISHED OUTPUT FILE (2026-11-24): streams a file
+                # from the pod's output directory so a finished segment can be
+                # downloaded even when ComfyUI itself is dead. Only a bare file
+                # name is accepted — the path is always forced into the output
+                # directory, so a request can never read anything else.
+                import json as _json
+                import shutil as _shutil
+                import urllib.parse
+
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                name = os.path.basename((q.get("name") or [""])[0])
+                target = f"{COMFYUI_DIR}/output/{name}"
+                if not name or not os.path.isfile(target):
+                    data = _json.dumps({"ok": False, "error": "no output file named %r" % name}).encode()
+                    self.send_response(404)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+                size = os.path.getsize(target)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(size))
+                self.end_headers()
+                try:
+                    with open(target, "rb") as fh:
+                        _shutil.copyfileobj(fh, self.wfile)
+                except Exception as exc:
+                    print(f"[reporter] output file {name!r} stopped mid-send: {exc}", flush=True)
+                return
             if self.path.startswith("/bootstraplog"):
                 # FULL SETUP LOG (user mandate 2026-08-26): every process's
                 # output — apt, pip, git, downloads, ComfyUI — captured by the

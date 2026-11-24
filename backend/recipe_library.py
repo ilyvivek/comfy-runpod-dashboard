@@ -1988,8 +1988,6 @@ def build_workflow_from_models(
                 _n = max(1, int(_seg_math.ceil(_frames / _seg)))
                 _total = _n * _seg
                 _prev_img_ref = ["20", 0] if reference_image else None
-                _img_chain: list[Any] | None = None
-                _aud_chain: list[Any] | None = None
                 for _i in range(_n):
                     _b = 200 + _i * 10
                     _n_src, _n_guide, _n_zero, _n_smp, _n_dec, _n_aud, _n_last = (
@@ -2039,45 +2037,41 @@ def build_workflow_from_models(
                     }
                     graph[_n_dec] = {"class_type": "VAEDecode", "inputs": {"samples": [_n_smp, 0], "vae": vae_ref}}
                     graph[_n_aud] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": [_n_smp, 0], "vae": ["12", 0]}}
-                    if _img_chain is None:
-                        _img_chain = [_n_dec, 0]
-                        _aud_chain = [_n_aud, 0]
-                    else:
-                        _ib = str(500 + _i)
-                        graph[_ib] = {
-                            "class_type": "ImageBatch",
-                            "inputs": {"image1": _img_chain, "image2": [_n_dec, 0]},
-                        }
-                        _img_chain = [_ib, 0]
-                        _ab = str(600 + _i)
-                        graph[_ab] = {
-                            "class_type": "AudioConcat",
-                            "inputs": {"audio1": _aud_chain, "audio2": [_n_aud, 0], "direction": "after"},
-                        }
-                        _aud_chain = [_ab, 0]
+                    # ONE VIDEO FILE PER SEGMENT (user decision 2026-11-24): each
+                    # segment is written to the pod's disk the moment THAT segment
+                    # finishes — its own mp4, its own audio — instead of piling
+                    # every segment's frames into one ImageBatch for a single
+                    # final encode. Holding all 744 frames of a 30-second clip in
+                    # one batch is what killed a 48 GB pod at the very end of a
+                    # run (seen live 2026-11-24: every segment sampled, then the
+                    # pod died in the final encode and the whole clip was lost).
+                    # The app downloads each finished segment and joins them into
+                    # ONE file ON THE USER'S OWN COMPUTER, so a crash can only
+                    # ever cost the segment that was rendering.
+                    graph[str(900 + _i)] = {
+                        "class_type": "VHS_VideoCombine",
+                        "inputs": {
+                            "images": [_n_dec, 0],
+                            "frame_rate": _fps,
+                            "loop_count": 0,
+                            "filename_prefix": f"ComfyRunPod_seg{_i + 1:02d}",
+                            "format": "video/h264-mp4",
+                            "pingpong": False,
+                            "save_output": True,
+                            "audio": [_n_aud, 0],
+                        },
+                    }
                     if _i < _n - 1:
                         graph[_n_last] = {
                             "class_type": "ImageFromBatch",
                             "inputs": {"image": [_n_dec, 0], "batch_index": -1, "length": 1},
                         }
                         _prev_img_ref = [_n_last, 0]
-                graph["9"] = {
-                    "class_type": "VHS_VideoCombine",
-                    "inputs": {
-                        "images": _img_chain,
-                        "frame_rate": _fps,
-                        "loop_count": 0,
-                        "filename_prefix": "ComfyRunPod",
-                        "format": "video/h264-mp4",
-                        "pingpong": False,
-                        "save_output": True,
-                        "audio": _aud_chain,
-                    },
-                }
                 logger.info(
                     "[RecipeLib] Built a LONG-VIDEO workflow: %d H3 segment(s) of %d frame(s) "
-                    "(requested %d, delivered %d) chained last-frame->first-frame; frames and the "
-                    "generated audio concatenated and written as ONE mp4.",
+                    "(requested %d, delivered %d) chained last-frame->first-frame; EACH segment is "
+                    "written as its own mp4 on the pod and the app joins them into ONE file on this "
+                    "computer, so a crash can only cost the segment that was rendering.",
                     _n, _seg, _frames, _total,
                 )
                 return graph
