@@ -4761,12 +4761,31 @@ function openViewer(index, opts = {}) {
         // the image/video was stretched to fill the stage).
         vid.onloadedmetadata = () => applyViewerTransform();
     } else {
-        img.src = bustUrl;
         img.alt = item.name;
+        // Clear the PREVIOUS image's bitmap FIRST (Mods_to_make.md line 3,
+        // 2026-11-24): assigning img.src directly kept the OLD image painted
+        // while the new full-resolution PNG downloaded and decoded, so the
+        // viewer showed the stale image and only swapped after a long delay
+        // (and a re-open re-downloaded / re-decoded it). removeAttribute clears
+        // it without firing a load event.
+        img.removeAttribute("src");
         // Re-fit once the image dimensions are known (fix 2026-09-21: the
         // first fit ran before the image loaded, so naturalWidth was 0 and
         // the image was stretched to fill the stage).
         img.onload = () => applyViewerTransform();
+        // Preload + decode the new file off-screen, then swap it in — instant
+        // display, and the browser caches it so re-opening is fast.
+        const pre = new Image();
+        pre.decoding = "async";
+        pre.onload = () => {
+            if (galleryItems[viewerIndex] !== item) return;  // a fast nav moved on
+            img.src = pre.src;
+        };
+        pre.onerror = () => {
+            if (galleryItems[viewerIndex] !== item) return;
+            img.src = bustUrl;
+        };
+        pre.src = bustUrl;
     }
     $("viewer-filename").textContent = item.name;
     viewerZoom = 1.0;
@@ -8289,6 +8308,23 @@ function appendInlineImageCards(files, imageIds) {
         folderBtn.title = "Open in File Explorer";
         folderBtn.addEventListener("click", () => openOutputFolder(name));
         menu.appendChild(folderBtn);
+        // GALLERY MENU ACTIONS (Mods_to_make.md line 13, 2026-11-24): the inline
+        // AI-panel image menu now matches the gallery tile menu — add Save a
+        // copy and Delete from local storage alongside Open folder.
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "msg-image-menu-btn";
+        saveBtn.textContent = "⬇";
+        saveBtn.title = "Save a copy…";
+        saveBtn.addEventListener("click", () => saveOutputCopy(name));
+        menu.appendChild(saveBtn);
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "msg-image-menu-btn";
+        delBtn.textContent = "🗑";
+        delBtn.title = "Delete from local storage";
+        delBtn.addEventListener("click", () => deleteOutput(name));
+        menu.appendChild(delBtn);
         if (!isVideo) {
             const animBtn = document.createElement("button");
             animBtn.type = "button";

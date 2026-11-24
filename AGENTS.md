@@ -553,6 +553,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 11. **OUTPUT THE NEW-CHAT CONTINUATION PARAGRAPH INSIDE ONE FENCED CODE BLOCK (a three-backtick text fence) so the user copies it in one click, never as plain prose (user mandate 2026-11-24).**
 12. **SET A CONCURRENT WRITER HUNK ASIDE MECHANICALLY, NEVER BY RE-TYPING IT: when a file you must commit is entangled with another writer uncommitted WIP (seen live 2026-11-24: a MiniMax image-to-video hunk inside backend/assistant.py beside your own edits), build the clean file by splicing HEAD lines above the foreign hunk with the working copy lines below it (back the working file up first), commit only your files, then restore the working copy byte-for-byte - do NOT re-type the other writer text and do NOT git add -A.**
 13. **IN THIS ENVIRONMENT background_process monitor KILLS A MULTI-MINUTE BUILD AT ~30s - run builds with start plus persistent:true and redirect output to a log, then check status/logs; never re-run monitor after a kill and never start a second build (2026-11-24, seen live 3x).**
+14. **NEVER ISSUE AN EDIT WHOSE SEARCH AND REPLACE DIFFER ONLY BY WHITESPACE - re-read the region and confirm the newString truly contains the intended new line before issuing (seen live 2026-11-24: an attachBatchApply edit landed as a trailing-newline-only change and did not add the call).**
 
 ## 13. External identifiers — verify before relying on them
 
