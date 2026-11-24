@@ -465,6 +465,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # back to the always-supported first_frame graph instead of failing.
         ("pod node schema adaptation (2026-11-24)", "Node-schema adaptation failed", "string"),
         ("minimax first_frame fallback (2026-11-24)", "rewritten to the first_frame fallback", "string"),
+        # 2026-11-24 (reference sheet): the AI-facing sheet note, and the video
+        # guard that starts the clip from the sheet's first photo (never the grid).
+        ("reference-sheet note (2026-11-24)", "A REFERENCE SHEET IS ATTACHED", "string"),
+        ("reference-sheet video first-photo guard (2026-11-24)", "cannot take several reference pictures, so the video starts from the sheet's FIRST photo", "string"),
         # 2026-10-02 (Mods_to_make.md line 9): the time-lock middleware refuses
         # API calls (HTTP 423) outside the window; the status endpoint stays open.
         ("time-lock middleware (2026-10-02)", "The app is time-locked outside 6:00pm-9:00pm America/Chicago.", "string"),
@@ -1013,6 +1017,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("tier0 plan shape/order rule (2026-09-25)", "PLAN SHAPE (HARD RULE", "string"),
         ("tier0 agent plan execution block (2026-09-25)", "AGENT PLAN EXECUTION (how the app runs your plan)", "string"),
         ("tier0 form-fill canonical rule (2026-09-25)", "FORM-FILL CANONICAL RULE", "string"),
+        # 2026-11-24 (plan-first fix): the prompt/negative text must ride in the
+        # action's "value" field, named explicitly so the model stops renaming it.
+        ("tier0 value-field rule (2026-11-24)", "never leave it empty", "string"),
         ("tier0 prerequisite gates (2026-09-25)", "PREREQUISITE GATES: add_model", "string"),
         ("payload-size log line (2026-09-25)", "Payload assembled: %d chars", "string"),
         ("unified edit target list (2026-09-25)", "taste_profile | model:<filename>", "string"),
@@ -1288,11 +1295,17 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-24 (reference-picture recipe): read ONE file's embedded recipe
         # so a generated reference picture's prompt can reach the AI.
         ("reference-picture recipe reader (2026-11-24)", "recipe_for_path", "name"),
+        # 2026-11-24 (video metadata): the recipe sidecar written beside a video.
+        ("video recipe sidecar writer (2026-11-24)", "generation recipe sidecar", "string"),
+        ("video recipe sidecar reader (2026-11-24)", "read_output_recipe_sidecar", "name"),
     ],
     "backend.reference_images": [
         # 2026-10-02 (reference-image feature): the local store for pictures
         # the user feeds the generator.
         ("reference-image store (2026-10-02)", "Saved reference image", "string"),
+        # 2026-11-24 (reference sheet): several photos combined into one grid.
+        ("reference-sheet builder (2026-11-24)", "Built reference sheet", "string"),
+        ("reference-sheet meta reader (2026-11-24)", "reference_sheet_meta", "name"),
     ],
     "backend.face_swap": [
         # 2026-10-02 (Stage 2): ReActor face swap — verified identifiers.

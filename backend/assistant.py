@@ -3050,6 +3050,9 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   STEPS. EVERY numeric setting you choose (steps, cfg, sampler, scheduler, seed, lora_strength,
   width, height) rides inside the build_workflow / enqueue_generation params. NEVER emit
   set_steps / set_cfg / set_sampler / set_scheduler / set_seed / set_resolution as plan steps.
+  THE TEXT OF A set_prompt OR set_negative_prompt STEP ALWAYS GOES IN ITS "value" FIELD — never
+  rename that field, never leave it empty, and never put the text in a differently named key; a
+  step whose value is missing is rejected and the whole plan is sent back for a rewrite.
 - EVERY ENQUEUE JOB CARRIES ITS OWN COMPLETE SETTINGS (HARD RULE, user mandate 2026-10-02): the
   queue worker rebuilds each job's graph from THAT JOB's own params ALONE. The build_workflow
   step's settings are only for the pre-built graph and NEVER reach the queued jobs. So the
@@ -4792,7 +4795,16 @@ def _normalize_plan_steps(plan: list[Any]) -> tuple[bool, str]:
         # alias to "value" so the prompt is actually set.
         _atype = str(action.get("type") or "").strip()
         if _atype in ("set_prompt", "set_negative_prompt") and not action.get("value"):
-            for _alias in ("prompt", "text", "content"):
+            _aliases = ["prompt", "text", "content"]
+            if _atype == "set_negative_prompt":
+                # FIELD-NAME TOLERANCE (2026-11-24, seen live 2026-10-02): the model
+                # wrote the negative prompt under "negative_prompt" (the same name
+                # the enqueue params use), which was NOT in the alias list, so the
+                # step looked empty and the WHOLE plan was rejected and resent.
+                _aliases += ["negative_prompt", "negative"]
+            else:
+                _aliases += ["positive_prompt", "positive"]
+            for _alias in _aliases:
                 if action.get(_alias):
                     action["value"] = action[_alias]
                     logger.info(

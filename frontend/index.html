@@ -256,6 +256,35 @@
                     </div>
                 </div>
 
+                <!-- ============ RIGHT COLUMN (user request 2026-11-24) ============
+                     The pod state, the generation queue and the latest generations
+                     now live in ONE column to the RIGHT of the chat, so the chat
+                     stays focused on the conversation. The column is always
+                     visible; the pod card and the latest strip fill in as the app
+                     learns their state. -->
+                <aside class="chat-right-col" id="chat-right-col">
+                    <!-- POD STATE CARD: a compact, always-visible summary of the
+                         current pod (status, GPU, price, time, cost, activity).
+                         The full per-generation tracker still lives in the chat
+                         as the record of each generation. -->
+                    <div class="glass card chat-pod-card" id="chat-pod-card">
+                        <div class="card-title-row">
+                            <h2 class="card-title"><span class="title-accent"></span>Pod</h2>
+                            <span class="status-pill" id="chat-pod-status-pill">
+                                <span class="status-dot" id="chat-pod-status-dot"></span>
+                                <span id="chat-pod-status-text">OFFLINE</span>
+                            </span>
+                        </div>
+                        <div class="chat-pod-gpu" id="chat-pod-gpu">No pod running</div>
+                        <div class="chat-pod-specs" id="chat-pod-specs"></div>
+                        <div class="chat-pod-meta" id="chat-pod-meta"></div>
+                        <div class="chat-pod-activity" id="chat-pod-activity"></div>
+                        <div class="chat-pod-disk" id="chat-pod-disk" hidden></div>
+                        <div class="chat-pod-actions">
+                            <button class="btn btn-danger btn-small" id="chat-pod-terminate" disabled>Terminate</button>
+                        </div>
+                    </div>
+
                 <!-- ============ QUEUE PANEL (Mods_to_make.md line 3, 2026-09-27) ============
                      The queue moved OUT of its own rail view and INTO the chat view, to
                      the RIGHT of the AI panel. It is ABSOLUTELY positioned in the empty
@@ -293,6 +322,19 @@
                     </div>
                 </aside>
 
+                <!-- ============ LATEST GENERATIONS (user request 2026-11-24) ============
+                     A small strip of the newest saved images/videos so the right
+                     column shows what was just produced. Clicking a tile opens the
+                     full viewer; the Gallery view remains the complete library. -->
+                <div class="glass card chat-latest-card">
+                    <div class="card-title-row">
+                        <h2 class="card-title"><span class="title-accent"></span>Latest generations</h2>
+                        <button class="btn btn-ghost btn-small" id="chat-latest-refresh" title="Refresh the latest generations">↻</button>
+                    </div>
+                    <div class="chat-latest-grid" id="chat-latest-grid"></div>
+                    <p class="hint" id="chat-latest-empty" hidden>No generations yet — ask the AI for an image.</p>
+                </div>
+
                 <!-- ============ STRAY-POD PANEL (Mods_to_make.md line 3, 2026-09-27) ============
                      The stray-pod scanner moved OUT of the System view and onto the
                      homescreen (chat view), anchored to the BOTTOM-RIGHT. It appears
@@ -309,6 +351,7 @@
                         <p class="hint" id="stray-pods-clear-hint">✓ No stray pods — everything on your account is either offline or this session's own pod.</p>
                     </div>
                 </aside>
+                </aside><!-- /.chat-right-col -->
             </section>
 
             <!-- ============ GALLERY VIEW ============ -->
@@ -691,6 +734,8 @@
                 <div class="reference-upload-row">
                     <input type="file" id="reference-file" accept="image/*" multiple hidden>
                     <button class="btn btn-ghost btn-small" id="reference-upload-btn">⬆ Upload pictures</button>
+                    <button class="btn btn-ghost btn-small" id="reference-sheet-mode" title="Combine several photos of the same person into ONE reference sheet — a numbered grid of their face and body from different angles">Reference sheet</button>
+                    <button class="btn btn-ghost btn-small" id="reference-sheet-use" hidden>Use selected</button>
                     <span class="reference-strength">
                         <label class="field-label" for="reference-denoise">Strength</label>
                         <input id="reference-denoise" class="input input-inline" type="number" min="0.1" max="1" step="0.05" value="0.6">

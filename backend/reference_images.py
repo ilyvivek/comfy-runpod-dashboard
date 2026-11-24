@@ -11,6 +11,7 @@ All log messages are prefixed [ReferenceImages] and written in plain English.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
@@ -115,6 +116,118 @@ def delete_reference_image(filename: str) -> bool:
     except OSError as exc:
         logger.error("[ReferenceImages] Could not delete %s: %s", p, exc)
         return False
+
+
+# ---------------------------------------------------------------- reference sheet
+# USER REQUEST (2026-11-24, Mods_to_make.md line 11): several photos of the same
+# person are combined into ONE reference sheet — a grid of that person from
+# different angles — so the generator receives more than a single view. The sheet
+# is stored like any other reference picture, with a small sidecar recording how
+# many photos it came from.
+
+_SHEET_NAME_RE = re.compile(r"reference_sheet_(\d+)", re.IGNORECASE)
+
+
+def _sheet_meta_path(filename: str) -> Path | None:
+    p = reference_image_path(filename)
+    return p.with_name(p.name + ".sheet.json") if p else None
+
+
+def compose_reference_sheet(filenames: list[str], max_images: int = 6, cell_px: int = 640) -> str:
+    """Combine 2+ stored reference photos into ONE numbered grid sheet.
+
+    Returns the stored sheet filename ("" on failure). Each photo is fitted
+    inside one square cell with its aspect ratio preserved, and a number is
+    drawn in the corner so the order is unambiguous. The sheet is saved in the
+    same reference store (so it can be reused) with a sidecar listing its
+    sources. PNG is used so the sheet never loses detail to re-compression.
+    """
+    import io
+
+    names = [str(n) for n in (filenames or []) if str(n).strip()]
+    # De-duplicate while keeping the user's order.
+    seen: set[str] = set()
+    picked: list[str] = []
+    for n in names:
+        if n not in seen:
+            seen.add(n)
+            picked.append(n)
+    picked = picked[:max_images]
+    if len(picked) < 2:
+        logger.warning("[ReferenceImages] A reference sheet needs at least 2 photos; got %d.", len(picked))
+        return ""
+    paths: list[Path] = []
+    for n in picked:
+        p = reference_image_path(n)
+        if p:
+            paths.append(p)
+    if len(paths) < 2:
+        logger.warning("[ReferenceImages] A reference sheet needs at least 2 READABLE photos; got %d.", len(paths))
+        return ""
+    try:
+        from PIL import Image, ImageDraw, ImageOps
+    except Exception as exc:
+        logger.error("[ReferenceImages] Pillow is required to build a reference sheet: %s", exc)
+        return ""
+    n = len(paths)
+    cols = 2 if n <= 4 else 3
+    rows = (n + cols - 1) // cols
+    sheet = Image.new("RGB", (cols * cell_px, rows * cell_px), (16, 20, 28))
+    draw = ImageDraw.Draw(sheet)
+    for i, p in enumerate(paths):
+        try:
+            with Image.open(p) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                im.thumbnail((cell_px, cell_px))
+                col, row = i % cols, i // cols
+                x = col * cell_px + (cell_px - im.width) // 2
+                y = row * cell_px + (cell_px - im.height) // 2
+                sheet.paste(im, (x, y))
+        except Exception as exc:
+            logger.warning("[ReferenceImages] Could not read '%s' for the sheet: %s", p.name, exc)
+            continue
+        # Small number badge in the top-left corner of each cell.
+        col, row = i % cols, i // cols
+        bx, by = col * cell_px + 10, row * cell_px + 10
+        draw.rectangle([bx, by, bx + 34, by + 26], fill=(10, 14, 20))
+        draw.text((bx + 10, by + 6), str(i + 1), fill=(255, 255, 255))
+    buf = io.BytesIO()
+    sheet.save(buf, format="PNG")
+    stored = save_reference_image(buf.getvalue(), f"reference_sheet_{n}.png")
+    if not stored:
+        return ""
+    meta_path = _sheet_meta_path(stored)
+    if meta_path:
+        try:
+            meta_path.write_text(
+                json.dumps({"kind": "sheet", "count": n, "sources": [p.name for p in paths]}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            logger.warning("[ReferenceImages] Could not write the sheet sidecar for %s: %s", stored, exc)
+    logger.info(
+        "[ReferenceImages] Built reference sheet '%s' from %d photos (%d columns × %d rows) — "
+        "the generator now receives several angles of the same person in one picture.",
+        stored, n, cols, rows,
+    )
+    return stored
+
+
+def reference_sheet_meta(filename: str) -> dict[str, Any] | None:
+    """The sidecar of a reference sheet ({"count": N, "sources": [...]}), or None."""
+    p = reference_image_path(filename)
+    if not p:
+        return None
+    meta_path = p.with_name(p.name + ".sheet.json")
+    if not meta_path.is_file():
+        # Older/hand-made sheets still carry the count in the name.
+        m = _SHEET_NAME_RE.search(p.name)
+        return {"kind": "sheet", "count": int(m.group(1))} if m else None
+    try:
+        data = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 # ---------------------------------------------------------------- dimensions

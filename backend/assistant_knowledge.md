@@ -416,9 +416,16 @@ desktop_app.py (pywebview window)
 4. When finished, `/history/{prompt_id}` lists outputs; each is downloaded
    from `/view` and saved to `outputs/YYYY-MM-DD/` with a UNIQUE name:
    `HHMMSS_<original>.png` — the prefix is the generation time, so filenames
-   sort chronologically and same-day sessions can never collide (bare names
-   collided because every fresh pod restarts ComfyUI's counter at _00001_,
-   which silently overwrote older images).
+sort chronologically and same-day sessions can never collide (bare names
+    collided because every fresh pod restarts ComfyUI's counter at _00001_,
+    which silently overwrote older images).
+5. RECIPE FOR NON-PNG OUTPUTS (verified 2026-11-24): a saved video (MP4/WebM)
+   cannot carry the PNG text chunk, so the app writes the SAME recipe in a
+   sidecar beside it (`<filename>.recipe.json` — summary + raw graph). The
+   outputs metadata endpoint lists videos too, and the viewer's Details pane
+   shows the same prompt/models/LoRAs/settings block for a video as for an
+   image. A video saved BEFORE this change has no sidecar and shows no recipe;
+   never claim a source you cannot read.
    **NO SUBFOLDER, EVER:** a recipe's `SaveImage` node can set a
    `filename_prefix` like `Krea2/...`, so ComfyUI's history `filename` field
    itself carries a subfolder path. Joining
@@ -3946,6 +3953,15 @@ action's top-level "reference_image" field (start from it), "face_reference"
 field (swap its face), "control_reference" field (match its pose), or
 "face_identities" field (the people list). The
 `reference_images` fetcher lists every stored picture's filename.
+
+REFERENCE SHEET (verified 2026-11-24): the reference picker has a "Reference
+sheet" button. The user picks two to six photos of the SAME person; the app
+combines them into ONE numbered grid showing that person's face and body from
+different angles, stores it in the reference_images store, and attaches it as
+the reference picture. When a reference filename contains "reference_sheet",
+treat it as ONE identity reference from several angles — never describe the
+grid, its panels, its numbers, or its layout as part of the scene. Keep denoise
+low for an image so the real face and body are preserved.
 
 USE THESE PEOPLE — SEVERAL REAL PEOPLE IN ONE PICTURE (added 2026-10-02, user
 request "images with other people" / "can I use my own body in images"). This is the

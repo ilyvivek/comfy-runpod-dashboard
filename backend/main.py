@@ -1784,11 +1784,34 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             # picture to the pod's ComfyUI input folder so the fresh-workflow
             # builder can reference it with a LoadImage node (img2img).
             ref_pod_name = ""
-            if req.reference_image:
+            # REFERENCE SHEET ON A VIDEO (user request 2026-11-24): a sheet is a
+            # grid of several photos, not a scene. This pod's video node cannot
+            # take several reference pictures, so it would use the sheet as the
+            # FIRST FRAME — a grid would appear on screen. Start the clip from the
+            # sheet's FIRST source photo instead, and say so loudly.
+            _ref_name = req.reference_image
+            _sheet_meta = None
+            try:
+                from backend.reference_images import reference_sheet_meta
+                _sheet_meta = reference_sheet_meta(_ref_name) if _ref_name else None
+            except Exception:
+                _sheet_meta = None
+            if _sheet_meta and bool((req.params or {}).get("frames")):
+                _sources = [s for s in (_sheet_meta.get("sources") or []) if isinstance(s, str)]
+                if _sources:
+                    logger.warning(
+                        "[Server] The attached reference is a reference sheet (%d photos). The pod's video node "
+                        "cannot take several reference pictures, so the video starts from the sheet's FIRST photo "
+                        "'%s' instead of the grid. Use the sheet as an IMAGE reference (or generate a still from it, "
+                        "then animate that still) to use every angle.",
+                        int(_sheet_meta.get("count") or len(_sources)), _sources[0],
+                    )
+                    _ref_name = _sources[0]
+            if _ref_name:
                 from backend.reference_images import reference_image_path
-                _ref_local = reference_image_path(req.reference_image)
+                _ref_local = reference_image_path(_ref_name)
                 if not _ref_local:
-                    raise HTTPException(status_code=400, detail=f"Reference image '{req.reference_image}' was not found in the local store.")
+                    raise HTTPException(status_code=400, detail=f"Reference image '{_ref_name}' was not found in the local store.")
                 _ref_client = ComfyClient(runpod_manager.state.proxy_base_url)
                 try:
                     ref_pod_name = await _ref_client.upload_image(_ref_local)
@@ -1797,7 +1820,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                 _ref_is_video = bool(_p.get("frames"))
                 logger.info(
                     "[Server] Reference image '%s' uploaded to the pod as '%s' (%s).",
-                    req.reference_image, ref_pod_name,
+                    _ref_name, ref_pod_name,
                     "video first frame" if _ref_is_video else "img2img",
                 )
                 if _ref_is_video:
@@ -2401,6 +2424,16 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             # about to be fetched from the pod to the local gallery.
             await broadcast({"type": "gallery_download_started", "data": {"prompt_id": prompt_id}})
             saved = await _active_client.download_outputs(prompt_id)
+            # VIDEO / NON-PNG RECIPE (user request 2026-11-24): an MP4 cannot carry
+            # a PNG text chunk, so the recipe is written in a sidecar JSON beside
+            # every non-PNG output. The viewer's Details pane then shows the
+            # prompt, models, LoRAs and settings for videos exactly like images.
+            try:
+                from backend.image_metadata import write_output_recipe_sidecar
+                for _p in saved:
+                    write_output_recipe_sidecar(Path(_p), injected, params)
+            except Exception as exc:
+                logger.warning("[Server] Could not write the recipe sidecar for the saved output(s): %s", exc)
             # EXPERIMENT INTENT (user mandate 2026-09-20): when the AI's
             # experiment plan put an "intent" on this generate step (what THIS
             # test changes and what to look for), write it into each saved
@@ -3095,6 +3128,28 @@ def _with_reference_image_note(message: str, reference_image: str) -> str:
         "identity reference — so no denoise applies; plan the video normally and "
         "write the six-section prompt.]"
     )
+    # REFERENCE SHEET (user request 2026-11-24): the attached picture may be a
+    # grid the app built from several photos of one person. Say so plainly so the
+    # AI treats it as an identity reference and never mistakes the grid for the
+    # scene on screen.
+    try:
+        from backend.reference_images import reference_sheet_meta
+        _sheet = reference_sheet_meta(ref)
+    except Exception:
+        _sheet = None
+    if _sheet:
+        _count = int(_sheet.get("count") or 0)
+        note = (
+            f'[A REFERENCE SHEET IS ATTACHED: "{ref}" is a grid of {_count} separate photos of the '
+            "SAME person, one numbered panel per angle. It is NOT a scene — never describe its grid, "
+            "panels, numbers, or layout as part of the picture. Treat it as the identity reference: the "
+            "person's real face, body, proportions, and skin tone across several views. The app uploads "
+            "it automatically, so you never name it. For an IMAGE generation it is the starting point "
+            "(img2img) — keep denoise low (about 0.35-0.5) so the real face and body are preserved. For "
+            "a MINIMAX H3 VIDEO the app starts the clip from ONE photo of the sheet (this pod's video "
+            "node cannot take several reference pictures), so never plan a grid or collage as the opening "
+            "frame; plan the video normally from that single photo.]"
+        )
     out = f"{message}\n\n{note}"
     # RECIPE OF THE ATTACHED PICTURE (user mandate 2026-11-24): when the app
     # generated this picture, its prompt + settings are embedded in the file.
@@ -4185,6 +4240,29 @@ class ReferenceImageUploadRequest(BaseModel):
 
 class ReferenceImageDeleteRequest(BaseModel):
     filename: str = Field(description="The stored reference-image filename to delete")
+
+
+class ReferenceSheetRequest(BaseModel):
+    filenames: list[str] = Field(default_factory=list, description="Stored reference photos to combine into one sheet")
+
+
+@app.post("/api/reference-images/sheet")
+async def reference_images_sheet(req: ReferenceSheetRequest) -> dict[str, Any]:
+    """Combine several stored photos into ONE reference sheet (user request 2026-11-24).
+
+    The user picks 2-6 photos of the same person; the app lays them out in a
+    numbered grid showing the face/body from different angles and stores the
+    result as a normal reference picture. Using that one sheet as the reference
+    gives the generator several views at once instead of only one.
+    """
+    from backend.reference_images import compose_reference_sheet
+    stored = compose_reference_sheet(req.filenames)
+    if not stored:
+        raise HTTPException(
+            status_code=400,
+            detail="A reference sheet needs at least two readable reference photos (up to six).",
+        )
+    return {"ok": True, "filename": stored, "count": len([n for n in (req.filenames or []) if str(n).strip()])}
 
 
 @app.get("/api/reference-images")

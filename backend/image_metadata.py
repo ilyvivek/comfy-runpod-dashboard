@@ -361,24 +361,89 @@ def summarize_graph(graph: dict[str, Any]) -> dict[str, Any]:
     return summary
 
 
+def sidecar_path_for(path: Path) -> Path:
+    """The recipe sidecar path for a non-PNG output (e.g. a video)."""
+    p = Path(path)
+    return p.with_name(p.name + ".recipe.json")
+
+
+def write_output_recipe_sidecar(path: Path, graph: dict[str, Any], params: dict[str, Any] | None = None) -> bool:
+    """Write the generation recipe NEXT TO a non-PNG output (e.g. an MP4 video).
+
+    VIDEO METADATA (user request 2026-11-24): a PNG carries its recipe inside
+    the file, but an MP4 cannot. The app now saves the same recipe in a small
+    sidecar JSON beside every non-PNG output, so the viewer's Details pane shows
+    the prompt, models, LoRAs and settings for videos too. PNG outputs are left
+    untouched (their metadata is embedded).
+    """
+    p = Path(path)
+    if p.suffix.lower() == ".png":
+        return False
+    if not isinstance(graph, dict) or not graph:
+        logger.warning("[ImageMeta] No graph supplied for %s — no recipe sidecar written.", p.name)
+        return False
+    try:
+        summary = summarize_graph(graph)
+        if isinstance(params, dict):
+            for key in ("intent", "post_title"):
+                if params.get(key):
+                    summary[key] = str(params[key])
+            for key in ("frames", "fps"):
+                if params.get(key) and summary.get(key) is None:
+                    summary[key] = params.get(key)
+        entry = {
+            "summary": summary,
+            "graph": graph,
+            "generated_at": datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        side = sidecar_path_for(p)
+        side.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+        logger.info("[ImageMeta] Wrote the generation recipe sidecar for %s (%d KB).", p.name, len(side.read_bytes()) // 1024)
+        return True
+    except (OSError, TypeError, ValueError) as exc:
+        logger.warning("[ImageMeta] Could not write the recipe sidecar for %s: %s", p.name, exc)
+        return False
+
+
+def read_output_recipe_sidecar(path: Path) -> dict[str, Any] | None:
+    """Read the sidecar recipe written beside a video/non-PNG output (if any)."""
+    side = sidecar_path_for(Path(path))
+    if not side.is_file():
+        return None
+    try:
+        data = json.loads(side.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def recipe_for_path(path: Path) -> dict[str, Any] | None:
-    """The embedded generation recipe for ONE image file, or None if it has none.
+    """The generation recipe for ONE saved output, or None if it has none.
 
     REFERENCE-PICTURE RECIPE (user mandate 2026-11-24): when the user animates or
     feeds a picture the APP generated, the app hands the AI the prompt and the
     settings that made it, so the image/video concept is built from the REAL
-    recipe instead of a guess about what the picture shows. Reads the ComfyUI
-    'prompt' graph embedded in the PNG; a picture that has no such graph (an
-    external photo) returns None.
+    recipe instead of a guess about what the picture shows. A PNG carries the
+    ComfyUI 'prompt' graph inside the file; a non-PNG output (a video) carries it
+    in the sidecar written when it was saved. A foreign file returns None.
     """
-    try:
-        info = extract_generation_info(Path(path))
-    except Exception as exc:
-        logger.warning("[ImageMeta] Could not read the embedded recipe from %s: %s.", path, exc)
-        return None
-    if not info:
-        return None
-    summary = summarize_graph(info["graph"])
+    p = Path(path)
+    if p.suffix.lower() == ".png":
+        try:
+            info = extract_generation_info(p)
+        except Exception as exc:
+            logger.warning("[ImageMeta] Could not read the embedded recipe from %s: %s.", p, exc)
+            return None
+        if not info:
+            return None
+        summary = summarize_graph(info["graph"])
+    else:
+        side = read_output_recipe_sidecar(p)
+        if not side:
+            return None
+        summary = side.get("summary") if isinstance(side.get("summary"), dict) else None
+        if not summary:
+            return None
     # Require at least a prompt or a base model, so an empty/foreign graph is
     # treated as "no recipe" rather than a blank block.
     if not any(summary.get(k) for k in ("positive", "checkpoint", "steps")):
@@ -389,17 +454,20 @@ def recipe_for_path(path: Path) -> dict[str, Any] | None:
 def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict[str, Any]]:
     """Summarize the most recent saved generations (newest first).
 
-    Only PNG files carry embedded ComfyUI metadata; other formats are listed
-    with empty summaries. include_graph (fix 2026-09-20) attaches the raw
-    embedded workflow graph so the image viewer can show the full recipe —
-    kept OFF by default so the assistant snapshot stays lean.
+    Every saved image AND video is listed. A PNG carries its recipe embedded; a
+    video carries it in the sidecar written when it was saved. Outputs with no
+    recipe (an imported photo) still appear with an empty summary so the viewer
+    can say so. include_graph (fix 2026-09-20) attaches the raw workflow graph so
+    the viewer can show the full recipe — kept OFF by default so the assistant
+    snapshot stays lean.
     """
     from backend.config import OUTPUT_DIR
 
     results: list[dict[str, Any]] = []
+    _EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"}
     try:
-        png_files = sorted(
-            (f for f in OUTPUT_DIR.rglob("*.png") if f.is_file()),
+        output_files = sorted(
+            (f for f in OUTPUT_DIR.rglob("*") if f.is_file() and f.suffix.lower() in _EXTS),
             key=lambda f: f.stat().st_mtime,
             reverse=True,
         )
@@ -407,9 +475,11 @@ def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict
         logger.warning("[ImageMeta] Could not scan the outputs folder: %s.", exc)
         return results
 
-    for f in png_files[:limit]:
-        info = extract_generation_info(f)
-        summary = summarize_graph(info["graph"]) if info else {}
+    for f in output_files[:limit]:
+        info = extract_generation_info(f) if f.suffix.lower() == ".png" else None
+        side = read_output_recipe_sidecar(f) if f.suffix.lower() != ".png" else None
+        summary = summarize_graph(info["graph"]) if info else (dict(side.get("summary") or {}) if side else {})
+        graph = (info or {}).get("graph") if info else (side or {}).get("graph")
         # EXPERIMENT INTENT (user mandate 2026-09-20): read the intent chunk
         # the generate endpoint wrote into the image, so the viewer's Details
         # + Rate panes can show what THIS test was for.
@@ -435,8 +505,8 @@ def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict
             "url": f"/outputs/{f.parent.name}/{f.name}",
             "summary": summary,
         }
-        if include_graph and info:
-            entry["graph"] = info["graph"]
+        if include_graph and graph:
+            entry["graph"] = graph
         results.append(entry)
     if results:
         logger.info("[ImageMeta] Summarized %d recent generation(s); newest is %s.", len(results), results[0]["name"])
