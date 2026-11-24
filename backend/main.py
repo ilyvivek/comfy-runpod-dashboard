@@ -1484,7 +1484,10 @@ async def _pod_node_input_names(class_type: str) -> set[str] | None:
 
 
 # Input names the same picture input has had across ComfyUI H3 builds, best first.
-_MM_REF_IMAGE_KEYS = ("ref_image_1", "reference_image_1", "ref_image", "reference_image", "image_1", "image")
+# LIVE EVIDENCE (2026-11-24): the pod's build names it `ref_images` (plural, with
+# `ref_videos`/`ref_audios` beside it and an `audio_vae` input), NOT `ref_image_1`.
+_MM_REF_IMAGE_KEYS = ("ref_image_1", "reference_image_1", "ref_image", "reference_image",
+                      "ref_images", "reference_images", "image_1", "image")
 _MM_GUIDE_IMAGE_KEYS = ("image", "guide_image", "image_1")
 
 
@@ -1528,6 +1531,18 @@ def _minimax_legacy_graph(workflow: dict[str, Any], ref_id: str, ref_inputs: dic
     return workflow
 
 
+def _legacy_from_current(workflow: dict[str, Any]) -> dict[str, Any] | None:
+    """Rewrite the CURRENT (param-injected) graph to the first_frame shape."""
+    ref_ids = [nid for nid, n in workflow.items()
+               if isinstance(n, dict) and n.get("class_type") == "MiniMaxH3ReferenceToVideo"]
+    if not ref_ids:
+        return None
+    ref_id = ref_ids[0]
+    inputs = dict((workflow.get(ref_id) or {}).get("inputs") or {})
+    image_key = next((k for k in inputs if k in _MM_REF_IMAGE_KEYS), None)
+    return _minimax_legacy_graph(workflow, ref_id, inputs, inputs.get(image_key) if image_key else None)
+
+
 async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, Any]:
     """Match a built MiniMax H3 video graph to the POD'S installed node schema.
 
@@ -1561,6 +1576,10 @@ async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, 
                 ref_inputs[target] = image_link
                 if image_key:
                     ref_inputs.pop(image_key, None)
+                if target.endswith("images") and "audio_vae" in names:
+                    # The plural-reference build also takes the audio VAE on the
+                    # node itself; the graph already loads it at node 12.
+                    ref_inputs.setdefault("audio_vae", ["12", 0])
                 ref_node["inputs"] = ref_inputs
                 logger.info(
                     "[Server] The pod's MiniMaxH3ReferenceToVideo names the picture input '%s' (not '%s') — renamed it in the graph.",
@@ -2250,17 +2269,50 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         # "Workflow accepted" light turns green.
         await broadcast({"type": "workflow_accepted", "data": {"prompt_id": prompt_id}})
     except Exception as exc:
-        await _active_client.close()
-        _active_client = None
-        logger.error("[Server] Workflow submission failed: %s", exc)
-        # Record the error so the assistant snapshot can surface it even if the
-        # frontend's real-time error hook did not fire (fix 2026-08-27).
+        # POD-NODE FALLBACK (seen live 2026-11-24): the pod rejected a graph that
+        # uses a MiniMax H3 reference node. Rewrite it to the always-supported
+        # first_frame shape and resubmit ONCE, so a node-build mismatch never
+        # fails a paid job. The clip still starts on the attached still.
+        _fallback_graph = None
         try:
-            from backend.assistant import set_last_generation_error
-            set_last_generation_error(str(exc))
-        except Exception:
-            pass
-        raise HTTPException(status_code=502, detail=f"ComfyUI rejected the workflow: {exc}")
+            if isinstance(injected, dict):
+                _fallback_graph = _legacy_from_current(injected)
+        except Exception as _fb_exc:
+            logger.warning("[Server] Could not prepare the first_frame fallback: %s", _fb_exc)
+        if _fallback_graph is not None:
+            try:
+                prompt_id = await _active_client.submit_workflow(_fallback_graph)
+                logger.warning(
+                    "[Server] The pod rejected the reference-conditioned video graph (%s) — resubmitted the "
+                    "first_frame fallback graph; the clip still starts on the attached still.",
+                    exc,
+                )
+                await broadcast({"type": "workflow_accepted", "data": {"prompt_id": prompt_id}})
+            except Exception as exc2:
+                await _active_client.close()
+                _active_client = None
+                logger.error(
+                    "[Server] Workflow submission failed twice (reference graph, then the first_frame fallback): %s / %s",
+                    exc, exc2,
+                )
+                try:
+                    from backend.assistant import set_last_generation_error
+                    set_last_generation_error(str(exc2))
+                except Exception:
+                    pass
+                raise HTTPException(status_code=502, detail=f"ComfyUI rejected the workflow: {exc2}")
+        else:
+            await _active_client.close()
+            _active_client = None
+            logger.error("[Server] Workflow submission failed: %s", exc)
+            # Record the error so the assistant snapshot can surface it even if the
+            # frontend's real-time error hook did not fire (fix 2026-08-27).
+            try:
+                from backend.assistant import set_last_generation_error
+                set_last_generation_error(str(exc))
+            except Exception:
+                pass
+            raise HTTPException(status_code=502, detail=f"ComfyUI rejected the workflow: {exc}")
 
     async def _run_generation() -> None:
         global _active_client
