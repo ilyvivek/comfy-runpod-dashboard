@@ -61,6 +61,9 @@ mods_to_make.md
 Mods_to_make.md
 mods-backups/
 reports/
+reports-backups/
+Reports_to_make.md
+reports_to_make.md
 
 # Token-usage ledger + its rotation backups (machine-local cost data)
 scripts/token-usage.jsonl

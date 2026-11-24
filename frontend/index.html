@@ -24,6 +24,10 @@
             <button class="rail-btn" id="rail-library" data-view="library" title="Library — recipes, custom nodes, baked image">▤</button>
             <!-- Mods_to_make.md line 11 (2026-09-27): Characters & body types. -->
             <button class="rail-btn" id="rail-characters" data-view="characters" title="Characters & body types — saved reusable people and physiques">☺</button>
+            <!-- REPORTS (2026-11-24, user request): files a bug/feature report into
+                 the app data store's Reports_to_make.md (with optional attached
+                 screenshots) and lists every report already filed. -->
+            <button class="rail-btn" id="rail-reports" data-view="reports" title="Reports - file an issue or feature request, and read the ones already filed">&#9873;</button>
             <button class="rail-btn" id="rail-system" data-view="system" title="System — GPU reliability, listeners">⚙</button>
         </nav>
 
@@ -553,6 +557,75 @@
                     </div>
                 </div>
                 </div><!-- /.system-gpu-row -->
+            </section>
+
+            <!-- ============ REPORTS VIEW (2026-11-24, user request) ============
+                 Two glass cards: the form that files a new report (title, what
+                 happened, tags, priority, an optional "track after fix" toggle
+                 and screenshots) and the list of every report already filed
+                 (search, status filter chips, expand to read, edit, delete).
+                 The backend owns every disk write (backend/reports_store.py);
+                 this view only gathers values and renders what it reads back. -->
+            <section class="view" id="view-reports" data-view="reports">
+                <div class="reports-layout">
+                    <!-- FORM CARD -->
+                    <div class="glass card reports-card" id="reports-form-card">
+                        <h2 class="card-title"><span class="title-accent"></span><span id="report-form-title">File a report</span></h2>
+                        <p class="hint reports-intro">Describe what you did, what you expected, and what actually happened. The AI coding agent reads this file in a later chat and works the reports; the app never changes your words.</p>
+
+                        <label class="field-label" for="report-title">Title</label>
+                        <input id="report-title" class="input" type="text" maxlength="140" placeholder="Short summary of this report">
+
+                        <label class="field-label" for="report-text">What happened</label>
+                        <textarea id="report-text" class="input reports-textarea" rows="10" placeholder="What you did, what you expected, and what actually happened."></textarea>
+
+                        <div class="field-label">Tags</div>
+                        <div class="reports-bubbles" id="report-tags"></div>
+                        <p class="hint reports-tag-hint">Bug = something is broken. New Feature = something to add. Question = ask the AI. UI/Visual = it looks wrong. Brainstorm = explore an idea first. Refine = it works but needs polish.</p>
+
+                        <div class="field-label">Priority</div>
+                        <div class="reports-bubbles" id="report-priority"></div>
+
+                        <label class="toggle-row reports-track-row" for="report-track-after-fix" title="When ON, the AI moves this report straight to TRACKING after implementing the fix (and keeps watching it) instead of asking you to verify it first.">
+                            <input type="checkbox" id="report-track-after-fix">
+                            <span class="toggle-label">Add "Tracking" status after the fix is implemented</span>
+                        </label>
+
+                        <div class="field-label">Screenshots</div>
+                        <div class="reports-shot-row">
+                            <button class="btn btn-ghost btn-small" id="report-shot-btn" type="button" title="Attach a screenshot image saved on this computer">Attach screenshot</button>
+                            <input id="report-shot-file" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+                            <span class="hint reports-shot-hint">or press Ctrl+V in this panel, or drop an image here</span>
+                        </div>
+                        <div id="report-attachments" class="reports-attachments"></div>
+
+                        <div id="report-edit-status-wrap" hidden>
+                            <label class="field-label" for="report-edit-status">Status</label>
+                            <select id="report-edit-status" class="input input-inline"></select>
+                        </div>
+
+                        <div class="reports-form-actions">
+                            <button class="btn btn-primary" id="report-submit" type="button">Submit report</button>
+                            <button class="btn btn-ghost" id="report-cancel-edit" type="button" hidden>Cancel edit</button>
+                            <span class="reports-status-text" id="report-form-status" role="status"></span>
+                        </div>
+                    </div>
+
+                    <!-- LIST CARD -->
+                    <div class="glass card reports-card reports-list-card">
+                        <div class="card-title-row">
+                            <h2 class="card-title"><span class="title-accent"></span>Reports already filed</h2>
+                            <span class="reports-count" id="reports-count">0</span>
+                        </div>
+                        <div class="reports-list-tools">
+                            <input id="report-search" class="input" type="search" placeholder="Search reports (title, text, tags, priority, date)&hellip;">
+                            <button class="btn btn-ghost btn-small" id="report-refresh" type="button" title="Re-read the reports file now">&#8635; Refresh</button>
+                        </div>
+                        <div class="reports-filter-row" id="report-status-filters"></div>
+                        <div id="report-list" class="reports-list"></div>
+                        <p class="hint" id="report-store-note"></p>
+                    </div>
+                </div>
             </section>
             </main>
         </div>

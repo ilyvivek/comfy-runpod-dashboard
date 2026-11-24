@@ -8207,6 +8207,11 @@ function switchView(name) {
         refreshCharacters();
         refreshBodyTypes();
     }
+    if (name === "reports") {
+        // REPORTS (2026-11-24, user request): re-read the reports file every
+        // time the view opens, so a report the AI flipped shows its new status.
+        if (typeof refreshReports === "function") refreshReports();
+    }
     try { localStorage.setItem("lastView", name); } catch (e) { /* ignore */ }
     log(`[Dashboard] Switched to the ${name} view.`);
 }
@@ -8670,6 +8675,8 @@ function initShell() {
     });
     // Characters & body types (2026-09-27, Mods_to_make.md line 11).
     initCharacters();
+    // Reports panel (2026-11-24, user request).
+    initReports();
     const railLaunch = $("rail-launch");
     if (railLaunch) railLaunch.addEventListener("click", () => openDrawer("launch-drawer"));
     // Drawers.
@@ -12572,6 +12579,540 @@ async function addCustomNode() {
     await refreshListeners();
     $("btn-refresh-listeners").addEventListener("click", refreshListeners);
     log("Dashboard ready.", "ok");
+}
+
+/* ============================================================
+   REPORTS PANEL (2026-11-24, user request)
+   Files a bug/feature report into the app data store's Reports_to_make.md
+   (with optional attached screenshots) and lists every report already filed.
+   The backend (backend/reports_store.py) owns every disk write; this module
+   only gathers the form values, uploads screenshots, and renders what it reads
+   back. See reference/rules/02-reports.md for the AI's reporting workflow.
+   ============================================================ */
+const REPORT_TAGS = ["Bug", "New Feature", "Question", "UI/Visual", "Brainstorm", "Refine"];
+const REPORT_PRIORITIES = ["Low", "Medium", "High"];
+const REPORT_STATUS_OPTIONS = ["OPEN", "PENDING VERIFICATION", "FIXED", "Verified Failure", "TRACKING", "Suspended"];
+const REPORT_STATUS_FILTERS = [
+    { key: "", label: "All" },
+    { key: "open", label: "Open" },
+    { key: "pending", label: "Pending" },
+    { key: "fixed", label: "Fixed" },
+    { key: "tracking", label: "Tracking" },
+    { key: "verified-failure", label: "Failure" },
+    { key: "suspended", label: "Suspended" },
+];
+const REPORT_MAX_SHOTS = 8;
+const REPORT_MAX_SIDE = 1800;
+
+const reportsState = {
+    reports: [],
+    file: "",
+    attachments: [],
+    tags: [],
+    priority: "Medium",
+    editing: null,
+    filterStatus: "",
+    search: "",
+    ready: false,
+};
+
+function reportEsc(s) {
+    return String(s == null ? "" : s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+function reportStatusKey(raw) {
+    const u = String(raw == null ? "" : raw).trim().toUpperCase();
+    if (!u) return "open";
+    if (u === "FIXED") return "fixed";
+    if (u.indexOf("TRACKING") === 0) return "tracking";
+    if (u.indexOf("VERIFIED") === 0) return "verified-failure";
+    if (u.indexOf("SUSPENDED") === 0) return "suspended";
+    if (u.indexOf("PENDING") === 0) return "pending";
+    if (u === "OPEN") return "open";
+    return "other";
+}
+
+function reportCanonicalStatus(raw) {
+    const key = reportStatusKey(raw);
+    const map = {
+        open: "OPEN",
+        pending: "PENDING VERIFICATION",
+        fixed: "FIXED",
+        "verified-failure": "Verified Failure",
+        tracking: "TRACKING",
+        suspended: "Suspended",
+    };
+    return map[key] || String(raw || "OPEN").trim() || "OPEN";
+}
+
+function reportFormStatus(message, kind) {
+    const el = $("report-form-status");
+    if (!el) return;
+    el.textContent = message || "";
+    el.className = "reports-status-text" + (kind ? ` ${kind}` : "");
+}
+
+function renderReportBubbles() {
+    const tagBox = $("report-tags");
+    if (tagBox) {
+        tagBox.innerHTML = REPORT_TAGS.map((tag) =>
+            `<button class="report-bubble${reportsState.tags.includes(tag) ? " on" : ""}" type="button" data-tag="${reportEsc(tag)}" aria-pressed="${reportsState.tags.includes(tag) ? "true" : "false"}">${reportEsc(tag)}</button>`
+        ).join("");
+    }
+    const prioBox = $("report-priority");
+    if (prioBox) {
+        prioBox.innerHTML = REPORT_PRIORITIES.map((p) => {
+            const on = reportsState.priority === p;
+            return `<button class="report-bubble prio-${p.toLowerCase()}${on ? " on" : ""}" type="button" data-prio="${reportEsc(p)}" aria-pressed="${on ? "true" : "false"}">${reportEsc(p)}</button>`;
+        }).join("");
+    }
+}
+
+function renderReportFilters() {
+    const box = $("report-status-filters");
+    if (!box) return;
+    box.innerHTML = REPORT_STATUS_FILTERS.map((f) => {
+        const on = reportsState.filterStatus === f.key;
+        return `<button class="report-filter-chip${on ? " on" : ""}" type="button" data-status-filter="${reportEsc(f.key)}" aria-pressed="${on ? "true" : "false"}">${reportEsc(f.label)}</button>`;
+    }).join("");
+}
+
+function renderReportAttachments() {
+    const box = $("report-attachments");
+    if (!box) return;
+    box.innerHTML = reportsState.attachments.map((a, i) =>
+        `<div class="report-shot-thumb">
+            <img src="${reportEsc(a.url)}" alt="Attached screenshot">
+            <button class="report-shot-remove" type="button" data-remove-shot="${i}" title="Remove this screenshot from the report">&times;</button>
+        </div>`
+    ).join("");
+}
+
+function setReportEditMode(on) {
+    const titleEl = $("report-form-title");
+    if (titleEl) titleEl.textContent = on ? "Edit report" : "File a report";
+    const submit = $("report-submit");
+    if (submit) submit.textContent = on ? "Save changes" : "Submit report";
+    const cancel = $("report-cancel-edit");
+    if (cancel) { cancel.hidden = !on; cancel.style.display = on ? "" : "none"; }
+    const wrap = $("report-edit-status-wrap");
+    if (wrap) { wrap.hidden = !on; wrap.style.display = on ? "" : "none"; }
+}
+
+function setReportStatusSelect(raw) {
+    const sel = $("report-edit-status");
+    if (!sel) return;
+    const canonical = reportCanonicalStatus(raw);
+    const has = Array.from(sel.options).some((o) => o.value === canonical);
+    if (!has) {
+        const opt = document.createElement("option");
+        opt.value = canonical;
+        opt.textContent = canonical;
+        sel.appendChild(opt);
+    }
+    Array.from(sel.options).forEach((o) => {
+        if (!REPORT_STATUS_OPTIONS.includes(o.value) && o.value !== canonical) o.remove();
+    });
+    sel.value = canonical;
+}
+
+async function refreshReports(showToast) {
+    try {
+        const res = await api("/api/reports");
+        reportsState.reports = Array.isArray(res && res.reports) ? res.reports : [];
+        reportsState.file = (res && res.file) || "";
+        renderReportList();
+        const note = $("report-store-note");
+        if (note) note.textContent = reportsState.file ? `Saved to ${reportsState.file}` : "";
+        if (showToast) toast("Reports refreshed.", "ok");
+        log(`[Reports] Loaded ${reportsState.reports.length} report(s) from ${reportsState.file || "the reports file"}.`);
+    } catch (err) {
+        const message = err?.message || String(err);
+        log(`[Reports] Could not load the reports: ${message}`, "err");
+        if (showToast) toast(`Could not load reports: ${message}`, "error");
+        reportsState.reports = [];
+        renderReportList();
+        const note = $("report-store-note");
+        if (note) note.textContent = `Could not read the reports file: ${message}`;
+    }
+}
+
+function reportItemHtml(r) {
+    const key = reportStatusKey(r.status);
+    const title = r.titleText || r.stamp || "(untitled report)";
+    const metaParts = [
+        r.stamp,
+        r.priority,
+        (r.tags || []).join(", "),
+        (r.screenshots && r.screenshots.length)
+            ? `${r.screenshots.length} screenshot${r.screenshots.length === 1 ? "" : "s"}`
+            : "",
+    ].filter(Boolean).map(reportEsc);
+    const meta = metaParts.join(" &middot; ");
+    const shots = (r.screenshots || []).map((rel) => {
+        const file = String(rel).replace(/^reports\//, "");
+        const url = `/reports/${encodeURIComponent(file)}`;
+        return `<a href="${reportEsc(url)}" target="_blank" rel="noopener" title="Open this screenshot"><img src="${reportEsc(url)}" alt="Screenshot attached to this report" loading="lazy"></a>`;
+    }).join("");
+    const body = r.text ? `<div class="report-item-text">${reportEsc(r.text)}</div>` : "";
+    return `<article class="report-item" data-heading="${reportEsc(r.heading)}">
+        <button class="report-item-head" type="button" data-action="toggle" aria-expanded="false" title="Open or close this report">
+            <span class="report-status-chip st-${key}">${reportEsc(r.status || "OPEN")}</span>
+            <span class="report-item-main">
+                <span class="report-item-title">${reportEsc(title)}</span>
+                <span class="report-item-meta">${meta}</span>
+            </span>
+            <span class="report-item-caret">&#9660;</span>
+        </button>
+        <div class="report-item-body">
+            ${body}
+            ${shots ? `<div class="report-item-shots">${shots}</div>` : ""}
+            <div class="report-item-actions">
+                <button class="btn btn-ghost btn-small" type="button" data-action="edit">Edit</button>
+                <button class="btn btn-danger btn-small" type="button" data-action="delete">Delete</button>
+            </div>
+        </div>
+    </article>`;
+}
+
+function renderReportList() {
+    const listEl = $("report-list");
+    if (!listEl) return;
+    const all = Array.isArray(reportsState.reports) ? reportsState.reports : [];
+    const q = String(reportsState.search || "").trim().toLowerCase();
+    const shown = all.filter((r) => {
+        if (reportsState.filterStatus && reportStatusKey(r.status) !== reportsState.filterStatus) return false;
+        if (!q) return true;
+        const hay = [
+            r.title, r.titleText, r.text, r.status, r.priority,
+            (r.tags || []).join(" "), r.stamp, r.heading,
+        ].join(" ").toLowerCase();
+        return hay.indexOf(q) >= 0;
+    });
+    const countEl = $("reports-count");
+    if (countEl) countEl.textContent = (reportsState.filterStatus || q) ? `${shown.length} / ${all.length}` : String(all.length);
+    if (!shown.length) {
+        listEl.innerHTML = `<div class="reports-empty">${all.length
+            ? "No reports match the current search or filter."
+            : "No reports filed yet. The first one you submit appears here."}</div>`;
+        return;
+    }
+    listEl.innerHTML = shown.map(reportItemHtml).join("");
+}
+
+function beginEditReport(heading) {
+    const r = reportsState.reports.find((x) => x.heading === heading);
+    if (!r) return;
+    reportsState.editing = heading;
+    reportsState.tags = (r.tags || []).slice();
+    reportsState.priority = r.priority || "";
+    reportsState.attachments = (r.screenshots || []).map((rel) => {
+        const file = String(rel).replace(/^reports\//, "");
+        return { relPath: rel, url: `/reports/${encodeURIComponent(file)}` };
+    });
+    const titleEl = $("report-title");
+    if (titleEl) titleEl.value = r.titleText || "";
+    const textEl = $("report-text");
+    if (textEl) textEl.value = r.text || "";
+    const trackEl = $("report-track-after-fix");
+    if (trackEl) trackEl.checked = !!r.trackAfterFix;
+    renderReportBubbles();
+    renderReportAttachments();
+    setReportStatusSelect(r.status);
+    setReportEditMode(true);
+    reportFormStatus("");
+    const card = $("reports-form-card");
+    if (card && card.scrollIntoView) card.scrollIntoView({ behavior: "smooth", block: "start" });
+    log(`[Reports] Editing the report "${heading}".`);
+}
+
+async function deleteReportItem(heading) {
+    if (!heading) return;
+    const ok = window.confirm ? window.confirm(`Delete "${heading}" from the reports file?`) : true;
+    if (!ok) return;
+    try {
+        await api("/api/reports/delete", { method: "POST", body: JSON.stringify({ heading }) });
+        toast("Report deleted.", "ok");
+        log(`[Reports] Deleted the report "${heading}".`);
+        if (reportsState.editing === heading) resetReportForm(false);
+        await refreshReports(false);
+    } catch (err) {
+        const message = err?.message || String(err);
+        toast(`Could not delete: ${message}`, "error");
+        log(`[Reports] Delete failed: ${message}`, "err");
+    }
+}
+
+function resetReportForm(notify) {
+    reportsState.editing = null;
+    reportsState.attachments = [];
+    reportsState.tags = [];
+    reportsState.priority = "Medium";
+    const titleEl = $("report-title");
+    if (titleEl) titleEl.value = "";
+    const textEl = $("report-text");
+    if (textEl) textEl.value = "";
+    const trackEl = $("report-track-after-fix");
+    if (trackEl) trackEl.checked = false;
+    renderReportBubbles();
+    renderReportAttachments();
+    setReportEditMode(false);
+    reportFormStatus("");
+    if (notify) log("[Reports] Edit cancelled; the form is back to a new report.");
+}
+
+function reportPrepareImage(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("the file could not be read"));
+        reader.onload = () => {
+            const img = new Image();
+            img.onerror = () => reject(new Error("the file is not a readable image"));
+            img.onload = () => {
+                const w0 = img.naturalWidth || img.width || 1;
+                const h0 = img.naturalHeight || img.height || 1;
+                const scale = Math.min(1, REPORT_MAX_SIDE / Math.max(w0, h0));
+                const w = Math.max(1, Math.round(w0 * scale));
+                const h = Math.max(1, Math.round(h0 * scale));
+                const canvas = document.createElement("canvas");
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext("2d");
+                if (!ctx) { reject(new Error("this window cannot prepare the image")); return; }
+                ctx.drawImage(img, 0, 0, w, h);
+                const keepPng = file.type === "image/png" && file.size <= 3 * 1024 * 1024;
+                const mime = keepPng ? "image/png" : "image/jpeg";
+                let dataUrl = "";
+                try { dataUrl = canvas.toDataURL(mime, 0.9); } catch (e) { reject(e); return; }
+                const comma = dataUrl.indexOf(",");
+                resolve({ filename: file.name || "screenshot", mime, data: comma >= 0 ? dataUrl.slice(comma + 1) : "" });
+            };
+            img.src = String(reader.result || "");
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
+async function attachReportFiles(fileList) {
+    const files = Array.from(fileList || []).filter((f) => /^image\//.test(f.type));
+    if (!files.length) {
+        reportFormStatus("Only image files can be attached.", "err");
+        return;
+    }
+    for (const file of files) {
+        if (reportsState.attachments.length >= REPORT_MAX_SHOTS) {
+            reportFormStatus(`Up to ${REPORT_MAX_SHOTS} screenshots per report.`, "err");
+            break;
+        }
+        reportFormStatus(`Preparing ${file.name}...`);
+        try {
+            const prepared = await reportPrepareImage(file);
+            const res = await api("/api/reports/screenshot", { method: "POST", body: JSON.stringify(prepared) });
+            reportsState.attachments.push({ relPath: res.relPath, url: res.url });
+            renderReportAttachments();
+            reportFormStatus(`Attached ${file.name} (${reportsState.attachments.length} attached).`, "ok");
+            log(`[Reports] Attached a screenshot: ${res.relPath}.`);
+        } catch (err) {
+            const message = err?.message || String(err);
+            reportFormStatus(`Could not attach ${file.name}: ${message}`, "err");
+            log(`[Reports] Screenshot attach failed: ${message}`, "err");
+        }
+    }
+}
+
+function reportHandlePaste(e) {
+    const items = (e.clipboardData && e.clipboardData.items) || [];
+    const files = [];
+    for (const it of items) {
+        if (it.kind === "file") {
+            const f = it.getAsFile();
+            if (f) files.push(f);
+        }
+    }
+    if (!files.length) return;
+    e.preventDefault();
+    attachReportFiles(files);
+}
+
+function reportHandleDragOver(e) {
+    const types = (e.dataTransfer && Array.from(e.dataTransfer.types || [])) || [];
+    if (!types.includes("Files")) return;
+    e.preventDefault();
+    const card = $("reports-form-card");
+    if (card) card.classList.add("dragover");
+}
+
+function reportClearDropHint() {
+    const card = $("reports-form-card");
+    if (card) card.classList.remove("dragover");
+}
+
+function reportHandleDrop(e) {
+    reportClearDropHint();
+    const files = (e.dataTransfer && e.dataTransfer.files) || [];
+    if (!files.length) return;
+    e.preventDefault();
+    attachReportFiles(files);
+}
+
+function reportHandleListClick(e) {
+    const btn = e.target && e.target.closest ? e.target.closest("[data-action]") : null;
+    if (!btn) return;
+    const item = btn.closest(".report-item");
+    const heading = item ? (item.dataset.heading || "") : "";
+    const action = btn.dataset.action;
+    if (action === "toggle") {
+        const open = item.classList.toggle("open");
+        btn.setAttribute("aria-expanded", open ? "true" : "false");
+        return;
+    }
+    if (action === "edit") { beginEditReport(heading); return; }
+    if (action === "delete") { deleteReportItem(heading); }
+}
+
+async function submitReport() {
+    const titleEl = $("report-title");
+    const textEl = $("report-text");
+    const title = (titleEl && titleEl.value || "").trim();
+    const text = (textEl && textEl.value || "").trim();
+    if (!title && !text) {
+        reportFormStatus("Write what happened (or at least a title) before submitting.", "err");
+        if (textEl) textEl.focus();
+        return;
+    }
+    const trackEl = $("report-track-after-fix");
+    const payload = {
+        title,
+        text,
+        tags: reportsState.tags.slice(),
+        priority: reportsState.priority || "",
+        trackAfterFix: !!(trackEl && trackEl.checked),
+        screenshots: reportsState.attachments.map((a) => a.relPath),
+    };
+    const editingHeading = reportsState.editing;
+    if (editingHeading) {
+        payload.heading = editingHeading;
+        const statusEl = $("report-edit-status");
+        if (statusEl && statusEl.value) payload.status = statusEl.value;
+    }
+    const btn = $("report-submit");
+    if (btn) btn.disabled = true;
+    reportFormStatus(editingHeading ? "Saving..." : "Filing...");
+    try {
+        if (editingHeading) {
+            await api("/api/reports/update", { method: "POST", body: JSON.stringify(payload) });
+            toast("Report updated.", "ok");
+            log(`[Reports] Updated the report "${editingHeading}".`);
+        } else {
+            await api("/api/reports", { method: "POST", body: JSON.stringify(payload) });
+            toast("Report filed - the AI will pick it up in a later chat.", "ok");
+            log("[Reports] Filed a new report.");
+        }
+        resetReportForm(false);
+        await refreshReports(false);
+        reportFormStatus(editingHeading ? "Saved. The report was updated." : "Filed. It is now in the list on the right.", "ok");
+    } catch (err) {
+        const message = err?.message || String(err);
+        reportFormStatus(`Could not save: ${message}`, "err");
+        log(`[Reports] Save failed: ${message}`, "err");
+        toast(`Could not save the report: ${message}`, "error");
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+function initReports() {
+    if (reportsState.ready) return;
+    const view = $("view-reports");
+    if (!view) return;
+    reportsState.ready = true;
+
+    renderReportBubbles();
+    renderReportFilters();
+    renderReportAttachments();
+
+    const statusSel = $("report-edit-status");
+    if (statusSel) {
+        statusSel.innerHTML = REPORT_STATUS_OPTIONS.map((v) => `<option value="${reportEsc(v)}">${reportEsc(v)}</option>`).join("");
+    }
+
+    const tagBox = $("report-tags");
+    if (tagBox) tagBox.addEventListener("click", (e) => {
+        const b = e.target && e.target.closest ? e.target.closest("[data-tag]") : null;
+        if (!b) return;
+        const tag = b.dataset.tag;
+        const i = reportsState.tags.indexOf(tag);
+        if (i >= 0) reportsState.tags.splice(i, 1);
+        else reportsState.tags.push(tag);
+        renderReportBubbles();
+    });
+
+    const prioBox = $("report-priority");
+    if (prioBox) prioBox.addEventListener("click", (e) => {
+        const b = e.target && e.target.closest ? e.target.closest("[data-prio]") : null;
+        if (!b) return;
+        reportsState.priority = reportsState.priority === b.dataset.prio ? "" : b.dataset.prio;
+        renderReportBubbles();
+    });
+
+    const filterBox = $("report-status-filters");
+    if (filterBox) filterBox.addEventListener("click", (e) => {
+        const b = e.target && e.target.closest ? e.target.closest("[data-status-filter]") : null;
+        if (!b) return;
+        reportsState.filterStatus = b.dataset.statusFilter || "";
+        renderReportFilters();
+        renderReportList();
+    });
+
+    const searchEl = $("report-search");
+    if (searchEl) searchEl.addEventListener("input", () => {
+        reportsState.search = searchEl.value || "";
+        renderReportList();
+    });
+
+    const refreshBtn = $("report-refresh");
+    if (refreshBtn) refreshBtn.addEventListener("click", () => refreshReports(true));
+
+    const submitBtn = $("report-submit");
+    if (submitBtn) submitBtn.addEventListener("click", () => submitReport());
+
+    const cancelBtn = $("report-cancel-edit");
+    if (cancelBtn) cancelBtn.addEventListener("click", () => resetReportForm(true));
+
+    const shotBtn = $("report-shot-btn");
+    const fileInput = $("report-shot-file");
+    if (shotBtn && fileInput) shotBtn.addEventListener("click", () => fileInput.click());
+    if (fileInput) fileInput.addEventListener("change", () => {
+        const files = Array.from(fileInput.files || []);
+        fileInput.value = "";
+        if (files.length) attachReportFiles(files);
+    });
+
+    const attBox = $("report-attachments");
+    if (attBox) attBox.addEventListener("click", (e) => {
+        const b = e.target && e.target.closest ? e.target.closest("[data-remove-shot]") : null;
+        if (!b) return;
+        const idx = Number(b.dataset.removeShot);
+        if (Number.isInteger(idx) && idx >= 0 && idx < reportsState.attachments.length) {
+            reportsState.attachments.splice(idx, 1);
+            renderReportAttachments();
+        }
+    });
+
+    view.addEventListener("paste", reportHandlePaste);
+    view.addEventListener("dragover", reportHandleDragOver);
+    view.addEventListener("dragleave", reportClearDropHint);
+    view.addEventListener("drop", reportHandleDrop);
+
+    const listEl = $("report-list");
+    if (listEl) listEl.addEventListener("click", reportHandleListClick);
+
+    log("[Reports] Reports panel ready.");
 }
 
 // PROMPT VIEWER (user request 2026-09-26): wire the modal's buttons once at

@@ -321,6 +321,10 @@ Dashboard feature → what to read before touching it:
   CSS pitfalls and overlay `[hidden]` facts in §6.
 - **Civitai lookups and the browser bridge** → `backend/civitai.py`,
   `frontend/civitai_red_bridge.js` + the Civitai API facts in `LESSONS.md`.
+- **Reports panel and the reports file (`dist/Reports_to_make.md`)** →
+  `backend/reports_store.py`, the REPORTS PANEL module in `frontend/app.js`,
+  `#view-reports` in `frontend/index.html`, the reports block in
+  `frontend/style.css`, and `reference/rules/02-reports.md` (§26).
 - **Builds and the harness** → `scripts/build_exe.bat`, `scripts/test/` + §4, §19, §22–§23.
 
 If the feature you are about to touch is not on this list, treat that as a gap: read the
@@ -895,6 +899,10 @@ never sufficient.
 
 - `Mods_to_make.md` in the project root is **USER-ONLY** — the AI is **READ-ONLY** on this
   file and must NEVER edit, reformat, or delete anything in it. Only the user writes to it.
+- **THE MODS FILE IS NOT THE REPORTS FILE (user mandate 2026-11-24):** reports live in
+  `dist/Reports_to_make.md` and are worked through §26 + `reference/rules/02-reports.md`.
+  Never merge the two, never write a report into `Mods_to_make.md`, and never treat a
+  report as a mods "Now:" item.
 - The file tracks modifications the user wants now and later. Structure: a `Now:` section
   (implement when asked), a `To verify:` section (recently implemented mods awaiting log
   verification), and a `Later:` section (brainstorm/plan only — do NOT implement until the
@@ -1207,3 +1215,40 @@ set, and nothing may be added to the array (a file added there double-loads).
   `backend/assistant_knowledge.md`, `backend/assistant_guidelines.md`,
   `backend/open_questions.json`, `backend/custom_node_registry.json`, and
   `backend/pod_status_helper.py` are bundled — those require the rebuild gate in §4.
+
+---
+
+## 26. The reports file (`dist/Reports_to_make.md`) - trigger pointer
+
+The app has a Reports panel (the flag button in the icon rail). Submitting a
+report writes the user's words into `dist/Reports_to_make.md` (the same ONE data
+store as every other live file) with attached screenshots in `dist/reports/`.
+It is USER DATA: never commit it, never overwrite it with a template, never
+reformat it. It is a DIFFERENT file from `Mods_to_make.md` (§20) and the two are
+never merged.
+
+**READ `reference/rules/02-reports.md` BEFORE acting on any of these phrases:**
+"check my reports", "the reports", "open reports", "pending verification",
+"tracking reports", "Reports_to_make", or a report's title / time / content.
+That file is the whole procedure (format, status tiers, the allowed writes, the
+open-reports round, the evidence-only verification pass, image reports,
+tracking, and the scope boundary).
+
+The load-bearing points, so a partial memory never drives a wrong action:
+1. The `Status:` line is the ONLY line the AI changes: `OPEN` -> `PENDING
+   VERIFICATION` after implementing (never straight to `FIXED`). A block with
+   `Track After Fix: yes` goes to `TRACKING` instead, with the addendum inside
+   the same block. A `TRACKING` block is never re-statused - it gets a verdict.
+2. The verification pass is EVIDENCE-ONLY: no code edits, no rebuild. `FIXED`
+   needs hard proof in `dist/dashboard.log` (source runs: root `dashboard.log`)
+   plus the on-disk data; no evidence leaves the report `PENDING`.
+3. A report with `Screenshot:` lines carries image evidence - `read` EVERY named
+   file (images render). If this model cannot read images, do not touch that
+   report at all and say so.
+4. Reports filed after the conversation started are out of scope; so is any
+   report missing from the first read and the approved plan.
+5. All normal rules still apply: the §7a plan gate, §6a read-before-touch, the
+   §4 rebuild gate (unless the user says not to rebuild, e.g. a pod is up), and
+   committing only your own files (never `git add -A`, never `dist/`).
+6. A new feature's close offers tracking as a TRACKING report, inside ONE close
+   block with the harness offer (§8a/§22) and the token/price ask (§25).

@@ -31,6 +31,9 @@ from backend.runpod_manager import PodSoldOutError, runpod_manager
 # the root logger, so the last-50-lines tail (assistant awareness +
 # /api/debug/state) covers the WHOLE session, not just from the first chat.
 import backend.assistant  # noqa: F401  (side-effect import, see comment)
+# The in-app reports store (Reports panel -> dist/Reports_to_make.md). Imported
+# here so the /reports static mount can be set up with the other mounts below.
+from backend import reports_store
 
 # TIMEZONE-EXPLICIT LOGGING (user mandate 2026-08-31): every log line states
 # its timezone (CST) so a pasted log is self-describing. desktop_app.py
@@ -787,6 +790,77 @@ try:
     app.mount("/recipe_sources", StaticFiles(directory=str(_sources_dir())), name="recipe_sources")
 except Exception as exc:
     logger.warning("[Server] Could not mount /recipe_sources: %s", exc)
+
+# ------------------------------------------------------------------ Reports (Reports_to_make.md)
+# ATTACHED SCREENSHOTS (2026-11-24): served straight from the data store's
+# `reports/` folder so the Reports panel can show thumbnails and open the full
+# image. The folder is created (and the report file seeded) before the mount.
+try:
+    reports_store.ensure_store()
+    app.mount("/reports", StaticFiles(directory=str(reports_store.reports_dir())), name="reports")
+except Exception as exc:
+    logger.warning("[Server] Could not set up the Reports folder: %s", exc)
+
+
+@app.get("/api/reports")
+def api_reports_list() -> dict[str, Any]:
+    """Every report filed from the Reports panel, newest first."""
+    result = reports_store.list_reports()
+    logger.info(
+        "[Server] Reports panel asked for the report list: %d report(s) read from %s.",
+        result.get("count", 0), result.get("file"),
+    )
+    return result
+
+
+@app.post("/api/reports")
+def api_reports_create(payload: dict[str, Any]) -> dict[str, Any]:
+    """Append one new report (Status: OPEN) to the reports file."""
+    result = reports_store.append_report(payload or {})
+    if not result.get("ok"):
+        logger.warning("[Server] A new report could not be filed: %s", result.get("reason"))
+        raise HTTPException(status_code=400, detail=result.get("reason") or "could not file the report")
+    logger.info("[Server] A new report was filed from the Reports panel.")
+    return result
+
+
+@app.post("/api/reports/update")
+def api_reports_update(payload: dict[str, Any]) -> dict[str, Any]:
+    """Edit ONE existing report (by heading); omitted fields are preserved."""
+    result = reports_store.update_report(payload or {})
+    if not result.get("ok"):
+        logger.warning("[Server] A report could not be updated: %s", result.get("reason"))
+        status = 404 if result.get("reason") == "report-not-found" else 400
+        raise HTTPException(status_code=status, detail=result.get("reason") or "could not update the report")
+    logger.info("[Server] A report was updated from the Reports panel.")
+    return result
+
+
+@app.post("/api/reports/delete")
+def api_reports_delete(payload: dict[str, Any]) -> dict[str, Any]:
+    """Delete ONE report block (by heading)."""
+    result = reports_store.delete_report(payload or {})
+    if not result.get("ok"):
+        logger.warning("[Server] A report could not be deleted: %s", result.get("reason"))
+        status = 404 if result.get("reason") == "report-not-found" else 400
+        raise HTTPException(status_code=status, detail=result.get("reason") or "could not delete the report")
+    logger.info("[Server] A report was deleted from the Reports panel.")
+    return result
+
+
+@app.post("/api/reports/screenshot")
+def api_reports_screenshot(payload: dict[str, Any]) -> dict[str, Any]:
+    """Save one attached screenshot (base64) into the store's reports/ folder."""
+    payload = payload or {}
+    result = reports_store.save_screenshot(
+        filename=payload.get("filename"),
+        mime=payload.get("mime"),
+        data_b64=payload.get("data"),
+    )
+    if not result.get("ok"):
+        logger.warning("[Server] A report screenshot was rejected: %s", result.get("reason"))
+        raise HTTPException(status_code=400, detail=result.get("reason") or "could not save the screenshot")
+    return result
 
 
 # ------------------------------------------------------------------ Pod endpoints
