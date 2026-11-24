@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-24** - LONG VIDEO: SAVE EACH SEGMENT, JOIN LOCALLY (A 30-second H3 clip was lost after the whole clip rendered: one graph held all 744 frames for a single final encode, the pod died there, and the app failed the run on one 502 and deleted the pod. Each segment is now saved as its own mp4 on the pod and joined into one file on the user's computer; the result fetch retries and finished segments are rescued from the pod disk. User verified with a 15-second run (3 segments joined into one 15.53 s mp4).)
 - **2026-11-24** - MINIMAX H3 SEGMENT FALLBACK FIX (A 30s clip is six chained segments with one reference node each; the fallback converted only the first, so node 250 still received the rejected ref_image_1. The rewrite now converts every node in place and keeps each segment's own frame-0 chain, and the VRAM pre-flight judges one segment instead of the whole clip.)
 - **2026-11-24** - THE REPORTS PANEL ROUND (Reports rail button, creation form with screenshots, searchable list, a dedicated reports file in the app data store, adapted AI reporting rules, and a verified exe rebuild; real cost 0.065478 USD / 53 steps / 91.7% cache hit)
 - **2026-11-24** - THE MODS-BATCH ROUND - PANEL MOVE, VIDEO RECIPES, REFERENCE SHEETS (Moved the plan, generation and result cards into a Current Generations side panel and restored the queue; added video recipe sidecars and viewer metadata; added the approved reference-sheet composition; fixed plan value-field aliases; rebuilt the exe with all markers verified.; real cost $0.112633 / 158 steps / 96.5% cache hit)
@@ -52,6 +53,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A LONG H3 CLIP RENDERED AS ONE GRAPH HOLDS EVERY SEGMENT'S FRAMES FOR A SINGLE FINAL ENCODE AND CAN KILL A 48 GB POD AT THE LAST STEP - save each segment as its own file and join on the user's PC**
+- **ONE 502 FROM /history MUST NEVER FAIL A FINISHED RUN - retry the fetch and keep every finished part so a crash cannot discard the work**
 - **A GRAPH FALLBACK MUST REWRITE EVERY NODE OF THE CLASS IT REPLACES - a long-video graph holds one reference node per segment, so converting only the first leaves the rest rejected (node 250, 2026-11-24)**
 - **VIDEO VRAM PRE-FLIGHT MUST USE THE SEGMENT FRAME COUNT - judging a 6x124-frame job as one 720-frame pass made it look like 55.6 GB on a 48 GB card**
 - **A BLOCK KEYED BY A GENERATED HEADING MUST KEEP THAT EXACT HEADING ON EVERY REWRITE - the stamp needs seconds plus a (2) suffix on a tie, or edit/delete silently address the wrong report and blocks glue together (2026-11-24)**
@@ -265,4 +268,7 @@ REAL COST: 0.065478 USD / 53 steps / 91.7% cache hit (user-supplied).
 
 
 ## 2026-11-24 - MINIMAX H3 SEGMENT FALLBACK FIX
+
+
+## 2026-11-24 - LONG VIDEO: SAVE EACH SEGMENT, JOIN LOCALLY
 
