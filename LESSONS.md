@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-24** - THE REPORTS PANEL ROUND (Reports rail button, creation form with screenshots, searchable list, a dedicated reports file in the app data store, adapted AI reporting rules, and a verified exe rebuild; real cost 0.065478 USD / 53 steps / 91.7% cache hit)
 - **2026-11-24** - THE MODS-BATCH ROUND - PANEL MOVE, VIDEO RECIPES, REFERENCE SHEETS (Moved the plan, generation and result cards into a Current Generations side panel and restored the queue; added video recipe sidecars and viewer metadata; added the approved reference-sheet composition; fixed plan value-field aliases; rebuilt the exe with all markers verified.; real cost $0.112633 / 158 steps / 96.5% cache hit)
 - **2026-11-24** - MINIMAX H3 REFERENCE PICTURE FALLBACK (Node 21 failures traced to two wrong picture-input shapes; the adapter now uses the pod's autogrow slot only when the schema lists it and otherwise falls back to the proven first_frame graph. A 121-frame video completed and the pod auto-terminated.)
 - **2026-11-24** - Long H3 video: real segmentation and the stall diagnosis (Sized long H3 clips on resident weights + working set + headroom so they actually split, exempted video canvases from the 2MP image minimum, HEAD-verified real model sizes; the earlier stalls were a tight-carded H3 init crossing the 120s watchdog.; real cost \.275674)
@@ -50,6 +51,9 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A BLOCK KEYED BY A GENERATED HEADING MUST KEEP THAT EXACT HEADING ON EVERY REWRITE - the stamp needs seconds plus a (2) suffix on a tie, or edit/delete silently address the wrong report and blocks glue together (2026-11-24)**
+- **THE REPORTS FILE IS dist/Reports_to_make.md IN THE APP ONE DATA STORE - never merge it with Mods_to_make.md, never commit it, and never reformat the users words (2026-11-24)**
+- **BUILD_EXE.BAT TASKKILLS THE RUNNING APP BEFORE IT BUILDS - confirm the app is closed and the log shows 0 pods first, or the exit failsafe terminates the paid session (2026-11-24)**
 - **Killing the running app while a pod is up terminates the paid session - wait for the user to close it before rebuilding**
 - **A single-statement anchor like refreshQueue() can land in another function body - anchor with surrounding lines**
 - **The user rejected the right-column Pod and Latest cards - move only the existing plan, generation and result cards and leave the Queue behaviour untouched**
@@ -248,3 +252,10 @@ REAL COST: \.275674 (user-supplied).
 
 
 REAL COST: $0.112633 / 158 steps / 96.5% cache hit (user-supplied).
+
+
+## 2026-11-24 - THE REPORTS PANEL ROUND
+
+WHAT WENT WELL: the MST reports design was read in three batched calls and the dashboard surfaces were read in one pass, so the whole feature was designed before the first edit. A store selftest ran BEFORE the build and caught two real defects - duplicate report headings colliding (same-minute filings) and a rebuild that retimed a report heading - plus a lost blank line between blocks; both were fixed and proved by rerunning the selftest. One build only, all markers in bundle, and the app was confirmed closed with 0 pods before the build so no paid session was disturbed. WHAT COULD HAVE BEEN OPTIMIZED: the textarea min-height tweak came after the build and had to be reverted rather than trigger a second build, so the final-edit-before-build check should have caught it. The block-identity rule was already appended to section 12.1 by hand instead of through this close-out, so it is recorded there rather than added again. THE MEASURE: 0.065478 USD, 53 steps, in 789,198, cache-read 8,699,648, cache-write 0, out 34,990, reasoning 47,080, hit rate 91.7%.
+
+REAL COST: 0.065478 USD / 53 steps / 91.7% cache hit (user-supplied).
