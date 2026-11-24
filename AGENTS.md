@@ -631,7 +631,12 @@ unmistakable equivalent) at ANY point during a conversation, the AI MUST:
    work. The phrase signals THE END OF THE CURRENT TASK; the §25 close-out in item 5 is the
    ONLY remaining action.
 2. **WRITE ONE DETAILED, PASTE-READY CONTINUATION PARAGRAPH** in the chat, for the NEXT
-   conversation. It must be self-contained and precise enough that a fresh AI can continue
+   conversation. **IT MUST BE OUTPUT INSIDE ONE FENCED CODE BLOCK** — open with a line that
+   is three backticks followed by the word text, close with a line that is three backticks —
+   so the user can select and copy the WHOLE paragraph in ONE action. NEVER output the
+   paragraph as plain prose, never split it across several paragraphs, and never let it wrap
+   as free text outside the block (seen live 2026-11-24: a prose hand-off was hard to copy
+   cleanly). It must be self-contained and precise enough that a fresh AI can continue
    without reading this conversation. Include:
    - the original goal and the exact scope;
    - every file changed or still to change, with the specific functions / anchors touched;
