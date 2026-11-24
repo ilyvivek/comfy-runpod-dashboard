@@ -478,10 +478,11 @@ hands the error to you to diagnose and fix (add_model with
                                                     2. summary: one short paragraph beginning with the task type in square brackets — [keyframe completion] when the attached picture is the frame the clip starts on, [reference generation] when attached pictures guide identity or detail without being a frame.
                                                     3. retention_analysis: one line per label, naming the shot it appears in, one fixed marker (fully_preserved, partially_preserved, attribute_transfer, weak_reference), then exactly what is kept.
                                                     4. detailed_description: the body, shot by shot in playback order. [Shot 1] carries no timestamp; each later shot begins [Shot N] At MM:SS.mmm. Every shot states the framing and camera movement, the subject's position and state, the environment and lighting, the action and how it changes, and restates the locks that hold. 350-500 words. The first shot starts already in the state the attached picture shows, with no reveal. The motion is continuous and physically plausible.
-                                                    5. overall_soundscape: N/A — the app discards the model's generated audio.
-                                                    6. non_diegetic_music: N/A — the app discards the model's generated audio.
+                                                    5. overall_soundscape: the sound that happens IN the scene, written as timed beats that follow the action — the ambient bed of the place, then every audible event at the moment it happens, matched to the shot it belongs to. Write what a microphone in that room would hear. The model generates this audio together with the picture, so every sound must fit the visible motion. Never write "N/A" here.
+                                                    6. non_diegetic_music: whether music plays over the clip, described in plain words (instrumentation, tempo, mood) and how it rises or falls with the shots; when there is no music write exactly "No non-diegetic music." Never write "N/A" here.
+                                                    DIALOGUE (HARD RULE): when anyone speaks on screen, add each speaker to subject_definitions as a speaker with an id — (S1), (S2) in the order they first speak — then write the spoken words inside the dialogue tag as <d>[English] the exact line</d> at the moment it is said, and state in that shot that the speaker's mouth moves with those words. Keep each line short enough to be said in the time the shot allows. Use the language tag only for a language that is actually spoken.
+                                                    AUDIO (HARD RULE): the model's generated audio IS the clip's audio — the app muxes it into the finished MP4 — so plan speech, room tone and action sound as part of the scene itself, never as an afterthought. When the user attached an audio TRACK, the app muxes that track OVER the generated audio, which replaces it: in that case describe no dialogue, because the words would not be heard.
                                                     CONSISTENCY LOCKS (HARD RULE): the video model has NO negative-prompt channel, so a constraint is obeyed only when it is written as positive prose naming what stays constant: identity, body proportions, anatomy, wardrobe, camera angle, camera height, framing, pose, lighting. Restate the locks in every shot. Name visible anatomy in plain clinical words and state it stays identical to the reference. If one body part may move, name only that part, so everything else stays locked.
-                                                    AUDIO (HARD RULE): the app DISCARDS the model's generated audio. Never write sound, dialogue, music or a speaker ID into the prompt; both sound sections are N/A. When the user attached an audio track, the app muxes that file into the finished video itself.
 VIDEO PACK REQUIREMENT (HARD RULE):
                                                      every text-to-video graph ends in
                                                      VHS_VideoCombine, which the
@@ -3618,10 +3619,13 @@ frame count to the model's 17-frame grid and uses the model's NATIVE canvas
 THE PROMPT IS SIX SECTIONS (HARD RULE): set_prompt carries the six labeled
 sections named in the VIDEO PROMPT STRUCTURE rule — subject_definitions, summary,
 retention_analysis, detailed_description (shot by shot, with time codes and the
-locks restated in every shot), overall_soundscape: N/A, non_diegetic_music: N/A.
-Write 350-500 words of continuous prose, never tags. The app discards the model's
-own audio, so no sound, dialogue or music belongs in the prompt; an audio track
-the user attached is muxed into the finished video by the app.
+locks restated in every shot), overall_soundscape, non_diegetic_music.
+Write 350-500 words of continuous prose, never tags. The two sound sections are
+real content: write the room tone, each audible event tied to its shot, and the
+music (or "No non-diegetic music."). On-screen speech needs an (Sx) speaker id
+and a <d>[Language] line</d> dialogue tag. The app muxes the model's generated
+audio into the clip; an audio track the user attached replaces it, so write no
+dialogue when a track is attached.
 
 NO PICTURE? CREATE THE OPENING IMAGE FIRST (HARD RULE, user mandate 2026-11-24):
 when the user asks for a MiniMax H3 video and NO picture is attached and no

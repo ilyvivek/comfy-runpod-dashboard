@@ -2804,17 +2804,30 @@ enqueue_generation) with THREE differences:
      state, the environment and lighting, the action and how it changes, and
      restates the consistency locks that hold. 350-500 words. The first shot
      starts already in the state the attached picture shows, with no reveal.
-   - overall_soundscape — N/A (the app discards the model's generated audio).
-   - non_diegetic_music — N/A (the app discards the model's generated audio).
+   - overall_soundscape — the sound that happens IN the scene, as timed beats
+     that follow the action: the ambient bed of the place, then every audible
+     event at the moment it happens, matched to its shot. Write what a
+     microphone in that room would hear; the model generates this audio with
+     the picture. Never write "N/A" here.
+   - non_diegetic_music — whether music plays over the clip, in plain words
+     (instrumentation, tempo, mood) and how it rises or falls with the shots;
+     when there is no music write exactly "No non-diegetic music." Never write
+     "N/A" here.
+   DIALOGUE: when anyone speaks on screen, add each speaker to
+   subject_definitions with an id — (S1), (S2) in first-speech order — then put
+   the spoken words in a dialogue tag `<d>[Language] the exact line</d>` at the
+   moment it is said, and state that the speaker's mouth moves with those
+   words. Keep each line short enough for the shot's length.
    CONSISTENCY LOCKS: the video model has NO negative-prompt channel, so a
    constraint is obeyed only when it is written as positive prose naming what
    stays constant: identity, body proportions, anatomy, wardrobe, camera angle,
    camera height, framing, pose, lighting. Restate the locks in every shot.
    Name visible anatomy in plain clinical words and state it stays identical to
    the reference. If one body part may move, name only that part.
-   AUDIO: never write sound, dialogue, music or a speaker ID in the prompt —
-   the app discards the generated audio and muxes the user's attached track
-   into the finished video itself.
+   AUDIO: the model's generated audio IS the clip's audio — the app muxes it
+   into the finished MP4 — so plan speech, room tone and action sound as part
+   of the scene. When the user attached an audio TRACK, the app muxes that
+   track OVER the generated audio, replacing it: then write no dialogue.
 
 4. **Supported video families** (detected from the model FILENAME, like the
    Krea-2 reclassification):

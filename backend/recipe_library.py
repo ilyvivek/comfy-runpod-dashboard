@@ -1503,6 +1503,7 @@ def build_workflow_from_models(
     frames: int = 0,
     fps: float = 0.0,
     segment_frames: int = 0,
+    minimax_legacy: bool = False,
 ) -> dict[str, Any]:
     """Build a FRESH text2img (or text2video when frames>0) API-format graph
     from the EXACT queued model files.
@@ -1906,12 +1907,15 @@ def build_workflow_from_models(
             # MiniMaxH3ImageToVideo takes the RAW PROMPT STRING (no
             # CLIPTextEncode); it builds the latent itself (joint video+audio,
             # 24 fps, 17k+5 grid).
-            _mm_i2v = bool(reference_image)
+            _mm_i2v = bool(reference_image) and not minimax_legacy
             # IDENTITY + FIRST FRAME (user decision 2026-11-24): an attached
             # picture is used TWICE — as the `<Picture 1>` reference that holds
             # the person's look through every sampling step, AND as an AddGuide
             # anchor at frame 0 so the clip starts on that exact frame. Both are
             # stock ComfyUI H3 nodes (comfy_extras/nodes_minimax_h3.py).
+            # minimax_legacy=True forces the older single-input first_frame graph:
+            # the app sets it when the pod's installed node does not accept the
+            # reference inputs (a version-skew pod, seen live 2026-11-24).
             if _mm_i2v:
                 graph["20"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
                 graph["21"] = {
@@ -1943,6 +1947,11 @@ def build_workflow_from_models(
                         "width": width, "height": height, "length": _frames,
                     },
                 }
+                # LEGACY FALLBACK (2026-11-24): with minimax_legacy the attached
+                # picture is the video's FIRST FRAME (the pre-reference behaviour).
+                if reference_image:
+                    graph["20"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
+                    graph["25"]["inputs"]["first_frame"] = ["20", 0]
                 _pos, _latent = ["25", 0], ["25", 1]
             graph["26"] = {
                 "class_type": "MiniMaxH3SigmaShift",
@@ -1950,11 +1959,10 @@ def build_workflow_from_models(
             }
             logger.info("[RecipeLib] MiniMax H3 sigma shift inputs set (shift_video=12.0 shift_audio=3.0).")
             graph["27"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": _pos}}
-            # H3 AUDIO IS DISCARDED (user decision 2026-11-24): H3 samples its
-            # audio half together with the video (that cannot be switched off),
-            # but the app does NOT decode it and does NOT mux it — the MP4 is
-            # silent on purpose. A real soundtrack will come from the AddGuide
-            # audio anchor (tracked in Mods_to_make.md, Later).
+            # H3 MODELS VIDEO AND AUDIO IN ONE PASS (user decision 2026-11-24):
+            # the audio half is decoded by the single-shot tail and by each
+            # segment below; an audio TRACK the user attached is muxed OVER that
+            # generated audio by backend.audio_tracks after download.
             model_ref = ["26", 0]
             _neg = ["27", 0]
             # LONG-VIDEO SEGMENTATION (2026-11-24, user mandate): when the app
@@ -1979,12 +1987,14 @@ def build_workflow_from_models(
                 import math as _seg_math
                 _n = max(1, int(_seg_math.ceil(_frames / _seg)))
                 _total = _n * _seg
-                _prev_img_ref = ["20", 0] if _mm_i2v else None
+                _prev_img_ref = ["20", 0] if reference_image else None
                 _img_chain: list[Any] | None = None
+                _aud_chain: list[Any] | None = None
                 for _i in range(_n):
                     _b = 200 + _i * 10
-                    _n_src, _n_guide, _n_zero, _n_smp, _n_dec, _n_last = (
-                        str(_b), str(_b + 1), str(_b + 2), str(_b + 3), str(_b + 4), str(_b + 5),
+                    _n_src, _n_guide, _n_zero, _n_smp, _n_dec, _n_aud, _n_last = (
+                        str(_b), str(_b + 1), str(_b + 2), str(_b + 3), str(_b + 4),
+                        str(_b + 5), str(_b + 6),
                     )
                     if _mm_i2v:
                         # Each segment keeps the identity reference (<Picture 1>)
@@ -2028,8 +2038,10 @@ def build_workflow_from_models(
                         },
                     }
                     graph[_n_dec] = {"class_type": "VAEDecode", "inputs": {"samples": [_n_smp, 0], "vae": vae_ref}}
+                    graph[_n_aud] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": [_n_smp, 0], "vae": ["12", 0]}}
                     if _img_chain is None:
                         _img_chain = [_n_dec, 0]
+                        _aud_chain = [_n_aud, 0]
                     else:
                         _ib = str(500 + _i)
                         graph[_ib] = {
@@ -2037,6 +2049,12 @@ def build_workflow_from_models(
                             "inputs": {"image1": _img_chain, "image2": [_n_dec, 0]},
                         }
                         _img_chain = [_ib, 0]
+                        _ab = str(600 + _i)
+                        graph[_ab] = {
+                            "class_type": "AudioConcat",
+                            "inputs": {"audio1": _aud_chain, "audio2": [_n_aud, 0], "direction": "after"},
+                        }
+                        _aud_chain = [_ab, 0]
                     if _i < _n - 1:
                         graph[_n_last] = {
                             "class_type": "ImageFromBatch",
@@ -2053,12 +2071,13 @@ def build_workflow_from_models(
                         "format": "video/h264-mp4",
                         "pingpong": False,
                         "save_output": True,
+                        "audio": _aud_chain,
                     },
                 }
                 logger.info(
                     "[RecipeLib] Built a LONG-VIDEO workflow: %d H3 segment(s) of %d frame(s) "
-                    "(requested %d, delivered %d) chained last-frame->first-frame; frames "
-                    "concatenated and written as ONE silent mp4 (H3 audio discarded).",
+                    "(requested %d, delivered %d) chained last-frame->first-frame; frames and the "
+                    "generated audio concatenated and written as ONE mp4.",
                     _n, _seg, _frames, _total,
                 )
                 return graph
@@ -2114,12 +2133,14 @@ def build_workflow_from_models(
             },
         }
         if _video_family == "minimax":
-            # H3 AUDIO IS NOT MUXED (user decision 2026-11-24): the model's own
-            # audio is discarded. A user-attached track is muxed into the
-            # downloaded MP4 by backend.audio_tracks after the pod finishes.
+            # Decode the audio half of the single sampling pass and mux it into
+            # the MP4 (the node's optional `audio` input writes <name>-audio.mp4,
+            # which the /view downloader fetches).
+            graph["28"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["3", 0], "vae": ["12", 0]}}
+            graph["9"]["inputs"]["audio"] = ["28", 0]
             logger.info(
-                "[RecipeLib] MiniMax H3: the MP4 is written SILENT (the model's own audio is discarded); "
-                "a user-attached audio track is muxed in after download.",
+                "[RecipeLib] MiniMax H3: generated audio decoded and muxed into the MP4 "
+                "(a user-attached track replaces it after download).",
             )
         _mode_label = "IMAGE-TO-VIDEO" if reference_image else "TEXT-TO-VIDEO"
         logger.info(

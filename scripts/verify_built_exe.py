@@ -27,6 +27,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-24 (opening-image rule): a MiniMax H3 video whose opening image
         # failed or is missing does NOT fall back to text-to-video - the job fails.
         ("video opening-image hard fail (2026-11-24)", "but no completed image job was found", "string"),
+        ("queue skips duplicate visibility wait (2026-11-24)", "skip_model_presence_check", "string"),
         # 2026-10-02 ("images with other people"): a job carries an ORDERED list of
         # the real people to place in the image.
         ("face-identities job field (2026-10-02)", "face_identities", "string"),
@@ -61,7 +62,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("warmup preload (2026-09-29)", "Warmup submitted (prompt_id=%s) to preload the models into VRAM", "string"),
         # 2026-09-29 (speed): the model-visibility check asks ComfyUI once per
         # TYPE instead of once per model.
-        ("batched visibility check (2026-09-29)", "checked %d model type(s) for visibility (batched", "string"),
+        ("parallel visibility check (2026-11-24)", "checked %d model type(s) for visibility (parallel", "string"),
         # 2026-10-01 (user decision, seen live 16:24 run): the pod-disk reclaim
         # is now ON-DEMAND — it never deletes a kept pod's models just because a
         # job finished; it frees space only when a live download would not fit.
@@ -172,6 +173,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # VideoHelperSuite pack so the video graphs' VHS_VideoCombine is always
         # installed at boot (the 409-into-empty-self-correct failure, seen live).
         ("video pack always-install (2026-11-23)", "video pack always installed", "string"),
+        # 2026-11-24 (price guard): the ladder refuses to deploy above the user's
+        # per-hour cap, and retries a proven sold-out GPU before escalating.
+        ("price guard refuses overspend (2026-11-24)", "Price guard: launch REFUSED", "string"),
+        ("proven-GPU capacity retry (2026-11-24)", "is a PROVEN GPU (score %.2f) that is only sold out right now", "string"),
         # 2026-10-02 (Mods_to_make.md line 17): terminate EVERY pod on the
         # account (session + strays) on app close / the 9pm lock.
         ("terminate-all-pods (2026-10-02)", "terminate_all_pods", "name"),
@@ -455,6 +460,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall history success resets chain (2026-09-26)", "consecutive-stall chain is reset", "string"),
     ],
     "backend.main": [
+        # 2026-11-24 (pod version skew, seen live): the app asks the pod which
+        # inputs its MiniMax H3 reference nodes accept, renames them, and falls
+        # back to the always-supported first_frame graph instead of failing.
+        ("pod node schema adaptation (2026-11-24)", "Node-schema adaptation failed", "string"),
+        ("minimax first_frame fallback (2026-11-24)", "rewritten to the first_frame fallback", "string"),
         # 2026-10-02 (Mods_to_make.md line 9): the time-lock middleware refuses
         # API calls (HTTP 423) outside the window; the status endpoint stays open.
         ("time-lock middleware (2026-10-02)", "The app is time-locked outside 6:00pm-9:00pm America/Chicago.", "string"),
@@ -1375,6 +1385,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-24 (long-video segmentation, user mandate): a long H3 clip is
         # built as chained segments joined into one mp4 inside one graph.
         ("minimax long-video stitch graph (2026-11-24)", "Built a LONG-VIDEO workflow", "string"),
+        # 2026-11-24 (user decision): H3's generated audio is decoded and muxed
+        # into the MP4 (a user-attached track replaces it after download).
+        ("minimax audio decode node (2026-11-24)", "VAEDecodeAudio", "string"),
+        ("minimax audio mux log (2026-11-24)", "generated audio decoded and muxed", "string"),
+    ],
+    "backend.audio_tracks": [
+        # 2026-11-24 (user decision): a user-attached track is muxed over the
+        # generated audio with ffmpeg (video copied, audio AAC 192k).
+        ("audio track mux (2026-11-24)", "[AudioTracks] Muxed the user's track", "string"),
     ],
     "backend.video_segments": [
         # 2026-11-24 (long-video segmentation, user mandate): the planner that
@@ -1404,6 +1423,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("gpu prefs blacklist add", "The deploy ladder will never attempt it.", "string"),
         ("gpu prefs favorites removed migration (2026-09-27)", "Removed the retired GPU favorites list", "string"),
         ("gpu prefs prune", "stale blacklist entr(y/ies) for GPU ids no longer in the catalog", "string"),
+        ("gpu prefs price cap (2026-11-24)", "Price guard set: no GPU above", "string"),
     ],
     "backend.gpu_stats": [
         ("gpu stats store filename", "gpu_stats.json", "string"),
@@ -1592,11 +1612,11 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "MINIMAX H3 OPTIMAL SETTINGS"),
         ("dist/assistant_knowledge.md", "minimax_h3_audio_vae_fp32.safetensors"),
         # 2026-11-24 (video quality): the attached picture is the frame-0 guide AND
-        # the <Picture 1> identity reference, and the six-section prompt rule plus
-        # the discarded H3 audio are stated in the knowledge mirror.
+        # the <Picture 1> identity reference; the six-section prompt rule and the
+        # generated-audio rules are stated in the knowledge mirror.
         ("dist/assistant_knowledge.md", "REFERENCE PICTURE (user decision 2026-11-24)"),
         ("dist/assistant_knowledge.md", "PROMPT STRUCTURE — SIX SECTIONS (HARD RULE, user decision 2026-11-24)"),
-        ("dist/assistant_knowledge.md", "the app discards the model's generated audio"),
+        ("dist/assistant_knowledge.md", "Never write \"N/A\" here."),
         # 2026-11-24 (image-to-video from a generated image): the Animate button
         # text (frontend, bundled as data) and the instruction that maps that
         # request to the video's first frame (knowledge mirror).

@@ -619,6 +619,11 @@ class GenerateRequest(BaseModel):
     # When absent, the endpoint falls back to the global queued_models (the
     # manual/legacy path).
     models: list[dict[str, Any]] | None = None
+    # QUEUE PRE-VERIFIED VISIBILITY (speed fix 2026-11-24): the generation queue
+    # confirms every model is visible on the pod immediately before it submits,
+    # so it sets this True to skip the endpoint's duplicate presence check
+    # (4 extra sequential pod calls per job).
+    skip_model_presence_check: bool = False
     # REFERENCE IMAGE (user request 2026-10-02): the stored filename of a
     # reference picture to start from (img2img). The app uploads it to the pod
     # and the fresh-workflow builder references it with a LoadImage node.
@@ -830,7 +835,7 @@ async def get_gpus() -> list[dict[str, Any]]:
 
 
 class GpuPreferenceRequest(BaseModel):
-    action: str  # blacklist | unblacklist | set_threshold
+    action: str  # blacklist | unblacklist | set_threshold | set_max_price
     gpu_id: str = ""
     cloud: str = ""  # required for blacklist / unblacklist (COMMUNITY | SECURE)
     label: str = ""
@@ -841,7 +846,7 @@ class GpuPreferenceRequest(BaseModel):
 @app.get("/api/gpu/preferences")
 async def get_gpu_preferences() -> dict[str, Any]:
     """The user's GPU blacklist + boot-failure threshold (USER-ONLY)."""
-    from backend.gpu_preferences import load as load_prefs, boot_failure_threshold_s
+    from backend.gpu_preferences import load as load_prefs, boot_failure_threshold_s, max_price_hr
     data = load_prefs()
     logger.info("[Server] GPU preferences requested: %d blacklisted pair(s).",
                 len(data.get("blacklist", {})))
@@ -850,6 +855,8 @@ async def get_gpu_preferences() -> dict[str, Any]:
         # BOOT-FAILURE THRESHOLD (user request 2026-09-24): shown in the UI so
         # the user can tune what counts as a too-slow startup.
         "boot_failure_threshold_s": boot_failure_threshold_s(),
+        # PRICE GUARD (user mandate 2026-11-24): 0 = no cap.
+        "max_price_hr": max_price_hr(),
     }
 
 
@@ -867,8 +874,12 @@ async def set_gpu_preference(req: GpuPreferenceRequest) -> dict[str, Any]:
         # BOOT-FAILURE THRESHOLD (user request 2026-09-24): carried in the
         # request's value field (seconds).
         result = gp.set_boot_failure_threshold_s(req.value or 180.0)
+    elif action == "set_max_price":
+        # PRICE GUARD (user mandate 2026-11-24): carried in the request's value
+        # field (dollars per pod hour; 0 disables the cap).
+        result = gp.set_max_price_hr(req.value or 0.0)
     else:
-        result = {"ok": False, "error": f"Unknown action '{req.action}' (use blacklist/unblacklist/set_threshold)."}
+        result = {"ok": False, "error": f"Unknown action '{req.action}' (use blacklist/unblacklist/set_threshold/set_max_price)."}
     if result.get("ok"):
         logger.info("[Server] GPU preference updated: %s %s %s", action, req.gpu_id, req.cloud or "")
     else:
@@ -1428,6 +1439,169 @@ async def edit_workflow(req: WorkflowEditRequest) -> dict[str, Any]:
     return result
 
 
+# ------------------------------------------------------------- node schemas
+
+async def _pod_node_input_names(class_type: str) -> set[str] | None:
+    """The INPUT names the INSTALLED pod accepts for one ComfyUI node class.
+
+    Returns None when the pod cannot be asked (no pod URL / HTTP error / bad
+    JSON), and an EMPTY set when the pod does not have the node at all.
+
+    WHY (seen live 2026-11-24): a pod baked from an older ComfyUI image served a
+    MiniMaxH3ReferenceToVideo whose execute() had no `ref_image_1`, so a graph
+    built against current master failed with "unexpected keyword argument".
+    The app now asks the pod what it accepts before submitting a video graph,
+    instead of trusting the source we read on the internet.
+    """
+    import httpx as _httpx
+    from urllib.parse import quote as _quote
+    from backend.runpod_manager import runpod_manager
+
+    base = getattr(runpod_manager.state, "proxy_base_url", "") or ""
+    if not base:
+        return None
+    try:
+        async with _httpx.AsyncClient(timeout=8.0) as hc:
+            resp = await hc.get(f"{base}/api/object_info/{_quote(class_type, safe='')}")
+        if resp.status_code == 404:
+            logger.warning("[Server] The pod does NOT have the node %s — the video graph will use the fallback shape.", class_type)
+            return set()
+        if resp.status_code != 200:
+            logger.warning("[Server] Node schema probe for %s returned HTTP %d — using the graph as built.", class_type, resp.status_code)
+            return None
+        schema = (resp.json() or {}).get(class_type) or {}
+        inputs = schema.get("input") or {}
+        names: set[str] = set()
+        for section in ("required", "optional"):
+            names.update((inputs.get(section) or {}).keys())
+        if not names:
+            logger.warning("[Server] Node schema probe for %s returned no inputs — using the graph as built.", class_type)
+            return None
+        return names
+    except Exception as exc:
+        logger.warning("[Server] Node schema probe for %s failed (%s) — using the graph as built.", class_type, exc)
+        return None
+
+
+# Input names the same picture input has had across ComfyUI H3 builds, best first.
+_MM_REF_IMAGE_KEYS = ("ref_image_1", "reference_image_1", "ref_image", "reference_image", "image_1", "image")
+_MM_GUIDE_IMAGE_KEYS = ("image", "guide_image", "image_1")
+
+
+def _repoint_links(workflow: dict[str, Any], old_id: str, new_id: str) -> None:
+    """Point every link that used `old_id` at `new_id`, keeping the output slot."""
+    for node in workflow.values():
+        if not isinstance(node, dict):
+            continue
+        for key, value in list((node.get("inputs") or {}).items()):
+            if isinstance(value, list) and len(value) == 2 and str(value[0]) == str(old_id):
+                node["inputs"][key] = [new_id, value[1]]
+
+
+def _minimax_legacy_graph(workflow: dict[str, Any], ref_id: str, ref_inputs: dict[str, Any], image_link: Any) -> dict[str, Any]:
+    """Rewrite a reference-to-video graph into the older first_frame shape.
+
+    Used when the pod's installed MiniMaxH3ReferenceToVideo cannot take a
+    picture: the clip still starts from the attached still, just without the
+    extra reference conditioning (the pre-2026-11-24 behaviour).
+    """
+    numeric_ids = [int(k) for k in workflow if str(k).isdigit()]
+    new_id = str(max(numeric_ids + [9000]) + 1)
+    new_inputs: dict[str, Any] = {}
+    for key in ("clip", "vae", "prompt", "width", "height", "length"):
+        if key in ref_inputs:
+            new_inputs[key] = ref_inputs[key]
+    if image_link is not None:
+        new_inputs["first_frame"] = image_link
+    workflow[new_id] = {"class_type": "MiniMaxH3ImageToVideo", "inputs": new_inputs}
+    _repoint_links(workflow, ref_id, new_id)
+    workflow.pop(ref_id, None)
+    for guide_id in [gid for gid, n in list(workflow.items())
+                     if isinstance(n, dict) and n.get("class_type") == "MiniMaxH3AddGuide"]:
+        _repoint_links(workflow, guide_id, new_id)
+        workflow.pop(guide_id, None)
+    logger.info(
+        "[Server] MiniMax H3 video graph rewritten to the first_frame fallback (node %s): the pod's "
+        "reference node cannot take a picture. The clip still starts on the attached still.",
+        new_id,
+    )
+    return workflow
+
+
+async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, Any]:
+    """Match a built MiniMax H3 video graph to the POD'S installed node schema.
+
+    Each outcome is logged loudly so a version-skew pod is diagnosable at once:
+      1. the pod accepts the reference inputs as built -> graph unchanged;
+      2. the pod names the picture input differently -> rename it in the graph;
+      3. the pod's node cannot take a picture -> first_frame fallback graph.
+    """
+    if not isinstance(workflow, dict) or not workflow:
+        return workflow
+    ref_ids = [nid for nid, n in workflow.items()
+               if isinstance(n, dict) and n.get("class_type") == "MiniMaxH3ReferenceToVideo"]
+    if not ref_ids:
+        return workflow
+    ref_id = ref_ids[0]
+    ref_node = workflow.get(ref_id) or {}
+    ref_inputs: dict[str, Any] = dict(ref_node.get("inputs") or {})
+
+    image_key = next((k for k in ref_inputs if k in _MM_REF_IMAGE_KEYS), None)
+    image_link = ref_inputs.get(image_key) if image_key else None
+
+    names = await _pod_node_input_names("MiniMaxH3ReferenceToVideo")
+    if names is not None:
+        if not names:
+            return _minimax_legacy_graph(workflow, ref_id, ref_inputs, image_link)
+        if image_key and image_key in names:
+            logger.info("[Server] The pod's MiniMaxH3ReferenceToVideo accepts '%s' — the video graph is unchanged.", image_key)
+        else:
+            target = next((k for k in _MM_REF_IMAGE_KEYS if k in names), None)
+            if target and image_link is not None:
+                ref_inputs[target] = image_link
+                if image_key:
+                    ref_inputs.pop(image_key, None)
+                ref_node["inputs"] = ref_inputs
+                logger.info(
+                    "[Server] The pod's MiniMaxH3ReferenceToVideo names the picture input '%s' (not '%s') — renamed it in the graph.",
+                    target, image_key or "?",
+                )
+            else:
+                logger.warning(
+                    "[Server] The pod's MiniMaxH3ReferenceToVideo accepts none of the known picture inputs (it accepts: %s) "
+                    "— falling back to the first_frame graph so the video still generates.",
+                    ", ".join(sorted(names)) or "(none)",
+                )
+                return _minimax_legacy_graph(workflow, ref_id, ref_inputs, image_link)
+
+    guide_ids = [nid for nid, n in workflow.items()
+                 if isinstance(n, dict) and n.get("class_type") == "MiniMaxH3AddGuide"]
+    if guide_ids:
+        guide_names = await _pod_node_input_names("MiniMaxH3AddGuide")
+        if guide_names is not None:
+            for guide_id in guide_ids:
+                guide_node = workflow.get(guide_id) or {}
+                guide_inputs: dict[str, Any] = dict(guide_node.get("inputs") or {})
+                guide_key = next((k for k in guide_inputs if k in _MM_GUIDE_IMAGE_KEYS), None)
+                if guide_key and guide_key in guide_names:
+                    continue
+                target = next((k for k in _MM_GUIDE_IMAGE_KEYS if k in guide_names), None)
+                if target and guide_key:
+                    guide_inputs[target] = guide_inputs.pop(guide_key)
+                    guide_node["inputs"] = guide_inputs
+                    logger.info("[Server] The pod's MiniMaxH3AddGuide names the picture input '%s' — renamed it in the graph.", target)
+                else:
+                    source = guide_inputs.get("positive")
+                    _repoint_links(workflow, guide_id, str(source[0]) if isinstance(source, list) and source else ref_id)
+                    workflow.pop(guide_id, None)
+                    logger.warning(
+                        "[Server] The pod's MiniMaxH3AddGuide cannot take the frame-0 picture (it accepts: %s) — the "
+                        "anchor was dropped; the reference conditioning still holds the look.",
+                        ", ".join(sorted(guide_names)) or "(none)",
+                    )
+    return workflow
+
+
 @app.post("/api/generate")
 async def generate(req: GenerateRequest) -> dict[str, Any]:
     """Submit a workflow to the pod's ComfyUI and stream progress over /api/ws/progress."""
@@ -1688,6 +1862,15 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             logger.info("[Server] Generation from LIBRARY WORKFLOW %s '%s' (%d node(s)).",
                         req.workflow, lib_workflow.get("name") or req.workflow, len(workflow))
 
+    # NODE-SCHEMA ADAPTATION (seen live 2026-11-24): the pod may run a different
+    # ComfyUI build than the one the graph was written against. Ask the pod which
+    # inputs its MiniMax H3 reference nodes accept, rename if needed, and fall
+    # back to the always-supported first_frame graph rather than failing the job.
+    try:
+        workflow = await _adapt_minimax_reference_graph(workflow)
+    except Exception as _adapt_exc:
+        logger.error("[Server] Node-schema adaptation failed (%s) — submitting the graph as built.", _adapt_exc)
+
     # WORKFLOW↔MODEL-SET PRE-FLIGHT (fix 2026-08-31, seen live 2026-08-30
     # 23:54:31): the AI queued a checkpoint + LoRAs + VAE but selected a
     # pre-existing workflow that needed a DIFFERENT diffusion model + text
@@ -1915,6 +2098,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     elif queued_loras and is_recipe:
         logger.info("[Server] Recipe graph already contains its own LoraLoader node(s) — skipping LoRA chain insertion for %d queued LoRA(s).", len(queued_loras))
 
+
     injected = ComfyClient.inject_parameters(workflow, params)
 
     # PRE-SUBMISSION MODEL-PRESENCE WAIT (fix 2026-09-01, seen live 07:51 run):
@@ -1937,7 +2121,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
     # previously-working recipe (tmpu1ev8al9 worked yesterday). This check is
     # for LIVE downloads on a running pod, not for pre-queued recipes — skip it
     # there.
-    if not is_recipe:
+    if not is_recipe and not req.skip_model_presence_check:
         try:
             from backend.comfy_client import ComfyClient as _ComfyClient
             required: dict[str, list[str]] = {}
@@ -1998,10 +2182,13 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
         except Exception as _exc:
             logger.warning("[Server] Pre-submission model check could not run (%s) — proceeding anyway.", _exc)
     else:
-        # RECIPE GRAPH — models were queued + pod-confirmed at boot; skip the
-        # model-presence wait entirely (fix 2026-09-01, seen live 10:01 run: the
-        # wait HUNG a 37-node recipe graph for 5+ minutes).
-        logger.info("[Server] Recipe graph — skipping pre-submission model-presence wait (recipe models were queued + pod-confirmed at boot).")
+        if req.skip_model_presence_check and not is_recipe:
+            logger.info("[Server] Queue job - skipping pre-submission model-presence wait (the queue confirmed visibility seconds ago).")
+        else:
+            # RECIPE GRAPH — models were queued + pod-confirmed at boot; skip the
+            # model-presence wait entirely (fix 2026-09-01, seen live 10:01 run: the
+            # wait HUNG a 37-node recipe graph for 5+ minutes).
+            logger.info("[Server] Recipe graph — skipping pre-submission model-presence wait (recipe models were queued + pod-confirmed at boot).")
 
     # One INFO line per generation with everything needed to debug quality
     # issues from the log alone (prompt truncated to 200 chars).
@@ -2725,9 +2912,10 @@ def _with_audio_track_note(message: str, reference_audio: str) -> str:
         return message
     note = (
         f'[AN AUDIO TRACK IS ATTACHED: "{audio}". The app muxes this file into the finished '
-        "video itself, and it DISCARDS the video model's own generated audio. So do NOT plan "
-        "sound, dialogue or music in the video prompt: write overall_soundscape: N/A and "
-        "non_diegetic_music: N/A, and never write a <d> dialogue line or an (Sx) speaker.]"
+        "video itself, ON TOP OF the audio the video model generates — the track replaces the "
+        "generated audio, so the scene's speech and sounds will NOT be heard. Still write "
+        "overall_soundscape and non_diegetic_music (they describe the scene), but write NO "
+        "<d> dialogue line and no (Sx) speaker that only exists in speech.]"
     )
     return f"{message}\n\n{note}"
 

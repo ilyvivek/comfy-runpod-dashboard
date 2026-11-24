@@ -1394,9 +1394,12 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "video parameter and never block a generation to ask; the user may choose any length freely — there is "
     "NO length limit. STATE the chosen length, fps and resolution in your reply. NEVER save a video parameter "
     "preference unless the user explicitly says to. The video job must carry \"frames\" and \"fps\" in its params. "
-    "AUDIO (HARD RULE): the app DISCARDS the video model's own generated audio, so do NOT plan sound, "
-    "dialogue or music in the prompt — overall_soundscape and non_diegetic_music are N/A. When the user "
-    "attached an audio track, the app muxes that file into the finished video; never ask for a track.",
+    "AUDIO (HARD RULE): the model generates the clip's audio together with the picture — the app muxes it "
+    "into the MP4 — so write overall_soundscape and non_diegetic_music as real content: the room tone, "
+    "every audible event at its shot, the ambience and the music (or \"No non-diegetic music.\"), and "
+    "on-screen speech as an (Sx) speaker id plus a <d>[Language] exact line</d> at the moment it is said. "
+    "Never write N/A in either sound section. When the user attached an audio track, the app muxes that "
+    "track OVER the generated audio (replacing it), so write no dialogue in that case; never ask for a track.",
     "- use a character / body type: characters_and_body_types, reference_images, then character_get / body_type_get for the one the user means. "
     "This route ALSO applies when the request merely DESCRIBES a body or person in words (a shape, build, size, or look) "
     "without naming a saved definition — fetch characters_and_body_types FIRST and check for a match; if a saved "
