@@ -14,6 +14,8 @@ import json
 import logging
 import re
 import sys
+import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -1568,6 +1570,14 @@ def _legacy_from_current(workflow: dict[str, Any]) -> dict[str, Any] | None:
     return _minimax_legacy_graph(workflow, ref_id, inputs, inputs.get(image_key) if image_key else None)
 
 
+def _mm_group_for_input(key: str, groups: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """The autogrow group a picture input belongs to (by its slot prefix)."""
+    for gid, group in groups.items():
+        if key == gid or str(key).startswith(str(group.get("prefix") or "")):
+            return group
+    return None
+
+
 async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, Any]:
     """Match a built MiniMax H3 video graph to the POD'S installed node schema.
 
@@ -1594,29 +1604,37 @@ async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, 
         names, groups = probed
         if not names:
             return _minimax_legacy_graph(workflow, ref_id, ref_inputs, image_link)
+        image_group = _mm_group_for_input(image_key, groups) if image_key else None
+        if image_group and int(image_group.get("min") or 0) > 1:
+            # This job attaches ONE picture, but the pod marks more slots as
+            # required — the reference graph cannot be filled at all.
+            logger.warning(
+                "[Server] The pod's MiniMaxH3ReferenceToVideo requires at least %d reference pictures in '%s' "
+                "but this job supplies one — falling back to the first_frame graph so the video still generates.",
+                image_group["min"], image_key,
+            )
+            return _minimax_legacy_graph(workflow, ref_id, ref_inputs, image_link)
         if image_key and image_key in names:
             logger.info("[Server] The pod's MiniMaxH3ReferenceToVideo accepts '%s' — the video graph is unchanged.", image_key)
         else:
             target = next((k for k in _MM_REF_IMAGE_KEYS if k in names), None)
             group = groups.get(target) if target else None
             if target and image_link is not None and group:
-                # The pod's picture input is an AUTOGROW GROUP: the node's
-                # execute() reads a DICT of slots (ref_images={"ref_image_1":
-                # ...}), and ComfyUI builds that dict from the group's own slot
-                # inputs (comfy_api/latest/_io.py: Autogrow.TemplatePrefix +
-                # parse_class_inputs). Handing the GROUP id a raw LoadImage
-                # link passes the node a single tensor and it crashes on
-                # `(ref_images or {})` — "Boolean value of Tensor with more than
-                # one value is ambiguous" (seen live 2026-11-24). Send the
-                # picture under the pod's OWN first slot instead.
-                if int(group.get("min") or 0) > 1:
+                # The pod's picture input is an AUTOGROW GROUP, whose slots are
+                # named by its template (<prefix>1, <prefix>2, ...). A slot may
+                # only be used when the pod's own schema LISTS that slot: a pod
+                # that advertises the group but not the slot does not fold the
+                # slot into the dict the node reads, and ComfyUI then rejects it
+                # with "unexpected keyword argument" (seen live 2026-11-24). The
+                # first_frame graph is the proven-working shape on such a pod.
+                slot = f"{group['prefix']}1"
+                if int(group.get("min") or 0) > 1 or slot not in names:
                     logger.warning(
-                        "[Server] The pod's MiniMaxH3ReferenceToVideo needs at least %d reference picture(s) in '%s' "
-                        "but this job supplies one — falling back to the first_frame graph so the video still generates.",
-                        group["min"], target,
+                        "[Server] The pod lists '%s' as a group but does not accept its slot '%s' (it accepts: %s) "
+                        "— falling back to the first_frame graph so the video still generates.",
+                        target, slot, ", ".join(sorted(names)) or "(none)",
                     )
                     return _minimax_legacy_graph(workflow, ref_id, ref_inputs, image_link)
-                slot = f"{group['prefix']}1"
                 ref_inputs[slot] = image_link
                 if image_key and image_key != slot:
                     ref_inputs.pop(image_key, None)
@@ -2398,6 +2416,19 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                         write_intent_metadata(Path(_p), _intent)
                 except Exception as exc:
                     logger.warning("[Server] Could not write experiment intent into the image metadata: %s", exc)
+            # CIVITAI POST TITLE (user decision 2026-11-24): the AI puts a few
+            # words on every generation step. Write them into each saved PNG so
+            # the Civitai upload button can type the real title into the post
+            # form later — the image carries its own title forever.
+            _post_title = str(params.get("post_title") or "").strip()
+            if _post_title:
+                try:
+                    from backend.image_metadata import write_post_title_metadata
+                    for _p in saved:
+                        write_post_title_metadata(Path(_p), _post_title)
+                    logger.info("[Server] Wrote Civitai post title '%s' into %d image(s).", _post_title, len(saved))
+                except Exception as exc:
+                    logger.warning("[Server] Could not write the Civitai post title into the image metadata: %s", exc)
             # EXPERIMENT COMPARISON (user request 2026-09-24, Mods_to_make.md
             # "Now"): when this generation carries the AI's comparison tags
             # (group / role / variable), assign the short user-typable IMAGE
@@ -4781,6 +4812,17 @@ async def list_outputs() -> list[dict[str, Any]]:
                             entry["feedback"] = fb
                     except Exception:
                         pass
+                    # CIVITAI POST TITLE (user decision 2026-11-24): expose the
+                    # title the AI wrote so the gallery can show which images
+                    # already carry one (the upload flow falls back to the
+                    # prompt's first words when it is missing).
+                    try:
+                        from backend.image_metadata import read_post_title_metadata
+                        title = read_post_title_metadata(f)
+                        if title:
+                            entry["post_title"] = title
+                    except Exception:
+                        pass
                 results.append(entry)
     logger.info("[Server] Dashboard requested outputs: %d file(s) found across all date folders.", len(results))
     return results
@@ -4858,6 +4900,206 @@ async def outputs_metadata(limit: int = 10) -> list[dict[str, Any]]:
     results = recent_generations(limit=min(max(limit, 1), 25), include_graph=True)
     logger.info("[Server] Metadata requested for up to %d recent generation(s); returning %d.", limit, len(results))
     return results
+
+
+# ------------------------------------------------- Civitai upload bridge (user decision 2026-11-24)
+
+# ONE-CLICK CIVITAI POSTS: the app cannot attach models through Civitai's API
+# (the legacy image API is dead and the MCP create_post takes no model set), so
+# the post is created by the user's OWN browser on the real civitai.red
+# create page, where Civitai's own parser reads the PNG and attaches the
+# models. A TamperMonkey userscript polls this small job list, drives the real
+# form, and reports the published link back. Jobs live in memory for the
+# lifetime of the app window; an abandoned job is dropped after ten minutes.
+
+_CIVITAI_UPLOAD_JOBS: list[dict[str, Any]] = []
+_CIVITAI_UPLOAD_TTL_S = 600.0
+_CIVITAI_UPLOAD_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+class CivitaiUploadRequest(BaseModel):
+    """One gallery image to publish as a Civitai post."""
+    name: str = Field(description="The output image's file name (e.g. 140500_abc.png)")
+
+
+class CivitaiUploadResultRequest(BaseModel):
+    """The browser bridge's report for one upload job."""
+    job_id: str
+    ok: bool = False
+    post_url: str = ""
+    error: str = ""
+    detected_models: list[dict[str, Any]] = []
+
+
+def _civitai_upload_prune() -> None:
+    """Drop finished jobs older than the TTL and stale pending ones.
+
+    A job whose browser tab never picked it up must not pile up forever; the
+    log says each dropped job's name in plain English so a stuck upload is
+    diagnosable.
+    """
+    now = time.time()
+    kept: list[dict[str, Any]] = []
+    for job in _CIVITAI_UPLOAD_JOBS:
+        age = now - float(job.get("created_at") or 0.0)
+        if age > _CIVITAI_UPLOAD_TTL_S:
+            logger.info(
+                "[Server] Civitai upload job %s (%s) expired after %.0f s in status '%s' — dropped.",
+                job.get("job_id"), job.get("name"), age, job.get("status"),
+            )
+            continue
+        kept.append(job)
+    _CIVITAI_UPLOAD_JOBS[:] = kept
+
+
+def _civitai_title_for(path: Path) -> str:
+    """The post title for one image: the AI's own words, else its prompt.
+
+    The built-in AI writes a 'post_title' chunk into every image it generates.
+    An image from the manual Generate button has no title, so the first words
+    of its embedded prompt stand in — the user can edit the title on the real
+    Civitai form before publishing (the draft is what the bridge fills).
+    """
+    from backend.image_metadata import read_post_title_metadata, recipe_for_path
+
+    title = read_post_title_metadata(path)
+    if title:
+        return title
+    try:
+        summary = recipe_for_path(path) or {}
+    except Exception as exc:
+        logger.warning("[Server] Could not read the recipe of %s for a fallback title: %s", path.name, exc)
+        summary = {}
+    prompt_words = str(summary.get("positive") or "").replace("\n", " ").split()
+    if not prompt_words:
+        return ""
+    fallback = " ".join(prompt_words[:6])
+    return fallback[:60]
+
+
+def _civitai_models_for(path: Path) -> list[dict[str, str]]:
+    """The model files this image used, read from its embedded recipe.
+
+    Names and types only — the library stores no Civitai model/version ids, and
+    the REAL attachment happens through Civitai's own parser reading the PNG.
+    The list rides along so the bridge can report what Civitai detected and the
+    log can show both sides.
+    """
+    from backend.image_metadata import recipe_for_path
+
+    try:
+        summary = recipe_for_path(path) or {}
+    except Exception as exc:
+        logger.warning("[Server] Could not read the recipe of %s for its model list: %s", path.name, exc)
+        return []
+    models: list[dict[str, str]] = []
+    for m in summary.get("models") or []:
+        filename = str(m.get("name") or "").strip()
+        if filename:
+            models.append({"type": str(m.get("type") or ""), "filename": filename})
+    for l in summary.get("loras") or []:
+        filename = str(l.get("name") or "").strip()
+        if filename:
+            models.append({"type": "lora", "filename": filename})
+    return models
+
+
+@app.post("/api/civitai/upload/create")
+async def civitai_upload_create(req: CivitaiUploadRequest) -> dict[str, Any]:
+    """Queue one image for publishing as a Civitai post (images only)."""
+    _civitai_upload_prune()
+    path = _resolve_output_file(req.name)
+    if path.suffix.lower() not in _CIVITAI_UPLOAD_IMAGE_SUFFIXES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"'{req.name}' is not a still image — only images can be uploaded now (video posts are not built yet).",
+        )
+    if any(j.get("name") == req.name and j.get("status") in ("pending", "claimed") for j in _CIVITAI_UPLOAD_JOBS):
+        raise HTTPException(status_code=409, detail=f"'{req.name}' is already waiting to be uploaded.")
+    title = _civitai_title_for(path)
+    models = _civitai_models_for(path)
+    job = {
+        "job_id": f"cu_{uuid.uuid4().hex[:10]}",
+        "name": path.name,
+        "image_url": f"http://{APP_HOST}:{APP_PORT}/outputs/{path.parent.name}/{path.name}",
+        "title": title,
+        "models": models,
+        "status": "pending",
+        "created_at": time.time(),
+        "claimed_at": 0.0,
+        "post_url": "",
+        "error": "",
+        "detected_models": [],
+    }
+    _CIVITAI_UPLOAD_JOBS.append(job)
+    logger.info(
+        "[Server] Civitai upload job %s queued for %s — title '%s' (expected from the image chunk), %d model file(s) listed for verification.",
+        job["job_id"], path.name, title or "(none — the bridge leaves the title empty)",
+        len(models),
+    )
+    return {"ok": True, "job_id": job["job_id"], "title": title, "model_count": len(models)}
+
+
+@app.get("/api/civitai/upload/job")
+async def civitai_upload_job() -> dict[str, Any]:
+    """The browser bridge's poll: hand out the oldest job that nobody claimed.
+
+    The job is marked 'claimed' at hand-out so two browser tabs can never
+    publish the same image twice; a claimed job older than the TTL is dropped
+    by the prune step.
+    """
+    _civitai_upload_prune()
+    for job in _CIVITAI_UPLOAD_JOBS:
+        if job.get("status") == "pending":
+            job["status"] = "claimed"
+            job["claimed_at"] = time.time()
+            logger.info(
+                "[Server] Civitai upload job %s (%s) handed to the browser bridge — title '%s'.",
+                job["job_id"], job.get("name"), job.get("title") or "(none)",
+            )
+            return {"job": dict(job)}
+    return {"job": None}
+
+
+@app.post("/api/civitai/upload/result")
+async def civitai_upload_result(req: CivitaiUploadResultRequest) -> dict[str, Any]:
+    """The browser bridge's report: did the post go live, and at which link?"""
+    job = next((j for j in _CIVITAI_UPLOAD_JOBS if j.get("job_id") == req.job_id), None)
+    if job is None:
+        logger.warning(
+            "[Server] Civitai upload report for unknown job %s — it expired or the app restarted; the browser reported ok=%s.",
+            req.job_id, req.ok,
+        )
+        raise HTTPException(status_code=404, detail=f"No upload job '{req.job_id}' is waiting (it may have expired).")
+    job["status"] = "published" if req.ok else "failed"
+    job["post_url"] = str(req.post_url or "")
+    job["error"] = str(req.error or "")
+    job["detected_models"] = [dict(m) for m in (req.detected_models or [])]
+    job["finished_at"] = time.time()
+    if req.ok:
+        logger.info(
+            "[Server] Civitai post PUBLISHED for %s — link %s; Civitai detected %d model(s), the image listed %d.",
+            job.get("name"), job["post_url"] or "(no link reported)", len(job["detected_models"]), len(job.get("models") or []),
+        )
+    else:
+        logger.warning(
+            "[Server] Civitai upload FAILED for %s — %s",
+            job.get("name"), job["error"] or "the bridge reported no reason",
+        )
+    return {"ok": True, "job_id": req.job_id, "status": job["status"]}
+
+
+@app.get("/api/civitai/upload/status")
+async def civitai_upload_status(job_id: str = "") -> dict[str, Any]:
+    """The dashboard's poll: the latest state of one upload job (or the newest)."""
+    _civitai_upload_prune()
+    if job_id:
+        job = next((j for j in _CIVITAI_UPLOAD_JOBS if j.get("job_id") == job_id), None)
+    else:
+        job = _CIVITAI_UPLOAD_JOBS[-1] if _CIVITAI_UPLOAD_JOBS else None
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"No upload job '{job_id}' is available (it may have expired).")
+    return {"job": dict(job)}
 
 
 # ------------------------------------------------------------------ Model tracking (AI learning memory)
