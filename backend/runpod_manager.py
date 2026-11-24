@@ -2641,18 +2641,19 @@ class RunPodManager:
         return size_mb
 
     async def _resolve_floor_sizes(self, model_sets: list[list[dict[str, Any]]]) -> None:
-        """Patch REAL file sizes into concurrent-load models that lack size_mb so
-        the VRAM floor never falls back to per-type defaults (a 26 GB text
-        encoder used to be estimated at 5 GB — seen live 2026-11-23 with the
-        MiniMax H3 stack). HEADs run in parallel; each result is cached by
+        """Patch REAL file sizes into concurrent-load models so the VRAM floor
+        never uses a STALE or missing size (a 26 GB text encoder used to be
+        estimated at 5 GB, and the H3 checkpoint carried 13,312 MB from the
+        recipe library while the real file is 19,999 MB — seen live 2026-11-24).
+        Every concurrent-load model is HEADed and its size OVERWRITTEN with the
+        real Content-Length; a stored size is kept only when the HEAD fails.
+        HEADs run in parallel and each result is cached by
         _model_download_size_mb, so the later disk/boot passes are free."""
         _tasks: list[tuple[dict[str, Any], Any]] = []
         _concurrent = ("diffusion_models", "checkpoints", "text_encoders", "vae")
         for _set in model_sets:
             for _m in _set or []:
                 if (str(_m.get("type") or "")).lower() not in _concurrent:
-                    continue
-                if (_m.get("size_mb") or 0) > 0:
                     continue
                 _tasks.append((_m, self._model_download_size_mb(_m)))
         if not _tasks:

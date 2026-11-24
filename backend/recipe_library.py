@@ -1419,15 +1419,22 @@ def validate_ai_resolution(
     except (TypeError, ValueError):
         w = h = 0
     if w > 0 and h > 0:
-        if w % RESOLUTION_DIMENSION_MULTIPLE == 0 and h % RESOLUTION_DIMENSION_MULTIPLE == 0 and (w * h) >= MIN_AI_RESOLUTION_PIXELS:
+        # VIDEO CANVASES (2026-11-24, seen live): a video family's canvas is
+        # legitimately SMALL (H3's default is 864x480 = 0.4 MP), so the 2 MP
+        # IMAGE minimum must NOT apply to it — only the multiple-of-16 rule. The
+        # image minimum silently inflated an 864x480 video request to the model's
+        # 2048x1152, which made the video needless larger and slower.
+        _is_video = bool(_detect_video_family([str((model or {}).get("filename") or "")]))
+        _min_px = 65_536 if _is_video else MIN_AI_RESOLUTION_PIXELS
+        if w % RESOLUTION_DIMENSION_MULTIPLE == 0 and h % RESOLUTION_DIMENSION_MULTIPLE == 0 and (w * h) >= _min_px:
             logger.info(
                 "[RecipeLib] Using the AI-chosen resolution %dx%d (%.2f MP, aspect %.2f:1).",
                 w, h, (w * h) / 1_000_000.0, w / h,
             )
             return (w, h)
         logger.warning(
-            "[RecipeLib] The AI-chosen resolution %dx%d is INVALID (each dimension must be a multiple of 16 and the canvas must be at least 2,000,000 pixels; found %d pixels) — falling back to the model's max 16:9.",
-            w, h, w * h,
+            "[RecipeLib] The AI-chosen resolution %dx%d is INVALID (each dimension must be a multiple of 16 and the canvas must be at least %d pixels%s; found %d pixels) — falling back to the model's max 16:9.",
+            w, h, _min_px, " — a video family has no 2 MP minimum" if _is_video else "", w * h,
         )
     _mw, _mh = model_max_resolution(model)
     return (_mw, _mh)
