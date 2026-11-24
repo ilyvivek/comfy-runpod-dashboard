@@ -1459,7 +1459,17 @@ def _detect_video_family(filenames: list[str]) -> str:
 _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
     "wan": {"width": 832, "height": 480, "fps": 16, "step": 16, "clip_type": "wan"},
     "wan22": {"width": 1280, "height": 704, "fps": 16, "step": 32, "clip_type": "wan"},
-    "minimax": {"width": 1344, "height": 768, "fps": 24, "step": 32, "clip_type": "minimax"},
+    # MiniMax H3 defaults verified 2026-11-24 against Comfy-Org's official
+    # video_minimax_h3_t2v template: 24 fps, a 32-pixel canvas grid, the
+    # res_multistep sampler with the simple scheduler (the template's own
+    # KSamplerSelect + BasicScheduler defaults — euler gives noticeably softer
+    # video), and a 17-frame temporal block (lengths snap to 17k+5, min 5).
+    # Default canvas is 0.4 MP (864x480), small and fast; the agent may raise it.
+    "minimax": {
+        "width": 864, "height": 480, "fps": 24, "step": 32, "clip_type": "minimax",
+        "sampler": "res_multistep", "scheduler": "simple",
+        "frame_block": 17, "frame_offset": 5, "frame_min": 5,
+    },
     "ltx": {"width": 768, "height": 512, "fps": 24, "step": 32, "clip_type": "ltxv"},
 }
 
@@ -1747,18 +1757,29 @@ def build_workflow_from_models(
             )
         nid = str(next_id)
         next_id += 1
-        graph[nid] = {
-            "class_type": "LoraLoader",
-            "inputs": {
-                "lora_name": filename,
-                "strength_model": strength,
-                "strength_clip": strength,
-                "model": model_ref,
-                "clip": clip_ref,
-            },
-        }
-        model_ref = [nid, 0]
-        clip_ref = [nid, 1]
+        if _video_family == "minimax":
+            # MiniMax H3 LoRAs (turbo + motion LoRAs) are MODEL-only — the
+            # official template applies them with LoraLoaderModelOnly. Applying
+            # one to the text encoder (the image-path LoraLoader) corrupts the
+            # prompt conditioning and degrades the video (fix 2026-11-24).
+            graph[nid] = {
+                "class_type": "LoraLoaderModelOnly",
+                "inputs": {"lora_name": filename, "strength_model": strength, "model": model_ref},
+            }
+            model_ref = [nid, 0]
+        else:
+            graph[nid] = {
+                "class_type": "LoraLoader",
+                "inputs": {
+                    "lora_name": filename,
+                    "strength_model": strength,
+                    "strength_clip": strength,
+                    "model": model_ref,
+                    "clip": clip_ref,
+                },
+            }
+            model_ref = [nid, 0]
+            clip_ref = [nid, 1]
 
     # ------------------------------------------------------------------ VIDEO
     # TEXT-TO-VIDEO BRANCH (user mandate 2026-11-23; text-to-video only — no
@@ -1796,32 +1817,63 @@ def build_workflow_from_models(
         _cfg = float(cfg)
         _fps = float(fps) if fps and fps > 0 else float(_vd.get("fps") or 16)
         _frames = int(frames)
+        # FAMILY SAMPLER/SCHEDULER DEFAULTS (2026-11-24): a video family's own
+        # sampler/scheduler replace the generic image default (dpmpp_2m/karras)
+        # or an empty value. MiniMax H3's official template uses
+        # res_multistep/simple; euler gives softer video. An explicit
+        # NON-default sampler the agent chose is honored verbatim (agent control).
+        _fam_sampler = str(_vd.get("sampler") or "")
+        _fam_scheduler = str(_vd.get("scheduler") or "")
+        if _fam_sampler and (not sampler or sampler == "dpmpp_2m"):
+            logger.info("[RecipeLib] Video %s sampler defaulted to '%s' (was generic '%s').", _video_family, _fam_sampler, sampler or "(empty)")
+            sampler = _fam_sampler
+        if _fam_scheduler and (not scheduler or scheduler == "karras"):
+            scheduler = _fam_scheduler
+        # FRAME GRID (2026-11-24): MiniMax H3 samples in 17-frame blocks; a raw
+        # length off the 17k+5 grid degrades motion. Snap UP to the next valid
+        # length (verified against the official template's Math Expression node:
+        # length = n + ((5 - n) % 17), min 5).
+        _fblock = int(_vd.get("frame_block") or 0)
+        if _fblock and _frames > 0:
+            _foff = int(_vd.get("frame_offset") or 0)
+            _fmin = int(_vd.get("frame_min") or 1)
+            _snapped = max(_fmin, _frames)
+            _snapped = _snapped + ((_foff - _snapped) % _fblock)
+            if _snapped != _frames:
+                logger.info("[RecipeLib] Video %s length %d snapped UP to the %d-frame grid: %d.", _video_family, _frames, _fblock, _snapped)
+                _frames = _snapped
         # The family CLIPLoader type must win over the image-path default.
         if _clip_type and clip_ref and clip_ref == ["10", 0] and "10" in graph:
             graph["10"]["inputs"]["type"] = _clip_type
             logger.info("[RecipeLib] Video %s CLIPLoader type set to '%s'.", _video_family, _clip_type)
         # Conditioning-positive/negative encoding per family:
         if _video_family == "minimax":
-            # MiniMaxH3 REQUIRES its own text encoder + video VAE (seen live
-            # 2026-11-23: the pruned checkpoint carries NO clip/vae and the
-            # video node crashed with "NoneType object has no attribute
-            # tokenize"). The app ENFORCES the companions here — if they are
-            # not queued, the build fails and names them.
+            # MiniMaxH3 REQUIRES its own text encoder + VIDEO VAE + AUDIO VAE
+            # (seen live 2026-11-23: the pruned checkpoint carries NO clip/vae and
+            # the video node crashed with "NoneType object has no attribute
+            # tokenize"; and H3 generates video+audio JOINTLY, so the audio VAE is
+            # needed to decode the audio half — verified against the official
+            # video_minimax_h3_t2v template, 2026-11-24). The app ENFORCES all
+            # three companions here — if any is missing, the build fails and names
+            # them.
             _mm_enc = next((_te["filename"] for _te in (text_encoders or [])
                             if "minimax" in str(_te.get("filename") or "")), None)
             _mm_vae = next((_v["filename"] for _v in (vaes or [])
                             if "minimax" in str(_v.get("filename") or "")
                             and "video" in str(_v.get("filename") or "")
                             and "audio" not in str(_v.get("filename") or "")), None)
-            if not _mm_enc or not _mm_vae:
+            _mm_audio_vae = next((_v["filename"] for _v in (vaes or [])
+                                  if "minimax" in str(_v.get("filename") or "")
+                                  and "audio" in str(_v.get("filename") or "")), None)
+            if not _mm_enc or not _mm_vae or not _mm_audio_vae:
                 raise ValueError(
-                    "MiniMax H3 video REQUIRES its own text encoder and video VAE "
-                    "(the pruned checkpoint carries NO clip/vae — ComfyUI crashes "
-                    "with 'NoneType' object has no attribute 'tokenize'). Queue the "
-                    "text encoder 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors' "
-                    "(smaller, faster boot — models_search 'minimax h3' finds it) "
-                    "and the vae 'minimax_h3_video_vae_fp16.safetensors' alongside "
-                    "the checkpoint."
+                    "MiniMax H3 video REQUIRES its own text encoder, VIDEO VAE, AND AUDIO VAE "
+                    "(the pruned checkpoint carries NO clip/vae — ComfyUI crashes with 'NoneType' "
+                    "object has no attribute 'tokenize' — and H3 generates video+audio jointly). "
+                    "Queue the text encoder 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors' (smaller, "
+                    "faster boot — models_search 'minimax h3' finds it), the video VAE "
+                    "'minimax_h3_video_vae_fp16.safetensors', and the audio VAE "
+                    "'minimax_h3_audio_vae_fp32.safetensors' alongside the checkpoint."
                 )
             graph["10"] = {
                 "class_type": "CLIPLoader",
@@ -1830,7 +1882,8 @@ def build_workflow_from_models(
             clip_ref = ["10", 0]
             graph["11"] = {"class_type": "VAELoader", "inputs": {"vae_name": _mm_vae}}
             vae_ref = ["11", 0]
-            logger.info("[RecipeLib] MiniMax H3 companion loaders wired: encoder=%s vae=%s.", _mm_enc, _mm_vae)
+            graph["12"] = {"class_type": "VAELoader", "inputs": {"vae_name": _mm_audio_vae}}
+            logger.info("[RecipeLib] MiniMax H3 companion loaders wired: encoder=%s video_vae=%s audio_vae=%s.", _mm_enc, _mm_vae, _mm_audio_vae)
             # MiniMaxH3ImageToVideo takes the RAW PROMPT STRING (no
             # CLIPTextEncode); it builds the latent itself (joint video+audio,
             # 24 fps, 17k+5 grid).
@@ -1847,6 +1900,12 @@ def build_workflow_from_models(
             }
             logger.info("[RecipeLib] MiniMax H3 sigma shift inputs set (shift_video=12.0 shift_audio=3.0).")
             graph["27"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["25", 0]}}
+            # AUDIO DECODE (2026-11-24): H3 models video AND audio jointly in one
+            # sampling pass; decode the audio half with the audio VAE and mux it
+            # into the MP4 via VHS_VideoCombine's optional `audio` input (verified
+            # in the VideoHelperSuite nodes.py, 2026-11-24). Without this the MP4
+            # is silent.
+            graph["28"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["3", 0], "vae": ["12", 0]}}
             model_ref = ["26", 0]
             _pos, _neg, _latent = ["25", 0], ["27", 0], ["25", 1]
         else:
@@ -1900,6 +1959,10 @@ def build_workflow_from_models(
                 "save_output": True,
             },
         }
+        if _video_family == "minimax":
+            # Mux the decoded H3 audio into the MP4 (the node's optional `audio`
+            # input; it writes <name>-audio.mp4 which the /view downloader fetches).
+            graph["9"]["inputs"]["audio"] = ["28", 0]
         logger.info(
             "[RecipeLib] Built a %s TEXT-TO-VIDEO workflow: diffusion=%s checkpoint=%s text_encoder=%s vae=%s, %d LoRA(s), %dx%d, %d frame(s) @ %.1f fps, steps=%s, cfg=%s, sampler=%s/%s.",
             _video_family,

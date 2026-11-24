@@ -245,11 +245,13 @@ def _render_model(kind: str, m: dict[str, Any]) -> list[str]:
             head = (f"checkpoint: {fn} | url: {url}{_flag} | max_resolution: {_max_res(m)} | "
                     "PRUNED MINIMAX H3 CHECKPOINT — carries NO clip/vae inside, so it CANNOT "
                     "generate alone (ComfyUI crashes with 'NoneType' object has no attribute "
-                    "'tokenize'). MUST queue a MiniMax H3 text encoder AND the video VAE "
-                    "minimax_h3_video_vae_fp16.safetensors alongside it. Prefer the smaller, "
-                    "faster-boot encoder qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors (NVFP4 AWQ, "
-                    "no Blackwell needed); the larger qwen3vl_32b_minimax_h3_int8_convrot.safetensors "
-                    "is the higher-quality alternative. models_search 'minimax h3' finds them.")
+                    "'tokenize'). MUST queue a MiniMax H3 text encoder, the VIDEO VAE "
+                    "minimax_h3_video_vae_fp16.safetensors, AND the AUDIO VAE "
+                    "minimax_h3_audio_vae_fp32.safetensors alongside it (H3 makes video+audio "
+                    "together). Prefer the smaller, faster-boot encoder "
+                    "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors (NVFP4 AWQ, no Blackwell needed); "
+                    "the larger qwen3vl_32b_minimax_h3_int8_convrot.safetensors is the "
+                    "higher-quality alternative. models_search 'minimax h3' finds them.")
         else:
             head = f"checkpoint: {fn} | url: {url}{_flag} | max_resolution: {_max_res(m)} | loader: CheckpointLoaderSimple (supplies MODEL+CLIP+VAE itself)"
     elif kind == "diffusion model":
@@ -265,11 +267,13 @@ def _render_model(kind: str, m: dict[str, Any]) -> list[str]:
     else:
         if _mm_pruned:
             head = (f"{kind}: {fn} | url: {url}{_flag} | PRUNED MINIMAX H3 CHECKPOINT — carries "
-                    "NO clip/vae inside; MUST queue a MiniMax H3 text encoder AND video VAE "
-                    "minimax_h3_video_vae_fp16.safetensors alongside it. Prefer the smaller, "
-                    "faster-boot encoder qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors (NVFP4 AWQ, "
-                    "no Blackwell needed); the larger qwen3vl_32b_minimax_h3_int8_convrot.safetensors "
-                    "is the higher-quality alternative. models_search 'minimax h3' finds them.")
+                    "NO clip/vae inside; MUST queue a MiniMax H3 text encoder, the VIDEO VAE "
+                    "minimax_h3_video_vae_fp16.safetensors, AND the AUDIO VAE "
+                    "minimax_h3_audio_vae_fp32.safetensors alongside it (H3 makes video+audio "
+                    "together). Prefer the smaller, faster-boot encoder "
+                    "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors (NVFP4 AWQ, no Blackwell needed); "
+                    "the larger qwen3vl_32b_minimax_h3_int8_convrot.safetensors is the "
+                    "higher-quality alternative. models_search 'minimax h3' finds them.")
         else:
             head = f"{kind}: {fn} | url: {url}{_dead_flag(m.get('url'), fn)}"
     return [head, *_knowledge_lines(m)]
@@ -1358,11 +1362,16 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "targeting a video-capable family (Wan 2.1 / Wan 2.2, MiniMax H3, or LTX-Video — detect the family "
     "from the model FILENAME) with its companion text encoder + VAE when it is a diffusion model; "
     "a MINIMAX H3 PRUNED CHECKPOINT is typed checkpoints, NOT a diffusion model, but it ALSO needs "
-"a MiniMax H3 text encoder (prefer the smaller, faster-boot "
-                    "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors — NVFP4 AWQ, no Blackwell needed; the larger "
-                    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors is the higher-quality alternative) AND the "
-                    "video VAE minimax_h3_video_vae_fp16.safetensors queued alongside (its record's PRUNED "
-                    "MINIMAX H3 warning says so — models_search 'minimax h3' finds all three files); "
+    "a MiniMax H3 text encoder (prefer the smaller, faster-boot "
+    "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors — NVFP4 AWQ, no Blackwell needed; the larger "
+    "qwen3vl_32b_minimax_h3_int8_convrot.safetensors is the higher-quality alternative), the video VAE "
+    "minimax_h3_video_vae_fp16.safetensors, AND the audio VAE minimax_h3_audio_vae_fp32.safetensors "
+    "queued alongside (H3 makes video+audio together; its record's PRUNED MINIMAX H3 warning says so — "
+    "models_search 'minimax h3' finds all of them); for a MiniMax H3 video use sampler res_multistep "
+    "with scheduler simple, steps 8 (or 4 with the 4-step turbo LoRA "
+    "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16 for about half the time), cfg 1.0, fps 24, "
+    "and a canvas that is a multiple of 32 (default 864x480, up to 1344x768); the app snaps the frame "
+    "count to the model's 17-frame grid; "
     "guidelines_section \"Workflow settings (steps / CFG / sampler / resolution)\" (the user's saved "
     "VIDEO parameter preferences live there); "
     "and models_search for video-capable LoRAs. VIDEO PARAMETER RULE (HARD RULE): use the user's SAVED "

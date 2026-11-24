@@ -2745,17 +2745,33 @@ enqueue_generation) with THREE differences:
    - MiniMax H3 (filenames containing "minimax") — its sigma-shift node
      requires BOTH required inputs shift_video (model default 12.0) and
      shift_audio (model default 3.0); the app sets them automatically.
-A MINIMAX H3 VIDEO ALSO REQUIRES ITS OWN text encoder and the video VAE
-      (minimax_h3_video_vae_fp16.safetensors) queued alongside the pruned
-      checkpoint — the checkpoint carries NO clip/vae on its own, and ComfyUI
-      crashes with "NoneType object has no attribute 'tokenize'" without them
-      (seen live 2026-11-23). The app enforces this at build time; queue both
-      companions (models_search "minimax h3" finds them). PREFER the smaller
-      text encoder qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors for faster pod
-      startup (NVFP4 AWQ quant of the same Qwen3-VL-32B, no Blackwell GPU
-      needed); the larger qwen3vl_32b_minimax_h3_int8_convrot.safetensors is
-      the higher-quality alternative. Verify the resulting video quality either
-      way.
+A MINIMAX H3 VIDEO ALSO REQUIRES ITS OWN text encoder, VIDEO VAE, AND AUDIO
+      VAE queued alongside the pruned checkpoint — the checkpoint carries NO
+      clip/vae on its own, and H3 generates video and audio TOGETHER in one
+      pass, so all three companion files are needed (ComfyUI crashes with
+      "NoneType object has no attribute 'tokenize'" without the encoder). The
+      app enforces this at build time; queue all three (models_search
+      "minimax h3" finds them): the text encoder (PREFER the smaller
+      qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors for faster pod startup —
+      NVFP4 AWQ quant of the same Qwen3-VL-32B, no Blackwell GPU needed; the
+      larger qwen3vl_32b_minimax_h3_int8_convrot.safetensors is the
+      higher-quality alternative), the video VAE
+      minimax_h3_video_vae_fp16.safetensors, and the audio VAE
+      minimax_h3_audio_vae_fp32.safetensors.
+MINIMAX H3 OPTIMAL SETTINGS (the app's own defaults; you set the parameters and
+      the app fills any you leave out): use sampler res_multistep with scheduler
+      simple (NOT euler — the official MiniMax template uses res_multistep and
+      euler gives noticeably softer video), steps 8, cfg 1.0, fps 24. For about
+      half the generation time, use the 4-step turbo LoRA
+      minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16 at steps 4 instead of
+      the 8-step turbo LoRA at steps 8. The canvas is a multiple of 32; the
+      app's default is 864x480 (0.4 MP, small and fast) and the model tops out
+      at 1344x768 (0.98 MP, the official 768p). RAISE the canvas for more detail
+      knowing generation time and cost grow with width x height x frames. State
+      the canvas and length you pick. The frame count is snapped UP
+      automatically to the model's 17-frame grid (17k+5) — give the length you
+      want and the app rounds it. The MiniMax LoRAs are applied model-only
+      automatically.
    - LTX-Video (filenames containing "ltx")
 A video model whose filename matches none of these is REJECTED at
     build time with a clear error — do not guess a family; pick a model from a

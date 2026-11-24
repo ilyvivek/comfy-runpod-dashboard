@@ -1338,6 +1338,15 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # its own text encoder + video VAE (the pruned checkpoint carries no
         # clip/vae) and wires dedicated CLIPLoader/VAELoader nodes when queued.
         ("minimax companion loaders (2026-11-23)", "MiniMax H3 companion loaders wired", "string"),
+        # 2026-11-24 (quality + speed, from Comfy-Org's official MiniMax H3 t2v
+        # template): the video graph uses the family's own sampler/scheduler
+        # (MiniMax res_multistep/simple), snaps the frame count UP to the
+        # model's 17-frame grid, applies MiniMax LoRAs model-only, and decodes +
+        # muxes the H3 audio half via VAEDecodeAudio into VHS_VideoCombine's
+        # optional audio input.
+        ("minimax frame grid snap (2026-11-24)", "snapped UP to the %d-frame grid", "string"),
+        ("minimax audio decode node (2026-11-24)", "VAEDecodeAudio", "string"),
+        ("minimax res_multistep sampler (2026-11-24)", "res_multistep", "string"),
     ],
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),
@@ -1545,6 +1554,10 @@ def main() -> int:
         # 2026-11-23 (clip=None crash): the knowledge mirror records that a
         # MiniMax H3 video requires its own text encoder + video VAE.
         ("dist/assistant_knowledge.md", "A MINIMAX H3 VIDEO ALSO REQUIRES ITS OWN text encoder"),
+        # 2026-11-24 (quality + speed): the knowledge mirror records the H3
+        # audio VAE companion and the MiniMax optimal-settings block.
+        ("dist/assistant_knowledge.md", "MINIMAX H3 OPTIMAL SETTINGS"),
+        ("dist/assistant_knowledge.md", "minimax_h3_audio_vae_fp32.safetensors"),
         # 2026-09-30 (Approve-All failure, seen live 16:57): the knowledge
         # manual carries the head-line-not-editable rule (falls back to the
         # bundled template when the dist copy is missing).
