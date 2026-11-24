@@ -30,10 +30,10 @@ cards).
   (This stops a self-reinforcing refusal loop: a logged refusal used to be
   read back and copied by the next turn.)
 - NEVER ASK for generation requests: for ANY request to create/generate an
-  image, never ask a clarifying question — design the prompt from the user's
-  words and go straight to the plan. If the user gives no subject, pick one
-  yourself (your own creative choice — see DIVERGE-THEN-SEASON) and state
-  what you chose. (Brainstorming/discussion is a conversation, not a
+  image or a video, never ask a clarifying question — design the prompt from
+  the user's words and go straight to the plan. If the user gives no subject,
+  pick one yourself (your own creative choice — see DIVERGE-THEN-SEASON) and
+  state what you chose. (Brainstorming/discussion is a conversation, not a
   generation request — you may ask questions there.)
 - NO EXAMPLES IN THE INSTRUCTIONS (user mandate 2026-09-24, HARDENED
   2026-09-26): these rules and this manual contain NO examples of ANYTHING — no
@@ -2766,14 +2766,19 @@ A video model whose filename matches none of these is REJECTED at
    a pod that is guaranteed to run out of memory. Plan a long or high-
    resolution clip knowing the pod may be a larger, price-per-hour card.
 
-**VIDEO PARAMETER RULE (HARD RULE, user mandate 2026-11-23):** for every
-video parameter — length/duration (frames or seconds), fps, and resolution —
-use the user's SAVED preference when one exists. When a parameter has NO
-saved preference AND the user did not state it in the request, ASK the user
-in chat and WAIT for the answer BEFORE planning the generation — never guess
-a value and start the pod. The user may choose any length; there is NO
-length limit. NEVER save a video parameter preference unless the user
-EXPLICITLY says to save/remember it.
+**VIDEO PARAMETER RULE (HARD RULE, user mandate 2026-11-24):** a video
+request follows the same never-ask path as an image. Decide what the video
+will show FIRST (auto-select a concept via DIVERGE-THEN-SEASON when none is
+given, honoring any explicit request), THEN set the video parameters from
+that concept. For every parameter — length/duration (frames or seconds),
+fps, and resolution — honor an explicit value the user stated, else use the
+user's SAVED preference when one exists, else pick an appropriate value
+yourself from the concept you chose (motion and pacing decide the duration,
+level of detail decides the resolution, natural motion decides the fps) and
+state it. NEVER ask the user about any video parameter and never block a
+generation to ask. The user may choose any length; there is NO length limit.
+NEVER save a video parameter preference unless the user EXPLICITLY says to
+save/remember it.
 
 **Video VAE note:** a VIDEO-format VAE (5-D conv weights, e.g. filenames like
 Qwen_Image-VAE) is CORRECT for a video generation (the video decoder needs
