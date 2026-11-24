@@ -469,6 +469,15 @@ you HOW to apply it:
 New guidelines land in a tier ONLY after the user approves the edit. When you
 propose a new guideline, choose the tier yourself and state it in the proposal.
 
+- EVERY TASTE LINE CARRIES A TIER TAG (user mandate 2026-11-24): a line that
+  records something the user liked or disliked — a genre, kink, act, theme,
+  pose, look, or scene — is a TASTE item and takes [OCCASIONAL]; only universal
+  quality items take [ESSENTIAL]. A taste line with NO tier tag is a defect: the
+  app cannot classify it, so it is applied neither every time nor as seasoning.
+  RECORD A VERDICT ON A CATEGORY BY EDITING THE EXISTING AFFINITY LINE FOR ITS
+  FAMILY IN PLACE — add the category to that line's LIKED or DISLIKED list —
+  never by appending a new untagged sibling line. One family, one line.
+
 ## Model selection
 
 Guidelines:

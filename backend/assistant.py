@@ -2156,9 +2156,68 @@ def apply_knowledge_edit(find: str, replace: str) -> dict[str, Any]:
     return _apply_md_edit(_knowledge_path(), find, replace, "Knowledge")
 
 
+# --- Guideline write-time validator (user mandate 2026-11-24) ---------------
+# A guideline EDIT lands even when the new line is malformed: seen live
+# 2026-11-23 21:10, two affinity lines ("MILF / OLDER-WOMAN is LIKED ...",
+# "TRANS WOMEN are LIKED ...") were recorded with NO tier tag, so the app could
+# not classify them as [ESSENTIAL] or [OCCASIONAL]. This validator runs AFTER a
+# user-approved apply and only LOGS a confusion line per problem — it never
+# blocks or alters the edit (pure diagnostics; AGENTS.md §21).
+_TASTE_SIGNAL_RE = re.compile(
+    r"\b(liked|disliked|likes|dislikes|avoid|avoided|favourite|favorite|"
+    r"wanted again|affinity|affinities|prefers|preferred|enjoys|enjoyed)\b",
+    re.IGNORECASE,
+)
+_TIER_TAG_RE = re.compile(r"\[(?:ESSENTIAL|OCCASIONAL)\]")
+_LONG_GUIDELINE_CHARS = 900
+
+
+def _validate_guideline_write(replace: str, full_content: str) -> None:
+    """Log a CONFUSION line for each shape problem in an applied guideline edit.
+
+    Diagnostics only: it reports on the text THIS edit wrote (so it does not
+    re-report problems already in the file) and never changes the edit. Problems
+    detected: a taste line with no tier tag, a run-on line longer than
+    _LONG_GUIDELINE_CHARS, and a line duplicated elsewhere in the file.
+    """
+    counts: dict[str, int] = {}
+    for raw in full_content.split("\n"):
+        s = raw.strip()
+        if s.startswith("- "):
+            counts[s] = counts.get(s, 0) + 1
+    for raw in replace.split("\n"):
+        line = raw.strip()
+        if not line.startswith("- "):
+            continue
+        if not _TIER_TAG_RE.search(line) and _TASTE_SIGNAL_RE.search(line):
+            log_confusion(
+                "guidelines-write",
+                "a taste line was recorded with NO tier tag ([ESSENTIAL]/[OCCASIONAL])",
+                line[:200],
+            )
+        if len(line) > _LONG_GUIDELINE_CHARS:
+            log_confusion(
+                "guidelines-write",
+                f"a guideline line is {len(line)} chars (longer than {_LONG_GUIDELINE_CHARS}) - merge it into its family line",
+                line[:200],
+            )
+        if counts.get(line, 0) > 1:
+            log_confusion(
+                "guidelines-write",
+                "a guideline line is duplicated in the file - merge the copies",
+                line[:200],
+            )
+
+
 def apply_guidelines_edit(find: str, replace: str) -> dict[str, Any]:
     """Apply one approved find/replace edit to the guidelines memory file."""
-    return _apply_md_edit(_guidelines_path(), find, replace, "Guidelines")
+    result = _apply_md_edit(_guidelines_path(), find, replace, "Guidelines")
+    if result.get("ok"):
+        try:
+            _validate_guideline_write(replace, _guidelines_path().read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.warning("[Assistant] Guideline write validation could not run: %s", exc)
+    return result
 
 
 def _apply_md_edit(path: Path, find: str, replace: str, label: str) -> dict[str, Any]:
@@ -2721,6 +2780,11 @@ The user's guidelines file (injected below) tags every preference with a tier. R
   can steer taste instantly.
 - New guidelines land in a tier ONLY via user approval (edit diff card, target: guidelines). If you are unsure
   which tier a preference belongs in, ASK the user in chat.
+- WRITING A NEW TASTE LINE (user mandate 2026-11-24): every line that records something the user liked or
+  disliked MUST start with a tier tag — a category verdict (a genre, kink, act, theme, pose, or look) is
+  [OCCASIONAL], never untagged. Record it by EDITING the existing affinity line for that family in place (add
+  the category to that line's LIKED or DISLIKED list); NEVER append a new untagged sibling line. One family,
+  one line.
 
 MONEY RULE (absolute): you NEVER offer to add funds or change billing — the user adds balance manually \
 on provider websites. Refuse any request to spend money.

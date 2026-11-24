@@ -571,6 +571,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("reference-picture rules (2026-10-02)", "THE PASS-OR-FAIL TEST FOR ANY PICTURE OF PEOPLE", "string"),
         ("multi-person rule (2026-10-02)", "AN ATTACHED PICTURE PLACES THE FACE, NOT THE BODY", "string"),
         ("people-list action field (2026-10-02)", "face_identities", "string"),
+        # 2026-11-24: the guideline write-time validator logs a CONFUSION when an
+        # approved guideline edit writes an untagged taste line, a run-on line, or
+        # a duplicate; the LIVE Tier 0 now requires a tier tag on every taste line.
+        ("guideline write validator (2026-11-24)", "a taste line was recorded with NO tier tag", "string"),
+        ("taste-line tier rule in Tier 0 (2026-11-24)", "WRITING A NEW TASTE LINE", "string"),
         ("usage accumulate (2026-10-02)", "_add_usage", "name"),
         ("stream usage request (2026-10-02)", "include_usage", "string"),
         # 2026-10-02 (Mods_to_make.md line 25): opt-in thinking history.
@@ -1347,6 +1352,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("minimax frame grid snap (2026-11-24)", "snapped UP to the %d-frame grid", "string"),
         ("minimax audio decode node (2026-11-24)", "VAEDecodeAudio", "string"),
         ("minimax res_multistep sampler (2026-11-24)", "res_multistep", "string"),
+        # 2026-11-24 (image-to-video, user mandate): a reference picture attached
+        # to a MiniMax H3 video is wired to the video node's first_frame input.
+        ("minimax first_frame image-to-video (2026-11-24)", "wired as first_frame", "string"),
     ],
     "backend.recipe_autocomplete": [
         ("resolver civitai.red variant step (2026-09-23)", "civitai.red variant of the old URL", "string"),
@@ -1558,6 +1566,9 @@ def main() -> int:
         # audio VAE companion and the MiniMax optimal-settings block.
         ("dist/assistant_knowledge.md", "MINIMAX H3 OPTIMAL SETTINGS"),
         ("dist/assistant_knowledge.md", "minimax_h3_audio_vae_fp32.safetensors"),
+        # 2026-11-24 (image-to-video): the knowledge mirror states a MiniMax H3
+        # video can start from an attached reference picture (its first frame).
+        ("dist/assistant_knowledge.md", "IMAGE-TO-VIDEO (user mandate 2026-11-24)"),
         # 2026-09-30 (Approve-All failure, seen live 16:57): the knowledge
         # manual carries the head-line-not-editable rule (falls back to the
         # bundled template when the dist copy is missing).
