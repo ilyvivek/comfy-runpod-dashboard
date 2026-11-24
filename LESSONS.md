@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-23** - GUIDELINE MEMORY-WRITE HARDENING (Fixed 2 untagged affinity lines; added a taste-tier rule to both guidelines files + Tier 0 and a non-blocking guideline write-time validator; rebuilt+verified the exe; manually re-applied the dropped open-questions edit.)
 - **2026-11-23** - MINIMAX H3 VIDEO QUALITY + SPEED (Prefer the nvfp4 text encoder (quality confirmed comparable). Align the hand-built MiniMax video graph with Comfy-Org's official t2v template: res_multistep/simple sampler, frames snapped UP to the 17k+5 grid, LoRAs applied model-only, audio VAE + VAEDecodeAudio muxed into VHS_VideoCombine's audio input; MiniMax default canvas 864x480; add the official 4-step turbo LoRA. Exe rebuilt, RESULT: ALL MARKERS IN BUNDLE. Pending user verification.)
 - **2026-11-21** - Realism & experiment engineering round (2026-11-21) (Root-caused the realism decline (template collapse + reduced experiment fetch set + half-applied recordings), shipped the photograph-first prompt skeleton, made experiments run as normal generation plus one variable, added record-everywhere rules, and set the 12-step settled default.)
 - **2026-11-21** - RUNPOD REST V1->V2 MIGRATION (v1 retired 2026-11-15) (App migrated to api.runpod.io/v2; live-verified template round-trip; user's 7-image run succeeded; exe rebuilt + pushed 22472bf; real cost .046493 / 47 steps / in 587,587 / out 26,883 / reason 58,571 / cacheR 6,685,184 / cacheW 0 / hit 91.9%)
@@ -42,6 +43,9 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A find/replace edit aimed at open_questions renders an EMPTY card and is DROPPED - the queue needs the structured op/section/kind/text shape, never find/replace**
+- **A taste line recorded WITHOUT a tier tag is unclassifiable - the app can neither apply it every time nor draw it as seasoning**
+- **backend/assistant.py often carries unrelated uncommitted user WIP - stage explicit paths or splice foreign hunks aside; a blanket commit sweeps it**
 - **MINIMAX H3 VIDEO GRAPH IS HAND-BUILT: diff backend/recipe_library.py's video branch against Comfy-Org's official video_minimax_h3_t2v.json before trusting it (res_multistep/simple, frames snapped to 17k+5, LoRAs model-only, audio VAE + VAEDecodeAudio into VHS_VideoCombine's audio input).**
 - **THE NEW-CHAT CONTINUATION PARAGRAPH MUST BE OUTPUT IN ONE FENCED CODE BLOCK (user mandate 2026-11-24) - a prose hand-off is hard to copy.**
 - **REWORDED LINES MUST KEEP VERIFY-MARKER SUBSTRINGS CONTIGUOUS (or update the marker in the same edit pass) - a reworded 'CONFIRMED REALISM LoRA' line broke the bundle verify**
@@ -178,4 +182,7 @@ REAL COST: .046493 / 47 steps / in 587,587 / out 26,883 / reason 58,571 / cacheR
 
 
 ## 2026-11-23 - MINIMAX H3 VIDEO QUALITY + SPEED
+
+
+## 2026-11-23 - GUIDELINE MEMORY-WRITE HARDENING
 
