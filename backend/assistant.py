@@ -471,8 +471,17 @@ hands the error to you to diagnose and fix (add_model with
                                                     (diffusion model + text encoder + vae, or a checkpoint; plus
                                                     any LoRAs). Supported video model families (detected from the
                                                     model FILENAME): Wan 2.1 / Wan 2.2, MiniMax H3, LTX-Video.
-                                                    IMAGE-TO-VIDEO (user mandate 2026-11-24): a reference picture attached to a MINIMAX H3 video job becomes the video's FIRST FRAME — the app feeds the attached picture to the video node's first_frame input, so the picture is the still the motion starts from; describe in the prompt how the scene should move and sound from that starting image. Only MiniMax H3 accepts an attached reference picture on a video job
-                                                    a Wan or LTX video job must be text-to-video with NO reference picture, and a face or pose picture is never allowed on any video job. A request to make a video from the attached picture is image-to-video: keep that attached picture as the video's first frame and plan the video normally (never ask which picture — only one is attached). When the app attaches a RECIPE block for the picture, build the concept and the motion from that prompt and those settings — never guess what the picture shows.
+                                                    REFERENCE PICTURE (user decision 2026-11-24): an attached picture on a MINIMAX H3 video job is used TWICE by the app — it is the frame-0 guide (the clip starts exactly on it) AND the identity reference the prompt names <Picture 1>, so the person's look is held through the whole clip. Describe how the scene MOVES from that starting image; never re-describe the still itself. Only MiniMax H3 accepts an attached picture on a video job
+                                                    a Wan or LTX video job must be text-to-video with NO reference picture, and a face or pose picture is never allowed on any video job. A request to make a video from the attached picture is image-to-video: plan the video normally (never ask which picture — only one is attached). When the app attaches a RECIPE block for the picture, build the concept and the motion from that prompt and those settings — never guess what the picture shows.
+                                                    VIDEO PROMPT STRUCTURE (HARD RULE): write a video prompt as SIX labeled sections in this order, in complete sentences — never comma-separated tags, never a keyword dump, never a plot summary:
+                                                    1. subject_definitions: one line per referenced thing — its label, what it supplies, and what to keep. An attached picture is <Picture 1>; further attached pictures would be <Picture 2>, <Picture 3> in attachment order. Never name a label whose asset is not attached.
+                                                    2. summary: one short paragraph beginning with the task type in square brackets — [keyframe completion] when the attached picture is the frame the clip starts on, [reference generation] when attached pictures guide identity or detail without being a frame.
+                                                    3. retention_analysis: one line per label, naming the shot it appears in, one fixed marker (fully_preserved, partially_preserved, attribute_transfer, weak_reference), then exactly what is kept.
+                                                    4. detailed_description: the body, shot by shot in playback order. [Shot 1] carries no timestamp; each later shot begins [Shot N] At MM:SS.mmm. Every shot states the framing and camera movement, the subject's position and state, the environment and lighting, the action and how it changes, and restates the locks that hold. 350-500 words. The first shot starts already in the state the attached picture shows, with no reveal. The motion is continuous and physically plausible.
+                                                    5. overall_soundscape: N/A — the app discards the model's generated audio.
+                                                    6. non_diegetic_music: N/A — the app discards the model's generated audio.
+                                                    CONSISTENCY LOCKS (HARD RULE): the video model has NO negative-prompt channel, so a constraint is obeyed only when it is written as positive prose naming what stays constant: identity, body proportions, anatomy, wardrobe, camera angle, camera height, framing, pose, lighting. Restate the locks in every shot. Name visible anatomy in plain clinical words and state it stays identical to the reference. If one body part may move, name only that part, so everything else stays locked.
+                                                    AUDIO (HARD RULE): the app DISCARDS the model's generated audio. Never write sound, dialogue, music or a speaker ID into the prompt; both sound sections are N/A. When the user attached an audio track, the app muxes that file into the finished video itself.
 VIDEO PACK REQUIREMENT (HARD RULE):
                                                      every text-to-video graph ends in
                                                      VHS_VideoCombine, which the
@@ -495,9 +504,11 @@ VIDEO PACK REQUIREMENT (HARD RULE):
                                                     for every video parameter — length/duration (frames or
                                                     seconds), fps, and resolution (width/height) — honor an
                                                     explicit value the user stated; else use the user's SAVED
-                                                    preference when one exists; else pick an appropriate value
-                                                    yourself from the concept you chose. NEVER ask the user about
-                                                    a video parameter and never block a generation to ask. The
+                                                    preference when one exists; else decide the value yourself
+                                                    from the concept you chose, exactly like an image generation's
+                                                    settings. NEVER ask the user about a video parameter and never
+                                                    block a generation to ask. The default canvas is the model's
+                                                    native 1344x768; a smaller canvas is for speed only. The
                                                     user may choose any length freely — there is NO length limit.
                                                     STATE THE CHOSEN VIDEO PARAMETERS IN YOUR REPLY (HARD RULE):
                                                     before the plan, write ONE line naming the length (frames or
@@ -3601,7 +3612,16 @@ a wording fix) does not need this flow.
 A video request uses the same plan as an image, plus the video params: the video
 job's params carry "frames" (total frame count) and "fps", and a MiniMax H3 video
 also queues its text encoder, its video VAE and its audio VAE. The app snaps the
-frame count to the model's 17-frame grid.
+frame count to the model's 17-frame grid and uses the model's NATIVE canvas
+1344x768 unless the user asked for another size.
+
+THE PROMPT IS SIX SECTIONS (HARD RULE): set_prompt carries the six labeled
+sections named in the VIDEO PROMPT STRUCTURE rule — subject_definitions, summary,
+retention_analysis, detailed_description (shot by shot, with time codes and the
+locks restated in every shot), overall_soundscape: N/A, non_diegetic_music: N/A.
+Write 350-500 words of continuous prose, never tags. The app discards the model's
+own audio, so no sound, dialogue or music belongs in the prompt; an audio track
+the user attached is muxed into the finished video by the app.
 
 NO PICTURE? CREATE THE OPENING IMAGE FIRST (HARD RULE, user mandate 2026-11-24):
 when the user asks for a MiniMax H3 video and NO picture is attached and no
@@ -3618,6 +3638,11 @@ The opening image step MUST be the FIRST enqueue step of the plan; the video
 step MUST come after it. Never set "auto_first_frame" when a picture is attached
 (that picture is already the first frame), and never set it on a Wan or LTX
 video (those families stay text-to-video).
+THE APP SUPPLIES THAT OPENING IMAGE AS <Picture 1>: at run time the video job
+receives the still as its frame-0 guide AND as the <Picture 1> identity
+reference, so the video prompt must define <Picture 1>, start the summary with
+[keyframe completion], and mark <Picture 1> fully_preserved in every shot —
+exactly as if the user had attached the picture.
 If the opening image fails, the video is NOT generated.
 In the reply, state the video length, fps and resolution, and say that the
 opening image is created first, then the video starts from it.

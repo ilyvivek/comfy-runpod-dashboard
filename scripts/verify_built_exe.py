@@ -1362,15 +1362,16 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-11-24 (quality + speed, from Comfy-Org's official MiniMax H3 t2v
         # template): the video graph uses the family's own sampler/scheduler
         # (MiniMax res_multistep/simple), snaps the frame count UP to the
-        # model's 17-frame grid, applies MiniMax LoRAs model-only, and decodes +
-        # muxes the H3 audio half via VAEDecodeAudio into VHS_VideoCombine's
-        # optional audio input.
+        # model's 17-frame grid, and applies MiniMax LoRAs model-only.
         ("minimax frame grid snap (2026-11-24)", "snapped UP to the %d-frame grid", "string"),
-        ("minimax audio decode node (2026-11-24)", "VAEDecodeAudio", "string"),
+        # 2026-11-24 (user decision): H3's own audio is DISCARDED and the
+        # attached picture becomes the frame-0 guide + <Picture 1> reference.
+        ("minimax reference-to-video (2026-11-24)", "MiniMaxH3ReferenceToVideo", "string"),
+        ("minimax frame-0 guide anchor (2026-11-24)", "MiniMaxH3AddGuide", "string"),
         ("minimax res_multistep sampler (2026-11-24)", "res_multistep", "string"),
-        # 2026-11-24 (image-to-video, user mandate): a reference picture attached
-        # to a MiniMax H3 video is wired to the video node's first_frame input.
-        ("minimax first_frame image-to-video (2026-11-24)", "wired as first_frame", "string"),
+        # 2026-11-24 (user decision): a reference picture is wired as the
+        # frame-0 guide AND as the identity reference, never as first_frame.
+        ("minimax reference-to-video log (2026-11-24)", "wired as the", "string"),
         # 2026-11-24 (long-video segmentation, user mandate): a long H3 clip is
         # built as chained segments joined into one mp4 inside one graph.
         ("minimax long-video stitch graph (2026-11-24)", "Built a LONG-VIDEO workflow", "string"),
@@ -1590,9 +1591,12 @@ def main() -> int:
         # audio VAE companion and the MiniMax optimal-settings block.
         ("dist/assistant_knowledge.md", "MINIMAX H3 OPTIMAL SETTINGS"),
         ("dist/assistant_knowledge.md", "minimax_h3_audio_vae_fp32.safetensors"),
-        # 2026-11-24 (image-to-video): the knowledge mirror states a MiniMax H3
-        # video can start from an attached reference picture (its first frame).
-        ("dist/assistant_knowledge.md", "IMAGE-TO-VIDEO (user mandate 2026-11-24)"),
+        # 2026-11-24 (video quality): the attached picture is the frame-0 guide AND
+        # the <Picture 1> identity reference, and the six-section prompt rule plus
+        # the discarded H3 audio are stated in the knowledge mirror.
+        ("dist/assistant_knowledge.md", "REFERENCE PICTURE (user decision 2026-11-24)"),
+        ("dist/assistant_knowledge.md", "PROMPT STRUCTURE — SIX SECTIONS (HARD RULE, user decision 2026-11-24)"),
+        ("dist/assistant_knowledge.md", "the app discards the model's generated audio"),
         # 2026-11-24 (image-to-video from a generated image): the Animate button
         # text (frontend, bundled as data) and the instruction that maps that
         # request to the video's first frame (knowledge mirror).

@@ -2752,14 +2752,14 @@ enqueue_generation) with THREE differences:
    retry.
 3. **Model set:** the same required-set rules apply — a diffusion model
    REQUIRES its text encoder AND vae queued; or a full checkpoint alone.
-   LoRAs are optional. IMAGE-TO-VIDEO (user mandate 2026-11-24): a reference
-   picture attached to a MINIMAX H3 video job becomes the video's FIRST FRAME —
-   the app feeds the attached picture to the video node's first_frame input, so
-   the picture is the still the motion starts from; describe in the prompt how
-   the scene should move and sound from that starting image. Only MiniMax H3
-   accepts an attached reference picture on a video job; a Wan or LTX video must
+   LoRAs are optional. REFERENCE PICTURE (user decision 2026-11-24): an
+   attached picture on a MINIMAX H3 video job is wired TWICE by the app — as
+   the frame-0 guide (the clip starts exactly on it) and as the `<Picture 1>`
+   identity reference, so the person's look is held through the whole clip.
+   Describe how the scene MOVES from that image; never re-describe the still.
+   Only MiniMax H3 accepts a picture on a video job; a Wan or LTX video must
    be text-to-video with NO reference picture, and a face or pose picture is
-   never allowed on any video job. A request to make a video from the attached picture is image-to-video: keep that attached picture as the video's first frame and plan the video normally (never ask which picture — only one is attached). When the app attaches a RECIPE block for the picture, build the concept and the motion from that prompt and those settings — never guess what the picture shows.
+   never allowed on any video job. A request to make a video from the attached picture is image-to-video: plan the video normally (never ask which picture — only one is attached). When the app attaches a RECIPE block for the picture, build the concept and the motion from that prompt and those settings — never guess what the picture shows.
 
 3b. **NO PICTURE? CREATE THE OPENING IMAGE FIRST (HARD RULE, user mandate 2026-11-24):**
    when the user asks for a MiniMax H3 video and NO picture is attached and no
@@ -2777,6 +2777,44 @@ enqueue_generation) with THREE differences:
    attached (that picture is already the first frame), and never set it on a Wan
    or LTX video (those families stay text-to-video). If the opening image fails,
    the video is NOT generated.
+   THE APP SUPPLIES THAT OPENING IMAGE AS `<Picture 1>`: at run time the video
+   job receives the still as its frame-0 guide AND as the `<Picture 1>` identity
+   reference, so the video prompt must define `<Picture 1>`, start the summary
+   with `[keyframe completion]`, and mark `<Picture 1>` fully_preserved in every
+   shot — exactly as if the picture had been attached.
+
+3c. **PROMPT STRUCTURE — SIX SECTIONS (HARD RULE, user decision 2026-11-24):**
+   the video prompt is written as six labeled sections in this order, in
+   complete sentences — never comma-separated tags, never a keyword dump, never
+   a plot summary:
+   - subject_definitions — one line per referenced thing: its label, what it
+     supplies, and what to keep. The attached picture is `<Picture 1>`; further
+     attached pictures take `<Picture 2>`, `<Picture 3>` in attachment order.
+     Never name a label whose asset is not attached.
+   - summary — one short paragraph beginning with the task type in square
+     brackets: `[keyframe completion]` when the attached picture is the frame
+     the clip starts on, `[reference generation]` when attached pictures guide
+     identity or detail without being a frame.
+   - retention_analysis — one line per label: the shot it appears in, one fixed
+     marker (fully_preserved, partially_preserved, attribute_transfer,
+     weak_reference), then exactly what is kept.
+   - detailed_description — the body, shot by shot in playback order. `[Shot 1]`
+     carries no timestamp; each later shot begins `[Shot N] At MM:SS.mmm`. Every
+     shot states the framing and camera movement, the subject's position and
+     state, the environment and lighting, the action and how it changes, and
+     restates the consistency locks that hold. 350-500 words. The first shot
+     starts already in the state the attached picture shows, with no reveal.
+   - overall_soundscape — N/A (the app discards the model's generated audio).
+   - non_diegetic_music — N/A (the app discards the model's generated audio).
+   CONSISTENCY LOCKS: the video model has NO negative-prompt channel, so a
+   constraint is obeyed only when it is written as positive prose naming what
+   stays constant: identity, body proportions, anatomy, wardrobe, camera angle,
+   camera height, framing, pose, lighting. Restate the locks in every shot.
+   Name visible anatomy in plain clinical words and state it stays identical to
+   the reference. If one body part may move, name only that part.
+   AUDIO: never write sound, dialogue, music or a speaker ID in the prompt —
+   the app discards the generated audio and muxes the user's attached track
+   into the finished video itself.
 
 4. **Supported video families** (detected from the model FILENAME, like the
    Krea-2 reclassification):
@@ -2804,9 +2842,9 @@ MINIMAX H3 OPTIMAL SETTINGS (the app's own defaults; you set the parameters and
       half the generation time, use the 4-step turbo LoRA
       minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16 at steps 4 instead of
       the 8-step turbo LoRA at steps 8. The canvas is a multiple of 32; the
-      app's default is 864x480 (0.4 MP, small and fast) and the model tops out
-      at 1344x768 (0.98 MP, the official 768p). RAISE the canvas for more detail
-      knowing generation time and cost grow with width x height x frames. State
+      app's default is 1344x768 (the official 768p canvas, just over 1 MP) and
+      864x480 is the small fast option for drafts. RAISE nothing for quality —
+      the default is already the model's native canvas. State
       the canvas and length you pick. The frame count is snapped UP
       automatically to the model's 17-frame grid (17k+5) — give the length you
       want and the app rounds it. The MiniMax LoRAs are applied model-only

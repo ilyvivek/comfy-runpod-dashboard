@@ -1420,10 +1420,10 @@ def validate_ai_resolution(
         w = h = 0
     if w > 0 and h > 0:
         # VIDEO CANVASES (2026-11-24, seen live): a video family's canvas is
-        # legitimately SMALL (H3's default is 864x480 = 0.4 MP), so the 2 MP
-        # IMAGE minimum must NOT apply to it — only the multiple-of-16 rule. The
-        # image minimum silently inflated an 864x480 video request to the model's
-        # 2048x1152, which made the video needless larger and slower.
+        # legitimately SMALLER than an image's (H3's native canvas is 1344x768,
+        # just over 1 MP), so the 2 MP IMAGE minimum must NOT apply to it — only
+        # the multiple-of-16 rule. The image minimum silently inflated a video
+        # request to 2048x1152, which made the video needlessly larger and slower.
         _is_video = bool(_detect_video_family([str((model or {}).get("filename") or "")]))
         _min_px = 65_536 if _is_video else MIN_AI_RESOLUTION_PIXELS
         if w % RESOLUTION_DIMENSION_MULTIPLE == 0 and h % RESOLUTION_DIMENSION_MULTIPLE == 0 and (w * h) >= _min_px:
@@ -1471,9 +1471,10 @@ _VIDEO_FAMILY_DEFAULTS: dict[str, dict[str, Any]] = {
     # res_multistep sampler with the simple scheduler (the template's own
     # KSamplerSelect + BasicScheduler defaults — euler gives noticeably softer
     # video), and a 17-frame temporal block (lengths snap to 17k+5, min 5).
-    # Default canvas is 0.4 MP (864x480), small and fast; the agent may raise it.
+    # Default canvas is the model's NATIVE 1344x768 (user decision 2026-11-24:
+    # quality first — 864x480 threw away detail). The agent may lower it for speed.
     "minimax": {
-        "width": 864, "height": 480, "fps": 24, "step": 32, "clip_type": "minimax",
+        "width": 1344, "height": 768, "fps": 24, "step": 32, "clip_type": "minimax",
         "sampler": "res_multistep", "scheduler": "simple",
         "frame_block": 17, "frame_offset": 5, "frame_min": 5,
     },
@@ -1579,8 +1580,9 @@ def build_workflow_from_models(
         if face_swap_reference or control_reference:
             raise ValueError(
                 "A face-swap or pose/control picture cannot be attached to a video job. Only a plain "
-                "reference picture works on a video, and only for MiniMax H3 (it becomes the first "
-                "frame). Remove the face/control picture from the video job and retry."
+                "reference picture works on a video, and only for MiniMax H3 (it is wired as the "
+                "frame-0 guide plus the <Picture 1> identity reference). Remove the face/control "
+                "picture from the video job and retry."
             )
         if reference_image and _video_family != "minimax":
             raise ValueError(
@@ -1905,41 +1907,56 @@ def build_workflow_from_models(
             # CLIPTextEncode); it builds the latent itself (joint video+audio,
             # 24 fps, 17k+5 grid).
             _mm_i2v = bool(reference_image)
+            # IDENTITY + FIRST FRAME (user decision 2026-11-24): an attached
+            # picture is used TWICE — as the `<Picture 1>` reference that holds
+            # the person's look through every sampling step, AND as an AddGuide
+            # anchor at frame 0 so the clip starts on that exact frame. Both are
+            # stock ComfyUI H3 nodes (comfy_extras/nodes_minimax_h3.py).
             if _mm_i2v:
-                # IMAGE-TO-VIDEO (2026-11-24, user mandate): a reference picture
-                # attached to a MiniMax H3 video is the FIRST FRAME (fl2v).
-                # Verified against Comfy-Org's official video_minimax_h3_i2v
-                # template: the node's optional `first_frame` IMAGE input takes
-                # the LoadImage output DIRECTLY (no ImageScale/VAEEncode — the
-                # node builds the latent itself from width/height/length).
                 graph["20"] = {"class_type": "LoadImage", "inputs": {"image": reference_image}}
+                graph["21"] = {
+                    "class_type": "MiniMaxH3ReferenceToVideo",
+                    "inputs": {
+                        "clip": clip_ref, "vae": vae_ref, "prompt": prompt,
+                        "width": width, "height": height, "length": _frames,
+                        "ref_image_size": "match", "ref_image_1": ["20", 0],
+                    },
+                }
+                graph["22"] = {
+                    "class_type": "MiniMaxH3AddGuide",
+                    "inputs": {
+                        "positive": ["21", 0], "vae": vae_ref, "latent": ["21", 1],
+                        "image": ["20", 0], "frame_idx": 0,
+                    },
+                }
+                _pos, _latent = ["22", 0], ["21", 1]
                 logger.info(
-                    "[RecipeLib] MiniMax H3 image-to-video: reference picture '%s' wired as first_frame.",
+                    "[RecipeLib] MiniMax H3 reference-to-video: reference picture '%s' wired as the "
+                    "<Picture 1> reference conditioning AND as the frame-0 guide.",
                     reference_image,
                 )
-            graph["25"] = {
-                "class_type": "MiniMaxH3ImageToVideo",
-                "inputs": {
-                    "clip": clip_ref, "vae": vae_ref, "prompt": prompt,
-                    "width": width, "height": height, "length": _frames,
-                },
-            }
-            if _mm_i2v:
-                graph["25"]["inputs"]["first_frame"] = ["20", 0]
+            else:
+                graph["25"] = {
+                    "class_type": "MiniMaxH3ImageToVideo",
+                    "inputs": {
+                        "clip": clip_ref, "vae": vae_ref, "prompt": prompt,
+                        "width": width, "height": height, "length": _frames,
+                    },
+                }
+                _pos, _latent = ["25", 0], ["25", 1]
             graph["26"] = {
                 "class_type": "MiniMaxH3SigmaShift",
                 "inputs": {"model": model_ref, "shift_video": 12.0, "shift_audio": 3.0},
             }
             logger.info("[RecipeLib] MiniMax H3 sigma shift inputs set (shift_video=12.0 shift_audio=3.0).")
-            graph["27"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["25", 0]}}
-            # AUDIO DECODE (2026-11-24): H3 models video AND audio jointly in one
-            # sampling pass; decode the audio half with the audio VAE and mux it
-            # into the MP4 via VHS_VideoCombine's optional `audio` input (verified
-            # in the VideoHelperSuite nodes.py, 2026-11-24). Without this the MP4
-            # is silent.
-            graph["28"] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["3", 0], "vae": ["12", 0]}}
+            graph["27"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": _pos}}
+            # H3 AUDIO IS DISCARDED (user decision 2026-11-24): H3 samples its
+            # audio half together with the video (that cannot be switched off),
+            # but the app does NOT decode it and does NOT mux it — the MP4 is
+            # silent on purpose. A real soundtrack will come from the AddGuide
+            # audio anchor (tracked in Mods_to_make.md, Later).
             model_ref = ["26", 0]
-            _pos, _neg, _latent = ["25", 0], ["27", 0], ["25", 1]
+            _neg = ["27", 0]
             # LONG-VIDEO SEGMENTATION (2026-11-24, user mandate): when the app
             # planned a per-segment frame count SMALLER than the whole clip
             # (see backend/video_segments.plan_segment_frames), the clip is
@@ -1964,36 +1981,55 @@ def build_workflow_from_models(
                 _total = _n * _seg
                 _prev_img_ref = ["20", 0] if _mm_i2v else None
                 _img_chain: list[Any] | None = None
-                _aud_chain: list[Any] | None = None
                 for _i in range(_n):
                     _b = 200 + _i * 10
-                    _n_i2v, _n_zero, _n_smp, _n_dec, _n_aud = (
-                        str(_b), str(_b + 1), str(_b + 2), str(_b + 3), str(_b + 4),
+                    _n_src, _n_guide, _n_zero, _n_smp, _n_dec, _n_last = (
+                        str(_b), str(_b + 1), str(_b + 2), str(_b + 3), str(_b + 4), str(_b + 5),
                     )
-                    graph[_n_i2v] = {
-                        "class_type": "MiniMaxH3ImageToVideo",
-                        "inputs": {
-                            "clip": clip_ref, "vae": vae_ref, "prompt": prompt,
-                            "width": width, "height": height, "length": _seg,
-                        },
-                    }
-                    if _prev_img_ref is not None:
-                        graph[_n_i2v]["inputs"]["first_frame"] = _prev_img_ref
-                    graph[_n_zero] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": [_n_i2v, 0]}}
+                    if _mm_i2v:
+                        # Each segment keeps the identity reference (<Picture 1>)
+                        # AND is anchored on the previous segment's last frame, so
+                        # the person does not drift across segment joins.
+                        graph[_n_src] = {
+                            "class_type": "MiniMaxH3ReferenceToVideo",
+                            "inputs": {
+                                "clip": clip_ref, "vae": vae_ref, "prompt": prompt,
+                                "width": width, "height": height, "length": _seg,
+                                "ref_image_size": "match", "ref_image_1": ["20", 0],
+                            },
+                        }
+                        graph[_n_guide] = {
+                            "class_type": "MiniMaxH3AddGuide",
+                            "inputs": {
+                                "positive": [_n_src, 0], "vae": vae_ref, "latent": [_n_src, 1],
+                                "image": _prev_img_ref, "frame_idx": 0,
+                            },
+                        }
+                        _seg_pos, _seg_latent = [_n_guide, 0], [_n_src, 1]
+                    else:
+                        graph[_n_src] = {
+                            "class_type": "MiniMaxH3ImageToVideo",
+                            "inputs": {
+                                "clip": clip_ref, "vae": vae_ref, "prompt": prompt,
+                                "width": width, "height": height, "length": _seg,
+                            },
+                        }
+                        if _prev_img_ref is not None:
+                            graph[_n_src]["inputs"]["first_frame"] = _prev_img_ref
+                        _seg_pos, _seg_latent = [_n_src, 0], [_n_src, 1]
+                    graph[_n_zero] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": _seg_pos}}
                     graph[_n_smp] = {
                         "class_type": "KSampler",
                         "inputs": {
                             "seed": int(seed) + _i, "steps": _steps, "cfg": _cfg,
                             "sampler_name": sampler, "scheduler": scheduler, "denoise": 1.0,
-                            "model": model_ref, "positive": [_n_i2v, 0], "negative": [_n_zero, 0],
-                            "latent_image": [_n_i2v, 1],
+                            "model": model_ref, "positive": _seg_pos, "negative": [_n_zero, 0],
+                            "latent_image": _seg_latent,
                         },
                     }
                     graph[_n_dec] = {"class_type": "VAEDecode", "inputs": {"samples": [_n_smp, 0], "vae": vae_ref}}
-                    graph[_n_aud] = {"class_type": "VAEDecodeAudio", "inputs": {"samples": [_n_smp, 0], "vae": ["12", 0]}}
                     if _img_chain is None:
                         _img_chain = [_n_dec, 0]
-                        _aud_chain = [_n_aud, 0]
                     else:
                         _ib = str(500 + _i)
                         graph[_ib] = {
@@ -2001,14 +2037,7 @@ def build_workflow_from_models(
                             "inputs": {"image1": _img_chain, "image2": [_n_dec, 0]},
                         }
                         _img_chain = [_ib, 0]
-                        _ab = str(600 + _i)
-                        graph[_ab] = {
-                            "class_type": "AudioConcat",
-                            "inputs": {"audio1": _aud_chain, "audio2": [_n_aud, 0], "direction": "after"},
-                        }
-                        _aud_chain = [_ab, 0]
                     if _i < _n - 1:
-                        _n_last = str(_b + 5)
                         graph[_n_last] = {
                             "class_type": "ImageFromBatch",
                             "inputs": {"image": [_n_dec, 0], "batch_index": -1, "length": 1},
@@ -2024,13 +2053,12 @@ def build_workflow_from_models(
                         "format": "video/h264-mp4",
                         "pingpong": False,
                         "save_output": True,
-                        "audio": _aud_chain,
                     },
                 }
                 logger.info(
                     "[RecipeLib] Built a LONG-VIDEO workflow: %d H3 segment(s) of %d frame(s) "
-                    "(requested %d, delivered %d) chained last-frame->first-frame; frames+audio "
-                    "concatenated and written as ONE mp4.",
+                    "(requested %d, delivered %d) chained last-frame->first-frame; frames "
+                    "concatenated and written as ONE silent mp4 (H3 audio discarded).",
                     _n, _seg, _frames, _total,
                 )
                 return graph
@@ -2086,9 +2114,13 @@ def build_workflow_from_models(
             },
         }
         if _video_family == "minimax":
-            # Mux the decoded H3 audio into the MP4 (the node's optional `audio`
-            # input; it writes <name>-audio.mp4 which the /view downloader fetches).
-            graph["9"]["inputs"]["audio"] = ["28", 0]
+            # H3 AUDIO IS NOT MUXED (user decision 2026-11-24): the model's own
+            # audio is discarded. A user-attached track is muxed into the
+            # downloaded MP4 by backend.audio_tracks after the pod finishes.
+            logger.info(
+                "[RecipeLib] MiniMax H3: the MP4 is written SILENT (the model's own audio is discarded); "
+                "a user-attached audio track is muxed in after download.",
+            )
         _mode_label = "IMAGE-TO-VIDEO" if reference_image else "TEXT-TO-VIDEO"
         logger.info(
             "[RecipeLib] Built a %s %s workflow: diffusion=%s checkpoint=%s text_encoder=%s vae=%s, %d LoRA(s), %dx%d, %d frame(s) @ %.1f fps, steps=%s, cfg=%s, sampler=%s/%s.",

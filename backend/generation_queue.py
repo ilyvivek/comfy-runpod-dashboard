@@ -75,6 +75,9 @@ class GenerationJob:
     # REFERENCE IMAGE (user request 2026-10-02): the stored filename of a
     # reference picture to start from (img2img). "" = normal text2img.
     reference_image: str = ""
+    # AUDIO TRACK (user decision 2026-11-24): the stored filename of an audio
+    # file the app muxes into the finished VIDEO. "" = silent video.
+    reference_audio: str = ""
     # FACE REFERENCE (Stage 2, user request 2026-10-02): the stored filename of
     # a picture whose FACE is swapped onto the generated image (ReActor
     # post-process). "" = no face swap.
@@ -111,6 +114,7 @@ class GenerationJob:
             "finished_at": self.finished_at,
             "run_id": self.run_id,
             "reference_image": self.reference_image,
+            "reference_audio": self.reference_audio,
             "face_reference": self.face_reference,
             "face_identities": list(self.face_identities),
             "control_reference": self.control_reference,
@@ -162,6 +166,7 @@ class GenerationQueue:
         workflow: str = "",
         run_id: str = "",
         reference_image: str = "",
+        reference_audio: str = "",
         face_reference: str = "",
         control_reference: str = "",
         face_identities: list[str] | None = None,
@@ -190,6 +195,7 @@ class GenerationQueue:
             workflow=str(workflow or ""),
             run_id=str(run_id or ""),
             reference_image=str(reference_image or ""),
+            reference_audio=str(reference_audio or ""),
             face_reference=str(face_reference or ""),
             control_reference=str(control_reference or ""),
             face_identities=_identities,
@@ -684,6 +690,34 @@ class GenerationQueue:
             raise RuntimeError(str(outcome.get("error") or "Generation failed."))
 
         job.output_files = [str(p) for p in (outcome.get("files") or [])]
+        # AUDIO MUX (user decision 2026-11-24): the app never keeps the video
+        # model's own audio. When the user attached a track, replace the clip's
+        # (absent) audio with that file — video stream copied untouched. A mux
+        # failure keeps the silent clip and is logged loudly, never fatal.
+        if job.reference_audio and job.output_files:
+            try:
+                from pathlib import Path as _MuxPath
+                from backend.audio_tracks import audio_track_path, mux_audio_into_video
+                _track = audio_track_path(job.reference_audio)
+                if not _track:
+                    raise RuntimeError(f"audio track '{job.reference_audio}' is not in the local store")
+                _videos = [f for f in job.output_files if str(f).lower().endswith(".mp4")]
+                if not _videos:
+                    logger.warning(
+                        "[GenQueue] Job %s has an audio track but produced no .mp4 output — nothing to mux.",
+                        job.job_id,
+                    )
+                for _v in _videos:
+                    logger.info(
+                        "[GenQueue] Job %s: muxing the user's track '%s' into '%s'.",
+                        job.job_id, job.reference_audio, _v,
+                    )
+                    mux_audio_into_video(_MuxPath(_v), _track)
+            except Exception as exc:
+                logger.error(
+                    "[GenQueue] Job %s: AUDIO MUX FAILED (%s) — the clip stays silent.",
+                    job.job_id, exc,
+                )
         job.status = "done"
         job.finished_at = time.time()
         logger.info(

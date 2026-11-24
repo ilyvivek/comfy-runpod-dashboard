@@ -44,6 +44,9 @@ const state = {
     // with every agent run so the generator starts from it (img2img).
     referenceImage: "",
     referenceDenoise: 0.6,
+    // AUDIO TRACK (user decision 2026-11-24): the stored filename of an audio
+    // file the app muxes into the finished video. "" = the video is silent.
+    referenceAudio: "",
     // FACE IDENTITIES (user request 2026-10-02, "images with other people"): the
     // ORDERED list of people to place in the image. Order = face slot, so [a,b]
     // puts person a on the first face and person b on the second face.
@@ -437,6 +440,54 @@ async function deleteReferenceImage(filename) {
     } catch (err) {
         toast(`Delete failed: ${err?.message || err}`, "error");
     }
+}
+
+/* ---------------- Audio track (user decision 2026-11-24) ----------------
+   The user attaches a real audio file; the app muxes it into the finished
+   video and discards the video model's own generated audio. */
+function updateAudioChip() {
+    const chip = $("assistant-audio-chip");
+    if (!chip) return;
+    const name = state.referenceAudio || "";
+    chip.hidden = !name;
+    const label = $("assistant-audio-name");
+    if (label) label.textContent = name ? `🎵 ${name}` : "";
+}
+
+async function uploadAudioTrack(file) {
+    if (!file) return;
+    try {
+        const buf = await file.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+            bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        }
+        const res = await api("/api/audio-tracks", {
+            method: "POST",
+            body: JSON.stringify({ filename: file.name, data_base64: btoa(bin) }),
+        });
+        if (!res || !res.filename) throw new Error((res && res.error) || "upload failed");
+        state.referenceAudio = res.filename;
+        updateAudioChip();
+        log(`Audio track attached: ${res.filename} (it will be muxed into the next video).`, "ok");
+    } catch (err) {
+        toast(`Audio upload failed: ${err?.message || err}`, "error");
+    }
+}
+
+function initAudioTrack() {
+    const btn = $("assistant-audio-btn");
+    const file = $("assistant-audio-file");
+    if (btn && file) btn.addEventListener("click", () => file.click());
+    if (file) file.addEventListener("change", () => { uploadAudioTrack(file.files && file.files[0]); file.value = ""; });
+    const clr = $("assistant-audio-clear");
+    if (clr) clr.addEventListener("click", () => {
+        state.referenceAudio = "";
+        updateAudioChip();
+        log("Audio track removed — the next video will be silent.", "ok");
+    });
+    updateAudioChip();
 }
 
 function initReferenceImage() {
@@ -11183,6 +11234,9 @@ async function init() {
                     // FACE IDENTITIES: the ORDERED people to place in the image.
                     ...(state.referenceMode === "person" && (state.referenceIdentities || []).length
                         ? { face_identities: [...state.referenceIdentities] } : {}),
+                    // AUDIO TRACK (user decision 2026-11-24): the app muxes it
+                    // into the next video; the model's own audio is discarded.
+                    ...(state.referenceAudio ? { reference_audio: state.referenceAudio } : {}),
                 }),
             });
             pendingAssistantImageData = null;
@@ -11559,6 +11613,9 @@ async function init() {
                             // into the run's face_reference when no face chip is
                             // set, so a character's face is applied automatically.
                             active_character: activeCharacterId || "",
+                            // AUDIO TRACK (user decision 2026-11-24): the app
+                            // muxes this file into any video this run generates.
+                            reference_audio: state.referenceAudio || "",
                         }),
                     });
                     if (res && res.run_id) {
@@ -11708,6 +11765,8 @@ async function init() {
     $("assistant-send").addEventListener("click", sendAssistantMessage);
     // REFERENCE IMAGE (user request 2026-10-02): wire the picker + chip.
     initReferenceImage();
+    // AUDIO TRACK (user decision 2026-11-24): wire the attach button + chip.
+    initAudioTrack();
     // TRAIN A PERSON (Stage 3, 2026-10-02): wire the training window.
     initTraining();
     // PERSON BUILDER (Stage 5, 2026-10-02): wire the create-a-person window.
