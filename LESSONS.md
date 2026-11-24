@@ -45,6 +45,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **The close-out script stages EVERY path in --files and commits it, so listing a code file (e.g. frontend/app.js) sweeps a CONCURRENT writer uncommitted hunks into your close-out commit - seen live 2026-11-24 (a viewer/gallery app.js change landed in the retrospective commit)**
+- **Close-out --files must list only files whose working-copy content is entirely yours; never a file a concurrent session may have touched**
 - **Approve All silently skips any card whose render path returns BEFORE _applyAll is assigned (open_questions and model-append cards) - seen live 2026-11-24**
 - **The open_questions edit is the structured form only: op add/remove, the text in the text field, never find/replace and never op append**
 - **A REFERENCE PICTURE'S CONTENT MUST BE GIVEN TO THE AI (2026-11-24): the attached-picture note named only the file, so the AI designed video concepts blind; an app-generated PNG carries its full prompt and settings, which the app now passes via recipe_for_path.**
