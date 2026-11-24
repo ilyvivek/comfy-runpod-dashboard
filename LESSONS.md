@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-23** - IMAGE-TO-VIDEO FROM GENERATED IMAGES (the animate button and the reference recipe bridge, both verified in the app; real cost $0.199394 / 86 steps / 93.7% cache hit)
 - **2026-11-23** - GUIDELINE MEMORY-WRITE HARDENING (Fixed 2 untagged affinity lines; added a taste-tier rule to both guidelines files + Tier 0 and a non-blocking guideline write-time validator; rebuilt+verified the exe; manually re-applied the dropped open-questions edit.)
 - **2026-11-23** - MINIMAX H3 VIDEO QUALITY + SPEED (Prefer the nvfp4 text encoder (quality confirmed comparable). Align the hand-built MiniMax video graph with Comfy-Org's official t2v template: res_multistep/simple sampler, frames snapped UP to the 17k+5 grid, LoRAs applied model-only, audio VAE + VAEDecodeAudio muxed into VHS_VideoCombine's audio input; MiniMax default canvas 864x480; add the official 4-step turbo LoRA. Exe rebuilt, RESULT: ALL MARKERS IN BUNDLE. Pending user verification.)
 - **2026-11-21** - Realism & experiment engineering round (2026-11-21) (Root-caused the realism decline (template collapse + reduced experiment fetch set + half-applied recordings), shipped the photograph-first prompt skeleton, made experiments run as normal generation plus one variable, added record-everywhere rules, and set the 12-step settled default.)
@@ -43,6 +44,9 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A REFERENCE PICTURE'S CONTENT MUST BE GIVEN TO THE AI (2026-11-24): the attached-picture note named only the file, so the AI designed video concepts blind; an app-generated PNG carries its full prompt and settings, which the app now passes via recipe_for_path.**
+- **background_process monitor KILLS A BUILD HERE AT ~30s (2026-11-24): run builds with start plus persistent:true and a redirected log, then poll; never re-run monitor after a kill and never start a second build.**
+- **A CONCURRENT WRITER'S git add -A SWEPT AN UNSTAGED EDIT INTO ITS COMMIT (2026-11-24, seen live): verify_built_exe.py had no diff of mine yet was in HEAD; always stage explicit paths.**
 - **A find/replace edit aimed at open_questions renders an EMPTY card and is DROPPED - the queue needs the structured op/section/kind/text shape, never find/replace**
 - **A taste line recorded WITHOUT a tier tag is unclassifiable - the app can neither apply it every time nor draw it as seasoning**
 - **backend/assistant.py often carries unrelated uncommitted user WIP - stage explicit paths or splice foreign hunks aside; a blanket commit sweeps it**
@@ -186,3 +190,14 @@ REAL COST: .046493 / 47 steps / in 587,587 / out 26,883 / reason 58,571 / cacheR
 
 ## 2026-11-23 - GUIDELINE MEMORY-WRITE HARDENING
 
+
+## 2026-11-23 - IMAGE-TO-VIDEO FROM GENERATED IMAGES
+
+WHAT WENT WELL
+- COST: three changes landed in one pass each (i2v first_frame wiring, the animate button, the recipe bridge) with one rebuild each.
+- The recipe bridge was proven by reading the reference PNG's embedded prompt and matching it to the AI's own concept wording.
+WHAT COULD HAVE BEEN OPTIMIZED
+- COST: the build orchestration - monitor killed the build three times before switching to start plus persistent plus a redirected log (now a recorded rule).
+THE MEASURE: 86 steps, in 928,527, cache-read 13,715,968, out 31,889, reasoning 82,803, 93.7% cache hit, 0.199394 USD.
+
+REAL COST: $0.199394 / 86 steps / 93.7% cache hit (user-supplied).
