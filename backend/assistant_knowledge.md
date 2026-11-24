@@ -1345,9 +1345,12 @@ or do it for a normal image, you do it for the experiment too.
 THE OPEN-QUESTIONS EDIT SHAPE IS FIXED (2026-10-02): an open_questions edit is
 ALWAYS the structured form (op "add"/"remove", a `section`, a `kind`, the
 `text`) — NEVER a find/replace; a find/replace aimed at open_questions renders
-an empty card and is discarded. And a pending approval card is LOST when the pod
-is terminated (the app clears pending cards), so an edit you proposed but the
-user did not approve is gone — fetch open_questions and re-propose it if missing.
+an empty card and is discarded. For a remove, the question's text goes in the
+`text` field — never `find` — and `section` is required; `op` is exactly the
+word "add" or the word "remove" (the word "append" is not an op and is
+rejected). And a pending approval card is LOST when the pod is terminated (the
+app clears pending cards), so an edit you proposed but the user did not approve
+is gone — fetch open_questions and re-propose it if missing.
 
 EXPERIMENTS ARE INDEPENDENT (HARD RULE, user mandate 2026-09-27): the VARIABLE
 of a batch comes from the CURRENT request + the open questions ONLY.

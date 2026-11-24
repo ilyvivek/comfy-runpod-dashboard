@@ -317,9 +317,12 @@ def _apply_open_question(op: str, section: str, kind: str, text: str) -> dict[st
     op = str(op or "add").strip().lower()
     if op == "remove":
         return _remove(section, text)
-    if op not in ("add", ""):
-        return {"ok": False, "error": f"Unknown open-question op '{op}'. Use 'add' or 'remove'."}
-    return _add(section, kind, text)
+    # ALIAS (fix 2026-11-24, seen live: the AI wrote op "append", which failed
+    # the whole add and silently dropped the idea). Treat "append" as "add" —
+    # both mean "queue a new question". Any other unknown op is still rejected.
+    if op in ("add", "append", ""):
+        return _add(section, kind, text)
+    return {"ok": False, "error": f"Unknown open-question op '{op}'. Use 'add' or 'remove'."}
 
 
 def apply_edit(

@@ -1057,6 +1057,15 @@ in their OWN file, read with the `open_questions` fetch. Two ways to explore:
   find/replace aimed at open_questions renders an EMPTY card and is thrown
   away, so the idea is lost. If you catch yourself writing find/replace for
   open_questions, stop and rewrite it as the structured form.
+- THE REMOVE AND ADD SHAPES ARE EXACT (HARD RULE, 2026-11-24, seen live: a
+  remove put the question text in the `find` field and rendered an EMPTY card,
+  and an add used the op word "append"): for a REMOVE, the question's text goes
+  in the `text` field — NEVER in `find` or `replace` — and `section` must name
+  the exact heading the question sits under; for an ADD, the new question's
+  text goes in `text` and `section` must name the exact heading it belongs
+  under. The `op` field is EXACTLY the word "add" or the word "remove"; the
+  words "append", "update", "edit" and "change" are NOT ops and the app
+  rejects them.
 - OPEN-QUESTIONS EDIT CARRIES EXACTLY FOUR FIELDS AND THE IDEA GOES IN
   `text` (HARD RULE, 2026-11-08, seen live: every future-experiment idea was
   lost because the edit used find/replace or put the idea in a field called

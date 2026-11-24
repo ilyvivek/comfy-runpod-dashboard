@@ -9084,8 +9084,14 @@ async function init() {
                 // summarize. Failed cards stay pending for individual retry.
                 let applied = 0;
                 const failures = [];
+                let skipped = 0;
                 for (const card of paneCards) {
-                    if (!pendingCards.has(card) || !card._applyAll) continue;
+                    if (!pendingCards.has(card)) continue;
+                    if (!card._applyAll) {
+                        skipped += 1;
+                        log(`Approve All SKIPPED a pending card with nothing to apply: ${card._summary || "malformed card"} — it needs an individual fix or a Deny.`, "warn");
+                        continue;
+                    }
                     try {
                         await card._applyAll();
                         applied += 1;
@@ -9094,8 +9100,8 @@ async function init() {
                         log(`Approve All item FAILED (continuing): ${err?.message || err}`, "err");
                     }
                 }
-                if (failures.length) {
-                    toast(`Approve All: ${applied} applied, ${failures.length} failed — failed cards stay for individual retry. First error: ${failures[0]}`, "error");
+                if (failures.length || skipped) {
+                    toast(`Approve All: ${applied} applied, ${failures.length} failed, ${skipped} skipped (nothing to apply — fix or deny those cards individually).${failures.length ? ` First error: ${failures[0]}` : ""}`, "error");
                 } else {
                     toast("All proposals applied.", "success");
                 }
@@ -9459,6 +9465,37 @@ async function init() {
 
         const edits = {};  // key -> getter for the edited "new" value
 
+        // BATCH-APPLY HELPER (fix 2026-11-24): the "Approve All" batch only
+        // touches cards that HAVE a card._applyAll function. The open_questions
+        // and model-append cards used to `return card` EARLY — before the
+        // generic _applyAll was assigned at the end of this function — so the
+        // batch SILENTLY skipped them (seen live: a 4-card reply applied only 1
+        // and still toasted "all applied"). This registers the card as pending
+        // and gives it a batch-apply that merges EVERY editable field —
+        // including the open_questions `text`/`op`/`section`/`kind` and the
+        // model `append` — so the batch reaches every editable card.
+        const attachBatchApply = () => {
+            pendingCards.add(card);
+            card._applyAll = async () => {
+                const actionToApply = { ...action };
+                for (const key of ["value", "url", "model_type", "find", "replace", "text", "append", "op", "section", "kind"]) {
+                    if (edits[key]) actionToApply[key] = edits[key]();
+                }
+                const result = await applyAction(actionToApply);
+                pendingCards.delete(card);
+                const status = document.createElement("div");
+                status.className = "action-status ok";
+                status.textContent = "✓ Approved and applied";
+                card.appendChild(status);
+                status.offsetHeight;
+                for (const b of card.querySelectorAll("button")) b.disabled = true;
+                for (const row of card.querySelectorAll(".action-buttons")) row.style.display = "none";
+                transcriptLines.push(`   [APPROVED: ${card._summary || describeAction(action)}]`);
+                updateActionBar();
+                return result;
+            };
+        };
+
         if (action.reason) {
             const reason = document.createElement("div");
             reason.className = "action-note";
@@ -9638,6 +9675,7 @@ async function init() {
                         (v) => applyAction({ ...action, text: v }));
                 }
                 log(`[Dashboard] Edit card rendered (open question): op=${op}, section=${section}, kind=${kind}, text=${text.length} chars.`);
+                attachBatchApply();
                 return card;
             }
             if (String(action.append || "").trim() && target.startsWith("model:")) {
@@ -9658,6 +9696,7 @@ async function init() {
                     ep.textContent = `Distills ${action.episodes.length} episode(s) — marked consumed on approval.`;
                     card.appendChild(ep);
                 }
+                attachBatchApply();
                 return card;
             }
             if (!String(action.replace || "").trim() && !action.round) {
@@ -9836,29 +9875,7 @@ async function init() {
             });
         }
 
-        pendingCards.add(card);
-        card._applyAll = async () => {
-            const actionToApply = { ...action };
-            for (const key of ["value", "url", "model_type", "find", "replace"]) {
-                if (edits[key]) actionToApply[key] = edits[key]();
-            }
-            const result = await applyAction(actionToApply);
-            pendingCards.delete(card);
-            const status = document.createElement("div");
-            status.className = "action-status ok";
-            status.textContent = "✓ Approved and applied";
-            card.appendChild(status);
-            // Force reflow to ensure the status is rendered
-            status.offsetHeight;
-            console.log(`[Dashboard] _applyAll status: ✓ Approved and applied`);
-            for (const b of card.querySelectorAll("button")) b.disabled = true;
-            // Mods_to_make.md line 9 (2026-09-27): hide the resolved card's button
-            // rows so a completed proposal never shows live-looking buttons.
-            for (const row of card.querySelectorAll(".action-buttons")) row.style.display = "none";
-            transcriptLines.push(`   [APPROVED: ${card._summary || describeAction(action)}]`);
-            updateActionBar();
-            return result;
-        };
+        attachBatchApply();
         updateActionBar();
         return card;
     }
@@ -11591,8 +11608,14 @@ async function init() {
                     // cards stay pending for individual retry.
                     let applied = 0;
                     const failures = [];
+                    let skipped = 0;
                     for (const card of actionGroup._cards) {
-                        if (!pendingCards.has(card) || !card._applyAll) continue;
+                        if (!pendingCards.has(card)) continue;
+                        if (!card._applyAll) {
+                            skipped += 1;
+                            log(`Approve All SKIPPED a pending card with nothing to apply: ${card._summary || "malformed card"} — it needs an individual fix or a Deny.`, "warn");
+                            continue;
+                        }
                         try {
                             await card._applyAll();
                             applied += 1;
@@ -11601,8 +11624,8 @@ async function init() {
                             log(`Approve All item FAILED (continuing): ${err?.message || err}`, "err");
                         }
                     }
-                    if (failures.length) {
-                        toast(`Approve All: ${applied} applied, ${failures.length} failed — failed cards stay for individual retry. First error: ${failures[0]}`, "error");
+                    if (failures.length || skipped) {
+                        toast(`Approve All: ${applied} applied, ${failures.length} failed, ${skipped} skipped (nothing to apply — fix or deny those cards individually).${failures.length ? ` First error: ${failures[0]}` : ""}`, "error");
                     } else {
                         toast("All proposals in this reply applied.", "success");
                     }

@@ -306,9 +306,11 @@ file — they are UNCONFIRMED hypotheses, kept separate from the confirmed
 guidelines here. You read them with the `open_questions` fetch (used ONLY
 when designing an experiment) and you change them with an `edit` action whose
 target is `open_questions` (a structured add or remove — no find/replace; the
-fields are op, section, kind and text). A find/replace aimed at open_questions
-is discarded, and a pending card is lost when the pod is terminated — so
-re-propose an edit the user did not approve.
+fields are op, section, kind and text). For a remove, the question's text goes
+in `text` — never `find` — and `section` is required; `op` is exactly the word
+"add" or the word "remove" (the word "append" is not an op). A find/replace
+aimed at open_questions is discarded, and a pending card is lost when the pod
+is terminated — so re-propose an edit the user did not approve.
 A normal generation never sees them. Maintain the queue actively:
 
 - Add a question whenever you notice uncertainty (thin guidelines, tentative
