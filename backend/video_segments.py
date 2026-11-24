@@ -60,11 +60,6 @@ USABLE_VRAM_FRACTION = 0.92
 # usable fraction above keeps a segmented job comfortably inside the card.
 VIDEO_HEADROOM_GB = 2.0
 
-# Below this many frames a "segment" is too short to be worth its own sampling
-# pass (more seams than value), so the clip is left in one shot and the GPU
-# floor picks a card big enough for the whole thing instead.
-MIN_SEGMENT_FRAMES = 81  # 17*4+5, ~3.4 s at 24 fps
-
 # MiniMax H3 samples on a 17k+5 frame grid (verified against the official
 # template: length = n + ((5 - n) % 17), minimum 5). Kept here so the planner
 # snaps segment lengths EXACTLY the way the graph builder snaps clip lengths.
@@ -153,7 +148,7 @@ def plan_segment_frames(
     if budget <= 0:
         logger.info(
             "[VideoSeg] The model weights (%.0f GB) leave no free room on the cheapest %.0f GB card "
-            "— keeping one shot; the GPU floor will pick a card big enough for the whole clip.",
+            "— keeping one shot; the GPU floor sizes the card for the whole clip.",
             resident, target,
         )
         return snapped_total
@@ -173,17 +168,11 @@ def plan_segment_frames(
             best = length
             break
         length -= H3_FRAME_BLOCK
-    if best < MIN_SEGMENT_FRAMES:
-        logger.info(
-            "[VideoSeg] Fitting this clip onto a %.0f GB card would need %.0f-frame pieces (below the "
-            "%d-frame minimum worth its own pass) — keeping one shot; the GPU floor will pick a bigger card.",
-            target, best, MIN_SEGMENT_FRAMES,
-        )
-        return snapped_total
-    n = max(1, int(math.ceil(snapped_total / best)))
+    seg = max(best, H3_FRAME_MIN)
+    n = max(1, int(math.ceil(snapped_total / seg)))
     logger.info(
         "[VideoSeg] Long video: targeting the %.0f GB card (%.0f GB weights + %.1f GB free room); split %d frame(s) "
         "into %d segment(s) of %d frame(s) each (delivered %d frames) so each sampler working set fits the card.",
-        target, resident, budget, snapped_total, n, best, n * best,
+        target, resident, budget, snapped_total, n, seg, n * seg,
     )
-    return best
+    return seg
