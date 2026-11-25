@@ -1600,7 +1600,10 @@ LOWEST on that criterion — the least unique, least creative, least interesting
 (the most obvious, first-idea concepts). From the TWO survivors, pick the one
 that scores HIGHEST — the most unique, creative, interesting story that tells
 the most enticing narrative — and state both survivors in one line so the
-choice is visible.
+choice is visible. LOCK THIS CHOICE: the concept pass runs on the ROUND 1
+inputs ONLY — finish and lock it BEFORE you fetch the user's taste or any
+models, and never re-open it once the taste has arrived. The taste seasons the
+locked concept; it may nudge the world but never re-chooses the concept.
 
 STEP 3 — DESIGN PASS. Build the full story/narrative/prompt from the chosen
 survivor: concrete setting, subject, action, framing, lighting, mood. Zero
@@ -1644,10 +1647,11 @@ concept is chosen, so they season the concept and never seed it.
   touch of it, or skip it. A liked setting is a nudge of atmosphere only — never
   a move to a different place, and never a rebuild of the scene. When in doubt,
   protect the novelty and leave the concept alone.
-- The concept from STEP 3 is the foundation; the seasoning sharpens and enriches
-  it and never reduces it to a plain, familiar image. The prompt you finally
-  emit must show the SEASONED result — including any second person or act the
-  seasoning added.
+- The concept is LOCKED (chosen blind, before the taste arrived); the seasoning
+  fills it in and sharpens it — it may nudge the world, but it never re-chooses
+  the concept and never reduces it to a plain, familiar image. The prompt you
+  finally emit must show the SEASONED result — including any second person or
+  act the seasoning added.
 
 STEP 5 — CONCEPT SELECTION (mandatory, in the visible reply BEFORE you request
 the model search): once the creative inputs are in and the concept is designed,

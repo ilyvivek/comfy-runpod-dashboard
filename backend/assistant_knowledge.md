@@ -1268,10 +1268,13 @@ information cap; fetchers return COMPLETE data for their scope).
 
 FETCH DISCIPLINE (HARD RULES): fetch in ROUNDS when the request needs it. For a
 generation, ROUND 1 gathers the creative inputs (technique + quality guidelines,
-NO taste); you then design the concept; the SEASONING ROUND fetches the user's
-taste (Genre & scene affinities, Mood/lighting/atmosphere, Composition & camera,
-taste_profile) ONLY AFTER the concept is chosen, so taste seasons it and never
-seeds it; ROUND 2 searches for models with a query derived from that
+NO taste); IMMEDIATELY after that round — before any other fetch — write your
+six concepts and lock the survivor. The SEASONING ROUND fetches the user's taste
+(Genre & scene affinities, Mood/lighting/atmosphere, Composition & camera,
+taste_profile) ONLY AFTER the concept is locked, in its OWN round — NEVER in the
+same round as any models_search — so taste seasons the locked concept, may nudge
+the world but never re-chooses the concept, and never seeds it; ROUND 2 searches
+for models with a query derived from that
 concept. FINAL ROUND (immediately before the plan): fetch pod_state AND
 queue_state LAST — after every model/settings fetch — so the plan is built on the
 FRESHEST app state; do this before EVERY plan you create, not just the first.
@@ -1572,7 +1575,10 @@ the reference summary):
 2. DISCARD THE LEAST UNIQUE: rank all six by how unique/creative/interesting
    the story is; discard the FOUR that score LOWEST on that criterion; pick the
    survivor that scores HIGHEST (the most unique, creative, interesting story
-   that tells the most enticing narrative); state both survivors.
+   that tells the most enticing narrative); state both survivors. LOCK the
+   choice: the concept pass runs on the ROUND 1 inputs only, finished and locked
+   BEFORE the taste or any models are fetched; the taste seasons the locked
+   concept and never re-chooses it.
 3. DESIGN PASS: build the full story/prompt from the survivor — zero
    preference influence.
 4. SEASONING PASS (preferences ON, LAST): the user's taste fetches (Genre &
