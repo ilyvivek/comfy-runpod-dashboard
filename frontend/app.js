@@ -579,7 +579,7 @@ function initReferenceImage() {
    chat-unique number and a ✕; on send they move INTO the message. The AI decides
    how each attachment is used and says so in its reply. */
 let _attachModelsCache = null;
-let _savedRefSource = null;
+let _savedRefSources = [];
 let _savedRefCats = [];
 
 function _attEsc(s) {
@@ -727,7 +727,11 @@ async function buildSavedRefMenu() {
             it.className = "attach-subitem";
             it.innerHTML = `<span class="attach-mini"><img src="/api/saved-references/${encodeURIComponent(r.filename)}" alt="" /><span>${_attEsc(r.title)}</span></span>`;
             it.title = r.description || r.title;
-            it.addEventListener("click", () => { addAttachment(r.filename, "saved", r.title, r.kind); closeAttachMenu(); });
+            it.addEventListener("click", () => {
+                const names = (Array.isArray(r.filenames) && r.filenames.length) ? r.filenames : [r.filename];
+                names.forEach((fn, i) => addAttachment(fn, "saved", names.length > 1 ? `${r.title} (${i + 1}/${names.length})` : r.title, r.kind));
+                closeAttachMenu();
+            });
             sub.appendChild(it);
         }
         row.addEventListener("mouseenter", () => { sub.hidden = false; });
@@ -761,7 +765,14 @@ function initAttachMenu() {
     const edit = $("attach-edit-refs");
     if (edit) edit.addEventListener("click", () => { closeAttachMenu(); toast("Editing saved references is coming in a later step.", "ok"); });
     const toggle = $("attach-saved-toggle");
-    if (toggle) toggle.addEventListener("mouseenter", buildSavedRefMenu);
+    const savedMenu = $("attach-saved-menu");
+    if (toggle && savedMenu) {
+        const row = toggle.closest(".attach-hassub");
+        const openSub = () => { savedMenu.hidden = false; buildSavedRefMenu(); };
+        toggle.addEventListener("mouseenter", openSub);
+        toggle.addEventListener("click", (ev) => { ev.stopPropagation(); if (savedMenu.hidden) openSub(); else savedMenu.hidden = true; });
+        if (row) row.addEventListener("mouseleave", () => { savedMenu.hidden = true; });
+    }
     initSavedRefModal();
 }
 
@@ -786,32 +797,55 @@ async function ensureSavedRefCategories() {
 function closeSavedRefModal() {
     const ov = $("savedref-overlay");
     if (ov) ov.hidden = true;
-    _savedRefSource = null;
+    _savedRefSources = [];
     const src = $("savedref-source");
     if (src) src.innerHTML = "";
-    const prev = $("savedref-preview");
-    if (prev) prev.innerHTML = '<span class="muted">Choose a source above.</span>';
+    renderSavedRefPreview();
     const st = $("savedref-status");
     if (st) st.textContent = "";
 }
 
-function setSavedRefSource(source, previewHtml) {
-    _savedRefSource = source;
+function addSavedRefSource(source, thumbHtml) {
+    const same = (s) => s.kind === source.kind && s.filename === source.filename && s.name === source.name;
+    if (source.kind !== "upload" && _savedRefSources.some(same)) {
+        _savedRefSources = _savedRefSources.filter((s) => !same(s));
+    } else {
+        _savedRefSources.push({ ...source, thumbHtml: thumbHtml || "" });
+    }
+    renderSavedRefPreview();
+}
+
+function renderSavedRefPreview() {
     const prev = $("savedref-preview");
-    if (prev) prev.innerHTML = previewHtml || '<span class="muted">Chosen.</span>';
+    if (!prev) return;
+    if (!_savedRefSources.length) { prev.innerHTML = '<span class="muted">Choose one or more sources above.</span>'; return; }
+    prev.innerHTML = `<span class="muted">${_savedRefSources.length} file(s): </span>`
+        + _savedRefSources.map((s) => `<span class="savedref-mini">${s.thumbHtml || ""}</span>`).join("");
 }
 
 async function openSavedRefModal() {
     const ov = $("savedref-overlay");
     if (!ov) return;
-    _savedRefSource = null;
+    _savedRefSources = [];
     const t = $("savedref-title"); if (t) t.value = "";
     const d = $("savedref-desc"); if (d) d.value = "";
     await ensureSavedRefCategories();
-    const prev = $("savedref-preview");
-    if (prev) prev.innerHTML = '<span class="muted">Choose a source above.</span>';
+    renderSavedRefPreview();
     const src = $("savedref-source"); if (src) src.innerHTML = "";
     ov.hidden = false;
+}
+
+async function openSavedRefModalWith(source) {
+    await openSavedRefModal();
+    if (source) addSavedRefSource(source, source.thumb ? `<img src="${source.thumb}" alt="" />` : "");
+}
+
+function viewerSaveReference() {
+    const item = (typeof galleryItems !== "undefined" && galleryItems) ? galleryItems[viewerIndex] : null;
+    if (!item) { toast("No image is open to save.", "error"); return; }
+    const name = item.name || item.filename || "";
+    if (!name) { toast("This item has no filename to save.", "error"); return; }
+    openSavedRefModalWith({ kind: "output", name });
 }
 
 async function savedRefShowGallery() {
@@ -825,13 +859,13 @@ async function savedRefShowGallery() {
     if (!imgs.length) { src.innerHTML = '<div class="attach-empty">No generated images yet.</div>'; return; }
     for (const it of imgs) {
         const name = it.name || it.filename;
+        const url = `/api/outputs/thumb?date=${encodeURIComponent(it.date || "")}&name=${encodeURIComponent(name)}`;
         const img = document.createElement("img");
-        img.src = `/api/outputs/thumb?date=${encodeURIComponent(it.date || "")}&name=${encodeURIComponent(name)}`;
+        img.src = url;
         img.title = name;
         img.addEventListener("click", () => {
-            src.querySelectorAll("img").forEach((el) => el.classList.remove("selected"));
-            img.classList.add("selected");
-            setSavedRefSource({ kind: "output", name }, `<img src="${img.src}" alt="" />`);
+            img.classList.toggle("selected");
+            addSavedRefSource({ kind: "output", name }, `<img src="${url}" alt="" />`);
         });
         src.appendChild(img);
     }
@@ -847,9 +881,8 @@ function savedRefShowAttached() {
         img.src = attachSrc(a);
         img.title = a.label;
         img.addEventListener("click", () => {
-            src.querySelectorAll("img").forEach((el) => el.classList.remove("selected"));
-            img.classList.add("selected");
-            setSavedRefSource({ kind: "reference", filename: a.filename }, `<img src="${img.src}" alt="" />`);
+            img.classList.toggle("selected");
+            addSavedRefSource({ kind: "reference", filename: a.filename }, `<img src="${img.src}" alt="" />`);
         });
         src.appendChild(img);
     }
@@ -859,12 +892,14 @@ async function saveSavedRef() {
     const title = ($("savedref-title") || {}).value || "";
     const description = ($("savedref-desc") || {}).value || "";
     const category = ($("savedref-category") || {}).value || "";
-    if (!_savedRefSource) { toast("Choose a source for the reference first.", "error"); return; }
+    if (!_savedRefSources.length) { toast("Choose at least one source for the reference.", "error"); return; }
     if (!category) { toast("Pick a category.", "error"); return; }
-    const body = { title: title.trim(), description: description.trim(), category };
-    if (_savedRefSource.kind === "upload") { body.data_base64 = _savedRefSource.data_base64; body.filename = _savedRefSource.filename; }
-    else if (_savedRefSource.kind === "output") { body.from_output = _savedRefSource.name; }
-    else { body.from_reference = _savedRefSource.filename; }
+    const sources = _savedRefSources.map((s) => {
+        if (s.kind === "upload") return { kind: "upload", filename: s.filename, data_base64: s.data_base64 };
+        if (s.kind === "output") return { kind: "output", name: s.name };
+        return { kind: "reference", filename: s.filename };
+    });
+    const body = { title: title.trim(), description: description.trim(), category, sources };
     const st = $("savedref-status");
     if (st) st.textContent = "Saving…";
     try {
@@ -888,18 +923,20 @@ function initSavedRefModal() {
     const file = $("savedref-file");
     if (up && file) up.addEventListener("click", () => file.click());
     if (file) file.addEventListener("change", async () => {
-        const f = (file.files || [])[0];
+        const chosen = Array.from(file.files || []);
         file.value = "";
-        if (!f) return;
-        const buf = await f.arrayBuffer();
-        const bytes = new Uint8Array(buf);
-        let bin = "";
-        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-        const isVid = /\.(mp4|webm|mov|mkv)$/i.test(f.name);
-        setSavedRefSource(
-            { kind: "upload", data_base64: btoa(bin), filename: f.name },
-            isVid ? `<video src="${URL.createObjectURL(f)}" muted controls></video>` : `<img src="${URL.createObjectURL(f)}" alt="" />`,
-        );
+        for (const f of chosen) {
+            const buf = await f.arrayBuffer();
+            const bytes = new Uint8Array(buf);
+            let bin = "";
+            for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+            const isVid = /\.(mp4|webm|mov|mkv)$/i.test(f.name);
+            const url = URL.createObjectURL(f);
+            addSavedRefSource(
+                { kind: "upload", data_base64: btoa(bin), filename: f.name },
+                isVid ? `<video src="${url}" muted></video>` : `<img src="${url}" alt="" />`,
+            );
+        }
     });
     const gal = $("savedref-gallery-btn");
     if (gal) gal.addEventListener("click", savedRefShowGallery);
@@ -9333,6 +9370,10 @@ async function init() {
     $("viewer-rate").addEventListener("click", viewerToggleRate);
     // ANIMATE (user mandate 2026-11-24): make a video that STARTS FROM this image.
     $("viewer-animate").addEventListener("click", viewerAnimate);
+    // SAVE AS REFERENCE (user mandate 2026-11-25): save the open image/clip as a
+    // reusable reference straight from the viewer.
+    const _vsr = $("viewer-save-ref");
+    if (_vsr) _vsr.addEventListener("click", viewerSaveReference);
     // ASK-AI PANE listeners (user mandate 2026-09-23, Mods_to_make.md "Now").
     $("viewer-ask-ai").addEventListener("click", viewerToggleAsk);
     $("ask-ai-send").addEventListener("click", sendAskAi);

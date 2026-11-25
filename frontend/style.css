@@ -4377,7 +4377,7 @@ body.resizing .topbar { transition: none; }
     background: rgba(255, 176, 32, 0.12); border: 1px solid rgba(255, 176, 32, 0.4); color: #ffd58a;
 }
 .attach-banner[hidden] { display: none; }
-.attach-wrap { position: relative; flex: 0 0 auto; }
+.attach-wrap { position: relative; flex: 0 0 auto; align-self: center; }
 .attach-plus { font-size: 18px; line-height: 1; padding: 6px 13px; font-weight: 600; }
 .attach-menu, .attach-submenu {
     position: absolute; bottom: calc(100% + 6px); left: 0; min-width: 232px;
@@ -4386,6 +4386,11 @@ body.resizing .topbar { transition: none; }
 }
 .attach-submenu { bottom: 0; left: calc(100% + 4px); }
 .attach-menu[hidden], .attach-submenu[hidden] { display: none; }
+/* HOVER BRIDGE (user report 2026-11-25): an invisible padding area covers the gap
+   between the + button and the menu (and between a menu and its submenu), so the
+   menu stays open while the mouse crosses the gap. */
+.attach-menu::after { content: ""; position: absolute; left: 0; right: 0; bottom: -12px; height: 12px; }
+.attach-submenu::after { content: ""; position: absolute; left: -10px; top: 0; bottom: 0; width: 10px; }
 .attach-item {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     width: 100%; text-align: left; padding: 8px 10px; border: none; border-radius: 8px;
@@ -4409,6 +4414,8 @@ body.resizing .topbar { transition: none; }
 .savedref-source { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 8px; max-height: 220px; overflow-y: auto; }
 .savedref-source img { width: 100%; height: 74px; object-fit: cover; border-radius: 8px; cursor: pointer; border: 1px solid rgba(255, 255, 255, 0.14); }
 .savedref-source img.selected { outline: 2px solid #6ea8ff; }
+.savedref-mini { display: inline-block; margin-right: 4px; }
+.savedref-mini img, .savedref-mini video { width: 34px; height: 34px; object-fit: cover; border-radius: 6px; vertical-align: middle; border: 1px solid rgba(255, 255, 255, 0.14); }
 .reference-modal { width: min(760px, 94vw); max-height: 86vh; }
 .reference-main { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
 .reference-upload-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

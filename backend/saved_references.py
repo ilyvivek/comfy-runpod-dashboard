@@ -161,56 +161,77 @@ def _kind_for(ext: str) -> str:
 
 
 def save_saved_reference(
-    raw: bytes,
-    original_name: str,
+    files: list[tuple[bytes, str]],
     title: str,
     description: str,
     category: str,
 ) -> dict[str, Any]:
-    """Save ONE reference (raw file bytes + its metadata). Returns {ok, reference}."""
-    if not raw:
-        return {"ok": False, "reason": "the file was empty"}
-    safe = _safe_name(original_name)
-    ext = Path(safe).suffix.lower()
-    if ext not in _ALLOWED_EXTENSIONS:
-        return {"ok": False, "reason": f"'{ext or '(none)'}' is not a supported image or video type"}
+    """Save ONE reference made of one OR MORE files + its metadata.
+
+    USER DECISION (2026-11-25): a reference may hold SEVERAL pictures (e.g.
+    several photos of one person) so the generator gets more angles to build an
+    accurate representation. `files` is a list of (raw bytes, original name).
+    Returns {ok, reference}.
+    """
+    pairs = [(raw, name) for raw, name in (files or []) if raw]
+    if not pairs:
+        return {"ok": False, "reason": "no file was given"}
     cat = str(category or "").strip()
     if cat not in CATEGORIES:
         return {"ok": False, "reason": f"'{cat}' is not one of the reference categories"}
-    stored = f"{int(time.time())}_{uuid.uuid4().hex[:6]}_{safe}"
-    path = _dir() / stored
-    try:
-        path.write_bytes(raw)
-    except OSError as exc:
-        logger.error("[SavedRefs] Could not write %s: %s", path, exc)
-        return {"ok": False, "reason": str(exc)[:200]}
+    stored_names: list[str] = []
+    stored_paths: list[Path] = []
+    kind = "image"
+    for raw, original_name in pairs:
+        safe = _safe_name(original_name)
+        ext = Path(safe).suffix.lower()
+        if ext not in _ALLOWED_EXTENSIONS:
+            _cleanup(stored_paths)
+            return {"ok": False, "reason": f"'{ext or '(none)'}' is not a supported image or video type"}
+        kind = _kind_for(ext)
+        stored = f"{int(time.time())}_{uuid.uuid4().hex[:6]}_{safe}"
+        path = _dir() / stored
+        try:
+            path.write_bytes(raw)
+        except OSError as exc:
+            _cleanup(stored_paths)
+            logger.error("[SavedRefs] Could not write %s: %s", path, exc)
+            return {"ok": False, "reason": str(exc)[:200]}
+        stored_names.append(stored)
+        stored_paths.append(path)
     entry = {
         "id": uuid.uuid4().hex[:12],
-        "title": str(title or "").strip() or safe,
+        "title": str(title or "").strip() or stored_names[0],
         "description": str(description or "").strip(),
         "category": cat,
-        "kind": _kind_for(ext),
-        "filename": stored,
+        "kind": kind,
+        "filename": stored_names[0],
+        "filenames": stored_names,
         "created_at": time.time(),
     }
     with _IO_LOCK:
         items = _read_index()
         items.append(entry)
         if not _write_index(items):
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            _cleanup(stored_paths)
             return {"ok": False, "reason": "could not update the saved-references index"}
     logger.info(
-        "[SavedRefs] Saved reference '%s' (category '%s', %s, %.1f KB) as '%s'.",
-        entry["title"], cat, entry["kind"], len(raw) / 1024.0, stored,
+        "[SavedRefs] Saved reference '%s' (category '%s', %d file(s), %s) as '%s'.",
+        entry["title"], cat, len(stored_names), kind, ", ".join(stored_names),
     )
     return {"ok": True, "reference": entry}
 
 
+def _cleanup(paths: list[Path]) -> None:
+    for p in paths:
+        try:
+            p.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def delete_saved_reference(ref_id: str) -> bool:
-    """Delete one saved reference by id (file + index entry)."""
+    """Delete one saved reference by id (all its files + index entry)."""
     key = str(ref_id or "").strip()
     if not key:
         return False
@@ -225,12 +246,14 @@ def delete_saved_reference(ref_id: str) -> bool:
                 keep.append(it)
         if removed is None:
             return False
-        p = saved_reference_path(str(removed.get("filename") or ""))
-        if p:
-            try:
-                p.unlink()
-            except OSError as exc:
-                logger.warning("[SavedRefs] Could not delete the file %s: %s", p, exc)
+        names = removed.get("filenames") or ([removed.get("filename")] if removed.get("filename") else [])
+        for n in names:
+            p = saved_reference_path(str(n or ""))
+            if p:
+                try:
+                    p.unlink()
+                except OSError as exc:
+                    logger.warning("[SavedRefs] Could not delete the file %s: %s", p, exc)
         _write_index(keep)
     logger.info("[SavedRefs] Deleted reference '%s'.", removed.get("title"))
     return True

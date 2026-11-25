@@ -3424,10 +3424,12 @@ reference; texture / material reference; inpaint / edit a region; outpaint / ext
 character consistency across a batch; multi-reference blend (several attachments with a
 role each); animate an image (image to video); first + last frame; continue / extend a
 video; motion reference video; camera-move reference; face swap through a video;
-style-transfer a video. State in your reply which use you chose for each attachment. When
-the selected model cannot see images the request is sent as TEXT ONLY — the picture is
-still used to make the image or video, but NEVER claim you saw it; plan from the user's
-words and the attachment's number.
+style-transfer a video. Style reference, colour / grade match and composition reference are
+all the START-FROM-IT use with a chosen denoise (a LOW denoise, about 0.3-0.5, for style
+and colour; a MEDIUM denoise, about 0.5-0.7, for composition). State in your reply which
+use you chose for each attachment. When the selected model cannot see images the request is
+sent as TEXT ONLY — the picture is still used to make the image or video, but NEVER claim
+you saw it; plan from the user's words and the attachment's number.
 """
 
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)

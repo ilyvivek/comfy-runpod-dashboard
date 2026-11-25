@@ -4051,9 +4051,11 @@ object / prop insertion; lighting reference; texture / material reference; inpai
 a region; outpaint / extend; character consistency across a batch; multi-reference blend
 (several attachments with a role each); animate an image (image to video); first + last
 frame; continue / extend a video; motion reference video; camera-move reference; face
-swap through a video; style-transfer a video. When the selected model cannot see images
-the request is sent as TEXT ONLY — the picture is still used to make the image or video,
-but NEVER claim you saw it; plan from the user's words and the attachment's number.
+swap through a video; style-transfer a video. Style reference, colour / grade match and
+composition reference are the START-FROM-IT use with a chosen denoise (low, about 0.3-0.5,
+for style and colour; medium, about 0.5-0.7, for composition). When the selected model
+cannot see images the request is sent as TEXT ONLY — the picture is still used to make the
+image or video, but NEVER claim you saw it; plan from the user's words and the number.
 
 REFERENCE SHEET (verified 2026-11-24): the reference picker has a "Reference
 sheet" button. The user picks two to six photos of the SAME person; the app

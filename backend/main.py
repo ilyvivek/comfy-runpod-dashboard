@@ -3256,6 +3256,57 @@ def _with_attachment_numbers_note(message: str, attachments: list) -> str:
     return f"{message}\n\n{note}"
 
 
+def _active_model_sees_images() -> bool:
+    """True when the selected AI model accepts image input."""
+    try:
+        from backend.assistant import get_active_model
+        from backend.model_catalog import get_catalog
+        m = get_catalog()._cached_model(get_active_model())
+        return bool(m and m.get("vision"))
+    except Exception:
+        return False
+
+
+def _vision_image_data(attachments: list, extra_names: list) -> list[str]:
+    """The attached pictures as data-URLs, but ONLY when the model can see images.
+
+    USER MANDATE (2026-11-25): a vision-capable model must actually SEE the
+    attached pictures, so the app sends their bytes (not just the filename).
+    Returns [] when the model is text-only or nothing readable is attached.
+    """
+    import base64 as _b64
+    from backend.reference_images import reference_image_path
+    from backend.saved_references import saved_reference_path
+    if not _active_model_sees_images():
+        return []
+    names: list[str] = []
+    for a in (attachments or []):
+        if isinstance(a, dict) and str(a.get("kind") or "image") != "video":
+            fn = str(a.get("filename") or "").strip()
+            if fn:
+                names.append(fn)
+    for n in (extra_names or []):
+        n = str(n or "").strip()
+        if n:
+            names.append(n)
+    out: list[str] = []
+    seen: set[str] = set()
+    for fn in names:
+        if fn in seen:
+            continue
+        seen.add(fn)
+        p = reference_image_path(fn) or saved_reference_path(fn)
+        if not p:
+            continue
+        try:
+            ext = p.suffix.lower()
+            mime = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
+            out.append(f"data:{mime};base64,{_b64.b64encode(p.read_bytes()).decode('ascii')}")
+        except OSError:
+            continue
+    return out
+
+
 def _with_reference_image_note(message: str, reference_image: str) -> str:
     """Append a plain-English note telling the AI a reference picture is attached.
 
@@ -3366,7 +3417,8 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
         _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image), req.attachments)
-        result = await assistant_reply(_msg, req.history, req.ui_state, req.image_data)
+        _image_data = req.image_data or _vision_image_data(req.attachments, [req.reference_image])
+        result = await assistant_reply(_msg, req.history, req.ui_state, _image_data)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
     return result
@@ -3391,7 +3443,8 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
         _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image), req.attachments)
-        async for evt in chat_stream(_msg, req.history, req.ui_state, req.image_data):
+        _image_data = req.image_data or _vision_image_data(req.attachments, [req.reference_image])
+        async for evt in chat_stream(_msg, req.history, req.ui_state, _image_data):
             yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(
@@ -4488,15 +4541,20 @@ async def reference_images_from_output(req: ReferenceFromOutputRequest) -> dict[
 
 # ------------------------------------------------------------------ Saved references (2026-11-25)
 
+class SavedReferenceSource(BaseModel):
+    """One picture/clip to store in a saved reference."""
+    kind: str = Field(default="upload", description="upload | reference | output")
+    filename: str = Field(default="", description="Original filename (upload) or a stored reference-image filename")
+    data_base64: str = Field(default="", description="Uploaded file bytes, base64-encoded")
+    name: str = Field(default="", description="A generated output filename to copy")
+
+
 class SavedReferenceCreateRequest(BaseModel):
-    """Save one picture/clip as a NAMED, categorized reference the user reuses."""
+    """Save one or MORE pictures/clips as a NAMED, categorized reference."""
     title: str = Field(default="", description="The name the user gives this reference")
     description: str = Field(default="", description="Which part of the picture is the reference")
     category: str = Field(default="", description="One of the reference categories")
-    filename: str = Field(default="", description="Original filename (for an uploaded file)")
-    data_base64: str = Field(default="", description="Uploaded file bytes, base64-encoded")
-    from_reference: str = Field(default="", description="A stored reference-image filename to copy")
-    from_output: str = Field(default="", description="A generated output filename to copy")
+    sources: list[SavedReferenceSource] = Field(default_factory=list)
 
 
 class SavedReferenceDeleteRequest(BaseModel):
@@ -4528,33 +4586,39 @@ async def saved_reference_file(filename: str):
 
 @app.post("/api/saved-references")
 async def saved_references_create(req: SavedReferenceCreateRequest) -> dict[str, Any]:
-    """Save a reference from an upload, a stored reference image, or a generated output."""
+    """Save a reference (one or more pictures/clips) from uploads, reference images, or outputs."""
+    import base64 as _b64
+    from backend.reference_images import reference_image_path
     from backend.saved_references import save_saved_reference
-    raw = b""
-    name = str(req.filename or "")
-    if str(req.from_reference or "").strip():
-        from backend.reference_images import reference_image_path
-        p = reference_image_path(req.from_reference)
-        if not p:
-            raise HTTPException(status_code=404, detail=f"Reference image '{req.from_reference}' was not found.")
-        raw = p.read_bytes()
-        name = p.name
-    elif str(req.from_output or "").strip():
-        p = _resolve_output_file(req.from_output)
+    files: list[tuple[bytes, str]] = []
+    for src in (req.sources or []):
+        kind = str(src.kind or "upload").strip().lower()
+        raw = b""
+        name = str(src.filename or "")
         try:
-            raw = p.read_bytes()
+            if kind == "reference":
+                p = reference_image_path(src.filename)
+                if not p:
+                    raise HTTPException(status_code=404, detail=f"Reference image '{src.filename}' was not found.")
+                raw = p.read_bytes()
+                name = p.name
+            elif kind == "output":
+                p = _resolve_output_file(src.name)
+                raw = p.read_bytes()
+                name = p.name
+            else:
+                raw = _b64.b64decode(src.data_base64 or "", validate=False)
+                if not name:
+                    name = "reference.png"
+        except HTTPException:
+            raise
         except OSError as exc:
-            raise HTTPException(status_code=404, detail=f"Could not read the output '{req.from_output}': {exc}")
-        name = p.name
-    else:
-        import base64 as _b64
-        try:
-            raw = _b64.b64decode(req.data_base64 or "", validate=False)
+            raise HTTPException(status_code=404, detail=f"Could not read a source file: {exc}")
         except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"Reference data was not valid base64: {exc}")
-        if not name:
-            name = "reference.png"
-    result = save_saved_reference(raw, name, req.title, req.description, req.category)
+            raise HTTPException(status_code=400, detail=f"A source was not valid: {exc}")
+        if raw:
+            files.append((raw, name))
+    result = save_saved_reference(files, req.title, req.description, req.category)
     if not result.get("ok"):
         raise HTTPException(status_code=400, detail=f"The reference could not be saved: {result.get('reason') or 'unknown'}")
     return result
