@@ -9592,6 +9592,29 @@ async function init() {
         toast("Chat cleared — starting fresh.", "success");
     });
 
+    // ---- Clear Current Generations button (report 2026-11-24) ----
+    // A DEDICATED clear for the side panel (the chat's own Clear no longer
+    // touches it). It empties the panel and closes it, but leaves a RUNNING job
+    // ALONE — the pod keeps working and its live progress card re-appears on the
+    // next progress update. The live-generation pointers are reset so a removed
+    // card is never updated after it is gone.
+    $("btn-gen-clear")?.addEventListener("click", () => {
+        const genList = $("chat-gen-list");
+        if (genList) genList.innerHTML = "";
+        const genPanel = $("chat-gen-panel");
+        if (genPanel) {
+            genPanel.classList.remove("open");
+            genPanel.setAttribute("aria-hidden", "true");
+        }
+        if (activeProgressCard && activeProgressCard.timer) clearInterval(activeProgressCard.timer);
+        activeProgressCard = null;
+        activeGenBlock = null;
+        activeAgentActionsBody = null;
+        window.__lastPlanCard = null;
+        log("Current Generations panel cleared — the running job is left alone.", "ok");
+        toast("Generations panel cleared.", "success");
+    });
+
     // ---- Multi-line input: grows to 5 lines then scrolls; Enter sends ----
     const chatInput = $("assistant-input");
     const INPUT_MAX_HEIGHT = 200;  // ~10 lines
