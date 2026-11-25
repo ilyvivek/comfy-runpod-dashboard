@@ -3963,7 +3963,6 @@ body.resizing .topbar { transition: none; }
 }
 .msg-image-menu-btn:hover { background: rgba(255, 255, 255, 0.10); border-color: rgba(255, 255, 255, 0.20); }
 .msg-image-menu-btn.starred { color: #fbbf24; border-color: rgba(251, 191, 36, 0.4); }
-.msg-image-check { width: 16px; height: 16px; accent-color: #7dd3fc; cursor: pointer; }
 
 /* ---------- Fetch receipt ---------- */
 .fetch-receipt {

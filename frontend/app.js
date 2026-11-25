@@ -5108,6 +5108,23 @@ async function openOutputFolder(name) {
     }
 }
 
+/* ATTACH A GENERATED OUTPUT TO THE CHAT (report "Menu for images in current
+   generations", 2026-11-25): the "+" button on a finished result copies the
+   output into the reference store and adds it to the chat's attachment tray, so
+   the AI can use it (refine, animate, or reference) on the next message. The
+   reference store is image-only, so this is never offered for a video. */
+async function attachOutputToChat(name) {
+    try {
+        const res = await api("/api/reference-images/from-output", { method: "POST", body: JSON.stringify({ name }) });
+        if (!res || !res.filename) throw new Error((res && res.error) || "the copy could not be made");
+        addAttachment([res.filename], "reference", name, "image");
+        log(`[Dashboard] Attached output ${name} to the chat as reference ${res.filename}.`, "ok");
+        toast("Attached to the chat — it is now in the message tray.");
+    } catch (err) {
+        toast(`Could not attach that image to the chat: ${err?.message || err}`, "error");
+    }
+}
+
 /* UPLOAD TO CIVITAI (user decision 2026-11-24): publish one image as a public
    Civitai post. The image file already carries its models/settings metadata
    (the app embeds it when it saves each image), so Civitai's own parser fills
@@ -8845,11 +8862,19 @@ function appendInlineImageCards(files, imageIds) {
         // placed OUTSIDE the image card, at the RIGHT border of the message.
         const menu = document.createElement("div");
         menu.className = "msg-image-menu";
-        const chk = document.createElement("input");
-        chk.type = "checkbox";
-        chk.className = "msg-image-check";
-        chk.title = "Select";
-        menu.appendChild(chk);
+        // ATTACH TO CHAT (report "Menu for images in current generations",
+        // 2026-11-25): the old placeholder checkbox is replaced by a "+" that
+        // drops this result into the chat's attachment tray. Images only — the
+        // reference store (the attach path) is image-only.
+        if (!isVideo) {
+            const attachBtn = document.createElement("button");
+            attachBtn.type = "button";
+            attachBtn.className = "msg-image-menu-btn";
+            attachBtn.textContent = "+";
+            attachBtn.title = "Attach to chat";
+            attachBtn.addEventListener("click", () => attachOutputToChat(name));
+            menu.appendChild(attachBtn);
+        }
         const isFav = galleryFavorites.has(name);
         const starBtn = document.createElement("button");
         starBtn.type = "button";
@@ -8863,16 +8888,28 @@ function appendInlineImageCards(files, imageIds) {
             starBtn.classList.toggle("starred", nowFav);
         });
         menu.appendChild(starBtn);
-        const folderBtn = document.createElement("button");
-        folderBtn.type = "button";
-        folderBtn.className = "msg-image-menu-btn";
-        folderBtn.textContent = "📁";
-        folderBtn.title = "Open in File Explorer";
-        folderBtn.addEventListener("click", () => openOutputFolder(name));
-        menu.appendChild(folderBtn);
+        // UPLOAD TO CIVITAI (report "Menu for images in current generations",
+        // 2026-11-25): replaces the File Explorer button. Shown for images AND
+        // videos; Civitai cannot publish videos yet, so a video click says so
+        // plainly instead of firing a doomed upload.
+        const civitaiBtn = document.createElement("button");
+        civitaiBtn.type = "button";
+        civitaiBtn.className = "msg-image-menu-btn";
+        civitaiBtn.textContent = "⬆";
+        civitaiBtn.title = isVideo
+            ? "Upload to Civitai (video posts are not supported yet)"
+            : "Upload to Civitai (creates a public post)";
+        civitaiBtn.addEventListener("click", () => {
+            if (isVideo) {
+                toast("Civitai does not support video posts yet — only still images can be published.");
+                return;
+            }
+            publishToCivitai(name);
+        });
+        menu.appendChild(civitaiBtn);
         // GALLERY MENU ACTIONS (Mods_to_make.md line 13, 2026-11-24): the inline
-        // AI-panel image menu now matches the gallery tile menu — add Save a
-        // copy and Delete from local storage alongside Open folder.
+        // AI-panel image menu matches the gallery tile menu — Save a copy and
+        // Delete from local storage.
         const saveBtn = document.createElement("button");
         saveBtn.type = "button";
         saveBtn.className = "msg-image-menu-btn";
@@ -11419,8 +11456,15 @@ async function init() {
             if (genStep) imageJobs = [genStep];
         }
         imageJobs.forEach((s, i) => {
-            const name = (conceptNames[i] && String(conceptNames[i]).trim()) || `Image ${i + 1}`;
-            card.appendChild(buildPlanImageDetails(name, s.action || {}, plan));
+            // IMAGE NAME FROM THE PLAN (report "Image names in plan", 2026-11-25):
+            // the AI's own short "post_title" field names the image, so the card
+            // reads the plan instead of scraping the reply. The old "Selected
+            // concept" parse stays only as a fallback, then a generic label.
+            const act = s.action || {};
+            const postTitle = (act.post_title && String(act.post_title).trim()) || "";
+            const conceptName = (conceptNames[i] && String(conceptNames[i]).trim()) || "";
+            const name = postTitle || conceptName || `Image ${i + 1}`;
+            card.appendChild(buildPlanImageDetails(name, act, plan));
         });
 
         // COLLAPSIBLE STEP LIST (UI refinement 2026-09-26): the steps live in a

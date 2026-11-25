@@ -1757,6 +1757,11 @@ enqueue_generation.
   or YAML "- action:" lines inside the block (seen live 2026-09-22 15:16) —
   the app flags the block as unusable and asks you to resend.
 - Multi-image requests: N enqueue_generation steps, one per image.
+- EVERY enqueue_generation step carries a TOP-LEVEL "post_title" (a sibling of
+  "params" and "models", never inside "params") — a few plain words naming that
+  image. It is the name the Proposed Plan card shows for the image AND the
+  Civitai post title, so every image in a batch gets its own short, descriptive
+  title. A step with no post_title leaves that image unnamed in the plan card.
 - The JSON-escaping rule (no literal `"` inside string values) applies to
   every string value in the block.
 - **PLAN SELF-CHECK (HARD RULE):** before you emit the block, re-read the whole
@@ -3167,8 +3172,10 @@ generations only. When queuing a video model, queue its matching video VAE.
      the FIRST image's prompt/settings; each enqueue_generation overrides).
   4. `launch_pod` — once (the app picks the GPU; sized for the largest job).
   5. `enqueue_generation` × N — one per image, each FULLY SELF-CONTAINED with
-     its OWN `models` list and its OWN `params` (prompt / negative_prompt /
-     steps / cfg / seed / sampler / scheduler / width / height).
+     its OWN `models` list, its OWN `params` (prompt / negative_prompt /
+     steps / cfg / seed / sampler / scheduler / width / height), and its OWN
+     top-level `post_title` (a few plain words naming that image — the name the
+     plan card shows and the Civitai post title).
   The queue worker runs them one after another on the SAME pod; the pod
   auto-terminates when the queue drains. Never emit `generate` steps inline
   for a multi-image request.

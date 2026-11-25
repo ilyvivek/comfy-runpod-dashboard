@@ -1336,14 +1336,17 @@ in their OWN file, read with the `open_questions` fetch. Two ways to explore:
   normal generation makes a NON-experiment image display an experiment
   prompt. Regular generations carry NO intent field at all; describe the
   image in the prompt itself, never in an intent.
-- EVERY IMAGE GENERATION CARRIES A POST TITLE (user decision 2026-11-24):
-  every enqueue_generation step (and every legacy generate step) carries a
-  top-level "post_title" field — a few plain words naming what the picture
-  shows, written for a Civitai post title. The app writes the title into the
-  image file itself and the Civitai upload button types it into the real post
-  form. Keep it short: a handful of words that name the picture. Write it for
-  EVERY generation, experiment or not; an image with no title falls back to
-  the first words of its prompt.
+- EVERY IMAGE GENERATION CARRIES A POST TITLE (user decision 2026-11-24 — HARD
+  RULE; seen live 2026-11-25 it was omitted on every logged plan): every
+  enqueue_generation step (and every legacy generate step) MUST carry a
+  TOP-LEVEL "post_title" field — a SIBLING of "params" and "models", NEVER
+  inside "params". It is a few plain words (2 to 5) naming what the picture
+  shows. This is the name the app prints on that image's row in the Proposed
+  Plan card, so it must be short and descriptive, and EVERY image in a batch
+  needs its OWN — never one shared title. The app also writes it into the image
+  file and the Civitai upload button types it into the real post form. Write it
+  for EVERY generation, experiment or not; a step with no post_title leaves
+  that image unnamed in the plan card.
 - COMPARISON TESTS MUST SHARE THE SEED (user mandate 2026-09-23): every
   A-vs-B test in a batch (model showdown, LoRA isolation, combination
   matrix) uses the IDENTICAL seed and prompt across its variants so the only
@@ -2039,6 +2042,10 @@ BLOCKS), never a placeholder.
   enqueue_generation, terminate_pod, ...). NEVER invent an action
   type — the app rejects unknown types.
 - Multi-image requests: N enqueue_generation steps, one per image.
+- EVERY enqueue_generation step carries a TOP-LEVEL "post_title" (a sibling of
+  "params" and "models", never inside "params") — a few plain words naming that
+  image. It is the name the plan card shows for the image and the Civitai post
+  title, so give each image in a batch its own short, descriptive title.
 - The JSON-escaping rule above applies to every string value in the block.
 ```
 
