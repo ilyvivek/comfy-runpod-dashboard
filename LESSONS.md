@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-25** - THE ATTACHMENT OVERHAUL (Built the chat-attachment overhaul: + nested menu, tray with chat-unique numbering that moves into the sent message, vision warning re-evaluated on model switch, multi-image saved references as ONE attachment, save-from-viewer on top, gallery picker; removed audio muxing; restricted reference uses to those actually supported (Krea-2 image uses + MiniMax H3 video uses).)
 - **2026-11-25** - Reasoning logging, auto-launch, broad-themes review (Reviewed post-fix generations (batch now spans the broad themes); added full per-round reasoning logging and app auto-launch after rebuild.)
 - **2026-11-25** - THE IMAGE-DISPLAY ROUND (Stopped the background gallery refresh; made the outputs, thumb and metadata endpoints non-blocking; result cards load at once; the viewer resolves one image and shows a 1280px preview. Exe rebuilt (ALL MARKERS IN BUNDLE), committed 6850b52.)
 - **2026-11-25** - THE REPORTS ROUND - GALLERY THUMBNAILS, PERSISTED ENDPOINT, SETTINGS WARNING (Implemented all 5 open reports: cached gallery thumbnails + paged rendering (fixes image-display lag and WebView2 CPU), server-side persistence of the model+endpoint selection (fixes the first message racing to an unselected provider), a Tier-0 settings rule + a plan-card missing-settings warning, and no default report priority. Exe rebuilt ALL MARKERS IN BUNDLE; pushed 6aa06d3.; real cost USD 0.076668 / 46 steps / 98.4% cache hit)
@@ -61,6 +62,11 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **CLEAR THE BUILD LOG BEFORE WATCHING FOR THE TERMINAL RESULT LINE - a rebuild that reuses the same build_report.log lets the watcher read the PREVIOUS build's RESULT and return early (seen live 2026-11-25, twice).**
+- **DO NOT REBUILD UNTIL THE WHOLE AGREED SCOPE IS DONE - a rebuild mid-scope forces a second build (seen live 2026-11-25, several times).**
+- **KREA-2 HAS ONLY A POSE CONTROL LORA - thedeoxen publishes depth/canny/lineart/normal control LoRAs only for MOSS-Image and FLUX, so composition-only matching is impossible on the Krea-2 recipe (verified 2026-11-25 via the HF API).**
+- **VIDEO USES MINIMAX H3, NOT KREA-2 - when trimming reference options to 'supported only', never strip the video options; video has its own model.**
+- **ATTACHMENTS SENT THE FILENAME, NOT THE PIXELS - the AI could not see an attached image; the app must send the image bytes to a vision-capable model.**
 - **A FEATURE REMEMBERED AS WORKING MAY NEVER HAVE EXISTED - verify code + full git history before believing it (the rebuild never launched the app)**
 - **AN AI-BEHAVIOR LOG CAP HIDES THE CAUSE - a 4000-char reasoning cap plus logging only the final round made the model-selection reasoning invisible**
 - **BLOCKING CPU WORK IN AN async def HANDLER FREEZES THE WHOLE SERVER - move the gallery scan, thumbnail build and metadata read to a worker thread, or one request stalls every other (2026-11-25)**
@@ -338,4 +344,7 @@ REAL COST: USD 0.076668 / 46 steps / 98.4% cache hit (user-supplied).
 
 
 ## 2026-11-25 - Reasoning logging, auto-launch, broad-themes review
+
+
+## 2026-11-25 - THE ATTACHMENT OVERHAUL
 
