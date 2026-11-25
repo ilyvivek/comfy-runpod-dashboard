@@ -483,6 +483,13 @@ propose a new guideline, choose the tier yourself and state it in the proposal.
   as a normal [OCCASIONAL] taste line in the matching affinity section, NEVER in
   Broad themes. Test before routing: could this line be a specific image
   concept? If yes, it is too specific for Broad themes.
+  IF THE USER ASKS TO ADD SOMETHING TOO SPECIFIC (user mandate 2026-11-25):
+  when the user explicitly asks to add an item to Broad themes that does NOT
+  meet the criteria, REFUSE — do not propose the Broad themes edit — and say
+  plainly that it is too specific for that list. Then OFFER to record it as a
+  normal [OCCASIONAL] taste line in the matching affinity section instead (which
+  is fetched in the later seasoning round). Never silently place a specific item
+  in Broad themes to satisfy the request.
 
 ## Broad themes (broad exploration seeds — read in ROUND 1 of a generation)
 

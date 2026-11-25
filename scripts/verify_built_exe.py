@@ -1608,6 +1608,8 @@ def main() -> int:
         ("dist/assistant_guidelines.md", "## Broad themes"),
         ("backend/assistant_guidelines.md", "## Broad themes"),
         ("dist/assistant_knowledge.md", "The Broad themes section"),
+        ("dist/assistant_guidelines.md", "IF THE USER ASKS TO ADD SOMETHING TOO SPECIFIC"),
+        ("backend/assistant_guidelines.md", "IF THE USER ASKS TO ADD SOMETHING TOO SPECIFIC"),
         # 2026-10-01 session 225 (edits failed AGAIN, seen live 11:30): the
         # verbatim rule now states PUNCTUATION INCLUDED in the knowledge manual
         # and both guidelines files.
