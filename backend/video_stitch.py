@@ -88,34 +88,29 @@ def _unique_output(day_dir: Path, stamp: str) -> Path:
     return dest
 
 
-def _ffprobe_exe(ffmpeg: str) -> str:
-    """ffprobe beside ffmpeg, else on PATH, else ""."""
-    try:
-        beside = Path(ffmpeg).with_name(Path(ffmpeg).stem + "probe" + Path(ffmpeg).suffix)
-        if beside.is_file():
-            return str(beside)
-    except OSError:
-        pass
-    return shutil.which("ffprobe") or ""
+def _duration_s(ffmpeg: str, path: Path) -> float:
+    """The length of one piece in seconds, or 0.0 when it cannot be read.
 
-
-def _duration_s(exe: str, path: Path) -> float:
-    """The length of one piece in seconds, or 0.0 when it cannot be read."""
+    Uses ffmpeg's own 'Duration: HH:MM:SS.cc' line from stderr, so it needs no
+    separate ffprobe binary (ffprobe is not always installed beside ffmpeg).
+    """
     try:
         proc = subprocess.run(
-            [exe, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(path)],
+            [ffmpeg, "-hide_banner", "-i", str(path)],
             capture_output=True, timeout=90,
         )
     except Exception:
         return 0.0
-    try:
-        first = (proc.stdout or b"").decode("utf-8", "replace").strip().splitlines()[0]
-        return float(first)
-    except (IndexError, ValueError):
+    text = (proc.stderr or b"").decode("utf-8", "replace")
+    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text)
+    if not match:
         return 0.0
+    hours, minutes = int(match.group(1)), int(match.group(2))
+    seconds = float(match.group(3))
+    return hours * 3600 + minutes * 60 + seconds
 
 
-def _build_faded_audio(exe: str, probe: str, segments: list[Path], out_path: Path) -> tuple[bool, str]:
+def _build_faded_audio(exe: str, segments: list[Path], out_path: Path) -> tuple[bool, str]:
     """Build ONE audio track whose joins are softened by short fades.
 
     The total length is preserved exactly (fade out then fade in, back to back —
@@ -123,7 +118,7 @@ def _build_faded_audio(exe: str, probe: str, segments: list[Path], out_path: Pat
     """
     durations: list[float] = []
     for path in segments:
-        length = _duration_s(probe, path)
+        length = _duration_s(exe, path)
         if length <= 0:
             return False, f"could not read the length of {path.name}"
         durations.append(length)
@@ -234,35 +229,29 @@ def stitch_segments(paths: list[Path]) -> Path | None:
     # AUDIO SEAMS (user decision 2026-11-24): soften every join without touching
     # the picture. A failure here is never fatal — the plain join is kept.
     final_ready = False
-    probe = _ffprobe_exe(exe)
-    if probe:
-        audio_ok, audio_detail = _build_faded_audio(exe, probe, segments, audio_path)
-        if audio_ok:
-            mux_ok, mux_detail = _run_ffmpeg([
-                exe, "-y", "-hide_banner", "-loglevel", "error",
-                "-i", str(plain_join), "-i", str(audio_path),
-                "-map", "0:v:0", "-map", "1:a:0",
-                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
-                "-shortest", "-movflags", "+faststart", str(dest),
-            ])
-            if mux_ok:
-                final_ready = True
-                logger.info(
-                    "[VideoStitch] Added a short fade at each join and muxed the sound under the untouched picture.",
-                )
-            else:
-                logger.warning(
-                    "[VideoStitch] Could not mux the faded sound (%s) — keeping the plain join.",
-                    mux_detail,
-                )
+    audio_ok, audio_detail = _build_faded_audio(exe, segments, audio_path)
+    if audio_ok:
+        mux_ok, mux_detail = _run_ffmpeg([
+            exe, "-y", "-hide_banner", "-loglevel", "error",
+            "-i", str(plain_join), "-i", str(audio_path),
+            "-map", "0:v:0", "-map", "1:a:0",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+            "-shortest", "-movflags", "+faststart", str(dest),
+        ])
+        if mux_ok:
+            final_ready = True
+            logger.info(
+                "[VideoStitch] Added a short fade at each join and muxed the sound under the untouched picture.",
+            )
         else:
             logger.warning(
-                "[VideoStitch] Could not rebuild the join audio (%s) — keeping the plain join as it is.",
-                audio_detail,
+                "[VideoStitch] Could not mux the faded sound (%s) — keeping the plain join.",
+                mux_detail,
             )
     else:
         logger.warning(
-            "[VideoStitch] ffprobe was not found, so the join sound could not be softened — keeping the plain join.",
+            "[VideoStitch] Could not rebuild the join audio (%s) — keeping the plain join as it is.",
+            audio_detail,
         )
 
     if not final_ready:
