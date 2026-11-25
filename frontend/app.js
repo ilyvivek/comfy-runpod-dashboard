@@ -1892,6 +1892,26 @@ function openGenPanel() {
     if (!panel) return;
     panel.classList.add("open");
     panel.setAttribute("aria-hidden", "false");
+    _syncChatWidthForGenPanel();
+}
+function closeGenPanel() {
+    const panel = $("chat-gen-panel");
+    if (panel) {
+        panel.classList.remove("open");
+        panel.setAttribute("aria-hidden", "true");
+    }
+    _syncChatWidthForGenPanel();
+}
+/* The chatbox narrows from the LEFT only while the Current Generations panel is
+   actually open (report 2026-11-24): its right edge stays put and its left edge
+   moves right to make equal room for the panel. A hidden or empty panel leaves
+   the chatbox at its original centred 980px width. */
+function _syncChatWidthForGenPanel() {
+    const chat = $("assistant-panel");
+    if (!chat) return;
+    const panel = $("chat-gen-panel");
+    const open = !!panel && panel.classList.contains("open") && genPanelActive();
+    chat.classList.toggle("gen-open", open);
 }
 /* Keep the moved cards reachable when the window crosses the breakpoint: move
    them into the panel when it is shown, back into the chat when it is hidden. */
@@ -1899,22 +1919,15 @@ function syncGenPanelHome() {
     const list = $("chat-gen-list");
     const box = $("assistant-messages");
     if (!list || !box) return;
-    const panel = $("chat-gen-panel");
     if (genPanelActive()) {
         for (const el of Array.from(box.querySelectorAll(".gen-block, .gen-progress-card, .action-card, .msg-image"))) {
             if (el.parentElement === box) list.appendChild(el);
         }
         const has = list.querySelector(".gen-block, .gen-progress-card, .action-card, .msg-image") !== null;
-        if (panel) {
-            panel.classList.toggle("open", has);
-            panel.setAttribute("aria-hidden", has ? "false" : "true");
-        }
+        if (has) openGenPanel(); else closeGenPanel();
     } else {
         for (const el of Array.from(list.children)) box.appendChild(el);
-        if (panel) {
-            panel.classList.remove("open");
-            panel.setAttribute("aria-hidden", "true");
-        }
+        closeGenPanel();
     }
 }
 
@@ -9601,11 +9614,7 @@ async function init() {
     $("btn-gen-clear")?.addEventListener("click", () => {
         const genList = $("chat-gen-list");
         if (genList) genList.innerHTML = "";
-        const genPanel = $("chat-gen-panel");
-        if (genPanel) {
-            genPanel.classList.remove("open");
-            genPanel.setAttribute("aria-hidden", "true");
-        }
+        closeGenPanel();
         if (activeProgressCard && activeProgressCard.timer) clearInterval(activeProgressCard.timer);
         activeProgressCard = null;
         activeGenBlock = null;

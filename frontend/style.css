@@ -709,16 +709,14 @@ textarea.input { resize: vertical; min-height: 38px; }
        with a soft top highlight, a hairline border and a large soft shadow. */
     position: relative;
     right: auto;
-    /* EQUAL-WIDTH LAYOUT (report 2026-11-24): the chatbox and the Current
-       Generations panel are the SAME width. The chatbox's right edge is pinned
-       where the centred 980px panel used to be (half the window + 490px), so
-       the Queue panel to its right never moves; only the left edge moves right,
-       giving the left column the freed room. Each panel is half of the space
-       left of the Queue (25% + 245px). Below the panel's 1800px breakpoint the
-       chatbox returns to the centred 980px width (see the media query). */
-    width: calc(25% + 245px);
-    margin: 0 0 0 auto;
-    margin-right: max(0px, calc(50% - 490px));
+    /* ORIGINAL WIDTH (report 2026-11-24 follow-up): the chatbox keeps its
+       original centred 980px width whenever the Current Generations panel is
+       hidden or empty. When that panel is open, the .gen-open class (toggled in
+       app.js) narrows the chatbox from the LEFT — the right edge stays put and
+       the left edge moves right to make equal room for the panel. */
+    width: 100%;
+    max-width: 980px;
+    margin: 0 auto;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -733,6 +731,18 @@ textarea.input { resize: vertical; min-height: 38px; }
     z-index: 1;
 }
 .assistant-panel.open { right: auto; }
+
+/* CURRENT GENERATIONS OPEN (report 2026-11-24): when the panel is open the
+   chatbox and the panel are the same width. The chatbox's right edge is pinned
+   where the centred 980px panel's right edge was, so the Queue never moves;
+   only the left edge moves right. Each is half of the space left of the Queue
+   (25% + 245px). The .gen-open class is toggled in app.js only while the panel
+   is open and the window is wide enough (>=1800px). */
+.assistant-panel.gen-open {
+    width: calc(25% + 245px);
+    margin: 0 0 0 auto;
+    margin-right: max(0px, calc(50% - 490px));
+}
 
 /* Drag handle on the panel's left border for resizing (400–900 px). */
 .assistant-resize {
@@ -2629,10 +2639,10 @@ body.resizing .topbar { transition: none; }
 #chat-gen-list .gen-block { max-width: 100%; }
 @media (max-width: 1799px) {
     .chat-gen-panel { display: none; }
-    /* Below the panel's breakpoint the panel is hidden, so the chatbox returns
-       to its centred 980px width — otherwise it would sit narrow and off-centre
-       with an empty gap where the panel used to be. */
-    .assistant-panel { width: 100%; max-width: 980px; margin: 0 auto; }
+    /* Below the panel's breakpoint the panel is hidden, so the chatbox always
+       keeps its centred 980px width — even if a stale .gen-open class is set. */
+    .assistant-panel,
+    .assistant-panel.gen-open { width: 100%; max-width: 980px; margin: 0 auto; }
 }
 
 /* ---------- Chat queue panel (Mods_to_make.md line 3, 2026-09-27) ----------
