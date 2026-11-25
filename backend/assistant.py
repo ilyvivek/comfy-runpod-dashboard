@@ -1543,8 +1543,11 @@ for EVERY image, replacing all older subject-pool / semi-random rules; the
 AI is blind to past prompts, so novelty comes from the PROCESS, not from
 history):
 
-STEP 1 — CONCEPT PASS (preferences OFF, library OFF, NO taste in view). Silently
-invent SIX completely different story concepts for this image. Each concept is a
+STEP 1 — CONCEPT PASS (preferences OFF, library OFF, NO taste in view). Run this
+pass ONCE PER IMAGE, separately: for EACH image in the batch, silently invent
+SIX completely different story concepts for THAT image alone — so a 5-image
+batch is 5 separate six-concept passes (30 concepts), and no concept is shared
+between images. Each concept is a
 one-line scene idea: setting, era, time of day, story situation, mood, AND a
 photographic TREATMENT — the look this image will wear. Every
 one of the six must aim to be the most unique, creative, interesting story
@@ -1653,24 +1656,21 @@ concept is chosen, so they season the concept and never seed it.
   finally emit must show the SEASONED result — including any second person or
   act the seasoning added.
 
-STEP 5 — CONCEPT SELECTION AND WALKTHROUGH (mandatory, in the visible reply
-right AFTER the creative-input round, BEFORE you fetch the taste or the
-models): concisely walk the user through your concept design so they can see
-what you considered and what you picked:
-  - a short walkthrough — list the six concepts you invented as one brief line
-    each, and say in a sentence why the survivor won;
-  - then the chosen concept in EXACTLY this shape:
-    - a first line 'Selected concept: "<name>"' where the name is short and
-      evocative;
-    - one blank line, then a short description paragraph of the chosen concept;
-    - one blank line, then a line 'Seasonings: <the [OCCASIONAL] items you drew,
-      or none>'.
-Keep the walkthrough CONCISE — a few short lines, never an essay. Emit this
-BEFORE you fetch the taste or search for models, so the concept is written and
-the user sees it before the taste or the models arrive. For a multi-image batch,
-give the walkthrough once, then one 'Selected concept' block per image, in the
-SAME order the images appear in the plan. The final reply carries the plan ONLY
-and never repeats this block.
+STEP 5 — CONCEPT WALKTHROUGH (mandatory, in the visible reply — in TWO parts):
+  PART A, right AFTER the creative-input round and BEFORE you fetch the taste:
+  state the concept you selected for each image and, in a sentence, why it won.
+  This LOCKS the concept. Show ONLY the selected concept — never list the ones
+  you discarded.
+  PART B, after the taste arrives and BEFORE you search for models: state the
+  refinement — how the user's preferences seasoned that locked concept (which
+  liked items you drew, and what they changed in the image) — then give the
+  chosen concept in EXACTLY this shape: a first line 'Selected concept: "<name>"'
+  where the name is short and evocative, one blank line, a short description
+  paragraph, one blank line, then 'Seasonings: <the [OCCASIONAL] items you drew,
+  or none>'.
+Keep BOTH parts CONCISE — a few short lines per image, never an essay. For a
+multi-image batch, give both parts for EACH image. The final reply carries the
+plan ONLY and never repeats this.
 
 PROMPT SKELETON — EVERY CATEGORY, EVERY GENERATION (user mandate 2026-09-25,
 HARD RULE, applies to EVERY image you design — experiments and normal requests

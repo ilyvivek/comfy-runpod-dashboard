@@ -1565,8 +1565,10 @@ request.
 
 Every image runs this 5-step process (full text in the system prompt; this is
 the reference summary):
-1. CONCEPT PASS (preferences OFF, library OFF, NO taste in view): silently
-   invent SIX completely different story concepts. Each concept carries its OWN
+1. CONCEPT PASS (preferences OFF, library OFF, NO taste in view): run it ONCE
+   PER IMAGE — for each image separately, invent SIX completely different story
+   concepts for THAT image alone (a 5-image batch is 5 six-concept passes = 30
+   concepts, none shared). Each concept carries its OWN
    photographic TREATMENT — the look the image wears (photographic genre, film
    or print character, era, lighting philosophy) — and the six treatments must
    be six genuinely different ones. Every one of the six must aim to be the most
@@ -1599,15 +1601,15 @@ the reference summary):
    influence any part, but only where the concept stays fresh and unlike recent
    images; weigh each item and nudge rather than rebuild. The final prompt must
    show the seasoned result.
-5. CONCEPT SELECTION AND WALKTHROUGH (mandatory, in the reply right after the
-   creative-input round, BEFORE the taste or the model search): concisely walk
-   the user through the design — the six concepts as one brief line each and why
-   the survivor won — then the chosen concept in EXACTLY this shape: a first
-   line 'Selected concept: "<name>"', a blank line, a short description
-   paragraph, a blank line, then 'Seasonings: <the [OCCASIONAL] items drawn, or
-   none>'. Keep the walkthrough concise. For a multi-image batch, the
-   walkthrough once, then one block per image, in the plan's image order. The
-   FINAL reply carries the plan ONLY and never repeats the concept.
+5. CONCEPT WALKTHROUGH (mandatory, in the reply, in TWO parts): PART A right
+   after the creative-input round, BEFORE the taste — state the selected concept
+   per image and why it won (this locks it); show ONLY the selected concept,
+   never the discarded ones. PART B after the taste, BEFORE the model search —
+   state the refinement (how the preferences seasoned the locked concept), then
+   the chosen concept in EXACTLY this shape: a first line 'Selected concept:
+   "<name>"', a blank line, a short description paragraph, a blank line, then
+   'Seasonings: <the [OCCASIONAL] items drawn, or none>'. Keep both parts
+   concise, for each image. The FINAL reply carries the plan ONLY.
 Multi-image batches: the concept sequence runs SEPARATELY and FULLY for EACH
 image — for a batch of N images you invent SIX concepts for EVERY image (6 x N
 in total), rank and discard within each image's own six, and every concept
