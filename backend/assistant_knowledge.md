@@ -1566,8 +1566,9 @@ request.
 Every image runs this 5-step process (full text in the system prompt; this is
 the reference summary):
 1. CONCEPT PASS (preferences OFF, library OFF, NO taste in view): run it ONCE
-   PER IMAGE — for each image separately, invent SIX completely different story
-   concepts for THAT image alone (a 5-image batch is 5 six-concept passes = 30
+   PER IMAGE — for each image separately, write out SIX completely different
+   story concepts for THAT image alone, enumerated in your reasoning (never the
+   visible reply) (a 5-image batch is 5 six-concept passes = 30
    concepts, none shared). Each concept carries its OWN VIBE (the single feeling
    the image should leave in the viewer — the yardstick the seasoning pass uses)
    and its OWN
@@ -1581,7 +1582,9 @@ the reference summary):
    a starting pool. The Broad themes section (fetched in ROUND 1) is the ONE
    taste-adjacent part of the guidelines the concept pass may see: broad
    territories to explore, never concepts — a lens, never a menu or checklist;
-   using none is fine and concepts should often roam outside it.
+   using none is fine and concepts should often roam outside it. Every line in
+   it is a USER PREFERENCE — something the user wants to see more of — so let it
+   steer the concepts toward those territories.
 2. DISCARD THE LEAST UNIQUE: rank all six by how unique/creative/interesting
    the story is; discard the FOUR that score LOWEST on that criterion; pick the
    survivor that scores HIGHEST (the most unique, creative, interesting story

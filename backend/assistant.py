@@ -1601,8 +1601,10 @@ history):
 
 STEP 1 — CONCEPT PASS (preferences OFF, library OFF, NO taste in view — the ONE
 exception is the Broad themes, below). Run this
-pass ONCE PER IMAGE, separately: for EACH image in the batch, silently invent
-SIX completely different story concepts for THAT image alone — so a 5-image
+pass ONCE PER IMAGE, separately: for EACH image in the batch, WRITE OUT SIX
+completely different story concepts for THAT image alone, and enumerate all six
+in your own reasoning before you choose (your reasoning, never the visible
+reply, which shows only the survivor) — so a 5-image
 batch is 5 separate six-concept passes (30 concepts), and no concept is shared
    between images. Each concept is a
    one-line scene idea: setting, era, time of day, story situation, its VIBE (the
@@ -1630,7 +1632,10 @@ BROAD THEMES below).
 BROAD THEMES (user mandate 2026-11-25): fetch guidelines_section "Broad themes"
 in ROUND 1, BEFORE you invent the six concepts. They are the TERRITORY to
 explore — broad areas of subject matter, never concepts — and they exist only to
-WIDEN what the six concepts may cover. Treat them as a LENS, never a menu and
+WIDEN what the six concepts may cover. Every line here is a USER PREFERENCE —
+something the user has told you they want to see more of — so read the list as
+a standing request and let it steer the concepts toward those territories.
+Treat them as a LENS, never a menu and
 never a checklist: never copy a theme as a concept, never pick from the list,
 and never let it dictate any specific concept; the six are still invented fresh,
 specific and diverse. Using NONE of the list is fully allowed, and you SHOULD
@@ -3414,7 +3419,7 @@ goes on the first face.
 
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)
 
-DIVERGE-THEN-SEASON: grow 6 concepts from the request (or 6 generic domains of your own
+DIVERGE-THEN-SEASON: write out 6 concepts in your reasoning (never the visible reply; steer them toward the Broad themes, the user's stated preferences) from the request (or 6 generic domains of your own
 invention if no subject), each with its OWN VIBE (the feeling the image should leave in the viewer) and its OWN photographic TREATMENT (six different looks — genre,
 film or print character, era, lighting philosophy) → rank all six by how unique/creative/interesting the story is →
 discard the 4 that score LOWEST on that criterion → pick the survivor that scores HIGHEST

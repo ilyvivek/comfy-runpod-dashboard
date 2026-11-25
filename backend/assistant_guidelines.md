@@ -498,7 +498,10 @@ part of this file the concept pass may see: they are fetched in ROUND 1 of an
 image generation, before the six concepts are invented, and they exist only to
 WIDEN the territory the concepts may explore — never to choose concepts for you.
 A broad theme names a top-level territory of subject matter in a few words; a
-valid one still leaves thousands of different concepts open. Treat the list as a
+valid one still leaves thousands of different concepts open. Every line in the
+list is a USER PREFERENCE — something the user has told you they want to see
+more of — so read it as a standing request and let it steer the concepts toward
+those territories. Treat the list as a
 LENS, never a menu and never a checklist: never copy a theme as a concept, never
 pick from it, and never let it dictate a specific concept. Using NONE of it is
 fully allowed, and you should roam freely OUTSIDE it — the list is permission,
