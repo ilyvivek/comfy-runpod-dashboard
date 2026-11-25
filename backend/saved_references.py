@@ -52,25 +52,7 @@ CATEGORIES: tuple[str, ...] = (
     "Pose",
     "Style",
     "Colour / grade",
-    "Composition",
-    "Depth / structure",
-    "Sketch",
-    "Outfit / wardrobe",
-    "Background / location",
-    "Object / prop",
-    "Lighting",
-    "Texture / material",
-    "Inpaint / edit",
-    "Outpaint / extend",
-    "Character consistency",
-    "Multi-reference blend",
     "Animate an image",
-    "First + last frame",
-    "Continue / extend video",
-    "Motion reference",
-    "Camera move",
-    "Face swap in video",
-    "Style transfer in video",
 )
 
 _IMAGE_CATEGORIES = frozenset(CATEGORIES) - frozenset(
@@ -149,7 +131,14 @@ def list_saved_references() -> dict[str, Any]:
     """Every saved reference (newest first) plus the categories that have some."""
     items = _read_index()
     items.sort(key=lambda x: float(x.get("created_at") or 0), reverse=True)
-    used = [c for c in CATEGORIES if any(str(x.get("category")) == c for x in items)]
+    # Keep EVERY saved reference visible: a category that is no longer offered is
+    # still listed (so an older reference is never hidden).
+    present: list[str] = []
+    for x in items:
+        c = str(x.get("category") or "")
+        if c and c not in present:
+            present.append(c)
+    used = [c for c in CATEGORIES if c in present] + [c for c in present if c not in CATEGORIES]
     return {"references": items, "categories": list(CATEGORIES), "used_categories": used}
 
 

@@ -4044,17 +4044,12 @@ field (swap its face), "control_reference" field (match its pose), or
 Each attachment carries a NUMBER unique for the whole chat (image 1, image 2, ...) and
 the request tells you which number is which file. YOU decide how each attachment is used
 and STATE it in your reply. The uses you may choose from are: start from it (img2img);
-swap this face; match this pose; people (place each attached person in order); style
-reference (the look only); colour / grade match; composition reference; depth / structure
-reference; sketch to render; outfit / wardrobe reference; background / location reference;
-object / prop insertion; lighting reference; texture / material reference; inpaint / edit
-a region; outpaint / extend; character consistency across a batch; multi-reference blend
-(several attachments with a role each); animate an image (image to video); first + last
-frame; continue / extend a video; motion reference video; camera-move reference; face
-swap through a video; style-transfer a video. Style reference and colour / grade match are
-the START-FROM-IT use with a LOW denoise (about 0.3-0.5). A COMPOSITION-ONLY match (the
-layout with everything else fresh) needs a depth or edge pass and is NOT built yet — never
-fake it with img2img, which copies the whole picture. When the selected model
+swap this face (ReActor); match this pose (Krea-2 pose ControlNet); people (place each
+attached person in order, up to four); style reference (start from it at a low denoise,
+about 0.3-0.5); colour / grade match (start from it at a low denoise, about 0.3-0.5);
+animate an image (image to video). These are the ONLY uses this app has — never offer or
+plan any other use; there is no composition, depth, sketch, outfit, background, object,
+lighting, texture, inpaint, outpaint or video-reference control. When the selected model
 cannot see images the request is sent as TEXT ONLY — the picture is still used to make the
 image or video, but NEVER claim you saw it; plan from the user's words and the number.
 

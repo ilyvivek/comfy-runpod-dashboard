@@ -3415,23 +3415,16 @@ TO USE A DIFFERENT STORED PICTURE FOR ONE JOB ONLY, set the action's top-level f
 one is a LIST of stored filenames in the order they should appear, where the first name
 goes on the first face.
 
-THE USES YOU MAY CHOOSE FROM (pick the best one for each attachment; there are many more
-than the four above): start from it (img2img); swap this face; match this pose; people
-(place each attached person in order); style reference (copy the look only); colour /
-grade match; composition reference; depth / structure reference; sketch to render; outfit
-/ wardrobe reference; background / location reference; object / prop insertion; lighting
-reference; texture / material reference; inpaint / edit a region; outpaint / extend;
-character consistency across a batch; multi-reference blend (several attachments with a
-role each); animate an image (image to video); first + last frame; continue / extend a
-video; motion reference video; camera-move reference; face swap through a video;
-style-transfer a video. Style reference and colour / grade match are the START-FROM-IT use
-with a LOW denoise (about 0.3-0.5), which keeps the picture's general look. A COMPOSITION-ONLY
-match (the layout, with everything else designed fresh) needs a depth or edge pass and is
-NOT built yet — do NOT fake it with img2img, because img2img copies the WHOLE picture, not
-just its layout. State in your reply which
-use you chose for each attachment. When the selected model cannot see images the request is
-sent as TEXT ONLY — the picture is still used to make the image or video, but NEVER claim
-you saw it; plan from the user's words and the attachment's number.
+THE USES YOU MAY CHOOSE FROM: start from it (img2img); swap this face (ReActor); match this
+pose (Krea-2 pose ControlNet); people (place each attached person in order, up to four);
+style reference (start from it at a LOW denoise, about 0.3-0.5); colour / grade match (start
+from it at a LOW denoise, about 0.3-0.5); animate an image (image to video). These are the
+ONLY uses this app actually has — never offer or plan any other use. There is NO composition,
+depth, sketch, outfit, background, object, lighting, texture, inpaint, outpaint or
+video-reference control. State in your reply which use you chose for each attachment. When
+the selected model cannot see images the request is sent as TEXT ONLY — the picture is
+still used to make the image or video, but NEVER claim you saw it; plan from the user's
+words and the attachment's number.
 """
 
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)

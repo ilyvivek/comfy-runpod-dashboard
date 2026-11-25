@@ -758,19 +758,13 @@ approves each change). Rules for the notes:
   scene.
 - MATCH THIS POSE (Krea-2 pose ControlNet): the generation follows the picture's
   body pose. Needs a Krea-2 diffusion model; experimental.
-- The uses you may choose from (pick the best one for each attachment): start from
-  it; swap this face; match this pose; people; style reference; colour / grade
-  match; composition reference; depth / structure reference; sketch to render;
-  outfit / wardrobe reference; background / location reference; object / prop
-  insertion; lighting reference; texture / material reference; inpaint / edit a
-  region; outpaint / extend; character consistency across a batch; multi-reference
-  blend; animate an image; first + last frame; continue / extend a video; motion
-  reference video; camera-move reference; face swap through a video; style-transfer
-  a video. When the model cannot see images the request is text only — never claim
-  you saw the picture; the picture is still used to make the image or video.
-- Style reference and colour / grade match are the START-FROM-IT use with a LOW denoise
-  (about 0.3-0.5). A COMPOSITION-ONLY match needs a depth or edge pass (not built yet) —
-  never fake it with img2img, which copies the whole picture.
+- The uses you may choose from (the ONLY ones this app has): start from it; swap this
+  face; match this pose; people; style reference (start from it at a low denoise, about
+  0.3-0.5); colour / grade match (start from it at a low denoise, about 0.3-0.5); animate
+  an image. Never offer or plan any other use — there is no composition, depth, sketch,
+  outfit, background, object, lighting, texture, inpaint, outpaint or video-reference
+  control. When the model cannot see images the request is text only — never claim you saw
+  the picture; the picture is still used to make the image or video.
 - TRAIN A PERSON (LoRA): the user trains a small add-on model from photos of a
   person in the Characters view. It is a LONG PAID GPU session and ONLY the user
   can start it — you can explain it and point to the button, but you can NEVER
