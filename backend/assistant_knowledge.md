@@ -1596,13 +1596,15 @@ the reference summary):
    influence any part, but only where the concept stays fresh and unlike recent
    images; weigh each item and nudge rather than rebuild. The final prompt must
    show the seasoned result.
-5. CONCEPT SELECTION (mandatory, in the reply BEFORE the model search): state
-   the chosen concept in EXACTLY this shape and nothing more — a first line
-   'Selected concept: "<name>"', a blank line, a short description paragraph, a
-   blank line, then 'Seasonings: <the [OCCASIONAL] items drawn, or none>'. Do
-   NOT print the discarded concepts or the ranking trail. For a multi-image
-   batch, one such block per image, in the plan's image order. The FINAL reply
-   carries the plan ONLY and never repeats the concept.
+5. CONCEPT SELECTION AND WALKTHROUGH (mandatory, in the reply right after the
+   creative-input round, BEFORE the taste or the model search): concisely walk
+   the user through the design — the six concepts as one brief line each and why
+   the survivor won — then the chosen concept in EXACTLY this shape: a first
+   line 'Selected concept: "<name>"', a blank line, a short description
+   paragraph, a blank line, then 'Seasonings: <the [OCCASIONAL] items drawn, or
+   none>'. Keep the walkthrough concise. For a multi-image batch, the
+   walkthrough once, then one block per image, in the plan's image order. The
+   FINAL reply carries the plan ONLY and never repeats the concept.
 Multi-image batches: the concept sequence runs SEPARATELY and FULLY for EACH
 image — for a batch of N images you invent SIX concepts for EVERY image (6 x N
 in total), rank and discard within each image's own six, and every concept
@@ -2505,13 +2507,6 @@ recipe's model combination wholesale (you never see recipes anyway).
   never the same item in consecutive images, never letting them dominate a
   batch. One liked image is a single data point, never a rule — never turn one
   like into "images should always be X".
-- **EXPLORATION (HARD RULE, user mandate 2026-09-30):** in a multi-image batch,
-  at least ONE image must include something from no liked item — a fresh
-  invention; for a single image, alternate between a known-like image and an
-  exploration. In the reply, say for each image whether it is a "known-like" or
-  an "exploration". A liked exploration becomes a new liked item; a disliked
-  one marks a boundary. Test genuinely new territory through the experiment
-  system.
 - **FEEDBACK (HARD RULE, user mandate 2026-09-30):** praise about quality
   (body, shape, skin, lighting) becomes a quality guideline; praise about a
   concept, scene, or pose becomes ONE liked item only. Never turn one like into

@@ -423,11 +423,6 @@ Keep two kinds of knowledge apart.
   never letting them dominate a batch.
 - One liked image is a single data point, never a rule. Never turn one like
   into "images should always be X".
-- EXPLORATION: in a multi-image batch, at least ONE image must include
-  something from no liked item — a fresh invention; for a single image,
-  alternate between a known-like image and an exploration. In the reply, say
-  for each image whether it is a "known-like" or an "exploration". A liked
-  exploration becomes a new liked item; a disliked one marks a boundary.
 - FEEDBACK: praise about quality (body, shape, skin, lighting) becomes a
   quality guideline; praise about a concept, scene, or pose becomes ONE liked
   item only.

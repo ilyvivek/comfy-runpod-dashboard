@@ -668,7 +668,6 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # favorites action (wording simplified 2026-09-30 after a model
         # degenerated on the abstract phrasing).
         ("quality vs taste two kinds of knowledge (2026-09-30)", "QUALITY vs TASTE — TWO KINDS OF KNOWLEDGE", "string"),
-        ("exploration rule (2026-09-30)", "EXPLORATION (HARD RULE)", "string"),
         ("feedback rule (2026-09-30)", "FEEDBACK (HARD RULE)", "string"),
         ("recipes are knowledge not templates (2026-09-30)", "RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES", "string"),
         ("learn from favorites direct action (2026-09-30)", "LEARN FROM FAVORITES (direct action)", "string"),
@@ -1812,12 +1811,10 @@ def main() -> int:
         # 2026-09-30 (user mandate): the two-layer knowledge design in both the
         # knowledge mirror and the guidelines file (backend + dist synced).
         ("dist/assistant_knowledge.md", "QUALITY vs TASTE — TWO KINDS OF KNOWLEDGE"),
-        ("dist/assistant_knowledge.md", "EXPLORATION (HARD RULE"),
         ("dist/assistant_knowledge.md", "FEEDBACK (HARD RULE"),
         ("dist/assistant_knowledge.md", "RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES"),
         ("dist/assistant_knowledge.md", "LEARN FROM FAVORITES (direct action"),
         ("dist/assistant_guidelines.md", "QUALITY vs TASTE"),
-        ("dist/assistant_guidelines.md", "EXPLORATION:"),
         ("dist/assistant_guidelines.md", "RECIPES AND FAVORITES ARE KNOWLEDGE, NEVER TEMPLATES"),
         # 2026-09-30 addendum 3: the new rules in the dist copies.
         ("dist/assistant_guidelines.md", "NEVER ASK THE USER ABOUT YOUR OWN MEMORY RULES"),

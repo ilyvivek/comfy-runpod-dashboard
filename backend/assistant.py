@@ -1653,20 +1653,24 @@ concept is chosen, so they season the concept and never seed it.
   finally emit must show the SEASONED result — including any second person or
   act the seasoning added.
 
-STEP 5 — CONCEPT SELECTION (mandatory, in the visible reply BEFORE you request
-the model search): once the creative inputs are in and the concept is designed,
-state the chosen concept in EXACTLY this shape, and nothing more:
-  - a first line 'Selected concept: "<name>"' where the name is short and
-    evocative;
-  - one blank line, then a short description paragraph of the chosen concept;
-  - one blank line, then a line 'Seasonings: <the [OCCASIONAL] items you drew,
-    or none>'.
-Emit this BEFORE the fetch block that searches for models, so the user sees the
-concept before the models are chosen. For a multi-image batch, emit one such
-block per image, in the SAME order the images appear in the plan. Do NOT print
-the discarded concepts or the trail of your ranking process — state only the
-chosen concept. The final reply carries the plan ONLY and never repeats this
-block.
+STEP 5 — CONCEPT SELECTION AND WALKTHROUGH (mandatory, in the visible reply
+right AFTER the creative-input round, BEFORE you fetch the taste or the
+models): concisely walk the user through your concept design so they can see
+what you considered and what you picked:
+  - a short walkthrough — list the six concepts you invented as one brief line
+    each, and say in a sentence why the survivor won;
+  - then the chosen concept in EXACTLY this shape:
+    - a first line 'Selected concept: "<name>"' where the name is short and
+      evocative;
+    - one blank line, then a short description paragraph of the chosen concept;
+    - one blank line, then a line 'Seasonings: <the [OCCASIONAL] items you drew,
+      or none>'.
+Keep the walkthrough CONCISE — a few short lines, never an essay. Emit this
+BEFORE you fetch the taste or search for models, so the concept is written and
+the user sees it before the taste or the models arrive. For a multi-image batch,
+give the walkthrough once, then one 'Selected concept' block per image, in the
+SAME order the images appear in the plan. The final reply carries the plan ONLY
+and never repeats this block.
 
 PROMPT SKELETON — EVERY CATEGORY, EVERY GENERATION (user mandate 2026-09-25,
 HARD RULE, applies to EVERY image you design — experiments and normal requests
@@ -3346,12 +3350,6 @@ TASTE — a pool of things the user has liked (a body type, a chest shape, a ski
 concept). Each liked thing is ONE [OCCASIONAL] item, never a default. Rotate them: never the
 same item in consecutive images, never let them dominate a batch. One liked image is a single
 data point, never a rule — never turn one like into "images should always be X".
-
-EXPLORATION (HARD RULE): in a multi-image batch, at least ONE image must include something from
-no liked item — a fresh invention. For a single image, alternate between a known-like image and
-an exploration. In the reply, say for each image whether it is a "known-like" or an
-"exploration". A liked exploration becomes a new liked item; a disliked one marks a boundary.
-Test genuinely new territory through the experiment system.
 
 FEEDBACK (HARD RULE): praise about quality (body, shape, skin, lighting) becomes a quality
 guideline; praise about a concept, scene, or pose becomes ONE liked item only. Never turn one
