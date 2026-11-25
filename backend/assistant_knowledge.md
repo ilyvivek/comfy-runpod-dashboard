@@ -1341,7 +1341,10 @@ carries 5-D convolution weights, so ComfyUI's image decoder crashes with a size
 mismatch and the whole generation fails. WHEN YOU PICK THE VAE FOR A KREA-2
 IMAGE: queue `qwen_image_vae.safetensors` and never queue
 `Qwen_Image-VAE.safetensors`. If a Krea-2 plan ever names the video VAE, replace
-it with the image VAE before building the workflow.
+it with the image VAE before building the workflow. Two filenames that DO NOT
+EXIST in the Krea-2 repo are `krea2_vae.safetensors` and `ae.safetensors` — never
+queue either one; their URLs return HTTP 404, and a 404 lands the name in the
+never-again list, which then hides the Krea-2 VAE route from you.
 
 EXPERIMENT DESIGN — READ THE OPEN QUESTIONS FIRST (user mandate 2026-09-27): the
 open questions live in their OWN file, so before you design any experiment batch
@@ -1924,7 +1927,11 @@ loader, and some loaders REQUIRE companion types to be queued too:
     `AutoencoderKL` image decoder crashes with a size-mismatch
     (`Error(s) in loading state_dict for AutoencoderKL`) and the whole
     generation fails. If a Krea-2 plan ever names the video VAE, replace it
-    with the image VAE record before building the workflow.
+    with the image VAE record before building the workflow. Two filenames that
+    DO NOT EXIST in the Krea-2 repo are `krea2_vae.safetensors` and
+    `ae.safetensors` — never queue either one; their URLs return HTTP 404, and a
+    404 lands the name in the never-again list, which then hides the Krea-2 VAE
+    route from you.
   - loras → LoraLoader (optional, but must be queued if the workflow
     references them).
   - **CLIPLoader `type` MUST match the text encoder (fix 2026-09-07; hardened
