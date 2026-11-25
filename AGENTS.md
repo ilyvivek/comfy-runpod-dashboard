@@ -576,6 +576,8 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 30. **WHEN THE AI INVENTS A MODEL FILENAME WHOSE URL 404s, THE AUTO never-again ENTRY CAN HIDE A WHOLE MODEL-FAMILY ROUTE - name the real file in the knowledge file AND clear the bogus entry in the same task (seen live 2026-11-25: krea2_vae.safetensors / ae.safetensors blocked the Krea-2 VAE route).**
 31. **A RULE THAT MAKES THE AI CLASSIFY OR LABEL AGAINST A KNOWLEDGE POOL FORCES THAT POOL INTO THE CONCEPT CONTEXT - any label-each-item-against-the-pool requirement is a leak vector; remove the classification, not the pool.**
 32. **A build-verify marker is validated only against its OWN module's constants - put a marker in the module that holds its string (context_fetchers strings belong in the backend.context_fetchers block, never backend.assistant), and when you split or reword a source line, re-anchor every marker that spanned it (seen live 2026-11-25: two markers failed a build that was actually fine).**
+33. **A FULL-RESOLUTION IMAGE PER GALLERY TILE IS A CPU AND LATENCY TRAP - serve a small cached thumbnail for every tile and page the grid; keep the full file for the viewer only (2026-11-25).**
+34. **A MODEL+ENDPOINT SELECTION THAT LIVES ONLY IN MEMORY RESETS TO AUTO ON RESTART AND RACES THE FRONTEND RESTORE - persist it to the ONE data store and load it at startup so the first message cannot go out on an unselected provider (2026-11-25).**
 
 ## 13. External identifiers — verify before relying on them
 

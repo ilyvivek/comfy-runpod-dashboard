@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-25** - THE REPORTS ROUND - GALLERY THUMBNAILS, PERSISTED ENDPOINT, SETTINGS WARNING (Implemented all 5 open reports: cached gallery thumbnails + paged rendering (fixes image-display lag and WebView2 CPU), server-side persistence of the model+endpoint selection (fixes the first message racing to an unselected provider), a Tier-0 settings rule + a plan-card missing-settings warning, and no default report priority. Exe rebuilt ALL MARKERS IN BUNDLE; pushed 6aa06d3.; real cost USD 0.076668 / 46 steps / 98.4% cache hit)
 - **2026-11-25** - BROAD THEMES + CONCEPT VIBE (Added a Broad themes list (fetched in round 1) that steered the concept pass into real explicit acts without a menu; added the seasoning vibe-fit and concept-vibe rules; tried and reverted a 'story moment' change; added a refusal rule for too-specific Broad themes additions; updated the tracking report and filed a six-concepts-per-image report.)
 - **2026-11-25** - TASTE AS SEASONING (Moved the built-in AI's taste to a late seasoning round in its own fetch, made the concept pass per-image and treatment-diverse, added a two-part concept walkthrough, and removed the exploration/known-like rule.)
 - **2026-11-25** - KREA-2 VAE NEVER-AGAIN CLEANUP (The AI invented the filenames krea2_vae.safetensors and ae.safetensors; their 404s were auto-recorded as never-again and then hid the whole Krea-2 VAE route from the AI. Removed both bogus entries plus the junk recipe record, and named the real image VAE file in the knowledge.)
@@ -58,6 +59,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **FULL-RESOLUTION TILES ARE A CPU TRAP: a gallery that loads the full image for every tile (1484 outputs at 2-3 MB) both crawls and pins WebView2 at 30-40% - serve a small cached thumbnail and page the grid (2026-11-25)**
+- **A RUNTIME-ONLY MODEL+ENDPOINT SELECTION RESETS TO AUTO ON RESTART AND RACES THE FRONTEND RESTORE - the first message goes out on a provider the user never chose (baidu/fp8 auto, then the wafer/us pin 0.4 s later); persist it server-side and load at startup (2026-11-25)**
 - **A pool in the concept pass risks repetition - keep Broad themes BROAD (a lens, never a menu)**
 - **A build-verify marker is checked only against its OWN module: a context_fetchers string placed in the assistant block always FAILs, and splitting a source line breaks any marker that spanned it**
 - **A rule that makes the AI label each image against a pool (known-like vs exploration) forces that pool into the concept pass and causes repetition**
@@ -310,3 +313,14 @@ REAL COST: $0.057189 / 52 steps / 99.2% cache hit (user-supplied).
 
 ## 2026-11-25 - BROAD THEMES + CONCEPT VIBE
 
+
+## 2026-11-25 - THE REPORTS ROUND - GALLERY THUMBNAILS, PERSISTED ENDPOINT, SETTINGS WARNING
+
+WHAT WENT WELL
+- COST: one batched diagnosis (reports procedure + LESSONS + code + log greps), one planned pass, one build, one commit.
+- Correctness: thumbnails verified on a real file (2.9 MB PNG -> 16.6 KB JPEG); the two new build markers PASS.
+WHAT COULD HAVE BEEN OPTIMIZED
+- COST: the initial report diagnosis spanned about 13 tool calls; two of the log greps were near-duplicates.
+THE MEASURE: 46 steps / USD 0.076668 / In 126,853 / Cache R 7,578,624 / W 0 / Out 19,607 / Reason 44,866 / 98.4% cache hit.
+
+REAL COST: USD 0.076668 / 46 steps / 98.4% cache hit (user-supplied).
