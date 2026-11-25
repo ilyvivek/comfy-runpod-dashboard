@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-24** - REPORTS ROUND - EQUAL-WIDTH CHATBOX + GENERATIONS PANEL CLEAR BUTTON (chatbox and Current Generations share one width; chatbox stays centered when the panel is hidden; new panel Clear button; real cost $0.057189 / 52 steps / 99.2% cache hit)
 - **2026-11-24** - Long-video scenes: card-sized pieces, per-piece download, audio fade, scenes + still gate (Pass 1 user-verified (continuous 6-piece clip, audio fade works). Pass 2 scenes shipped but not yet user-verified.)
 - **2026-11-24** - LONG VIDEO: SAVE EACH SEGMENT, JOIN LOCALLY (A 30-second H3 clip was lost after the whole clip rendered: one graph held all 744 frames for a single final encode, the pod died there, and the app failed the run on one 502 and deleted the pod. Each segment is now saved as its own mp4 on the pod and joined into one file on the user's computer; the result fetch retries and finished segments are rescued from the pod disk. User verified with a 15-second run (3 segments joined into one 15.53 s mp4).)
 - **2026-11-24** - MINIMAX H3 SEGMENT FALLBACK FIX (A 30s clip is six chained segments with one reference node each; the fallback converted only the first, so node 250 still received the rejected ref_image_1. The rewrite now converts every node in place and keeps each segment's own frame-0 chain, and the VRAM pre-flight judges one segment instead of the whole clip.)
@@ -54,6 +55,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **CHATBOX WIDTH TIED TO A SIDE PANEL MUST BE TOGGLED ON EVERY OPEN/CLOSE PATH AND ON RESIZE - a class set in only one path drifts (2026-11-24)**
+- **A TWO-CLASS CSS RULE (.assistant-panel.gen-open) BEATS A ONE-CLASS MEDIA-QUERY OVERRIDE REGARDLESS OF ORDER - repeat the compound selector inside the media query (2026-11-24)**
 - **A companion binary (ffprobe) must never be assumed beside ffmpeg - derive the data from the binary you already require**
 - **A LONG H3 CLIP RENDERED AS ONE GRAPH HOLDS EVERY SEGMENT'S FRAMES FOR A SINGLE FINAL ENCODE AND CAN KILL A 48 GB POD AT THE LAST STEP - save each segment as its own file and join on the user's PC**
 - **ONE 502 FROM /history MUST NEVER FAIL A FINISHED RUN - retry the fetch and keep every finished part so a crash cannot discard the work**
@@ -277,3 +280,15 @@ REAL COST: 0.065478 USD / 53 steps / 91.7% cache hit (user-supplied).
 
 ## 2026-11-24 - Long-video scenes: card-sized pieces, per-piece download, audio fade, scenes + still gate
 
+
+## 2026-11-24 - REPORTS ROUND - EQUAL-WIDTH CHATBOX + GENERATIONS PANEL CLEAR BUTTON
+
+WHAT WENT WELL
+- COST: batched reads and one planned pass per requirement; no re-reads; two edits and two builds (one per spec change).
+- The build-verify gate passed both times (ALL MARKERS IN BUNDLE); no stale-bundle churn.
+WHAT COULD HAVE BEEN OPTIMIZED
+- COST: the first design narrowed the chatbox UNCONDITIONALLY, so with no panels it sat off-center; the user's follow-up forced a second edit + rebuild. Handling every visibility state up front would have saved one build.
+- The layout maths (equal widths, pinned right edge) were derived in the plan gate and approved before editing, so no wasted code passes.
+THE MEASURE: 52 steps / $0.057189 / In 44,986 / Cache R 5,661,696 / W 0 / Out 13,239 / Reason 51,313 / 99.2% cache hit.
+
+REAL COST: $0.057189 / 52 steps / 99.2% cache hit (user-supplied).
