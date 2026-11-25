@@ -575,6 +575,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 29. **WHEN A PANEL'S WIDTH OR POSITION DEPENDS ON WHETHER ANOTHER PANEL IS VISIBLE, HANDLE EVERY STATE (hidden/empty vs open) - an unconditional width breaks the no-panel state (seen live 2026-11-24: the chatbox was narrowed always, so it sat off-center with no panels and needed a second edit + rebuild).**
 30. **WHEN THE AI INVENTS A MODEL FILENAME WHOSE URL 404s, THE AUTO never-again ENTRY CAN HIDE A WHOLE MODEL-FAMILY ROUTE - name the real file in the knowledge file AND clear the bogus entry in the same task (seen live 2026-11-25: krea2_vae.safetensors / ae.safetensors blocked the Krea-2 VAE route).**
 31. **A RULE THAT MAKES THE AI CLASSIFY OR LABEL AGAINST A KNOWLEDGE POOL FORCES THAT POOL INTO THE CONCEPT CONTEXT - any label-each-item-against-the-pool requirement is a leak vector; remove the classification, not the pool.**
+32. **A build-verify marker is validated only against its OWN module's constants - put a marker in the module that holds its string (context_fetchers strings belong in the backend.context_fetchers block, never backend.assistant), and when you split or reword a source line, re-anchor every marker that spanned it (seen live 2026-11-25: two markers failed a build that was actually fine).**
 
 ## 13. External identifiers — verify before relying on them
 
