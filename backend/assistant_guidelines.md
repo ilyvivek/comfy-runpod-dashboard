@@ -741,13 +741,16 @@ approves each change). Rules for the notes:
 - Never let a note contradict the skeleton coverage rule — the notes refine
   HOW you fill the skeleton, never WHETHER you fill it.
 
-## Reference images — the four ways to use a picture (user request 2026-10-02)
+## Reference images — the ways to use a picture (user request 2026-10-02)
 
 - When the user attaches pictures or clips in the AI panel, each one carries a
   NUMBER unique for the whole chat (image 1, image 2, ...) and the request tells
-  you which number is which file. YOU decide how each is used and say so in your
+  you which number is which file. There is NO chip and no user control over the
+  use — YOU decide how each is used, from the user's words, and say so in your
   reply. Name the file you mean in your action's reference_image / face_reference /
-  control_reference field.
+  control_reference / face_identities field. If you name no field, the picture is
+  NOT used. A picture supplies ONLY the one part the user asks for; everything else
+  is generated from scratch by the normal six-concept process.
 - START FROM IT (img2img): the generation begins from the picture. Control how
   much changes with the "denoise" value in the enqueue_generation params: LOW
   (about 0.4-0.6) keeps the picture's look, pose, and composition; HIGH (about

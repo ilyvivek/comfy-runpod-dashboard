@@ -1521,7 +1521,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             recipe_id=str(action.get("recipe_id") or ""),
             workflow=str(action.get("workflow") or ""),
             run_id=_active_run_id,
-            reference_image=str(action.get("reference_image") or _server_reference_image or ""),
+            reference_image=str(action.get("reference_image") or ""),
             face_reference=str(action.get("face_reference") or _server_face_reference or ""),
             control_reference=str(action.get("control_reference") or _server_control_reference or ""),
             # FACE IDENTITIES ("images with other people", user request 2026-10-02):
@@ -1903,12 +1903,6 @@ _server_use_baked_image: bool = False
 # restricted to that pick — a sold-out pick FAILS honestly instead of silently
 # deploying another GPU. The AI can NEVER change it.
 _server_strict_gpu: bool = False
-
-# REFERENCE IMAGE (user request 2026-10-02): the stored filename of a reference
-# picture the user attached in the AI panel, sent with every agent run. When a
-# generation action does not name its own reference image, the agent uses this
-# one (img2img). Empty = normal text2img.
-_server_reference_image: str = ""
 
 # FACE REFERENCE (Stage 2, user request 2026-10-02): the stored filename of a
 # picture whose FACE is swapped onto the generated image (ReActor post-process).
@@ -2307,7 +2301,6 @@ async def start_agent_run(
     user_gpu_id: str = "",
     use_baked_image: bool = False,
     strict_gpu: bool = False,
-    reference_image: str = "",
     face_reference: str = "",
     control_reference: str = "",
     face_identities: list[str] | None = None,
@@ -2328,11 +2321,10 @@ async def start_agent_run(
     that pick — a sold-out pick fails honestly instead of silently deploying
     another GPU. The AI has NO control over it.
     """
-    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_reference_image, _server_face_reference, _server_face_identities, _server_control_reference
+    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_face_reference, _server_face_identities, _server_control_reference
     _server_user_gpu_id = str(user_gpu_id or "").strip()
     _server_use_baked_image = bool(use_baked_image)
     _server_strict_gpu = bool(strict_gpu)
-    _server_reference_image = str(reference_image or "").strip()
     _server_face_reference = str(face_reference or "").strip()
     _server_face_identities = normalize_identities(face_identities)
     _server_control_reference = str(control_reference or "").strip()

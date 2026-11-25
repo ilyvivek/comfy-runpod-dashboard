@@ -4427,19 +4427,6 @@ body.resizing .topbar { transition: none; }
 .reference-modal { width: min(760px, 94vw); max-height: 86vh; }
 .reference-main { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; }
 .reference-upload-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-/* STRENGTH CONTROL (2026-10-02, harness refimg_store screenshot): the label and
-   the box were separate flex children, so the row wrapped between them — the
-   word "Strength" was clipped against the modal's right edge and the number box
-   stretched the full width of the window on its own line. Keeping them in ONE
-   group means they wrap together or not at all, and never stretch. */
-.reference-strength {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    margin-left: auto;
-    flex: 0 0 auto;
-}
-.reference-strength .input-inline { width: 84px; flex: 0 0 auto; }
 .reference-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));

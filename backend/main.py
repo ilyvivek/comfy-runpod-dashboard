@@ -3313,27 +3313,35 @@ def _vision_image_data(attachments: list, extra_names: list) -> list[str]:
     return out
 
 
-def _with_reference_image_note(message: str, reference_image: str) -> str:
-    """Append a plain-English note telling the AI a reference picture is attached.
+def _with_reference_image_note(message: str, attachments: list) -> str:
+    """Append a plain-English note about the pictures attached to this turn.
 
-    The reference picture is applied by the APP (uploaded to the pod, used as the
-    img2img starting point) — the AI does not name it. This note exists so the AI
-    KNOWS a picture is attached and plans the generation from it instead of
-    asking the user for a person it cannot see.
+    The app does NOT decide how an attached picture is used — the AI does, from
+    the user's words. This note tells the AI that pictures are attached, that it
+    must name the use field itself, and that a picture supplies ONLY the one part
+    the user asks for (everything else is generated from scratch by the normal
+    six-concept process). When the app generated the picture, its embedded recipe
+    is handed over as information about what the picture is.
     """
-    ref = str(reference_image or "").strip()
-    if not ref:
+    files: list[str] = []
+    for a in (attachments or []):
+        if not isinstance(a, dict):
+            continue
+        if str(a.get("kind") or "image") == "video":
+            continue
+        names = a.get("filenames") or ([a.get("filename")] if a.get("filename") else [])
+        for n in names:
+            n = str(n or "").strip()
+            if n and n not in files:
+                files.append(n)
+    if not files:
         return message
+    ref = files[0]
     note = (
-        f'[A REFERENCE IMAGE IS ATTACHED: "{ref}". The app uploads it to the pod '
-        "automatically, so you do NOT need to name it. For an IMAGE generation it "
-        "is the starting point (img2img) — set a low \"denoise\" (about 0.4-0.6) in "
-        "the enqueue_generation params to keep the picture's look, pose, and "
-        "composition, or a higher value (about 0.7-0.9) to let the prompt change "
-        "more. For a MINIMAX H3 VIDEO generation the app uses it TWICE — as the "
-        "frame-0 guide (the clip starts exactly on it) and as the <Picture 1> "
-        "identity reference — so no denoise applies; plan the video normally and "
-        "write the six-section prompt.]"
+        "[HOW THE ATTACHED PICTURES ARE USED: the app does NOT choose the use — YOU do, from "
+        "the user's words. A picture supplies ONLY the one part the user asks for; everything "
+        "else is generated from scratch by the normal six-concept process. If you name no use "
+        "field in your action, the picture is NOT used.]"
     )
     # REFERENCE SHEET (user request 2026-11-24): the attached picture may be a
     # grid the app built from several photos of one person. Say so plainly so the
@@ -3349,19 +3357,14 @@ def _with_reference_image_note(message: str, reference_image: str) -> str:
         note = (
             f'[A REFERENCE SHEET IS ATTACHED: "{ref}" is a grid of {_count} separate photos of the '
             "SAME person, one numbered panel per angle. It is NOT a scene — never describe its grid, "
-            "panels, numbers, or layout as part of the picture. Treat it as the identity reference: the "
-            "person's real face, body, proportions, and skin tone across several views. The app uploads "
-            "it automatically, so you never name it. For an IMAGE generation it is the starting point "
-            "(img2img) — keep denoise low (about 0.35-0.5) so the real face and body are preserved. For "
-            "a MINIMAX H3 VIDEO the app starts the clip from ONE photo of the sheet (this pod's video "
-            "node cannot take several reference pictures), so never plan a grid or collage as the opening "
-            "frame; plan the video normally from that single photo.]"
+            "panels, numbers, or layout as part of the picture. Treat it as the identity reference: "
+            "the person's real face, body, proportions, and skin tone across several views.]"
         )
     out = f"{message}\n\n{note}"
     # RECIPE OF THE ATTACHED PICTURE (user mandate 2026-11-24): when the app
     # generated this picture, its prompt + settings are embedded in the file.
-    # Hand them to the AI so the image/video concept is built from the REAL
-    # recipe instead of a guess about what the picture shows.
+    # Hand them over as INFORMATION about what the picture is — the AI decides
+    # what the user wants kept.
     recipe = None
     try:
         from backend.reference_images import resolve_reference_path
@@ -3374,9 +3377,8 @@ def _with_reference_image_note(message: str, reference_image: str) -> str:
         rlines = [
             "",
             "[RECIPE OF THE ATTACHED PICTURE — the app generated it, so its exact recipe is "
-            "embedded in the file. Build the image/video concept from THIS prompt and these "
-            "settings: keep the same subject, scene, wardrobe, and lighting; never guess what "
-            "the picture shows.",
+            "embedded in the file. This is INFORMATION about what the picture is; never guess "
+            "what the picture shows.",
         ]
         if recipe.get("positive"):
             rlines.append(f"- prompt: {recipe['positive']}")
@@ -3422,8 +3424,8 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
-        _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image), req.attachments)
-        _image_data = req.image_data or _vision_image_data(req.attachments, [req.reference_image])
+        _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.attachments), req.attachments)
+        _image_data = req.image_data or _vision_image_data(req.attachments, [])
         result = await assistant_reply(_msg, req.history, req.ui_state, _image_data)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
@@ -3448,8 +3450,8 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
-        _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image), req.attachments)
-        _image_data = req.image_data or _vision_image_data(req.attachments, [req.reference_image])
+        _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.attachments), req.attachments)
+        _image_data = req.image_data or _vision_image_data(req.attachments, [])
         async for evt in chat_stream(_msg, req.history, req.ui_state, _image_data):
             yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
 
@@ -3704,7 +3706,6 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
         user_gpu_id=req.user_gpu_id,
         use_baked_image=req.use_baked_image,
         strict_gpu=req.strict_gpu,
-        reference_image=req.reference_image,
         face_reference=_face_reference,
         control_reference=req.control_reference,
         face_identities=req.face_identities,

@@ -40,10 +40,9 @@ const state = {
     scheduler: "",
     resolution: "",
     // REFERENCE IMAGE (user request 2026-10-02): the stored filename of the
-    // reference picture the user attached in the AI panel ("" = none). Sent
-    // with every agent run so the generator starts from it (img2img).
+    // picture highlighted in the reference picker ("" = none). How an attached
+    // picture is USED is decided by the AI, never by the app.
     referenceImage: "",
-    referenceDenoise: 0.6,
     // ATTACHMENTS (user mandate 2026-11-25): the pictures/clips attached to the
     // NEXT message, each with its chat-unique number. They show in the tray above
     // the input, move INTO the sent message, and are sent with the turn so the AI
@@ -51,14 +50,6 @@ const state = {
     // chat and restart at 1 in a new chat.
     attachments: [],
     attachCounter: 0,
-    // FACE IDENTITIES (user request 2026-10-02, "images with other people"): the
-    // ORDERED list of people to place in the image. Order = face slot, so [a,b]
-    // puts person a on the first face and person b on the second face.
-    referenceIdentities: [],
-    // HOW the attached picture is used (Stage 2, 2026-10-02): "start" = the
-    // generation starts FROM it (img2img); "face" = its face is swapped onto
-    // the generated image (ReActor post-process). Toggled on the chip.
-    referenceMode: "start",
     // TOKEN USAGE (Mods_to_make.md line 23, 2026-10-02): exact from OpenRouter.
     chatTokensTotal: 0,
     lastContextTokens: 0,
@@ -129,17 +120,6 @@ async function loadReferenceImages() {
     return referenceImagesCache;
 }
 
-/* IDENTITY MODE (user request 2026-10-02, "images with other people"): the chip
-   can hold an ORDERED LIST of pictures instead of one. The order matters — the
-   first picture goes on the first face in the generated image, the second on the
-   second face, and so on — so the picker numbers each picked picture. */
-const REFERENCE_MODE_ORDER = ["start", "face", "pose", "person"];
-const MAX_IDENTITIES = 4;
-
-function isIdentityMode() {
-    return state.referenceMode === "person";
-}
-
 function renderReferenceGrid() {
     const grid = $("reference-grid");
     if (!grid) return;
@@ -147,12 +127,9 @@ function renderReferenceGrid() {
     const empty = $("reference-empty");
     if (empty) empty.hidden = referenceImagesCache.length > 0;
     const sheetMode = referenceSheetMode;
-    const identity = isIdentityMode() && !sheetMode;
     for (const item of referenceImagesCache) {
-        const slot = sheetMode
-            ? referenceSheetPick.indexOf(item.filename)
-            : (identity ? state.referenceIdentities.indexOf(item.filename) : -1);
-        const selected = sheetMode ? slot >= 0 : (identity ? slot >= 0 : item.filename === state.referenceImage);
+        const slot = sheetMode ? referenceSheetPick.indexOf(item.filename) : -1;
+        const selected = sheetMode ? slot >= 0 : item.filename === state.referenceImage;
         const tile = document.createElement("div");
         tile.className = "reference-tile" + (selected ? " selected" : "");
         // STABLE IDENTITY (2026-10-02, harness refimg_store): the tooltip below
@@ -162,14 +139,12 @@ function renderReferenceGrid() {
         tile.dataset.filename = item.filename;
         tile.title = sheetMode
             ? (selected ? `Panel ${slot + 1} of the reference sheet — click to remove it.` : item.filename)
-            : (identity
-                ? (selected ? `This person is face ${slot + 1} — click to remove them.` : item.filename)
-                : item.filename);
+            : item.filename;
         const img = document.createElement("img");
         img.src = `/api/reference-images/${encodeURIComponent(item.filename)}`;
         img.alt = item.filename;
         tile.appendChild(img);
-        // The face-slot number, so the order is never a guess.
+        // The panel number, so the sheet order is never a guess.
         if (selected) {
             const badge = document.createElement("span");
             badge.className = "reference-slot";
@@ -188,10 +163,6 @@ function renderReferenceGrid() {
         tile.addEventListener("click", () => {
             if (sheetMode) {
                 toggleSheetPick(item.filename);
-            } else if (identity) {
-                // In identity mode the picker STAYS OPEN so several people can be
-                // added in one go — closing after each pick would force a reopen.
-                toggleIdentity(item.filename);
             } else {
                 selectReference(item.filename);
                 closeReferencePicker();
@@ -241,9 +212,9 @@ async function openReferencePicker() {
     // TITLE as well as the hint, so "Reference picture" never contradicts a
     // window that is actually asking for four people.
     const title = $("reference-modal-title-text");
-    if (title) title.textContent = REFERENCE_MODAL_TITLE[state.referenceMode] || REFERENCE_MODAL_TITLE.start;
+    if (title) title.textContent = "Reference picture";
     const hint = $("reference-mode-hint");
-    if (hint) hint.textContent = REFERENCE_MODE_HINT[state.referenceMode] || REFERENCE_MODE_HINT.start;
+    if (hint) hint.textContent = "Pick ONE picture to attach. How it is used is decided by the AI from your words — it never copies the picture unless you ask it to.";
     const ov = $("reference-overlay");
     if (ov) ov.hidden = false;
 }
@@ -283,7 +254,7 @@ function toggleSheetMode() {
     if (hint) {
         hint.textContent = referenceSheetMode
             ? "Pick TWO OR MORE photos of the same person. They are combined into one numbered grid (a reference sheet) showing the face and body from several angles. Click a picked photo again to remove it."
-            : (REFERENCE_MODE_HINT[state.referenceMode] || REFERENCE_MODE_HINT.start);
+            : "Pick ONE picture to attach. How it is used is decided by the AI from your words — it never copies the picture unless you ask it to.";
     }
     updateSheetButtons();
     renderReferenceGrid();
@@ -319,11 +290,9 @@ async function buildReferenceSheet() {
         }
         log(`Reference sheet built from ${referenceSheetPick.length} photos: ${res.filename}.`, "ok");
         state.referenceImage = res.filename;
-        state.referenceMode = "start";
         referenceSheetMode = false;
         referenceSheetPick = [];
         await loadReferenceImages();
-        updateReferenceChip();
         updateSheetButtons();
         closeReferencePicker();
         toast(`Reference sheet ready (${res.count} photos) — it is attached as the reference picture.`, "success");
@@ -340,8 +309,6 @@ function selectReference(filename) {
 
 function clearReference() {
     state.referenceImage = "";
-    state.referenceIdentities = [];
-    updateReferenceChip();
     log("Reference image cleared.", "ok");
 }
 
@@ -363,8 +330,6 @@ async function animateImageToVideo(name) {
             return;
         }
         state.referenceImage = res.filename;
-        state.referenceMode = "start";
-        updateReferenceChip();
         switchView("chat");
         if (assistantPanelBridge) assistantPanelBridge(true);
         const input = $("assistant-input");
@@ -376,136 +341,6 @@ async function animateImageToVideo(name) {
     } catch (err) {
         toast(`Could not set this image as the video's start: ${err?.message || String(err)}`, "error");
     }
-}
-
-/* The label + tooltip for each of the four ways a picture can be used. The
-   tooltip always names the NEXT mode, so the button teaches itself. */
-const REFERENCE_MODE_LABEL = {
-    start: "Start from it",
-    face: "Swap this face",
-    pose: "Match this pose",
-    person: "Use these people",
-};
-const REFERENCE_MODE_TIP = {
-    start: "The generation will START FROM this picture (img2img). Click to switch to swapping this picture's FACE onto the result.",
-    face: "This picture's FACE will be swapped onto the generated image. Click to switch to matching this picture's POSE.",
-    pose: "The generation will follow this picture's POSE. Click to switch to placing the PEOPLE in this picture into the image.",
-    person: "Each attached picture's person will be placed in the image, in the order shown (face 1, face 2, ...). Click to switch to starting the generation from one picture.",
-};
-/* The picker's window title, so the window says WHAT it is asking for. */
-const REFERENCE_MODAL_TITLE = {
-    start: "Reference picture",
-    face: "The face to use",
-    pose: "The pose to copy",
-    person: "The people in this image",
-};
-
-/* The picker's one-line explanation, so the window says what it is asking for. */
-const REFERENCE_MODE_HINT = {
-    start: "Pick ONE picture the generation should start from. It is uploaded to the pod and used as the starting point (img2img). Lower strength keeps more of the original; higher lets the prompt change more.",
-    face: "Pick ONE clear, front-facing photo. Its face is copied onto the person in the generated image — the rest of the image is still made fresh.",
-    pose: "Pick ONE photo whose pose the generation should copy. The face and the scene are still generated fresh; only the body position follows this picture.",
-    person: "Pick up to four clear, front-facing photos — one per real person. Each one is placed on the next face in the image, in the order you click them (the number on each photo is that person's position). Click a picked photo again to remove it.",
-};
-
-function updateReferenceChip() {
-    const chip = $("assistant-reference-chip");
-    if (!chip) return;
-    const identity = isIdentityMode();
-    const people = (state.referenceIdentities || []).filter(Boolean);
-    if (identity) {
-        if (!people.length) { chip.hidden = true; return; }
-    } else if (!state.referenceImage) {
-        chip.hidden = true;
-        return;
-    }
-    chip.hidden = false;
-
-    // IDENTITY MODE: show one mini face per person, numbered in placement order.
-    const tray = $("assistant-reference-people");
-    if (tray) {
-        tray.innerHTML = "";
-        tray.hidden = !identity;
-        if (identity) {
-            people.forEach((name, i) => {
-                const mini = document.createElement("img");
-                mini.className = "assistant-reference-person";
-                mini.src = `/api/reference-images/${encodeURIComponent(name)}`;
-                mini.alt = `face ${i + 1}`;
-                mini.title = `Face ${i + 1}: ${name}`;
-                const badge = document.createElement("span");
-                badge.className = "assistant-reference-person-badge";
-                badge.textContent = String(i + 1);
-                const wrap = document.createElement("span");
-                wrap.className = "assistant-reference-person-slot";
-                wrap.appendChild(mini);
-                wrap.appendChild(badge);
-                tray.appendChild(wrap);
-            });
-        }
-    }
-
-    const thumb = $("assistant-reference-thumb");
-    if (thumb) {
-        thumb.hidden = identity;
-        if (!identity && state.referenceImage) {
-            thumb.src = `/api/reference-images/${encodeURIComponent(state.referenceImage)}`;
-        }
-    }
-    const name = $("assistant-reference-name");
-    if (name) {
-        const sheetMatch = String(state.referenceImage || "").match(/reference_sheet_(\d+)/i);
-        name.textContent = identity
-            ? `${people.length} ${people.length === 1 ? "person" : "people"} in this image`
-            : (sheetMatch ? `Reference sheet (${sheetMatch[1]} photos)` : (state.referenceImage || ""));
-    }
-    const modeBtn = $("assistant-reference-mode");
-    if (modeBtn) {
-        modeBtn.textContent = REFERENCE_MODE_LABEL[state.referenceMode] || REFERENCE_MODE_LABEL.start;
-        modeBtn.title = REFERENCE_MODE_TIP[state.referenceMode] || REFERENCE_MODE_TIP.start;
-    }
-}
-
-function toggleReferenceMode() {
-    // Cycle: start -> face -> pose -> person -> start.
-    const i = REFERENCE_MODE_ORDER.indexOf(state.referenceMode);
-    state.referenceMode = REFERENCE_MODE_ORDER[(i + 1) % REFERENCE_MODE_ORDER.length];
-    if (isIdentityMode() && !state.referenceIdentities.length && state.referenceImage) {
-        // Entering identity mode with one picture already attached: carry it over
-        // so the user does not lose their pick.
-        state.referenceIdentities = [state.referenceImage];
-        state.referenceImage = "";
-    }
-    updateReferenceChip();
-    const msgs = {
-        face: "This picture's FACE will be swapped onto the person in the generated image.",
-        pose: "The generation will follow this picture's POSE.",
-        person: "Each attached picture's person will be placed in the image, in order (face 1, face 2, ...).",
-        start: "The generation will START FROM this picture (img2img).",
-    };
-    log(msgs[state.referenceMode] || msgs.start, "ok");
-}
-
-/* Add / remove one person in identity mode. Clicking a picked picture removes
-   it and renumbers the rest so the face slots stay contiguous. */
-function toggleIdentity(filename) {
-    if (!filename) return;
-    const list = Array.isArray(state.referenceIdentities) ? state.referenceIdentities : [];
-    const at = list.indexOf(filename);
-    if (at >= 0) {
-        list.splice(at, 1);
-        log(`Removed '${filename}' from the people list — ${list.length} left.`, "ok");
-    } else if (list.length >= MAX_IDENTITIES) {
-        toast(`You can place up to ${MAX_IDENTITIES} people in one image. Remove one first.`, "error");
-        return;
-    } else {
-        list.push(filename);
-        log(`Added '${filename}' as face ${list.length} in the image.`, "ok");
-    }
-    state.referenceIdentities = list;
-    state.referenceImage = "";
-    updateReferenceChip();
-    renderReferenceGrid();
 }
 
 async function uploadReferenceFile(file) {
@@ -526,16 +361,9 @@ async function uploadReferenceFile(file) {
             toast("Reference picture uploaded.", "ok");
             log(`Reference picture uploaded: ${res.filename}.`, "ok");
             await loadReferenceImages();
-            if (isIdentityMode()) {
-                // In "Use these people" mode a fresh upload joins the people list
-                // in the order it was uploaded, and the picker STAYS OPEN so the
-                // next person can be added without reopening it.
-                toggleIdentity(res.filename);
-            } else {
-                renderReferenceGrid();
-                selectReference(res.filename);
-                closeReferencePicker();
-            }
+            renderReferenceGrid();
+            selectReference(res.filename);
+            closeReferencePicker();
         } else {
             toast(`Upload failed: ${(res && res.error) || "unknown"}`, "error");
         }
@@ -549,12 +377,6 @@ async function deleteReferenceImage(filename) {
         const res = await api("/api/reference-images", { method: "DELETE", body: JSON.stringify({ filename }) });
         if (res && res.ok) {
             if (state.referenceImage === filename) clearReference();
-            // A deleted picture must also leave the people list, or the run would
-            // reference a file that no longer exists.
-            if ((state.referenceIdentities || []).includes(filename)) {
-                state.referenceIdentities = state.referenceIdentities.filter((n) => n !== filename);
-                updateReferenceChip();
-            }
             await loadReferenceImages();
             renderReferenceGrid();
             log(`Reference picture deleted: ${filename}.`, "ok");
@@ -590,17 +412,11 @@ function initReferenceImage() {
             await uploadReferenceFile(f);
         }
     });
-    const clr = $("assistant-reference-clear");
-    if (clr) clr.addEventListener("click", clearReference);
-    const modeBtn = $("assistant-reference-mode");
-    if (modeBtn) modeBtn.addEventListener("click", toggleReferenceMode);
     // REFERENCE SHEET (user request 2026-11-24).
     const sheetBtn = $("reference-sheet-mode");
     if (sheetBtn) sheetBtn.addEventListener("click", toggleSheetMode);
     const sheetUse = $("reference-sheet-use");
     if (sheetUse) sheetUse.addEventListener("click", buildReferenceSheet);
-    const den = $("reference-denoise");
-    if (den) den.addEventListener("change", () => { state.referenceDenoise = parseFloat(den.value) || 0.6; });
     initAttachMenu();
     renderAttachTray();
 }
@@ -12028,9 +11844,8 @@ async function init() {
                     ...(includeImageNames ? { image_filenames: includeImageNames } : {}),
                     // ATTACHMENTS (user mandate 2026-11-25): the numbered pictures/
                     // clips attached to this turn. The AI decides how each is used
-                    // and names the FILENAME it wants in its action. The first image
-                    // is also sent as reference_image (the default start-from-it).
-                    ...((state.lastSentAttachments || []).length ? { reference_image: (((state.lastSentAttachments || []).find((a) => a.kind !== "video") || {}).filename || "") } : {}),
+                    // and names the FILENAME it wants in its action — the app never
+                    // pre-decides a use.
                     ...((state.lastSentAttachments || []).length ? { attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })) } : {}),
                 }),
             });
@@ -12398,8 +12213,8 @@ async function init() {
                             strict_gpu: strictGpu,
                             // ATTACHMENTS (user mandate 2026-11-25): the numbered
                             // pictures/clips attached to this run; the AI decides
-                            // how each is used and names the FILENAME it wants.
-                            reference_image: (((state.lastSentAttachments || []).find((a) => a.kind !== "video") || {}).filename || ""),
+                            // how each is used and names the FILENAME it wants — the
+                            // app never pre-decides a use.
                             attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
                             face_identities: [],
                             // ACTIVE CHARACTER (Stage 5 gap fix, 2026-10-02): the

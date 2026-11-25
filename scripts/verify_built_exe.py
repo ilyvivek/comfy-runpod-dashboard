@@ -388,9 +388,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("raw-UNET source reclassification (2026-09-26)", "classifying it as diffusion_models", "string"),
     ],
     "backend.agent_loop": [
-        # 2026-10-02 (reference-image feature): the agent carries the user's
-        # attached reference image into every generation.
-        ("reference-image server state (2026-10-02)", "_server_reference_image", "name"),
+        # 2026-11-25 (agent-decides-use): the agent applies ONLY the reference
+        # field its own action names — the app no longer pre-seeds img2img.
+        ("reference-image is action-only (2026-11-25)", "reference_image", "string"),
         # 2026-11-23 (video first-try fix): the self-correct prompt now tells the
         # AI to fix a missing custom node with add_custom_node + launch_pod instead
         # of looping on fetches (the empty-reply failure, seen live).
@@ -1128,7 +1128,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("never ask about memory rules (2026-09-30)", "NEVER ASK THE USER ABOUT YOUR OWN MEMORY RULES", "string"),
         ("which images to analyze rule (2026-09-30)", "WHICH IMAGES TO ANALYZE (direct action)", "string"),
         # 2026-10-02 (reference-image stages 2-5): the Tier 0 block teaching the
-        # AI the four ways to use a picture + the user-only training rule.
+        # AI the ways to use a picture + the user-only training rule.
         ("reference pictures block (2026-10-02)", "REFERENCE PICTURES (user request 2026-10-02)", "string"),
         ("face-swap mode (2026-10-02)", "SWAP THIS FACE (ReActor)", "string"),
         ("pose-control mode (2026-10-02)", "MATCH THIS POSE (Krea-2 pose ControlNet)", "string"),
@@ -1870,14 +1870,14 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "THE OPEN-QUESTIONS EDIT SHAPE IS FIXED (2026-10-02)"),
         ("dist/assistant_guidelines.md", "fields are op, section, kind and text"),
         ("backend/assistant_guidelines.md", "fields are op, section, kind and text"),
-        # 2026-10-02 (reference-image stages 2-5): the four ways to use a picture
+        # 2026-10-02 (reference-image stages 2-5): the ways to use a picture
         # in the knowledge mirror + both guidelines files (backend + dist synced).
-        ("dist/assistant_knowledge.md", "the four ways to use a picture"),
+        ("dist/assistant_knowledge.md", "the ways to use a picture"),
         ("dist/assistant_knowledge.md", "SWAP THIS FACE (ReActor)"),
         ("dist/assistant_knowledge.md", "MATCH THIS POSE (Krea-2 pose ControlNet)"),
         ("dist/assistant_knowledge.md", "TRAIN A PERSON (LoRA)"),
-        ("dist/assistant_guidelines.md", "the four ways to use a picture"),
-        ("backend/assistant_guidelines.md", "the four ways to use a picture"),
+        ("dist/assistant_guidelines.md", "the ways to use a picture"),
+        ("backend/assistant_guidelines.md", "the ways to use a picture"),
         ("dist/assistant_guidelines.md", "you can NEVER"),
         ("backend/assistant_guidelines.md", "you can NEVER"),
     ]

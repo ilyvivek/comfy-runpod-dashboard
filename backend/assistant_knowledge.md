@@ -4000,15 +4000,18 @@ already seen images that show the change works and explicitly tells the AI to
 save it, that counts as the confirmation. A change that images cannot prove (a
 name, a URL fact, a wording fix) does not need this flow.
 
-## 21. Reference images — the four ways to use a picture (user request 2026-10-02)
+## 21. Reference images — the ways to use a picture (user request 2026-10-02)
 
 The user can attach pictures and clips in the AI panel (the + button next to
 the chat box). The picture is stored locally (the app's reference_images store)
-and its filename rides with every agent run. The chip next to the chat box
-chooses HOW the picture is used — the app applies the chosen mode to every
-generation in the run, so the AI does NOT need to name the attached picture.
+and its filename rides with every agent run. There is NO chip and NO user control
+over the use — the AI decides how each attached picture is used, from the user's
+words, and MUST name the field in its action to the FILENAME it means. If no use
+field is named, the picture is NOT used. A picture supplies ONLY the one part the
+user asks for; everything else is generated from scratch by the normal
+six-concept process.
 
-The four ways (all verified live 2026-10-02):
+The ways a picture can be used (all verified live 2026-10-02):
 
 1. START FROM IT (img2img) — the generation begins from the picture instead of
    an empty canvas. The AI controls HOW MUCH changes with the "denoise" value
@@ -4043,7 +4046,9 @@ field (swap its face), "control_reference" field (match its pose), or
 
 Each attachment carries a NUMBER unique for the whole chat (image 1, image 2, ...) and
 the request tells you which number is which file. YOU decide how each attachment is used
-and STATE it in your reply. IMAGE uses (Krea-2): start from it (img2img); swap this face
+and STATE it in your reply. A picture supplies ONLY the one part the user asks for;
+everything else is generated from scratch by the normal six-concept process. IMAGE uses
+(Krea-2): start from it (img2img); swap this face
 (ReActor); match this pose (Krea-2 pose ControlNet); people (each attached person in order,
 up to four); style reference (start from it at a low denoise, about 0.3-0.5); colour /
 grade match (start from it at a low denoise, about 0.3-0.5). There is no composition, depth,

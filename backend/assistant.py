@@ -1852,8 +1852,11 @@ prompt. Keep your reply SHORT so the plan streams fast:
   attachment carries a NUMBER unique for the whole chat (image 1, image 2, ...),
   and the request tells you which number is which file. YOU decide how each
   attachment is used — read the user's words and the numbers, choose the use, and
-  STATE in your reply what you decided. When the user names a number ("image 1"),
-  it is that attached file. The uses are:
+  STATE in your reply what you decided. A picture supplies ONLY the one part the
+  user asks for; everything else is generated from scratch by the normal
+  six-concept process. If you name no use field in your action, the picture is NOT
+  used. When the user names a number ("image 1"), it is that attached file. The
+  uses are:
   * START FROM IT (img2img): the generation begins from the picture instead of
     an empty canvas. Set "denoise" in the enqueue_generation params to control
     how much changes: a LOW value (about 0.4-0.6) keeps the picture's look,
@@ -3374,18 +3377,19 @@ FETCH DISCIPLINE (HARD RULES):
   run. A GENERATION request gets a plan; a CHANGE request gets the matching actions. Never turn a
   question into a generation, and never do work the user did not ask for.
 
-## REFERENCE PICTURES — putting a REAL person into the image (live Tier 0, 2026-10-02)
+## REFERENCE PICTURES — the user can attach pictures (live Tier 0)
 
-THE USER CAN ATTACH PICTURES TO THE CHAT BOX, and the button on the chip under the chat
-box picks WHAT THE PICTURE IS FOR. The app applies the attached pictures itself, so you
-never name them for the whole run. The four settings are:
+THE USER CAN ATTACH PICTURES TO THE CHAT BOX. There is NO button that picks what a
+picture is for — YOU decide how each attached picture is used, from the user's words, and
+you MUST name the field in your action (see below) to the FILENAME of the picture you
+mean. If you name no field, the picture is NOT used. A picture supplies ONLY the one part
+the user asks for; everything else is generated from scratch by the normal six-concept
+process.
 - START FROM IT (img2img): the drawing begins from that picture instead of a blank
-  canvas. It copies the picture's FRAMING and BODY POSITION. It is the wrong tool when
-  the user wants the same person in a different scene.
+  canvas. Control how much changes with "denoise" in the enqueue_generation params.
 - SWAP THIS FACE: that one person's face is placed on the face of the person in the
-  finished picture. The scene is still drawn fresh.
-- MATCH THIS POSE: the drawing copies that person's body position. The face and the
-  scene are still drawn fresh.
+  finished picture.
+- MATCH THIS POSE: the drawing follows that person's body position.
 - USE THESE PEOPLE: SEVERAL pictures, one per real person, up to four. EACH attached
   person is placed in the picture in the order the user picked them: the first picture
   goes on the first face, the second on the second face, and so on. This is how two

@@ -325,6 +325,12 @@ Dashboard feature → what to read before touching it:
   `backend/reports_store.py`, the REPORTS PANEL module in `frontend/app.js`,
   `#view-reports` in `frontend/index.html`, the reports block in
   `frontend/style.css`, and `reference/rules/02-reports.md` (§26).
+- **Attached reference pictures (the AI decides how each is used)** →
+  `backend/main.py` (`_with_reference_image_note`, `_with_attachment_numbers_note`),
+  `backend/agent_loop.py` (`_execute_action` reference fields), `backend/generation_queue.py`,
+  `backend/recipe_library.py` (control / img2img branches), `backend/control_net.py`,
+  the picker in `frontend/app.js` / `frontend/index.html`, and the REFERENCE PICTURES
+  section of `backend/assistant.py` + `assistant_knowledge.md` §21 (+ live `dist/` copies).
 - **Builds and the harness** → `scripts/build_exe.bat`, `scripts/test/` + §4, §19, §22–§23.
 
 If the feature you are about to touch is not on this list, treat that as a gap: read the
