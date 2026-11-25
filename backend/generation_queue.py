@@ -1139,7 +1139,7 @@ class GenerationQueue:
         """Live-download the job's models that are missing on the pod, then wait
         for ComfyUI's folder scan to see them (reuses the existing machinery)."""
         from backend.runpod_manager import runpod_manager
-        from backend.comfy_client import ComfyClient
+        from backend.comfy_client import ComfyClient, NON_LISTABLE_MODEL_TYPES
 
         if not job.models:
             return
@@ -1272,6 +1272,24 @@ class GenerationQueue:
                 fresh_needed = {m["filename"].lower() for m in missing}
                 await self._wait_downloads_settle(fresh_needed, job.job_id)
 
+                # UNLISTABLE TYPES (fix 2026-11-25, seen live): ComfyUI has no
+                # model folder for some types (the face-swap files in
+                # `insightface/`), so list_models_by_type() can NEVER see them.
+                # The visibility wait below would spin the full 300 s and then
+                # fail "The pod is missing model(s) the job needs" even though
+                # the file IS on the pod. The completed live download (and the
+                # boot/launch download) is the proof of presence for these types,
+                # so drop them from the wait + the final check.
+                _unlistable = [m for m in missing if m["type"] in NON_LISTABLE_MODEL_TYPES]
+                if _unlistable:
+                    logger.info(
+                        "[GenQueue] Job %s: %d model(s) of a type ComfyUI cannot list (%s) — "
+                        "trusting the completed download (no visibility wait).",
+                        job.job_id, len(_unlistable),
+                        ", ".join(f"{m['filename']} ({m['type']})" for m in _unlistable),
+                    )
+                    missing = [m for m in missing if m["type"] not in NON_LISTABLE_MODEL_TYPES]
+
                 # Wait for the files to appear (ComfyUI's folder scan lags the
                 # file write). Up to 5 minutes for large models.
                 deadline = time.time() + 300
@@ -1365,7 +1383,7 @@ class GenerationQueue:
             return
         try:
             from backend.runpod_manager import runpod_manager
-            from backend.comfy_client import ComfyClient
+            from backend.comfy_client import ComfyClient, NON_LISTABLE_MODEL_TYPES
             if not runpod_manager.state.proxy_base_url:
                 return
             client = ComfyClient(runpod_manager.state.proxy_base_url)
@@ -1387,6 +1405,11 @@ class GenerationQueue:
                         )
                 missing: list[dict[str, Any]] = []
                 for mtype, items in wanted.items():
+                    if mtype in NON_LISTABLE_MODEL_TYPES:
+                        # ComfyUI cannot list this type (e.g. insightface) — the
+                        # boot/launch download provides it; skip the ~60 s probe
+                        # and the redundant live-download.
+                        continue
                     visible = await client.list_models_by_type(mtype)
                     visible_lower = {f.lower() for f in visible}
                     for it in items:

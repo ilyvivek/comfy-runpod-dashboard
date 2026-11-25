@@ -27,6 +27,16 @@ from backend.video_stitch import segment_index, stitch_segments
 
 logger = logging.getLogger("ComfyClient")
 
+# Model types ComfyUI CANNOT list through /object_info (fix 2026-11-25, seen
+# live): the face-swap files (inswapper_128.onnx, buffalo_l.zip) are read by the
+# ReActor node from models/insightface/, which is NOT a ComfyUI model folder, so
+# list_models_by_type() can NEVER see them. The model-visibility gate must SKIP
+# these types — the boot/launch download (and the completed live download) is the
+# proof of presence — otherwise a face-swap job waits the full 300 s and then
+# fails "The pod is missing model(s) the job needs" even though the files ARE on
+# the pod (seen live 2026-11-25 and 2026-10-02).
+NON_LISTABLE_MODEL_TYPES = frozenset({"insightface"})
+
 # RESULT-FETCH RETRY (user decision 2026-11-24): how long to keep asking the pod
 # for a finished run before calling it failed. A 502/503/504 from the pod proxy
 # is what RunPod answers while a pod's ComfyUI is restarting — a single such
