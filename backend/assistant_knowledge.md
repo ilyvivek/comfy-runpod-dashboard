@@ -1581,10 +1581,15 @@ the reference summary):
    seasons the concept and never seeds it. ESSENTIAL items always apply
    (body shape, skin, explicitness baseline). [OCCASIONAL] items are the
    seasoning rack — draw what the developed concept needs, drawn DIVERSE.
-   NOVELTY OUTRANKS EVERY PREFERENCE: the seasoning may influence any part of
-   the concept (who is in it, what act, wardrobe, mood, even a light flavour of
-   the setting) but only where the concept stays fresh and unlike recent
-   images; weigh each item against that priority and nudge rather than rebuild.
+   SWEEP EVERY PART: who is in the scene, what act, wardrobe and materials,
+   objects, framing, mood and lighting, and a flavour of the setting — check
+   each against the pool, never season only the body. CHECK THE CAST FIRST and
+   actively: a single person is not a default — add a liked second person or
+   partner act when it fits and the concept stays fresh, and push past nudity
+   when the pool holds liked explicit acts. NOVELTY OUTRANKS EVERY PREFERENCE:
+   influence any part, but only where the concept stays fresh and unlike recent
+   images; weigh each item and nudge rather than rebuild. The final prompt must
+   show the seasoned result.
 5. CONCEPT SELECTION (mandatory, in the reply BEFORE the model search): state
    the chosen concept in EXACTLY this shape and nothing more — a first line
    'Selected concept: "<name>"', a blank line, a short description paragraph, a

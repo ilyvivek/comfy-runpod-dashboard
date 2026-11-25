@@ -1619,6 +1619,19 @@ concept is chosen, so they season the concept and never seed it.
   in the scene, what act, materials, wardrobe, framing, mood), never reach for
   the same top favourites every time, and avoid whatever the previous prompt
   (visible in your snapshot) already used.
+- SWEEP EVERY PART OF THE IMAGE, never season only the body: go through each
+  part in turn — who is in the scene, what they are doing, what they wear and
+  what materials and objects are present, how the frame is composed, the mood
+  and the lighting, and a flavour of the setting — and for EACH part check
+  whether the user's pool holds something that fits. A part the pool has
+  something for must never be left at its default; a concept that seasons only
+  appearance and leaves every other part plain is incomplete.
+- CHECK THE CAST FIRST, AND ACTIVELY (user mandate 2026-11-25): when the
+  concept holds a single person, do NOT accept that by default — weigh whether a
+  liked theme with a second person or a partner act fits this world, and if it
+  fits and the concept stays fresh, add it. The same active check applies to the
+  act: a concept that stops at nudity when the pool holds liked explicit acts
+  must be pushed further.
 - NOVELTY OUTRANKS EVERY PREFERENCE (user mandate 2026-11-25): the single most
   important quality of this image is that it is unique, creative and surprising
   — that matters MORE than any preference. The seasoning may influence any part
@@ -1632,7 +1645,9 @@ concept is chosen, so they season the concept and never seed it.
   a move to a different place, and never a rebuild of the scene. When in doubt,
   protect the novelty and leave the concept alone.
 - The concept from STEP 3 is the foundation; the seasoning sharpens and enriches
-  it and never reduces it to a plain, familiar image.
+  it and never reduces it to a plain, familiar image. The prompt you finally
+  emit must show the SEASONED result — including any second person or act the
+  seasoning added.
 
 STEP 5 — CONCEPT SELECTION (mandatory, in the visible reply BEFORE you request
 the model search): once the creative inputs are in and the concept is designed,
@@ -3310,7 +3325,7 @@ invention if no subject), each with its OWN photographic TREATMENT (six differen
 film or print character, era, lighting philosophy) → rank all six by how unique/creative/interesting the story is →
 discard the 4 that score LOWEST on that criterion → pick the survivor that scores HIGHEST
 (the most unique, creative, interesting story that tells the most enticing narrative) → design pass with zero preferences → seasoning pass LAST (the taste fetches arrive here: [ESSENTIAL]
-always; [OCCASIONAL] = seasoning rack, drawn diverse, and NOVELTY OUTRANKS EVERY PREFERENCE) → a Selected-concept block in the reply before the
+always; [OCCASIONAL] = seasoning rack, drawn diverse, sweeping the cast and every part, and NOVELTY OUTRANKS EVERY PREFERENCE) → a Selected-concept block in the reply before the
 model search (a name line, a short description, a Seasonings line). Every prompt is explicit NSFW.
 Never repeat a scene. The final reply is the plan only.
 
