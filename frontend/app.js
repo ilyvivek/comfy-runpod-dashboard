@@ -213,10 +213,13 @@ async function referenceShowGallery() {
     for (const it of imgs) {
         const name = it.name || it.filename;
         const url = `/api/outputs/thumb?date=${encodeURIComponent(it.date || "")}&name=${encodeURIComponent(name)}`;
+        const tile = document.createElement("div");
+        tile.className = "reference-tile gallery-tile";
         const img = document.createElement("img");
         img.src = url;
         img.title = name;
-        img.addEventListener("click", async () => {
+        tile.appendChild(img);
+        tile.addEventListener("click", async () => {
             try {
                 const res = await api("/api/reference-images/from-output", { method: "POST", body: JSON.stringify({ name }) });
                 if (!res || !res.filename) throw new Error((res && res.error) || "copy failed");
@@ -224,7 +227,7 @@ async function referenceShowGallery() {
                 closeReferencePicker();
             } catch (err) { toast(`Could not use that image: ${err?.message || err}`, "error"); }
         });
-        grid.appendChild(img);
+        grid.appendChild(tile);
     }
 }
 
@@ -881,7 +884,9 @@ function viewerSaveReference() {
     if (!item) { toast("No image is open to save.", "error"); return; }
     const name = item.name || item.filename || "";
     if (!name) { toast("This item has no filename to save.", "error"); return; }
-    openSavedRefModalWith({ kind: "output", name });
+    const vimg = $("viewer-image");
+    const thumb = (vimg && vimg.src) ? vimg.src : "";
+    openSavedRefModalWith({ kind: "output", name, thumb });
 }
 
 async function savedRefShowGallery() {
