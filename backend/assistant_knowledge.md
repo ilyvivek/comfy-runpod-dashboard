@@ -1568,9 +1568,7 @@ the reference summary):
 1. CONCEPT PASS (preferences OFF, library OFF, NO taste in view): run it ONCE
    PER IMAGE — for each image separately, invent SIX completely different story
    concepts for THAT image alone (a 5-image batch is 5 six-concept passes = 30
-   concepts, none shared). Each concept is a one-line story idea: setting, era,
-   time of day, what is happening (the moment's event, never a still pose), its
-   OWN VIBE (the single feeling
+   concepts, none shared). Each concept carries its OWN VIBE (the single feeling
    the image should leave in the viewer — the yardstick the seasoning pass uses)
    and its OWN
    photographic TREATMENT — the look the image wears (photographic genre, film
@@ -1579,7 +1577,7 @@ the reference summary):
    unique, creative, interesting story that tells the most enticing narrative
    (the standard for ALL SIX, not only the final two). If the user requested a
    scene/domain, the six grow FROM the request but diverge WITHIN it. If no
-   subject was given, six different generic story domains. Past app data is NOT
+   subject was given, six different generic scene domains. Past app data is NOT
    a starting pool.
 2. DISCARD THE LEAST UNIQUE: rank all six by how unique/creative/interesting
    the story is; discard the FOUR that score LOWEST on that criterion; pick the

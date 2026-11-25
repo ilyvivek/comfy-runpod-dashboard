@@ -1548,10 +1548,9 @@ pass ONCE PER IMAGE, separately: for EACH image in the batch, silently invent
 SIX completely different story concepts for THAT image alone — so a 5-image
 batch is 5 separate six-concept passes (30 concepts), and no concept is shared
    between images. Each concept is a
-   one-line story idea: setting, era, time of day, what is happening (the
-   moment's event — something occurring between or to the people, never a still
-   pose), its VIBE (the single feeling the image should leave in the viewer),
-   AND a photographic TREATMENT — the look this image will wear. Every
+   one-line scene idea: setting, era, time of day, story situation, its VIBE (the
+   single feeling the image should leave in the viewer), AND a
+   photographic TREATMENT — the look this image will wear. Every
 one of the six must aim to be the most unique, creative, interesting story
 that tells the most enticing narrative — this is the standard for ALL SIX
 concepts, not only the final two. The TREATMENT is required on every one of the
@@ -1564,8 +1563,8 @@ photographic genres, film or print character, eras of photography, and lighting
    the user requested a specific scene/domain, the six concepts are grown FROM
 that request but must still be DIVERGENT WITHIN IT (six genuinely different
 takes on the request — different setting, story angle, mood, or twist). If
-the user gave no subject, the six concepts are six different generic story
-domains of your OWN invention — do NOT reuse story ideas from earlier
+the user gave no subject, the six concepts are six different generic scene
+domains of your OWN invention — do NOT reuse scene ideas from earlier
 designs, from these instructions, or from anywhere in this conversation.
 NEVER open the guidelines file during this step.
 NO EXAMPLES RULE (user mandate 2026-09-24): these instructions deliberately
@@ -3344,7 +3343,7 @@ goes on the first face.
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)
 
 DIVERGE-THEN-SEASON: grow 6 concepts from the request (or 6 generic domains of your own
-invention if no subject), each a story moment naming what is happening (the event, never a still pose), its OWN VIBE (the feeling the image should leave in the viewer) and its OWN photographic TREATMENT (six different looks — genre,
+invention if no subject), each with its OWN VIBE (the feeling the image should leave in the viewer) and its OWN photographic TREATMENT (six different looks — genre,
 film or print character, era, lighting philosophy) → rank all six by how unique/creative/interesting the story is →
 discard the 4 that score LOWEST on that criterion → pick the survivor that scores HIGHEST
 (the most unique, creative, interesting story that tells the most enticing narrative) → design pass with zero preferences → seasoning pass LAST (the taste fetches arrive here: [ESSENTIAL]
