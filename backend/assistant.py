@@ -5334,16 +5334,14 @@ def _log_ai_behavior(reply: str, reasoning: str, actions: list[dict[str, Any]], 
     """Log the FULL AI behavior so a pasted log is self-describing and the AI's
     decisions can be analyzed later (user request 2026-08-27).
 
-    Logs the complete reasoning/thinking text, the full visible reply, the full
-    actions JSON, and the full plan JSON. The old log only showed character
-    counts and action types, so it was impossible to see WHAT the AI decided
-    (which model, which settings, which GPU) or WHY. Secrets are never in these
-    payloads (actions carry model URLs, never tokens). Reasoning can be long, so
-    it is capped to keep the log readable while still capturing the decision.
+    Logs the full visible reply, the full actions JSON, and the full plan JSON.
+    The old log only showed character counts and action types, so it was
+    impossible to see WHAT the AI decided (which model, which settings, which
+    GPU) or WHY. Secrets are never in these payloads (actions carry model URLs,
+    never tokens). The reasoning is logged separately, IN FULL, on every round
+    (user mandate 2026-11-25), so it is not repeated here.
     """
     logger.info("[Assistant] ===== AI BEHAVIOR (turn) =====")
-    if reasoning:
-        logger.info("[Assistant] AI THINKING (%d chars):\n%s", len(reasoning), reasoning[:4000])
     if reply:
         logger.info("[Assistant] AI REPLY (%d chars):\n%s", len(reply), reply[:4000])
     if actions:
@@ -5354,7 +5352,7 @@ def _log_ai_behavior(reply: str, reasoning: str, actions: list[dict[str, Any]], 
         for _idx, _act in enumerate(actions, start=1):
             logger.info("[Assistant] AI ACTION %d/%d: %s", _idx, len(actions), json.dumps(_act, ensure_ascii=False))
     if plan:
-        logger.info("[Assistant] AI PLAN (%d step(s)):\n%s", len(plan), json.dumps(plan, ensure_ascii=False)[:4000])
+        logger.info("[Assistant] AI PLAN (%d step(s)):\n%s", len(plan), json.dumps(plan, ensure_ascii=False))
     logger.info("[Assistant] ===== END AI THINKING =====")
 
 
@@ -6176,6 +6174,11 @@ async def chat(
             if isinstance(reasoning, list):
                 reasoning = "".join(str(part) for part in reasoning)
             reasoning = str(reasoning).strip()
+            # FULL REASONING LOG (user mandate 2026-11-25): every round, in full.
+            if reasoning:
+                logger.info("[Assistant] ===== AI BEHAVIOR (turn) =====")
+                logger.info("[Assistant] AI THINKING (%d chars):\n%s", len(reasoning), reasoning)
+                logger.info("[Assistant] ===== END AI THINKING =====")
             clean_reply, actions, invalid_block, json_error, plan, _raw_plan = _extract_actions(reply)
             logger.info("[Assistant] Reply received (%d characters, %d proposed action(s), %d plan step(s), %d reasoning chars) on attempt %d.", len(clean_reply), len(actions), len(plan), len(reasoning), attempt)
             # CONTEXT-FETCH LOOP (context-fetch redesign, user-approved plan
@@ -6537,6 +6540,18 @@ async def chat_stream(
                             yield {"type": "content", "delta": c}
                     reply = "".join(reply_parts)
                     reasoning = "".join(reasoning_parts).strip()
+                    # FULL REASONING LOG (user mandate 2026-11-25): store EVERY
+                    # round's reasoning IN FULL so the AI's decisions can be
+                    # analyzed later. Previously only the FINAL round was logged
+                    # (and capped at 4000 chars), so the reasoning that chose the
+                    # models — e.g. why a required [ESSENTIAL] physique LoRA was
+                    # dropped — was unrecoverable. The AI-BEHAVIOR markers keep
+                    # this block out of the app-state snapshot (the model must
+                    # never see its own prior reasoning — refusal-loop guard).
+                    if reasoning:
+                        logger.info("[Assistant] ===== AI BEHAVIOR (turn) =====")
+                        logger.info("[Assistant] AI THINKING (%d chars):\n%s", len(reasoning), reasoning)
+                        logger.info("[Assistant] ===== END AI THINKING =====")
                     latency_ms = int((time.monotonic() - _t0) * 1000)
                     if not reply and not reasoning:
                         # Possibly an error body was streamed; retry.

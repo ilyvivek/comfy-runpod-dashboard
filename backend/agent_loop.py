@@ -476,7 +476,9 @@ async def _call_model(session: AgentSession, user_text: str) -> dict[str, Any]:
                     except Exception:
                         pass
                     logger.info(
-                        "[AgentLoop] self-correct reasoning (%d chars): %.1200s",
+                        "[AgentLoop] ===== AI BEHAVIOR (turn) =====\n"
+                        "[AgentLoop] self-correct reasoning (%d chars):\n%s\n"
+                        "[AgentLoop] ===== END AI THINKING =====",
                         len(str(_reasoning)), str(_reasoning),
                     )
                 if not actions and not plan and _fetch_finalize_forced and fetches:

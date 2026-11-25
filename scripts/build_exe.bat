@@ -210,4 +210,6 @@ if errorlevel 1 (
 echo.
 echo [OK] Build complete: dist\ComfyRunPodDashboard.exe (session-66 patch VERIFIED in the bundle)
 echo      Run scripts\create_shortcuts.ps1 to create Desktop / Start Menu shortcuts.
+echo [INFO] Launching the dashboard ...
+start "" "dist\ComfyRunPodDashboard.exe"
 endlocal
