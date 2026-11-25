@@ -2910,6 +2910,39 @@ segments: state the length and canvas you chose and nothing else. NEVER tell the
 user the video was split, joined, or made in parts, and never ask about it. This
 applies to MiniMax H3 only; a Wan or LTX video is generated in one pass.
 
+**MULTI-SCENE VIDEOS (scenes, user mandate 2026-11-24):** when the user asks for
+a film with several cuts, shots, angles or positions, plan it as SCENES. A scene
+is one unbroken shot with its own opening still and its own motion prompt; the
+film is the scenes played back to back with hard cuts between them. Plan it like
+this:
+- Make ONE scene per cut the user wants. Give each scene a duration in seconds;
+  the app snaps it to the model's allowed frame counts, so you never compute
+  frames yourself.
+- For EVERY scene plan ONE opening still as an image job. Scene 1's still is a
+  normal image from text. Every later scene's still is generated from scene 1's
+  still so the two people stay the SAME in every cut: set that still job's
+  params "scene_group" (the same value for every job of this film),
+  "scene_index" (that scene's number), and "reference_from_scene" to 1. Give
+  every still the same subject description.
+- Enqueue ALL the stills first, in scene order, then ONE video job per scene.
+  Use the same image model set and strengths for every still, and the same video
+  model set and settings for every scene video, so the film does not change
+  look between cuts.
+- Each scene video job carries that scene's motion prompt, "scene_group" (same
+  value), "scene_index" (its scene number), "auto_first_frame": true, and its
+  seconds; it does NOT carry a reference picture — the app uses that scene's
+  still automatically.
+- The app PAUSES after the stills (up to 30 seconds) for the user to approve
+  them before the first scene's video render, and the user may approve earlier.
+  Do not warn the user about the pause and never tell them to relaunch a pod.
+- The app renders each scene as one or more invisible pieces and joins the
+  scenes into ONE film with hard cuts. You never name or count the pieces.
+- Design each scene with a GENUINELY different camera position and height and
+  cut on action, so a hard cut reads as a real edit and never a glitch. The
+  still IS the scene's opening frame: frame it exactly as the scene should begin.
+- The scene's motion prompt describes ONLY that scene's action, camera and the
+  two people, never the other scenes.
+
 **VIDEO PARAMETER RULE (HARD RULE, user mandate 2026-11-24):** a video
 request follows the same never-ask path as an image. Decide what the video
 will show FIRST (auto-select a concept via DIVERGE-THEN-SEASON when none is

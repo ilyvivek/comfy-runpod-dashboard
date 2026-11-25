@@ -26,7 +26,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("reference-image job field (2026-10-02)", "reference_image", "string"),
         # 2026-11-24 (opening-image rule): a MiniMax H3 video whose opening image
         # failed or is missing does NOT fall back to text-to-video - the job fails.
-        ("video opening-image hard fail (2026-11-24)", "but no completed image job was found", "string"),
+        ("video opening-image hard fail (2026-11-24)", "no completed image job for that scene", "string"),
         ("queue skips duplicate visibility wait (2026-11-24)", "skip_model_presence_check", "string"),
         # 2026-10-02 ("images with other people"): a job carries an ORDERED list of
         # the real people to place in the image.

@@ -34,6 +34,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from backend.face_identity import normalize_identities
@@ -153,6 +154,14 @@ class GenerationQueue:
         # frees files NO pending job needs — this job's own models are always
         # kept).
         self._pod_confirmed_visible: dict[str, set[str]] = {}
+        # SCENE STILL GATE (user decision 2026-11-24): after a film's stills
+        # render, the FIRST scene video job waits for the user to approve the
+        # stills (or a 30 s auto-approve) BEFORE spending time and money on the
+        # video render. While it waits the job stays "preparing", so the queue
+        # never drains and the pod is never killed — the user must not be forced
+        # to relaunch a pod just because the app paused for approval.
+        self._approved_still_groups: set[str] = set()
+        self._still_gate_events: dict[str, asyncio.Event] = {}
 
     # ------------------------------------------------------------------ Public API
 
@@ -380,6 +389,78 @@ class GenerationQueue:
         await self._broadcast_queue()
         return {"ok": True}
 
+    # ------------------------------------------------------------------ Scene still gate
+
+    async def approve_still_group(self, group: str) -> dict[str, Any]:
+        """The user approved this scene group's stills — its video render may proceed."""
+        group = str(group or "").strip()
+        if not group:
+            return {"ok": False, "error": "no scene-group id was given"}
+        self._approved_still_groups.add(group)
+        event = self._still_gate_events.get(group)
+        if event:
+            event.set()
+        logger.info("[GenQueue] Scene group '%s' stills APPROVED by the user — the scene video jobs proceed.", group)
+        await self._broadcast({"type": "still_gate", "data": {"group": group, "state": "approved", "reason": "user"}})
+        return {"ok": True}
+
+    async def _wait_still_approval(self, group: str, timeout_s: float = 30.0) -> str:
+        """Wait for the user to approve the group's stills, or auto-approve after
+        `timeout_s`. Returns 'user' or 'auto'. The pod is never killed while
+        waiting: this job stays 'preparing', so the queue never drains and the
+        idle watchdog sees pending work."""
+        if group in self._approved_still_groups:
+            return "user"
+        event = self._still_gate_events.setdefault(group, asyncio.Event())
+        logger.info(
+            "[GenQueue] Still gate OPEN for scene group '%s' — the video render waits for your approval "
+            "(auto-approves after %.0f s). The pod is held on purpose while you decide; billing continues.",
+            group, timeout_s,
+        )
+        await self._broadcast({"type": "still_gate", "data": {"group": group, "state": "waiting", "auto_in_s": timeout_s}})
+        try:
+            await asyncio.wait_for(event.wait(), timeout=timeout_s)
+            return "user"
+        except asyncio.TimeoutError:
+            self._approved_still_groups.add(group)
+            logger.info("[GenQueue] Scene group '%s' stills AUTO-APPROVED after %.0f s — proceeding to render.", group, timeout_s)
+            await self._broadcast({"type": "still_gate", "data": {"group": group, "state": "approved", "reason": "auto"}})
+            return "auto"
+
+    async def _maybe_join_scene_group(self, job: GenerationJob) -> None:
+        """After a scene video job finishes, if every scene of its group is done,
+        join the scene files into ONE film with hard cuts and announce it."""
+        group = str((job.params or {}).get("scene_group") or "").strip()
+        if not group:
+            return
+        # Only video jobs belong to the film (image jobs are the stills).
+        video_jobs = [
+            j for j in self._jobs
+            if str((j.params or {}).get("scene_group") or "").strip() == group
+            and int((j.params or {}).get("frames") or 0) > 0
+        ]
+        if len(video_jobs) < 2:
+            return
+        if not all(j.status == "done" for j in video_jobs):
+            return
+        ordered = sorted(video_jobs, key=lambda j: int((j.params or {}).get("scene_index") or 0))
+        mp4s: list[Path] = []
+        for j in ordered:
+            for f in (j.output_files or []):
+                if str(f).lower().endswith(".mp4"):
+                    mp4s.append(Path(f))
+        mp4s = [p for p in mp4s if p.is_file()]
+        if len(mp4s) < 2:
+            return
+        from backend.video_stitch import stitch_scenes
+        film = await asyncio.to_thread(stitch_scenes, mp4s)
+        if film:
+            logger.info(
+                "[GenQueue] Scene group '%s': joined %d scene(s) into ONE film with hard cuts: %s",
+                group, len(mp4s), film,
+            )
+            await self._broadcast({"type": "scene_film", "data": {"group": group, "file": str(film)}})
+
     # ------------------------------------------------------------------ Worker
 
     def _ensure_worker(self) -> None:
@@ -401,6 +482,10 @@ class GenerationQueue:
                 continue
             try:
                 await self._process_job(job)
+                try:
+                    await self._maybe_join_scene_group(job)
+                except Exception as exc:
+                    logger.warning("[GenQueue] Scene-film join check failed: %s", exc)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -646,55 +731,108 @@ class GenerationQueue:
         # 4) ENSURE THIS JOB'S MODELS are on the pod (live-download + wait).
         await self._ensure_models(job)
 
-        # 4b) AUTO FIRST FRAME (Mods_to_make.md line 45, user mandate 2026-11-24):
-        #     when the AI planned the OPENING IMAGE first and then a MiniMax H3
-        #     video that must START from it (image-to-video beats text-to-video),
-        #     the video job carries params "auto_first_frame": true and NO
-        #     reference picture. Resolve it HERE, at run time, to the most recent
-        #     COMPLETED image output in this queue: copy that image into the
-        #     reference store and use it as the video's first frame.
-        #     HARD FAIL (user decision 2026-11-24): a video whose opening image
-        #     failed, was never planned, or could not be stored is NOT generated
-        #     (no text-to-video fallback) - the job fails with a plain-English
-        #     reason and the queue's AI self-correct asks for a fix.
-        if job.params.get("auto_first_frame") and not job.reference_image:
-            from pathlib import Path as _Path
-            _image_exts = (".png", ".jpg", ".jpeg", ".webp")
-            _latest_ts = -1.0
-            _latest_path = ""
+        # 4a) SCENE STILLS 2+ ARE IMAGE-TO-IMAGE FROM SCENE 1 (user decision
+        #     2026-11-24): a still for scene k>1 carries
+        #     "reference_from_scene": 1, so the two women stay the SAME across
+        #     every hard cut. At run time resolve scene 1's finished still and set
+        #     it as this image job's img2img reference.
+        _ref_scene = int(job.params.get("reference_from_scene") or 0)
+        if _ref_scene > 0 and not job.reference_image:
+            _ref_group = str(job.params.get("scene_group") or "").strip()
+            _ref_found = ""
             for _other in self._jobs:
                 if _other is job or _other.status != "done":
                     continue
+                if _ref_group and str((_other.params or {}).get("scene_group") or "").strip() != _ref_group:
+                    continue
+                if _ref_group and int((_other.params or {}).get("scene_index") or 0) != _ref_scene:
+                    continue
+                for _f in (_other.output_files or []):
+                    if str(_f).lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                        _ref_found = str(_f)
+                        break
+                if _ref_found:
+                    break
+            if _ref_found:
+                from pathlib import Path as _RefPath
+                from backend.reference_images import save_reference_image as _save_ref
+                _stored_ref = _save_ref(_RefPath(_ref_found).read_bytes(), _RefPath(_ref_found).name)
+                if _stored_ref:
+                    job.reference_image = _stored_ref
+                    logger.info(
+                        "[GenQueue] Scene %d still uses scene %d still '%s' as its img2img reference (stored '%s') so the people stay the same.",
+                        int(job.params.get("scene_index") or 0), _ref_scene, _RefPath(_ref_found).name, _stored_ref,
+                    )
+            else:
+                logger.warning(
+                    "[GenQueue] Scene %d still wanted scene %d as its img2img reference but that still was not found — "
+                    "the still is text-only and identity may drift between scenes.",
+                    int(job.params.get("scene_index") or 0), _ref_scene,
+                )
+
+        # 4b) AUTO FIRST FRAME / SCENE STILL (Mods_to_make.md line 45 + scenes
+        #     Pass 2, user mandates 2026-11-24): when the AI planned an opening
+        #     IMAGE first and then a MiniMax H3 video that must START from it
+        #     (image-to-video beats text-to-video), the video job carries params
+        #     "auto_first_frame": true and NO reference picture. For a multi-scene
+        #     film each video job also carries "scene_group" and "scene_index",
+        #     and its still is THAT SCENE's image job output — not the most recent
+        #     image. The still is copied into the reference store and used as the
+        #     video's first frame.
+        #     HARD FAIL (user decision 2026-11-24): a video whose scene still
+        #     failed, was never planned, or could not be stored is NOT generated
+        #     (no text-to-video fallback) — the job fails with a plain-English
+        #     reason and the queue's AI self-correct asks for a fix.
+        _scene_group = str(job.params.get("scene_group") or "").strip()
+        _scene_index = int(job.params.get("scene_index") or 0)
+        if job.params.get("auto_first_frame") and not job.reference_image:
+            # STILL GATE (user decision 2026-11-24): for a multi-scene film, pause
+            # before the FIRST scene's video spend so the user can check the
+            # stills. The job stays "preparing", so the queue never drains and the
+            # pod is never killed.
+            if _scene_group and _scene_index == 1:
+                await self._wait_still_approval(_scene_group)
+            from pathlib import Path as _Path
+            _image_exts = (".png", ".jpg", ".jpeg", ".webp")
+            _candidate_ts = -1.0
+            _candidate_path = ""
+            for _other in self._jobs:
+                if _other is job or _other.status != "done":
+                    continue
+                if _scene_group:
+                    _other_group = str((_other.params or {}).get("scene_group") or "").strip()
+                    _other_scene = int((_other.params or {}).get("scene_index") or 0)
+                    if _other_group != _scene_group or _other_scene != _scene_index:
+                        continue
                 for _f in (_other.output_files or []):
                     if str(_f).lower().endswith(_image_exts):
                         _ts = float(_other.finished_at or 0.0)
-                        if _ts >= _latest_ts:
-                            _latest_ts = _ts
-                            _latest_path = str(_f)
+                        if _ts >= _candidate_ts:
+                            _candidate_ts = _ts
+                            _candidate_path = str(_f)
                         break
-            if not _latest_path:
+            if not _candidate_path:
                 raise RuntimeError(
-                    "This video needs its opening image as the first frame, but no completed image job was found "
-                    "in the queue. The video was NOT started. Generate the opening image first, then enqueue the "
-                    "video with auto_first_frame."
+                    ("This video needs scene %d's still as its first frame, but no completed image job for that scene "
+                     "was found in the queue. The video was NOT started. Generate the scene still first, then enqueue "
+                     "the video.") % (_scene_index or 1)
                 )
             from backend.reference_images import save_reference_image
-            _src = _Path(_latest_path)
+            _src = _Path(_candidate_path)
             try:
                 _stored = save_reference_image(_src.read_bytes(), _src.name)
             except OSError as _exc:
                 raise RuntimeError(
-                    f"The video's opening image '{_src.name}' could not be read ({_exc}), so the video was NOT started."
+                    f"The video's scene {_scene_index or 1} still '{_src.name}' could not be read ({_exc}), so the video was NOT started."
                 )
             if not _stored:
                 raise RuntimeError(
-                    f"The video's opening image '{_src.name}' is not a storable image file, so the video was NOT started."
+                    f"The video's scene {_scene_index or 1} still '{_src.name}' is not a storable image file, so the video was NOT started."
                 )
             job.reference_image = _stored
             logger.info(
-                "[GenQueue] Job %s auto-first-frame: using the opening image '%s' as the video's first frame "
-                "(stored as '%s').",
-                job.job_id, _src.name, _stored,
+                "[GenQueue] Job %s auto-first-frame: using scene %d still '%s' as the video's first frame (stored as '%s').",
+                job.job_id, _scene_index or 1, _src.name, _stored,
             )
 
         # 5) SUBMIT via the shared generate endpoint (per-job model set).

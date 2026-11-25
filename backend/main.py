@@ -2763,6 +2763,18 @@ class QueueAddRequest(BaseModel):
     reference_audio: str = ""
 
 
+class StillApproveRequest(BaseModel):
+    """The user approved a scene group's stills (the film's video may proceed)."""
+    group: str = ""
+
+
+@app.post("/api/video/still-approve")
+async def still_approve(req: StillApproveRequest) -> dict[str, Any]:
+    """Approve a scene group's stills so its video render proceeds immediately."""
+    from backend.generation_queue import generation_queue
+    return await generation_queue.approve_still_group(req.group)
+
+
 @app.post("/api/queue")
 async def queue_add(req: QueueAddRequest) -> dict[str, Any]:
     """Add a generation job to the queue. The worker runs it when the pod is up."""

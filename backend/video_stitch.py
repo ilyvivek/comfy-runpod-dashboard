@@ -296,3 +296,64 @@ def stitch_segments(paths: list[Path]) -> Path | None:
             )
     logger.info("[VideoStitch] Joined %d segment(s) into ONE video: %s (%.1f MB).", len(segments), dest.name, size_mb)
     return dest
+
+
+def stitch_scenes(paths: list[Path]) -> Path | None:
+    """Join finished SCENE videos into ONE film with hard cuts (stream copy).
+
+    A scene boundary is a real cut, so the audio is NOT faded there — the picture
+    and sound are simply copied back to back. The individual scene files are kept
+    as well (the user may want a scene on its own). Returns the combined film.
+    """
+    scenes = [Path(p) for p in paths]
+    if len(scenes) < 2:
+        return None
+    exe = ffmpeg_exe()
+    if not exe:
+        logger.warning("[VideoStitch] ffmpeg was not found, so the %d finished scene file(s) were not joined into a film.", len(scenes))
+        return None
+    day_dir = scenes[0].parent
+    stamp = datetime.now().strftime("%H%M%S")
+    dest = day_dir / f"{stamp}_ComfyRunPod_scenes.mp4"
+    while dest.exists():
+        dest = dest.with_name(f"{dest.stem}_x{dest.suffix}")
+    list_file = day_dir / f"_scenes_{stamp}_{len(scenes)}.txt"
+    try:
+        list_file.write_text(
+            "".join("file '%s'\n" % str(p).replace("\\", "/") for p in scenes),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        logger.error("[VideoStitch] Could not write the scene file list (%s) — the scenes are kept as they are.", exc)
+        return None
+    logger.info("[VideoStitch] Joining %d finished scene(s) into ONE film with hard cuts: %s", len(scenes), dest.name)
+    ok, detail = _run_ffmpeg([
+        exe, "-y", "-hide_banner", "-loglevel", "error",
+        "-f", "concat", "-safe", "0", "-i", str(list_file),
+        "-c", "copy", "-movflags", "+faststart", str(dest),
+    ])
+    try:
+        list_file.unlink(missing_ok=True)
+    except OSError:
+        pass
+    if not ok:
+        logger.warning("[VideoStitch] Scene join (stream copy) refused (%s) — re-encoding the %d scene(s).", detail, len(scenes))
+        ok, detail = _run_ffmpeg([
+            exe, "-y", "-hide_banner", "-loglevel", "error",
+            "-f", "concat", "-safe", "0", "-i", str(list_file),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(dest),
+        ])
+        try:
+            list_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+    if not ok:
+        logger.error("[VideoStitch] Scene join FAILED (%s) — the %d scene file(s) are kept.", detail, len(scenes))
+        try:
+            dest.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return None
+    logger.info("[VideoStitch] Joined %d scene(s) into ONE film: %s.", len(scenes), dest.name)
+    return dest
