@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-25** - Reasoning logging, auto-launch, broad-themes review (Reviewed post-fix generations (batch now spans the broad themes); added full per-round reasoning logging and app auto-launch after rebuild.)
 - **2026-11-25** - THE IMAGE-DISPLAY ROUND (Stopped the background gallery refresh; made the outputs, thumb and metadata endpoints non-blocking; result cards load at once; the viewer resolves one image and shows a 1280px preview. Exe rebuilt (ALL MARKERS IN BUNDLE), committed 6850b52.)
 - **2026-11-25** - THE REPORTS ROUND - GALLERY THUMBNAILS, PERSISTED ENDPOINT, SETTINGS WARNING (Implemented all 5 open reports: cached gallery thumbnails + paged rendering (fixes image-display lag and WebView2 CPU), server-side persistence of the model+endpoint selection (fixes the first message racing to an unselected provider), a Tier-0 settings rule + a plan-card missing-settings warning, and no default report priority. Exe rebuilt ALL MARKERS IN BUNDLE; pushed 6aa06d3.; real cost USD 0.076668 / 46 steps / 98.4% cache hit)
 - **2026-11-25** - BROAD THEMES + CONCEPT VIBE (Added a Broad themes list (fetched in round 1) that steered the concept pass into real explicit acts without a menu; added the seasoning vibe-fit and concept-vibe rules; tried and reverted a 'story moment' change; added a refusal rule for too-specific Broad themes additions; updated the tracking report and filed a six-concepts-per-image report.)
@@ -60,6 +61,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A FEATURE REMEMBERED AS WORKING MAY NEVER HAVE EXISTED - verify code + full git history before believing it (the rebuild never launched the app)**
+- **AN AI-BEHAVIOR LOG CAP HIDES THE CAUSE - a 4000-char reasoning cap plus logging only the final round made the model-selection reasoning invisible**
 - **BLOCKING CPU WORK IN AN async def HANDLER FREEZES THE WHOLE SERVER - move the gallery scan, thumbnail build and metadata read to a worker thread, or one request stalls every other (2026-11-25)**
 - **A BACKGROUND GALLERY REFRESH AFTER EVERY GENERATION IS WASTE - the result card carries its own URL; refresh the gallery only when it is on screen (2026-11-25)**
 - **A RESULT IMAGE WITH loading=lazy AND NO onerror FALLBACK SITS AS AN EMPTY CARD - load it eagerly and fall back to the full file (2026-11-25)**
@@ -332,4 +335,7 @@ REAL COST: USD 0.076668 / 46 steps / 98.4% cache hit (user-supplied).
 
 
 ## 2026-11-25 - THE IMAGE-DISPLAY ROUND
+
+
+## 2026-11-25 - Reasoning logging, auto-launch, broad-themes review
 

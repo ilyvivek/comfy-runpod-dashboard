@@ -579,6 +579,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 33. **A FULL-RESOLUTION IMAGE PER GALLERY TILE IS A CPU AND LATENCY TRAP - serve a small cached thumbnail for every tile and page the grid; keep the full file for the viewer only (2026-11-25).**
 34. **A MODEL+ENDPOINT SELECTION THAT LIVES ONLY IN MEMORY RESETS TO AUTO ON RESTART AND RACES THE FRONTEND RESTORE - persist it to the ONE data store and load it at startup so the first message cannot go out on an unselected provider (2026-11-25).**
 35. **A HEAVY SCAN OR RESIZE MUST RUN OFF THE EVENT LOOP AND ONLY WHEN ITS VIEW IS VISIBLE - an async def handler doing CPU or IO work freezes every other request (2026-11-25)**
+36. **AI-BEHAVIOR LOGS STORE REASONING IN FULL ON EVERY ROUND - never cap it and never log only the final round; a cap hid the reasoning that dropped a required physique LoRA (2026-11-25).**
 
 ## 13. External identifiers — verify before relying on them
 
