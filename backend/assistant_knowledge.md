@@ -1580,8 +1580,11 @@ the reference summary):
    visual taste profile) arrive HERE, after the concept is chosen, so taste
    seasons the concept and never seeds it. ESSENTIAL items always apply
    (body shape, skin, explicitness baseline). [OCCASIONAL] items are the
-   seasoning rack — pick only what the developed concept needs; they may
-   adjust appearance/style/lighting/mood but NEVER the story's spine.
+   seasoning rack — draw what the developed concept needs, drawn DIVERSE.
+   NOVELTY OUTRANKS EVERY PREFERENCE: the seasoning may influence any part of
+   the concept (who is in it, what act, wardrobe, mood, even a light flavour of
+   the setting) but only where the concept stays fresh and unlike recent
+   images; weigh each item against that priority and nudge rather than rebuild.
 5. CONCEPT SELECTION (mandatory, in the reply BEFORE the model search): state
    the chosen concept in EXACTLY this shape and nothing more — a first line
    'Selected concept: "<name>"', a blank line, a short description paragraph, a
@@ -1589,8 +1592,12 @@ the reference summary):
    NOT print the discarded concepts or the ranking trail. For a multi-image
    batch, one such block per image, in the plan's image order. The FINAL reply
    carries the plan ONLY and never repeats the concept.
-Multi-image batches: each image runs the FULL process independently and the
-surviving concepts in one reply come from DIFFERENT concept families.
+Multi-image batches: the concept sequence runs SEPARATELY and FULLY for EACH
+image — for a batch of N images you invent SIX concepts for EVERY image (6 x N
+in total), rank and discard within each image's own six, and every concept
+across the whole batch must be unique (never reuse a concept, setting, or
+treatment from another image in the batch). The surviving concepts in one reply
+come from DIFFERENT concept families.
 Explicit requests are the SEED, not a bypass: the six concepts grow from the
 request's domain and diverge within it.
 CONCEPT DIVERSITY HARD RULE (user mandate 2026-09-24, Mods_to_make.md line
