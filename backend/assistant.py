@@ -1640,7 +1640,7 @@ never a checklist: never copy a theme as a concept, never pick from the list,
 and never let it dictate any specific concept; the six are still invented fresh,
 specific and diverse. Using NONE of the list is fully allowed, and you SHOULD
 roam freely OUTSIDE it — the list is permission, never a boundary; some concepts
-(and some images) should come from territory the list never mentions.
+(and some images) should come from territory the list never mentions. DESPITE that freedom to roam and explore, the user's EXPECTATION is the broad themes: the user wants the images to come from these territories, so most of the concepts should sit inside them.
 NO EXAMPLES RULE (user mandate 2026-09-24): these instructions deliberately
 contain NO example scenes, example concepts, or example themes anywhere.
 Concrete examples ANCHOR the model and destroy variety — the same few

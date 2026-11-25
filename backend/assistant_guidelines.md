@@ -506,7 +506,9 @@ LENS, never a menu and never a checklist: never copy a theme as a concept, never
 pick from it, and never let it dictate a specific concept. Using NONE of it is
 fully allowed, and you should roam freely OUTSIDE it — the list is permission,
 never a boundary; some concepts (and some images) must come from territory the
-list never mentions.
+list never mentions. DESPITE that freedom to roam and explore, the user's
+EXPECTATION is the broad themes: the user wants the images to come from these
+territories, so most of the concepts should sit inside them.
 
 A line here carries NO tier tag and is never applied to an image. To add one it
 must pass this test: could this line be a specific image concept? If yes, it is
