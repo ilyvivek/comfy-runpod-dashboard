@@ -1429,14 +1429,9 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("minimax long-video per-segment graph (2026-11-24)", "Built a LONG-VIDEO workflow", "string"),
         ("minimax per-segment output (2026-11-24)", "written as its own mp4 on the pod", "string"),
         # 2026-11-24 (user decision): H3's generated audio is decoded and muxed
-        # into the MP4 (a user-attached track replaces it after download).
+        # into the MP4.
         ("minimax audio decode node (2026-11-24)", "VAEDecodeAudio", "string"),
         ("minimax audio mux log (2026-11-24)", "generated audio decoded and muxed", "string"),
-    ],
-    "backend.audio_tracks": [
-        # 2026-11-24 (user decision): a user-attached track is muxed over the
-        # generated audio with ffmpeg (video copied, audio AAC 192k).
-        ("audio track mux (2026-11-24)", "[AudioTracks] Muxed the user's track", "string"),
     ],
     "backend.video_segments": [
         # 2026-11-24 (long-video segmentation, user mandate): the planner that

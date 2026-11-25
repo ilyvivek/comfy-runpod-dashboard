@@ -235,8 +235,6 @@
                              REMOVED at the user's request (they will never use manual
                              mode). The manual drawer + its code are KEPT. -->
                         <button class="btn btn-ghost btn-small" id="assistant-reference-btn" title="Attach a reference image — the generator starts from this picture (img2img)">🖼</button>
-                        <button class="btn btn-ghost btn-small" id="assistant-audio-btn" title="Attach an audio track — the app muxes it into the finished video, replacing the model's generated audio">🎵</button>
-                        <input type="file" id="assistant-audio-file" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus" hidden />
                         <textarea class="input" id="assistant-input" rows="1" placeholder="Ask the agent... (Enter to send, Shift+Enter for a new line)"></textarea>
                         <button class="btn btn-primary" id="assistant-send">Send</button>
                     </div>
@@ -250,13 +248,6 @@
                         <span id="assistant-reference-name"></span>
                         <button class="btn btn-ghost btn-small" id="assistant-reference-mode" title="Switch how this picture is used: start the generation from it (img2img), swap its face onto the result, match its pose, or place the person in the image.">Start from it</button>
                         <button class="btn btn-ghost btn-small" id="assistant-reference-clear" title="Remove the reference image">✕</button>
-                    </div>
-                    <div class="assistant-reference-chip" id="assistant-audio-chip" hidden>
-                        <!-- AUDIO TRACK (user decision 2026-11-24): the attached
-                             audio file is muxed into the finished video, replacing
-                             the model's own generated audio. -->
-                        <span id="assistant-audio-name"></span>
-                        <button class="btn btn-ghost btn-small" id="assistant-audio-clear" title="Remove the audio track (the video will be silent)">✕</button>
                     </div>
                 </div>
 

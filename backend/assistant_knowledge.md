@@ -2893,8 +2893,7 @@ enqueue_generation) with THREE differences:
    the reference. If one body part may move, name only that part.
    AUDIO: the model's generated audio IS the clip's audio — the app muxes it
    into the finished MP4 — so plan speech, room tone and action sound as part
-   of the scene. When the user attached an audio TRACK, the app muxes that
-   track OVER the generated audio, replacing it: then write no dialogue.
+   of the scene.
 
 4. **Supported video families** (detected from the model FILENAME, like the
    Krea-2 reclassification):

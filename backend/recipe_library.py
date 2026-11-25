@@ -1961,8 +1961,7 @@ def build_workflow_from_models(
             graph["27"] = {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": _pos}}
             # H3 MODELS VIDEO AND AUDIO IN ONE PASS (user decision 2026-11-24):
             # the audio half is decoded by the single-shot tail and by each
-            # segment below; an audio TRACK the user attached is muxed OVER that
-            # generated audio by backend.audio_tracks after download.
+            # segment below.
             model_ref = ["26", 0]
             _neg = ["27", 0]
             # LONG-VIDEO SEGMENTATION (2026-11-24, user mandate): when the app

@@ -537,7 +537,7 @@ hands the error to you to diagnose and fix (add_model with
                                                     5. overall_soundscape: the sound that happens IN the scene, written as timed beats that follow the action — the ambient bed of the place, then every audible event at the moment it happens, matched to the shot it belongs to. Write what a microphone in that room would hear. The model generates this audio together with the picture, so every sound must fit the visible motion. Never write "N/A" here.
                                                     6. non_diegetic_music: whether music plays over the clip, described in plain words (instrumentation, tempo, mood) and how it rises or falls with the shots; when there is no music write exactly "No non-diegetic music." Never write "N/A" here.
                                                     DIALOGUE (HARD RULE): when anyone speaks on screen, add each speaker to subject_definitions as a speaker with an id — (S1), (S2) in the order they first speak — then write the spoken words inside the dialogue tag as <d>[English] the exact line</d> at the moment it is said, and state in that shot that the speaker's mouth moves with those words. Keep each line short enough to be said in the time the shot allows. Use the language tag only for a language that is actually spoken.
-                                                    AUDIO (HARD RULE): the model's generated audio IS the clip's audio — the app muxes it into the finished MP4 — so plan speech, room tone and action sound as part of the scene itself, never as an afterthought. When the user attached an audio TRACK, the app muxes that track OVER the generated audio, which replaces it: in that case describe no dialogue, because the words would not be heard.
+                                                    AUDIO (HARD RULE): the model's generated audio IS the clip's audio — the app muxes it into the finished MP4 — so plan speech, room tone and action sound as part of the scene itself, never as an afterthought.
                                                     CONSISTENCY LOCKS (HARD RULE): the video model has NO negative-prompt channel, so a constraint is obeyed only when it is written as positive prose naming what stays constant: identity, body proportions, anatomy, wardrobe, camera angle, camera height, framing, pose, lighting. Restate the locks in every shot. Name visible anatomy in plain clinical words and state it stays identical to the reference. If one body part may move, name only that part, so everything else stays locked.
 VIDEO PACK REQUIREMENT (HARD RULE):
                                                      every text-to-video graph ends in
@@ -3783,8 +3783,7 @@ Write 350-500 words of continuous prose, never tags. The two sound sections are
 real content: write the room tone, each audible event tied to its shot, and the
 music (or "No non-diegetic music."). On-screen speech needs an (Sx) speaker id
 and a <d>[Language] line</d> dialogue tag. The app muxes the model's generated
-audio into the clip; an audio track the user attached replaces it, so write no
-dialogue when a track is attached.
+audio into the clip.
 
 NO PICTURE? CREATE THE OPENING IMAGE FIRST (HARD RULE, user mandate 2026-11-24):
 when the user asks for a MiniMax H3 video and NO picture is attached and no

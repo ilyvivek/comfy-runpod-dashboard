@@ -648,9 +648,6 @@ class GenerateRequest(BaseModel):
     # of a picture whose POSE the generation should follow (Krea-2 pose
     # ControlNet). "" = no pose control.
     control_reference: str = ""
-    # AUDIO TRACK (user decision 2026-11-24): the stored filename of an audio
-    # file to mux into this run's VIDEO. "" = no track (silent video).
-    reference_audio: str = ""
 
 
 # ------------------------------------------------------------------ Lifecycle failsafes
@@ -2776,9 +2773,6 @@ class QueueAddRequest(BaseModel):
     # REFERENCE IMAGE (user request 2026-10-02): stored filename of a reference
     # picture to start from (img2img). "" = normal text2img.
     reference_image: str = ""
-    # AUDIO TRACK (user decision 2026-11-24): stored filename of an audio file
-    # to mux into the finished video. "" = silent video.
-    reference_audio: str = ""
 
 
 class StillApproveRequest(BaseModel):
@@ -2806,7 +2800,6 @@ async def queue_add(req: QueueAddRequest) -> dict[str, Any]:
         recipe_id=req.recipe_id,
         workflow=req.workflow,
         reference_image=req.reference_image,
-        reference_audio=req.reference_audio,
     )
     return {"ok": True, "job_id": job.job_id, "position": generation_queue.pending_count()}
 
@@ -3228,30 +3221,6 @@ class AssistantChatRequest(BaseModel):
     # note to the message so the AI KNOWS a picture is attached and plans the
     # generation from it (img2img). "" = none.
     reference_image: str = ""
-    # AUDIO TRACK (user decision 2026-11-24): the stored filename of an audio
-    # file the user attached. The app muxes it into the finished VIDEO and
-    # discards the video model's own audio. "" = no track (the video is silent).
-    reference_audio: str = ""
-
-
-def _with_audio_track_note(message: str, reference_audio: str) -> str:
-    """Append a plain-English note telling the AI an AUDIO TRACK is attached.
-
-    The app muxes the track into the finished video itself, and the video
-    model's own generated audio is discarded — so the prompt must NOT plan
-    sound, dialogue or music at all.
-    """
-    audio = str(reference_audio or "").strip()
-    if not audio:
-        return message
-    note = (
-        f'[AN AUDIO TRACK IS ATTACHED: "{audio}". The app muxes this file into the finished '
-        "video itself, ON TOP OF the audio the video model generates — the track replaces the "
-        "generated audio, so the scene's speech and sounds will NOT be heard. Still write "
-        "overall_soundscape and non_diegetic_music (they describe the scene), but write NO "
-        "<d> dialogue line and no (Sx) speaker that only exists in speech.]"
-    )
-    return f"{message}\n\n{note}"
 
 
 def _with_reference_image_note(message: str, reference_image: str) -> str:
@@ -3363,7 +3332,7 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
-        _msg = _with_audio_track_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image), req.reference_audio)
+        _msg = _with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image)
         result = await assistant_reply(_msg, req.history, req.ui_state, req.image_data)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
@@ -3388,7 +3357,7 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
-        _msg = _with_audio_track_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image), req.reference_audio)
+        _msg = _with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image)
         async for evt in chat_stream(_msg, req.history, req.ui_state, req.image_data):
             yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
 
@@ -3590,9 +3559,6 @@ class AgentRunStartRequest(BaseModel):
     # face_reference, the character's stored face_reference becomes the run's
     # face_reference so the app sends it for every generation. "" = none.
     active_character: str = ""
-    # AUDIO TRACK (user decision 2026-11-24): the stored filename of an audio
-    # file to mux into any VIDEO this run generates. "" = silent video.
-    reference_audio: str = ""
 
 
 class AgentApprovalRequest(BaseModel):
@@ -3647,7 +3613,6 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
         face_reference=_face_reference,
         control_reference=req.control_reference,
         face_identities=req.face_identities,
-        reference_audio=req.reference_audio,
     )
     logger.info("[Server] Agent run started: %s (plan=%d step(s) — %s, goal=%.60s, user GPU: %s, pre-built image: %s, strict GPU: %s).",
                 result.get("run_id"), len(req.plan),
@@ -4455,49 +4420,6 @@ async def reference_images_delete(req: ReferenceImageDeleteRequest) -> dict[str,
     ok = delete_reference_image(req.filename)
     if not ok:
         raise HTTPException(status_code=404, detail=f"Reference image '{req.filename}' was not found.")
-    return {"ok": True}
-
-
-class AudioTrackUploadRequest(BaseModel):
-    filename: str = Field(description="The original audio filename")
-    data_base64: str = Field(description="The audio bytes, base64-encoded")
-
-
-class AudioTrackDeleteRequest(BaseModel):
-    filename: str = Field(description="The stored audio-track filename to delete")
-
-
-@app.get("/api/audio-tracks")
-async def audio_tracks_list() -> dict[str, Any]:
-    """List the locally stored audio tracks (user decision 2026-11-24)."""
-    from backend.audio_tracks import list_audio_tracks
-    items = list_audio_tracks()
-    logger.info("[Server] Audio tracks listed: %d stored.", len(items))
-    return {"tracks": items}
-
-
-@app.post("/api/audio-tracks")
-async def audio_tracks_upload(req: AudioTrackUploadRequest) -> dict[str, Any]:
-    """Save an uploaded audio track to the local store (user decision 2026-11-24)."""
-    import base64 as _b64
-    from backend.audio_tracks import save_audio_track
-    try:
-        raw = _b64.b64decode(req.data_base64 or "", validate=False)
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Audio track data was not valid base64: {exc}")
-    stored = save_audio_track(raw, req.filename)
-    if not stored:
-        raise HTTPException(status_code=400, detail="The audio track could not be saved (empty or unsupported file type).")
-    return {"ok": True, "filename": stored}
-
-
-@app.delete("/api/audio-tracks")
-async def audio_tracks_delete(req: AudioTrackDeleteRequest) -> dict[str, Any]:
-    """Delete a stored audio track (user decision 2026-11-24)."""
-    from backend.audio_tracks import delete_audio_track
-    ok = delete_audio_track(req.filename)
-    if not ok:
-        raise HTTPException(status_code=404, detail=f"Audio track '{req.filename}' was not found.")
     return {"ok": True}
 
 

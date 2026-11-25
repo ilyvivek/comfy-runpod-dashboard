@@ -1520,9 +1520,6 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             reference_image=str(action.get("reference_image") or _server_reference_image or ""),
             face_reference=str(action.get("face_reference") or _server_face_reference or ""),
             control_reference=str(action.get("control_reference") or _server_control_reference or ""),
-            # AUDIO TRACK (user decision 2026-11-24): the app muxes this file
-            # into the finished video; the model's own audio is discarded.
-            reference_audio=str(action.get("reference_audio") or _server_reference_audio or ""),
             # FACE IDENTITIES ("images with other people", user request 2026-10-02):
             # an action may name its own people; otherwise the run's attached
             # identities apply. Two identities put two real people in one image.
@@ -1908,7 +1905,6 @@ _server_strict_gpu: bool = False
 # generation action does not name its own reference image, the agent uses this
 # one (img2img). Empty = normal text2img.
 _server_reference_image: str = ""
-_server_reference_audio: str = ""
 
 # FACE REFERENCE (Stage 2, user request 2026-10-02): the stored filename of a
 # picture whose FACE is swapped onto the generated image (ReActor post-process).
@@ -2311,7 +2307,6 @@ async def start_agent_run(
     face_reference: str = "",
     control_reference: str = "",
     face_identities: list[str] | None = None,
-    reference_audio: str = "",
 ) -> dict[str, Any]:
     """Create and start an AgentLoop run. Returns {ok, run_id}.
 
@@ -2329,7 +2324,7 @@ async def start_agent_run(
     that pick — a sold-out pick fails honestly instead of silently deploying
     another GPU. The AI has NO control over it.
     """
-    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_reference_image, _server_face_reference, _server_face_identities, _server_control_reference, _server_reference_audio
+    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_reference_image, _server_face_reference, _server_face_identities, _server_control_reference
     _server_user_gpu_id = str(user_gpu_id or "").strip()
     _server_use_baked_image = bool(use_baked_image)
     _server_strict_gpu = bool(strict_gpu)
@@ -2337,7 +2332,6 @@ async def start_agent_run(
     _server_face_reference = str(face_reference or "").strip()
     _server_face_identities = normalize_identities(face_identities)
     _server_control_reference = str(control_reference or "").strip()
-    _server_reference_audio = str(reference_audio or "").strip()
     run_id = f"ag_{uuid.uuid4().hex[:12]}"
     session = AgentSession(
         run_id=run_id,
