@@ -16,6 +16,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, StreamingResponse
@@ -5034,6 +5035,9 @@ async def list_outputs() -> list[dict[str, Any]]:
                     "name": f.name,
                     "date": day_dir.name,
                     "url": f"/outputs/{day_dir.name}/{f.name}",
+                    # THUMBNAIL URL (fix 2026-11-25): a small cached JPEG preview
+                    # so gallery/panel tiles never load the full-resolution file.
+                    "thumb": f"/api/outputs/thumb?date={quote(day_dir.name)}&name={quote(f.name)}",
                     "size_kb": round(f.stat().st_size / 1024, 1),
                     # mtime powers gallery cache-busting so a re-used URL can
                     # never show stale picture bytes after an overwrite.
@@ -5083,6 +5087,84 @@ def _resolve_output_file(name: str) -> Path:
     if not matches:
         raise HTTPException(status_code=404, detail=f"No output file named {name} was found.")
     return matches[0]
+
+
+# THUMBNAILS (fix 2026-11-25, reports "Image display issues" + "CPU usage"):
+# the gallery, the Current Generations panel and the viewer strip used to load
+# the FULL-RESOLUTION file for every tile. With ~1500 outputs of 2-3 MB each
+# that made the gallery crawl and pushed WebView2 to 30-40% CPU. Tiles now load
+# a small cached JPEG preview; only the main viewer image loads full resolution.
+THUMB_MAX_SIDE = 360
+
+
+def _thumb_cache_path(src: Path) -> Path:
+    """Cache path for one source file's thumbnail (date-prefixed so same-named
+    files on different days never collide)."""
+    from backend.data_paths import data_dir
+    d = data_dir() / "thumbnails"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{src.parent.name}__{src.stem}.jpg"
+
+
+def _build_thumbnail(src: Path) -> Path:
+    """Return a cached small JPEG for `src`, regenerating it when the source is
+    newer. Raises on failure so the caller can fall back to the full image."""
+    out = _thumb_cache_path(src)
+    try:
+        if out.exists() and out.stat().st_mtime >= src.stat().st_mtime:
+            return out
+    except OSError:
+        pass
+    from PIL import Image, ImageOps
+    tmp = out.with_name(out.name + ".tmp")
+    with Image.open(src) as im:
+        im = ImageOps.exif_transpose(im)
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA")
+            bg = Image.new("RGB", im.size, (0, 0, 0))
+            bg.paste(im, mask=im.split()[-1])
+            im = bg
+        else:
+            im = im.convert("RGB")
+        im.thumbnail((THUMB_MAX_SIDE, THUMB_MAX_SIDE))
+        im.save(tmp, "JPEG", quality=82)
+    try:
+        tmp.replace(out)
+    except OSError:
+        # A concurrent request may have produced the same file already.
+        if out.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        else:
+            raise
+    return out
+
+
+def _resolve_output_in(date: str, name: str) -> Path:
+    """Resolve <OUTPUT_DIR>/<date>/<name> (path-safe: both parts are bare)."""
+    for part in (date, name):
+        if not part or "/" in part or "\\" in part or part in (".", ".."):
+            raise HTTPException(status_code=400, detail="Invalid output path.")
+    path = OUTPUT_DIR / date / name
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"No output file {date}/{name} was found.")
+    return path
+
+
+@app.get("/api/outputs/thumb")
+async def outputs_thumb(date: str, name: str) -> FileResponse:
+    """A small cached JPEG preview of one output (images only)."""
+    path = _resolve_output_in(date, name)
+    if path.suffix.lower() in (".mp4", ".webm"):
+        raise HTTPException(status_code=404, detail="No thumbnail for video outputs.")
+    try:
+        thumb = _build_thumbnail(path)
+    except Exception as exc:
+        logger.warning("[Server] Thumbnail build failed for %s/%s (%s) — serving the full image.", date, name, exc)
+        return FileResponse(path)
+    return FileResponse(thumb, media_type="image/jpeg")
 
 
 @app.post("/api/outputs/open-folder")

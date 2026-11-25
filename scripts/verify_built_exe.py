@@ -466,6 +466,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("stall history success resets chain (2026-09-26)", "consecutive-stall chain is reset", "string"),
     ],
     "backend.main": [
+        # 2026-11-25 (reports round): a small cached JPEG preview endpoint so the
+        # gallery / Current Generations panel / viewer strip never load the
+        # full-resolution file for a tile.
+        ("output thumbnails (2026-11-25)", "/api/outputs/thumb", "string"),
         # 2026-11-24 (pod version skew, seen live): the app asks the pod which
         # inputs its MiniMax H3 reference nodes accept, renames them, and falls
         # back to the always-supported first_frame graph instead of failing.
@@ -585,6 +589,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("character name resolution in chat (2026-09-27)", "_with_character_refs", "name"),
     ],
     "backend.assistant": [
+        # 2026-11-25 (report "Not using selected endpoint"): the model+endpoint
+        # selection is now persisted to the ONE data store and restored at
+        # startup, so the first message no longer races the frontend's restore.
+        ("persisted model+endpoint selection (2026-11-25)", "Restored the saved model+endpoint selection", "string"),
         # 2026-10-02 (Mods_to_make.md line 23): exact OpenRouter token usage.
         ("usage summary (2026-10-02)", "_usage_summary", "name"),
         # 2026-11-23: re-requesting the SAME fetcher set as the previous round now

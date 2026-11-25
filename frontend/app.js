@@ -4713,6 +4713,15 @@ function outputUrlFromPath(path) {
     return "/outputs/" + m[1].replace(/\\/g, "/");
 }
 
+/* SMALL PREVIEW URL for an output path (fix 2026-11-25): the gallery, the
+   Current Generations panel and the viewer strip load this cached JPEG instead
+   of the full-resolution file, so a tile never pulls a multi-MB image. */
+function thumbUrlFromPath(path) {
+    const m = String(path).match(/outputs[\\/]([^\\/]+)[\\/]([^\\/]+)$/);
+    if (!m) return "";
+    return `/api/outputs/thumb?date=${encodeURIComponent(m[1])}&name=${encodeURIComponent(m[2])}`;
+}
+
 /* Resolve a bare output filename (e.g. "140500_....png") to its full dated
    URL by querying the gallery, and return any embedded feedback too. The AI
    only knows the filename, but the file lives in /outputs/YYYY-MM-DD/. */
@@ -4733,6 +4742,13 @@ let galleryItems = [];  // last-loaded /api/outputs list — powers the viewer
 let galleryTab = "gallery";              // gallery | favorites | experiments | all
 let galleryFavorites = new Set();        // starred filenames
 let galleryExperimentFiles = new Set();  // filenames that belong to an experiment
+// PAGED GALLERY RENDER (fix 2026-11-25, report "CPU usage"): building a tile
+// (with ~6 action buttons) for every output is ~10k DOM nodes on a large
+// library, rebuilt on every refresh. Only GALLERY_PAGE tiles render at once,
+// with a "Show more" button; thumbnails keep each tile cheap.
+const GALLERY_PAGE = 60;
+let galleryVisible = [];       // the filtered items for the current tab
+let galleryRenderLimit = GALLERY_PAGE;
 
 async function refreshGallery() {
     // METADATA CACHE INVALIDATION (fix 2026-09-21, seen live in the 18:46
@@ -4761,7 +4777,7 @@ async function refreshGallery() {
             }
             galleryExperimentFiles = files;
         } catch (e) { /* keep the previous set */ }
-        const visible = galleryItems.filter((it) => {
+        galleryVisible = galleryItems.filter((it) => {
             const isFav = galleryFavorites.has(it.name);
             const isExp = galleryExperimentFiles.has(it.name);
             if (galleryTab === "favorites") return isFav;
@@ -4769,26 +4785,40 @@ async function refreshGallery() {
             if (galleryTab === "gallery") return !isExp;
             return true;  // "all"
         });
-        const gallery = $("gallery");
-        gallery.replaceChildren();
-        $("gallery-empty").classList.toggle("visible", visible.length === 0);
-        visible.forEach((item) => {
+        renderGalleryList();
+    } catch (err) {
+        log(`Gallery refresh failed: ${err.message}`, "err");
+    }
+}
+
+/* RENDER the gallery grid in bounded pages (fix 2026-11-25, reports "Image
+   display issues" + "CPU usage"): only galleryRenderLimit tiles are built, each
+   loading a small cached thumbnail, plus a "Show more" button for the rest. */
+function renderGalleryList() {
+    const gallery = $("gallery");
+    if (!gallery) return;
+    gallery.replaceChildren();
+    const visible = galleryVisible;
+    $("gallery-empty").classList.toggle("visible", visible.length === 0);
+    visible.slice(0, galleryRenderLimit).forEach((item) => {
             const idx = galleryItems.indexOf(item);
-            // Cache-bust with the file's modification time so a re-used URL
-            // can never show stale bytes after a file changed on disk.
+            // Each tile loads a small cached thumbnail; the full-resolution file
+            // is opened only in the viewer.
             const bustUrl = `${item.url}?v=${item.mtime || 0}`;
+            const thumbUrl = item.thumb ? `${item.thumb}&v=${item.mtime || 0}` : bustUrl;
             const wrap = document.createElement("div");
             wrap.className = "gallery-item";
             if (/\.(mp4|webm)$/i.test(item.name)) {
                 const vid = document.createElement("video");
                 vid.src = bustUrl; vid.muted = true;
                 vid.controls = true;
+                vid.preload = "metadata";
                 vid.title = item.name;
                 vid.addEventListener("click", () => openViewer(idx));
                 wrap.appendChild(vid);
             } else {
                 const img = document.createElement("img");
-                img.src = bustUrl;
+                img.src = thumbUrl;
                 img.alt = item.name;
                 img.loading = "lazy";
                 img.addEventListener("click", () => openViewer(idx));
@@ -4833,15 +4863,21 @@ async function refreshGallery() {
             wrap.appendChild(actions);
             gallery.appendChild(wrap);
         });
-        log(`Gallery refreshed: ${visible.length} of ${galleryItems.length} item(s) shown (tab: ${galleryTab}).`);
-    } catch (err) {
-        log(`Gallery refresh failed: ${err.message}`, "err");
+    if (visible.length > galleryRenderLimit) {
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "gallery-show-more";
+        more.textContent = `Show more (${visible.length - galleryRenderLimit} remaining)`;
+        more.addEventListener("click", () => { galleryRenderLimit += GALLERY_PAGE; renderGalleryList(); });
+        gallery.appendChild(more);
     }
+    log(`Gallery showing ${Math.min(galleryRenderLimit, visible.length)} of ${visible.length} item(s) (tab: ${galleryTab}).`);
 }
 
 /* GALLERY TAB SWITCH (Mods_to_make.md line 25, 2026-09-28). */
 function setGalleryTab(tab) {
     galleryTab = tab || "gallery";
+    galleryRenderLimit = GALLERY_PAGE;  // a new tab starts from the first page
     document.querySelectorAll(".gallery-tab").forEach((b) => {
         b.classList.toggle("active", b.dataset.tab === galleryTab);
     });
@@ -5043,18 +5079,28 @@ function openViewer(index, opts = {}) {
         // first fit ran before the image loaded, so naturalWidth was 0 and
         // the image was stretched to fill the stage).
         img.onload = () => applyViewerTransform();
-        // Preload + decode the new file off-screen, then swap it in — instant
-        // display, and the browser caches it so re-opening is fast.
+        // SHOW THE SMALL PREVIEW FIRST (fix 2026-11-25, report "Image display
+        // issues"): the full-resolution PNG could take seconds to download and
+        // decode, so the viewer looked blank or broken meanwhile. The cached
+        // thumbnail paints instantly, then the full-res image swaps in when
+        // ready; if the full-res load fails, the thumbnail stays (never a
+        // broken-image icon).
+        const thumbUrl = item.thumb ? `${item.thumb}&v=${item.mtime || 0}` : bustUrl;
+        let thumbTried = false;
+        img.onerror = () => {
+            if (thumbTried) return;   // full-res also failed — keep what we have
+            thumbTried = true;
+            img.src = bustUrl;
+        };
+        img.src = thumbUrl;
         const pre = new Image();
         pre.decoding = "async";
         pre.onload = () => {
             if (galleryItems[viewerIndex] !== item) return;  // a fast nav moved on
+            img.onerror = null;
             img.src = pre.src;
         };
-        pre.onerror = () => {
-            if (galleryItems[viewerIndex] !== item) return;
-            img.src = bustUrl;
-        };
+        pre.onerror = () => { /* keep the thumbnail already shown */ };
         pre.src = bustUrl;
     }
     $("viewer-filename").textContent = item.name;
@@ -6388,7 +6434,7 @@ function renderViewerStrip() {
     strip.replaceChildren();
     galleryItems.forEach((item, i) => {
         const thumb = document.createElement("img");
-        thumb.src = `${item.url}?v=${item.mtime || 0}`;
+        thumb.src = item.thumb ? `${item.thumb}&v=${item.mtime || 0}` : `${item.url}?v=${item.mtime || 0}`;
         thumb.alt = item.name;
         thumb.title = item.name;
         thumb.loading = "lazy";
@@ -8543,7 +8589,7 @@ function appendInlineImageCards(files, imageIds) {
             card.appendChild(vid);
         } else {
             const img = document.createElement("img");
-            img.src = url;
+            img.src = thumbUrlFromPath(path) || url;
             img.alt = name;
             img.loading = "lazy";
             img.addEventListener("click", () => { openViewerByFilename(name).catch(() => {}); });
@@ -11072,7 +11118,25 @@ async function init() {
         if (params.sampler) settings.push(`sampler=${params.sampler}`);
         if (params.scheduler) settings.push(`scheduler=${params.scheduler}`);
         if (params.seed !== undefined) settings.push(`seed=${params.seed}`);
-        addRow("Settings", settings.length ? settings.join(", ") : "(model defaults)");
+        if (settings.length) {
+            addRow("Settings", settings.join(", "));
+        } else {
+            // MISSING-SETTINGS WARNING (fix 2026-11-25, report "Model defaults
+            // for image parameters"): the AI omitted steps/cfg/sampler/scheduler
+            // for this job, so it will render on the generic fallback. Surface
+            // that loudly instead of a quiet "(model defaults)".
+            const row = document.createElement("div");
+            row.className = "plan-image-row";
+            const k = document.createElement("div");
+            k.className = "plan-image-key";
+            k.textContent = "Settings";
+            const v = document.createElement("div");
+            v.className = "plan-image-val plan-image-warn";
+            v.textContent = "⚠ MISSING — the AI did not give this job its steps/cfg/sampler/scheduler, so it will render on the generic fallback. Ask the AI to fix this plan.";
+            row.appendChild(k);
+            row.appendChild(v);
+            body.appendChild(row);
+        }
         if (params.lora_strengths && typeof params.lora_strengths === "object") {
             const parts = Object.entries(params.lora_strengths).map(([k, v]) => `${k}=${v}`);
             if (parts.length) addRow("LoRA strengths", parts.join(", "));
@@ -12665,7 +12729,7 @@ const reportsState = {
     file: "",
     attachments: [],
     tags: [],
-    priority: "Medium",
+    priority: "",
     editing: null,
     filterStatus: "",
     search: "",
@@ -12908,7 +12972,7 @@ function resetReportForm(notify) {
     reportsState.editing = null;
     reportsState.attachments = [];
     reportsState.tags = [];
-    reportsState.priority = "Medium";
+    reportsState.priority = "";
     const titleEl = $("report-title");
     if (titleEl) titleEl.value = "";
     const textEl = $("report-text");

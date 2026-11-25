@@ -3151,6 +3151,20 @@ body.resizing .topbar { transition: none; }
 }
 /* Gallery tiles ease in. */
 .gallery-item { animation: cardIn 0.3s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+/* PAGED GALLERY (fix 2026-11-25): the "Show more" button spans the grid row. */
+.gallery-show-more {
+    grid-column: 1 / -1;
+    margin: 10px auto;
+    padding: 8px 18px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid var(--border-bright);
+    border-radius: var(--radius-sm);
+    color: var(--text-1);
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: background 0.15s ease;
+}
+.gallery-show-more:hover { background: rgba(255, 255, 255, 0.12); }
 
 /* ---------- Respect reduced-motion preferences ---------- */
 @media (prefers-reduced-motion: reduce) {
@@ -3685,6 +3699,8 @@ body.resizing .topbar { transition: none; }
     animation: detailsReveal 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
 }
 .plan-image-row { display: flex; flex-direction: column; gap: 2px; }
+/* MISSING-SETTINGS WARNING (fix 2026-11-25): a job the AI gave no settings. */
+.plan-image-warn { color: var(--warn); font-weight: 600; }
 .plan-image-key {
     font-size: 10.5px;
     font-weight: 600;

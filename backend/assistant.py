@@ -45,6 +45,7 @@ from backend.model_catalog import (
     price_usage,
 )
 from backend.assistant_usage import record_usage, reconcile_generation
+from backend.data_paths import data_file
 
 logger = logging.getLogger("Assistant")
 
@@ -77,6 +78,60 @@ _last_usage_by_model: dict[str, dict[str, Any]] = {}
 _last_endpoint_by_model: dict[str, dict[str, Any]] = {}
 # How long an endpoint is kept for cache continuity before it is reconsidered.
 ENDPOINT_STICKY_SECONDS = 600.0
+
+# PERSIST THE SELECTION (fix 2026-11-25, report "Not using selected endpoint"):
+# _active_selection is runtime-only, so on a fresh start it reset to "auto" and
+# the FIRST chat message raced the frontend's restore of the user's pinned
+# endpoint — the message went out on a provider the user never chose (seen live
+# 09:46:41: endpoint=baidu/fp8 mode=auto, then 0.4 s later the pin to wafer/us
+# was applied, too late for that first message). The selection is now saved to
+# the ONE data store and reloaded at startup, so the backend is ALREADY pinned
+# before the first message leaves.
+_SELECTION_FILE = "assistant_selection.json"
+
+
+def _load_saved_selection() -> None:
+    """Restore the saved model+endpoint selection at startup (best effort)."""
+    global _active_model, _active_selection
+    try:
+        path = data_file(_SELECTION_FILE)
+        if not path.exists():
+            return
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        model = str(raw.get("model") or "").strip()
+        if not model:
+            return
+        mode = "pinned" if str(raw.get("mode") or "auto").strip().lower() == "pinned" else "auto"
+        provider = (raw.get("provider") or "").strip() or None
+        if mode == "pinned" and not provider:
+            mode = "auto"
+        _active_model = model
+        _active_selection = {
+            "model": model,
+            "mode": mode,
+            "provider": provider,
+            "quantization": (raw.get("quantization") or "").strip() or None,
+            "allow_fallbacks": bool(raw.get("allow_fallbacks", mode == "auto")),
+        }
+        logger.info(
+            "[Assistant] Restored the saved model+endpoint selection: model=%s mode=%s endpoint=%s",
+            model, mode, provider or "(auto)",
+        )
+    except Exception as exc:
+        logger.warning("[Assistant] Could not restore the saved model+endpoint selection: %s", exc)
+
+
+def _save_selection() -> None:
+    """Persist the active selection so it survives a restart (best effort)."""
+    try:
+        data_file(_SELECTION_FILE).write_text(
+            json.dumps(_active_selection, indent=2), encoding="utf-8"
+        )
+    except Exception as exc:
+        logger.warning("[Assistant] Could not save the model+endpoint selection: %s", exc)
+
+
+_load_saved_selection()
 
 # CREATIVE TEMPERATURE (user mandate 2026-09-22): slightly above the default
 # (1.0) so the model produces more varied, less repetitive prompts. Applied to
@@ -144,6 +199,7 @@ def set_active_selection(
         "[Assistant] Active selection set to: model=%s mode=%s endpoint=%s",
         model, chosen_mode, chosen_provider or "(auto)",
     )
+    _save_selection()
     return dict(_active_selection)
 
 
@@ -3153,7 +3209,10 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   emit the block, read the whole plan again and check EVERY enqueue_generation step on its own —
   each one must carry its own prompt, negative_prompt, steps, cfg, sampler, and scheduler inside
   its own params (plus seed and width/height when you set them). One job missing them ruins that
-  one image while the others look right.
+  one image while the others look right. When a job's params carry no steps/cfg/sampler/scheduler,
+  the plan card shows "(model defaults)" in its Settings field and that image runs on the generic
+  fallback — a MISSING setting is never acceptable, so re-read each enqueue_generation step and ADD
+  any missing numeric setting before you emit the plan.
 - THE ENQUEUE JOB MUST CARRY ITS OWN MODELS (HARD RULE): the enqueue_generation ACTION must
   carry a TOP-LEVEL "models" list — a SIBLING of "params" and "intent", NOT inside "params".
   Each entry is a model object with "filename", "type" (the exact ComfyUI folder), and "url".
