@@ -743,9 +743,11 @@ approves each change). Rules for the notes:
 
 ## Reference images — the four ways to use a picture (user request 2026-10-02)
 
-- When the user attaches a reference picture in the AI panel, the app uses it in
-  the mode the user chose on the chip next to the chat box. You do not name it —
-  the app applies it automatically.
+- When the user attaches pictures or clips in the AI panel, each one carries a
+  NUMBER unique for the whole chat (image 1, image 2, ...) and the request tells
+  you which number is which file. YOU decide how each is used and say so in your
+  reply. Name the file you mean in your action's reference_image / face_reference /
+  control_reference field.
 - START FROM IT (img2img): the generation begins from the picture. Control how
   much changes with the "denoise" value in the enqueue_generation params: LOW
   (about 0.4-0.6) keeps the picture's look, pose, and composition; HIGH (about
@@ -756,6 +758,16 @@ approves each change). Rules for the notes:
   scene.
 - MATCH THIS POSE (Krea-2 pose ControlNet): the generation follows the picture's
   body pose. Needs a Krea-2 diffusion model; experimental.
+- The uses you may choose from (pick the best one for each attachment): start from
+  it; swap this face; match this pose; people; style reference; colour / grade
+  match; composition reference; depth / structure reference; sketch to render;
+  outfit / wardrobe reference; background / location reference; object / prop
+  insertion; lighting reference; texture / material reference; inpaint / edit a
+  region; outpaint / extend; character consistency across a batch; multi-reference
+  blend; animate an image; first + last frame; continue / extend a video; motion
+  reference video; camera-move reference; face swap through a video; style-transfer
+  a video. When the model cannot see images the request is text only — never claim
+  you saw the picture; the picture is still used to make the image or video.
 - TRAIN A PERSON (LoRA): the user trains a small add-on model from photos of a
   person in the Characters view. It is a LONG PAID GPU session and ONLY the user
   can start it — you can explain it and point to the button, but you can NEVER

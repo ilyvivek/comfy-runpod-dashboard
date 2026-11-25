@@ -3221,6 +3221,39 @@ class AssistantChatRequest(BaseModel):
     # note to the message so the AI KNOWS a picture is attached and plans the
     # generation from it (img2img). "" = none.
     reference_image: str = ""
+    # ATTACHMENTS (user mandate 2026-11-25): the numbered pictures/clips attached
+    # to this turn — [{number, filename, kind}]. The app tells the AI which number
+    # is which file so the user's "image 1" is unambiguous.
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _with_attachment_numbers_note(message: str, attachments: list) -> str:
+    """Prepend the number→file map so the AI can line up "image 1" correctly.
+
+    USER MANDATE (2026-11-25): every attachment carries a chat-unique number, and
+    the user may refer to a picture by that number. The AI must see which number
+    is which file so it can decide how to use each one.
+    """
+    lines: list[str] = []
+    for a in (attachments or []):
+        if not isinstance(a, dict):
+            continue
+        n = a.get("number")
+        fn = str(a.get("filename") or "").strip()
+        kind = str(a.get("kind") or "image")
+        if n is None or not fn:
+            continue
+        lines.append(f"  {n} = {fn} ({kind})")
+    if not lines:
+        return message
+    note = (
+        "[ATTACHMENTS ARE NUMBERED FOR THIS CHAT. The user may refer to a picture by its number "
+        "(e.g. \"image 1\"). The attached files, by number:\n" + "\n".join(lines) +
+        "\nWhen you plan a generation, set reference_image (start from it), face_reference (swap its "
+        "face) or control_reference (match its pose) in your action to the FILENAME of the attachment "
+        "you mean. The numbers stay the same for the whole chat.]"
+    )
+    return f"{message}\n\n{note}"
 
 
 def _with_reference_image_note(message: str, reference_image: str) -> str:
@@ -3332,7 +3365,7 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
-        _msg = _with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image)
+        _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image), req.attachments)
         result = await assistant_reply(_msg, req.history, req.ui_state, req.image_data)
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc))
@@ -3357,7 +3390,7 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
-        _msg = _with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image)
+        _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.reference_image), req.attachments)
         async for evt in chat_stream(_msg, req.history, req.ui_state, req.image_data):
             yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
 
@@ -3559,6 +3592,9 @@ class AgentRunStartRequest(BaseModel):
     # face_reference, the character's stored face_reference becomes the run's
     # face_reference so the app sends it for every generation. "" = none.
     active_character: str = ""
+    # ATTACHMENTS (user mandate 2026-11-25): the numbered pictures/clips attached
+    # to this run — [{number, filename, kind}], so the AI can name a file it wants.
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class AgentApprovalRequest(BaseModel):
@@ -3605,7 +3641,7 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
                 _face_reference,
             )
     result = await start_agent_run(
-        req.goal, req.plan, req.messages,
+        _with_attachment_numbers_note(req.goal, req.attachments), req.plan, req.messages,
         user_gpu_id=req.user_gpu_id,
         use_baked_image=req.use_baked_image,
         strict_gpu=req.strict_gpu,
@@ -4448,6 +4484,89 @@ async def reference_images_from_output(req: ReferenceFromOutputRequest) -> dict[
         raise HTTPException(status_code=400, detail="That output is not an image, so it cannot be a video's first frame.")
     logger.info("[Server] Output image '%s' copied into the reference store as '%s' (image-to-video first frame).", req.name, stored)
     return {"ok": True, "filename": stored}
+
+
+# ------------------------------------------------------------------ Saved references (2026-11-25)
+
+class SavedReferenceCreateRequest(BaseModel):
+    """Save one picture/clip as a NAMED, categorized reference the user reuses."""
+    title: str = Field(default="", description="The name the user gives this reference")
+    description: str = Field(default="", description="Which part of the picture is the reference")
+    category: str = Field(default="", description="One of the reference categories")
+    filename: str = Field(default="", description="Original filename (for an uploaded file)")
+    data_base64: str = Field(default="", description="Uploaded file bytes, base64-encoded")
+    from_reference: str = Field(default="", description="A stored reference-image filename to copy")
+    from_output: str = Field(default="", description="A generated output filename to copy")
+
+
+class SavedReferenceDeleteRequest(BaseModel):
+    id: str = Field(description="The saved reference id to delete")
+
+
+@app.get("/api/saved-references")
+async def saved_references_list() -> dict[str, Any]:
+    """Every saved reference (newest first) plus the canonical category list."""
+    from backend.saved_references import list_saved_references
+    result = list_saved_references()
+    logger.info(
+        "[Server] Saved references listed: %d saved across %d used categor(ies).",
+        len(result.get("references") or []), len(result.get("used_categories") or []),
+    )
+    return result
+
+
+@app.get("/api/saved-references/{filename}")
+async def saved_reference_file(filename: str):
+    """Serve one saved-reference file so the UI can preview it."""
+    from fastapi.responses import FileResponse
+    from backend.saved_references import saved_reference_path
+    p = saved_reference_path(filename)
+    if not p:
+        raise HTTPException(status_code=404, detail=f"Saved reference file '{filename}' was not found.")
+    return FileResponse(str(p))
+
+
+@app.post("/api/saved-references")
+async def saved_references_create(req: SavedReferenceCreateRequest) -> dict[str, Any]:
+    """Save a reference from an upload, a stored reference image, or a generated output."""
+    from backend.saved_references import save_saved_reference
+    raw = b""
+    name = str(req.filename or "")
+    if str(req.from_reference or "").strip():
+        from backend.reference_images import reference_image_path
+        p = reference_image_path(req.from_reference)
+        if not p:
+            raise HTTPException(status_code=404, detail=f"Reference image '{req.from_reference}' was not found.")
+        raw = p.read_bytes()
+        name = p.name
+    elif str(req.from_output or "").strip():
+        p = _resolve_output_file(req.from_output)
+        try:
+            raw = p.read_bytes()
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail=f"Could not read the output '{req.from_output}': {exc}")
+        name = p.name
+    else:
+        import base64 as _b64
+        try:
+            raw = _b64.b64decode(req.data_base64 or "", validate=False)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Reference data was not valid base64: {exc}")
+        if not name:
+            name = "reference.png"
+    result = save_saved_reference(raw, name, req.title, req.description, req.category)
+    if not result.get("ok"):
+        raise HTTPException(status_code=400, detail=f"The reference could not be saved: {result.get('reason') or 'unknown'}")
+    return result
+
+
+@app.delete("/api/saved-references")
+async def saved_references_delete(req: SavedReferenceDeleteRequest) -> dict[str, Any]:
+    """Delete one saved reference by id."""
+    from backend.saved_references import delete_saved_reference
+    if not delete_saved_reference(req.id):
+        raise HTTPException(status_code=404, detail=f"Saved reference '{req.id}' was not found.")
+    return {"ok": True}
 
 
 # ------------------------------------------------------------------ LoRA training (Stage 3)

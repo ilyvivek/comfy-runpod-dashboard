@@ -44,6 +44,13 @@ const state = {
     // with every agent run so the generator starts from it (img2img).
     referenceImage: "",
     referenceDenoise: 0.6,
+    // ATTACHMENTS (user mandate 2026-11-25): the pictures/clips attached to the
+    // NEXT message, each with its chat-unique number. They show in the tray above
+    // the input, move INTO the sent message, and are sent with the turn so the AI
+    // can line up "image 1" with the right file. Numbers are unique for the whole
+    // chat and restart at 1 in a new chat.
+    attachments: [],
+    attachCounter: 0,
     // FACE IDENTITIES (user request 2026-10-02, "images with other people"): the
     // ORDERED list of people to place in the image. Order = face slot, so [a,b]
     // puts person a on the first face and person b on the second face.
@@ -296,9 +303,9 @@ async function buildReferenceSheet() {
 }
 
 function selectReference(filename) {
-    state.referenceImage = filename || "";
-    updateReferenceChip();
-    log(`Reference image set: ${state.referenceImage || "(none)"}.`, "ok");
+    if (!filename) return;
+    addAttachment(filename, "reference", filename, "image");
+    closeReferencePicker();
 }
 
 function clearReference() {
@@ -561,7 +568,345 @@ function initReferenceImage() {
     if (sheetUse) sheetUse.addEventListener("click", buildReferenceSheet);
     const den = $("reference-denoise");
     if (den) den.addEventListener("change", () => { state.referenceDenoise = parseFloat(den.value) || 0.6; });
-    updateReferenceChip();
+    initAttachMenu();
+    renderAttachTray();
+}
+
+/* ===================== ATTACHMENTS: "+" menu, tray, numbering (user mandate 2026-11-25) =====================
+   The "+" button opens a nested menu (Add reference image / Save an image as a
+   reference / Edit saved references / Saved references > category > reference).
+   Attached pictures and clips sit in the tray above the input with their
+   chat-unique number and a ✕; on send they move INTO the message. The AI decides
+   how each attachment is used and says so in its reply. */
+let _attachModelsCache = null;
+let _savedRefSource = null;
+let _savedRefCats = [];
+
+function _attEsc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function attachSrc(a) {
+    const base = a && a.source === "saved" ? "/api/saved-references/" : "/api/reference-images/";
+    return base + encodeURIComponent(a ? a.filename : "");
+}
+
+async function modelSupportsVision() {
+    try {
+        if (!_attachModelsCache) _attachModelsCache = await api("/api/assistant/models");
+        const active = _attachModelsCache && _attachModelsCache.active;
+        const m = ((_attachModelsCache && _attachModelsCache.models) || []).find((x) => x.id === active);
+        return m ? !!m.vision : true;
+    } catch { return true; }
+}
+
+async function updateVisionBanner() {
+    const b = $("attach-banner");
+    if (!b) return;
+    if (!state.attachments.length) { b.hidden = true; return; }
+    const vision = await modelSupportsVision();
+    b.hidden = vision;
+    if (!vision) {
+        b.textContent = "Your selected AI model cannot see images, so this message is sent as TEXT ONLY. "
+            + "The attached picture is still used to make the image or video — the AI just cannot see it.";
+    }
+}
+
+function renderAttachTray() {
+    const tray = $("attach-tray");
+    if (!tray) return;
+    tray.innerHTML = "";
+    tray.hidden = state.attachments.length === 0;
+    for (const a of state.attachments) {
+        const wrap = document.createElement("div");
+        wrap.className = "attach-thumb";
+        wrap.title = `${a.number}. ${a.label || a.filename}`;
+        wrap.innerHTML = (a.kind === "video"
+            ? `<video src="${attachSrc(a)}" muted></video>`
+            : `<img src="${attachSrc(a)}" alt="" />`)
+            + `<span class="attach-num">${a.number}</span><button class="attach-x" title="Remove">✕</button>`;
+        wrap.querySelector(".attach-x").addEventListener("click", () => removeAttachment(a.number));
+        tray.appendChild(wrap);
+    }
+    updateVisionBanner();
+}
+
+function syncReferenceFromAttachments() {
+    const first = state.attachments.find((a) => a.kind !== "video");
+    state.referenceImage = first ? first.filename : "";
+}
+
+function addAttachment(filename, source, label, kind) {
+    if (!filename) return;
+    if (state.attachments.some((a) => a.filename === filename && a.source === (source || "reference"))) {
+        toast("That reference is already attached to this message.", "error");
+        return;
+    }
+    state.attachCounter += 1;
+    state.attachments.push({
+        number: state.attachCounter,
+        filename,
+        source: source || "reference",
+        label: label || filename,
+        kind: kind || "image",
+    });
+    syncReferenceFromAttachments();
+    renderAttachTray();
+    log(`Attached reference ${state.attachCounter} (${label || filename}).`, "ok");
+}
+
+function removeAttachment(number) {
+    state.attachments = state.attachments.filter((a) => a.number !== number);
+    syncReferenceFromAttachments();
+    renderAttachTray();
+}
+
+function clearAttachments() {
+    state.attachments = [];
+    syncReferenceFromAttachments();
+    renderAttachTray();
+}
+
+function renderSentAttachments(userMsg, attachments) {
+    if (!attachments || !attachments.length) return;
+    const row = document.createElement("div");
+    row.className = "attach-tray";
+    for (const a of attachments) {
+        const wrap = document.createElement("div");
+        wrap.className = "attach-thumb";
+        wrap.title = `${a.number}. ${a.label || a.filename}`;
+        wrap.innerHTML = (a.kind === "video"
+            ? `<video src="${attachSrc(a)}" muted></video>`
+            : `<img src="${attachSrc(a)}" alt="" />`)
+            + `<span class="attach-num">${a.number}</span>`;
+        row.appendChild(wrap);
+    }
+    userMsg.appendChild(row);
+}
+
+function openAttachMenu() {
+    const m = $("attach-menu");
+    if (m) m.hidden = false;
+    buildSavedRefMenu();
+}
+
+function closeAttachMenu() {
+    const m = $("attach-menu");
+    if (m) m.hidden = true;
+    const s = $("attach-saved-menu");
+    if (s) s.hidden = true;
+}
+
+async function buildSavedRefMenu() {
+    const menu = $("attach-saved-menu");
+    if (!menu) return;
+    menu.innerHTML = '<div class="attach-empty">Loading…</div>';
+    let data = { references: [], used_categories: [] };
+    try { data = await api("/api/saved-references"); } catch { /* keep empty */ }
+    const refs = data.references || [];
+    const used = data.used_categories || [];
+    _savedRefCats = data.categories || [];
+    menu.innerHTML = "";
+    if (!refs.length) {
+        menu.innerHTML = '<div class="attach-empty">No saved references yet. Use “Save an image as a reference”.</div>';
+        return;
+    }
+    for (const cat of used) {
+        const items = refs.filter((r) => r.category === cat);
+        if (!items.length) continue;
+        const row = document.createElement("div");
+        row.className = "attach-hassub";
+        const btn = document.createElement("button");
+        btn.className = "attach-subitem attach-cat";
+        btn.innerHTML = `${_attEsc(cat)} <span class="attach-arrow">›</span>`;
+        const sub = document.createElement("div");
+        sub.className = "attach-submenu";
+        sub.hidden = true;
+        for (const r of items) {
+            const it = document.createElement("button");
+            it.className = "attach-subitem";
+            it.innerHTML = `<span class="attach-mini"><img src="/api/saved-references/${encodeURIComponent(r.filename)}" alt="" /><span>${_attEsc(r.title)}</span></span>`;
+            it.title = r.description || r.title;
+            it.addEventListener("click", () => { addAttachment(r.filename, "saved", r.title, r.kind); closeAttachMenu(); });
+            sub.appendChild(it);
+        }
+        row.addEventListener("mouseenter", () => { sub.hidden = false; });
+        row.addEventListener("mouseleave", () => { sub.hidden = true; });
+        row.appendChild(btn);
+        row.appendChild(sub);
+        menu.appendChild(row);
+    }
+}
+
+function initAttachMenu() {
+    const btn = $("attach-btn");
+    const wrap = $("attach-wrap");
+    const menu = $("attach-menu");
+    if (btn && menu) {
+        btn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (menu.hidden) openAttachMenu(); else closeAttachMenu();
+        });
+        btn.addEventListener("mouseenter", openAttachMenu);
+    }
+    if (wrap) wrap.addEventListener("mouseleave", closeAttachMenu);
+    document.addEventListener("click", (ev) => {
+        if (menu && !menu.hidden && wrap && !wrap.contains(ev.target)) closeAttachMenu();
+    });
+    document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeAttachMenu(); });
+    const add = $("attach-add-image");
+    if (add) add.addEventListener("click", () => { closeAttachMenu(); openReferencePicker(); });
+    const save = $("attach-save-ref");
+    if (save) save.addEventListener("click", () => { closeAttachMenu(); openSavedRefModal(); });
+    const edit = $("attach-edit-refs");
+    if (edit) edit.addEventListener("click", () => { closeAttachMenu(); toast("Editing saved references is coming in a later step.", "ok"); });
+    const toggle = $("attach-saved-toggle");
+    if (toggle) toggle.addEventListener("mouseenter", buildSavedRefMenu);
+    initSavedRefModal();
+}
+
+/* ---------- Save an image as a reference ---------- */
+
+async function ensureSavedRefCategories() {
+    const sel = $("savedref-category");
+    if (!sel || sel.options.length) return;
+    try {
+        const data = await api("/api/saved-references");
+        _savedRefCats = data.categories || _savedRefCats;
+    } catch { /* keep any cached list */ }
+    sel.innerHTML = "";
+    for (const c of _savedRefCats) {
+        const o = document.createElement("option");
+        o.value = c;
+        o.textContent = c;
+        sel.appendChild(o);
+    }
+}
+
+function closeSavedRefModal() {
+    const ov = $("savedref-overlay");
+    if (ov) ov.hidden = true;
+    _savedRefSource = null;
+    const src = $("savedref-source");
+    if (src) src.innerHTML = "";
+    const prev = $("savedref-preview");
+    if (prev) prev.innerHTML = '<span class="muted">Choose a source above.</span>';
+    const st = $("savedref-status");
+    if (st) st.textContent = "";
+}
+
+function setSavedRefSource(source, previewHtml) {
+    _savedRefSource = source;
+    const prev = $("savedref-preview");
+    if (prev) prev.innerHTML = previewHtml || '<span class="muted">Chosen.</span>';
+}
+
+async function openSavedRefModal() {
+    const ov = $("savedref-overlay");
+    if (!ov) return;
+    _savedRefSource = null;
+    const t = $("savedref-title"); if (t) t.value = "";
+    const d = $("savedref-desc"); if (d) d.value = "";
+    await ensureSavedRefCategories();
+    const prev = $("savedref-preview");
+    if (prev) prev.innerHTML = '<span class="muted">Choose a source above.</span>';
+    const src = $("savedref-source"); if (src) src.innerHTML = "";
+    ov.hidden = false;
+}
+
+async function savedRefShowGallery() {
+    const src = $("savedref-source");
+    if (!src) return;
+    src.innerHTML = '<div class="attach-empty">Loading the gallery…</div>';
+    let items = [];
+    try { items = await api("/api/outputs"); } catch { /* keep empty */ }
+    const imgs = (Array.isArray(items) ? items : []).filter((it) => /\.(png|jpe?g|webp)$/i.test(it.name || it.filename || ""));
+    src.innerHTML = "";
+    if (!imgs.length) { src.innerHTML = '<div class="attach-empty">No generated images yet.</div>'; return; }
+    for (const it of imgs) {
+        const name = it.name || it.filename;
+        const img = document.createElement("img");
+        img.src = `/api/outputs/thumb?date=${encodeURIComponent(it.date || "")}&name=${encodeURIComponent(name)}`;
+        img.title = name;
+        img.addEventListener("click", () => {
+            src.querySelectorAll("img").forEach((el) => el.classList.remove("selected"));
+            img.classList.add("selected");
+            setSavedRefSource({ kind: "output", name }, `<img src="${img.src}" alt="" />`);
+        });
+        src.appendChild(img);
+    }
+}
+
+function savedRefShowAttached() {
+    const src = $("savedref-source");
+    if (!src) return;
+    src.innerHTML = "";
+    if (!state.attachments.length) { src.innerHTML = '<div class="attach-empty">Nothing is attached to this message yet.</div>'; return; }
+    for (const a of state.attachments) {
+        const img = document.createElement("img");
+        img.src = attachSrc(a);
+        img.title = a.label;
+        img.addEventListener("click", () => {
+            src.querySelectorAll("img").forEach((el) => el.classList.remove("selected"));
+            img.classList.add("selected");
+            setSavedRefSource({ kind: "reference", filename: a.filename }, `<img src="${img.src}" alt="" />`);
+        });
+        src.appendChild(img);
+    }
+}
+
+async function saveSavedRef() {
+    const title = ($("savedref-title") || {}).value || "";
+    const description = ($("savedref-desc") || {}).value || "";
+    const category = ($("savedref-category") || {}).value || "";
+    if (!_savedRefSource) { toast("Choose a source for the reference first.", "error"); return; }
+    if (!category) { toast("Pick a category.", "error"); return; }
+    const body = { title: title.trim(), description: description.trim(), category };
+    if (_savedRefSource.kind === "upload") { body.data_base64 = _savedRefSource.data_base64; body.filename = _savedRefSource.filename; }
+    else if (_savedRefSource.kind === "output") { body.from_output = _savedRefSource.name; }
+    else { body.from_reference = _savedRefSource.filename; }
+    const st = $("savedref-status");
+    if (st) st.textContent = "Saving…";
+    try {
+        const res = await api("/api/saved-references", { method: "POST", body: JSON.stringify(body) });
+        if (!res || !res.ok) throw new Error((res && res.error) || "save failed");
+        toast(`Saved reference “${title.trim() || category}”.`, "success");
+        closeSavedRefModal();
+    } catch (err) {
+        if (st) st.textContent = "";
+        toast(`Could not save the reference: ${err?.message || err}`, "error");
+    }
+}
+
+function initSavedRefModal() {
+    const ov = $("savedref-overlay");
+    if (!ov) return;
+    const close = $("savedref-close");
+    if (close) close.addEventListener("click", closeSavedRefModal);
+    ov.addEventListener("click", (ev) => { if (ev.target === ov) closeSavedRefModal(); });
+    const up = $("savedref-upload-btn");
+    const file = $("savedref-file");
+    if (up && file) up.addEventListener("click", () => file.click());
+    if (file) file.addEventListener("change", async () => {
+        const f = (file.files || [])[0];
+        file.value = "";
+        if (!f) return;
+        const buf = await f.arrayBuffer();
+        const bytes = new Uint8Array(buf);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        const isVid = /\.(mp4|webm|mov|mkv)$/i.test(f.name);
+        setSavedRefSource(
+            { kind: "upload", data_base64: btoa(bin), filename: f.name },
+            isVid ? `<video src="${URL.createObjectURL(f)}" muted controls></video>` : `<img src="${URL.createObjectURL(f)}" alt="" />`,
+        );
+    });
+    const gal = $("savedref-gallery-btn");
+    if (gal) gal.addEventListener("click", savedRefShowGallery);
+    const att = $("savedref-attached-btn");
+    if (att) att.addEventListener("click", savedRefShowAttached);
+    const save = $("savedref-save");
+    if (save) save.addEventListener("click", saveSavedRef);
 }
 
 /* ===================== TRAIN A PERSON (Stage 3, 2026-10-02) =====================
@@ -11407,6 +11752,12 @@ async function init() {
         const userMsg = document.createElement("div");
         userMsg.className = "msg msg-user";
         userMsg.textContent = text;
+        // ATTACHMENTS (user mandate 2026-11-25): the attached pictures move INTO
+        // the message with their chat-unique numbers, and the tray clears.
+        const sentAttachments = state.attachments.slice();
+        state.lastSentAttachments = sentAttachments;
+        renderSentAttachments(userMsg, sentAttachments);
+        clearAttachments();
         box.appendChild(userMsg);
         // PROMPT VIEWER (user request 2026-09-26): the user's message is a
         // button — clicking it shows the exact prompt sent to the AI.
@@ -11586,17 +11937,12 @@ async function init() {
                         ? { image_data: pendingAssistantImageData }
                         : (includeImageData ? { image_data: includeImageData } : {})),
                     ...(includeImageNames ? { image_filenames: includeImageNames } : {}),
-                    // REFERENCE IMAGE (user request 2026-10-02): the attached
-                    // reference picture rides with the chat turn so the AI KNOWS
-                    // a picture is attached and plans the generation from it.
-                    // Stage 2: the chip's mode decides whether the picture is
-                    // the SCENE START (img2img) or the FACE SWAP source.
-                    ...(state.referenceImage && state.referenceMode === "start" ? { reference_image: state.referenceImage } : {}),
-                    ...(state.referenceImage && state.referenceMode === "face" ? { face_reference: state.referenceImage } : {}),
-                    ...(state.referenceImage && state.referenceMode === "pose" ? { control_reference: state.referenceImage } : {}),
-                    // FACE IDENTITIES: the ORDERED people to place in the image.
-                    ...(state.referenceMode === "person" && (state.referenceIdentities || []).length
-                        ? { face_identities: [...state.referenceIdentities] } : {}),
+                    // ATTACHMENTS (user mandate 2026-11-25): the numbered pictures/
+                    // clips attached to this turn. The AI decides how each is used
+                    // and names the FILENAME it wants in its action. The first image
+                    // is also sent as reference_image (the default start-from-it).
+                    ...((state.lastSentAttachments || []).length ? { reference_image: (((state.lastSentAttachments || []).find((a) => a.kind !== "video") || {}).filename || "") } : {}),
+                    ...((state.lastSentAttachments || []).length ? { attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filename: a.filename, kind: a.kind })) } : {}),
                 }),
             });
             pendingAssistantImageData = null;
@@ -11961,14 +12307,12 @@ async function init() {
                             user_gpu_id: userGpuId,
                             use_baked_image: useBakedImage,
                             strict_gpu: strictGpu,
-                            reference_image: state.referenceMode === "start" ? (state.referenceImage || "") : "",
-                            face_reference: state.referenceMode === "face" ? (state.referenceImage || "") : "",
-                            control_reference: state.referenceMode === "pose" ? (state.referenceImage || "") : "",
-                            // FACE IDENTITIES: the ORDERED people to place in every
-                            // image of this run (face 1, face 2, ... in order).
-                            face_identities: state.referenceMode === "person"
-                                ? [...(state.referenceIdentities || [])]
-                                : [],
+                            // ATTACHMENTS (user mandate 2026-11-25): the numbered
+                            // pictures/clips attached to this run; the AI decides
+                            // how each is used and names the FILENAME it wants.
+                            reference_image: (((state.lastSentAttachments || []).find((a) => a.kind !== "video") || {}).filename || ""),
+                            attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filename: a.filename, kind: a.kind })),
+                            face_identities: [],
                             // ACTIVE CHARACTER (Stage 5 gap fix, 2026-10-02): the
                             // character the user marked active in the Characters
                             // view. The backend turns its stored face_reference

@@ -4002,7 +4002,7 @@ name, a URL fact, a wording fix) does not need this flow.
 
 ## 21. Reference images — the four ways to use a picture (user request 2026-10-02)
 
-The user can attach a REFERENCE PICTURE in the AI panel (the 🖼 button next to
+The user can attach pictures and clips in the AI panel (the + button next to
 the chat box). The picture is stored locally (the app's reference_images store)
 and its filename rides with every agent run. The chip next to the chat box
 chooses HOW the picture is used — the app applies the chosen mode to every
@@ -4040,6 +4040,20 @@ action's top-level "reference_image" field (start from it), "face_reference"
 field (swap its face), "control_reference" field (match its pose), or
 "face_identities" field (the people list). The
 `reference_images` fetcher lists every stored picture's filename.
+
+Each attachment carries a NUMBER unique for the whole chat (image 1, image 2, ...) and
+the request tells you which number is which file. YOU decide how each attachment is used
+and STATE it in your reply. The uses you may choose from are: start from it (img2img);
+swap this face; match this pose; people (place each attached person in order); style
+reference (the look only); colour / grade match; composition reference; depth / structure
+reference; sketch to render; outfit / wardrobe reference; background / location reference;
+object / prop insertion; lighting reference; texture / material reference; inpaint / edit
+a region; outpaint / extend; character consistency across a batch; multi-reference blend
+(several attachments with a role each); animate an image (image to video); first + last
+frame; continue / extend a video; motion reference video; camera-move reference; face
+swap through a video; style-transfer a video. When the selected model cannot see images
+the request is sent as TEXT ONLY — the picture is still used to make the image or video,
+but NEVER claim you saw it; plan from the user's words and the attachment's number.
 
 REFERENCE SHEET (verified 2026-11-24): the reference picker has a "Reference
 sheet" button. The user picks two to six photos of the SAME person; the app

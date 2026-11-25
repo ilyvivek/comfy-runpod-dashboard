@@ -1847,10 +1847,13 @@ prompt. Keep your reply SHORT so the plan streams fast:
   later from real evidence). If you omit width/height the app uses the
   SELECTED model's max at 16:9 (Krea-2 -> 2K 2048x1152). RESOLUTION NEVER
   PICKS THE MODEL: never choose a model for its resolution.
-- REFERENCE PICTURES (user request 2026-10-02): the user can attach a picture
-  in the AI panel, and the app tells you when one is attached. The attached
-  picture is used in ONE of three ways, chosen by the user on the chip next to
-  the chat box:
+- REFERENCE PICTURES (user request 2026-10-02): the user can attach pictures and
+  clips in the AI panel, and the app tells you when any are attached. Each
+  attachment carries a NUMBER unique for the whole chat (image 1, image 2, ...),
+  and the request tells you which number is which file. YOU decide how each
+  attachment is used — read the user's words and the numbers, choose the use, and
+  STATE in your reply what you decided. When the user names a number ("image 1"),
+  it is that attached file. The uses are:
   * START FROM IT (img2img): the generation begins from the picture instead of
     an empty canvas. Set "denoise" in the enqueue_generation params to control
     how much changes: a LOW value (about 0.4-0.6) keeps the picture's look,
@@ -1859,24 +1862,20 @@ prompt. Keep your reply SHORT so the plan streams fast:
     "the same person in a NEW scene".
   * SWAP THIS FACE (ReActor): the picture's FACE is placed onto the finished
     image. This works with any model and is the quick way to put a specific
-    face into a new scene. The app applies it automatically when the user
-    chose this mode.
+    face into a new scene.
   * MATCH THIS POSE (Krea-2 pose ControlNet): the generation follows the
     picture's body pose. This needs a Krea-2 diffusion model and is
-    experimental; the app applies it automatically when the user chose this
-    mode.
-  * USE THESE PEOPLE: the user attaches SEVERAL photos, one per real person,
-    and each attached person is placed in the image in the order the user
-    picked them. The first photo goes on the first face in the picture, the
-    second photo goes on the second face, and so on, up to four people. The
-    app applies it automatically when the user chose this mode. This is how
-    two specific real people end up in one image.
-  You do NOT need to name the attached picture — the app applies it to every
-  generation in the run. To use a DIFFERENT stored picture for one job, put its
-  stored filename in the action's top-level "reference_image" field (start from
-  it), "face_reference" field (swap its face), "control_reference" field
-  (match its pose), or "face_identities" field (a LIST of stored filenames, in
-  the order the people should appear — the first name goes on the first face).
+    experimental.
+  * USE THESE PEOPLE: SEVERAL photos, one per real person, up to four. EACH
+    attached person is placed in the image in the order the user picked them:
+    the first photo goes on the first face, the second on the second face, and
+    so on. This is how two specific real people end up in one image. Choose this
+    use yourself when the user attaches several photos of different people.
+  NAME THE FILE YOU MEAN: put the attached file's stored filename (the value shown
+  for its number in the request) in the action's top-level "reference_image" field
+  (start from it), "face_reference" field (swap its face), "control_reference"
+  field (match its pose), or "face_identities" field (a LIST of stored filenames,
+  in the order the people should appear — the first name goes on the first face).
 - TWO PEOPLE IN ONE IMAGE (user request 2026-10-02): when the user asks for two
   or more specific people in the same picture, EVERY one of them needs their own
   identity picture attached. Do not plan a two-person image with only one
@@ -3415,6 +3414,20 @@ TO USE A DIFFERENT STORED PICTURE FOR ONE JOB ONLY, set the action's top-level f
 "control_reference" for a matched pose, and "face_identities" for the people list — that
 one is a LIST of stored filenames in the order they should appear, where the first name
 goes on the first face.
+
+THE USES YOU MAY CHOOSE FROM (pick the best one for each attachment; there are many more
+than the four above): start from it (img2img); swap this face; match this pose; people
+(place each attached person in order); style reference (copy the look only); colour /
+grade match; composition reference; depth / structure reference; sketch to render; outfit
+/ wardrobe reference; background / location reference; object / prop insertion; lighting
+reference; texture / material reference; inpaint / edit a region; outpaint / extend;
+character consistency across a batch; multi-reference blend (several attachments with a
+role each); animate an image (image to video); first + last frame; continue / extend a
+video; motion reference video; camera-move reference; face swap through a video;
+style-transfer a video. State in your reply which use you chose for each attachment. When
+the selected model cannot see images the request is sent as TEXT ONLY — the picture is
+still used to make the image or video, but NEVER claim you saw it; plan from the user's
+words and the attachment's number.
 """
 
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)

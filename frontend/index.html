@@ -230,24 +230,34 @@
                          "Create image" / "What's in my queue?" / etc. one-tap chips
                          were removed. The initQuickChips code is kept but no longer
                          called (the #quick-chips element is gone). -->
+                    <!-- ATTACH TRAY (user mandate 2026-11-25): the pictures/clips
+                         attached to the NEXT message appear here, each with its
+                         chat-unique number and a small ✕. On send they move INTO
+                         the sent message and the tray clears. -->
+                    <div class="attach-tray" id="attach-tray" hidden></div>
+                    <!-- VISION WARNING (user mandate 2026-11-25): shown when the
+                         selected model cannot see images — the attachment is sent
+                         to the POD for generation, but the AI reads text only. -->
+                    <div class="attach-banner" id="attach-banner" hidden></div>
                     <div class="assistant-input-row">
-                        <!-- UI refinement (2026-09-26): the Manual-mode ⚙ button was
-                             REMOVED at the user's request (they will never use manual
-                             mode). The manual drawer + its code are KEPT. -->
-                        <button class="btn btn-ghost btn-small" id="assistant-reference-btn" title="Attach a reference image — the generator starts from this picture (img2img)">🖼</button>
+                        <!-- "+" ATTACH MENU (user mandate 2026-11-25): replaces the old
+                             🖼 button. Hovering/clicking opens a nested menu — add a
+                             reference image, save a reference, edit references, and
+                             the saved-references library grouped by category. -->
+                        <div class="attach-wrap" id="attach-wrap">
+                            <button class="btn btn-ghost btn-small attach-plus" id="attach-btn" title="Add a reference to this message">+</button>
+                            <div class="attach-menu" id="attach-menu" hidden>
+                                <button class="attach-item" id="attach-add-image">Add reference image</button>
+                                <button class="attach-item" id="attach-save-ref">Save an image as a reference</button>
+                                <button class="attach-item" id="attach-edit-refs">Edit saved references</button>
+                                <div class="attach-hassub">
+                                    <button class="attach-item attach-hassub-btn" id="attach-saved-toggle">Saved references <span class="attach-arrow">›</span></button>
+                                    <div class="attach-submenu" id="attach-saved-menu" hidden></div>
+                                </div>
+                            </div>
+                        </div>
                         <textarea class="input" id="assistant-input" rows="1" placeholder="Ask the agent... (Enter to send, Shift+Enter for a new line)"></textarea>
                         <button class="btn btn-primary" id="assistant-send">Send</button>
-                    </div>
-                    <div class="assistant-reference-chip" id="assistant-reference-chip" hidden>
-                        <!-- IDENTITY MODE (user request 2026-10-02, "images with other
-                             people"): in "Use these people" mode this row replaces the
-                             single thumbnail and shows one mini face per attached person,
-                             in the exact order they will be placed in the image. -->
-                        <div class="assistant-reference-people" id="assistant-reference-people" hidden></div>
-                        <img id="assistant-reference-thumb" alt="reference" />
-                        <span id="assistant-reference-name"></span>
-                        <button class="btn btn-ghost btn-small" id="assistant-reference-mode" title="Switch how this picture is used: start the generation from it (img2img), swap its face onto the result, match its pose, or place the person in the image.">Start from it</button>
-                        <button class="btn btn-ghost btn-small" id="assistant-reference-clear" title="Remove the reference image">✕</button>
                     </div>
                 </div>
 
@@ -761,6 +771,41 @@
          Choose a stored reference picture or upload a new one. The selected
          picture is sent with the next generation so the generator starts from
          it (img2img). -->
+    <!-- SAVE AS A REFERENCE (user mandate 2026-11-25): save a picture or clip as a
+         NAMED, categorized reference the user reuses from the + menu. The source
+         may be an upload, a gallery output, or an image already attached. -->
+    <div class="feedback-overlay" id="savedref-overlay" hidden>
+        <div class="glass card reference-modal">
+            <div class="card-title-row">
+                <h2 class="card-title"><span class="title-accent"></span>Save as a reference</h2>
+                <button class="btn btn-ghost btn-small" id="savedref-close" title="Close">✕</button>
+            </div>
+            <div class="reference-main">
+                <div class="reference-upload-row">
+                    <button class="btn btn-ghost btn-small" id="savedref-upload-btn">⬆ Upload a file</button>
+                    <button class="btn btn-ghost btn-small" id="savedref-gallery-btn">🖼 Browse gallery</button>
+                    <button class="btn btn-ghost btn-small" id="savedref-attached-btn">📎 Use an attached image</button>
+                    <input type="file" id="savedref-file" accept="image/*,video/*" hidden />
+                </div>
+                <div class="savedref-source" id="savedref-source"></div>
+                <div class="savedref-preview" id="savedref-preview"><span class="muted">Choose a source above.</span></div>
+                <label class="savedref-field">Title
+                    <input class="input" id="savedref-title" placeholder="e.g. Kneeling pose on the bed" />
+                </label>
+                <label class="savedref-field">Description
+                    <input class="input" id="savedref-desc" placeholder="Which part of the picture is the reference? e.g. the pose only" />
+                </label>
+                <label class="savedref-field">Category
+                    <select class="input" id="savedref-category"></select>
+                </label>
+                <div class="reference-upload-row">
+                    <button class="btn btn-primary" id="savedref-save">Save reference</button>
+                    <span id="savedref-status" class="muted"></span>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="feedback-overlay" id="reference-overlay" hidden>
         <div class="feedback-modal glass reference-modal">
             <div class="feedback-header">
