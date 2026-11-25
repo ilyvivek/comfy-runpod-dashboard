@@ -1329,7 +1329,8 @@ CATALOG_LINES: list[str] = [
 # The request-type map (Tier 0). "Required" = fetch (or explicitly reason why not)
 # before acting. The AI may ALWAYS fetch more than the map lists.
 REQUEST_TYPE_MAP_LINES: list[str] = [
-    "- create image(s) — CONCEPT-FIRST, THREE ROUNDS. ROUND 1 (creative inputs — no taste): prompt_blueprint, "
+    "- create image(s) — CONCEPT-FIRST, THREE ROUNDS. ROUND 1 (creative inputs — no taste): "
+    "guidelines_section \"Broad themes\" (the concept-pass exploration seed — broad territory, never concepts), prompt_blueprint, "
     "guidelines_essential, "
     "guidelines_section \"Model selection\", guidelines_section \"Prompt design\", "
     "guidelines_section \"Negative prompt design\", "

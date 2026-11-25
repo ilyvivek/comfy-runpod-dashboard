@@ -474,6 +474,39 @@ propose a new guideline, choose the tier yourself and state it in the proposal.
   RECORD A VERDICT ON A CATEGORY BY EDITING THE EXISTING AFFINITY LINE FOR ITS
   FAMILY IN PLACE — add the category to that line's LIKED or DISLIKED list —
   never by appending a new untagged sibling line. One family, one line.
+- ROUTE EACH PREFERENCE TO THE RIGHT LIST (user mandate 2026-11-25): when the
+  user states a preference, decide where it belongs BEFORE you propose the edit.
+  If it is a BROAD theme — a top-level territory of subject matter, a few words
+  that still leave thousands of concepts open — propose it as an edit to the
+  Broad themes section below. If it is specific (a genre, kink, act, pose, look,
+  scene, character, or any concrete thing), it is NOT a broad theme: record it
+  as a normal [OCCASIONAL] taste line in the matching affinity section, NEVER in
+  Broad themes. Test before routing: could this line be a specific image
+  concept? If yes, it is too specific for Broad themes.
+
+## Broad themes (broad exploration seeds — read in ROUND 1 of a generation)
+
+These are BROAD themes, NOT concepts, and NOT a taste tier. They are the ONLY
+part of this file the concept pass may see: they are fetched in ROUND 1 of an
+image generation, before the six concepts are invented, and they exist only to
+WIDEN the territory the concepts may explore — never to choose concepts for you.
+A broad theme names a top-level territory of subject matter in a few words; a
+valid one still leaves thousands of different concepts open. Treat the list as a
+LENS, never a menu and never a checklist: never copy a theme as a concept, never
+pick from it, and never let it dictate a specific concept. Using NONE of it is
+fully allowed, and you should roam freely OUTSIDE it — the list is permission,
+never a boundary; some concepts (and some images) must come from territory the
+list never mentions.
+
+A line here carries NO tier tag and is never applied to an image. To add one it
+must pass this test: could this line be a specific image concept? If yes, it is
+TOO SPECIFIC and does not belong here — record it as an [OCCASIONAL] taste
+instead. FORBIDDEN here: specific concepts, settings, acts, poses, characters,
+wardrobe, camera choices, or any detail that narrows which concepts may be
+invented; adding a narrow item defeats the list's purpose and is a defect. Keep
+the list tiny and free of near-duplicates.
+
+(none yet)
 
 ## Model selection
 

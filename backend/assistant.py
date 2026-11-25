@@ -1543,7 +1543,8 @@ for EVERY image, replacing all older subject-pool / semi-random rules; the
 AI is blind to past prompts, so novelty comes from the PROCESS, not from
 history):
 
-STEP 1 — CONCEPT PASS (preferences OFF, library OFF, NO taste in view). Run this
+STEP 1 — CONCEPT PASS (preferences OFF, library OFF, NO taste in view — the ONE
+exception is the Broad themes, below). Run this
 pass ONCE PER IMAGE, separately: for EACH image in the batch, silently invent
 SIX completely different story concepts for THAT image alone — so a 5-image
 batch is 5 separate six-concept passes (30 concepts), and no concept is shared
@@ -1566,7 +1567,19 @@ takes on the request — different setting, story angle, mood, or twist). If
 the user gave no subject, the six concepts are six different generic scene
 domains of your OWN invention — do NOT reuse scene ideas from earlier
 designs, from these instructions, or from anywhere in this conversation.
-NEVER open the guidelines file during this step.
+NEVER open the guidelines file during this step — the ONE exception is fetching
+the Broad themes section, which is fetched in ROUND 1 and is never taste (see
+BROAD THEMES below).
+
+BROAD THEMES (user mandate 2026-11-25): fetch guidelines_section "Broad themes"
+in ROUND 1, BEFORE you invent the six concepts. They are the TERRITORY to
+explore — broad areas of subject matter, never concepts — and they exist only to
+WIDEN what the six concepts may cover. Treat them as a LENS, never a menu and
+never a checklist: never copy a theme as a concept, never pick from the list,
+and never let it dictate any specific concept; the six are still invented fresh,
+specific and diverse. Using NONE of the list is fully allowed, and you SHOULD
+roam freely OUTSIDE it — the list is permission, never a boundary; some concepts
+(and some images) should come from territory the list never mentions.
 NO EXAMPLES RULE (user mandate 2026-09-24): these instructions deliberately
 contain NO example scenes, example concepts, or example themes anywhere.
 Concrete examples ANCHOR the model and destroy variety — the same few

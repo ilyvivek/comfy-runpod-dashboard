@@ -888,6 +888,10 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # pass applies a preference ONLY where it fits that vibe.
         ("concept vibe in round-1 (2026-11-25)", "single feeling the image should leave in the viewer", "string"),
         ("seasoning vibe-fit gate (2026-11-25)", "FIT TO THE VIBE COMES FIRST", "string"),
+        # 2026-11-25 (user mandate): the Broad themes list is fetched in ROUND 1
+        # and steers the concept pass as broad territory, never a menu.
+        ("broad themes in concept pass (2026-11-25)", "BROAD THEMES (user mandate 2026-11-25)", "string"),
+        ("broad themes wander-outside rule (2026-11-25)", "roam freely OUTSIDE it", "string"),
         ("recorded-evidence-is-valid rule (2026-09-26)", "RECORDED EVIDENCE IS VALID JUSTIFICATION", "string"),
         ("always add_model rule (2026-09-24)", "add_model for an already-present file is FREE", "string"),
         ("model-library snapshot line (2026-09-24)", "MODEL LIBRARY: ", "string"),
@@ -1211,7 +1215,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # (removed from the design map — see the independence marker above).
         ("prompt_blueprint fetcher (2026-09-27)", "PROMPT SKELETON — the categories EVERY prompt must address", "string"),
         ("prompt_blueprint grading criteria section (2026-09-27)", "GRADING CRITERIA — the per-criterion list", "string"),
-        ("prompt_blueprint in create-image map (2026-09-27)", "ROUND 1 (creative inputs — no taste): prompt_blueprint", "string"),
+        ("prompt_blueprint in create-image map (2026-09-27)", "never concepts), prompt_blueprint", "string"),
         ("experiment_get explicit-only (2026-09-27)", "fetch ONLY when the user EXPLICITLY asks to compare with a past experiment", "string"),
         ("image_metadata image-ID resolution (2026-09-27)", "resolved image ID", "string"),
         # 2026-09-27 (user report: the AI stopped proposing future-experiment
@@ -1601,6 +1605,9 @@ def main() -> int:
         ("dist/assistant_guidelines.md", "FIT TO THE VIBE (user mandate 2026-11-25)"),
         ("backend/assistant_guidelines.md", "FIT TO THE VIBE (user mandate 2026-11-25)"),
         ("dist/assistant_knowledge.md", "FIT TO THE VIBE COMES FIRST"),
+        ("dist/assistant_guidelines.md", "## Broad themes"),
+        ("backend/assistant_guidelines.md", "## Broad themes"),
+        ("dist/assistant_knowledge.md", "The Broad themes section"),
         # 2026-10-01 session 225 (edits failed AGAIN, seen live 11:30): the
         # verbatim rule now states PUNCTUATION INCLUDED in the knowledge manual
         # and both guidelines files.

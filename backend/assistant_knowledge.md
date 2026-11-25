@@ -1578,7 +1578,10 @@ the reference summary):
    (the standard for ALL SIX, not only the final two). If the user requested a
    scene/domain, the six grow FROM the request but diverge WITHIN it. If no
    subject was given, six different generic scene domains. Past app data is NOT
-   a starting pool.
+   a starting pool. The Broad themes section (fetched in ROUND 1) is the ONE
+   taste-adjacent part of the guidelines the concept pass may see: broad
+   territories to explore, never concepts — a lens, never a menu or checklist;
+   using none is fine and concepts should often roam outside it.
 2. DISCARD THE LEAST UNIQUE: rank all six by how unique/creative/interesting
    the story is; discard the FOUR that score LOWEST on that criterion; pick the
    survivor that scores HIGHEST (the most unique, creative, interesting story
