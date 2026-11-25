@@ -49,7 +49,7 @@ Fetcher = Callable[[str, set[str]], Awaitable[FetcherResult]]
 # fetcher can render them alongside the grading criteria (user decision
 # 2026-09-27: both are ALWAYS used to design a prompt, delivered together).
 PROMPT_SKELETON_CATEGORIES: list[tuple[str, str]] = [
-    ("Photo kind", "what kind of picture this is (candid, editorial, real photo, snapshot) and the lens when it fits"),
+    ("Photo kind", "the kind of photograph this is — the treatment chosen in the concept pass (photographic genre, film or print character, era, lighting philosophy); always a real photograph, never a render or illustration; name the lens when it fits"),
     ("Environment", "where and when it happens, the space around the subject"),
     ("Lighting", "its character (window light, golden hour, hard flash, overcast)"),
     ("Subject", "age, hair styled and interacting with the scene, face and gaze toward the lens"),
@@ -1329,17 +1329,19 @@ CATALOG_LINES: list[str] = [
 # The request-type map (Tier 0). "Required" = fetch (or explicitly reason why not)
 # before acting. The AI may ALWAYS fetch more than the map lists.
 REQUEST_TYPE_MAP_LINES: list[str] = [
-    "- create image(s) — CONCEPT-FIRST, TWO ROUNDS. ROUND 1 (creative inputs): prompt_blueprint, "
+    "- create image(s) — CONCEPT-FIRST, THREE ROUNDS. ROUND 1 (creative inputs — no taste): prompt_blueprint, "
     "guidelines_essential, "
     "guidelines_section \"Model selection\", guidelines_section \"Prompt design\", "
     "guidelines_section \"Negative prompt design\", "
     "guidelines_section \"Workflow settings (steps / CFG / sampler / resolution)\", "
-    "guidelines_section \"LoRA usage\", guidelines_section \"Composition & camera\", "
-    "guidelines_section \"Mood, lighting & atmosphere\", "
-    "guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Genre & scene affinities\", guidelines_section \"Prompting notes\", "
+    "guidelines_section \"LoRA usage\", "
+    "guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Prompting notes\", "
     "guidelines_section \"Speed discipline\", "
-    "taste_profile, characters_and_body_types, reference_images. Then design the 6-concept brainstorm and pick the final "
-    "concept. ROUND 2 (models + settings): ONLY NOW fetch models_search with a BROAD query derived from "
+    "characters_and_body_types, reference_images. Then design the 6-concept brainstorm and pick the final "
+    "concept with NO taste input in view — the concept pass must never see the user's likes. SEASONING ROUND "
+    "(taste LAST, after the concept is chosen): ONLY NOW fetch the user's taste — guidelines_section \"Genre & "
+    "scene affinities\", guidelines_section \"Mood, lighting & atmosphere\", guidelines_section \"Composition & "
+    "camera\", taste_profile — so taste SEASONS the chosen concept and never seeds it. ROUND 2 (models + settings): ONLY NOW fetch models_search with a BROAD query derived from "
     "the final concept (models_library is a LAST-RESORT fallback), and fetch settings_library if the "
     "chosen model documents no settings. Search efficiently and decide for yourself when you have "
     "enough — a search that returns matching records is enough to choose from; plan your searches "
@@ -1358,7 +1360,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "of companion URLs without first checking the library, and never choose a self-contained checkpoint "
     "route MERELY to avoid the companion fetch.",
     "- create video(s) — VIDEO GENERATION (user mandate 2026-11-23): the image-creation route applies "
-    "verbatim (two rounds, model/settings fetches, then pod_state + queue_state LAST), plus: models_search "
+    "verbatim (three rounds, model/settings fetches, then pod_state + queue_state LAST), plus: models_search "
     "targeting a video-capable family (Wan 2.1 / Wan 2.2, MiniMax H3, or LTX-Video — detect the family "
     "from the model FILENAME) with its companion text encoder + VAE when it is a diffusion model; "
     "a MINIMAX H3 PRUNED CHECKPOINT is typed checkpoints, NOT a diffusion model, but it ALSO needs "

@@ -1543,12 +1543,17 @@ for EVERY image, replacing all older subject-pool / semi-random rules; the
 AI is blind to past prompts, so novelty comes from the PROCESS, not from
 history):
 
-STEP 1 — CONCEPT PASS (preferences OFF, library OFF). Silently invent SIX
-completely different story concepts for this image. Each concept is a
-one-line scene idea: setting, era, time of day, story situation, mood. Every
+STEP 1 — CONCEPT PASS (preferences OFF, library OFF, NO taste in view). Silently
+invent SIX completely different story concepts for this image. Each concept is a
+one-line scene idea: setting, era, time of day, story situation, mood, AND a
+photographic TREATMENT — the look this image will wear. Every
 one of the six must aim to be the most unique, creative, interesting story
 that tells the most enticing narrative — this is the standard for ALL SIX
-concepts, not only the final two. If
+concepts, not only the final two. The TREATMENT is required on every one of the
+six: each concept names its own photographic treatment, and the six treatments
+must be six genuinely different ones drawn from across photography — different
+photographic genres, film or print character, eras of photography, and lighting
+philosophies. Never let two of the six share a treatment family. If
 the user requested a specific scene/domain, the six concepts are grown FROM
 that request but must still be DIVERGENT WITHIN IT (six genuinely different
 takes on the request — different setting, story angle, mood, or twist). If
@@ -1572,6 +1577,14 @@ SUSPECT. Force variety with these mechanics:
   concept from a DIFFERENT sensory world — change the dominant sense
   (sound, temperature, smell, texture), the human density (crowded vs
   utterly alone), or the era/technology level.
+- STYLE DIVERSITY (user mandate 2026-11-25): the soft, realistic "cinematic"
+  photograph is your default look and is therefore SUSPECT — it is what
+  surfaces without effort and what makes images look alike. Self-check the
+  TREATMENT axis too: if two or more of your six share a treatment family
+  (the same kind of photographic look, film or print character, era, or
+  lighting philosophy), replace the weaker one with a treatment from a
+  different part of photography. The default cinematic photograph may appear
+  at most once among the six, and only when the story genuinely calls for it.
 - Bias AGAINST indoor-commercial archetypes: any concept set in a mundane
   service/commerce interior must earn its place twice over — it survives
   ONLY if its story idea could not possibly exist outdoors, in transit, in
@@ -1594,6 +1607,9 @@ survivor: concrete setting, subject, action, framing, lighting, mood. Zero
 preference influence in this step.
 
 STEP 4 — SEASONING PASS (preferences ON, LAST). Only NOW read the guidelines:
+the user's taste fetches — Genre & scene affinities, Mood/lighting/atmosphere,
+Composition & camera, and the visual taste profile — arrive HERE, after the
+concept is chosen, so they season the concept and never seed it.
 - ESSENTIAL items ALWAYS apply to every image (body shape, skin, explicitness
   baseline) — they are not optional and are not part of the dice.
 - [OCCASIONAL] items are the SEASONING RACK: pick ONLY the ones this developed
@@ -1625,10 +1641,11 @@ positive prompt must explicitly address EVERY category below, and your
 negative prompt must address the negative categories. The skeleton names
 CATEGORIES ONLY — you choose WHAT each one says, tailored to the current
 concept. Never skip a category; never let one be silent:
-1. Photo kind — a RAW PHOTOGRAPH, never a render or a retouched illustration:
-   candid photograph, editorial photograph, real photograph, unfiltered
-   snapshot, full-body nude photograph. Name the lens (50mm, 35mm) when it fits
-   naturally. No glow, no sheen, no glossy finish, no airbrushed look.
+1. Photo kind — always a real PHOTOGRAPH, never a render or a retouched
+   illustration, wearing the TREATMENT you chose in the concept pass (that
+   treatment's photographic genre, film or print character, era, and lighting
+   philosophy). Name the lens when it fits naturally. No glow, no sheen, no
+   glossy finish, no airbrushed look.
 2. Environment — where and when it happens, the space around the subject.
 3. Lighting — its character: window light, golden hour, hard flash, overcast,
    steam-diffused, whatever fits the scene.
@@ -3167,9 +3184,11 @@ item you already received this turn. Up to 8 fetch rounds per turn.
 
 FETCH DISCIPLINE (HARD RULES):
 - Fetch in ROUNDS when the request needs it. For a generation, ROUND 1 gathers the creative
-  inputs (guidelines + taste + pod/queue); you then design the concept; ROUND 2 searches for
-  models with a query derived from that concept. NEVER search for models before the concept is
-  designed — a search with no concept has no query and returns nothing.
+  inputs (technique + quality guidelines + pod/queue, NO taste); you then design the concept;
+  the SEASONING ROUND fetches the user's taste (Genre & scene affinities, Mood/lighting/
+  atmosphere, Composition & camera, taste_profile) ONLY AFTER the concept is chosen; ROUND 2
+  searches for models with a query derived from that concept. NEVER search for models before the
+  concept is designed — a search with no concept has no query and returns nothing.
 - SEARCH EFFICIENTLY AND DECIDE FOR YOURSELF WHEN YOU HAVE ENOUGH: a search that returns
   matching records is enough to choose from; stop searching once the records in hand cover the
   concept. You choose how many searches to run — run the ones that add facts you still need, and
@@ -3267,9 +3286,10 @@ goes on the first face.
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)
 
 DIVERGE-THEN-SEASON: grow 6 concepts from the request (or 6 generic domains of your own
-invention if no subject) → rank all six by how unique/creative/interesting the story is →
+invention if no subject), each with its OWN photographic TREATMENT (six different looks — genre,
+film or print character, era, lighting philosophy) → rank all six by how unique/creative/interesting the story is →
 discard the 4 that score LOWEST on that criterion → pick the survivor that scores HIGHEST
-(the most unique, creative, interesting story that tells the most enticing narrative) → design pass with zero preferences → seasoning pass ([ESSENTIAL]
+(the most unique, creative, interesting story that tells the most enticing narrative) → design pass with zero preferences → seasoning pass LAST (the taste fetches arrive here: [ESSENTIAL]
 always; [OCCASIONAL] = seasoning rack only) → a Selected-concept block in the reply before the
 model search (a name line, a short description, a Seasonings line). Every prompt is explicit NSFW.
 Never repeat a scene. The final reply is the plan only.

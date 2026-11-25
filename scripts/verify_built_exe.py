@@ -982,7 +982,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("fetch forced-finalize guard (2026-09-25)", "forcing a final answer", "string"),
         ("fetch discipline prompt rule (2026-09-25)", "FETCH DISCIPLINE (HARD RULES", "string"),
         ("fetch never-ask-user rule (2026-09-26)", "NEVER ask the user to fetch data for you", "string"),
-        ("fetch concept-first rule (2026-09-26)", "NEVER search for models before the concept is", "string"),
+        ("fetch concept-first rule (2026-09-26)", "NEVER search for models before the", "string"),
         # 2026-09-26 (instruction fix, seen live run 1): the AI abandoned a
         # diffusion-model route because it never fetched the companion text
         # encoder + VAE. The rule now requires the companion fetch first.
@@ -1182,7 +1182,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("models_search honest empty (2026-09-25)", "no models matched", "string"),
         ("fetch dedupe renderer (2026-09-26)", "already sent earlier in this turn", "string"),
         ("repeatability tags (2026-09-26)", "[repeat: no — complete set]", "string"),
-        ("concept-first request map (2026-09-26)", "CONCEPT-FIRST, TWO ROUNDS", "string"),
+        ("concept-first request map (2026-09-26)", "CONCEPT-FIRST, THREE ROUNDS", "string"),
         ("companion-fetch in request map (2026-09-26)", "COMPANION FETCH (HARD RULE)", "string"),
         ("models_library last-resort rule (2026-09-26)", "LAST-RESORT fallback", "string"),
         # 2026-09-26 (user mandate): the Speed discipline section now reaches the
@@ -1207,7 +1207,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # (removed from the design map — see the independence marker above).
         ("prompt_blueprint fetcher (2026-09-27)", "PROMPT SKELETON — the categories EVERY prompt must address", "string"),
         ("prompt_blueprint grading criteria section (2026-09-27)", "GRADING CRITERIA — the per-criterion list", "string"),
-        ("prompt_blueprint in create-image map (2026-09-27)", "ROUND 1 (creative inputs): prompt_blueprint", "string"),
+        ("prompt_blueprint in create-image map (2026-09-27)", "ROUND 1 (creative inputs — no taste): prompt_blueprint", "string"),
         ("experiment_get explicit-only (2026-09-27)", "fetch ONLY when the user EXPLICITLY asks to compare with a past experiment", "string"),
         ("image_metadata image-ID resolution (2026-09-27)", "resolved image ID", "string"),
         # 2026-09-27 (user report: the AI stopped proposing future-experiment
