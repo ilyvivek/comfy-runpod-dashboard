@@ -103,6 +103,28 @@ def reference_image_path(filename: str) -> Path | None:
     return None
 
 
+def resolve_reference_path(filename: str) -> Path | None:
+    """Path to a reference picture from EITHER store (working store first).
+
+    The user can attach a picture from the Saved References library, so its file
+    lives in `saved_references/`, not the working `reference_images/` store. The
+    generation path must resolve both stores — the vision path already does (see
+    main.py `_vision_image_data`). Without this fallback, a saved-reference
+    filename named as reference_image / face_reference / control_reference /
+    face_identities 400s with "not found in the local store" and the generation
+    fails (seen live 2026-11-25: the user attached a saved reference set and all
+    3 jobs died on the missing-file check).
+    """
+    p = reference_image_path(filename)
+    if p:
+        return p
+    try:
+        from backend.saved_references import saved_reference_path
+        return saved_reference_path(filename)
+    except Exception:
+        return None
+
+
 def delete_reference_image(filename: str) -> bool:
     """Delete one stored reference image. Returns True when removed."""
     p = reference_image_path(filename)

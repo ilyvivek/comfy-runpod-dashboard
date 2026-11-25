@@ -1941,8 +1941,8 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                     )
                     _ref_name = _sources[0]
             if _ref_name:
-                from backend.reference_images import reference_image_path
-                _ref_local = reference_image_path(_ref_name)
+                from backend.reference_images import resolve_reference_path
+                _ref_local = resolve_reference_path(_ref_name)
                 if not _ref_local:
                     raise HTTPException(status_code=400, detail=f"Reference image '{_ref_name}' was not found in the local store.")
                 _ref_client = ComfyClient(runpod_manager.state.proxy_base_url)
@@ -1991,7 +1991,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             # to the bootstrap (see backend/face_swap.py).
             face_pod_name = ""
             if req.face_reference:
-                from backend.reference_images import reference_image_path as _fip
+                from backend.reference_images import resolve_reference_path as _fip
                 _face_local = _fip(req.face_reference)
                 if not _face_local:
                     raise HTTPException(status_code=400, detail=f"Face reference image '{req.face_reference}' was not found in the local store.")
@@ -2012,7 +2012,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             identity_pod_names: list[str] = []
             _identity_names = normalize_identities(req.face_identities)
             for _identity_name in _identity_names:
-                from backend.reference_images import reference_image_path as _idip
+                from backend.reference_images import resolve_reference_path as _idip
                 _identity_local = _idip(_identity_name)
                 if not _identity_local:
                     raise HTTPException(
@@ -2036,7 +2036,7 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
             # to the bootstrap — see backend/control_net.py).
             control_pod_name = ""
             if req.control_reference:
-                from backend.reference_images import reference_image_path as _cip
+                from backend.reference_images import resolve_reference_path as _cip
                 _ctrl_local = _cip(req.control_reference)
                 if not _ctrl_local:
                     raise HTTPException(status_code=400, detail=f"Control reference image '{req.control_reference}' was not found in the local store.")
@@ -3364,9 +3364,9 @@ def _with_reference_image_note(message: str, reference_image: str) -> str:
     # recipe instead of a guess about what the picture shows.
     recipe = None
     try:
-        from backend.reference_images import reference_image_path
+        from backend.reference_images import resolve_reference_path
         from backend.image_metadata import recipe_for_path
-        _p = reference_image_path(ref)
+        _p = resolve_reference_path(ref)
         recipe = recipe_for_path(_p) if _p else None
     except Exception as exc:
         logger.warning("[Server] Could not read the attached picture's recipe (non-fatal): %s", exc)

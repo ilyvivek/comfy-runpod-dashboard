@@ -351,9 +351,9 @@ async def _drive_training(photos: list[str], name: str, trigger: str, caption: s
         client = ComfyClient(base_url)
         uploaded: list[str] = []
         try:
-            from backend.reference_images import reference_image_path
+            from backend.reference_images import resolve_reference_path
             for p in photos:
-                local = reference_image_path(p)
+                local = resolve_reference_path(p)
                 if not local:
                     logger.warning("[LoRATrain] Photo '%s' is not in the local store — skipped.", p)
                     continue
