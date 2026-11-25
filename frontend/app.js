@@ -2834,7 +2834,14 @@ function handleProgressEvent(event) {
         // so the image sat downloaded-but-invisible for several seconds. The
         // card uses the already-saved file URL and needs no gallery data.
         appendInlineImageCards(data.files, data.experiment_image_ids);
-        refreshGallery();
+        // REFRESH THE GALLERY ONLY WHEN IT IS ON SCREEN (user decision 2026-11-25,
+        // report "Image display issues pt 2"): a background refresh made the app
+        // scan ~1500 files for nothing while the user was on the homepage, and
+        // that scan froze every other request. The gallery reloads itself when
+        // the user opens it (see switchView). The viewer's Details cache is
+        // cleared so the NEW image's recipe is fetched on demand.
+        viewerMetaCache = null;
+        if (viewActive("gallery")) refreshGallery();
         pollStatus();
         // VIEWER FOCUS GUARD (user mandate 2026-09-24, Mods_to_make.md line 5):
         // when an image generates while the viewer is ALREADY open (e.g. the
@@ -5040,6 +5047,12 @@ function viewerAnimate() {
     animateImageToVideo(item.name);
 }
 
+/* The viewer's INSTANT preview size (user decision 2026-11-25, report "Image
+   display issues pt 2"): a 360 px tile thumbnail looked soft stretched on the
+   big viewer stage, so the viewer asks the server for a larger preview while
+   the full-size file downloads. Tiles keep the small 360 px thumbnail. */
+const VIEWER_PREVIEW_SIZE = 1280;
+
 function openViewer(index, opts = {}) {
     if (!galleryItems.length) return;
     const rateWasOpen = !$("viewer-rate-pane").hidden;
@@ -5079,13 +5092,16 @@ function openViewer(index, opts = {}) {
         // first fit ran before the image loaded, so naturalWidth was 0 and
         // the image was stretched to fill the stage).
         img.onload = () => applyViewerTransform();
-        // SHOW THE SMALL PREVIEW FIRST (fix 2026-11-25, report "Image display
-        // issues"): the full-resolution PNG could take seconds to download and
-        // decode, so the viewer looked blank or broken meanwhile. The cached
-        // thumbnail paints instantly, then the full-res image swaps in when
-        // ready; if the full-res load fails, the thumbnail stays (never a
-        // broken-image icon).
-        const thumbUrl = item.thumb ? `${item.thumb}&v=${item.mtime || 0}` : bustUrl;
+        // SHOW A PREVIEW FIRST (fix 2026-11-25, report "Image display issues"):
+        // the full-resolution PNG could take seconds to download and decode, so
+        // the viewer looked blank or broken meanwhile. A cached preview paints
+        // instantly, then the full-res image swaps in when ready; if the
+        // full-res load fails, the preview stays (never a broken-image icon).
+        // The preview is the VIEWER size (1280 px, not the 360 px tile) so it
+        // does not look soft (user decision 2026-11-25, report "pt 2").
+        const thumbUrl = item.thumb
+            ? `${item.thumb}&size=${VIEWER_PREVIEW_SIZE}&v=${item.mtime || 0}`
+            : bustUrl;
         let thumbTried = false;
         img.onerror = () => {
             if (thumbTried) return;   // full-res also failed — keep what we have
@@ -8295,8 +8311,21 @@ function switchView(name) {
         // time the view opens, so a report the AI flipped shows its new status.
         if (typeof refreshReports === "function") refreshReports();
     }
+    if (name === "gallery") {
+        // RELOAD THE GALLERY WHEN IT OPENS (user decision 2026-11-25, report
+        // "Image display issues pt 2"): the gallery is no longer refreshed in
+        // the background after every generation, so opening it is the one place
+        // it must pick up newly generated images.
+        refreshGallery();
+    }
     try { localStorage.setItem("lastView", name); } catch (e) { /* ignore */ }
     log(`[Dashboard] Switched to the ${name} view.`);
+}
+
+/* True when the named top-level view (e.g. "gallery", "chat") is on screen. */
+function viewActive(name) {
+    const v = document.querySelector(`.views .view[data-view="${name}"]`);
+    return !!v && v.classList.contains("active");
 }
 
 /* ---------- Drawers (Launch settings left, Manual mode right) ---------- */
@@ -8368,10 +8397,19 @@ function closeDiagnostics() {
 /* ---------- Inline image result cards in the chat ---------- */
 async function openViewerByFilename(name) {
     const base = String(name).replace(/\\/g, "/").split("/").pop();
-    if (!galleryItems.some((it) => it.name === base)) {
-        try { await refreshGallery(); } catch (e) { /* ignore */ }
+    let idx = galleryItems.findIndex((it) => it.name === base);
+    if (idx < 0) {
+        // RESOLVE ONLY THIS IMAGE (user decision 2026-11-25, report "Image
+        // display issues pt 2"): the old path called refreshGallery() — a full
+        // ~1500-file rescan — just to open one picture from the homepage.
+        try {
+            const item = await api(`/api/outputs/one?name=${encodeURIComponent(base)}`);
+            if (item && item.name) {
+                galleryItems.unshift(item);
+                idx = 0;
+            }
+        } catch (e) { /* ignore */ }
     }
-    const idx = galleryItems.findIndex((it) => it.name === base);
     if (idx >= 0) openViewer(idx);
     else toast("That image is not in the gallery yet — try Refresh.", "warn");
 }
@@ -8589,9 +8627,17 @@ function appendInlineImageCards(files, imageIds) {
             card.appendChild(vid);
         } else {
             const img = document.createElement("img");
-            img.src = thumbUrlFromPath(path) || url;
             img.alt = name;
-            img.loading = "lazy";
+            // LOAD THE RESULT IMMEDIATELY (report "Image display issues pt 2"):
+            // the small cached thumbnail paints at once; lazy-loading could leave
+            // the just-finished image as an empty card until it happened to
+            // scroll into view. Fall back to the full file if the thumbnail
+            // request fails, so the card is never left blank.
+            const thumbSrc = thumbUrlFromPath(path);
+            img.src = thumbSrc || url;
+            if (thumbSrc) {
+                img.onerror = () => { img.onerror = null; img.src = url; };
+            }
             img.addEventListener("click", () => { openViewerByFilename(name).catch(() => {}); });
             card.appendChild(img);
         }
@@ -8679,7 +8725,11 @@ function appendInlineImageCards(files, imageIds) {
         added += 1;
     }
     if (!added) return;
-    box.scrollTop = box.scrollHeight;
+    // Scroll the ACTUAL scroll container to the newest card (report "Image
+    // display issues pt 2"): `box` is often the gen-block, which is not
+    // scrollable, so the newest result could sit below the fold.
+    const scroller = (panelList && (box === panelList || panelList.contains(box))) ? panelList : box;
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
     // If the user is looking at another view, flag the chat rail button.
     const chatView = $("view-chat");
     if (chatView && !chatView.classList.contains("active")) {
@@ -12686,7 +12736,10 @@ async function addCustomNode() {
     // pod appears on the homepage within ~30 s of starting.
     await refreshStrayPods();
     setInterval(refreshStrayPods, 30000);
-    await refreshGallery();
+    // Pre-load the gallery only when the app did NOT start on the gallery view
+    // (switchView already refreshes it when the gallery is the initial view, so
+    // this avoids a duplicate full-library scan at startup).
+    if (!viewActive("gallery")) await refreshGallery();
     wireRecipeImport();
     await refreshRecipes();
     await refreshCustomNodes();

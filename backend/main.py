@@ -5021,52 +5021,75 @@ async def ws_progress(ws: WebSocket) -> None:
 
 # ------------------------------------------------------------------ Outputs gallery
 
-@app.get("/api/outputs")
-async def list_outputs() -> list[dict[str, Any]]:
-    """List every generated asset, newest first, with web URLs for the gallery."""
+_OUTPUT_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"}
+
+
+def _output_entry(f: Path) -> dict[str, Any]:
+    """Build one gallery entry (name / date / url / thumb / size / mtime + embedded data)."""
+    day = f.parent.name
+    entry: dict[str, Any] = {
+        "name": f.name,
+        "date": day,
+        "url": f"/outputs/{day}/{f.name}",
+        # THUMBNAIL URL (fix 2026-11-25): a small cached JPEG preview so
+        # gallery/panel tiles never load the full-resolution file.
+        "thumb": f"/api/outputs/thumb?date={quote(day)}&name={quote(f.name)}",
+        "size_kb": round(f.stat().st_size / 1024, 1),
+        # mtime powers gallery cache-busting so a re-used URL can never show
+        # stale picture bytes after an overwrite.
+        "mtime": int(f.stat().st_mtime),
+    }
+    # EMBEDDED DATA IN ONE FILE PASS (fix 2026-11-25): the old code read each
+    # PNG twice AND called a feedback reader that did not exist, so the user's
+    # saved feedback was silently missing from every gallery entry.
+    if f.suffix.lower() == ".png":
+        try:
+            from backend.image_metadata import read_gallery_metadata
+            meta = read_gallery_metadata(f)
+            if meta.get("feedback"):
+                entry["feedback"] = meta["feedback"]
+            if meta.get("post_title"):
+                entry["post_title"] = meta["post_title"]
+        except Exception:
+            pass
+    return entry
+
+
+def _scan_outputs() -> list[dict[str, Any]]:
+    """Full-library scan (synchronous; runs in a worker thread, never the loop)."""
     results: list[dict[str, Any]] = []
-    extensions = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"}
     for day_dir in sorted(OUTPUT_DIR.iterdir(), reverse=True):
         if not day_dir.is_dir():
             continue
         for f in sorted(day_dir.iterdir(), reverse=True):
-            if f.suffix.lower() in extensions:
-                entry = {
-                    "name": f.name,
-                    "date": day_dir.name,
-                    "url": f"/outputs/{day_dir.name}/{f.name}",
-                    # THUMBNAIL URL (fix 2026-11-25): a small cached JPEG preview
-                    # so gallery/panel tiles never load the full-resolution file.
-                    "thumb": f"/api/outputs/thumb?date={quote(day_dir.name)}&name={quote(f.name)}",
-                    "size_kb": round(f.stat().st_size / 1024, 1),
-                    # mtime powers gallery cache-busting so a re-used URL can
-                    # never show stale picture bytes after an overwrite.
-                    "mtime": int(f.stat().st_mtime),
-                }
-                # Include any feedback embedded in the PNG so the gallery can
-                # show "already rated" and pre-fill the form on re-open.
-                if f.suffix.lower() == ".png":
-                    try:
-                        from backend.image_metadata import read_feedback_metadata
-                        fb = read_feedback_metadata(f)
-                        if fb:
-                            entry["feedback"] = fb
-                    except Exception:
-                        pass
-                    # CIVITAI POST TITLE (user decision 2026-11-24): expose the
-                    # title the AI wrote so the gallery can show which images
-                    # already carry one (the upload flow falls back to the
-                    # prompt's first words when it is missing).
-                    try:
-                        from backend.image_metadata import read_post_title_metadata
-                        title = read_post_title_metadata(f)
-                        if title:
-                            entry["post_title"] = title
-                    except Exception:
-                        pass
-                results.append(entry)
+            if f.suffix.lower() in _OUTPUT_EXTENSIONS:
+                results.append(_output_entry(f))
+    return results
+
+
+@app.get("/api/outputs")
+async def list_outputs() -> list[dict[str, Any]]:
+    """List every generated asset, newest first, with web URLs for the gallery.
+
+    The scan is CPU/IO heavy (it reads metadata from ~1500 PNGs), so it runs in
+    a worker thread — it must NEVER block the single server loop (report "Image
+    display issues pt 2": a blocked loop froze the viewer's full-size image and
+    the new image's thumbnail behind it).
+    """
+    results = await asyncio.to_thread(_scan_outputs)
     logger.info("[Server] Dashboard requested outputs: %d file(s) found across all date folders.", len(results))
     return results
+
+
+@app.get("/api/outputs/one")
+async def output_one(name: str) -> dict[str, Any]:
+    """One output's gallery entry by bare filename (same shape as /api/outputs).
+
+    The homepage result card resolves ONLY the image it needs instead of
+    rescanning the whole library (report "Image display issues pt 2").
+    """
+    path = await asyncio.to_thread(_resolve_output_file, name)
+    return await asyncio.to_thread(_output_entry, path)
 
 
 class OutputActionRequest(BaseModel):
@@ -5094,22 +5117,25 @@ def _resolve_output_file(name: str) -> Path:
 # the FULL-RESOLUTION file for every tile. With ~1500 outputs of 2-3 MB each
 # that made the gallery crawl and pushed WebView2 to 30-40% CPU. Tiles now load
 # a small cached JPEG preview; only the main viewer image loads full resolution.
-THUMB_MAX_SIDE = 360
+THUMB_MAX_SIDE = 360       # gallery / panel / viewer-strip tiles
+VIEWER_MAX_SIDE = 1280     # the viewer's instant preview (big enough to look sharp)
 
 
-def _thumb_cache_path(src: Path) -> Path:
+def _thumb_cache_path(src: Path, size: int) -> Path:
     """Cache path for one source file's thumbnail (date-prefixed so same-named
-    files on different days never collide)."""
+    files on different days never collide; sized so the tile and the viewer
+    preview never overwrite each other)."""
     from backend.data_paths import data_dir
     d = data_dir() / "thumbnails"
     d.mkdir(parents=True, exist_ok=True)
-    return d / f"{src.parent.name}__{src.stem}.jpg"
+    suffix = "" if size == THUMB_MAX_SIDE else f"__{size}"
+    return d / f"{src.parent.name}__{src.stem}{suffix}.jpg"
 
 
-def _build_thumbnail(src: Path) -> Path:
+def _build_thumbnail(src: Path, size: int = THUMB_MAX_SIDE) -> Path:
     """Return a cached small JPEG for `src`, regenerating it when the source is
     newer. Raises on failure so the caller can fall back to the full image."""
-    out = _thumb_cache_path(src)
+    out = _thumb_cache_path(src, size)
     try:
         if out.exists() and out.stat().st_mtime >= src.stat().st_mtime:
             return out
@@ -5126,7 +5152,7 @@ def _build_thumbnail(src: Path) -> Path:
             im = bg
         else:
             im = im.convert("RGB")
-        im.thumbnail((THUMB_MAX_SIDE, THUMB_MAX_SIDE))
+        im.thumbnail((size, size))
         im.save(tmp, "JPEG", quality=82)
     try:
         tmp.replace(out)
@@ -5154,13 +5180,24 @@ def _resolve_output_in(date: str, name: str) -> Path:
 
 
 @app.get("/api/outputs/thumb")
-async def outputs_thumb(date: str, name: str) -> FileResponse:
-    """A small cached JPEG preview of one output (images only)."""
+async def outputs_thumb(date: str, name: str, size: int = THUMB_MAX_SIDE) -> FileResponse:
+    """A small cached JPEG preview of one output (images only).
+
+    `size` picks the longest side: the tiles use the default 360, the viewer
+    asks for a larger preview so its instant image is not visibly soft.
+    """
     path = _resolve_output_in(date, name)
     if path.suffix.lower() in (".mp4", ".webm"):
         raise HTTPException(status_code=404, detail="No thumbnail for video outputs.")
     try:
-        thumb = _build_thumbnail(path)
+        wanted = max(64, min(int(size or THUMB_MAX_SIDE), VIEWER_MAX_SIDE))
+    except (TypeError, ValueError):
+        wanted = THUMB_MAX_SIDE
+    try:
+        # The resize is CPU heavy (~0.3 s for a 2 MP PNG) and MUST run off the
+        # event loop, or it freezes every other request while it runs (report
+        # "Image display issues pt 2").
+        thumb = await asyncio.to_thread(_build_thumbnail, path, wanted)
     except Exception as exc:
         logger.warning("[Server] Thumbnail build failed for %s/%s (%s) — serving the full image.", date, name, exc)
         return FileResponse(path)
@@ -5216,7 +5253,10 @@ async def outputs_metadata(limit: int = 10) -> list[dict[str, Any]]:
     # include_graph (fix 2026-09-20): the image viewer's Details pane shows the
     # FULL recipe — every model, every LoRA, resolution, date/time, and a
     # collapsible raw-workflow section — so the raw embedded graph is attached.
-    results = recent_generations(limit=min(max(limit, 1), 25), include_graph=True)
+    # It scans the outputs folder and reads the recent PNGs, so it runs in a
+    # worker thread: it must NEVER block the single server loop (report "Image
+    # display issues pt 2" — the viewer's Details pane stalled behind a blocked loop).
+    results = await asyncio.to_thread(recent_generations, min(max(limit, 1), 25), True)
     logger.info("[Server] Metadata requested for up to %d recent generation(s); returning %d.", limit, len(results))
     return results
 

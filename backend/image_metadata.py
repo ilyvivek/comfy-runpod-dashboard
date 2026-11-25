@@ -189,9 +189,13 @@ def write_intent_metadata(path: Path, intent: str) -> bool:
     return _write_png_text_chunk(path, "intent", str(intent).strip())
 
 
-def read_intent_metadata(path: Path) -> str | None:
-    """Read the 'intent' chunk embedded in a PNG (if any). Returns None if absent."""
-    chunks = _read_png_text_chunks(path)
+def read_intent_metadata(path: Path, chunks: dict[str, str] | None = None) -> str | None:
+    """Read the 'intent' chunk embedded in a PNG (if any). Returns None if absent.
+
+    `chunks` lets a caller that already read the file (a multi-field scan) reuse
+    that single read instead of reading the whole PNG again.
+    """
+    chunks = chunks if chunks is not None else _read_png_text_chunks(path)
     raw = chunks.get("intent")
     return str(raw).strip() if raw and str(raw).strip() else None
 
@@ -217,6 +221,45 @@ def read_post_title_metadata(path: Path) -> str | None:
     return str(raw).strip() if raw and str(raw).strip() else None
 
 
+def read_feedback_metadata(path: Path) -> dict[str, Any] | None:
+    """Read the 'feedback' JSON chunk embedded in a PNG (if any). None if absent.
+
+    The gallery scan called a function of this name that did not exist, so the
+    user's saved feedback was silently missing from every gallery entry
+    (fixed 2026-11-25, report "Image display issues pt 2").
+    """
+    return _feedback_from_chunks(_read_png_text_chunks(path))
+
+
+def _feedback_from_chunks(chunks: dict[str, str]) -> dict[str, Any] | None:
+    """Decode the 'feedback' chunk value (a JSON object) from already-read chunks."""
+    raw = chunks.get("feedback")
+    if not raw or not str(raw).strip():
+        return None
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def read_gallery_metadata(path: Path) -> dict[str, Any]:
+    """Read the 'feedback' and 'post_title' chunks in ONE file pass.
+
+    The gallery scan reads ~1500 PNGs; reading each file once instead of once
+    per field roughly halves that cost. Returns only the keys that exist.
+    """
+    chunks = _read_png_text_chunks(path)
+    out: dict[str, Any] = {}
+    fb = _feedback_from_chunks(chunks)
+    if fb:
+        out["feedback"] = fb
+    title = chunks.get("post_title")
+    if title and str(title).strip():
+        out["post_title"] = str(title).strip()
+    return out
+
+
 def write_experiment_metadata(path: Path, data: dict[str, Any]) -> bool:
     """Embed the COMPARISON-EXPERIMENT link (user request 2026-09-24) into the
     PNG itself as a JSON 'experiment' tEXt chunk.
@@ -240,9 +283,12 @@ def write_experiment_metadata(path: Path, data: dict[str, Any]) -> bool:
     return _write_png_text_chunk(path, "experiment", value)
 
 
-def read_experiment_metadata(path: Path) -> dict[str, Any] | None:
-    """Read the 'experiment' JSON chunk embedded in a PNG (if any)."""
-    chunks = _read_png_text_chunks(path)
+def read_experiment_metadata(path: Path, chunks: dict[str, str] | None = None) -> dict[str, Any] | None:
+    """Read the 'experiment' JSON chunk embedded in a PNG (if any).
+
+    `chunks` lets a multi-field scan reuse one file read (see recent_generations).
+    """
+    chunks = chunks if chunks is not None else _read_png_text_chunks(path)
     raw = chunks.get("experiment")
     if not raw or not str(raw).strip():
         return None
@@ -253,12 +299,13 @@ def read_experiment_metadata(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def extract_generation_info(path: Path) -> dict[str, Any] | None:
+def extract_generation_info(path: Path, chunks: dict[str, str] | None = None) -> dict[str, Any] | None:
     """Parse the embedded ComfyUI 'prompt' graph out of one PNG.
 
-    Returns {"graph": {...}} when found, None otherwise.
+    Returns {"graph": {...}} when found, None otherwise. `chunks` lets a
+    multi-field scan reuse one file read (see recent_generations).
     """
-    chunks = _read_png_text_chunks(path)
+    chunks = chunks if chunks is not None else _read_png_text_chunks(path)
     raw = chunks.get("prompt")
     if not raw:
         return None
@@ -476,14 +523,19 @@ def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict
         return results
 
     for f in output_files[:limit]:
-        info = extract_generation_info(f) if f.suffix.lower() == ".png" else None
-        side = read_output_recipe_sidecar(f) if f.suffix.lower() != ".png" else None
+        # ONE FILE READ PER IMAGE (fix 2026-11-25): the recipe, the intent and
+        # the experiment link all live in the same PNG, so read its text chunks
+        # once and reuse them instead of reading the 2-3 MB file three times.
+        is_png = f.suffix.lower() == ".png"
+        chunks = _read_png_text_chunks(f) if is_png else {}
+        info = extract_generation_info(f, chunks) if is_png else None
+        side = read_output_recipe_sidecar(f) if not is_png else None
         summary = summarize_graph(info["graph"]) if info else (dict(side.get("summary") or {}) if side else {})
         graph = (info or {}).get("graph") if info else (side or {}).get("graph")
         # EXPERIMENT INTENT (user mandate 2026-09-20): read the intent chunk
         # the generate endpoint wrote into the image, so the viewer's Details
         # + Rate panes can show what THIS test was for.
-        intent = read_intent_metadata(f)
+        intent = read_intent_metadata(f, chunks)
         if intent:
             summary["intent"] = intent
         # EXPERIMENT COMPARISON LINK (user request 2026-09-24): read the
@@ -491,7 +543,7 @@ def recent_generations(limit: int = 5, include_graph: bool = False) -> list[dict
         # viewer can offer the Experiment view and show the image's short ID.
         # BLINDING REMOVED (user decision 2026-09-25): a blinded field in an
         # old chunk is dropped here so it can never resurface.
-        experiment = read_experiment_metadata(f)
+        experiment = read_experiment_metadata(f, chunks)
         if experiment:
             experiment.pop("blinded", None)
             summary["experiment"] = experiment
