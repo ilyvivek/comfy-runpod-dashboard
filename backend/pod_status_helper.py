@@ -394,14 +394,16 @@ def cmd_download(name, mtype, url):
     except Exception:
         pass
     headers = []
-    # HF AUTH ON RESOLVED CDN URLS (fix 2026-11-07, seen live: the live-download
-    # of a HuggingFace model silently failed with "Unrecognized URI or
-    # unsupported protocol: Bearer" because the app had already resolved the
+    # HF AUTH ON RESOLVED CDN URLS (fix 2026-11-07): the app pre-resolves a
     # `huggingface.co` link to its Xet CDN address (us.aws.cdn.hf.co /
-    # cas-bridge.xethub.hf.co), which does NOT contain "huggingface.co", so the
-    # Bearer header was dropped and the un-authed CDN rejected the download.
-    # Match the raw link AND every resolved HF/Xet CDN domain — same rule the
-    # bootstrap uses via its is_hf flag (survives resolution).
+    # cas-bridge.xethub.hf.co), which no longer contains "huggingface.co", so
+    # match the raw link AND every resolved HF/Xet CDN domain. The header is
+    # attached ONLY when the matching token is set on the pod (the same guard
+    # the bootstrap uses), and it is QUOTED so bash passes
+    # "Authorization: Bearer $TOKEN" to aria2c as ONE word — unquoted, bash
+    # split it and aria2c tried to fetch a URL literally named "Bearer"
+    # ("Unrecognized URI or unsupported protocol: Bearer"), which failed every
+    # live HuggingFace and Civitai download (fix 2026-11-25).
     _hf = (
         "huggingface.co" in url
         or ".cdn.hf.co" in url
@@ -410,13 +412,13 @@ def cmd_download(name, mtype, url):
         or url.startswith("https://")
         and "hf.co" in url
     )
-    if _hf:
-        headers.append("--header=Authorization: Bearer $HF_TOKEN")
-    elif "civitai.com" in url or "civitai.red" in url:
+    if _hf and os.environ.get("HF_TOKEN"):
+        headers.append('--header="Authorization: Bearer $HF_TOKEN"')
+    elif ("civitai.com" in url or "civitai.red" in url) and os.environ.get("CIVITAI_API_KEY"):
         # Match ANY Civitai domain (civitai.com, civitai.red, ...). VERIFIED
         # LIVE 2026-08-27: civitai.red gated models answer 401 without the
         # bearer token and 307 (redirect) with it.
-        headers.append("--header=Authorization: Bearer $CIVITAI_API_KEY")
+        headers.append('--header="Authorization: Bearer $CIVITAI_API_KEY"')
     header_str = " ".join(headers)
     cmd = (
         f"mkdir -p {shlex.quote(destdir)} && "

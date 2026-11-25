@@ -162,16 +162,22 @@ here (and a one-line note in the AI-facing knowledge if the built-in assistant n
   image `AutoencoderKL` with a size-mismatch RuntimeError. A direct fix is in
   the AI knowledge file; the video VAE's library record carries a weaknesses
   note telling the AI to use the image VAE instead.
-- **LIVE-DOWNLOAD AUTH DETECTS HF BY URL STRING, WHICH FAILS AFTER RESOLUTION
-  (2026-11-07, seen live Nov 2 / Nov 7):** the pod-side live-download command
-  (`pod_status_helper.py` `cmd_download`) decided whether to attach the
-  `Authorization: Bearer $HF_TOKEN` header by testing `"huggingface.co" in
-  url`. Once the app pre-resolves a HF link to its Xet CDN address
-  (`us.aws.cdn.hf.co` / `cas-bridge.xethub.hf.co`), that substring is gone, the
-  header is dropped, and the un-authed CDN download fails
-  (`Unrecognized URI or unsupported protocol: Bearer`). The bootstrap path uses
-  the `is_hf` FLAG (survives resolution); the live path now recognizes the raw
-  link AND the resolved Xet domains so a live HF download gets the header.
+- **LIVE-DOWNLOAD AUTH HEADER WAS UNQUOTED - BASH SPLIT IT AND aria2c FETCHED A
+  URL NAMED "Bearer" (2026-11-25; the real root cause of the Nov 2 / Nov 7
+  failures):** `pod_status_helper.py` `cmd_download` built the live-download
+  command as `aria2c ... --header=Authorization: Bearer $TOKEN <url>` with the
+  header UNQUOTED, so bash split it into `--header=Authorization:` plus a bare
+  `Bearer` word, and aria2c tried to fetch a URL literally named `Bearer` —
+  every live download that carried an auth header (all HuggingFace models, and
+  Civitai models whose URL was not pre-resolved to its R2 CDN) failed instantly
+  with `Unrecognized URI or unsupported protocol: Bearer`. The BOOTSTRAP path
+  (`runpod_manager.py`) already QUOTED the header (`'--header="Authorization:
+  Bearer $HF_TOKEN"'`) and attached it only when the token env var was set, so
+  boot downloads worked. FIX (2026-11-25): `cmd_download` now quotes both header
+  strings and guards each on `os.environ.get("HF_TOKEN")` /
+  `os.environ.get("CIVITAI_API_KEY")`, matching the bootstrap. The HF domain
+  matching (raw link + resolved Xet CDN domains) added 2026-11-07 is still
+  correct and retained — the header must survive pre-resolution.
 - **PYLANCE FALSE POSITIVE ON A UTF-8 TEMP FILE (seen live 2026-09-27):** Pylance reported "String literal is unterminated" for a temp test file whose docstring contained an em-dash; `py_compile` passed and the file ran correctly. When an editor diagnostic contradicts a clean `py_compile`/run, trust the run — do not rewrite working code to chase the editor.
 
 ## POST-MORTEMS (why the operating rules look the way they do — read on demand)
