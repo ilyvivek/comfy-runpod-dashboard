@@ -4372,6 +4372,11 @@ body.resizing .topbar { transition: none; }
     border: none; border-radius: 50%; background: rgba(10, 14, 20, 0.85); color: #fff;
     font-size: 10px; line-height: 16px; text-align: center; cursor: pointer;
 }
+.attach-count {
+    position: absolute; bottom: 1px; right: 1px; min-width: 16px; height: 15px; padding: 0 4px;
+    border-radius: 8px; background: rgba(110, 168, 255, 0.9); color: #08101c; font-size: 10px;
+    line-height: 15px; text-align: center; font-weight: 700;
+}
 .attach-banner {
     margin-top: 8px; padding: 8px 10px; border-radius: 10px; font-size: 12px;
     background: rgba(255, 176, 32, 0.12); border: 1px solid rgba(255, 176, 32, 0.4); color: #ffd58a;
@@ -4409,6 +4414,9 @@ body.resizing .topbar { transition: none; }
 .attach-mini img { width: 26px; height: 26px; object-fit: cover; border-radius: 6px; }
 .attach-mini small { opacity: 0.6; font-size: 11px; }
 .savedref-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; opacity: 0.92; }
+/* SAVE-REFERENCE MODAL ABOVE THE VIEWER (user report 2026-11-25): opening it from
+   the viewer must show it on TOP of the viewer, not behind it. */
+#savedref-overlay { z-index: 5000; }
 .savedref-preview { min-height: 40px; display: flex; align-items: center; }
 .savedref-preview img, .savedref-preview video { max-width: 170px; max-height: 130px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.14); }
 .savedref-source { display: grid; grid-template-columns: repeat(auto-fill, minmax(74px, 1fr)); gap: 8px; max-height: 220px; overflow-y: auto; }

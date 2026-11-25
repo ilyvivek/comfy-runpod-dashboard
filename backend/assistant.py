@@ -3424,9 +3424,11 @@ reference; texture / material reference; inpaint / edit a region; outpaint / ext
 character consistency across a batch; multi-reference blend (several attachments with a
 role each); animate an image (image to video); first + last frame; continue / extend a
 video; motion reference video; camera-move reference; face swap through a video;
-style-transfer a video. Style reference, colour / grade match and composition reference are
-all the START-FROM-IT use with a chosen denoise (a LOW denoise, about 0.3-0.5, for style
-and colour; a MEDIUM denoise, about 0.5-0.7, for composition). State in your reply which
+style-transfer a video. Style reference and colour / grade match are the START-FROM-IT use
+with a LOW denoise (about 0.3-0.5), which keeps the picture's general look. A COMPOSITION-ONLY
+match (the layout, with everything else designed fresh) needs a depth or edge pass and is
+NOT built yet — do NOT fake it with img2img, because img2img copies the WHOLE picture, not
+just its layout. State in your reply which
 use you chose for each attachment. When the selected model cannot see images the request is
 sent as TEXT ONLY — the picture is still used to make the image or video, but NEVER claim
 you saw it; plan from the user's words and the attachment's number.

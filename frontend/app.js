@@ -201,6 +201,33 @@ function renderReferenceGrid() {
     }
 }
 
+async function referenceShowGallery() {
+    const grid = $("reference-grid");
+    if (!grid) return;
+    grid.innerHTML = '<div class="muted">Loading the gallery…</div>';
+    let items = [];
+    try { items = await api("/api/outputs"); } catch { /* keep empty */ }
+    const imgs = (Array.isArray(items) ? items : []).filter((it) => /\.(png|jpe?g|webp)$/i.test(it.name || it.filename || ""));
+    grid.innerHTML = "";
+    if (!imgs.length) { grid.innerHTML = '<div class="muted">No generated images yet.</div>'; return; }
+    for (const it of imgs) {
+        const name = it.name || it.filename;
+        const url = `/api/outputs/thumb?date=${encodeURIComponent(it.date || "")}&name=${encodeURIComponent(name)}`;
+        const img = document.createElement("img");
+        img.src = url;
+        img.title = name;
+        img.addEventListener("click", async () => {
+            try {
+                const res = await api("/api/reference-images/from-output", { method: "POST", body: JSON.stringify({ name }) });
+                if (!res || !res.filename) throw new Error((res && res.error) || "copy failed");
+                addAttachment([res.filename], "reference", name, "image");
+                closeReferencePicker();
+            } catch (err) { toast(`Could not use that image: ${err?.message || err}`, "error"); }
+        });
+        grid.appendChild(img);
+    }
+}
+
 async function openReferencePicker() {
     referenceSheetMode = false;
     referenceSheetPick = [];
@@ -304,7 +331,7 @@ async function buildReferenceSheet() {
 
 function selectReference(filename) {
     if (!filename) return;
-    addAttachment(filename, "reference", filename, "image");
+    addAttachment([filename], "reference", filename, "image");
     closeReferencePicker();
 }
 
@@ -546,6 +573,9 @@ function initReferenceImage() {
     const up = $("reference-upload-btn");
     const file = $("reference-file");
     if (up && file) up.addEventListener("click", () => file.click());
+    // FROM GALLERY (user report 2026-11-25): pick a generated image as a reference.
+    const galBtn = $("reference-gallery-btn");
+    if (galBtn) galBtn.addEventListener("click", referenceShowGallery);
     // UPLOAD EVERY CHOSEN FILE (user request 2026-10-02, "use these people"):
     // the picker used to upload only files[0], so attaching several people in
     // one go was impossible. Upload them IN ORDER — the order the user picked
@@ -621,10 +651,13 @@ function renderAttachTray() {
         const wrap = document.createElement("div");
         wrap.className = "attach-thumb";
         wrap.title = `${a.number}. ${a.label || a.filename}`;
+        const count = (a.filenames || []).length;
         wrap.innerHTML = (a.kind === "video"
             ? `<video src="${attachSrc(a)}" muted></video>`
             : `<img src="${attachSrc(a)}" alt="" />`)
-            + `<span class="attach-num">${a.number}</span><button class="attach-x" title="Remove">✕</button>`;
+            + `<span class="attach-num">${a.number}</span>`
+            + (count > 1 ? `<span class="attach-count">${count}</span>` : "")
+            + `<button class="attach-x" title="Remove">✕</button>`;
         wrap.querySelector(".attach-x").addEventListener("click", () => removeAttachment(a.number));
         tray.appendChild(wrap);
     }
@@ -636,23 +669,26 @@ function syncReferenceFromAttachments() {
     state.referenceImage = first ? first.filename : "";
 }
 
-function addAttachment(filename, source, label, kind) {
-    if (!filename) return;
-    if (state.attachments.some((a) => a.filename === filename && a.source === (source || "reference"))) {
+function addAttachment(filenames, source, label, kind) {
+    const names = (Array.isArray(filenames) ? filenames : [filenames]).filter(Boolean);
+    if (!names.length) return;
+    const key = names.join("|");
+    if (state.attachments.some((a) => a.filenames.join("|") === key && a.source === (source || "reference"))) {
         toast("That reference is already attached to this message.", "error");
         return;
     }
     state.attachCounter += 1;
     state.attachments.push({
         number: state.attachCounter,
-        filename,
+        filenames: names,
+        filename: names[0],
         source: source || "reference",
-        label: label || filename,
+        label: label || names[0],
         kind: kind || "image",
     });
     syncReferenceFromAttachments();
     renderAttachTray();
-    log(`Attached reference ${state.attachCounter} (${label || filename}).`, "ok");
+    log(`Attached reference ${state.attachCounter} (${label || names[0]}).`, "ok");
 }
 
 function removeAttachment(number) {
@@ -729,7 +765,7 @@ async function buildSavedRefMenu() {
             it.title = r.description || r.title;
             it.addEventListener("click", () => {
                 const names = (Array.isArray(r.filenames) && r.filenames.length) ? r.filenames : [r.filename];
-                names.forEach((fn, i) => addAttachment(fn, "saved", names.length > 1 ? `${r.title} (${i + 1}/${names.length})` : r.title, r.kind));
+                addAttachment(names, "saved", r.title, r.kind);
                 closeAttachMenu();
             });
             sub.appendChild(it);
@@ -10030,6 +10066,13 @@ async function init() {
         state.chatTokensTotal = 0;
         state.lastContextTokens = 0;
         state.chatCostTotal = 0;
+        // ATTACHMENTS (user report 2026-11-25): a fresh chat restarts the
+        // attachment numbering at 1 and clears the tray.
+        state.attachCounter = 0;
+        state.attachments = [];
+        state.lastSentAttachments = [];
+        state.referenceImage = "";
+        renderAttachTray();
         const _tokEl = $("assistant-token-line");
         if (_tokEl) { _tokEl.textContent = ""; _tokEl.hidden = true; }
         log("Chat cleared — history, transcript, pending cards, and backend context reset.", "ok");
@@ -11983,7 +12026,7 @@ async function init() {
                     // and names the FILENAME it wants in its action. The first image
                     // is also sent as reference_image (the default start-from-it).
                     ...((state.lastSentAttachments || []).length ? { reference_image: (((state.lastSentAttachments || []).find((a) => a.kind !== "video") || {}).filename || "") } : {}),
-                    ...((state.lastSentAttachments || []).length ? { attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filename: a.filename, kind: a.kind })) } : {}),
+                    ...((state.lastSentAttachments || []).length ? { attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })) } : {}),
                 }),
             });
             pendingAssistantImageData = null;
@@ -12352,7 +12395,7 @@ async function init() {
                             // pictures/clips attached to this run; the AI decides
                             // how each is used and names the FILENAME it wants.
                             reference_image: (((state.lastSentAttachments || []).find((a) => a.kind !== "video") || {}).filename || ""),
-                            attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filename: a.filename, kind: a.kind })),
+                            attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
                             face_identities: [],
                             // ACTIVE CHARACTER (Stage 5 gap fix, 2026-10-02): the
                             // character the user marked active in the Characters
@@ -12749,6 +12792,10 @@ async function init() {
             log(`[Dashboard] Assistant model set to: ${chosen} (auto endpoint)`, "ok");
             toast(`AI model set to ${chosen}`, "success");
             await loadAssistantEndpoints(chosen, applied);
+            // VISION BANNER (user report 2026-11-25): re-check whether the newly
+            // selected model can see images, so the warning appears or clears at once.
+            _attachModelsCache = null;
+            updateVisionBanner();
         } catch (err) {
             log(`[Dashboard] Could not set assistant model: ${err?.message || err}`, "err");
             toast(`Could not set model: ${err?.message || err}`, "error");

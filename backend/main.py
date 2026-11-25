@@ -3239,11 +3239,15 @@ def _with_attachment_numbers_note(message: str, attachments: list) -> str:
         if not isinstance(a, dict):
             continue
         n = a.get("number")
-        fn = str(a.get("filename") or "").strip()
+        names = a.get("filenames")
+        if not names:
+            one = str(a.get("filename") or "").strip()
+            names = [one] if one else []
+        names = [str(x).strip() for x in names if str(x).strip()]
         kind = str(a.get("kind") or "image")
-        if n is None or not fn:
+        if n is None or not names:
             continue
-        lines.append(f"  {n} = {fn} ({kind})")
+        lines.append(f"  {n} = {', '.join(names)} ({kind})")
     if not lines:
         return message
     note = (
@@ -3282,9 +3286,11 @@ def _vision_image_data(attachments: list, extra_names: list) -> list[str]:
     names: list[str] = []
     for a in (attachments or []):
         if isinstance(a, dict) and str(a.get("kind") or "image") != "video":
-            fn = str(a.get("filename") or "").strip()
-            if fn:
-                names.append(fn)
+            fns = a.get("filenames") or ([a.get("filename")] if a.get("filename") else [])
+            for fn in fns:
+                fn = str(fn or "").strip()
+                if fn:
+                    names.append(fn)
     for n in (extra_names or []):
         n = str(n or "").strip()
         if n:

@@ -785,7 +785,7 @@
                     <button class="btn btn-ghost btn-small" id="savedref-upload-btn">⬆ Upload a file</button>
                     <button class="btn btn-ghost btn-small" id="savedref-gallery-btn">🖼 Browse gallery</button>
                     <button class="btn btn-ghost btn-small" id="savedref-attached-btn">📎 Use an attached image</button>
-                    <input type="file" id="savedref-file" accept="image/*,video/*" hidden />
+                    <input type="file" id="savedref-file" accept="image/*,video/*" multiple hidden />
                 </div>
                 <div class="savedref-source" id="savedref-source"></div>
                 <div class="savedref-preview" id="savedref-preview"><span class="muted">Choose a source above.</span></div>
@@ -819,6 +819,7 @@
                 <div class="reference-upload-row">
                     <input type="file" id="reference-file" accept="image/*" multiple hidden>
                     <button class="btn btn-ghost btn-small" id="reference-upload-btn">⬆ Upload pictures</button>
+                    <button class="btn btn-ghost btn-small" id="reference-gallery-btn" title="Pick a picture from your generated gallery">🖼 From gallery</button>
                     <button class="btn btn-ghost btn-small" id="reference-sheet-mode" title="Combine several photos of the same person into ONE reference sheet — a numbered grid of their face and body from different angles">Reference sheet</button>
                     <button class="btn btn-ghost btn-small" id="reference-sheet-use" hidden>Use selected</button>
                     <span class="reference-strength">
