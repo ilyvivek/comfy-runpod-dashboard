@@ -1330,7 +1330,7 @@ CATALOG_LINES: list[str] = [
 # before acting. The AI may ALWAYS fetch more than the map lists.
 REQUEST_TYPE_MAP_LINES: list[str] = [
     "- create image(s) — CONCEPT-FIRST, THREE ROUNDS. ROUND 1 (creative inputs — no taste): "
-    "guidelines_section \"Broad themes\" (the user's stated preferences — the concept-pass exploration seed; broad territory, never concepts; DESPITE the freedom to roam, the user's EXPECTATION is these themes, so most concepts should come from these territories), prompt_blueprint, "
+    "guidelines_section \"Broad themes\" (the user's stated preferences — the concept-pass exploration seed; broad territory, never concepts; DESPITE that freedom to roam and explore, the user's EXPECTATION is the broad themes), prompt_blueprint, "
     "guidelines_essential, "
     "guidelines_section \"Model selection\", guidelines_section \"Prompt design\", "
     "guidelines_section \"Negative prompt design\", "

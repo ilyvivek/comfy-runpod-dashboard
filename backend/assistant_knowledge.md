@@ -1585,8 +1585,7 @@ the reference summary):
    using none is fine and concepts should often roam outside it. Every line in
    it is a USER PREFERENCE — something the user wants to see more of — so let it
    steer the concepts toward those territories. DESPITE that freedom to roam and
-   explore, the user's EXPECTATION is the broad themes: the user wants the images
-   to come from these territories, so most of the concepts should sit inside them.
+   explore, the user's EXPECTATION is the broad themes.
 2. DISCARD THE LEAST UNIQUE: rank all six by how unique/creative/interesting
    the story is; discard the FOUR that score LOWEST on that criterion; pick the
    survivor that scores HIGHEST (the most unique, creative, interesting story

@@ -1229,7 +1229,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # (removed from the design map — see the independence marker above).
         ("prompt_blueprint fetcher (2026-09-27)", "PROMPT SKELETON — the categories EVERY prompt must address", "string"),
         ("prompt_blueprint grading criteria section (2026-09-27)", "GRADING CRITERIA — the per-criterion list", "string"),
-        ("prompt_blueprint in create-image map (2026-09-27)", "territories), prompt_blueprint", "string"),
+        ("prompt_blueprint in create-image map (2026-09-27)", "broad themes), prompt_blueprint", "string"),
         ("experiment_get explicit-only (2026-09-27)", "fetch ONLY when the user EXPLICITLY asks to compare with a past experiment", "string"),
         ("image_metadata image-ID resolution (2026-09-27)", "resolved image ID", "string"),
         # 2026-09-27 (user report: the AI stopped proposing future-experiment
