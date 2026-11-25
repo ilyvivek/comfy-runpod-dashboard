@@ -1302,16 +1302,24 @@ function stripFencedBlocks(text) {
 function extractConceptNames(text) {
     const names = [];
     if (!text) return names;
-    const re = /selected concept:\s*([^\n]+)/gi;
+    // Accept the shapes the AI actually writes: "Selected concept:" OR
+    // "Selected concepts", with a colon OR an em/en dash OR a hyphen, any case,
+    // optionally bold. Take the quoted or bold NAME when present, else the words
+    // before the first dash/period/comma — a short name, never a whole sentence.
+    const re = /selected concepts?\s*(?::|—|–|-)\s*([^\n]+)/gi;
     let m;
     while ((m = re.exec(text)) !== null) {
-        const raw = (m[1] || "").trim();
-        let nm = raw;
-        // Prefer the quoted name; otherwise take the whole line minus quotes.
+        let raw = (m[1] || "").replace(/^[*\-•\s]+/, "").replace(/\*+$/, "").trim();
+        let nm = "";
         const q = raw.match(/["\u201C]([^"\u201D]+)["\u201D]/);
         if (q) nm = q[1].trim();
-        else nm = raw.replace(/^["\u201C'']+|["\u201D'']+$/g, "").trim();
-        if (nm) names.push(nm);
+        if (!nm) {
+            const b = raw.match(/^\*\*([^*]+)\*\*/);
+            if (b) nm = b[1].trim();
+        }
+        if (!nm) nm = raw.split(/\s*[—–:.,]\s+/)[0].trim();
+        nm = nm.replace(/^["\u201C'']+|["\u201D'']+$/g, "").replace(/[\s.,;:]+$/, "").trim();
+        if (nm) names.push(nm.slice(0, 60));
     }
     return names;
 }
@@ -12246,6 +12254,22 @@ async function init() {
                     // "Use ONLY my picked GPU" choice rides with every agent run
                     // so a sold-out pick FAILS instead of being substituted.
                     const strictGpu = $("strict-gpu") ? $("strict-gpu").checked : false;
+                    // RELIABILITY NET (report "Image names in plan", 2026-11-25):
+                    // if a generation step has no post_title of its own, fill it
+                    // from the concept name the AI printed for that image (in
+                    // order), so the image still carries a real, short name into
+                    // the plan card AND the saved PNG (the Civitai post title).
+                    if (Array.isArray(conceptNames) && conceptNames.length) {
+                        let _ci = 0;
+                        for (const _st of plan) {
+                            const _a = _st && _st.action;
+                            if (!_a || _a.type !== "enqueue_generation") continue;
+                            if (!(_a.post_title && String(_a.post_title).trim()) && conceptNames[_ci]) {
+                                _a.post_title = String(conceptNames[_ci]).trim().slice(0, 60);
+                            }
+                            _ci++;
+                        }
+                    }
                     const res = await api("/api/agent/start", {
                         method: "POST",
                         body: JSON.stringify({

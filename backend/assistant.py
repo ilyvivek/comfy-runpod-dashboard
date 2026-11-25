@@ -3049,7 +3049,9 @@ set_sampler, set_scheduler, set_resolution, set_lora_trigger, set_lora_strength,
 (url MUST be a real http(s) link from a fetched model record; diffusion_models REQUIRE a
 text_encoder + vae queued too), add_custom_node, clear_models, launch_pod, terminate_pod,
 rebuild_image, generate (legacy), enqueue_generation (queue job with its own
-models/params/intent), edit (target: guidelines|knowledge|taste_profile|model:<filename>;
+models/params, a TOP-LEVEL post_title naming that image — a few plain words; the
+plan card shows it and the Civitai post is titled with it; experiments also carry
+an intent), edit (target: guidelines|knowledge|taste_profile|model:<filename>;
 model notes use field+append — see MEMORY EDITS below; find must be VERBATIM text you
 fetched or were shown), create_character, edit_character,
 create_body_type, edit_body_type (the four character/body-type actions carry an "id" + a
@@ -3449,7 +3451,7 @@ film or print character, era, lighting philosophy) → rank all six by how uniqu
 discard the 4 that score LOWEST on that criterion → pick the survivor that scores HIGHEST
 (the most unique, creative, interesting story that tells the most enticing narrative) → design pass with zero preferences → seasoning pass LAST (the taste fetches arrive here: [ESSENTIAL]
 always; [OCCASIONAL] = seasoning rack, drawn diverse, sweeping the cast and every part, applied ONLY where it fits the concept's VIBE, and NOVELTY OUTRANKS EVERY PREFERENCE) → a Selected-concept block in the reply before the
-model search (a name line, a short description naming the vibe, a Seasonings line). Every prompt is explicit NSFW.
+model search (a name line, a short description naming the vibe, a Seasonings line). Carry that SAME short name on EVERY enqueue_generation step as a top-level post_title — the plan card shows it and the Civitai post is titled with it. Every prompt is explicit NSFW.
 Never repeat a scene. The final reply is the plan only.
 
 ## QUALITY vs TASTE — TWO KINDS OF KNOWLEDGE (HARD RULES, user mandate 2026-09-30)
