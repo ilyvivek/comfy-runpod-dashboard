@@ -1568,7 +1568,9 @@ the reference summary):
 1. CONCEPT PASS (preferences OFF, library OFF, NO taste in view): run it ONCE
    PER IMAGE — for each image separately, invent SIX completely different story
    concepts for THAT image alone (a 5-image batch is 5 six-concept passes = 30
-   concepts, none shared). Each concept carries its OWN
+   concepts, none shared). Each concept carries its OWN VIBE (the single feeling
+   the image should leave in the viewer — the yardstick the seasoning pass uses)
+   and its OWN
    photographic TREATMENT — the look the image wears (photographic genre, film
    or print character, era, lighting philosophy) — and the six treatments must
    be six genuinely different ones. Every one of the six must aim to be the most
@@ -1589,7 +1591,10 @@ the reference summary):
 4. SEASONING PASS (preferences ON, LAST): the user's taste fetches (Genre &
    scene affinities, Mood/lighting/atmosphere, Composition & camera, and the
    visual taste profile) arrive HERE, after the concept is chosen, so taste
-   seasons the concept and never seeds it. ESSENTIAL items always apply
+   seasons the concept and never seeds it. FIT TO THE VIBE COMES FIRST: test
+   every [OCCASIONAL] item against the concept's vibe — an item that clashes
+   with that world or mood is not applied however liked it is, and drawing NONE
+   is a correct result. ESSENTIAL items always apply
    (body shape, skin, explicitness baseline). [OCCASIONAL] items are the
    seasoning rack — draw what the developed concept needs, drawn DIVERSE.
    SWEEP EVERY PART: who is in the scene, what act, wardrobe and materials,
@@ -1603,11 +1608,13 @@ the reference summary):
    show the seasoned result.
 5. CONCEPT WALKTHROUGH (mandatory, in the reply, in TWO parts): PART A right
    after the creative-input round, BEFORE the taste — state the selected concept
-   per image and why it won (this locks it); show ONLY the selected concept,
-   never the discarded ones. PART B after the taste, BEFORE the model search —
-   state the refinement (how the preferences seasoned the locked concept), then
+   per image, its vibe, and why it won (this locks it); show ONLY the selected
+   concept, never the discarded ones. PART B after the taste, BEFORE the model
+   search — state the refinement (how the preferences seasoned the locked
+   concept, and where none fit the vibe), then
    the chosen concept in EXACTLY this shape: a first line 'Selected concept:
-   "<name>"', a blank line, a short description paragraph, a blank line, then
+   "<name>"', a blank line, a short description paragraph stating the vibe, a
+   blank line, then
    'Seasonings: <the [OCCASIONAL] items drawn, or none>'. Keep both parts
    concise, for each image. The FINAL reply carries the plan ONLY.
 Multi-image batches: the concept sequence runs SEPARATELY and FULLY for EACH

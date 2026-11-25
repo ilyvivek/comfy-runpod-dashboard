@@ -461,7 +461,7 @@ you HOW to apply it:
   ONLY the items the developed concept genuinely needs (zero or more); NEVER
   let an [OCCASIONAL] item reshape the story's spine (setting, era, plot,
   narrative situation) — seasoning adjusts appearance, style, lighting, and
-  mood ONLY. Never open this file during the concept pass (STEP 1). NOVELTY IS THE GOAL — THE POOL IS SEASONING ONLY (user mandate 2026-11-24): draw zero or a couple of items per image, never the same item twice in one batch or in back-to-back generations, and prefer untried scene territory over reheating a liked theme — the pool advises, it never dictates the concept or the batch.
+  mood ONLY. Never open this file during the concept pass (STEP 1). NOVELTY IS THE GOAL — THE POOL IS SEASONING ONLY (user mandate 2026-11-24): draw zero or a couple of items per image, never the same item twice in one batch or in back-to-back generations, and prefer untried scene territory over reheating a liked theme — the pool advises, it never dictates the concept or the batch. FIT TO THE VIBE (user mandate 2026-11-25): apply an item ONLY where it suits the concept's vibe — the feeling the image should leave in the viewer; an item that clashes with that world or mood is not applied, however liked, and drawing NONE is a correct result.
 
 New guidelines land in a tier ONLY after the user approves the edit. When you
 propose a new guideline, choose the tier yourself and state it in the proposal.
@@ -777,7 +777,7 @@ Guidelines:
   prompts and model sets. (added 2026-09-23 after the 15:24 duplicate-design run)
 - WRITE EACH THING ONCE (user mandate 2026-09-26, HARD RULE; updated 2026-09-28):
   the visible reply carries the Selected-concept block ONCE, in the reply before
-  the model search (a name line, a short description, a Seasonings line). The
+  the model search (a name line, a short description stating the vibe, a Seasonings line). The
   FINAL reply carries the app-plan block ONLY — it repeats no concept, no prompt
   skeleton, no model set, and no seasoning. The prompt and negative prompt live in
   the plan's set_prompt / set_negative_prompt steps and are repeated in the

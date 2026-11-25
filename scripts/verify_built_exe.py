@@ -883,6 +883,11 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 2026-09-28: the CONCEPT TRAIL line was replaced by a clean
         # "Selected concept" block emitted before the model search.
         ("selected-concept block (2026-09-28)", "Selected concept:", "string"),
+        # 2026-11-25 (user mandate): the concept pass names each concept's VIBE
+        # (the feeling the image should leave in the viewer) and the seasoning
+        # pass applies a preference ONLY where it fits that vibe.
+        ("concept vibe in round-1 (2026-11-25)", "single feeling the image should leave in the viewer", "string"),
+        ("seasoning vibe-fit gate (2026-11-25)", "FIT TO THE VIBE COMES FIRST", "string"),
         ("recorded-evidence-is-valid rule (2026-09-26)", "RECORDED EVIDENCE IS VALID JUSTIFICATION", "string"),
         ("always add_model rule (2026-09-24)", "add_model for an already-present file is FREE", "string"),
         ("model-library snapshot line (2026-09-24)", "MODEL LIBRARY: ", "string"),
@@ -1591,6 +1596,11 @@ def main() -> int:
         ("backend/assistant_guidelines.md", "Camera-first wording beats trailing framing clauses", "absent"),
         ("dist/assistant_guidelines.md", "16:9 LANDSCAPE PREFERRED (user mandate, standing rule)"),
         ("dist/assistant_guidelines.md", "COMPOSE THE FRAME ON PURPOSE (user directive)"),
+        # 2026-11-25 (user mandate): the live guidelines carry the seasoning
+        # vibe-fit rule, and the knowledge mirror carries the concept's vibe.
+        ("dist/assistant_guidelines.md", "FIT TO THE VIBE (user mandate 2026-11-25)"),
+        ("backend/assistant_guidelines.md", "FIT TO THE VIBE (user mandate 2026-11-25)"),
+        ("dist/assistant_knowledge.md", "FIT TO THE VIBE COMES FIRST"),
         # 2026-10-01 session 225 (edits failed AGAIN, seen live 11:30): the
         # verbatim rule now states PUNCTUATION INCLUDED in the knowledge manual
         # and both guidelines files.

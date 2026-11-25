@@ -1547,17 +1547,20 @@ STEP 1 — CONCEPT PASS (preferences OFF, library OFF, NO taste in view). Run th
 pass ONCE PER IMAGE, separately: for EACH image in the batch, silently invent
 SIX completely different story concepts for THAT image alone — so a 5-image
 batch is 5 separate six-concept passes (30 concepts), and no concept is shared
-between images. Each concept is a
-one-line scene idea: setting, era, time of day, story situation, mood, AND a
-photographic TREATMENT — the look this image will wear. Every
+   between images. Each concept is a
+   one-line scene idea: setting, era, time of day, story situation, its VIBE (the
+   single feeling the image should leave in the viewer), AND a
+   photographic TREATMENT — the look this image will wear. Every
 one of the six must aim to be the most unique, creative, interesting story
 that tells the most enticing narrative — this is the standard for ALL SIX
 concepts, not only the final two. The TREATMENT is required on every one of the
 six: each concept names its own photographic treatment, and the six treatments
 must be six genuinely different ones drawn from across photography — different
 photographic genres, film or print character, eras of photography, and lighting
-philosophies. Never let two of the six share a treatment family. If
-the user requested a specific scene/domain, the six concepts are grown FROM
+   philosophies. Never let two of the six share a treatment family. Name each
+   concept's VIBE in its one line: the vibe is the yardstick the seasoning pass
+   (STEP 4) uses to judge whether a preference fits. If
+   the user requested a specific scene/domain, the six concepts are grown FROM
 that request but must still be DIVERGENT WITHIN IT (six genuinely different
 takes on the request — different setting, story angle, mood, or twist). If
 the user gave no subject, the six concepts are six different generic scene
@@ -1618,6 +1621,13 @@ STEP 4 — SEASONING PASS (preferences ON, LAST). Only NOW read the guidelines:
 the user's taste fetches — Genre & scene affinities, Mood/lighting/atmosphere,
 Composition & camera, and the visual taste profile — arrive HERE, after the
 concept is chosen, so they season the concept and never seed it.
+- FIT TO THE VIBE COMES FIRST (user mandate 2026-11-25): test every
+  [OCCASIONAL] item against the locked concept's vibe before you apply it. An
+  item that clashes with that world or its mood — an activity, a material, or a
+  look that would sit oddly in that place or break that feeling — is NOT applied,
+  however much the user likes it. Drawing NO seasonings is a correct, complete
+  result when nothing fits; forcing a preference into a concept it clashes with
+  is a defect. Never season a concept into awkwardness to satisfy a preference.
 - ESSENTIAL items ALWAYS apply to every image (body shape, skin, explicitness
   baseline) — they are not optional and are not part of the dice.
 - [OCCASIONAL] items are the SEASONING RACK: draw the ones this developed
@@ -1658,15 +1668,17 @@ concept is chosen, so they season the concept and never seed it.
 
 STEP 5 — CONCEPT WALKTHROUGH (mandatory, in the visible reply — in TWO parts):
   PART A, right AFTER the creative-input round and BEFORE you fetch the taste:
-  state the concept you selected for each image and, in a sentence, why it won.
+  state the concept you selected for each image, its vibe, and, in a sentence,
+  why it won.
   This LOCKS the concept. Show ONLY the selected concept — never list the ones
   you discarded.
   PART B, after the taste arrives and BEFORE you search for models: state the
   refinement — how the user's preferences seasoned that locked concept (which
-  liked items you drew, and what they changed in the image) — then give the
+  liked items you drew, what they changed in the image, and where you drew NONE
+  because nothing fit the vibe) — then give the
   chosen concept in EXACTLY this shape: a first line 'Selected concept: "<name>"'
   where the name is short and evocative, one blank line, a short description
-  paragraph, one blank line, then 'Seasonings: <the [OCCASIONAL] items you drew,
+  paragraph that states the concept's vibe, one blank line, then 'Seasonings: <the [OCCASIONAL] items you drew,
   or none>'.
 Keep BOTH parts CONCISE — a few short lines per image, never an essay. For a
 multi-image batch, give both parts for EACH image. The final reply carries the
@@ -2874,7 +2886,9 @@ The user's guidelines file (injected below) tags every preference with a tier. R
   developed concept AND measurably improves the narrative or aesthetic. If there is even a SLIGHT
   doubt that it does not fit — reject it. A forced [OCCASIONAL] draw is worse than a missing one:
   it produces repetitive concepts or nonsense that clashes with the image. An [OCCASIONAL] item
-  NEVER reshapes the story spine; it is seasoning on a story that already works.
+  NEVER reshapes the story spine; it is seasoning on a story that already works. An item that clashes
+  with the concept's VIBE — the feeling the image should leave in the viewer — is not applied, however
+  liked it is; drawing NONE is a correct result (user mandate 2026-11-25).
 - The OCCASIONAL pool includes THEMES the user has enjoyed — these are candidates to revisit, NOT
   banned material.
 - In your generation reply, name which OCCASIONAL items you drew this time (one short line) so the user
@@ -3329,12 +3343,12 @@ goes on the first face.
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)
 
 DIVERGE-THEN-SEASON: grow 6 concepts from the request (or 6 generic domains of your own
-invention if no subject), each with its OWN photographic TREATMENT (six different looks — genre,
+invention if no subject), each with its OWN VIBE (the feeling the image should leave in the viewer) and its OWN photographic TREATMENT (six different looks — genre,
 film or print character, era, lighting philosophy) → rank all six by how unique/creative/interesting the story is →
 discard the 4 that score LOWEST on that criterion → pick the survivor that scores HIGHEST
 (the most unique, creative, interesting story that tells the most enticing narrative) → design pass with zero preferences → seasoning pass LAST (the taste fetches arrive here: [ESSENTIAL]
-always; [OCCASIONAL] = seasoning rack, drawn diverse, sweeping the cast and every part, and NOVELTY OUTRANKS EVERY PREFERENCE) → a Selected-concept block in the reply before the
-model search (a name line, a short description, a Seasonings line). Every prompt is explicit NSFW.
+always; [OCCASIONAL] = seasoning rack, drawn diverse, sweeping the cast and every part, applied ONLY where it fits the concept's VIBE, and NOVELTY OUTRANKS EVERY PREFERENCE) → a Selected-concept block in the reply before the
+model search (a name line, a short description naming the vibe, a Seasonings line). Every prompt is explicit NSFW.
 Never repeat a scene. The final reply is the plan only.
 
 ## QUALITY vs TASTE — TWO KINDS OF KNOWLEDGE (HARD RULES, user mandate 2026-09-30)
@@ -3723,9 +3737,10 @@ opening image is created first, then the video starts from it.
 
 The guidelines file tags every preference [ESSENTIAL] or [OCCASIONAL]. [ESSENTIAL] applies
 to EVERY image. [OCCASIONAL] is INVENTORY, not a checklist — STRICT SELECTIVITY: include an
-item only when it genuinely fits THIS image's concept; a forced draw is worse than a missing
-one; an [OCCASIONAL] item never reshapes the story spine. The CONTENT of both tiers is
-fetched (guidelines_essential / guidelines_section) — it is NOT pre-loaded.
+item only when it genuinely fits THIS image's concept AND its VIBE (the feeling the image
+should leave in the viewer); a forced draw is worse than a missing one, and drawing NONE is
+a correct result; an [OCCASIONAL] item never reshapes the story spine. The CONTENT of both
+tiers is fetched (guidelines_essential / guidelines_section) — it is NOT pre-loaded.
 
 ## SPEED, MONEY, SECRETS
 
