@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-25** - TASTE AS SEASONING (Moved the built-in AI's taste to a late seasoning round in its own fetch, made the concept pass per-image and treatment-diverse, added a two-part concept walkthrough, and removed the exploration/known-like rule.)
 - **2026-11-25** - KREA-2 VAE NEVER-AGAIN CLEANUP (The AI invented the filenames krea2_vae.safetensors and ae.safetensors; their 404s were auto-recorded as never-again and then hid the whole Krea-2 VAE route from the AI. Removed both bogus entries plus the junk recipe record, and named the real image VAE file in the knowledge.)
 - **2026-11-24** - REPORTS ROUND - EQUAL-WIDTH CHATBOX + GENERATIONS PANEL CLEAR BUTTON (chatbox and Current Generations share one width; chatbox stays centered when the panel is hidden; new panel Clear button; real cost $0.057189 / 52 steps / 99.2% cache hit)
 - **2026-11-24** - Long-video scenes: card-sized pieces, per-piece download, audio fade, scenes + still gate (Pass 1 user-verified (continuous 6-piece clip, audio fade works). Pass 2 scenes shipped but not yet user-verified.)
@@ -56,6 +57,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A rule that makes the AI label each image against a pool (known-like vs exploration) forces that pool into the concept pass and causes repetition**
+- **The AI designs concepts at the END of its reasoning, so fetch ordering alone cannot keep an early fetch out of the concept - verify with the log fetch rounds and the thinking position**
 - **A HALLUCINATED MODEL FILENAME THAT 404s IS AUTO-RECORDED NEVER-AGAIN AND THEN HIDES THE WHOLE MODEL-FAMILY ROUTE - name the real file in the knowledge and clear the bogus entry**
 - **CHATBOX WIDTH TIED TO A SIDE PANEL MUST BE TOGGLED ON EVERY OPEN/CLOSE PATH AND ON RESIZE - a class set in only one path drifts (2026-11-24)**
 - **A TWO-CLASS CSS RULE (.assistant-panel.gen-open) BEATS A ONE-CLASS MEDIA-QUERY OVERRIDE REGARDLESS OF ORDER - repeat the compound selector inside the media query (2026-11-24)**
@@ -297,4 +300,7 @@ REAL COST: $0.057189 / 52 steps / 99.2% cache hit (user-supplied).
 
 
 ## 2026-11-25 - KREA-2 VAE NEVER-AGAIN CLEANUP
+
+
+## 2026-11-25 - TASTE AS SEASONING
 

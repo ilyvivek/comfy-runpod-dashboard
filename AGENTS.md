@@ -574,6 +574,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 28. **WHEN A FEATURE NEEDS A COMPANION BINARY (e.g. ffprobe beside ffmpeg), NEVER assume it exists beside the binary you already use - derive the value from that binary itself (ffmpeg prints Duration to stderr) or probe for the companion and fall back cleanly; a silently-skipped feature is a defect (seen live 2026-11-24: the audio join fade was skipped because ffprobe was not installed).**
 29. **WHEN A PANEL'S WIDTH OR POSITION DEPENDS ON WHETHER ANOTHER PANEL IS VISIBLE, HANDLE EVERY STATE (hidden/empty vs open) - an unconditional width breaks the no-panel state (seen live 2026-11-24: the chatbox was narrowed always, so it sat off-center with no panels and needed a second edit + rebuild).**
 30. **WHEN THE AI INVENTS A MODEL FILENAME WHOSE URL 404s, THE AUTO never-again ENTRY CAN HIDE A WHOLE MODEL-FAMILY ROUTE - name the real file in the knowledge file AND clear the bogus entry in the same task (seen live 2026-11-25: krea2_vae.safetensors / ae.safetensors blocked the Krea-2 VAE route).**
+31. **A RULE THAT MAKES THE AI CLASSIFY OR LABEL AGAINST A KNOWLEDGE POOL FORCES THAT POOL INTO THE CONCEPT CONTEXT - any label-each-item-against-the-pool requirement is a leak vector; remove the classification, not the pool.**
 
 ## 13. External identifiers — verify before relying on them
 
