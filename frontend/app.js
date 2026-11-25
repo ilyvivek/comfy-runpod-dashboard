@@ -2633,6 +2633,30 @@ function handleProgressEvent(event) {
             lastProgressStep = step;
             log(`Generating — step ${step} of ${max}${max ? ` (${pct}%)` : ""}`);
         }
+    } else if (type === "still_gate") {
+        // SCENE STILL GATE (user decision 2026-11-24): after a multi-scene
+        // film's stills render, the app pauses up to 30 s for approval before
+        // the first scene's video spend. Ask the user to approve; approving
+        // early starts the video now, otherwise the 30 s auto-approve fires.
+        const _sgroup = (data && data.group) || "";
+        if (_sgroup && data.state === "waiting") {
+            const _autoIn = (data && data.auto_in_s) || 30;
+            log(`Scene stills ready (group '${_sgroup}') - approving automatically in ${_autoIn} s. Approve now to start the video immediately.`);
+            if (window.confirm(`The scene stills are ready. Approve them now to start the scene video render immediately? (It will auto-approve in ${_autoIn} s if you ignore this.)`)) {
+                fetch("/api/video/still-approve", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ group: _sgroup }),
+                }).catch((err) => log(`Could not approve the scene stills: ${err && err.message ? err.message : err}`, "err"));
+            }
+        } else if (_sgroup && data.state === "approved") {
+            log(`Scene stills ${data.reason === "user" ? "approved" : "auto-approved"} (group '${_sgroup}') - rendering the scene video(s) now.`, "ok");
+        }
+    } else if (type === "scene_film") {
+        // SCENE FILM (user decision 2026-11-24): all scenes are done and joined
+        // into ONE film with hard cuts.
+        const _sfile = (data && data.file) || "";
+        if (_sfile) log(`Scene film ready: ${_sfile}`, "ok");
     } else if (type === "boot_stage") {
         setBootStage(data.stage || 0, data.status || "done", data.label);
         log(`Boot progress — stage ${data.stage}: ${data.label}`, data.status === "failed" ? "err" : "ok");

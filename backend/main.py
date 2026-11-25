@@ -1733,13 +1733,30 @@ async def _adapt_minimax_reference_graph(workflow: dict[str, Any]) -> dict[str, 
                 # with "unexpected keyword argument" (seen live 2026-11-24). The
                 # first_frame graph is the proven-working shape on such a pod.
                 slot = f"{group['prefix']}1"
-                if int(group.get("min") or 0) > 1 or slot not in names:
+                if int(group.get("min") or 0) > 1:
+                    # This job attaches ONE picture, but the pod marks more slots
+                    # as required — the reference graph cannot be filled at all.
                     logger.warning(
-                        "[Server] The pod lists '%s' as a group but does not accept its slot '%s' (it accepts: %s) "
-                        "— falling back to the first_frame graph so the video still generates.",
-                        target, slot, ", ".join(sorted(names)) or "(none)",
+                        "[Server] The pod's MiniMaxH3ReferenceToVideo requires at least %d reference pictures in '%s' "
+                        "but this job supplies one — falling back to the first_frame graph so the video still generates.",
+                        group["min"], target,
                     )
                     return _minimax_legacy_graph(workflow, ref_id, ref_inputs, image_link)
+                # The pod advertises the picture as an AUTOGROW group whose slot
+                # is <prefix>1. ComfyUI folds autogrow slots into the node at
+                # SUBMIT time even though /object_info does not always list them
+                # statically — so a slot missing from `names` is NOT proof the
+                # pod rejects it (seen live 2026-11-24: pre-emptively falling back
+                # dropped the identity reference on a pod that would have taken
+                # it). ATTEMPT the slot; if the pod truly rejects it, the
+                # submit-time first_frame fallback catches it and a working video
+                # is still guaranteed.
+                logger.info(
+                    "[Server] The pod's MiniMaxH3ReferenceToVideo names its picture group '%s' — attempting its "
+                    "slot '%s' (not statically listed) so the video can keep the identity reference. If the pod "
+                    "rejects it, the submit-time fallback still guarantees a working video.",
+                    target, slot,
+                )
                 audio_loader = None
                 if "audio_vae" in names:
                     audio_loader = next(
