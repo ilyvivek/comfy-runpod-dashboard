@@ -282,6 +282,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # 500 on big model queues; the light turns RED on a template failure.
         ("bootstrap helper gzip embedding (2026-09-30)", "PODSTATUSB64EOF", "string"),
         ("template-failure red light (2026-09-30)", "Launch template FAILED:", "string"),
+        # 2026-11-25 (seen live): a 17-model video experiment produced a ~65 KB
+        # bootstrap script and RunPod refused the template (HTTP 400). The WHOLE
+        # script is now gzip+base64'd (decoded to /tmp/boot.sh on the pod), plus a
+        # local too-large guard that names the cause instead of a bare 400.
+        ("bootstrap whole-script gzip embedding (2026-11-25)", "BOOTB64EOF", "string"),
+        ("template payload too-large guard (2026-11-25)", "The launch payload is TOO LARGE", "string"),
         # 2026-09-24 (Mods_to_make.md "Now"): tarball outcome diagnostics — the
         # bootstrap pushes success/failure/fallback status details so the
         # ComfyUI-source phase is visible in dashboard.log (was lost to rotation).

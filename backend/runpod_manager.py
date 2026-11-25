@@ -1367,17 +1367,48 @@ class RunPodManager:
         # omitting mounts means no persistent storage, which IS the $0-idle
         # ephemeral guarantee. startJupyter=False keeps the bootstrap as the
         # container's only process (the app never used Jupyter).
+        # WHOLE-SCRIPT COMPRESSION (2026-11-25, seen live): RunPod's template-save
+        # endpoint refuses LARGER launch payloads with HTTP 400 "Error saving
+        # template". A 17-model video experiment produced a 64,906-byte bootstrap
+        # script and EVERY launch failed, while 13-model (~56 KB) launches were
+        # fine. The app already gzip+base64s the 34 KB status helper (34,310 ->
+        # 12,404 bytes); the SAME trick is now applied to the ENTIRE bootstrap
+        # script — the pod decodes it to /tmp/boot.sh with the same python3 that
+        # runs it, then runs it. A ~65 KB script becomes ~15-20 KB of payload,
+        # permanently removing the size ceiling for multi-model video jobs.
+        import base64 as _b64
+        import gzip as _gzip
+        _boot_b64 = _b64.b64encode(_gzip.compress(bootstrap.encode("utf-8"), 9)).decode("ascii")
+        # Chunk the base64 across lines (a single very long line is fragile in a
+        # shell heredoc); 480-char chunks match the helper's own embedding.
+        _chunk = 480
+        _boot_lines = [_boot_b64[i:i + _chunk] for i in range(0, len(_boot_b64), _chunk)]
+        _runner = "\n".join([
+            "cat > /tmp/boot.b64 <<'BOOTB64EOF'",
+            *_boot_lines,
+            "BOOTB64EOF",
+            "python3 -c \"import base64,gzip;open('/tmp/boot.sh','wb').write(gzip.decompress(base64.b64decode(open('/tmp/boot.b64').read())))\" && bash /tmp/boot.sh",
+        ])
         payload = {
             "name": f"Comfy Ephemeral {int(time.time())}",
             "image": image_name or BASE_IMAGE,
             "ports": [f"{COMFYUI_PORT}/http", f"{STATUS_PORT}/http"],
             "disk": _container_disk_gb,
             "env": {},
-            "cmd": ["bash", "-lc", bootstrap],
+            "cmd": ["bash", "-lc", _runner],
             "startJupyter": False,
         }
-        logger.info("[PodManager] Calling RunPod API (machine-to-machine): creating ephemeral template at %s/templates (carries the %d-line bootstrap script) ...",
-                    REST_URL, bootstrap.count(chr(10)) + 1)
+        _payload_bytes = len(json.dumps(payload))
+        logger.info("[PodManager] Calling RunPod API (machine-to-machine): creating ephemeral template at %s/templates (bootstrap %d line(s) gzip+base64 -> payload %d bytes) ...",
+                    REST_URL, bootstrap.count(chr(10)) + 1, _payload_bytes)
+        # LOCAL SIZE GUARD (2026-11-25, seen live): RunPod answers a too-large
+        # template with a generic HTTP 400. Warn loudly BEFORE the call so a
+        # too-large launch is diagnosable without guessing.
+        if _payload_bytes > 58000:
+            logger.warning(
+                "[PodManager] The launch payload is TOO LARGE: %d bytes (RunPod's safe ceiling is ~58000) — the template-save call may fail with HTTP 400. Queue fewer models for ONE launch (split a large experiment into smaller batches).",
+                _payload_bytes,
+            )
         # session 67: _sanitize the payload because httpx serializes its `json=` kwarg WITHOUT a `default=` hook.
         # A non-JSON-safe value in `payload` (rare, but seen live in agent_loop _call_model) would otherwise
         # crash the templates-API call with "Object of type function is not JSON serializable".
@@ -1403,6 +1434,11 @@ class RunPodManager:
                     _template_resp = resp
                     break
                 logger.error("[PodManager] Ephemeral template creation FAILED (attempt %d/5, payload %d bytes): HTTP %d — %s", _attempt, len(json.dumps(payload)), resp.status_code, _redact(resp.text[:500]))
+                if resp.status_code == 400 and len(json.dumps(payload)) > 58000:
+                    logger.error(
+                        "[PodManager] HTTP 400 with a %d-byte payload — RunPod refused the template most likely because it is TOO LARGE. Queue fewer models for ONE launch (split a large experiment into smaller batches) and try again.",
+                        len(json.dumps(payload)),
+                    )
                 if resp.status_code < 500:
                     # A 4xx is a real request problem — retrying cannot help.
                     resp.raise_for_status()
