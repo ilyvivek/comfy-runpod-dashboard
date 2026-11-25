@@ -3415,16 +3415,19 @@ TO USE A DIFFERENT STORED PICTURE FOR ONE JOB ONLY, set the action's top-level f
 one is a LIST of stored filenames in the order they should appear, where the first name
 goes on the first face.
 
-THE USES YOU MAY CHOOSE FROM: start from it (img2img); swap this face (ReActor); match this
-pose (Krea-2 pose ControlNet); people (place each attached person in order, up to four);
-style reference (start from it at a LOW denoise, about 0.3-0.5); colour / grade match (start
-from it at a LOW denoise, about 0.3-0.5); animate an image (image to video). These are the
-ONLY uses this app actually has — never offer or plan any other use. There is NO composition,
-depth, sketch, outfit, background, object, lighting, texture, inpaint, outpaint or
-video-reference control. State in your reply which use you chose for each attachment. When
-the selected model cannot see images the request is sent as TEXT ONLY — the picture is
-still used to make the image or video, but NEVER claim you saw it; plan from the user's
-words and the attachment's number.
+THE USES YOU MAY CHOOSE FROM.
+Image uses (on the Krea-2 image recipe): start from it (img2img); swap this face (ReActor);
+match this pose (Krea-2 pose ControlNet); people (place each attached person in order, up to
+four); style reference (start from it at a LOW denoise, about 0.3-0.5); colour / grade match
+(start from it at a LOW denoise, about 0.3-0.5). There is NO composition, depth, sketch,
+outfit, background, object, lighting, texture, inpaint or outpaint use for IMAGES.
+Video uses (MiniMax H3 — video NEVER uses Krea-2): animate an image (image to video);
+first + last frame; continue / extend a video; motion reference; camera move; face swap in
+video; style transfer in video. The video uses are newer — offer them, but if one is not yet
+wired on the pod, say so plainly instead of pretending it worked.
+State in your reply which use you chose for each attachment. When the selected model cannot
+see images the request is sent as TEXT ONLY — the picture is still used to make the image or
+video, but NEVER claim you saw it; plan from the user's words and the attachment's number.
 """
 
 TIER0_SYSTEM_PROMPT_TAIL = """## CREATIVE PROCESS (every generation)

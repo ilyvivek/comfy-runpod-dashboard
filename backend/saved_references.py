@@ -53,6 +53,12 @@ CATEGORIES: tuple[str, ...] = (
     "Style",
     "Colour / grade",
     "Animate an image",
+    "First + last frame",
+    "Continue / extend video",
+    "Motion reference",
+    "Camera move",
+    "Face swap in video",
+    "Style transfer in video",
 )
 
 _IMAGE_CATEGORIES = frozenset(CATEGORIES) - frozenset(
