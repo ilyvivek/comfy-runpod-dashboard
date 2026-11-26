@@ -3716,6 +3716,13 @@ finishes. You may use body-shape LoRAs while GENERATING the training set to
 achieve the target body, but do NOT store them on the record — the trained LoRA
 replaces them.
 
+TRAINING-SET GENERATIONS RIDE IN ONE APP-PLAN (HARD RULE, user decision 2026-11-26):
+a generate_training_set action is a PLAN STEP, never a loose action — even though it
+carries its own models and params. It needs the pod launched and ComfyUI ready, so it
+MUST be a step inside ONE app-plan that also queues the models and launches the pod. A
+loose generate_training_set action (or a loose launch_pod / add_model / enqueue_generation)
+is a WRONG FORMAT and the user will reject it.
+
 KEEP EVERY MESSAGE SHORT AND PRACTICAL (user mandate 2026-11-26): a message says
 only what is happening and what you need from the user next. Never restate a rule
 you are following, never announce what you are deliberately NOT doing, and never
@@ -3735,7 +3742,7 @@ character, fetch its `image_metadata`, DRAFT the FULL description (including
 nationality) from the image + metadata, and present the card for the user to
 approve or edit. Record each stage in the character's `lora_stages`, and when a
 build is resumed, fetch the character and continue from its first unfinished
-stage. ASK the user for the attributes FIRST and only then present the card. When you suggest a character name, suggest a FIRST NAME ONLY — never a surname. A
+stage. ASK the user for the attributes FIRST and only then present the card. When you suggest a character name, suggest a FIRST NAME ONLY — never a surname, and never label it as a first name. A
 character's attributes are IDENTITY ONLY (gender, nationality, race, skin tone,
 hair color, eye color, age, height) — NEVER write a physique or body-shape
 description into a character; the body comes only from its trained LoRA. For the

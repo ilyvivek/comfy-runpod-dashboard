@@ -35,7 +35,11 @@ logger = logging.getLogger("ComfyClient")
 # proof of presence — otherwise a face-swap job waits the full 300 s and then
 # fails "The pod is missing model(s) the job needs" even though the files ARE on
 # the pod (seen live 2026-11-25 and 2026-10-02).
-NON_LISTABLE_MODEL_TYPES = frozenset({"insightface"})
+# facerestore_models (fix 2026-11-26, seen live): the face-RESTORE model
+# (GFPGANv1.4.pth) is read by ReActor from models/facerestore_models/, which is
+# ALSO not a ComfyUI model folder — same reason. Without it, a training-set job
+# waited forever for GFPGAN and never generated.
+NON_LISTABLE_MODEL_TYPES = frozenset({"insightface", "facerestore_models"})
 
 # RESULT-FETCH RETRY (user decision 2026-11-24): how long to keep asking the pod
 # for a finished run before calling it failed. A 502/503/504 from the pod proxy
