@@ -1570,8 +1570,10 @@ the reference summary):
    out SIX completely different story concepts for THAT image alone, then choose
    and lock one before moving to the next image. WRITE each image's six concepts
    OUT in your reasoning (never the visible reply) as SIX SHORT ONE-LINE entries
-   under the image's label, then a line naming the four discarded and the one
-   kept — never "mentally" or in your head, and the six lines must appear for
+   under the image's label — six DIFFERENT settings or worlds, never six poses in
+   one place — then a line naming the two survivors and the one you keep (the one
+   you RANKED highest, never just the first you wrote); never "mentally" or in
+   your head, and the six lines must appear for
    EVERY image. HARD
    RULE: NEVER invent one shared pool of concepts and hand one to each image; no
    concept may appear in two images' passes. The count is SIX times the number of

@@ -1609,8 +1609,11 @@ for image 1 (write six concepts, choose one, lock it), then the pass for image 2
 (six NEW concepts, choose, lock), and so on until the last image. In your
 reasoning, LABEL each pass with the image it serves. Write each image's six
 concepts as SIX SHORT ONE-LINE entries under its label — one line each, no
-narration, no paragraphs — then one line naming the four you discard and the one
-you keep, before you move to the next image. WRITE THE SIX OUT: never do this
+narration, no paragraphs. The six for one image must be SIX DIFFERENT SETTINGS or
+worlds, never six poses, angles, or moments in the same place. Then one line
+naming the TWO SURVIVORS and the one you keep, before you move to the next image:
+keep the concept you RANKED highest, never automatically the first one you wrote.
+WRITE THE SIX OUT: never do this
 "mentally", "internally", or in your head — the six lines must appear in your
 reasoning for EVERY image. HARD RULE: NEVER invent one shared set of concepts and
 hand one to each image — a shared pool is a defect, and no concept may appear in
