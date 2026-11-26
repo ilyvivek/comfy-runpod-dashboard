@@ -280,6 +280,27 @@
                     </div>
                 </aside>
 
+                <!-- ============ POD PANEL (user request 2026-11-26) ============
+                     Shown on the homepage ONLY while a LoRA training pod is
+                     running. It shows the pod state, the auto-picked GPU + price,
+                     the elapsed time and running cost, and the live training log
+                     tail, with a Terminate button. Hidden the moment training
+                     ends. It is absolutely positioned in the empty LEFT gap
+                     beside the centred chat (the same place as the Current
+                     Generations panel — training and generation never run at
+                     once, so they never collide). -->
+                <aside class="chat-pod-panel" id="chat-pod-panel" aria-hidden="true">
+                    <div class="glass card chat-pod-card">
+                        <div class="card-title-row">
+                            <h2 class="card-title"><span class="title-accent"></span>Pod</h2>
+                            <button class="btn btn-danger btn-small" id="pod-panel-terminate" title="Cancel training and terminate the pod (stops billing)">Terminate</button>
+                        </div>
+                        <p class="hint" id="pod-panel-status">Starting…</p>
+                        <div class="pod-panel-specs" id="pod-panel-specs"></div>
+                        <pre class="training-log" id="pod-panel-log"></pre>
+                    </div>
+                </aside>
+
                 <!-- ============ QUEUE PANEL (Mods_to_make.md line 3, 2026-09-27) ============
                      The queue moved OUT of its own rail view and INTO the chat view, to
                      the RIGHT of the AI panel. It is ABSOLUTELY positioned in the empty
@@ -852,10 +873,9 @@
                     <input id="training-caption" class="input" placeholder="e.g. a woman with long red hair">
                     <label class="field-label" for="training-steps">Training steps</label>
                     <input id="training-steps" class="input input-inline" type="number" min="500" max="6000" step="100" value="2000">
-                    <label class="field-label" for="training-gpu">GPU</label>
-                    <select id="training-gpu" class="input"></select>
+                    <p class="hint">The GPU is picked automatically — the cheapest reliable card with at least 24 GB of VRAM, the same way a normal image generation picks its GPU.</p>
                 </div>
-                <p class="hint" id="training-estimate">Pick photos and a GPU to see the cost estimate.</p>
+                <p class="hint" id="training-estimate">Pick photos to see the time estimate.</p>
                 <p class="hint">Photos (pick 5-15 clear, well-lit, front-facing pictures):</p>
                 <div class="reference-upload-row">
                     <input type="file" id="training-file" accept="image/*" multiple hidden>

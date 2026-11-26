@@ -2654,6 +2654,50 @@ body.resizing .topbar { transition: none; }
     .assistant-panel.gen-open { width: 100%; max-width: 980px; margin: 0 auto; }
 }
 
+/* ---------- Chat Pod panel (user request 2026-11-26) ----------
+   A dedicated Pod panel on the homepage, shown ONLY while a LoRA training pod
+   is running. It sits in the empty LEFT gap beside the centred chat — the same
+   place as the Current Generations panel (training and generation never run at
+   once, so they never collide) — so the chat's own layout never moves. Shown
+   with the .open class (transform + opacity ONLY, compositor-friendly). */
+.chat-pod-panel {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: max(0px, calc(25% + 245px));
+    padding-right: 20px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    z-index: 2;
+    opacity: 0;
+    transform: translateX(6px);
+    pointer-events: none;
+    transition: opacity 0.26s ease,
+                transform 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+.chat-pod-panel.open {
+    opacity: 1;
+    transform: translateX(0);
+    pointer-events: auto;
+}
+.chat-pod-panel > .card { flex: 0 0 auto; }
+.pod-panel-specs {
+    font-size: 12.5px;
+    color: #cbd5e1;
+    margin: 2px 0 8px;
+    line-height: 1.5;
+    word-break: break-word;
+}
+#pod-panel-log {
+    max-height: 260px;
+    overflow: auto;
+    margin: 0;
+}
+@media (max-width: 1799px) {
+    .chat-pod-panel { display: none; }
+}
+
 /* ---------- Chat queue panel (Mods_to_make.md line 3, 2026-09-27) ----------
    The queue lives to the RIGHT of the AI panel, inside the chat view. It is
    ABSOLUTELY positioned in the empty gap to the right of the (centered,

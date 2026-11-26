@@ -827,8 +827,6 @@ function initTraining() {
     if (cancel) cancel.addEventListener("click", cancelTraining);
     const steps = $("training-steps");
     if (steps) steps.addEventListener("input", updateTrainingEstimate);
-    const gpu = $("training-gpu");
-    if (gpu) gpu.addEventListener("change", updateTrainingEstimate);
     const name = $("training-name");
     if (name) name.addEventListener("input", () => {
         const trig = $("training-trigger");
@@ -836,13 +834,17 @@ function initTraining() {
     });
     const trig = $("training-trigger");
     if (trig) trig.addEventListener("input", () => { trig.dataset.touched = "1"; });
+    const pterm = $("pod-panel-terminate");
+    if (pterm) pterm.addEventListener("click", cancelTraining);
+    // Show the homepage Pod panel if a training is already running (e.g. after
+    // an app reload mid-training).
+    pollTrainingPanel();
 }
 
 function openTraining() {
     const ov = $("training-overlay");
     if (!ov) return;
     ov.hidden = false;
-    populateTrainingGpus();
     loadReferenceImages().then(() => renderTrainingGrid());
     pollTrainingStatus();
 }
@@ -851,27 +853,6 @@ function closeTraining() {
     const ov = $("training-overlay");
     if (ov) ov.hidden = true;
     if (trainingPollTimer) { clearTimeout(trainingPollTimer); trainingPollTimer = null; }
-}
-
-function populateTrainingGpus() {
-    const sel = $("training-gpu");
-    if (!sel) return;
-    const gpus = Array.isArray(state.gpus) ? state.gpus : [];
-    const prev = sel.value;
-    sel.innerHTML = "";
-    const big = gpus.filter((g) => (g.vram_gb || 0) >= 24);
-    const list = big.length ? big : gpus;
-    for (const g of list) {
-        const opt = document.createElement("option");
-        opt.value = g.id || "";
-        const price = g.community_price || g.secure_price || g.cost_per_hr || 0;
-        opt.textContent = `${g.label || g.id} · ${g.vram_gb || "?"} GB · $${Number(price).toFixed(2)}/hr`;
-        opt.dataset.price = String(price);
-        opt.dataset.label = g.label || g.id;
-        sel.appendChild(opt);
-    }
-    if (prev) sel.value = prev;
-    updateTrainingEstimate();
 }
 
 function renderTrainingGrid() {
@@ -923,13 +904,11 @@ function updateTrainingEstimate() {
     const el = $("training-estimate");
     if (!el) return;
     const steps = parseInt(($("training-steps") || {}).value || "2000", 10) || 2000;
-    const sel = $("training-gpu");
-    const opt = sel && sel.selectedOptions && sel.selectedOptions[0];
-    const price = opt ? parseFloat(opt.dataset.price || "0") : 0;
-    // ~4 s per step on a 24 GB card is a conservative estimate.
+    // ~4 s per step on a 24 GB card is a conservative estimate. The GPU is
+    // auto-picked, so no dollar figure is shown here — the live cost appears in
+    // the homepage Pod panel once the pod is running.
     const hours = (steps * 4) / 3600;
-    const cost = hours * price;
-    el.textContent = `About ${hours.toFixed(1)} hour(s) of GPU time ≈ $${cost.toFixed(2)} at $${price.toFixed(2)}/hr (a rough estimate — the pod stops the moment training finishes).`;
+    el.textContent = `About ${hours.toFixed(1)} hour(s) of GPU time (a rough estimate — the pod stops the moment training finishes).`;
 }
 
 async function startTraining() {
@@ -937,32 +916,28 @@ async function startTraining() {
     const trigger = (($("training-trigger") || {}).value || "").trim();
     const caption = (($("training-caption") || {}).value || "").trim();
     const steps = parseInt(($("training-steps") || {}).value || "2000", 10) || 2000;
-    const sel = $("training-gpu");
-    const opt = sel && sel.selectedOptions && sel.selectedOptions[0];
     if (!name) { toast("Give the person a name first.", "error"); return; }
     if (trainingSelected.size < 3) { toast("Pick at least 3 photos (5-15 is best).", "error"); return; }
-    if (!opt || !opt.value) { toast("Pick a GPU for the training pod.", "error"); return; }
     const body = {
         name,
         photo_filenames: Array.from(trainingSelected),
         trigger_word: trigger,
         caption,
         steps,
-        gpu_id: opt.value,
-        gpu_label: opt.dataset.label || opt.value,
-        cost_per_hr: parseFloat(opt.dataset.price || "0"),
     };
     const res = await api("/api/training/start", { method: "POST", body: JSON.stringify(body) });
     if (!res || !res.ok) { toast(`Could not start training: ${(res && res.error) || "unknown error"}`, "error"); return; }
-    toast("Training started — the pod is launching. This takes a while.", "ok");
+    toast("Training started — the GPU is auto-picked and the pod is launching. This takes a while.", "ok");
     log(`Training started for '${name}' (${trainingSelected.size} photos, ${steps} steps).`, "ok");
     pollTrainingStatus();
+    pollTrainingPanel();
 }
 
 async function cancelTraining() {
     const res = await api("/api/training/cancel", { method: "POST", body: "{}" });
     if (res && res.ok) { toast("Training cancelled — the pod is being terminated.", "ok"); }
     pollTrainingStatus();
+    pollTrainingPanel();
 }
 
 async function pollTrainingStatus() {
@@ -1000,6 +975,63 @@ async function pollTrainingStatus() {
         if (active) trainingPollTimer = setTimeout(pollTrainingStatus, 5000);
     } else {
         trainingPollTimer = setTimeout(pollTrainingStatus, 8000);
+    }
+}
+
+/* ============ HOMEPAGE POD PANEL (user request 2026-11-26) ============
+   A dedicated Pod panel on the homepage (the chat view), shown ONLY while a
+   LoRA training pod is running. It shows the state, the auto-picked GPU and
+   price, the elapsed time and running cost, and the live training log tail,
+   with a Terminate button. Hidden the moment training ends. */
+let podPanelTimer = null;
+
+function renderTrainingPanel(st) {
+    const panel = $("chat-pod-panel");
+    if (!panel) return;
+    const active = st && ["launching", "uploading", "training", "downloading"].includes(st.status);
+    if (!active) {
+        panel.classList.remove("open");
+        panel.setAttribute("aria-hidden", "true");
+        return;
+    }
+    panel.classList.add("open");
+    panel.setAttribute("aria-hidden", "false");
+    const map = {
+        launching: "Launching the training pod…",
+        uploading: "Uploading the photos…",
+        training: "Training the LoRA…",
+        downloading: "Downloading + saving the finished LoRA…",
+    };
+    const statusEl = $("pod-panel-status");
+    if (statusEl) statusEl.textContent = map[st.status] || st.status;
+    const specs = $("pod-panel-specs");
+    if (specs) {
+        const parts = [];
+        if (st.gpu_label) parts.push(st.gpu_label);
+        const price = Number(st.cost_per_hr || 0);
+        if (price > 0) parts.push(`$${price.toFixed(2)}/hr`);
+        if (st.started_ts) {
+            const mins = Math.max(0, Math.floor((Date.now() / 1000 - st.started_ts) / 60));
+            const h = Math.floor(mins / 60);
+            const m = mins % 60;
+            parts.push(`running ${h > 0 ? `${h}h ${m}m` : `${m}m`}`);
+            if (price > 0) parts.push(`≈ $${((mins / 60) * price).toFixed(2)} so far`);
+        }
+        if (st.name) parts.push(`'${st.name}'`);
+        specs.textContent = parts.join(" · ");
+    }
+    const logEl = $("pod-panel-log");
+    if (logEl) logEl.textContent = st.log_tail || st.last_progress_line || "";
+}
+
+async function pollTrainingPanel() {
+    if (podPanelTimer) { clearTimeout(podPanelTimer); podPanelTimer = null; }
+    let st = null;
+    try { st = await api("/api/training/status"); } catch (err) { st = null; }
+    if (st) renderTrainingPanel(st);
+    // Keep polling while a training is active; stop when it ends (panel hides).
+    if (st && ["launching", "uploading", "training", "downloading"].includes(st.status)) {
+        podPanelTimer = setTimeout(pollTrainingPanel, 5000);
     }
 }
 

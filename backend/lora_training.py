@@ -52,6 +52,12 @@ KREA2_HF_PATH = "krea/Krea-2-Turbo"
 # while the pod runs.
 TRAINING_DISK_GB = 60
 
+# The 12B Krea-2 trainer (quantized) needs at least 24 GB of VRAM. Training
+# passes NO models to create_pod, so it declares this floor explicitly — the
+# pod then auto-picks the cheapest reliable >= 24 GB card on the normal ladder,
+# exactly like a generation (user request 2026-11-26).
+TRAINING_MIN_VRAM_GB = 24
+
 # Poll cadence for the pod-side training status.
 _POLL_SECONDS = 20.0
 
@@ -69,6 +75,8 @@ _state: dict[str, Any] = {
     "lora_url": "",
     "log_tail": "",
     "last_progress_line": "",
+    "gpu_label": "",     # the GPU the ladder actually chose (for the homepage pod panel)
+    "cost_per_hr": 0.0,
 }
 
 
@@ -249,9 +257,9 @@ async def start_training(
     trigger_word: str,
     caption: str,
     steps: int,
-    gpu_id: str,
-    gpu_label: str,
-    cost_per_hr: float,
+    gpu_id: str = "",
+    gpu_label: str = "",
+    cost_per_hr: float = 0.0,
 ) -> dict[str, Any]:
     """Start a training run. USER-TRIGGERED ONLY — called by the /api/training/start
     endpoint, never by the AI and never automatically."""
@@ -264,8 +272,6 @@ async def start_training(
         return {"ok": False, "error": "A pod is already running. Terminate it first — training needs its own pod."}
     if generation_queue.has_pending():
         return {"ok": False, "error": "The generation queue still has pending jobs — training would take over the pod. Clear the queue first."}
-    if not gpu_id:
-        return {"ok": False, "error": "Pick a GPU for the training pod first (training a 12B model needs a big card — 24 GB or more)."}
     photos = [str(p).strip() for p in (photo_filenames or []) if str(p).strip()]
     if len(photos) < 3:
         return {"ok": False, "error": "Pick at least 3 photos of the person (5-15 clear, well-lit, front-facing photos train best)."}
@@ -287,20 +293,39 @@ async def start_training(
         finished_ts=0.0,
     )
     logger.info(
-        "[LoRATrain] Training STARTED by the user: name='%s' trigger='%s' steps=%d photos=%d gpu=%s ($%.2f/hr).",
-        safe_name, trig, int(steps or 2000), len(photos), gpu_label or gpu_id, cost_per_hr or 0.0,
+        "[LoRATrain] Training STARTED by the user: name='%s' trigger='%s' steps=%d photos=%d (GPU auto-picked, >= %d GB).",
+        safe_name, trig, int(steps or 2000), len(photos), TRAINING_MIN_VRAM_GB,
     )
     try:
+        # GPU AUTO-PICK (user request 2026-11-26): training uses the SAME ladder
+        # a generation uses — the cheapest reliable card that meets the floor.
+        # Training passes no models, so it declares its own floor (24 GB for the
+        # 12B trainer) via min_vram_gb; the ladder then picks from the catalog.
+        catalog = await runpod_manager.list_gpu_types()
+        candidates = [g for g in catalog if (g.get("vram_gb") or 0) >= TRAINING_MIN_VRAM_GB]
+        if not candidates:
+            raise RuntimeError(
+                "No GPU with at least 24 GB of VRAM is available right now — training a 12B model "
+                "needs a big card. Try again later."
+            )
         state = await runpod_manager.create_pod(
-            gpu_id=gpu_id,
-            gpu_label=gpu_label or gpu_id,
-            cost_per_hr=cost_per_hr or 0,
+            gpu_id="",
+            gpu_label="",
+            cost_per_hr=0.0,
             models=[],           # the trainer downloads the base model itself from HF
             custom_nodes=[],
             container_disk_gb=TRAINING_DISK_GB,
+            gpu_candidates=candidates,
+            fallback_strategy="cheapest_fit",
+            min_vram_gb=TRAINING_MIN_VRAM_GB,
             bootstrap_override=build_training_bootstrap(),
         )
         _state["pod_id"] = state.pod_id or ""
+        # Record the ACTUAL GPU the ladder chose (for the homepage pod panel).
+        _chosen = next((g for g in catalog if g.get("id") == (state.gpu_id or "")), None)
+        _state["gpu_label"] = (_chosen or {}).get("label") or ""
+        _state["cost_per_hr"] = float(state.cost_per_hr or 0.0)
+        logger.info("[LoRATrain] Training pod GPU: %s ($%.2f/hr).", _state["gpu_label"] or state.gpu_id or "?", _state["cost_per_hr"])
         asyncio.create_task(_drive_training(photos, safe_name, trig, caption, int(steps or 2000)))
         return {"ok": True, "status": get_status()}
     except Exception as exc:

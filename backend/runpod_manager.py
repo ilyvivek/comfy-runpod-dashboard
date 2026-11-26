@@ -1518,6 +1518,7 @@ class RunPodManager:
         per_job_sets: list[list[dict[str, Any]]] | None = None,
         per_job_resolutions: list[tuple[int, int] | None] | None = None,
         per_job_frames: list[int | None] | None = None,
+        min_vram_gb: float = 0.0,
         bootstrap_override: Optional[str] = None,
     ) -> PodState:
         """Deploy a fresh on-demand pod. Refuses if a pod is already active.
@@ -1931,8 +1932,8 @@ class RunPodManager:
             await self._resolve_floor_sizes([models] + [s for s in (per_job_sets or []) if s])
         except Exception as _rs_exc:
             logger.warning("[PodManager] Floor size resolution failed (%s) — using stored/per-type sizes.", _rs_exc)
-        if models:
-            if per_job_sets:
+        if models or min_vram_gb > 0:
+            if models and per_job_sets:
                 # PER-JOB RESOLUTIONS (user decision 2026-10-01): when the
                 # caller knows each job's chosen (width, height), the floor for
                 # that job is computed from ITS canvas — a portrait or larger
@@ -1958,8 +1959,19 @@ class RunPodManager:
                     )
                 else:
                     min_vram, concurrent, _bump = _vram_floor_for_set(models)
-            else:
+            elif models:
                 min_vram, concurrent, _bump = _vram_floor_for_set(models)
+            else:
+                # TRAINING (user request 2026-11-26): training passes no models,
+                # so there is no model-derived floor — the explicit min_vram_gb
+                # below is the entire floor.
+                min_vram, concurrent, _bump = 0.0, 0.0, 0.0
+            # EXPLICIT VRAM FLOOR (user request 2026-11-26): a caller that knows
+            # its own VRAM need (LoRA training: the 12B trainer needs >= 24 GB)
+            # raises the floor directly, so the pod auto-picks the cheapest
+            # reliable card that fits — the same ladder a generation uses.
+            if min_vram_gb and min_vram_gb > 0:
+                min_vram = max(min_vram, float(min_vram_gb))
             # USER-PICK-TOO-SMALL WARNING (user mandate 2026-09-20): when the
             # user manually picked a GPU below the resolution-aware floor, say so
             # clearly — the pick will be dropped (never silently downgraded) and

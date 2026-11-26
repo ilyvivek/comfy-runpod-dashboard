@@ -4071,8 +4071,12 @@ The ways a picture can be used (all verified live 2026-10-02):
 4. TRAIN A PERSON (LoRA) — the user trains a small add-on model from photos of
    a person in the Characters view ("Train a person"). It is a LONG PAID GPU
    session and ONLY the user can start it — the AI can explain it and point to
-   the button, but can NEVER start a training. When it finishes, the trained
-   LoRA is saved into the model library automatically.
+   the button, but can NEVER start a training. The training pod's GPU is picked
+   automatically (the cheapest reliable card with at least 24 GB of VRAM), the
+   same way a normal image generation picks its GPU; the user does not choose
+   it. While it runs, a Pod panel on the home page shows the GPU, the running
+   cost, and the live training log. When it finishes, the trained LoRA is saved
+   into the model library automatically.
 
 To use a DIFFERENT stored picture for one job, put its stored filename in the
 action's top-level "reference_image" field (start from it), "face_reference"

@@ -4659,7 +4659,7 @@ class TrainingStartRequest(BaseModel):
 async def training_start(req: TrainingStartRequest) -> dict[str, Any]:
     """Start a LoRA training run on a dedicated pod. USER-TRIGGERED ONLY."""
     from backend.lora_training import start_training
-    logger.info("[Server] Training start requested: name='%s' photos=%d steps=%d gpu=%s.", req.name, len(req.photo_filenames), req.steps, req.gpu_id or "(none picked)")
+    logger.info("[Server] Training start requested: name='%s' photos=%d steps=%d (GPU auto-picked).", req.name, len(req.photo_filenames), req.steps)
     return await start_training(
         name=req.name,
         photo_filenames=req.photo_filenames,
