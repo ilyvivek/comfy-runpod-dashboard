@@ -4256,7 +4256,7 @@ person in the same image:
   face-swap chain has neither problem.
 
 WHAT THE PEOPLE LIST DOES NOT DO: it reproduces FACES, not bodies. To keep the same
-BODY as well, use a trained person LoRA (TRAIN A PERSON above) or the character's
+BODY as well, use a trained person LoRA (CREATE A LoRA above) or the character's
 saved physique LoRAs. Never tell the user that an attached picture alone reproduces
 their body.
 

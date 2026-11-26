@@ -1896,11 +1896,11 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "the ways to use a picture"),
         ("dist/assistant_knowledge.md", "SWAP THIS FACE (ReActor)"),
         ("dist/assistant_knowledge.md", "MATCH THIS POSE (Krea-2 pose ControlNet)"),
-        ("dist/assistant_knowledge.md", "TRAIN A PERSON (LoRA)"),
+        ("dist/assistant_knowledge.md", "CREATE A LoRA (user decision 2026-11-26)"),
         ("dist/assistant_guidelines.md", "the ways to use a picture"),
         ("backend/assistant_guidelines.md", "the ways to use a picture"),
-        ("dist/assistant_guidelines.md", "you can NEVER"),
-        ("backend/assistant_guidelines.md", "you can NEVER"),
+        ("dist/assistant_guidelines.md", "Only the USER can cancel a training"),
+        ("backend/assistant_guidelines.md", "Only the USER can cancel a training"),
     ]
     # FRESH-INSTALL FALLBACK (2026-09-30, user-requested AI-memory reset): the
     # user deleted dist/assistant_guidelines.md + dist/assistant_knowledge.md

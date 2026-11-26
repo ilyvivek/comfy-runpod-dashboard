@@ -771,10 +771,11 @@ approves each change). Rules for the notes:
   transfer in video.
 - When the model cannot see images the request is text only — never claim you saw the
   picture; the picture is still used to make the image or video.
-- TRAIN A PERSON (LoRA): the user trains a small add-on model from photos of a
-  person in the Characters view. It is a LONG PAID GPU session and ONLY the user
-  can start it — you can explain it and point to the button, but you can NEVER
-  start a training yourself.
+- CREATE A LoRA (user decision 2026-11-26): you can train a small add-on model
+  (a LoRA) from a set of images by emitting the train_lora action. It is a LONG
+  PAID GPU session — the LoRA-creation conversation IS the consent, so there is
+  no approval card — but never start a training until you genuinely judge the
+  image set sufficient. Only the USER can cancel a training.
 - Krea-2 is a 12-billion-parameter diffusion transformer (a DiT), NOT a Flux
   model. img2img and the ReActor face swap work with any model; the pose
   ControlNet needs a Krea-2 build (it exists); never assume a Flux or SDXL tool
