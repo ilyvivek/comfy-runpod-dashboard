@@ -3618,6 +3618,7 @@ class RunPodManager:
             return {"ok": False, "started": [], "errors": [_msg], "error": _msg}
         status_url = f"https://{self.state.pod_id}-{STATUS_PORT}.proxy.runpod.net"
         started: list[str] = []
+        present: list[str] = []
         errors: list[str] = []
         # DUPLICATE-DOWNLOAD SKIP (fix 2026-10-01, seen live 16:28 run): the
         # queue's prefetch + the job's own model check + the agent's add_model
@@ -3716,10 +3717,19 @@ class RunPodManager:
                         _body = {}
                     _accepted = bool(_body.get("ok")) and str(_body.get("queued") or "") == filename
                 if _accepted:
-                    _LIVE_DL_INFLIGHT[_inflight_key] = _now
-                    started.append(filename)
-                    logger.info("[PodManager] Queued live download on pod %s: %s -> models/%s/%s (reporter HTTP %d).",
-                                self.state.pod_id, filename, mtype, filename, resp.status_code)
+                    if _body.get("present"):
+                        # ALREADY ON THE POD (fix 2026-11-26): the reporter found the
+                        # file present and skipped the download. Record it as present so
+                        # the queue drops it from its wait instead of waiting for a
+                        # download that will never run (seen live: krea2/qwen3vl were
+                        # re-requested after boot and the job sat "waiting for models").
+                        present.append(filename)
+                        logger.info("[PodManager] Live download skipped — %s is ALREADY on pod %s.", filename, self.state.pod_id)
+                    else:
+                        _LIVE_DL_INFLIGHT[_inflight_key] = _now
+                        started.append(filename)
+                        logger.info("[PodManager] Queued live download on pod %s: %s -> models/%s/%s (reporter HTTP %d).",
+                                    self.state.pod_id, filename, mtype, filename, resp.status_code)
                 else:
                     errors.append(
                         f"{filename}: the pod did not accept the download "
@@ -3733,7 +3743,7 @@ class RunPodManager:
             except Exception as exc:
                 errors.append(f"{filename}: {exc}")
                 logger.warning("[PodManager] Live download request for %s FAILED: %s", filename, exc)
-        return {"ok": not errors, "started": started, "errors": errors}
+        return {"ok": not errors, "started": started, "present": present, "errors": errors}
 
     async def _poll_live_downloads(self) -> Optional[dict[str, Any]]:
         """Fetch the pod's LIVE-DOWNLOAD progress from /downloads (port 8189).

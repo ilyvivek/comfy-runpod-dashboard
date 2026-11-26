@@ -390,7 +390,7 @@ def cmd_download(name, mtype, url):
             _mb = round(os.path.getsize(dest) / (1024 * 1024), 1)
             _append_download(name, "done", downloaded_mb=_mb, total_mb=_mb, speed_mbs=0, eta_seconds=0, stalled=0)
             _log_download("/tmp/dl_post.log", f"{name} already present on the pod — skipping redundant download.")
-            return
+            return True
     except Exception:
         pass
     headers = []
@@ -834,8 +834,8 @@ def cmd_server():
                 url = (q.get("url") or [""])[0]
                 if name and url:
                     try:
-                        cmd_download(name, mtype, url)
-                        data = _json.dumps({"ok": True, "queued": name}).encode()
+                        _present = bool(cmd_download(name, mtype, url))
+                        data = _json.dumps({"ok": True, "queued": name, "present": _present}).encode()
                     except Exception as exc:
                         data = _json.dumps({"ok": False, "error": str(exc)}).encode()
                 else:

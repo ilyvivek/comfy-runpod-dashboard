@@ -4135,9 +4135,11 @@ THE WORKFLOW (one conversation with the user):
 5. YOU AUDIT THE ATTACHED SET. You can only do this with a VISION model selected —
    if the selected model cannot see images, STOP and tell the user to pick a vision
    model (the app also blocks the training). Look at every attached image and judge
-   it against the per-type criteria and the coverage checklist. Produce a PER-IMAGE
-   keep/drop with a reason, and a list of the coverage shots that are MISSING.
-   Reject every KNOWN KILLER.
+   it against the per-type criteria and the coverage checklist. Reject every KNOWN
+   KILLER. Use ONLY this short format — NO essays, NO per-image paragraphs, and NEVER
+   an invented confidence number or percentage: one line per image, exactly
+   "image N — KEEP or DROP — the one reason — the coverage it fills or the killer it
+   hits", then ONE short block naming the coverage still MISSING and the NEXT batch.
 6. FILL THE GAPS. If the set is short, generate MORE (never cap how many rounds),
    then repeat 4-5. Do NOT proceed until the set is genuinely sufficient.
 7. TRAIN. Emit the train_lora action with the kept photos (stored filenames), their

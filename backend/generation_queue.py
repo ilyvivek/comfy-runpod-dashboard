@@ -1265,6 +1265,14 @@ class GenerationQueue:
                 res = await runpod_manager.download_models_live(dl_models)
                 if not res.get("ok"):
                     raise RuntimeError(f"Live download failed: {res.get('errors')}")
+                # ALREADY-PRESENT (fix 2026-11-26): the reporter confirmed these files are
+                # already on the pod (the download was skipped). Drop them so the wait
+                # below does not spin on a download that will never run.
+                _present_now = {str(n).lower() for n in (res.get("present") or [])}
+                if _present_now:
+                    _n_present = len(missing)
+                    missing = [m for m in missing if m["filename"].lower() not in _present_now]
+                    logger.info("[GenQueue] Job %s: %d model(s) were ALREADY on the pod (skipped download) — not waiting for them.", job.job_id, _n_present - len(missing))
 
                 # PARTIAL-FILE RACE GUARD, pass 2: the live downloads just
                 # STARTED — wait for them to finish before the visibility wait

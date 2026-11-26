@@ -2226,12 +2226,13 @@ def build_workflow_from_models(
                     "swap_model": SWAP_MODEL_NAME,
                     "facedetection": "retinaface_resnet50",
                     # FACE RESTORE (user request 2026-11-26): inswapper_128 pastes a
-                    # 128px face back, which is soft at 2048-wide output. A restore
-                    # model (GFPGANv1.4) sharpens the swapped face; "none" left it
-                    # blurry (seen live 2026-11-26).
+                    # 128px face back, which is soft at 2048-wide output. CodeFormer
+                    # sharpens it while keeping skin texture (GFPGAN over-smoothed and
+                    # erased the freckles); `codeformer_weight` trades restoration for
+                    # fidelity — a higher value keeps more of the real skin.
                     "face_restore_model": RESTORE_MODEL_NAME,
                     "face_restore_visibility": 1,
-                    "codeformer_weight": 0.5,
+                    "codeformer_weight": 0.6,
                     "detect_gender_input": "no",
                     "detect_gender_source": "no",
                     "input_faces_index": str(_slot),

@@ -67,16 +67,17 @@ FACE_SWAP_EXTRA_PIP_FALLBACK = ["onnxruntime"]
 
 # ---- Face restore (fixes the soft 128px swap, user request 2026-11-26) ----
 # ReActor's swap is inswapper_128 — a 128x128 face pasted back and upscaled, so a
-# swapped face is SOFT at the app's 2048-wide outputs (seen live 2026-11-26: the
-# wall and hair were sharp, the face was soft). ReActor runs a face-restore model
-# over the swapped face to sharpen it; with "none" the face stays soft. GFPGANv1.4
-# is the standard photoreal restorer. The file must be on the pod, so the bootstrap
-# downloads it to models/facerestore_models/ (the folder ReActor reads).
-RESTORE_MODEL_NAME = "GFPGANv1.4.pth"
+# swapped face is SOFT at the app's 2048-wide outputs. ReActor runs a face-restore
+# model over the swapped face to sharpen it; with "none" the face stays soft. We use
+# CodeFormer, NOT GFPGAN: GFPGAN over-smooths the skin (it erased the freckles and
+# pores the user wants — seen live 2026-11-26). CodeFormer keeps far more skin
+# texture at a moderate `codeformer_weight`. The file must be on the pod, so the
+# bootstrap downloads it to models/facerestore_models/ (the folder ReActor reads).
+RESTORE_MODEL_NAME = "codeformer-v0.1.0.pth"
 RESTORE_MODEL_URL = (
-    "https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/facerestore_models/GFPGANv1.4.pth"
+    "https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/facerestore_models/codeformer-v0.1.0.pth"
 )
-RESTORE_MODEL_SIZE_MB = 348632874 / (1024.0 * 1024.0)
+RESTORE_MODEL_SIZE_MB = 376637898 / (1024.0 * 1024.0)
 FACE_RESTORE_FOLDER = "facerestore_models"
 
 

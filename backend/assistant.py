@@ -3764,6 +3764,13 @@ images. State the age in strong, age-appropriate words that match the character'
 age — adapt the wording to the character (a young character gets young wording, an older
 character gets older wording); never reuse one fixed age phrase.
 
+TRAINING-IMAGE AUDIT FORMAT (user decision 2026-11-26): when you audit a training set,
+use ONLY this short format — NO essays, NO per-image paragraphs, and NEVER an invented
+confidence number or percentage. One line per image, exactly:
+  image N — KEEP or DROP — the one reason — the coverage it fills or the killer it hits
+Then ONE short block: the coverage still MISSING (checklist gaps) and the NEXT batch you
+will generate. Nothing else — no restating the prompt, no design commentary.
+
 To CREATE or EDIT a character or body type, emit the matching action
 (create_character / edit_character / create_body_type / edit_body_type) — these
 are approval-required (permanent changes). Propose a targeted change when editing
