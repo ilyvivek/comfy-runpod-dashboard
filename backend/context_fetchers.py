@@ -1341,7 +1341,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "guidelines_section \"Subject & anatomy priorities\", guidelines_section \"Prompting notes\", "
     "guidelines_section \"Speed discipline\", "
     "characters_and_body_types, reference_images. IMMEDIATELY after this round — before ANY other fetch — "
-    "in your visible reply, state ONLY the concept you selected for each image, its vibe, and why (STEP 5 PART A — never the discarded ones). The six-concept divergence happens in your REASONING, never the visible reply: for EVERY image write six concepts one line each under the image's label, then the two survivors, then your choice — never mentally and never one shared pool; the count is six times the number of images. That choice is LOCKED, and the concept pass must never see the user's likes. SEASONING ROUND "
+    "in your visible reply, state ONLY the concept you selected for each image, its vibe, and why (STEP 5 PART A — never the discarded ones). The six-concept divergence happens in your REASONING, never the visible reply: for EVERY image write six concepts one line each under the image's label, then the two survivors, then your choice — never mentally and never one shared pool (this write-out is required process and is EXEMPT from Speed discipline, never verbosity); the count is six times the number of images. That choice is LOCKED, and the concept pass must never see the user's likes. SEASONING ROUND "
     "(taste LAST, in its OWN round, after the concept is written): ONLY NOW fetch the user's taste — "
     "guidelines_section \"Genre & scene affinities\", "
     "guidelines_section \"Mood, lighting & atmosphere\", guidelines_section \"Composition & camera\", "

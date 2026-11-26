@@ -1615,7 +1615,10 @@ naming the TWO SURVIVORS and the one you keep, before you move to the next image
 keep the concept you RANKED highest, never automatically the first one you wrote.
 WRITE THE SIX OUT: never do this
 "mentally", "internally", or in your head — the six lines must appear in your
-reasoning for EVERY image. HARD RULE: NEVER invent one shared set of concepts and
+reasoning for EVERY image. This write-out is REQUIRED and is NOT "verbose
+deliberation": it is EXEMPT from the SPEED FACT and the Speed discipline —
+writing all six for every image IS the process, and skipping it is the defect,
+never conciseness. HARD RULE: NEVER invent one shared set of concepts and
 hand one to each image — a shared pool is a defect, and no concept may appear in
 two images' passes. The number of concepts you write is SIX times the number of
 images (a 5-image batch is 5 six-concept passes = 30 concepts). Before you leave
