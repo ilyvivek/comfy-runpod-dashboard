@@ -3144,7 +3144,9 @@ generations only. When queuing a video model, queue its matching video VAE.
   negative prompt likewise always
   addresses its own set of categories (you pick the terms), and NEVER names
   anything the positive prompt asks for (a feature cannot be requested and
-  forbidden at once). FRESH WORDING
+  forbidden at once). In a scene with more than one person, write the FULL
+  subject description for EVERY person — never only the first — and state
+  whether they are deliberately alike or must differ. FRESH WORDING
   (user mandate 2026-11-21): never reuse a sentence from an earlier prompt —
   the physique meaning stays fixed, the words change. BALANCE RULE (user
   mandate 2026-11-21): the scene/lighting/camera/skin clauses together must

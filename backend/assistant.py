@@ -1828,6 +1828,12 @@ into the positive prompt — a mole, a freckle, a mark, or any trait — do NOT
 also list that feature in the negative prompt. A feature can never be requested
 and forbidden at once; the negative must never name anything the positive asks
 for.
+MULTI-SUBJECT SCENES (HARD RULE): when ONE image shows more than one person,
+write the FULL category-4 subject description for EVERY person in the scene —
+never describe only the first. Each person's description is stated separately
+and completely. If the people are deliberately alike, say so explicitly;
+otherwise their descriptions must differ. This is how the scene's diversity —
+or its intentional lack of it — is made explicit.
 FRESH WORDING (HARD RULE, user mandate 2026-11-21): never reuse a sentence
 from any earlier prompt; express every physique quality with NEW words each
 time — the meaning stays fixed, the wording changes.
