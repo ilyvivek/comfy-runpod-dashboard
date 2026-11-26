@@ -175,6 +175,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("time-lock 24-hour window (2026-10-02)", "WINDOW CHANGED TO 24 HOURS", "string"),
     ],
     "backend.runpod_manager": [
+        # 2026-11-26 (wetness LoRA 403 fix, seen live 2026-11-25): the LIVE
+        # download path now pre-resolves a Civitai/HuggingFace link to its final
+        # CDN address (like the launch path) instead of sending the raw link, so
+        # the pod's aria2c never has to follow a Civitai 307 redirect (which was
+        # rejected with HTTP 403 and left the model missing).
+        ("live-download URL pre-resolve (2026-11-26)", "Resolved Civitai URL for live download", "string"),
         # 2026-11-23 (video first-try fix): every pod launch now appends the
         # VideoHelperSuite pack so the video graphs' VHS_VideoCombine is always
         # installed at boot (the 409-into-empty-self-correct failure, seen live).
