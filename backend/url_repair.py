@@ -50,6 +50,13 @@ ALLOWED_MODEL_HOSTS: tuple[str, ...] = (
     # cdn-lfs-ap-1.modelscope.ai (Alibaba Cloud LFS CDN) and serves the real
     # 13.14 GB krea2_turbo_fp8_scaled.safetensors.
     "modelscope.ai",
+    # USER MANDATE 2026-11-26: the app's OWN trained-LoRA fallback hosts on
+    # Zenodo (used when the HuggingFace upload is unavailable), but the
+    # downloader refused zenodo.org — so a trained LoRA was uploaded to a host
+    # the app then would not download. Zenodo is a reputable public archive
+    # (CERN); its file URLs serve directly (verified live 2026-11-26: HTTP 200,
+    # application/octet-stream, 109 MB Harika.safetensors).
+    "zenodo.org",
 )
 
 
