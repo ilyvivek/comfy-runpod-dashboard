@@ -1148,7 +1148,7 @@ class RunPodManager:
             # CLIPLoader (models/text_encoders). Without these dirs the files
             # were downloaded to models/checkpoints/ and ComfyUI rejected the
             # graph with "unet_name/clip_name not in []".
-            f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,diffusion_models,text_encoders,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings,insightface}}",
+            f"mkdir -p {COMFYUI_DIR}/models/{{checkpoints,diffusion_models,text_encoders,vae,loras,upscale_models,controlnet,clip,clip_vision,embeddings,insightface,facerestore_models}}",
             "",
             "# ---- Download models at datacenter speed (aria2c, 16 connections) ----",
             'echo "$(date +%s)|Downloading models" > "$COMFY_PHASE_FILE"',

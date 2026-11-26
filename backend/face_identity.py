@@ -15,9 +15,9 @@ on face slot 0, identity #2 on face slot 1, and so on — which is how TWO real 
 up in one picture.
 
 Because the swap is a post-process on the finished image, it works with EVERY diffusion
-model the app has, including Krea-2 (the app's gold standard), and it adds NO download to
-the pod boot: the face files and the node pack are already installed for the existing
-single face swap. See backend/face_swap.py for those verified constants.
+model the app has, including Krea-2 (the app's gold standard), and it adds only a
+one-time pod download (the swap files and the face-restore model). See
+backend/face_swap.py for those verified constants.
 
 WHY A CHAIN OF FACE SWAPS AND NOT AN IDENTITY-INJECTION PLUGIN
 --------------------------------------------------------------

@@ -2201,9 +2201,9 @@ def build_workflow_from_models(
     # second face, and so on. That is how TWO real people end up in one image.
     #
     # It is a POST-process on the finished image, so it works with ANY diffusion
-    # model — including Krea-2, the app's gold standard — and it adds NO download
-    # to the pod boot (the same two files + node pack the single face swap
-    # already installs). See backend/face_identity.py and backend/face_swap.py.
+    # model — including Krea-2, the app's gold standard — and it adds a one-time
+    # pod download (the swap files + the face-restore model). See
+    # backend/face_identity.py and backend/face_swap.py.
     #
     # `face_identities` (a list) wins when present; a single `face_swap_reference`
     # is still honored and behaves exactly as before (identity #1 -> face slot 0).
@@ -2211,7 +2211,7 @@ def build_workflow_from_models(
     if not _identities and str(face_swap_reference or "").strip():
         _identities = [str(face_swap_reference).strip()]
     if _identities:
-        from backend.face_swap import FACE_SWAP_CLASS, SWAP_MODEL_NAME
+        from backend.face_swap import FACE_SWAP_CLASS, SWAP_MODEL_NAME, RESTORE_MODEL_NAME
         _current_image = ["8", 0]
         for _slot, _identity_picture in enumerate(_identities):
             _load_id = f"40{_slot}"
@@ -2225,7 +2225,11 @@ def build_workflow_from_models(
                     "source_image": [_load_id, 0],
                     "swap_model": SWAP_MODEL_NAME,
                     "facedetection": "retinaface_resnet50",
-                    "face_restore_model": "none",
+                    # FACE RESTORE (user request 2026-11-26): inswapper_128 pastes a
+                    # 128px face back, which is soft at 2048-wide output. A restore
+                    # model (GFPGANv1.4) sharpens the swapped face; "none" left it
+                    # blurry (seen live 2026-11-26).
+                    "face_restore_model": RESTORE_MODEL_NAME,
                     "face_restore_visibility": 1,
                     "codeformer_weight": 0.5,
                     "detect_gender_input": "no",
@@ -2256,7 +2260,7 @@ def build_workflow_from_models(
     if _identities:
         from backend.face_identity import describe_identities
         logger.info(
-            "[RecipeLib] REAL PEOPLE: %s. Each one is a chained face swap (ReActorFaceSwap -> SaveImage), so this works with ANY model including Krea-2 and adds no pod download.",
+            "[RecipeLib] REAL PEOPLE: %s. Each one is a chained face swap (ReActorFaceSwap -> face restore -> SaveImage), so this works with ANY model including Krea-2 and adds a one-time pod download (the swap files + the face-restore model).",
             describe_identities(_identities),
         )
     return graph

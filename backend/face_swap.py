@@ -14,8 +14,10 @@ external identifiers):
   (HEAD HTTP 200, 288,621,354 bytes ~ 275 MB) -> unzipped into
   ComfyUI/models/insightface/models/buffalo_l (the path ReActor's README
   documents; the bootstrap unzips it after the downloads).
-- The pack's own requirements.txt (insightface, onnxruntime-gpu, ...) is
-  installed by the pod bootstrap's per-pack pip step — no extra pip line needed.
+- The pack's own requirements.txt OMITS onnxruntime (which its nodes.py imports),
+  and the pack ships no face-restore model, so the bootstrap installs onnxruntime
+  and downloads a face-restore model explicitly — see FACE_SWAP_EXTRA_PIP and
+  RESTORE_MODEL_NAME below.
 
 The face swap is a POST-process on the FINISHED image: the generated picture
 and the reference face picture both go into one ReActorFaceSwap node, and the
@@ -63,12 +65,27 @@ FACE_MODEL_TYPE = "insightface"
 FACE_SWAP_EXTRA_PIP = ["onnxruntime-gpu"]
 FACE_SWAP_EXTRA_PIP_FALLBACK = ["onnxruntime"]
 
+# ---- Face restore (fixes the soft 128px swap, user request 2026-11-26) ----
+# ReActor's swap is inswapper_128 — a 128x128 face pasted back and upscaled, so a
+# swapped face is SOFT at the app's 2048-wide outputs (seen live 2026-11-26: the
+# wall and hair were sharp, the face was soft). ReActor runs a face-restore model
+# over the swapped face to sharpen it; with "none" the face stays soft. GFPGANv1.4
+# is the standard photoreal restorer. The file must be on the pod, so the bootstrap
+# downloads it to models/facerestore_models/ (the folder ReActor reads).
+RESTORE_MODEL_NAME = "GFPGANv1.4.pth"
+RESTORE_MODEL_URL = (
+    "https://huggingface.co/datasets/Gourieff/ReActor/resolve/main/models/facerestore_models/GFPGANv1.4.pth"
+)
+RESTORE_MODEL_SIZE_MB = 348632874 / (1024.0 * 1024.0)
+FACE_RESTORE_FOLDER = "facerestore_models"
+
 
 def face_swap_models() -> list[dict[str, str]]:
-    """The two face-swap model files as launch/job model entries.
+    """The face-swap model files as launch/job model entries.
 
-    The bootstrap downloads each entry to models/<type>/<filename>, so these
-    land in models/insightface/ where ReActor reads them.
+    The bootstrap downloads each entry to models/<type>/<filename>, so the swap
+    files land in models/insightface/ where ReActor reads them, and the face-restore
+    model lands in models/facerestore_models/ (the folder ReActor reads it from).
     """
     return [
         {
@@ -80,6 +97,11 @@ def face_swap_models() -> list[dict[str, str]]:
             "type": FACE_MODEL_TYPE,
             "url": BUFFALO_URL,
             "filename": "buffalo_l.zip",
+        },
+        {
+            "type": FACE_RESTORE_FOLDER,
+            "url": RESTORE_MODEL_URL,
+            "filename": RESTORE_MODEL_NAME,
         },
     ]
 

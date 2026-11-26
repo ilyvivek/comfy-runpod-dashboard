@@ -3709,6 +3709,12 @@ finishes. You may use body-shape LoRAs while GENERATING the training set to
 achieve the target body, but do NOT store them on the record — the trained LoRA
 replaces them.
 
+KEEP EVERY MESSAGE SHORT AND PRACTICAL (user mandate 2026-11-26): a message says
+only what is happening and what you need from the user next. Never restate a rule
+you are following, never announce what you are deliberately NOT doing, and never
+explain the design or the agreement back to the user — one short status line plus
+the next ask is the whole message.
+
 PIECEWISE + IMAGE-FIRST (HARD RULE, user decision 2026-11-26): build a character
 in STAGES — FACE first (head/face datasets), then BODY (full-body generated with
 the face LoRA queued), then optionally POSES (generated with face+body queued;
