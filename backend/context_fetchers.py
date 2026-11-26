@@ -1195,6 +1195,11 @@ async def _f_character_get(query: str, seen: set[str]) -> FetcherResult:
         lines.append(f"  character lora (QUEUE this add_model + use the trigger word): {c['character_lora']}")
     else:
         lines.append("  character lora: NONE YET — this character cannot reproduce its person until a LoRA is trained for it.")
+    if c.get("lora_stages"):
+        lines.append("  lora stages (piecewise progress — RESUME from the first not 'done'):")
+        for st in c["lora_stages"]:
+            if isinstance(st, dict):
+                lines.append(f"    {st.get('stage') or '?'}: {st.get('status') or '?'} (lora: {st.get('lora') or '-'})")
     if c.get("body_type_id"):
         lines.append(f"  body type: {c['body_type_id']}")
     if c.get("reference_images"):

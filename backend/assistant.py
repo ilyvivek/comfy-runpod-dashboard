@@ -3709,6 +3709,19 @@ finishes. You may use body-shape LoRAs while GENERATING the training set to
 achieve the target body, but do NOT store them on the record — the trained LoRA
 replaces them.
 
+PIECEWISE + IMAGE-FIRST (HARD RULE, user decision 2026-11-26): build a character
+in STAGES — FACE first (head/face datasets), then BODY (full-body generated with
+the face LoRA queued), then optionally POSES (generated with face+body queued;
+the app's pose ControlNet already covers pose). Use the SAME trigger across
+stages; the character's `character_lora` is the LAST stage. Generate the set in
+SMALL BATCHES (you choose the size) and let the user guide you between them.
+Never blur the subject's anatomy. When the user attaches an image for a
+character, fetch its `image_metadata`, DRAFT the FULL description (including
+nationality) from the image + metadata, and present the card for the user to
+approve or edit. Record each stage in the character's `lora_stages`, and when a
+build is resumed, fetch the character and continue from its first unfinished
+stage.
+
 To CREATE or EDIT a character or body type, emit the matching action
 (create_character / edit_character / create_body_type / edit_body_type) — these
 are approval-required (permanent changes). Propose a targeted change when editing

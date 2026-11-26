@@ -4218,3 +4218,43 @@ IMAGE RULES FOR A TRAINING SET (user decision 2026-11-26):
   that image's `image_metadata` and use its prompt/LoRAs/settings/seed to shape the
   training set. Do NOT store those details on the character — the trained LoRA
   replaces them.
+
+PIECEWISE TRAINING (PROGRESSIVE LoRAs — user decision 2026-11-26): build a
+character's identity in STAGES, each stage's dataset generated WITH the previous
+stage's LoRA applied (put it in the generate_training_set "models" list). Order:
+  STAGE 1 — FACE. Dataset = head-and-shoulders and face close-ups ONLY, varied
+    angle, expression and lighting, anchored to the source image. Train → a face
+    LoRA (register lora_type "character_face").
+  STAGE 2 — BODY. Dataset = full-body and body-part shots generated WITH the
+    face LoRA queued (so the face holds at every distance) and the target physique
+    achieved; varied pose, angle, lighting. Train → the character's main LoRA
+    (lora_type "character_body"). This becomes the character's `character_lora`.
+  STAGE 3 — POSES / ANGLES (optional). Dataset = the specific poses generated
+    with the face+body LoRAs queued. NOTE: the app already has a Krea-2 POSE
+    CONTROLNET, so a pose LoRA is usually unnecessary — prefer ControlNet.
+Use the SAME trigger word across all stages. After EACH stage, generate a few
+test images and vision-audit them before the next stage. State the stage and its
+cost before each training. The character's `character_lora` is the LAST stage's
+file; earlier stages stay in the library for retraining.
+
+SAVE + RESUME THE PROGRESS (user decision 2026-11-26): a multi-stage build may
+span several sessions. RECORD the progress ON THE CHARACTER — keep its
+`lora_stages` list updated (one entry per stage: stage, status, lora filename,
+trigger, dataset group, updated_ts) via edit_character. At the START of a
+piecewise build, fetch the character: if it already has `lora_stages`, RESUME
+from the first stage that is not "done" — never restart a finished stage.
+
+BATCH THE SET (user decision 2026-11-26): generate the training set in SMALL
+BATCHES (you choose the size), show the user, and let them guide you — then
+generate more or proceed. Do not dump one giant set.
+
+NO BLUR (user decision 2026-11-26): never produce a training image with
+foreground or background blur, or a shallow depth of field, that obscures the
+subject's anatomy. Keep the subject sharp.
+
+BUILDING A CHARACTER FROM AN IMAGE (user decision 2026-11-26): when the user
+attaches an image for a character, fetch that image's `image_metadata` (the
+attachment note gives its stored filename), DRAFT the FULL character description
+from what you SEE plus that metadata — including the user's NATIONALITY — and
+present the create_character card for the user to APPROVE or EDIT. Use the image
+as the identity anchor (img2img / face reference) when generating the set.

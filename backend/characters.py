@@ -38,7 +38,7 @@ _ID_MAX = 40
 # hair is dynamic): gender, race, skin tone, build, hair color, eye color, age,
 # height. Custom attributes are allowed.
 DEFAULT_ATTRIBUTES = (
-    "gender", "race", "skin_tone", "build", "hair_color",
+    "gender", "nationality", "race", "skin_tone", "build", "hair_color",
     "eye_color", "age", "height",
 )
 
@@ -48,7 +48,7 @@ DEFAULT_ATTRIBUTES = (
 # seed and no locked physique-LoRA stack.
 _FIELDS = (
     "name", "gender", "base_family", "base_model", "attributes",
-    "trigger_word", "character_lora", "body_type_id", "reference_images",
+    "trigger_word", "character_lora", "lora_stages", "body_type_id", "reference_images",
     # FACE REFERENCE (Stage 5, 2026-10-02): a stored reference picture whose
     # FACE is swapped onto every image of this character (ReActor). "" = none.
     "face_reference",
@@ -271,6 +271,10 @@ def create_character(payload: dict[str, Any]) -> dict[str, Any]:
         "base_model": str(payload.get("base_model") or "").strip(),
         "trigger_word": str(payload.get("trigger_word") or "").strip(),
         "character_lora": payload.get("character_lora") or None,
+        # PIECEWISE PROGRESS (user decision 2026-11-26): a list of stage entries
+        # [{stage, status, lora, trigger, group, updated_ts}] so a multi-stage
+        # build can be RESUMED in a later session.
+        "lora_stages": payload.get("lora_stages") or [],
         "body_type_id": str(payload.get("body_type_id") or "").strip(),
         "reference_images": payload.get("reference_images") or [],
         "face_reference": str(payload.get("face_reference") or "").strip(),
