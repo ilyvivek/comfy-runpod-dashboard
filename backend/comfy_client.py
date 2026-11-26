@@ -43,6 +43,13 @@ NON_LISTABLE_MODEL_TYPES = frozenset({"insightface"})
 # answer used to fail a fully rendered 30-second clip and terminate its pod.
 _HISTORY_RETRY_DELAYS_S = (3.0, 5.0, 8.0, 10.0, 12.0, 15.0)
 
+# SAMPLER/SCHEDULER ENUM CACHE (speed fix 2026-11-26): the sampler and scheduler
+# option lists for a node class are fixed for a given ComfyUI build, so they do
+# not change while a pod runs. Keyed by the pod's base URL (which carries the
+# pod id), so a NEW pod always re-fetches. Saves one round trip per sampler
+# class on every job after the first.
+_SAMPLER_ENUM_CACHE: dict[str, dict[str, dict[str, list[str]]]] = {}
+
 
 class ComfyClient:
     """One client instance per generation session, bound to the pod's proxy URL."""
@@ -732,6 +739,13 @@ class ComfyClient:
         for cls in classes:
             if not cls:
                 continue
+            # PER-POD ENUM CACHE (speed fix 2026-11-26): the sampler/scheduler
+            # option lists for a node class do not change while a pod runs, so
+            # reuse this pod's already-fetched lists and skip the round trip.
+            _cached_enums = _SAMPLER_ENUM_CACHE.get(self.base_url, {}).get(cls)
+            if _cached_enums is not None:
+                enums[cls] = _cached_enums
+                continue
             try:
                 resp = await self._http.get(f"{self.base_url}/object_info/{cls}")
                 if resp.status_code != 200:
@@ -752,6 +766,9 @@ class ComfyClient:
                 logger.warning("[ComfyClient] /object_info/%s fetch failed (%s) — enum validation skipped for it.", cls, exc)
         if not enums:
             return workflow
+        # PERSIST the freshly fetched enums for this pod so the next job on the
+        # same pod skips the round trip (speed fix 2026-11-26).
+        _SAMPLER_ENUM_CACHE.setdefault(self.base_url, {}).update(enums)
         fixed = 0
         for node_id, node in workflow.items():
             if not isinstance(node, dict):

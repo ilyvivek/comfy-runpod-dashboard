@@ -1360,12 +1360,16 @@ class GenerationQueue:
                         + ". The downloads may have failed or not finished."
                     )
                 logger.info("[GenQueue] Job %s model check passed: %d model(s) visible on the pod.", job.job_id, len(job.models))
-                # WARM-POD MODEL CACHE (speed fix 2026-11-24): the full check
-                # just confirmed every needed model visible — remember the set
-                # for THIS pod so the next job with the same models takes the
-                # fast path and skips the ~36 s re-check.
-                if all_needed_lower:
-                    self._pod_confirmed_visible.setdefault(_pod_key_now, set()).update(all_needed_lower)
+            # WARM-POD MODEL CACHE (speed fix 2026-11-24; COMPLETENESS FIX 2026-11-26):
+            # the visibility check just confirmed every needed model visible on THIS
+            # pod — record the set so the next job with the same models takes the
+            # fast path and skips the 4-38 s re-check. This MUST run whether or not
+            # anything was downloaded: when NOTHING was missing (the common case
+            # after boot) the old code sat INSIDE `if missing:` and never recorded
+            # the confirmation, so EVERY job re-ran the full check (measured 7-38 s
+            # of pure overhead between jobs, 11-25 run).
+            if all_needed_lower:
+                self._pod_confirmed_visible.setdefault(_pod_key_now, set()).update(all_needed_lower)
         finally:
             await client.close()
 
@@ -1580,6 +1584,16 @@ class GenerationQueue:
                     "[GenQueue] Reclaimed %d file(s) from the pod disk (%s — no queued job needs them): %s",
                     len(deleted), reason, ", ".join(f"{d.get('filename')} ({d.get('type')})" for d in deleted),
                 )
+                # CONFIRMED-VISIBLE CACHE INVALIDATION (2026-11-26): a reclaimed
+                # file is GONE from the pod, so drop it from this pod's confirmed
+                # set — otherwise the warm-pod fast path would trust a deleted
+                # file and submit a doomed workflow.
+                _conf_rec = self._pod_confirmed_visible.get(runpod_manager.state.pod_id or "")
+                if _conf_rec:
+                    for _d in deleted:
+                        _fn = str(_d.get("filename") or "").replace("\\", "/").rsplit("/", 1)[-1].lower()
+                        _conf_rec.discard(_fn)
+                        _conf_rec.discard(_fn.removesuffix(".aria2"))
             if errors:
                 logger.warning(
                     "[GenQueue] Pod disk reclaim: %d file(s) could not be deleted: %s",

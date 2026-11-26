@@ -467,6 +467,12 @@ class RunPodManager:
         # ladder the app iterates) from the most recent create_pod, so the
         # generation card's GPU button can show it. Read by /api/gpu/launch-order.
         self._last_launch_order: list[dict[str, Any]] = []
+        # PER-POD NODE-SCHEMA CACHE (speed fix 2026-11-26): the custom-node class
+        # types already CONFIRMED present on this pod, keyed by pod id. A node
+        # pack cannot uninstall while the pod runs, so jobs 2..N skip the probe
+        # round trips (measured ~1 s per job, more on a slow pod proxy). Keyed by
+        # pod id so a NEW pod always re-probes.
+        self._node_classes_present: dict[str, set[str]] = {}
 
     # ------------------------------------------------------------------ GraphQL
 
@@ -991,6 +997,7 @@ class RunPodManager:
             # invisible and got billed to the "tarball" time. Log it separately
             # so the boot-time split is exact.
             'echo "[bootstrap] TIMING: download tools (apt) ready at $(( $(date +%s) - BOOT_T0 )) s"',
+            "# __MODEL_DOWNLOADS_PLACEHOLDER__",
             # ---- Get ComfyUI ITSELF ----
             # Verified 2026-08: the runpod/pytorch base image does NOT ship
             # ComfyUI. Without this clone, `cd /ComfyUI` fails and the pod
@@ -1045,7 +1052,7 @@ class RunPodManager:
             'python3 /tmp/pod_status.py detail "$_P_LABEL - ${_P_EL} s elapsed" 2>/dev/null || true; '
             "fi; done ) &",
             "COMFY_HB_PID=$!",
-            f"if [ ! -d {COMFYUI_DIR} ]; then "
+            f"if [ ! -f {COMFYUI_DIR}/main.py ]; then "
             'COMFY_TARBALL="https://codeload.github.com/comfyanonymous/ComfyUI/tar.gz/refs/heads/master"; '
             "for attempt in 1 2; do "
             'echo "[bootstrap] ComfyUI tarball attempt $attempt/2 ..."; '
@@ -1077,8 +1084,13 @@ class RunPodManager:
             'echo "[bootstrap] Falling back to git clone of ComfyUI (up to 5 min)..."; '
             'python3 /tmp/pod_status.py detail "ComfyUI tarball failed — using the git clone fallback" 2>/dev/null || true; '
             'echo "$(date +%s)|Cloning ComfyUI (git clone fallback)" > "$COMFY_PHASE_FILE"; '
-            f"rm -rf {COMFYUI_DIR}; "
-            f"timeout 300 git clone --depth 1 https://github.com/comfyanonymous/ComfyUI {COMFYUI_DIR} "
+            # SAFE FALLBACK (reorder 2026-11-26): model downloads may already be
+            # writing into /ComfyUI/models/, so NEVER rm -rf the ComfyUI dir here.
+            # Clone into /tmp and copy the CODE over the top (cp -a merges and
+            # never deletes the downloaded models).
+            "rm -rf /tmp/comfy_src; "
+            f"timeout 300 git clone --depth 1 https://github.com/comfyanonymous/ComfyUI /tmp/comfy_src "
+            f"&& cp -a /tmp/comfy_src/. {COMFYUI_DIR}/ "
             f"|| {{ echo '[bootstrap] FATAL: could not obtain ComfyUI (tarball + git clone both failed)'; exit 1; }}; fi",
             'echo "[bootstrap] TIMING: ComfyUI source ready at $(( $(date +%s) - BOOT_T0 )) s"',
             # OVERLAP THE PIP INSTALL WITH THE MODEL DOWNLOADS (fix 2026-09-22,
@@ -1097,6 +1109,18 @@ class RunPodManager:
             f"&& touch {COMFYUI_DIR}/requirements.txt.installed ) & "
             f"PIP_PID=$!; fi",
             'echo "[bootstrap] TIMING: ComfyUI deps install STARTED in the background at $(( $(date +%s) - BOOT_T0 )) s (overlapped with the model downloads)"',
+        ]
+
+        # MODEL-DOWNLOAD BLOCK (reorder 2026-11-26): built as its own list so it
+        # can be spliced in RIGHT AFTER the download tools are installed — BEFORE
+        # the ComfyUI source fetch and pip install. The ~18-21 GB download then
+        # runs CONCURRENTLY with the ComfyUI fetch, pip, and the custom-node
+        # install instead of waiting behind them (it used to wait for the whole
+        # ComfyUI tarball fetch first).
+        dl_lines: list[str] = [
+            # Define the phase file FIRST — this block now runs before the
+            # ComfyUI-fetch block that used to define it.
+            "COMFY_PHASE_FILE=/tmp/comfy_phase.txt",
             # Include diffusion_models + text_encoders (fix 2026-08-27, seen
             # live): Krea-2 recipes use UNETLoader (models/diffusion_models) and
             # CLIPLoader (models/text_encoders). Without these dirs the files
@@ -1185,7 +1209,7 @@ class RunPodManager:
             # file is created at FULL size instantly, so measuring its size
             # would always show 100%. With none, the file grows as bytes arrive
             # and the watcher reports real progress.
-            lines.append(
+            dl_lines.append(
                 f'DL_N=$((DL_N+1))\n'
                 f'DL_LOG="/tmp/dl_${{DL_N}}.log"\n'
                 f'DL_DEST={shlex.quote(dest)}\n'
@@ -1202,13 +1226,25 @@ class RunPodManager:
                 f'DL_DESTS[$DL_N]="$DL_DEST"\n'
                 f'DL_WATCHES[$DL_N]="$DL_WATCH"\n'
             )
+        # SPLICE THE MODEL-DOWNLOAD BLOCK IN after the download tools (apt) and
+        # BEFORE the ComfyUI source fetch (reorder 2026-11-26). The marker sits
+        # right after the apt TIMING line in `lines`; replacing it with dl_lines
+        # launches the downloads first, and the ComfyUI fetch/pip then run
+        # concurrently while the downloads proceed in the background.
+        _dl_marker = "# __MODEL_DOWNLOADS_PLACEHOLDER__"
+        try:
+            _dl_idx = lines.index(_dl_marker)
+            lines[_dl_idx:_dl_idx + 1] = dl_lines
+        except ValueError:
+            logger.warning("[PodManager] Model-download splice marker not found — appending the downloads at the end of the bootstrap instead.")
+            lines += dl_lines
         # WAIT FOR ALL DOWNLOADS (parallel): after every download is launched
         # in the background, wait for all watchers to finish, then verify each
         # destination file. A slow download no longer blocks the others.
         lines += [
             "",
             "# ---- Wait for all parallel downloads ----",
-            'echo "[bootstrap] Disk space before downloads:"; df -h / 2>/dev/null || true',
+            'echo "[bootstrap] Disk space (downloads running):"; df -h / 2>/dev/null || true',
             'echo "[bootstrap] All downloads launched in parallel — waiting for them to finish..."',
             "for i in $(seq 1 $DL_N); do",
             '  wait "${DL_WATCHES[$i]}" 2>/dev/null || true',
@@ -2670,9 +2706,21 @@ class RunPodManager:
         """
         if not required_class_types:
             return []
+        # PER-POD CACHE (speed fix 2026-11-26): a class type CONFIRMED present on
+        # this pod stays present for the pod's whole life, so jobs 2..N skip the
+        # probe round trips entirely. Keyed by pod id so a NEW pod re-probes.
+        _pod_key = self.state.pod_id or ""
+        _present = self._node_classes_present.setdefault(_pod_key, set())
+        if all(c in _present for c in required_class_types):
+            logger.info(
+                "[PodManager] Custom-node probe skipped: all %d required class type(s) already confirmed present on pod %s.",
+                len(required_class_types), _pod_key or "?",
+            )
+            return []
         from urllib.parse import quote as _quote
         missing: list[str] = []
         unverified: list[str] = []
+        confirmed: list[str] = []
 
         async def _one(hc: "httpx.AsyncClient", cls: str) -> None:
             try:
@@ -2692,6 +2740,8 @@ class RunPodManager:
                 data = {}
             if cls not in data:
                 missing.append(cls)
+            else:
+                confirmed.append(cls)
 
         try:
             async with httpx.AsyncClient(timeout=7.0) as hc:
@@ -2704,6 +2754,7 @@ class RunPodManager:
         # reporting every node missing (that would block generation).
         if len(missing) == len(required_class_types):
             missing = []
+            confirmed = []
             try:
                 async with httpx.AsyncClient(timeout=8.0) as hc2:
                     resp = await hc2.get(f"{self.state.proxy_base_url}/api/object_info")
@@ -2712,6 +2763,7 @@ class RunPodManager:
                     return []
                 data = resp.json() or {}
                 missing = [cls for cls in required_class_types if cls not in data]
+                confirmed = [cls for cls in required_class_types if cls in data]
             except Exception as exc:
                 logger.warning("[PodManager] Custom-node probe failed: %s - cannot verify nodes.", exc)
                 return []
@@ -2720,6 +2772,9 @@ class RunPodManager:
                 "[PodManager] %d custom node class type(s) could NOT be verified (%s) - not treated as missing.",
                 len(unverified), sorted(set(unverified)),
             )
+        # Record the classes this probe CONFIRMED present so later jobs skip them.
+        if confirmed:
+            _present.update(confirmed)
         missing = sorted(set(missing))
         if missing:
             logger.error(
