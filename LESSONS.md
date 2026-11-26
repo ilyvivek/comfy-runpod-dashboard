@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-25** - THE DEAD-CODE post_title ROUND (Plan-card names and CivitAI titles came from a mandate in dead code; moved post_title into the always-sent Tier-0 and hardened the card name parser; real cost $0.116133 / 65 steps / 97.6% cache hit)
 - **2026-11-25** - OPEN-REPORTS ROUND - hardcore expectation + result-card images (Added the clause 'and hardcore sexual content, not only softcore posing' to the round-1 concept-pass expectation in 6 places; fixed the Current Generations result card (append to a connected container, re-scroll on image load, thumb/full/retry fallback, cache-buster) and a dead panel CSS selector. Commit 2d1d4f8; exe verified ALL MARKERS.)
 - **2026-11-25** - THE ATTACHMENT OVERHAUL (Built the chat-attachment overhaul: + nested menu, tray with chat-unique numbering that moves into the sent message, vision warning re-evaluated on model switch, multi-image saved references as ONE attachment, save-from-viewer on top, gallery picker; removed audio muxing; restricted reference uses to those actually supported (Krea-2 image uses + MiniMax H3 video uses).)
 - **2026-11-25** - Reasoning logging, auto-launch, broad-themes review (Reviewed post-fix generations (batch now spans the broad themes); added full per-round reasoning logging and app auto-launch after rebuild.)
@@ -63,6 +64,7 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **POST_TITLE WAS 0 IN EVERY PLAN BECAUSE ITS MANDATE LIVED IN DEAD CODE. The plan-card image names AND the CivitAI post title both silently fell back (the card to Image**
 - **A build-verify marker quoting the exact instruction line you reworded fails the bundle gate - a '1 MARKER MISSING' result is a STALE MARKER, not a stale build; update the marker in the same pass (recurred 2026-11-25)**
 - **A persistent build from a parallel session on the same repo can delete and recreate the exe in dist mid-task and collide on the _internal flatten - check background_process list before starting a build and after any 'exe missing' observation**
 - **CLEAR THE BUILD LOG BEFORE WATCHING FOR THE TERMINAL RESULT LINE - a rebuild that reuses the same build_report.log lets the watcher read the PREVIOUS build's RESULT and return early (seen live 2026-11-25, twice).**
@@ -360,3 +362,15 @@ REAL COST: USD 0.076668 / 46 steps / 98.4% cache hit (user-supplied).
 
 ## 2026-11-25 - OPEN-REPORTS ROUND - hardcore expectation + result-card images
 
+
+## 2026-11-25 - THE DEAD-CODE post_title ROUND
+
+WHAT WENT WELL
+- The diagnosis reached the real root cause (the post_title mandate sat in dead-code ACTION_INSTRUCTIONS) instead of re-wording the same ignored rule.
+- One batched edit pass, verified with greps + syntax checks, then ONE rebuild.
+WHAT COULD HAVE BEEN OPTIMIZED
+- The first fix was made before confirming WHERE the model reads its plan spec, costing an extra edit+build cycle; read the prompt-assembly path BEFORE editing an AI-facing rule.
+- The rebuild was blocked by a live pod; checking the app/pod state earlier would have avoided the blocked turn.
+THE MEASURE: 65 steps, $0.116133, In 246,749, Cache R 10,044,928, Cache W 0, Out 22,387, Reason 71,421, 97.6% cache hit.
+
+REAL COST: $0.116133 / 65 steps / 97.6% cache hit (user-supplied).

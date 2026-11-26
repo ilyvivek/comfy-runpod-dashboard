@@ -588,6 +588,7 @@ needed. Keep each entry one numbered line naming the behavior and the evidence d
 36. **AI-BEHAVIOR LOGS STORE REASONING IN FULL ON EVERY ROUND - never cap it and never log only the final round; a cap hid the reasoning that dropped a required physique LoRA (2026-11-25).**
 37. **CLEAR THE BUILD LOG (or wait for it to be rewritten) BEFORE WATCHING FOR THE TERMINAL RESULT LINE, and do not start a rebuild until every agreed scope item is implemented - a rebuild mid-scope forces a second build.**
 38. **BEFORE STARTING A BUILD, CHECK background_process list FOR A BUILD ANOTHER SESSION IS RUNNING ON THE SAME REPO - a parallel persistent build can delete and recreate the exe mid-task and collide on the _internal flatten (seen live 2026-11-25); never start a second concurrent build.**
+39. **AN AI-FACING RULE THE MODEL IGNORES IS USUALLY IN THE WRONG PLACE: backend/assistant.py SYSTEM_PROMPT/ACTION_INSTRUCTIONS is DEAD CODE (the Tier-0 redesign replaced it with TIER0_SYSTEM_PROMPT + TIER0_SYSTEM_PROMPT_TAIL + fetched knowledge/guidelines). Before re-wording a rule the model keeps ignoring, confirm the constant is actually SENT and prove the model output changed (seen live 2026-11-26: the post_title mandate sat in dead ACTION_INSTRUCTIONS and appeared 0 times in 272 plans; moving it to the Tier-0 action spec fixed it).**
 
 ## 13. External identifiers — verify before relying on them
 
