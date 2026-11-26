@@ -3554,6 +3554,38 @@ class RunPodManager:
                     filename, self.state.pod_id, _now - _last,
                 )
                 continue
+            # PRE-RESOLVE THE DOWNLOAD URL (fix 2026-11-26, seen live 2026-11-25):
+            # the LAUNCH path resolves a Civitai/HuggingFace link to its final CDN
+            # address before handing it to the pod (see the launch pass above), but
+            # the LIVE path sent the RAW link. aria2c on the pod then had to follow
+            # Civitai's 307 redirect to b2.civitai.com and was rejected there with
+            # HTTP 403, so the model never landed and every job that needed it
+            # failed (the wetness LoRA, 2026-11-25: 3 jobs FAILED). Resolve here
+            # exactly like the launch pass so the pod downloads the final address
+            # directly and never follows a redirect. Falls back to the raw URL.
+            # The launch pass's resolved-URL cache is reused so repeated prefetch
+            # calls do not re-resolve the same link.
+            _rcache = getattr(self, "_resolved_url_cache", None)
+            if _rcache is None:
+                _rcache = self._resolved_url_cache = {}
+            _orig_dl_url = url
+            if _orig_dl_url in _rcache:
+                url = _rcache[_orig_dl_url]
+            else:
+                try:
+                    if is_civitai_url(url):
+                        _resolved_url = await resolve_final_download_url(url)
+                        if _resolved_url and _resolved_url != url:
+                            logger.info("[PodManager] Resolved Civitai URL for live download %s: %s -> %s", filename, url[:80], _resolved_url[:80])
+                            url = _resolved_url
+                    elif "huggingface.co" in url:
+                        _resolved_url = await resolve_hf_download_url(url)
+                        if _resolved_url and _resolved_url != url:
+                            logger.info("[PodManager] Resolved HuggingFace URL for live download %s: %s -> %s", filename, url[:80], _resolved_url[:80])
+                            url = _resolved_url
+                except Exception as _res_exc:
+                    logger.warning("[PodManager] Could not pre-resolve live-download URL for %s (%s) — sending it as-is.", filename, _res_exc)
+                _rcache[_orig_dl_url] = url
             from urllib.parse import urlencode
             dl_url = f"{status_url}/download?{urlencode({'type': mtype, 'name': filename, 'url': url})}"
             try:
