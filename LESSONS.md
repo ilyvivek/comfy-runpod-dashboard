@@ -64,7 +64,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
-- **POST_TITLE WAS 0 IN EVERY PLAN BECAUSE ITS MANDATE LIVED IN DEAD CODE. The plan-card image names AND the CivitAI post title both silently fell back (the card to Image**
+- **POST_TITLE WAS 0 IN EVERY PLAN BECAUSE ITS MANDATE LIVED IN DEAD CODE. The plan-card image names AND the CivitAI post title both silently fell back (the card to 'Image 1', CivitAI to the prompt's first words); the fix is to put a load-bearing AI rule in the ALWAYS-SENT Tier-0 (assistant.py TIER0_SYSTEM_PROMPT / _TAIL) or a fetched file, never in the dead SYSTEM_PROMPT/ACTION_INSTRUCTIONS block (seen live 2026-11-26).**
+- **A BRITTLE 'Selected concept' PARSER SILENTLY FELL BACK TO 'Image 1'. The AI writes the name with a colon OR an em dash, singular OR plural, bold or not; a colon-only regex misses most of them.**
 - **A build-verify marker quoting the exact instruction line you reworded fails the bundle gate - a '1 MARKER MISSING' result is a STALE MARKER, not a stale build; update the marker in the same pass (recurred 2026-11-25)**
 - **A persistent build from a parallel session on the same repo can delete and recreate the exe in dist mid-task and collide on the _internal flatten - check background_process list before starting a build and after any 'exe missing' observation**
 - **CLEAR THE BUILD LOG BEFORE WATCHING FOR THE TERMINAL RESULT LINE - a rebuild that reuses the same build_report.log lets the watcher read the PREVIOUS build's RESULT and return early (seen live 2026-11-25, twice).**
