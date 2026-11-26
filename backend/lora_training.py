@@ -254,10 +254,17 @@ def build_train_command(uploaded_names: list[str], lora_name: str, caption: str)
         parts.append(f'cp {shlex.quote(f"/ComfyUI/input/{uname}")} {shlex.quote(f"/tmp/train_dataset/{base}{ext}")}')
         parts.append(f'printf \'%s\\n\' {shlex.quote(cap)} > {shlex.quote(f"/tmp/train_dataset/{base}.txt")}')
     parts.append("cd /ai-toolkit")
-    parts.append("python run.py /tmp/train_config.yaml")
+    # Use python3: the bootstrap installs every dependency with python3's pip,
+    # and bare `python` may not exist on the pod image (its absence made the
+    # trainer fail instantly and silently — fix 2026-11-26).
+    parts.append("python3 run.py /tmp/train_config.yaml")
+    dest = shlex.quote(f"/ComfyUI/output/{lora_name}.safetensors")
+    # Copy the finished LoRA into ComfyUI's output. Try the run's own folder
+    # first; then sweep the whole output tree with find (a stepped save file
+    # carries a step suffix, e.g. <name>_000000500.safetensors).
     parts.append(
-        f"cp output/{shlex.quote(lora_name)}/*.safetensors {shlex.quote(f'/ComfyUI/output/{lora_name}.safetensors')}"
-        f" || cp output/**/{shlex.quote(lora_name)}*.safetensors {shlex.quote(f'/ComfyUI/output/{lora_name}.safetensors')}"
+        f"cp output/{shlex.quote(lora_name)}/*.safetensors {dest}"
+        f" || find /ai-toolkit/output -name {shlex.quote(lora_name + '*.safetensors')} -exec cp {{}} {dest} \\;"
     )
     return " && ".join(parts)
 
@@ -304,7 +311,7 @@ def build_training_bootstrap() -> str:
         # ai-toolkit (the trainer).
         'python3 /tmp/pod_status.py stage "Installing the LoRA trainer (ai-toolkit)" 2>/dev/null || true',
         "if [ ! -d /ai-toolkit ]; then timeout 300 git clone --depth 1 https://github.com/ostris/ai-toolkit /ai-toolkit || echo '[bootstrap] WARNING: ai-toolkit clone FAILED'; fi",
-        "if [ -d /ai-toolkit ]; then cd /ai-toolkit && timeout 900 pip install -q -r requirements.txt || echo '[bootstrap] WARNING: ai-toolkit pip FAILED (training will report the error)'; fi",
+        "if [ -d /ai-toolkit ]; then cd /ai-toolkit && (timeout 900 pip install -q -r requirements.txt && echo '[bootstrap] ai-toolkit pip OK' || echo '[bootstrap] WARNING: ai-toolkit pip FAILED (training will report the error)'); fi",
         # DIAGNOSTIC (fix 2026-11-26): record whether the trainer entrypoint
         # exists, so a failed clone is visible in the bootstrap log.
         'if [ -f /ai-toolkit/run.py ]; then echo "[bootstrap] ai-toolkit run.py present"; else echo "[bootstrap] WARNING: /ai-toolkit/run.py is MISSING — the clone failed"; fi',
@@ -577,7 +584,7 @@ async def _drive_training(run_id: str, photos: list[str], name: str, trigger: st
             tail = str(st.get("log_tail") or "")
             new_line = tail.strip().splitlines()[-1][:200] if tail.strip() else ""
             prog = _progress_from_log(tail)
-            fields: dict[str, Any] = {"log_tail": tail[-4000:]}
+            fields: dict[str, Any] = {"log_tail": tail[-8000:]}
             if prog:
                 fields["progress"] = prog
             if new_line and new_line != last_line:
@@ -591,7 +598,7 @@ async def _drive_training(run_id: str, photos: list[str], name: str, trigger: st
                 # real error (bad config, missing dep, gated model) never reached
                 # the dashboard log. Log the last lines of the trainer log so the
                 # reason is readable from the log alone.
-                _lines = [ln for ln in tail.strip().splitlines() if ln.strip()][-18:]
+                _lines = [ln for ln in tail.strip().splitlines() if ln.strip()][-40:]
                 if _lines:
                     logger.info("[LoRATrain] Run %s trainer exited — last %d log line(s):\n%s", run_id, len(_lines), "\n".join(_lines))
                 break
@@ -651,7 +658,7 @@ async def _drive_training(run_id: str, photos: list[str], name: str, trigger: st
         try:
             with _runs_lock:
                 _t = (_runs.get(run_id) or {}).get("log_tail") or ""
-            _lines = [ln for ln in _t.strip().splitlines() if ln.strip()][-18:]
+            _lines = [ln for ln in _t.strip().splitlines() if ln.strip()][-40:]
             if _lines:
                 logger.info("[LoRATrain] Run %s log tail on failure:\n%s", run_id, "\n".join(_lines))
         except Exception:

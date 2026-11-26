@@ -741,7 +741,7 @@ def cmd_server():
                 # download logs — so nothing is ever hidden from diagnosis.
                 import glob
                 parts = []
-                for path in ["/tmp/bootstrap.log", "/tmp/comfyui.log"] + sorted(glob.glob("/tmp/dl_*.log")):
+                for path in ["/tmp/bootstrap.log", "/tmp/comfyui.log", "/tmp/train.log"] + sorted(glob.glob("/tmp/dl_*.log")):
                     try:
                         with open(path, "rb") as f:
                             parts.append(b"===== " + path.encode() + b" =====\n" + f.read()[-6000:])
@@ -857,10 +857,10 @@ def cmd_server():
                 tail = ""
                 try:
                     with open("/tmp/train.log", "r", errors="replace") as f:
-                        tail = "".join(f.readlines()[-40:])
+                        tail = "".join(f.readlines()[-80:])
                 except Exception:
                     tail = ""
-                data = _json.dumps({"running": running, "done": done, "log_tail": tail[-4000:]}).encode()
+                data = _json.dumps({"running": running, "done": done, "log_tail": tail[-8000:]}).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
@@ -955,11 +955,23 @@ def cmd_server():
                         # into a path. The command itself is app-generated.
                         with open("/tmp/train_config.yaml", "w") as f:
                             f.write(config_yaml)
+                        # REDIRECT FIX (2026-11-26, seen live): a trailing
+                        # `> /tmp/train.log 2>&1` binds to the LAST command of the
+                        # `&&` chain ONLY — so the trainer's own output went to the
+                        # status server's /dev/null and the REAL error was lost
+                        # (the log held just the final cp error). Wrapping the WHOLE
+                        # command in a brace group makes the redirect capture every
+                        # step: the photo copies, the cd, run.py, and the final copy.
+                        # The interpreter line records which python exists so a
+                        # missing `python` shows up instead of failing silently.
                         wrapper = (
                             "#!/bin/bash\n"
                             "rm -f /tmp/train_done /tmp/train_running\n"
                             "touch /tmp/train_running\n"
-                            f"{train_cmd} > /tmp/train.log 2>&1\n"
+                            "{\n"
+                            "echo \"[train] python: $(command -v python || echo MISSING) | python3: $(command -v python3 || echo MISSING)\"\n"
+                            f"{train_cmd}\n"
+                            "} > /tmp/train.log 2>&1\n"
                             "rc=$?\n"
                             "rm -f /tmp/train_running\n"
                             "touch /tmp/train_done\n"
