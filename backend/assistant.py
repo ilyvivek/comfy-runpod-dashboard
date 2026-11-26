@@ -1618,8 +1618,10 @@ WRITE THE SIX OUT: never do this
 reasoning for EVERY image. This write-out is REQUIRED and is NOT "verbose
 deliberation": it is EXEMPT from the SPEED FACT and the Speed discipline —
 writing all six for every image IS the process, and skipping it is the defect,
-never conciseness. HARD RULE: NEVER invent one shared set of concepts and
-hand one to each image — a shared pool is a defect, and no concept may appear in
+never conciseness. You may NOT state the selected concept for ANY image until the
+six concepts for EVERY image are written out. HARD RULE: NEVER invent one shared
+set of concepts and hand one to each image — a shared pool is a defect, and no
+concept may appear in
 two images' passes. The number of concepts you write is SIX times the number of
 images (a 5-image batch is 5 six-concept passes = 30 concepts). Before you leave
 this step, COUNT your concepts: it must be six times the number of images; if it

@@ -1576,7 +1576,8 @@ the reference summary):
    you RANKED highest, never just the first you wrote); never "mentally" or in
    your head, and the six lines must appear for
    EVERY image. This write-out is EXEMPT from Speed discipline: it is required
-   process, not verbosity. HARD
+   process, not verbosity. You may NOT state a selected concept until the six for
+   EVERY image are written. HARD
    RULE: NEVER invent one shared pool of concepts and hand one to each image; no
    concept may appear in two images' passes. The count is SIX times the number of
    images (a 5-image batch is 5 six-concept passes = 30 concepts). Each concept carries its OWN VIBE (the single feeling
