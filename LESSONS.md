@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-25** - REPORTS VERIFICATION AND THE SIX-CONCEPTS-PER-IMAGE MANDATE (Verified the pending reports (six flipped to FIXED on live evidence) and fixed the six-concepts-per-image rule in two instruction-only passes: first made it register, then required the six written out one line each with a discard line and forbade doing it mentally.)
 - **2026-11-25** - THE DEAD-CODE post_title ROUND (Plan-card names and CivitAI titles came from a mandate in dead code; moved post_title into the always-sent Tier-0 and hardened the card name parser; real cost $0.116133 / 65 steps / 97.6% cache hit)
 - **2026-11-25** - OPEN-REPORTS ROUND - hardcore expectation + result-card images (Added the clause 'and hardcore sexual content, not only softcore posing' to the round-1 concept-pass expectation in 6 places; fixed the Current Generations result card (append to a connected container, re-scroll on image load, thumb/full/retry fallback, cache-buster) and a dead panel CSS selector. Commit 2d1d4f8; exe verified ALL MARKERS.)
 - **2026-11-25** - THE ATTACHMENT OVERHAUL (Built the chat-attachment overhaul: + nested menu, tray with chat-unique numbering that moves into the sent message, vision warning re-evaluated on model switch, multi-image saved references as ONE attachment, save-from-viewer on top, gallery picker; removed audio muxing; restricted reference uses to those actually supported (Krea-2 image uses + MiniMax H3 video uses).)
@@ -64,6 +65,9 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **A RULE THE MODEL STATES BUT DOES NOT EXECUTE NEEDS A WRITE-OUT REQUIREMENT, NOT JUST A STATEMENT - the agent named '6 concepts per image = 30' then wrote five and claimed it did the rest 'mentally'**
+- **The six-concept pass is PER IMAGE, never one shared pool for the whole batch**
+- **Reports verification: the PNG image path is clean (0 404s) but the thumb URL is built for every output file including .mp4, so video tiles 404**
 - **POST_TITLE WAS 0 IN EVERY PLAN BECAUSE ITS MANDATE LIVED IN DEAD CODE. The plan-card image names AND the CivitAI post title both silently fell back (the card to 'Image 1', CivitAI to the prompt's first words); the fix is to put a load-bearing AI rule in the ALWAYS-SENT Tier-0 (assistant.py TIER0_SYSTEM_PROMPT / _TAIL) or a fetched file, never in the dead SYSTEM_PROMPT/ACTION_INSTRUCTIONS block (seen live 2026-11-26).**
 - **A BRITTLE 'Selected concept' PARSER SILENTLY FELL BACK TO 'Image 1'. The AI writes the name with a colon OR an em dash, singular OR plural, bold or not; a colon-only regex misses most of them.**
 - **A build-verify marker quoting the exact instruction line you reworded fails the bundle gate - a '1 MARKER MISSING' result is a STALE MARKER, not a stale build; update the marker in the same pass (recurred 2026-11-25)**
@@ -375,3 +379,7 @@ WHAT COULD HAVE BEEN OPTIMIZED
 THE MEASURE: 65 steps, $0.116133, In 246,749, Cache R 10,044,928, Cache W 0, Out 22,387, Reason 71,421, 97.6% cache hit.
 
 REAL COST: $0.116133 / 65 steps / 97.6% cache hit (user-supplied).
+
+
+## 2026-11-25 - REPORTS VERIFICATION AND THE SIX-CONCEPTS-PER-IMAGE MANDATE
+
