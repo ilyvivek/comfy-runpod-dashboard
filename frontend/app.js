@@ -8798,6 +8798,15 @@ function initGpuOrderWindow() {
     if (ov) ov.addEventListener("click", (e) => { if (e.target === ov) ov.hidden = true; });
 }
 
+/* Scroll the ACTUAL scroll container to its newest card (report "Image display
+   issues pt 2"): the destination is often a gen-block, which is not scrollable,
+   so the newest result could sit below the fold. Shared so the panel can also be
+   re-scrolled once a result image finishes loading and grows its card. */
+function scrollGenPanelToBottom(box, panelList) {
+    const scroller = (panelList && (box === panelList || panelList.contains(box))) ? panelList : box;
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+}
+
 function appendInlineImageCards(files, imageIds) {
     // CURRENT GENERATIONS PANEL (user request 2026-11-24): a finished result
     // belongs with its generation in the panel, not in the chat transcript.
@@ -8807,7 +8816,10 @@ function appendInlineImageCards(files, imageIds) {
         ? activeGenBlock
         : ((genPanelActive() && panelList) ? panelList : $("assistant-messages"));
     if (!box || !Array.isArray(files) || !files.length) return;
-    if (box === panelList) openGenPanel();
+    // The panel owns these cards: open it whenever the destination is the panel
+    // or lives inside it, so a finished result can never be appended into a
+    // hidden panel (report "Not showing images still", 2026-11-25).
+    if (panelList && (box === panelList || panelList.contains(box))) openGenPanel();
     // SHORT IMAGE ID IN THE CAPTION (user request 2026-11-02): when the
     // generation carried experiment tags the backend assigns a 4-character
     // image ID and broadcasts it alongside the file list, in the SAME order
@@ -8844,14 +8856,32 @@ function appendInlineImageCards(files, imageIds) {
             // LOAD THE RESULT IMMEDIATELY (report "Image display issues pt 2"):
             // the small cached thumbnail paints at once; lazy-loading could leave
             // the just-finished image as an empty card until it happened to
-            // scroll into view. Fall back to the full file if the thumbnail
-            // request fails, so the card is never left blank.
+            // scroll into view. Then fall back to the full file, then retry once
+            // with a fresh URL, so a failed or stale first fetch can never leave
+            // the card permanently blank (report "Not showing images still").
             const thumbSrc = thumbUrlFromPath(path);
-            img.src = thumbSrc || url;
-            if (thumbSrc) {
-                img.onerror = () => { img.onerror = null; img.src = url; };
-            }
+            let triedFull = false;
+            let triedRetry = false;
+            img.onerror = () => {
+                if (!triedFull) {
+                    triedFull = true;
+                    img.src = url;                       // full-resolution fallback
+                    return;
+                }
+                if (!triedRetry) {
+                    triedRetry = true;
+                    const base = thumbSrc || url;
+                    img.src = base + (base.indexOf("?") >= 0 ? "&" : "?") + "r=" + Date.now();
+                    return;
+                }
+                img.onerror = null;                      // give up; the caption still shows
+            };
+            // RE-SCROLL WHEN THE IMAGE ARRIVES (report "Not showing images
+            // still"): the card grows when the image loads, so the panel must be
+            // scrolled again or the newest result sits below the fold.
+            img.addEventListener("load", () => { scrollGenPanelToBottom(box, panelList); });
             img.addEventListener("click", () => { openViewerByFilename(name).catch(() => {}); });
+            img.src = thumbSrc || url;
             card.appendChild(img);
         }
         const cap = document.createElement("div");
@@ -8947,8 +8977,11 @@ function appendInlineImageCards(files, imageIds) {
         row.appendChild(menu);
         // Group the result image into the current generation block when one is
         // active (UI refinement 2026-09-26) so plan → progress → image read as
-        // ONE discrete generation.
-        (activeGenBlock || box).appendChild(row);
+        // ONE discrete generation. Append to `box` — the container that was
+        // checked for being connected — so a card can NEVER be placed into a
+        // detached generation block and left invisible (report "Not showing
+        // images still", 2026-11-25).
+        box.appendChild(row);
         // INCLUDE IMAGES IN MESSAGES (user request 2026-09-27): remember this
         // conversation's generated images (name + URL) so the option can attach
         // them without a gallery lookup.
@@ -8958,11 +8991,7 @@ function appendInlineImageCards(files, imageIds) {
         added += 1;
     }
     if (!added) return;
-    // Scroll the ACTUAL scroll container to the newest card (report "Image
-    // display issues pt 2"): `box` is often the gen-block, which is not
-    // scrollable, so the newest result could sit below the fold.
-    const scroller = (panelList && (box === panelList || panelList.contains(box))) ? panelList : box;
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    scrollGenPanelToBottom(box, panelList);
     // If the user is looking at another view, flag the chat rail button.
     const chatView = $("view-chat");
     if (chatView && !chatView.classList.contains("active")) {

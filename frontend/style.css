@@ -2631,10 +2631,14 @@ body.resizing .topbar { transition: none; }
 #chat-gen-list > .gen-block,
 #chat-gen-list > .action-card,
 #chat-gen-list > .gen-progress-card,
-#chat-gen-list > .msg-image {
+#chat-gen-list > .msg-image-row {
     max-width: 100%;
     align-self: stretch;
 }
+/* The result card is wrapped in a .msg-image-row (with the action menu beside
+   it), so the ROW — not the card — is the panel's direct child. The old
+   `> .msg-image` selector never matched and left the row unconstrained. */
+#chat-gen-list .msg-image-row { max-width: 100%; }
 #chat-gen-list .gen-progress-card { max-width: 100%; }
 #chat-gen-list .gen-block { max-width: 100%; }
 @media (max-width: 1799px) {
