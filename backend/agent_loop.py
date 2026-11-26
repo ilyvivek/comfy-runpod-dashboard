@@ -1848,6 +1848,9 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         if not isinstance(entries, list) or not entries:
             raise RuntimeError("generate_training_set needs a non-empty 'entries' list of coverage shots.")
         group = str(action.get("group") or action.get("experiment_group") or "").strip()
+        # LORA TRAINING-SET MARKER (user decision 2026-11-26): every image this
+        # action queues is tagged so the gallery's "LoRA Training" tab can show it.
+        _tset_group = group or "training"
         base_seed = action.get("base_seed")
         added = 0
         for i, entry in enumerate(entries):
@@ -1868,6 +1871,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             role = str(entry.get("role") or entry.get("shot") or f"shot-{i + 1}").strip()
             intent = str(entry.get("intent") or entry.get("caption") or role).strip()
             params["intent"] = intent
+            params["training_set"] = _tset_group
             if group:
                 params["experiment_group"] = group
                 params["experiment_role"] = "variant"

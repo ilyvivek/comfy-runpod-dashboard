@@ -3877,8 +3877,9 @@ customization options — it must NOT invent a definition and emit the action
 straight away. It presents the FULL list of options in ONE message and asks the
 user to give a value for each, or to say "you decide" for any they want the AI to
 choose. The options DIFFER by kind. A CHARACTER (a locked person) uses: name,
-gender, race/ethnicity, skin tone, build, hair color, eye color, age, and height.
-There is NO hair style — hair is dynamic. A BODY TYPE (a locked physique with a
+gender, nationality, race/ethnicity, skin tone, hair color, eye color, age, and
+height. There is NO hair style (hair is dynamic) and NO build — a character's
+physique comes ONLY from its trained LoRA. A BODY TYPE (a locked physique with a
 free person) uses ONLY: a descriptive label/name, gender, and the EIGHT physique
 attributes — arms, breasts, waist, back, glutes, thighs, hamstrings, and calves.
 A body type does NOT have a race/ethnicity, skin tone, hair color, eye color,
@@ -3893,8 +3894,9 @@ FILL IN EVERY ATTRIBUTE (HARD RULE, user mandate 2026-09-27): a created
 character or body type MUST carry a value for EVERY attribute — never leave one
 blank. A user-given value is used verbatim; a "you decide" (or delegated) value
 is chosen as a specific, coherent value that fits the rest of the definition. A
-CHARACTER's attributes are name, gender, race/ethnicity, skin tone, build, hair
-color, eye color, age, and height. A BODY TYPE's attributes are its descriptive
+CHARACTER's attributes are name, gender, nationality, race/ethnicity, skin tone,
+hair color, eye color, age, and height (never a physique or build). A BODY TYPE's
+attributes are its descriptive
 label/name, its gender, and the EIGHT physique attributes (arms, breasts, waist,
 back, glutes, thighs, hamstrings, calves) — the AI writes a specific, coherent
 description for EACH of the eight, and never adds a person attribute to a body
@@ -4098,11 +4100,10 @@ THE WORKFLOW (one conversation with the user):
    create_body_type, or list_characters / list_body_types to reuse one) and carry
    its id to the end.
 2. GATHER WHAT THE SET NEEDS FIRST. For a character, collect EVERY identity
-   attribute before generating anything: name, gender, race, skin tone, age
-   (adult), height, build, hair color, hair style, eye color, face details, and the
-   body/physique details; plus the signature look, any must-keep marks (tattoos,
-   piercings, beauty marks — anything present in EVERY image becomes part of the
-   trigger), and the NSFW specifics the LoRA must reproduce. For a body type,
+   attribute before generating anything: name, gender, nationality, race, skin
+   tone, hair color, eye color, age (adult), and height; plus any must-keep marks
+   (tattoos, piercings, beauty marks — anything present in EVERY image becomes part
+   of the trigger), and the NSFW specifics the LoRA must reproduce. For a body type,
    collect the eight physique attributes. Ask ONCE, up front — the same answers
    drive the record AND every training image.
 3. GENERATE THE TRAINING IMAGES WITH COVERAGE. Use the SAME model you would use

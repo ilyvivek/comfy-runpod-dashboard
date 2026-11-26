@@ -3739,8 +3739,9 @@ customization options — do NOT invent a definition and emit the action straigh
 away. Present the FULL list of options in ONE message and ask the user to give a
 value for each, or to say "you decide" for any they want you to choose. The
 options DIFFER by kind. A CHARACTER (a locked person) uses: name, gender,
-race/ethnicity, skin tone, build, hair color, eye color, age, and height. There
-is NO hair style — hair is dynamic. A BODY TYPE (a locked physique with a free
+nationality, race/ethnicity, skin tone, hair color, eye color, age, and height.
+There is NO hair style (hair is dynamic) and NO build — a character's physique
+comes ONLY from its trained LoRA. A BODY TYPE (a locked physique with a free
 person) uses ONLY: a descriptive label/name, gender, and the EIGHT physique
 attributes — arms, breasts, waist, back, glutes, thighs, hamstrings, and calves.
 A body type does NOT have a race/ethnicity, skin tone, hair color, eye color,
@@ -3755,8 +3756,9 @@ FILL IN EVERY ATTRIBUTE (HARD RULE, user mandate 2026-09-27): a created
 character or body type MUST carry a value for EVERY attribute — never leave one
 blank. If the user gave a value, use it verbatim. If the user said "you decide"
 (or delegated), choose a specific, coherent value that fits the rest of the
-definition. A CHARACTER's attributes are name, gender, race/ethnicity, skin
-tone, build, hair color, eye color, age, and height. A BODY TYPE's attributes are
+definition. A CHARACTER's attributes are name, gender, nationality, race/ethnicity,
+skin tone, hair color, eye color, age, and height (never a physique or build). A
+BODY TYPE's attributes are
 its descriptive label/name, its gender, and the EIGHT physique attributes (arms,
 breasts, waist, back, glutes, thighs, hamstrings, calves) — write a specific,
 coherent description for EACH of the eight, and never add a person attribute
@@ -6451,6 +6453,12 @@ async def chat_stream(
         *_hist,
         {"role": "user", "content": _build_user_content(user_text, image_data)},
     ]
+    # BATCHED VISION / GRACEFUL PROVIDER FALLBACK (user decision 2026-11-26): keep
+    # the image message's index and its image list so a provider that rejects a
+    # large image payload can be retried with fewer images.
+    _image_msg_index = len(messages) - 1
+    _images_for_this_call = list(image_data) if isinstance(image_data, list) else ([image_data] if image_data else [])
+    _reduced_images = False
     # PROMPT VIEWER (user request 2026-09-26): a human label for EVERY message,
     # aligned 1:1 with `messages`, so the dashboard can show the exact prompt as
     # collapsible, named pieces. Kept in lockstep with every append below.
@@ -6525,6 +6533,25 @@ async def chat_stream(
                         body = (await resp.aread()).decode("utf-8", "replace")
                         logger.error("[Assistant] OpenRouter returned HTTP %d (expected 200). Body: %s", resp.status_code, body[:800])
                         _record_call_usage({"error": body[:300]}, _selection_info, attempt=attempt, turn_id=_turn_id, latency_ms=int((time.monotonic() - _t0) * 1000), stream=True, image_count=_image_count, status="error", error=f"HTTP {resp.status_code}")
+                        # GRACEFUL VISION FALLBACK (user decision 2026-11-26): a
+                        # provider can reject a large image payload (seen live: HTTP
+                        # 404 from one provider on a big training-set audit). Retry
+                        # ONCE with fewer images before giving up, and say so plainly
+                        # if it still fails — never leave the audit dead with a raw
+                        # provider code.
+                        if _images_for_this_call and len(_images_for_this_call) > 1 and not _reduced_images:
+                            _reduced_images = True
+                            _images_for_this_call = _images_for_this_call[: max(1, len(_images_for_this_call) // 2)]
+                            messages[_image_msg_index]["content"] = _build_user_content(user_text, _images_for_this_call)
+                            logger.warning("[Assistant] Vision provider error HTTP %d — retrying with %d image(s).", resp.status_code, len(_images_for_this_call))
+                            attempt -= 1
+                            continue
+                        if _images_for_this_call:
+                            raise RuntimeError(
+                                f"The image provider rejected the attached pictures (HTTP {resp.status_code}). "
+                                "Attach fewer pictures at a time (about 6) and ask again, or pick a different "
+                                "assistant provider in the settings."
+                            )
                         raise RuntimeError(f"OpenRouter error {resp.status_code}: {body[:300]}")
                     reply_parts: list[str] = []
                     reasoning_parts: list[str] = []

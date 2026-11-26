@@ -2580,6 +2580,18 @@ async def generate(req: GenerateRequest) -> dict[str, Any]:
                         write_intent_metadata(Path(_p), _intent)
                 except Exception as exc:
                     logger.warning("[Server] Could not write experiment intent into the image metadata: %s", exc)
+            # LORA TRAINING-SET MARKER (user decision 2026-11-26): images made by
+            # the generate_training_set action are tagged so the gallery can show
+            # them under its "LoRA Training" tab.
+            _training_set = str(params.get("training_set") or "").strip()
+            if _training_set:
+                try:
+                    from backend.image_metadata import write_training_set_metadata
+                    for _p in saved:
+                        write_training_set_metadata(Path(_p), _training_set)
+                    logger.info("[Server] Marked %d training-set image(s) (group '%s').", len(saved), _training_set)
+                except Exception as exc:
+                    logger.warning("[Server] Could not write the training-set marker into the image metadata: %s", exc)
             # CIVITAI POST TITLE (user decision 2026-11-24): the AI puts a few
             # words on every generation step. Write them into each saved PNG so
             # the Civitai upload button can type the real title into the post
@@ -3230,17 +3242,34 @@ class AssistantChatRequest(BaseModel):
     # to this turn — [{number, filename, kind}]. The app tells the AI which number
     # is which file so the user's "image 1" is unambiguous.
     attachments: list[dict[str, Any]] = Field(default_factory=list)
+    # PRIOR-TURN ATTACHMENTS (user decision 2026-11-26): every picture/clip sent
+    # earlier in this chat, each still carrying its chat-unique number. Without
+    # this, a later turn had NO filename for an earlier picture, so the AI GUESSED
+    # one, image_metadata returned empty, and it could not set a face_reference —
+    # the identity drifted. With it, the AI can name any earlier file by number.
+    chat_attachments: list[dict[str, Any]] = Field(default_factory=list)
 
 
-def _with_attachment_numbers_note(message: str, attachments: list) -> str:
+# BATCHED VISION (user decision 2026-11-26): at most this many attached pictures
+# are sent to the model as pixels in ONE request. A large training set sent at
+# once made a vision provider return HTTP 404 and killed the audit; a small batch
+# keeps each request safe, and the AI audits the rest in follow-up batches.
+VISION_ATTACH_MAX = 6
+
+
+def _with_attachment_numbers_note(message: str, attachments: list, prior_attachments: list | None = None) -> str:
     """Prepend the number→file map so the AI can line up "image 1" correctly.
 
     USER MANDATE (2026-11-25): every attachment carries a chat-unique number, and
     the user may refer to a picture by that number. The AI must see which number
     is which file so it can decide how to use each one.
+    PRIOR-TURN ATTACHMENTS (user decision 2026-11-26): a picture attached in an
+    EARLIER message keeps its number, so its filename is listed here too — that is
+    how the AI can fetch image_metadata for it later (it never has to guess).
     """
-    lines: list[str] = []
-    for a in (attachments or []):
+    merged: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    for a in list(attachments or []) + list(prior_attachments or []):
         if not isinstance(a, dict):
             continue
         n = a.get("number")
@@ -3249,19 +3278,40 @@ def _with_attachment_numbers_note(message: str, attachments: list) -> str:
             one = str(a.get("filename") or "").strip()
             names = [one] if one else []
         names = [str(x).strip() for x in names if str(x).strip()]
-        kind = str(a.get("kind") or "image")
         if n is None or not names:
             continue
-        lines.append(f"  {n} = {', '.join(names)} ({kind})")
-    if not lines:
+        key = str(n)
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append((key, ", ".join(names), str(a.get("kind") or "image")))
+    if not merged:
         return message
+    # CURRENT-TURN numbers: a picture attached THIS turn is shown to the model as
+    # pixels; an earlier one is listed by name only.
+    current: set[str] = set()
+    for a in (attachments or []):
+        if isinstance(a, dict) and a.get("number") is not None:
+            current.add(str(a.get("number")))
+    merged.sort(key=lambda t: (int(t[0]) if t[0].isdigit() else 0))
+    lines = [
+        f"  {n} = {names} ({kind})" + ("" if n in current else " (from an earlier message)")
+        for n, names, kind in merged
+    ]
     note = (
         "[ATTACHMENTS ARE NUMBERED FOR THIS CHAT. The user may refer to a picture by its number "
-        "(e.g. \"image 1\"). The attached files, by number:\n" + "\n".join(lines) +
+        "(e.g. \"image 1\"). Every file attached in this chat, by number:\n" + "\n".join(lines) +
         "\nWhen you plan a generation, set reference_image (start from it), face_reference (swap its "
         "face) or control_reference (match its pose) in your action to the FILENAME of the attachment "
-        "you mean. The numbers stay the same for the whole chat.]"
+        "you mean. The numbers stay the same for the whole chat, so you can name a file attached in "
+        "an earlier message by its number.]"
     )
+    current_images = sum(1 for n, _names, kind in merged if n in current and kind != "video")
+    if current_images > VISION_ATTACH_MAX:
+        note += (
+            f"\n[Only the first {VISION_ATTACH_MAX} pictures attached to this message are shown to you "
+            f"as pixels. To audit the rest, ask the user to attach the next batch.]"
+        )
     return f"{message}\n\n{note}"
 
 
@@ -3315,6 +3365,17 @@ def _vision_image_data(attachments: list, extra_names: list) -> list[str]:
             out.append(f"data:{mime};base64,{_b64.b64encode(p.read_bytes()).decode('ascii')}")
         except OSError:
             continue
+    # BATCHED VISION (user decision 2026-11-26): never send an unbounded image
+    # payload to the provider — a large set returned HTTP 404 from one provider
+    # and killed the audit. Only the first VISION_ATTACH_MAX pictures ride this
+    # request; the attachment note tells the AI how many are shown so it asks the
+    # user for the next batch.
+    if len(out) > VISION_ATTACH_MAX:
+        logger.warning(
+            "[Server] Vision attachments capped at %d (had %d) — the audit proceeds in batches.",
+            VISION_ATTACH_MAX, len(out),
+        )
+        out = out[:VISION_ATTACH_MAX]
     return out
 
 
@@ -3429,7 +3490,7 @@ async def assistant_chat(req: AssistantChatRequest) -> dict[str, Any]:
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
-        _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.attachments), req.attachments)
+        _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.attachments), req.attachments, req.chat_attachments)
         _image_data = req.image_data or _vision_image_data(req.attachments, [])
         result = await assistant_reply(_msg, req.history, req.ui_state, _image_data)
     except RuntimeError as exc:
@@ -3455,7 +3516,7 @@ async def assistant_chat_stream(req: AssistantChatRequest) -> StreamingResponse:
         # (e.g. "K7F2 was better") into full image descriptions for the AI.
         # _with_attached_image_context appends the experiment context of the
         # images attached via the "Include images in messages" option.
-        _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.attachments), req.attachments)
+        _msg = _with_attachment_numbers_note(_with_reference_image_note(_with_character_refs(_with_attached_image_context(_with_experiment_refs(req.message.strip()), req.image_filenames)), req.attachments), req.attachments, req.chat_attachments)
         _image_data = req.image_data or _vision_image_data(req.attachments, [])
         async for evt in chat_stream(_msg, req.history, req.ui_state, _image_data):
             yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
@@ -3661,6 +3722,10 @@ class AgentRunStartRequest(BaseModel):
     # ATTACHMENTS (user mandate 2026-11-25): the numbered pictures/clips attached
     # to this run — [{number, filename, kind}], so the AI can name a file it wants.
     attachments: list[dict[str, Any]] = Field(default_factory=list)
+    # PRIOR-TURN ATTACHMENTS (user decision 2026-11-26): every picture/clip sent
+    # earlier in this chat, each still carrying its chat-unique number, so the
+    # agent can name an earlier file by number instead of guessing it.
+    chat_attachments: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class AgentApprovalRequest(BaseModel):
@@ -3707,7 +3772,7 @@ async def agent_start(req: AgentRunStartRequest) -> dict[str, Any]:
                 _face_reference,
             )
     result = await start_agent_run(
-        _with_attachment_numbers_note(req.goal, req.attachments), req.plan, req.messages,
+        _with_attachment_numbers_note(req.goal, req.attachments, req.chat_attachments), req.plan, req.messages,
         user_gpu_id=req.user_gpu_id,
         use_baked_image=req.use_baked_image,
         strict_gpu=req.strict_gpu,
@@ -5219,6 +5284,12 @@ def _output_entry(f: Path) -> dict[str, Any]:
                 entry["feedback"] = meta["feedback"]
             if meta.get("post_title"):
                 entry["post_title"] = meta["post_title"]
+            # LORA TRAINING GALLERY TAB (user decision 2026-11-26): images made by
+            # the generate_training_set action carry a marker so the gallery can
+            # show them under its own tab.
+            if meta.get("training_set"):
+                entry["training"] = True
+                entry["training_group"] = meta["training_set"]
         except Exception:
             pass
     return entry

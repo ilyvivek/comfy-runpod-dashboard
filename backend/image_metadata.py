@@ -221,6 +221,26 @@ def read_post_title_metadata(path: Path) -> str | None:
     return str(raw).strip() if raw and str(raw).strip() else None
 
 
+def write_training_set_metadata(path: Path, group: str) -> bool:
+    """Embed a LORA-TRAINING-SET marker into the PNG itself.
+
+    LORA TRAINING GALLERY TAB (user decision 2026-11-26): every image made by
+    the generate_training_set action is tagged so the gallery can show it under
+    a dedicated "LoRA Training" tab. Stored as a plain 'training_set' tEXt chunk
+    holding the set's group id. Returns True on success.
+    """
+    if not group or not str(group).strip():
+        return False
+    return _write_png_text_chunk(path, "training_set", str(group).strip())
+
+
+def read_training_set_metadata(path: Path, chunks: dict[str, str] | None = None) -> str | None:
+    """Read the 'training_set' chunk embedded in a PNG (if any). None if absent."""
+    chunks = chunks if chunks is not None else _read_png_text_chunks(path)
+    raw = chunks.get("training_set")
+    return str(raw).strip() if raw and str(raw).strip() else None
+
+
 def read_feedback_metadata(path: Path) -> dict[str, Any] | None:
     """Read the 'feedback' JSON chunk embedded in a PNG (if any). None if absent.
 
@@ -257,6 +277,9 @@ def read_gallery_metadata(path: Path) -> dict[str, Any]:
     title = chunks.get("post_title")
     if title and str(title).strip():
         out["post_title"] = str(title).strip()
+    tset = chunks.get("training_set")
+    if tset and str(tset).strip():
+        out["training_set"] = str(tset).strip()
     return out
 
 

@@ -49,6 +49,10 @@ const state = {
     // can line up "image 1" with the right file. Numbers are unique for the whole
     // chat and restart at 1 in a new chat.
     attachments: [],
+    // PRIOR-TURN ATTACHMENTS (user decision 2026-11-26): every attachment sent
+    // this chat, keyed by its chat-unique number, so a later turn can still name
+    // an earlier file (the AI must never guess a filename).
+    chatAttachments: [],
     attachCounter: 0,
     // TOKEN USAGE (Mods_to_make.md line 23, 2026-10-02): exact from OpenRouter.
     chatTokensTotal: 0,
@@ -5179,7 +5183,7 @@ async function resolveOutputUrl(name) {
 
 let galleryItems = [];  // last-loaded /api/outputs list — powers the viewer
 // GALLERY TABS + FAVORITES (Mods_to_make.md lines 25/27, 2026-09-28).
-let galleryTab = "gallery";              // gallery | favorites | experiments | all
+let galleryTab = "gallery";              // gallery | favorites | experiments | training | all
 let galleryFavorites = new Set();        // starred filenames
 let galleryExperimentFiles = new Set();  // filenames that belong to an experiment
 // PAGED GALLERY RENDER (fix 2026-11-25, report "CPU usage"): building a tile
@@ -5220,9 +5224,11 @@ async function refreshGallery() {
         galleryVisible = galleryItems.filter((it) => {
             const isFav = galleryFavorites.has(it.name);
             const isExp = galleryExperimentFiles.has(it.name);
+            const isTrain = !!it.training;
             if (galleryTab === "favorites") return isFav;
             if (galleryTab === "experiments") return isExp;
-            if (galleryTab === "gallery") return !isExp;
+            if (galleryTab === "training") return isTrain;
+            if (galleryTab === "gallery") return !isExp && !isTrain;
             return true;  // "all"
         });
         renderGalleryList();
@@ -10231,6 +10237,7 @@ async function init() {
         state.attachCounter = 0;
         state.attachments = [];
         state.lastSentAttachments = [];
+        state.chatAttachments = [];
         state.referenceImage = "";
         renderAttachTray();
         const _tokEl = $("assistant-token-line");
@@ -12007,6 +12014,11 @@ async function init() {
         // the message with their chat-unique numbers, and the tray clears.
         const sentAttachments = state.attachments.slice();
         state.lastSentAttachments = sentAttachments;
+        // PRIOR-TURN ATTACHMENTS (user decision 2026-11-26): remember every file
+        // sent this chat so a later turn can still name it by number.
+        for (const a of sentAttachments) {
+            if (!state.chatAttachments.some((x) => x.number === a.number)) state.chatAttachments.push(a);
+        }
         renderSentAttachments(userMsg, sentAttachments);
         clearAttachments();
         box.appendChild(userMsg);
@@ -12193,6 +12205,9 @@ async function init() {
                     // and names the FILENAME it wants in its action — the app never
                     // pre-decides a use.
                     ...((state.lastSentAttachments || []).length ? { attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })) } : {}),
+                    // PRIOR-TURN ATTACHMENTS (user decision 2026-11-26): every file
+                    // sent earlier this chat, so the AI can name one by number.
+                    ...((state.chatAttachments || []).length ? { chat_attachments: (state.chatAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })) } : {}),
                 }),
             });
             pendingAssistantImageData = null;
@@ -12578,6 +12593,7 @@ async function init() {
                             // how each is used and names the FILENAME it wants — the
                             // app never pre-decides a use.
                             attachments: (state.lastSentAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
+                            chat_attachments: (state.chatAttachments || []).map((a) => ({ number: a.number, filenames: a.filenames, kind: a.kind })),
                             face_identities: [],
                             // ACTIVE CHARACTER (Stage 5 gap fix, 2026-10-02): the
                             // character the user marked active in the Characters
