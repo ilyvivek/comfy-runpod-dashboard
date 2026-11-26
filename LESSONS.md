@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-26** - SIX-CONCEPTS-PER-IMAGE: CONTRADICTION, EXEMPTION, PREREQUISITE (Three more instruction-only iterations on the six-concepts-per-image rule: removed a self-contradiction I had introduced (six written out vs show only selected), exempted the write-out from the SPEED FACT / Speed discipline / WRITE EACH THING ONCE, and made it a prerequisite (no selected concept until the six for every image are written). Rebuilt and committed each time; the last full run wrote concepts for all five images.)
 - **2026-11-25** - THE JEWELRY SEASONING ROUND (The seasoning round fetched only four named sections, so any [OCCASIONAL] preference stored elsewhere was invisible when seasonings were drawn; a new guidelines_occasional fetcher now returns EVERY [OCCASIONAL] line in the file in one fetch, and the jewelry then rendered with no nudge.; real cost USD 0.167341 / 58 steps / 95.5% cache hit)
 - **2026-11-25** - GENERATION DEAD-TIME SPEEDUPS (warm-pod model cache fills on a clean check; per-pod node-schema and sampler-enum caches; bootstrap starts the model downloads before the ComfyUI fetch; real cost 0.218644 USD / 59 steps / 91.1 percent cache hit)
 - **2026-11-25** - VIEWER STRIP REQUEST FLOOD (The viewer no longer builds the thumbnail strip while it is hidden; it renders only a window of 40 previews either side of the current image and sets loading before src. The gallery grid got the same loading-order fix. The newest image now paints in seconds instead of minutes.)
@@ -68,6 +69,9 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **An edit that puts the reasoning requirement inside the 'in your visible reply' clause creates a self-contradiction the model quotes back - keep the six (reasoning) and the selected concept (visible) in separate clauses**
+- **A rule the model CAN follow but sometimes skips is usually blocked by a CONFLICTING rule (brevity/speed), not by its own wording - find and exempt the conflict before rewording again**
+- **The user can swap the model mid-session (deepseek -> glm-5.3-flash), which confounds any before/after comparison of the same wording**
 - **AN [OCCASIONAL] PREFERENCE OUTSIDE THE SEASONING ROUND'S FETCH SET IS INVISIBLE AT SEASONING TIME - the round named only Genre/Mood/Composition/taste_profile, so the jewelry line in 'Subject & anatomy priorities' was never drawn until the user typed 'follow my jewelry preferences'; pull EVERY [OCCASIONAL] line with one fetcher (guidelines_occasional), never a fixed section list (2026-11-26).**
 - **THE WARM-POD MODEL CACHE WAS FILLED ONLY INSIDE THE 'if missing:' BRANCH - a clean visibility check (the normal case after boot) never recorded the confirmation, so EVERY queued job re-ran the 4-38 s check; record the confirmed set on EVERY passing check (2026-11-26).**
 - **THE BOOTSTRAP LAUNCHED THE MODEL DOWNLOADS AFTER THE ComfyUI TARBALL FETCH - start them right after apt (guard the tarball on main.py, make the git-clone fallback non-destructive) so the ~20 GB download overlaps the fetch and pip (2026-11-26).**
@@ -406,3 +410,7 @@ REAL COST: 0.218644 USD / 59 steps / 91.1 percent cache hit (user-supplied).
 WHAT WENT WELL: one batched diagnosis, one planned edit pass, one build, one commit, no rework; the fix was verified on a real generation (jewelry rendered with no nudge). WHAT COULD HAVE BEEN OPTIMIZED: two turns were spent re-deriving which sections the seasoning round fetches - read the fetch-map round split up front. THE MEASURE: 58 steps, USD 0.167341, In 479164, Cache R 10167552, Cache W 0, Out 21818, Reason 115217, 95.5% cache hit.
 
 REAL COST: USD 0.167341 / 58 steps / 95.5% cache hit (user-supplied).
+
+
+## 2026-11-26 - SIX-CONCEPTS-PER-IMAGE: CONTRADICTION, EXEMPTION, PREREQUISITE
+
