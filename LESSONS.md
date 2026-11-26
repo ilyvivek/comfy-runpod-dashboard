@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-25** - VIEWER STRIP REQUEST FLOOD (The viewer no longer builds the thumbnail strip while it is hidden; it renders only a window of 40 previews either side of the current image and sets loading before src. The gallery grid got the same loading-order fix. The newest image now paints in seconds instead of minutes.)
 - **2026-11-25** - REPORTS VERIFICATION AND THE SIX-CONCEPTS-PER-IMAGE MANDATE (Verified the pending reports (six flipped to FIXED on live evidence) and fixed the six-concepts-per-image rule in two instruction-only passes: first made it register, then required the six written out one line each with a discard line and forbade doing it mentally.)
 - **2026-11-25** - THE DEAD-CODE post_title ROUND (Plan-card names and CivitAI titles came from a mandate in dead code; moved post_title into the always-sent Tier-0 and hardened the card name parser; real cost $0.116133 / 65 steps / 97.6% cache hit)
 - **2026-11-25** - OPEN-REPORTS ROUND - hardcore expectation + result-card images (Added the clause 'and hardcore sexual content, not only softcore posing' to the round-1 concept-pass expectation in 6 places; fixed the Current Generations result card (append to a connected container, re-scroll on image load, thumb/full/retry fallback, cache-buster) and a dead panel CSS selector. Commit 2d1d4f8; exe verified ALL MARKERS.)
@@ -65,6 +66,8 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **VIEWER STRIP FLOOD: renderViewerStrip built an <img> for every library item on every viewer open, even when the strip was hidden, and set loading='lazy' AFTER src (the browser ignores loading set after src) - so the browser fetched ~1485 previews at once and the just-generated image sat queued behind them for minutes (log: 102419 thumb requested 3.5 min after its card was added).**
+- **HIDDEN DOM STILL FETCHES: hiding an element with the hidden attribute/display:none does NOT stop the browser downloading <img> tags inside it - only lazy-loading does, and that is defeated by the loading-after-src order.**
 - **A RULE THE MODEL STATES BUT DOES NOT EXECUTE NEEDS A WRITE-OUT REQUIREMENT, NOT JUST A STATEMENT - the agent named '6 concepts per image = 30' then wrote five and claimed it did the rest 'mentally'**
 - **The six-concept pass is PER IMAGE, never one shared pool for the whole batch**
 - **Reports verification: the PNG image path is clean (0 404s) but the thumb URL is built for every output file including .mp4, so video tiles 404**
@@ -382,4 +385,7 @@ REAL COST: $0.116133 / 65 steps / 97.6% cache hit (user-supplied).
 
 
 ## 2026-11-25 - REPORTS VERIFICATION AND THE SIX-CONCEPTS-PER-IMAGE MANDATE
+
+
+## 2026-11-25 - VIEWER STRIP REQUEST FLOOD
 
