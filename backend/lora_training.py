@@ -410,8 +410,18 @@ async def start_training(
             min_vram_gb=TRAINING_MIN_VRAM_GB,
             bootstrap_override=build_training_bootstrap(),
         )
-        # Record the ACTUAL GPU the ladder chose (for the Characters-page panel).
         _chosen = next((g for g in catalog if g.get("id") == (state.gpu_id or "")), None)
+        # CANCELLED DURING DEPLOY (fix 2026-11-26): if the user cancelled while the
+        # pod was still being deployed, the pod may now exist — terminate it and do
+        # NOT start the driver (otherwise a cancelled run could resume + train).
+        if not _run_is_active(run_id):
+            logger.info("[LoRATrain] Run %s was cancelled during deploy — terminating the just-created pod %s.", run_id, state.pod_id)
+            try:
+                await manager.terminate_pod(reason="training cancelled during deploy")
+            except Exception as exc:
+                logger.warning("[LoRATrain] Run %s post-deploy cancel terminate failed: %s", run_id, exc)
+            return {"ok": False, "error": "Training was cancelled.", "run_id": run_id}
+        # Record the ACTUAL GPU the ladder chose (for the Characters-page panel).
         _set_run(run_id, "launching",
                  pod_id=state.pod_id or "",
                  gpu_label=(_chosen or {}).get("label") or "",
@@ -422,6 +432,10 @@ async def start_training(
         _update_run(run_id, task=task)
         return {"ok": True, "run_id": run_id, "run": _public_run(run)}
     except Exception as exc:
+        # Never overwrite a CANCELLED run with a failure.
+        if not _run_is_active(run_id):
+            logger.info("[LoRATrain] Run %s deploy ended while cancelled — leaving it cancelled.", run_id)
+            return {"ok": False, "error": "Training was cancelled.", "run_id": run_id}
         _set_run(run_id, "failed", error=str(exc), finished_ts=time.time())
         return {"ok": False, "error": str(exc), "run_id": run_id}
 
@@ -475,14 +489,20 @@ async def _drive_training(run_id: str, photos: list[str], name: str, trigger: st
         _update_run(run_id, progress=str(data.get("label") or data.get("stage") or ""))
 
     try:
+        if not _run_is_active(run_id):
+            return  # cancelled before this driver started
         # 1) WAIT for ComfyUI on THIS run's pod. The per-run timeout is the only
         #    boot bound (training pods are kept OFF the global stall machinery),
         #    so a stuck pod is caught here and the run terminates its own pod.
         ready = await manager.wait_until_comfy_ready(timeout=1800.0, on_boot=_on_boot, on_progress=_on_boot_progress)
+        if not _run_is_active(run_id):
+            return  # cancelled while the pod was booting
         if not ready:
             raise RuntimeError("ComfyUI did not become ready on the training pod in time.")
 
         # 2) UPLOAD the photos through ComfyUI's /upload/image.
+        if not _run_is_active(run_id):
+            return
         _set_run(run_id, "uploading", boot_stage="Uploading the photos…")
         base_url = manager.state.proxy_base_url
         if not base_url:
@@ -506,6 +526,8 @@ async def _drive_training(run_id: str, photos: list[str], name: str, trigger: st
         logger.info("[LoRATrain] Run %s: uploaded %d photo(s) to its pod.", run_id, len(uploaded))
 
         # 3) START the trainer through the pod's status server (port 8189).
+        if not _run_is_active(run_id):
+            return
         _set_run(run_id, "training", boot_stage="Training the LoRA…")
         lora_name = name
         config_yaml = build_training_config(lora_name, trigger, steps, caption)
@@ -550,6 +572,8 @@ async def _drive_training(run_id: str, photos: list[str], name: str, trigger: st
                 break
 
         # 5) DOWNLOAD the finished LoRA through ComfyUI's /view.
+        if not _run_is_active(run_id):
+            return
         _set_run(run_id, "downloading", boot_stage="Downloading + saving the finished LoRA…")
         import tempfile
         import urllib.parse
@@ -592,6 +616,11 @@ async def _drive_training(run_id: str, photos: list[str], name: str, trigger: st
         logger.info("[LoRATrain] Run %s DONE: '%s' is in the library (%.140s). Terminating its pod.", run_id, lora_name, lora_url)
         await manager.terminate_pod(reason="training finished")
     except Exception as exc:
+        # A run the user CANCELLED must stay CANCELLED — never overwrite it with a
+        # failure (the cancel terminates the pod, which makes the wait fail).
+        if not _run_is_active(run_id):
+            logger.info("[LoRATrain] Run %s ended while not active (cancelled/finished) — not marking it failed.", run_id)
+            return
         logger.error("[LoRATrain] Run %s FAILED: %s", run_id, exc)
         _set_run(run_id, "failed", error=str(exc), finished_ts=time.time(), boot_stage=f"Failed: {exc}")
         try:

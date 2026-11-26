@@ -3133,7 +3133,13 @@ class RunPodManager:
         measured = getattr(self, "_boot_measured_rate_mbs", 0.0)
         rate = measured if measured > 1.0 else 15.0
         download_secs = total_mb / rate if total_mb else 0.0
-        budget = 180.0 + download_secs
+        # TRAINING PODS GET A 5-MINUTE BASE (user decision 2026-11-26): a training
+        # pod declares NO models, so the download term is 0 and the budget would be
+        # just the 180 s base — too short for a boot that installs ComfyUI + torch
+        # + the trainer. A healthy training pod was killed at 180 s (false "did not
+        # become ready"). Training pods get a 300 s base; generation pods keep 180.
+        base_secs = 300.0 if self._is_training_pod else 180.0
+        budget = base_secs + download_secs
         # Hard ceiling so the budget can never hold a pod forever.
         budget = min(budget, 1500.0)
         timeout = min(timeout, budget)
@@ -3145,8 +3151,8 @@ class RunPodManager:
         # 222 s while still booting. Log BOTH numbers so a future budget
         # mismatch is visible from the log alone.
         logger.info(
-            "[PodManager] Health-checking ComfyUI at %s (dynamic budget %.0f s = 180 s base + %.0f s for %.0f MB of model downloads at %.1f MB/s; caller requested %.0f s)...",
-            self.state.proxy_base_url, timeout, download_secs, total_mb, rate, timeout,
+            "[PodManager] Health-checking ComfyUI at %s (dynamic budget %.0f s = %.0f s base + %.0f s for %.0f MB of model downloads at %.1f MB/s; caller requested %.0f s)...",
+            self.state.proxy_base_url, timeout, base_secs, download_secs, total_mb, rate, timeout,
         )
         if timeout < 900.0:
             logger.warning(
@@ -3171,6 +3177,11 @@ class RunPodManager:
             _fail_threshold_s = _thr_s()
         except Exception:
             _fail_threshold_s = 180.0
+        # TRAINING PODS (user decision 2026-11-26): never record a boot failure
+        # before the training pod's own 5-minute budget — a slow-but-healthy
+        # training boot must not pollute the GPU score.
+        if self._is_training_pod:
+            _fail_threshold_s = max(float(_fail_threshold_s), 300.0)
         _failure_recorded = False
         while time.time() < deadline:
             # Watchdog: cross the threshold while still booting -> ONE failure.

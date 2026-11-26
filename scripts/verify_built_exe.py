@@ -230,6 +230,8 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         # count so the dashboard can show "3 of 5 models".
         ("boot model count in progress (2026-09-26)", "files_total", "string"),
         ("stray-pod terminate guard (2026-09-24)", "That is this app session's own pod", "string"),
+        # 2026-11-26 (user decision): training pods get a 5-minute boot budget.
+        ("training pod boot budget (2026-11-26)", "s base + %.0f s for %.0f MB of model downloads", "string"),
         ("deploy ladder walks past transient RunPod errors (2026-09-13)", "hit a TRANSIENT RunPod error", "string"),
         ("per-job VRAM floor (2026-09-21)", "Per-job VRAM floor", "string"),
         # 2026-10-01 (plumbing): the VRAM floor sizes for the job's ACTUAL
