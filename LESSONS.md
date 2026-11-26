@@ -27,6 +27,7 @@ the fix, with the date in parentheses — a future session must be able to act o
 reading the whole entry.
 
 ### THE LESSONS INDEX (every dated entry, one line each
+- **2026-11-26** - MULTI-POD LORA TRAINING + TRAINING-POD BOOT FIX (Each LoRA training run now owns its own pod so many run alongside the one generation pod; the training UI moved to the Characters page; the training pod's ComfyUI boot crash (old PyAV) is fixed and verified; the trainer still exits code 1 and its log is now captured for the next session.)
 - **2026-11-26** - SIX-CONCEPTS-PER-IMAGE: CONTRADICTION, EXEMPTION, PREREQUISITE (Three more instruction-only iterations on the six-concepts-per-image rule: removed a self-contradiction I had introduced (six written out vs show only selected), exempted the write-out from the SPEED FACT / Speed discipline / WRITE EACH THING ONCE, and made it a prerequisite (no selected concept until the six for every image are written). Rebuilt and committed each time; the last full run wrote concepts for all five images.)
 - **2026-11-25** - THE JEWELRY SEASONING ROUND (The seasoning round fetched only four named sections, so any [OCCASIONAL] preference stored elsewhere was invisible when seasonings were drawn; a new guidelines_occasional fetcher now returns EVERY [OCCASIONAL] line in the file in one fetch, and the jewelry then rendered with no nudge.; real cost USD 0.167341 / 58 steps / 95.5% cache hit)
 - **2026-11-25** - GENERATION DEAD-TIME SPEEDUPS (warm-pod model cache fills on a clean check; per-pod node-schema and sampler-enum caches; bootstrap starts the model downloads before the ComfyUI fetch; real cost 0.218644 USD / 59 steps / 91.1 percent cache hit)
@@ -69,6 +70,9 @@ reading the whole entry.
 <!-- The close-out script inserts each index line directly under this anchor. -->
 
 ### TOP TRAPS (the compact form of the lessons log
+- **ON A 'ComfyUI DID NOT BECOME READY' FAILURE READ dist/pod_logs/<pod>/.../comfyui.log FIRST - the pod-side log had the exact ImportError**
+- **A SPAWNED SUBPROCESS'S EXIT MUST ALWAYS LOG ITS LAST LINES - a fast trainer failure was silently swallowed**
+- **A BOOTSTRAP DEPENDENCY UPGRADE RUNS TOO EARLY AND A LATER pip INSTALL CAN UNDO IT - run the repair LAST, immediately before the service starts**
 - **An edit that puts the reasoning requirement inside the 'in your visible reply' clause creates a self-contradiction the model quotes back - keep the six (reasoning) and the selected concept (visible) in separate clauses**
 - **A rule the model CAN follow but sometimes skips is usually blocked by a CONFLICTING rule (brevity/speed), not by its own wording - find and exempt the conflict before rewording again**
 - **The user can swap the model mid-session (deepseek -> glm-5.3-flash), which confounds any before/after comparison of the same wording**
@@ -413,4 +417,7 @@ REAL COST: USD 0.167341 / 58 steps / 95.5% cache hit (user-supplied).
 
 
 ## 2026-11-26 - SIX-CONCEPTS-PER-IMAGE: CONTRADICTION, EXEMPTION, PREREQUISITE
+
+
+## 2026-11-26 - MULTI-POD LORA TRAINING + TRAINING-POD BOOT FIX
 
