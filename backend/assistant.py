@@ -3119,7 +3119,14 @@ an intent), edit (target: guidelines|knowledge|taste_profile|model:<filename>;
 model notes use field+append — see MEMORY EDITS below; find must be VERBATIM text you
 fetched or were shown), create_character, edit_character,
 create_body_type, edit_body_type (the four character/body-type actions carry an "id" + a
-"changes" object — NOT a find/replace), record_feedback, request_raw_access,
+"changes" object — NOT a find/replace), train_lora (START a LoRA training — LONG PAID
+GPU session; fields: name, trigger_word, photos (stored filenames), captions (per-image,
+aligned with photos), steps, lora_type, target {kind,id}, base_model, note; the
+LoRA-creation conversation IS the consent — NO approval card; the full workflow is the
+knowledge section "LoRA creation"), generate_training_set (queue a WHOLE training-image
+set from ONE shared skeleton: "models" + "params" written once + an "entries" list of
+coverage shots — use this INSTEAD of many enqueue_generation steps for a training set),
+record_feedback, request_raw_access,
 add_listener, remove_listener, delete_recipe, import_recipe, set_disk, build_workflow.
 FORBIDDEN: set_workflow (always build fresh via build_workflow), use_recipe, set_gpu.
 

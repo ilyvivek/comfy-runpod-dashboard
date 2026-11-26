@@ -49,6 +49,10 @@ _FIELDS = (
     # FACE REFERENCE (Stage 5, 2026-10-02): a stored reference picture whose
     # FACE is swapped onto every image of this character (ReActor). "" = none.
     "face_reference",
+    # THUMBNAIL (user decision 2026-11-26): a stored picture the AI attaches to
+    # show the character on the Characters page (its own creative pick, not a
+    # training shot). "" = none.
+    "thumbnail",
     "notes",
 )
 

@@ -4520,8 +4520,9 @@ function renderCharacterCard(c) {
     card.className = "character-card";
     const thumb = document.createElement("div");
     thumb.className = "character-thumb";
-    if (c.reference_images && c.reference_images.length) {
-        resolveOutputUrl(c.reference_images[0]).then((r) => {
+    const _thumbSrc = c.thumbnail || (c.reference_images && c.reference_images.length ? c.reference_images[0] : "");
+    if (_thumbSrc) {
+        resolveOutputUrl(_thumbSrc).then((r) => {
             if (r && r.url) {
                 const img = document.createElement("img");
                 img.className = "character-thumb";
@@ -4721,6 +4722,20 @@ async function refreshBodyTypes() {
 function renderBodyTypeCard(b) {
     const card = document.createElement("div");
     card.className = "character-card";
+    const thumb = document.createElement("div");
+    thumb.className = "character-thumb";
+    const _thumbSrc = b.thumbnail || b.reference_image || "";
+    if (_thumbSrc) {
+        resolveOutputUrl(_thumbSrc).then((r) => {
+            if (r && r.url) {
+                const img = document.createElement("img");
+                img.className = "character-thumb";
+                img.src = r.url;
+                img.alt = b.name;
+                thumb.replaceWith(img);
+            }
+        }).catch(() => {});
+    }
     const info = document.createElement("div");
     info.className = "character-info";
     const nm = document.createElement("div");
@@ -4764,6 +4779,7 @@ function renderBodyTypeCard(b) {
         await api(`/api/body-types/${b.id}`, { method: "DELETE" });
         await refreshBodyTypes();
     }));
+    card.appendChild(thumb);
     card.appendChild(info);
     card.appendChild(actions);
     return card;

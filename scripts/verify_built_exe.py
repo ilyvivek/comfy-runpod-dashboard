@@ -1143,6 +1143,7 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("face-swap mode (2026-10-02)", "SWAP THIS FACE (ReActor)", "string"),
         ("pose-control mode (2026-10-02)", "MATCH THIS POSE (Krea-2 pose ControlNet)", "string"),
         ("LoRA creation by the agent (2026-11-26)", "CREATING A LoRA (user decision 2026-11-26)", "string"),
+        ("train_lora in the live action list (2026-11-26)", "train_lora (START a LoRA training", "string"),
     ],
     "backend.context_fetchers": [
         # 2026-10-02 (Mods_to_make.md line 25): the opt-in thinking_history fetcher.
@@ -1897,6 +1898,7 @@ def main() -> int:
         ("dist/assistant_knowledge.md", "SWAP THIS FACE (ReActor)"),
         ("dist/assistant_knowledge.md", "MATCH THIS POSE (Krea-2 pose ControlNet)"),
         ("dist/assistant_knowledge.md", "CREATE A LoRA (user decision 2026-11-26)"),
+        ("dist/assistant_knowledge.md", "22. LoRA creation (user decision 2026-11-26)"),
         ("dist/assistant_guidelines.md", "the ways to use a picture"),
         ("backend/assistant_guidelines.md", "the ways to use a picture"),
         ("dist/assistant_guidelines.md", "Only the USER can cancel a training"),

@@ -1508,6 +1508,7 @@ REQUEST_TYPE_MAP_LINES: list[str] = [
     "- learn from my favorites: favorites_recipes (the model stack, strengths, settings and STYLE wording of the user's starred images — never the design, subject or seed). Propose model-knowledge notes + quality guidelines from it; never copy a favorite's scene or prompt.",
     "- physique-focused design / body type: recipes_search (physique/body recipes — tool knowledge only), guidelines_section \"Subject & anatomy priorities\", guidelines_section \"LoRA usage\", models_search",
     "- training pods (\"how is my training going\", \"are my LoRAs ready\", \"what is the training doing\"): training_pods. You can SEE every LoRA training run (its state, GPU, cost, progress and last log line) and report on it, and you can START a training with the train_lora action; you can NEVER cancel or control a running training — only the user can",
+    "- create a LoRA / train a character or body-type LoRA (\"make a lora\", \"train a character lora\", \"create a body-type lora\"): knowledge_section \"LoRA creation\" (the FULL workflow), guidelines_section \"Reference images — the ways to use a picture\" (how attachments are used), models_search (the model you would use for a normal generation). ALWAYS fetch the LoRA-creation section before you start.",
     "- general chat: none",
 ]
 

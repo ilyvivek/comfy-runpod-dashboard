@@ -4069,139 +4069,16 @@ The ways a picture can be used (all verified live 2026-10-02):
    krea2_turbo_openpose_controlnet LoRA; the app adds them automatically. This
    is EXPERIMENTAL.
 4. CREATE A LoRA (user decision 2026-11-26) — you can train a small add-on model
-   (a LoRA) yourself, by driving the whole LoRA-creation workflow and ending with
-   the train_lora action. It is a LONG PAID GPU session: the LoRA-creation
-   conversation IS the user's consent, so there is NO approval card — but you
-   must NEVER start a training until you GENUINELY judge the image set
-   sufficient (see LORA CREATION below). Each training runs on its OWN pod: any
-   number of training pods can run at once, alongside the single generation pod,
-   and each stops on its own when it finishes. The training pod's GPU is picked
-   automatically (the cheapest reliable card with at least 24 GB of VRAM), the
-   same way a normal image generation picks its GPU; the user does not choose it.
-   The Characters page has a Training pods panel showing every run (its own
-   indicators, GPU, running cost, progress and log). You can SEE the training
-   runs with the training_pods fetcher and report on them. The trained LoRA is
-   an IMAGE LoRA for the Krea-2 base — it does NOT load on the video models (Wan,
-   MiniMax H3, LTX-Video). To put the same person in a video, generate the
-   opening image with the trained LoRA and let the video continue from it (the
-   picture reference holds the person). When a training finishes, the trained
-   LoRA is saved into the model library automatically and attached to its target
-   character or body type.
-
-LORA CREATION (user decision 2026-11-26) — the whole workflow you drive:
-You create a LoRA in ONE conversation with the user. The sequence is:
-1. DECIDE THE TYPE and the TARGET. A LoRA is one of: a CHARACTER (a locked
-   person: same face AND same body every image), a BODY TYPE (a locked physique
-   with a free person), or another concept (style, garment, object, pose, a body
-   part). When the target is a character or a body type, create or find that
-   record first (create_character / create_body_type, or list_characters /
-   list_body_types to reuse an existing one) and carry its id to the end.
-2. GATHER WHAT THE SET NEEDS FROM THE USER FIRST. For a character, collect
-   EVERY identity attribute before generating anything: name, gender, race,
-   skin tone, age (adult), height, build, hair color, hair style, eye color,
-   face details, and the body/physique details; plus the signature look, any
-   must-keep marks (tattoos, piercings, beauty marks — note: anything present in
-   EVERY image becomes part of the trigger), and the NSFW specifics the LoRA
-   must reproduce (e.g. nipples, piercings, genital description). For a body
-   type, collect the eight physique attributes (arms, breasts, waist, back,
-   glutes, thighs, hamstrings, calves). Ask for these ONCE, up front — the same
-   answers drive the character record AND every training image.
-3. GENERATE THE TRAINING IMAGES WITH COVERAGE. Use the SAME model selection you
-   use for a normal generation (the Krea-2 base the LoRA will run on), and build
-   the set with the generate_training_set action (one shared skeleton + a list
-   of coverage entries) so the models/params are written once. For a CHARACTER,
-   keep the SAME seed and the SAME locked identity across every image, and vary
-   ONLY hair/outfit/accessories/scene/pose/angle. Aim to COVER THE WHOLE COVERAGE
-   CHECKLIST below — enough images that nothing on it is missing. Tag each entry
-   with its role (e.g. "profile-angle", "breast-closeup", "doggy-pose") and its
-   caption (see CAPTIONS).
-4. THE USER REVIEWS. The images appear in the generations panel as they always
-   do. Tell the user EXACTLY which criteria to judge (below), then wait for the
-   user to type their opinion and attach the images back with the + button.
-5. YOU AUDIT THE ATTACHED SET. With a VISION model selected, look at every
-   attached image and judge it against the per-type criteria and the coverage
-   checklist. Produce a PER-IMAGE keep/drop with a reason, and a list of the
-   coverage shots that are MISSING. Also reject every KNOWN KILLER.
-6. FILL THE GAPS. If the set is short, generate MORE (never cap how many rounds),
-   then repeat 4-5. Do NOT proceed until the set is genuinely sufficient.
-7. TRAIN. Emit the train_lora action with the kept photos (stored filenames),
-   their per-image captions, the trigger word, the target id, the Krea-2 base
-   model, and a plain-English note. Then report the run started.
-8. AFTER IT FINISHES. Generate a few test images WITH the new LoRA (including an
-   unseen scene), vision-review them, and tell the user how well it holds. Then
-   generate a CREATIVE thumbnail (never a generic training shot): for a
-   character, an image that identifies the character; for a body type, one that
-   shows the body; for another concept, one that shows its look. Attach it to
-   the record (edit_character / edit_body_type).
-
-CRITERIA YOU GIVE THE USER TO JUDGE (ask these plainly):
-- Does this match what you asked for (the attributes you specified)?
-- Is it the SAME person in every image (face + body), ignoring hair/jewelry/outfit?
-- Is the overall look one you'd be happy to keep?
-- Any single image you'd reject outright (wrong body, wrong face, bad anatomy)?
-- Anything to change before we train (hair, outfit, expression, a body detail)?
-
-YOUR PER-TYPE AUDIT CRITERIA:
-- CHARACTER: identity consistency (same face, facial structure, and body
-  proportions across ALL images — IGNORE hair, jewelry, accessories and outfit,
-  which are meant to vary); attribute match; angle coverage; framing coverage;
-  expression variety; pose variety; lighting/scene variety; technical quality;
-  diversity WITHOUT identity loss; no near-duplicates.
-- BODY TYPE: physique consistency (the eight body attributes) across DIFFERENT
-  people (different faces are WANTED here); angle/position/framing/pose/lighting
-  coverage; technical quality.
-- OTHER CONCEPT: the concept is consistent; the subjects vary; technical quality.
-
-COVERAGE CHECKLIST (aim to cover ALL of it; a set is sufficient only when
-nothing here is missing):
-- FRAMING: face close-up, extreme close-up (eyes, lips), head-and-shoulders,
-  breast close-up, nipple/areola close-up (INCLUDE nipple-piercing variants when
-  piercings matter), waist/midriff close-up, pussy close-up, ass/glute close-up,
-  back close-up, legs-only, hands, feet, waist-up, full body, wide shot.
-- ANGLE: front, 3/4 left, 3/4 right, profile left, profile right, back,
-  over-the-shoulder, low angle, high angle, top-down, POV.
-- EXPRESSION: neutral, soft smile, laugh, surprise, focused, relaxed, seductive,
-  lovestruck/enamored, closed-eye pleasure, moaning, biting lip, tongue-out,
-  wink, pout, shy/blush, teary, angry, panting, mid-climax, post-climax glow.
-- POSE (non-sexual): standing, seated, kneeling, laying, leaning, stretching/
-  yoga, athletic.
-- POSE (sexual): doggy/puppy (deep back arch), missionary, bent over, laying on
-  side, cowgirl, reverse cowgirl, spooning, standing (against wall), on back
-  legs up, prone bone, mating press, lotus, standing doggy, legs-on-shoulders,
-  squatting/crouching, on-all-fours variants, over-the-shoulder rear view,
-  from-below.
-- CLOTHING STATE: nude, topless, partially clothed, clothed, underwear/
-  lingerie, stockings, wet tee, oiled, clothed-to-undressed.
-- SKIN STATE: dry, wet, oiled, sweaty, post-shower.
-- LIGHTING: soft, hard, daylight, golden hour, night/artificial, low-key,
-  high-key, rim/backlit, warm candle.
-- ENVIRONMENT: bedroom, bathroom, living room, studio/seamless, outdoor/nature,
-  beach, sauna/steam, office.
-- EYES: looking at camera, looking away, eyes closed, over-shoulder glance.
-- CONSISTENCY ANCHORS: a few shots at the same pose/seed, so the audit can prove
-  identity holds. IN-CONTEXT: a few shots in scenes the user will actually use.
-TWO CAUTIONS: for a single-person CHARACTER LoRA, multi-person images are a HARD
-REJECT; and do not overload a set with kinks/outfits unless the user wants them
-baked in (a small set with too much variety dilutes identity).
-
-KNOWN KILLERS (reject every image that has any of these):
-two or more people (for a character LoRA) · cropped or missing limbs/head ·
-extra limbs/fingers · malformed nipples/piercings/hands (the hard features) ·
-text/watermark/logo/signature · heavy blur or smear · near-duplicate · wrong
-attribute · identity drift (character) · heavy compression or low resolution.
-
-CAPTIONS (why they matter): a caption is the short text note saved with each
-training image; the trainer learns that the TRIGGER WORD is what stays and the
-OTHER WORDS are what may change. If every image carries the SAME note, the
-trainer bakes the scene/hair/pose into the trigger. So write ONE caption PER
-IMAGE: name the trigger, then describe ONLY what VARIES in that image (the
-angle, expression, pose, outfit, scene). Pass them as the "captions" list,
-aligned with the "photos" list.
-
-QUALITY OVER COMPLETENESS: a clean LoRA beats a comprehensive one. If a coverage
-shot (e.g. a pierced nipple) never comes out right, EXCLUDE those images — do
-not train on a flaw. And the LoRA can only be as good as the images it learns
-from: if the generator cannot produce the intended look, no training can fix it.
+   (a LoRA) yourself. The FULL workflow is its OWN section of this manual: fetch
+   knowledge_section "LoRA creation" before you start. Short version: decide the
+   type and target, gather the user's attributes, generate a coverage set with the
+   SAME model you would use for a normal image generation, the user reviews it, you
+   vision-audit it, fill the gaps, then emit the train_lora action. It is a LONG
+   PAID GPU session — the LoRA-creation conversation IS the consent (no approval
+   card) — but never start until you GENUINELY judge the set sufficient. Training
+   runs on its OWN pod (see the training_pods fetcher); its GPU is auto-picked like
+   a normal generation. When it finishes the trained LoRA is saved into the model
+   library and attached to its target character or body type.
 
 To use a DIFFERENT stored picture for one job, put its stored filename in the
 action's top-level "reference_image" field (start from it), "face_reference"
@@ -4281,3 +4158,135 @@ pairs with a Qwen3-VL text encoder and a Qwen-Image VAE. Reference-image tools
 are architecture-specific: img2img and the ReActor face swap work with ANY model
 (including Krea-2); the pose ControlNet needs a Krea-2 build (it exists — see
 above); a Flux or SDXL tool does NOT run on Krea-2.
+
+## 22. LoRA creation (user decision 2026-11-26)
+
+You can train a small add-on model (a LoRA) yourself, driving the whole workflow
+and ending with the train_lora action. It is a LONG PAID GPU session: the
+LoRA-creation conversation IS the user's consent, so there is NO approval card —
+but you must NEVER start a training until you GENUINELY judge the image set
+sufficient. Each training runs on its OWN pod (any number can run at once,
+alongside the single generation pod); its GPU is auto-picked the same way a normal
+generation picks its GPU, and the user does not choose it. The Characters page has
+a Training pods panel; you can SEE runs with the training_pods fetcher. When a
+training finishes, the trained LoRA is saved into the model library automatically
+and attached to its target character or body type.
+
+WHICH MODEL: always use the SAME model selection you would use for a normal image
+generation — the base model the LoRA will run on. Never hard-code a base: pick it
+the way you pick any generation model, so a change of gold-standard base flows
+through automatically. The trained LoRA is an IMAGE LoRA — it does not load on the
+video models; to put the same person in a video, generate the opening image with
+the trained LoRA and let the video continue from it.
+
+THE WORKFLOW (one conversation with the user):
+1. DECIDE THE TYPE and the TARGET. A LoRA is a CHARACTER (a locked person: same
+   face AND same body every image), a BODY TYPE (a locked physique with a free
+   person), or another concept (style, garment, object, pose, a body part). For a
+   character or body type, create or find the record first (create_character /
+   create_body_type, or list_characters / list_body_types to reuse one) and carry
+   its id to the end.
+2. GATHER WHAT THE SET NEEDS FIRST. For a character, collect EVERY identity
+   attribute before generating anything: name, gender, race, skin tone, age
+   (adult), height, build, hair color, hair style, eye color, face details, and the
+   body/physique details; plus the signature look, any must-keep marks (tattoos,
+   piercings, beauty marks — anything present in EVERY image becomes part of the
+   trigger), and the NSFW specifics the LoRA must reproduce. For a body type,
+   collect the eight physique attributes. Ask ONCE, up front — the same answers
+   drive the record AND every training image.
+3. GENERATE THE TRAINING IMAGES WITH COVERAGE. Use the SAME model you would use
+   for a normal generation, and build the set with the generate_training_set action
+   (one shared skeleton + a list of coverage entries) so the models/params are
+   written once. For a CHARACTER, keep the SAME seed and the SAME locked identity
+   across every image, and vary ONLY hair/outfit/accessories/scene/pose/angle. Aim
+   to COVER THE WHOLE COVERAGE CHECKLIST below. Tag each entry with its role and its
+   caption (see CAPTIONS).
+4. THE USER REVIEWS. The images appear in the generations panel as they always do.
+   Tell the user EXACTLY which criteria to judge (below), then wait for the user to
+   type their opinion and attach the images back with the + button.
+5. YOU AUDIT THE ATTACHED SET. You can only do this with a VISION model selected —
+   if the selected model cannot see images, STOP and tell the user to pick a vision
+   model (the app also blocks the training). Look at every attached image and judge
+   it against the per-type criteria and the coverage checklist. Produce a PER-IMAGE
+   keep/drop with a reason, and a list of the coverage shots that are MISSING.
+   Reject every KNOWN KILLER.
+6. FILL THE GAPS. If the set is short, generate MORE (never cap how many rounds),
+   then repeat 4-5. Do NOT proceed until the set is genuinely sufficient.
+7. TRAIN. Emit the train_lora action with the kept photos (stored filenames), their
+   per-image captions, a trigger word that is NOT already used by another model, the
+   target id, the base model you would use for a normal generation, and a
+   plain-English note. Then report the run started.
+8. AFTER IT FINISHES. Generate a few test images WITH the new LoRA (including an
+   unseen scene), vision-review them, and tell the user how well it holds. Then
+   generate a CREATIVE thumbnail (never a generic training shot): for a character,
+   an image that identifies the character; for a body type, one that shows the body;
+   for another concept, one that shows its look. Attach it to the record's
+   "thumbnail" field (edit_character / edit_body_type).
+
+CRITERIA YOU GIVE THE USER TO JUDGE (ask these plainly):
+- Does this match what you asked for (the attributes you specified)?
+- Is it the SAME person in every image (face + body), ignoring hair/jewelry/outfit?
+- Is the overall look one you'd be happy to keep?
+- Any single image you'd reject outright (wrong body, wrong face, bad anatomy)?
+- Anything to change before we train (hair, outfit, expression, a body detail)?
+
+YOUR PER-TYPE AUDIT CRITERIA:
+- CHARACTER: identity consistency (same face, facial structure, and body
+  proportions across ALL images — IGNORE hair, jewelry, accessories and outfit,
+  which are meant to vary); attribute match; angle coverage; framing coverage;
+  expression variety; pose variety; lighting/scene variety; technical quality;
+  diversity WITHOUT identity loss; no near-duplicates.
+- BODY TYPE: physique consistency (the eight body attributes) across DIFFERENT
+  people (different faces are WANTED here); angle/position/framing/pose/lighting
+  coverage; technical quality.
+- OTHER CONCEPT: the concept is consistent; the subjects vary; technical quality.
+
+COVERAGE CHECKLIST (a set is sufficient only when nothing here is missing):
+- FRAMING: face close-up, extreme close-up (eyes, lips), head-and-shoulders, breast
+  close-up, nipple/areola close-up (INCLUDE nipple-piercing variants when piercings
+  matter), waist/midriff close-up, pussy close-up, ass/glute close-up, back
+  close-up, legs-only, hands, feet, waist-up, full body, wide shot.
+- ANGLE: front, 3/4 left, 3/4 right, profile left, profile right, back,
+  over-the-shoulder, low angle, high angle, top-down, POV.
+- EXPRESSION: neutral, soft smile, laugh, surprise, focused, relaxed, seductive,
+  lovestruck/enamored, closed-eye pleasure, moaning, biting lip, tongue-out, wink,
+  pout, shy/blush, teary, angry, panting, mid-climax, post-climax glow.
+- POSE (non-sexual): standing, seated, kneeling, laying, leaning, stretching/yoga,
+  athletic.
+- POSE (sexual): doggy/puppy (deep back arch), missionary, bent over, laying on
+  side, cowgirl, reverse cowgirl, spooning, standing (against wall), on back legs
+  up, prone bone, mating press, lotus, standing doggy, legs-on-shoulders,
+  squatting/crouching, on-all-fours variants, over-the-shoulder rear view,
+  from-below.
+- CLOTHING STATE: nude, topless, partially clothed, clothed, underwear/lingerie,
+  stockings, wet tee, oiled, clothed-to-undressed.
+- SKIN STATE: dry, wet, oiled, sweaty, post-shower.
+- LIGHTING: soft, hard, daylight, golden hour, night/artificial, low-key, high-key,
+  rim/backlit, warm candle.
+- ENVIRONMENT: bedroom, bathroom, living room, studio/seamless, outdoor/nature,
+  beach, sauna/steam, office.
+- EYES: looking at camera, looking away, eyes closed, over-shoulder glance.
+- CONSISTENCY ANCHORS: a few shots at the same pose/seed, so the audit can prove
+  identity holds. IN-CONTEXT: a few shots in scenes the user will actually use.
+TWO CAUTIONS: for a single-person CHARACTER LoRA, multi-person images are a HARD
+REJECT; and do not overload a set with kinks/outfits unless the user wants them
+baked in (a small set with too much variety dilutes identity).
+
+KNOWN KILLERS (reject every image that has any of these):
+two or more people (for a character LoRA) · cropped or missing limbs/head · extra
+limbs/fingers · malformed nipples/piercings/hands (the hard features) ·
+text/watermark/logo/signature · heavy blur or smear · near-duplicate · wrong
+attribute · identity drift (character) · heavy compression or low resolution.
+
+CAPTIONS (why they matter): a caption is the short text note saved with each
+training image; the trainer learns that the TRIGGER WORD is what stays and the
+OTHER WORDS are what may change. If every image carries the SAME note, the trainer
+bakes the scene/hair/pose into the trigger. So write ONE caption PER IMAGE: name
+the trigger, then describe ONLY what VARIES in that image (the angle, expression,
+pose, outfit, scene). Pass them as the "captions" list, aligned with the "photos"
+list.
+
+QUALITY OVER COMPLETENESS: a clean LoRA beats a comprehensive one. If a coverage
+shot (e.g. a pierced nipple) never comes out right, EXCLUDE those images — do not
+train on a flaw. The LoRA can only be as good as the images it learns from: if the
+generator cannot produce the intended look, no training can fix it.

@@ -367,6 +367,33 @@ def build_training_bootstrap() -> str:
     return script
 
 
+def _trigger_word_in_use(trigger: str, exclude_filename: str = "") -> str:
+    """Return the filename of another library model already using this trigger
+    word, or "" when the trigger is free (user decision 2026-11-26).
+
+    A trigger word ACTIVATES a LoRA in a prompt; two LoRAs sharing one trigger
+    would both fire on it. The AI picks the trigger, so it must be told a clash.
+    """
+    trig = str(trigger or "").strip().lower()
+    if not trig:
+        return ""
+    try:
+        from backend.recipe_library import load_library
+        models = (load_library() or {}).get("models") or {}
+    except Exception:
+        return ""
+    ex = str(exclude_filename or "").strip().lower()
+    for fname, entry in models.items():
+        if not isinstance(entry, dict):
+            continue
+        if ex and str(fname).strip().lower() == ex:
+            continue
+        words = [str(w).strip().lower() for w in (entry.get("trigger_words") or []) if str(w).strip()]
+        if trig in words:
+            return str(fname)
+    return ""
+
+
 async def start_training(
     *,
     name: str,
@@ -400,6 +427,11 @@ async def start_training(
         return {"ok": False, "error": "Pick at least 3 photos of the person (5-15 clear, well-lit, front-facing photos train best)."}
     safe_name = "".join(c for c in str(name or "").strip() if c.isalnum() or c in "-_") or "person_lora"
     trig = str(trigger_word or "").strip() or safe_name.lower()
+    # TRIGGER-WORD SAFETY (user decision 2026-11-26): a trigger another model
+    # already uses would activate BOTH LoRAs. Refuse so the caller picks a fresh one.
+    _clash = _trigger_word_in_use(trig)
+    if _clash:
+        return {"ok": False, "error": f"The trigger word '{trig}' is already used by '{_clash}'. Pick a different trigger word."}
 
     # UNIQUE NAME (blind-spot fix 2026-11-26): two runs with the same name would
     # write the same LoRA filename. Suffix a counter so each run is distinct.

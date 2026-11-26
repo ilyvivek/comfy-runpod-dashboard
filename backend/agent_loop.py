@@ -1798,6 +1798,14 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # approval card (train_lora is NOT in GUARDED_ACTIONS). Photos are stored
         # reference-image filenames (the user's attachments); start_training
         # resolves them from EITHER store.
+        # VISION HARD-BLOCK (user decision 2026-11-26): the AI must be able to SEE
+        # the training images to audit them, so a text-only model may not train.
+        from backend.main import _active_model_sees_images
+        if not _active_model_sees_images():
+            raise RuntimeError(
+                "The selected AI model cannot see images, so I cannot audit the training set. "
+                "Pick a vision-capable model first, then ask me to train again."
+            )
         from backend.lora_training import start_training
         _photos = [str(p).strip() for p in (action.get("photos") or action.get("photo_filenames") or []) if str(p).strip()]
         _caps = [str(c or "").strip() for c in (action.get("captions") or [])]

@@ -67,6 +67,9 @@ _FIELDS = (
     # REFERENCE IMAGE (Stage 5 gap fix, 2026-10-02): an optional stored reference
     # picture showing this physique. "" = none.
     "reference_image",
+    # THUMBNAIL (user decision 2026-11-26): a stored picture the AI attaches to
+    # show this physique on the Characters page. "" = none.
+    "thumbnail",
     "notes",
 )
 
