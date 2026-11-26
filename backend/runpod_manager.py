@@ -1013,9 +1013,14 @@ class RunPodManager:
             # BAKED-IMAGE SKIP (2026-08-27, tiered GHCR design): when the pod is
             # launched from a pre-baked image, ComfyUI + its pip deps are ALREADY
             # installed (the image baked them). The clone + pip floor (~1.5-3 min)
-            # is skipped entirely. The `if [ ! -d /ComfyUI ]` guard also covers a
-            # baked image that already has the directory.
-            f'python3 /tmp/pod_status.py stage "{comfy_stage}" 2>/dev/null || true',
+            # is skipped entirely. The `if [ ! -f /ComfyUI/main.py ]` guard also
+            # covers a baked image that already has the directory.
+            #
+            # STAGE vs DETAIL (reorder 2026-11-26): the ComfyUI fetch now runs
+            # WHILE the model downloads continue, so it must NOT overwrite the
+            # "Downloading models" stage (the download is the dominant activity).
+            # Report the ComfyUI phase as a DETAIL line instead.
+            f'python3 /tmp/pod_status.py detail "{comfy_stage}" 2>/dev/null || true',
             # HARD TIMEOUTS (fix 2026-08-26, seen live): the clone/pip step
             # HUNG for 9 minutes with no visibility and the pod was killed
             # having produced nothing. `timeout` caps each step so a stuck
