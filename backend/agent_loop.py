@@ -1166,7 +1166,7 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
         # a run (or pending job) that places real people's faces needs the same
         # ReActor node pack + face files at boot as a single face swap — an
         # identity generation is just a CHAIN of those swaps, one per person.
-        _face_wanted = bool(_server_face_reference) or bool(_server_face_identities) or any(
+        _face_wanted = _server_plan_needs_face or bool(_server_face_reference) or bool(_server_face_identities) or any(
             j.get("face_reference") or j.get("face_identities")
             for j in generation_queue.list_jobs()
         )
@@ -1847,6 +1847,18 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
             raise RuntimeError("generate_training_set needs a shared models list.")
         if not isinstance(entries, list) or not entries:
             raise RuntimeError("generate_training_set needs a non-empty 'entries' list of coverage shots.")
+        # BATCH OF 6 (user decision 2026-11-26): the user sends a whole batch back in
+        # ONE message for the AI to audit, and the vision limit is 6 pictures per
+        # request — so a training batch is capped at 6. Extra entries are NOT queued;
+        # the reply tells the AI to emit the next batch.
+        _deferred = 0
+        if len(entries) > 6:
+            _deferred = len(entries) - 6
+            logger.warning(
+                "[AgentLoop] generate_training_set had %d entries — queued the first 6, %d left for the next batch.",
+                len(entries), _deferred,
+            )
+            entries = entries[:6]
         group = str(action.get("group") or action.get("experiment_group") or "").strip()
         # LORA TRAINING-SET MARKER (user decision 2026-11-26): every image this
         # action queues is tagged so the gallery's "LoRA Training" tab can show it.
@@ -1886,7 +1898,10 @@ async def _execute_backend_action(action: dict[str, Any]) -> str:
                 face_identities=normalize_identities(action.get("face_identities") or _server_face_identities),
             )
             added += 1
-        return f"Queued {added} training image(s) (group '{group or 'training'}') — the pod generates them in order and the set stays up until it drains."
+        _msg = f"Queued {added} training image(s) (group '{group or 'training'}') — the pod generates them in order and the set stays up until it drains."
+        if _deferred:
+            _msg += f" {_deferred} more entry(ies) were NOT queued — a batch is capped at 6. Emit the NEXT batch of up to 6 now."
+        return _msg
 
     # CHARACTERS & BODY TYPES (2026-09-27, Mods_to_make.md line 11): the AI can
     # propose creating/editing a saved character or body type. These are
@@ -2025,6 +2040,14 @@ _server_face_identities: list[str] = []
 # control.
 _server_control_reference: str = ""
 
+# FACE-SWAP ORDERING (user decision 2026-11-26): True when the run's PLAN names a
+# face reference/identities ANYWHERE, even in a step that runs AFTER launch_pod.
+# The pod needs the ReActor node pack + face files AT BOOT; scanning the whole plan
+# up front means the step order can never leave the pod without ReActor (seen live
+# 2026-11-26: launch_pod came before the training step's face_reference and the job
+# 409'd with "ComfyUI is missing 1 custom node(s): ReActorFaceSwap").
+_server_plan_needs_face: bool = False
+
 
 def reset_agent_context() -> None:
     """Reset the server-side agent launch state (fix 2026-09-22, user mandate).
@@ -2036,13 +2059,14 @@ def reset_agent_context() -> None:
     the next generation skipped add_model, then build_workflow failed with
     "No models are queued").
     """
-    global _server_form_state, _server_workflow_id, _server_selected_recipe, _server_face_identities
+    global _server_form_state, _server_workflow_id, _server_selected_recipe, _server_face_identities, _server_plan_needs_face
     _server_form_state = {}
     _server_workflow_id = ""
     _server_selected_recipe = ""
     # FACE IDENTITIES (user request 2026-10-02): a stale identity list would put
     # the WRONG real person into the next image, so it is always cleared here.
     _server_face_identities = []
+    _server_plan_needs_face = False
     logger.info("[AgentLoop] Agent context reset (form state, workflow, recipe, face identities cleared).")
 
 
@@ -2423,13 +2447,26 @@ async def start_agent_run(
     that pick — a sold-out pick fails honestly instead of silently deploying
     another GPU. The AI has NO control over it.
     """
-    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_face_reference, _server_face_identities, _server_control_reference
+    global _server_user_gpu_id, _server_use_baked_image, _server_strict_gpu, _server_face_reference, _server_face_identities, _server_control_reference, _server_plan_needs_face
     _server_user_gpu_id = str(user_gpu_id or "").strip()
     _server_use_baked_image = bool(use_baked_image)
     _server_strict_gpu = bool(strict_gpu)
     _server_face_reference = str(face_reference or "").strip()
     _server_face_identities = normalize_identities(face_identities)
     _server_control_reference = str(control_reference or "").strip()
+    # FACE-SWAP ORDERING (user decision 2026-11-26): scan the WHOLE plan now; if any
+    # step names a face reference/identities, the launch must prepare face swap even
+    # when that step runs AFTER launch_pod.
+    _server_plan_needs_face = False
+    for _s in (plan or []):
+        _act = _s.get("action") if isinstance(_s, dict) else None
+        if not isinstance(_act, dict):
+            continue
+        _p = _act.get("params") if isinstance(_act.get("params"), dict) else {}
+        if (_act.get("face_reference") or _act.get("face_identities")
+                or _p.get("face_reference") or _p.get("face_identities")):
+            _server_plan_needs_face = True
+            break
     run_id = f"ag_{uuid.uuid4().hex[:12]}"
     session = AgentSession(
         run_id=run_id,

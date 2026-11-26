@@ -1426,30 +1426,16 @@
                 </div>
                 <div class="character-attr-grid" id="character-attr-grid"></div>
                 <div class="character-field">
-                    <label>Appearance (locked)</label>
-                    <textarea class="input" id="character-appearance" rows="3" placeholder="Face, hair, body shape, skin..."></textarea>
+                    <label>Base model family (the trained LoRA only works on this family)</label>
+                    <input class="input" id="character-base-family" placeholder="e.g. Krea 2 (leave blank for any)">
                 </div>
                 <div class="character-field">
-                    <label>Base model family (pins the base so the physique LoRAs apply)</label>
-                    <input class="input" id="character-base-family" placeholder="e.g. Krea-2, SDXL (leave blank for any)">
+                    <label>Exact base checkpoint (optional — the file the LoRA is trained on)</label>
+                    <input class="input" id="character-base-model" placeholder="e.g. krea2_turbo_fp8_scaled.safetensors">
                 </div>
                 <div class="character-field">
-                    <label>Physique LoRAs (locked — always applied)</label>
-                    <div class="physique-lora-search">
-                        <input class="input" id="character-lora-search" placeholder="Search the library for a LoRA...">
-                        <button class="btn btn-ghost btn-small" id="character-lora-search-btn">Search</button>
-                    </div>
-                    <div id="character-lora-results" class="physique-lora-results" hidden></div>
-                    <div id="character-physique-loras" class="physique-lora-rows"></div>
-                    <button class="btn btn-ghost btn-small" id="character-lora-add">+ Add LoRA row</button>
-                </div>
-                <div class="character-field">
-                    <label>Negative prompt</label>
-                    <textarea class="input" id="character-negative" rows="2"></textarea>
-                </div>
-                <div class="character-field">
-                    <label>Seed (locked)</label>
-                    <input class="input" id="character-seed" type="number" placeholder="e.g. 777">
+                    <label>Trigger word (set automatically when the LoRA is trained)</label>
+                    <input class="input" id="character-trigger-word" placeholder="e.g. elinchar">
                 </div>
                 <div class="character-field">
                     <label>Notes</label>

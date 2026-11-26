@@ -4280,9 +4280,9 @@ async function toggleQueueAutoTerminate() {
    a LOCKED physique with a FREE person (a different person each image). Both are
    stored locally; the pod only ever receives a prompt + a model set. */
 const CHARACTER_ATTRS = [
+    ["nationality", "Nationality"],
     ["race", "Race / ethnicity"],
     ["skin_tone", "Skin tone"],
-    ["build", "Build"],
     ["hair_color", "Hair color"],
     ["eye_color", "Eye color"],
     ["age", "Age"],
@@ -4441,11 +4441,9 @@ function openCharacterModal(rec) {
     $("character-name").value = rec ? (rec.name || "") : "";
     $("character-gender").value = rec ? (rec.gender || "") : "";
     fillCharacterAttributes(rec ? rec.attributes : {});
-    $("character-appearance").value = rec ? (rec.appearance || "") : "";
     $("character-base-family").value = rec ? (rec.base_family || "") : "";
-    renderPhysiqueLoraRows("character-physique-loras", rec ? rec.physique_loras : []);
-    $("character-negative").value = rec ? (rec.negative_prompt || "") : "";
-    $("character-seed").value = rec && rec.seed != null ? rec.seed : "";
+    $("character-base-model").value = rec ? (rec.base_model || "") : "";
+    $("character-trigger-word").value = rec ? (rec.trigger_word || "") : "";
     $("character-notes").value = rec ? (rec.notes || "") : "";
     $("character-overlay").hidden = false;
 }
@@ -4460,11 +4458,9 @@ async function saveCharacter() {
         name: $("character-name").value.trim(),
         gender: $("character-gender").value,
         attributes: collectCharacterAttributes(),
-        appearance: $("character-appearance").value.trim(),
         base_family: $("character-base-family").value.trim(),
-        physique_loras: collectPhysiqueLoras("character-physique-loras"),
-        negative_prompt: $("character-negative").value.trim(),
-        seed: $("character-seed").value === "" ? null : Number($("character-seed").value),
+        base_model: $("character-base-model").value.trim(),
+        trigger_word: $("character-trigger-word").value.trim(),
         notes: $("character-notes").value.trim(),
     };
     if (!payload.name) { toast("Give the character a name.", "error"); return; }
@@ -4544,10 +4540,9 @@ function renderCharacterCard(c) {
     sub.className = "character-sub";
     const bits = [];
     if (c.gender) bits.push(c.gender);
-    if (c.attributes && c.attributes.build) bits.push(c.attributes.build);
+    if (c.attributes && c.attributes.nationality) bits.push(c.attributes.nationality);
     if (c.base_family) bits.push(c.base_family);
-    if (c.physique_loras && c.physique_loras.length) bits.push(`${c.physique_loras.length} physique LoRA(s)`);
-    if (c.seed != null) bits.push(`seed ${c.seed}`);
+    if (c.character_lora) bits.push("LoRA trained");
     sub.textContent = bits.join(" · ") || "no attributes yet";
     info.appendChild(nm);
     info.appendChild(sub);
@@ -4917,8 +4912,6 @@ function initCharacters() {
     wire("character-cancel", closeCharacterModal);
     wire("character-save", saveCharacter);
     wire("character-randomize-name", randomizeCharacterName);
-    wire("character-lora-add", () => addPhysiqueLoraRow("character-physique-loras", {}));
-    wire("character-lora-search-btn", () => searchPhysiqueLoras("character-lora-search", "character-lora-results", "character-physique-loras"));
     wire("btn-body-type-new", () => openBodyTypeModal(null));
     wire("body-type-close", closeBodyTypeModal);
     wire("body-type-cancel", closeBodyTypeModal);

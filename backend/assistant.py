@@ -3714,7 +3714,9 @@ in STAGES — FACE first (head/face datasets), then BODY (full-body generated wi
 the face LoRA queued), then optionally POSES (generated with face+body queued;
 the app's pose ControlNet already covers pose). Use the SAME trigger across
 stages; the character's `character_lora` is the LAST stage. Generate the set in
-SMALL BATCHES (you choose the size) and let the user guide you between them.
+BATCHES OF AT MOST 6 images (one generate_training_set call is one batch) and let
+the user guide you between them — the user sends a whole batch back in one message
+for your audit, so a batch of 6 is what they can review at once.
 Never blur the subject's anatomy. When the user attaches an image for a
 character, fetch its `image_metadata`, DRAFT the FULL description (including
 nationality) from the image + metadata, and present the card for the user to
@@ -3770,7 +3772,12 @@ create_body_type action carries its whole definition under the "body_type" key.
 The "changes" key belongs to the EDIT actions ONLY — never put it on a create.
 Never scatter the definition fields at the top level of the action. A create
 emitted in the wrong shape saves a blank record and the user sees an empty
-approval card, so the shape is not optional.
+approval card, so the shape is not optional. Inside "character", name, gender,
+base_family, base_model and trigger_word sit directly under the "character" key,
+and the identity fields sit INSIDE an "attributes" object: nationality,
+race/ethnicity, skin_tone, hair_color, eye_color, age, height. Never write those
+identity fields beside "attributes" — a character saved with an empty "attributes"
+object shows the user a blank card.
 
 NAME FITS THE ATTRIBUTES (HARD RULE, user mandate 2026-09-27): a CHARACTER's
 name MUST fit its attributes — above all its race/ethnicity and culture, and the

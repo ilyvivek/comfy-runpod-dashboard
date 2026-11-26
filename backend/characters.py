@@ -258,6 +258,18 @@ def create_character(payload: dict[str, Any]) -> dict[str, Any]:
     name = _unique_name(payload.get("name"), existing_names)
     cid = _unique_id(_slugify(name), existing_ids)
     now = time.time()
+    # DEFENSIVE SHAPE FIX (user decision 2026-11-26): the AI sometimes writes the
+    # identity fields FLAT beside "attributes" (seen live 2026-11-26: a created
+    # character saved "attributes": {} because nationality/race/skin_tone/... all
+    # arrived at the top level, so the user's card showed no identity). Fold the
+    # known identity keys into "attributes" so the record is never blank. IDENTITY
+    # ONLY: nationality, race/ethnicity, skin tone, hair color, eye color, age,
+    # height (no physique/build).
+    attrs = payload.get("attributes")
+    attrs = dict(attrs) if isinstance(attrs, dict) else {}
+    for _k in ("nationality", "race", "skin_tone", "hair_color", "eye_color", "age", "height"):
+        if not attrs.get(_k) and payload.get(_k) not in (None, ""):
+            attrs[_k] = payload[_k]
     record: dict[str, Any] = {
         "id": cid,
         "name": name,
@@ -267,7 +279,7 @@ def create_character(payload: dict[str, Any]) -> dict[str, Any]:
         # base of this family (a LoRA only works on its own family). Empty = the
         # AI is free to choose any base.
         "base_family": str(payload.get("base_family") or "").strip(),
-        "attributes": payload.get("attributes") or {},
+        "attributes": attrs,
         "base_model": str(payload.get("base_model") or "").strip(),
         "trigger_word": str(payload.get("trigger_word") or "").strip(),
         "character_lora": payload.get("character_lora") or None,

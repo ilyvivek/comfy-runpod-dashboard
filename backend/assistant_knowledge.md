@@ -3906,7 +3906,12 @@ CREATE ACTION SHAPE (HARD RULE, user mandate 2026-09-27): a create_character
 action carries its whole definition under the "character" key, and a
 create_body_type action carries its whole definition under the "body_type" key.
 The "changes" key belongs to the EDIT actions ONLY — never put it on a create.
-Never scatter the definition fields at the top level of the action.
+Never scatter the definition fields at the top level of the action. Inside
+"character", name, gender, base_family, base_model and trigger_word sit directly
+under the "character" key, and the identity fields sit INSIDE an "attributes"
+object: nationality, race/ethnicity, skin_tone, hair_color, eye_color, age,
+height. Never write those identity fields beside "attributes" — a character saved
+with an empty "attributes" object shows the user a blank card.
 
 NAME FITS THE ATTRIBUTES (HARD RULE, user mandate 2026-09-27): a CHARACTER's
 name MUST fit its attributes — above all its race/ethnicity and culture, and the
@@ -4245,9 +4250,11 @@ trigger, dataset group, updated_ts) via edit_character. At the START of a
 piecewise build, fetch the character: if it already has `lora_stages`, RESUME
 from the first stage that is not "done" — never restart a finished stage.
 
-BATCH THE SET (user decision 2026-11-26): generate the training set in SMALL
-BATCHES (you choose the size), show the user, and let them guide you — then
-generate more or proceed. Do not dump one giant set.
+BATCH THE SET (user decision 2026-11-26): generate the training set in BATCHES OF
+AT MOST 6 images (one generate_training_set call is one batch), show the user, and
+let them guide you — the user sends a whole batch back in one message for your
+audit, so 6 is what they can review at once. Then generate the next batch or
+proceed. Do not dump one giant set.
 
 NO BLUR (user decision 2026-11-26): never produce a training image with
 foreground or background blur, or a shallow depth of field, that obscures the

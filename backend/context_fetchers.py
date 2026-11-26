@@ -971,9 +971,23 @@ async def _f_image_metadata(query: str, seen: set[str]) -> FetcherResult:
         matches = [f for f in OUTPUT_DIR.rglob(fn) if f.is_file()]
     except Exception as exc:
         return (f"(could not scan outputs: {exc})", 0, [])
-    if not matches:
-        return (f"(no output image named '{fn}' — 0)", 0, [])
-    f = matches[0]
+    if matches:
+        f = matches[0]
+    else:
+        # REFERENCE STORES (user decision 2026-11-26): a picture the user attaches
+        # in chat is saved as a REFERENCE (dist/reference_images or
+        # dist/saved_references), NOT an output. The save copies the RAW BYTES, so
+        # a picture that came from a previous generation KEEPS its embedded
+        # generation metadata — we only have to look in the right folder. Without
+        # this, image_metadata answered "(no output image named …)" for every
+        # attached picture, even a gallery image (seen live 2026-11-26).
+        try:
+            from backend.reference_images import resolve_reference_path
+            f = resolve_reference_path(fn)
+        except Exception:
+            f = None
+        if not f:
+            return (f"(no output or reference image named '{fn}' — 0)", 0, [])
     info = extract_generation_info(f)
     summary = summarize_graph(info["graph"]) if info else {}
     intent = read_intent_metadata(f)
