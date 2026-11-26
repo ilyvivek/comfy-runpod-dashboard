@@ -5021,9 +5021,11 @@ function renderGalleryList() {
                 wrap.appendChild(vid);
             } else {
                 const img = document.createElement("img");
+                // loading MUST precede src, or the browser ignores it and fetches
+                // every tile at once (same ordering bug as the viewer strip).
+                img.loading = "lazy";
                 img.src = thumbUrl;
                 img.alt = item.name;
-                img.loading = "lazy";
                 img.addEventListener("click", () => openViewer(idx));
                 wrap.appendChild(img);
             }
@@ -6658,21 +6660,44 @@ function viewerNav(delta) {
     openViewer(viewerIndex + delta);
 }
 
+// The strip renders only this many previews either side of the current image.
+const VIEWER_STRIP_WINDOW = 40;
+
 function renderViewerStrip() {
     const strip = $("viewer-strip");
+    if (!strip) return;
+    // STRIP IS OPTIONAL (report "Not showing images still", 2026-11-26): when the
+    // user has the strip hidden the viewer must load ONLY the image on screen.
+    // The old code built the strip on every open regardless of visibility, so the
+    // browser fetched a preview for EVERY library item (1485 of them) and the
+    // just-generated image sat queued behind that flood for minutes. Clear it and
+    // do nothing while the strip is hidden.
+    if (viewerStripHidden) {
+        strip.replaceChildren();
+        return;
+    }
     strip.replaceChildren();
-    galleryItems.forEach((item, i) => {
+    // WINDOWED STRIP (same report): one <img> per library item meant 1485 image
+    // requests at once. Only a window around the current image is built;
+    // openViewer() re-renders it as the user navigates.
+    const total = galleryItems.length;
+    const start = Math.max(0, viewerIndex - VIEWER_STRIP_WINDOW);
+    const end = Math.min(total, viewerIndex + VIEWER_STRIP_WINDOW + 1);
+    for (let i = start; i < end; i += 1) {
+        const item = galleryItems[i];
         const thumb = document.createElement("img");
+        // loading MUST be set BEFORE src, or the browser ignores it and fetches
+        // every preview immediately (the ordering bug behind the flood).
+        thumb.loading = "lazy";
         thumb.src = item.thumb ? `${item.thumb}&v=${item.mtime || 0}` : `${item.url}?v=${item.mtime || 0}`;
         thumb.alt = item.name;
         thumb.title = item.name;
-        thumb.loading = "lazy";
         thumb.className = i === viewerIndex ? "viewer-strip-thumb active" : "viewer-strip-thumb";
         thumb.addEventListener("click", () => openViewer(i));
         strip.appendChild(thumb);
-    });
+    }
     // Scroll the active thumbnail into the middle of the (vertical) strip.
-    const active = strip.children[viewerIndex];
+    const active = strip.children[viewerIndex - start];
     if (active) {
         const top = active.offsetTop - strip.clientHeight / 2 + active.clientHeight / 2;
         strip.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
@@ -6817,6 +6842,9 @@ function viewerToggleStrip() {
     $("viewer-strip").hidden = viewerStripHidden;
     $("viewer-strip-toggle").textContent = viewerStripHidden ? "Show strip" : "Hide strip";
     try { localStorage.setItem("viewerStripHidden", viewerStripHidden ? "1" : "0"); } catch (e) { /* ignore */ }
+    // RENDER ON SHOW (report "Not showing images still", 2026-11-26): the strip is
+    // never built while it is hidden, so build it the moment the user shows it.
+    renderViewerStrip();
     viewerZoomFit();
 }
 
