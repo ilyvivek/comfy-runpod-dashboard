@@ -8,8 +8,9 @@ the app never starts one on its own.
 
 How it works (all identifiers VERIFIED live 2026-10-02, read-only probes):
 - Trainer: ostris/ai-toolkit (https://github.com/ostris/ai-toolkit) — its own
-  model registry (toolkit/models/registry.py) lists arch "krea2" ->
-  krea/Krea-2-Turbo, so the app's gold-standard Krea-2 model CAN be trained.
+  model registry (toolkit/models/registry.py) lists arch "krea2". The weights
+  come from Comfy-Org/Krea-2 (krea2_turbo_bf16.safetensors) — the same Krea-2
+  Turbo the user generates with, and NOT gated.
 - Config: built from the toolkit's own example config
   (config/examples/train_lora_qwen_image_24gb.yaml — the same DiT family),
   with arch "krea2", quantize + quantize_te (fits a 24 GB card), adamw8bit,
@@ -47,7 +48,13 @@ logger = logging.getLogger("LoRATrain")
 # ---- VERIFIED identifiers (see the module docstring) ----
 AITOOLKIT_REPO = "https://github.com/ostris/ai-toolkit"
 KREA2_ARCH = "krea2"
-KREA2_HF_PATH = "krea/Krea-2-Turbo"
+# The user's GOLD-STANDARD base is Krea-2 Turbo (krea2_turbo_fp8_scaled). The
+# toolkit's own default (krea/Krea-2-Turbo) is the SAME model, but that repo is
+# GATED: a plain token gets a 403 and training dies at download (seen live
+# 2026-11-26). Comfy-Org/Krea-2 is the not-gated mirror and carries the
+# full-precision Turbo weights, so we train on the exact gold-standard base.
+KREA2_HF_PATH = "Comfy-Org/Krea-2"
+KREA2_HF_FILE = "diffusion_models/krea2_turbo_bf16.safetensors"
 
 # The training pod needs room for the HF model cache (~25 GB for Krea-2-Turbo +
 # its text encoder + VAE at the toolkit's quantized load), the dataset, and the
@@ -223,6 +230,8 @@ config:
       model:
         name_or_path: "{KREA2_HF_PATH}"
         arch: "{KREA2_ARCH}"
+        model_kwargs:
+          checkpoint_filename: "{KREA2_HF_FILE}"
         quantize: true
         quantize_te: true
         low_vram: true
@@ -254,17 +263,21 @@ def build_train_command(uploaded_names: list[str], lora_name: str, caption: str)
         parts.append(f'cp {shlex.quote(f"/ComfyUI/input/{uname}")} {shlex.quote(f"/tmp/train_dataset/{base}{ext}")}')
         parts.append(f'printf \'%s\\n\' {shlex.quote(cap)} > {shlex.quote(f"/tmp/train_dataset/{base}.txt")}')
     parts.append("cd /ai-toolkit")
-    # Use python3: the bootstrap installs every dependency with python3's pip,
-    # and bare `python` may not exist on the pod image (its absence made the
-    # trainer fail instantly and silently — fix 2026-11-26).
-    parts.append("python3 run.py /tmp/train_config.yaml")
+    # python3 + -u: the bootstrap installs every dependency with python3's pip,
+    # and -u keeps the trainer's output unbuffered so a hard crash still shows
+    # its last lines.
+    parts.append("python3 -u run.py /tmp/train_config.yaml")
     dest = shlex.quote(f"/ComfyUI/output/{lora_name}.safetensors")
     # Copy the finished LoRA into ComfyUI's output. Try the run's own folder
     # first; then sweep the whole output tree with find (a stepped save file
-    # carries a step suffix, e.g. <name>_000000500.safetensors).
+    # carries a step suffix, e.g. <name>_000000500.safetensors). The trailing
+    # `test -f` is REQUIRED: `find` returns success even when it matches
+    # nothing, so without it a FAILED trainer looked like a success (seen live
+    # 2026-11-26).
     parts.append(
-        f"cp output/{shlex.quote(lora_name)}/*.safetensors {dest}"
-        f" || find /ai-toolkit/output -name {shlex.quote(lora_name + '*.safetensors')} -exec cp {{}} {dest} \\;"
+        f"( cp output/{shlex.quote(lora_name)}/*.safetensors {dest}"
+        f" || find /ai-toolkit/output -name {shlex.quote(lora_name + '*.safetensors')} -exec cp {{}} {dest} \\; )"
+        f" && test -f {dest}"
     )
     return " && ".join(parts)
 

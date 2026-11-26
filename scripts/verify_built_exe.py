@@ -1372,8 +1372,12 @@ CHECKS: dict[str, list[tuple[str, str, str]]] = {
         ("training PyAV upgrade (2026-11-26)", "could not upgrade PyAV (av)", "string"),
         # 2026-11-26 (fix, seen live): the trainer command uses python3 and the
         # bootstrap records the ai-toolkit pip result.
-        ("training trainer command (2026-11-26)", "python3 run.py /tmp/train_config.yaml", "string"),
+        ("training trainer command (2026-11-26)", "python3 -u run.py /tmp/train_config.yaml", "string"),
         ("training ai-toolkit pip result (2026-11-26)", "ai-toolkit pip OK", "string"),
+        # 2026-11-26 (fix, seen live): the base weights come from the not-gated
+        # Comfy-Org mirror — the gold-standard Krea-2 Turbo the user generates with.
+        ("training gold-standard base (2026-11-26)", "Comfy-Org/Krea-2", "string"),
+        ("training gold-standard base file (2026-11-26)", "diffusion_models/krea2_turbo_bf16.safetensors", "string"),
     ],
     "backend.recipe_library": [
         # 2026-09-27 (fix, seen live): the CLIPLoader type test is now
