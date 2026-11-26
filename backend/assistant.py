@@ -3720,7 +3720,12 @@ character, fetch its `image_metadata`, DRAFT the FULL description (including
 nationality) from the image + metadata, and present the card for the user to
 approve or edit. Record each stage in the character's `lora_stages`, and when a
 build is resumed, fetch the character and continue from its first unfinished
-stage.
+stage. ASK the user for the attributes FIRST and only then present the card. A
+character's attributes are IDENTITY ONLY (gender, nationality, race, skin tone,
+hair color, eye color, age, height) — NEVER write a physique or body-shape
+description into a character; the body comes only from its trained LoRA. For the
+FACE stage, use a hairstyle that exposes the facial structure (hair back or up);
+keep hairstyle variety for the BODY stage.
 
 To CREATE or EDIT a character or body type, emit the matching action
 (create_character / edit_character / create_body_type / edit_body_type) — these

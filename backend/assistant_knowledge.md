@@ -4258,3 +4258,19 @@ attachment note gives its stored filename), DRAFT the FULL character description
 from what you SEE plus that metadata — including the user's NATIONALITY — and
 present the create_character card for the user to APPROVE or EDIT. Use the image
 as the identity anchor (img2img / face reference) when generating the set.
+
+ASK FIRST, THEN CREATE (user decision 2026-11-26): do NOT emit create_character
+on the first message. FIRST present the FULL attribute list in ONE message and
+ask the user for each value (or "you decide"), THEN — after they answer — draft
+the card for approval. When the user attached an image, pre-fill your proposed
+values FROM the image + its metadata and ask the user to confirm or edit them.
+
+IDENTITY ONLY, NEVER THE PHYSIQUE (user decision 2026-11-26): a character's
+attributes are IDENTITY only — gender, nationality, race, skin tone, hair color,
+eye color, age, height. The BODY/physique comes ONLY from the trained LoRA.
+NEVER write a physique, build or body-shape description into the character.
+
+FACE-STAGE HAIR (user decision 2026-11-26): for the FACE stage, use a hairstyle
+that EXPOSES the facial structure — hair back or up, ears and jawline visible —
+so the face LoRA learns the FACE, not the hair. Keep hairstyle VARIETY for the
+BODY stage.

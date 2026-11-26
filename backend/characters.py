@@ -38,7 +38,7 @@ _ID_MAX = 40
 # hair is dynamic): gender, race, skin tone, build, hair color, eye color, age,
 # height. Custom attributes are allowed.
 DEFAULT_ATTRIBUTES = (
-    "gender", "nationality", "race", "skin_tone", "build", "hair_color",
+    "gender", "nationality", "race", "skin_tone", "hair_color",
     "eye_color", "age", "height",
 )
 
