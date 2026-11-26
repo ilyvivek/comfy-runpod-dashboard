@@ -4105,7 +4105,8 @@ THE WORKFLOW (one conversation with the user):
    create_body_type, or list_characters / list_body_types to reuse one) and carry
    its id to the end.
 2. GATHER WHAT THE SET NEEDS FIRST. For a character, collect EVERY identity
-   attribute before generating anything: name, gender, nationality, race, skin
+   attribute before generating anything: name (a FIRST NAME only, never a surname),
+   gender, nationality, race, skin
    tone, hair color, eye color, age (adult), and height; plus any must-keep marks
    (tattoos, piercings, beauty marks — anything present in EVERY image becomes part
    of the trigger). For a body type, collect the eight physique attributes. Ask ONCE,

@@ -3718,7 +3718,7 @@ class RunPodManager:
                 if _accepted:
                     _LIVE_DL_INFLIGHT[_inflight_key] = _now
                     started.append(filename)
-                    logger.info("[PodManager] Queued live download on pod %s: %s -> %s/models/%s/ (reporter HTTP %d).",
+                    logger.info("[PodManager] Queued live download on pod %s: %s -> models/%s/%s (reporter HTTP %d).",
                                 self.state.pod_id, filename, mtype, filename, resp.status_code)
                 else:
                     errors.append(

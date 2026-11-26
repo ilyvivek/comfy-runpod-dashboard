@@ -1558,9 +1558,15 @@ and emit the fix. So:
 - NEVER omit the model step (seen live: a plan launched with 0 models and
   generated nothing).
 
-PLAN, NOT SINGLE ACTIONS: when the user asks you to create/generate an image,
-ALWAYS reply with an app-plan — NEVER a bare launch_pod or generate action. A
-bare launch leaves the app doing nothing after the pod becomes ready.
+PLAN, NOT SINGLE ACTIONS: whenever a request needs MORE THAN ONE step — queue
+models, launch a pod, generate, or train a LoRA — reply with ONE app-plan and
+NEVER with loose actions. This covers EVERY generation action, including
+generate_training_set, generate_image and enqueue_generation, plus launch_pod and
+add_model: a bare launch leaves the app doing nothing after the pod becomes ready,
+and loose actions are rejected as a WRONG FORMAT (seen live 2026-11-26: five loose
+add_model actions + a loose launch_pod + a loose generate_training_set were sent as
+separate actions and the user saw "Wrong output format"). Only a request that is a
+single step needing no pod (a pure edit) may be a standalone action.
 - HARD RULE (seen live 2026-08-31 23:11:53): NEVER emit a bare launch_pod +
   generate action pair. The plan executor is the ONLY path that waits for
   ComfyUI to become ready before generating; a bare generate action fires
@@ -3312,8 +3318,9 @@ AGENT PLAN EXECUTION (how the app runs your plan):
   error appears, RE-QUEUE the missing type(s) via add_model and retry.
 - KEEP PER-LORA STRENGTHS MODEST: a slider LoRA at an extreme value can wreck the whole image.
   Prefer small nudges unless the model's own note documents a wider working range.
-- PLAN, NOT SINGLE ACTIONS: for a create/generate request ALWAYS reply with an app-plan — NEVER
-  a bare launch_pod or generate action (a bare generate fires while ComfyUI is still booting).
+- PLAN, NOT SINGLE ACTIONS: for a create/generate/train request ALWAYS reply with an app-plan — NEVER
+  a bare launch_pod, generate_image, enqueue_generation or generate_training_set action (a bare
+  generate fires while ComfyUI is still booting, and loose actions are rejected as a wrong format).
   The add_model steps MUST be INSIDE the plan too — NEVER emit add_model as separate approval
   cards alongside a generation plan. The plan runs AUTONOMOUSLY (no card approval), so a plan
   whose models are separate cards finds an EMPTY queue at build_workflow and fails.
@@ -3728,7 +3735,7 @@ character, fetch its `image_metadata`, DRAFT the FULL description (including
 nationality) from the image + metadata, and present the card for the user to
 approve or edit. Record each stage in the character's `lora_stages`, and when a
 build is resumed, fetch the character and continue from its first unfinished
-stage. ASK the user for the attributes FIRST and only then present the card. A
+stage. ASK the user for the attributes FIRST and only then present the card. When you suggest a character name, suggest a FIRST NAME ONLY — never a surname. A
 character's attributes are IDENTITY ONLY (gender, nationality, race, skin tone,
 hair color, eye color, age, height) — NEVER write a physique or body-shape
 description into a character; the body comes only from its trained LoRA. For the
